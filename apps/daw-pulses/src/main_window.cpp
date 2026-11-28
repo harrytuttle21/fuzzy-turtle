@@ -1908,7 +1908,10 @@ void MainWindow::playPad (int pad, int velocity, bool down)
                 QMetaObject::invokeMethod (this, [this] { refreshSpLoops(); }, Qt::QueuedConnection);
             engine->hit (pad, v, padSent[(size_t) pad], g, state.held (g, pad), state.releaseMs[(size_t) state.index (g, pad)],
                          0, state.effSynth (g, pad), state.pan (g, pad), state.poly (g, pad));
-            auto held = links::playLinks (*engine, state, g, pad, velocity, defaultNote (pad), 0);   // sons lies
+            bool spChanged = false;
+            auto held = links::playLinks (*engine, state, g, pad, velocity, defaultNote (pad), 0, true, &spChanged);   // sons lies
+            if (spChanged)
+                QMetaObject::invokeMethod (this, [this] { refreshSpLoops(); }, Qt::QueuedConnection);
             std::lock_guard<std::mutex> lk (linkLock);
             padLinkHeld[(size_t) pad] = std::move (held);
         }
@@ -1944,6 +1947,47 @@ void MainWindow::playNote (int note, int velocity, bool down)
 {
     const int snd = state.sound;
     const int v = state.outVelocity (state.group, snd, velocity);
+    // Loop SP au clavier : chaque note se lance en boucle a l'appui, et s'arrete au 2e appui
+    if (state.mode (state.group, snd) == session::State::LoopSP)
+    {
+        const int si = state.index (state.group, snd);
+        const int key = si * 128 + note;
+        if (! down)
+        {
+            if (keyboardView)
+                keyboardView->setActive (note, spKeys.contains (key));
+            std::lock_guard<std::mutex> lk (recLock);
+            if (noteRec.contains (note))
+                recordEnd (noteRec[note]);
+            return;
+        }
+        if (spKeys.contains (key))
+        {
+            const LiveNote live = spKeys.take (key);
+            engine->noteOff (live.sound, live.sent, live.group);
+            bool other = false;                       // ce son tourne encore (autre note, ou pad) ?
+            for (auto it = spKeys.cbegin(); it != spKeys.cend(); ++it)
+                other |= it.key() / 128 == si;
+            if (! other)
+                state.spLatched[(size_t) si] = false;
+            if (keyboardView)
+                keyboardView->setActive (note, false);
+        }
+        else if (v > 0 && state.audible (state.group, snd) && state.hasInstrument[(size_t) si])
+        {
+            const LiveNote live { snd, state.pitched (state.group, snd, note), state.group };
+            spKeys.insert (key, live);
+            state.spLatched[(size_t) si] = true;
+            engine->hit (snd, v, live.sent, state.group, true, state.releaseMs[(size_t) si],
+                         -1, state.effSynth (state.group, snd), state.pan (state.group, snd), state.poly (state.group, snd));
+            if (keyboardView)
+                keyboardView->setActive (note, true);
+            std::lock_guard<std::mutex> lk (recLock);
+            recordStart (noteRec[note], snd - 1, note, velocity);
+        }
+        refreshSpLoops();
+        return;
+    }
     if (down)
     {
         const LiveNote live { snd, state.pitched (state.group, snd, note), state.group };
@@ -8306,6 +8350,13 @@ void MainWindow::stopPressed()
 
 void MainWindow::stopSpLoops()
 {
+    for (auto it = spKeys.cbegin(); it != spKeys.cend(); ++it)   // notes du clavier en boucle
+    {
+        engine->noteOff (it->sound, it->sent, it->group);
+        if (keyboardView)
+            keyboardView->setActive (it.key() % 128, false);
+    }
+    spKeys.clear();
     for (int i = 0; i < session::kGroups * 16; ++i)
         if (state.spLatched[(size_t) i].exchange (false))
         {
