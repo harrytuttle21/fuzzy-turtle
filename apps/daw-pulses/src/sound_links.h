@@ -29,8 +29,10 @@ inline bool applyCuts (const EngineLink& engine, session::State& st, int g, int 
 
 // Le son (g, sound) joue aussi ses sons lies (un seul niveau : pas de chaine sans fin).
 // rawNote : la note jouee sur le son (avant accord) ; les sons lies gardent le meme ecart.
-inline std::vector<Held> playLinks (const EngineLink& engine, const session::State& st, int g, int sound,
-                                    int velocity, int rawNote, int gateMs)
+// latchSp (jeu en direct) : un son lie en Loop SP se lance en boucle, ou s'arrete s'il tournait.
+inline std::vector<Held> playLinks (const EngineLink& engine, session::State& st, int g, int sound,
+                                    int velocity, int rawNote, int gateMs, bool latchSp = false,
+                                    bool* spChanged = nullptr)
 {
     std::vector<Held> held;
     const auto& m = st.linkMask[(size_t) session::State::index (g, sound)];
@@ -46,6 +48,21 @@ inline std::vector<Held> playLinks (const EngineLink& engine, const session::Sta
         if (v <= 0 || ! st.audible (tg, ts) || ! st.hasInstrument[(size_t) j])
             continue;
         const int note = st.pitched (tg, ts, session::defaultNote (ts) + shift);
+        if (latchSp && st.mode (tg, ts) == session::State::LoopSP)   // son lie en Loop SP : marche / arret
+        {
+            if (st.spLatched[(size_t) j].exchange (false))
+                engine.cut (ts, tg);
+            else
+            {
+                st.spNote[(size_t) j] = note;
+                st.spLatched[(size_t) j] = true;
+                engine.hit (ts, v, note, tg, true, st.releaseMs[(size_t) j], -1,
+                            st.effSynth (tg, ts), st.pan (tg, ts), st.poly (tg, ts));
+            }
+            if (spChanged)
+                *spChanged = true;
+            continue;
+        }
         const bool isHeld = st.held (tg, ts);
         engine.hit (ts, v, note, tg, isHeld, st.releaseMs[(size_t) j], gateMs,
                     st.effSynth (tg, ts), st.pan (tg, ts), st.poly (tg, ts));

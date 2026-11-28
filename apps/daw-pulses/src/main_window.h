@@ -315,7 +315,7 @@ private:
     QTimer* spBlink = nullptr;
     qint64 lastStopMs = 0;
     std::array<std::vector<links::Held>, 17> padLinkHeld;   // sons lies tenus, par pad (fin au relachement)
-    std::mutex linkLock;                           // Stop deux fois de suite : couper les boucles SP
+    std::mutex linkLock;
     bool spPhase = false;                           // Song : depuis le debut du morceau
     // Ligne d'aide (en bas de la fenetre) : l'aide de la vue sous la souris
     struct HelpEntry { QPointer<QLabel> label; QString view; };
@@ -394,6 +394,7 @@ private:
     std::array<std::atomic<int>, 17> padSent {};     // note envoyee au moteur (pitch compris)
     struct LiveNote { int sound, sent, group; };
     QHash<int, LiveNote> liveNotes;                  // clavier : note jouee -> ce qui a ete envoye
+    QMap<int, LiveNote> spKeys;                      // Loop SP au clavier : (son x 128 + note) -> note en boucle
     QHash<int, int> keyNotes;                        // touche tenue -> note (clavier de l'ordinateur)
     // Enregistrement en cours (REC + lecture) : la duree est donnee au relachement
     struct RecNote { seq::Sequencer::Written where; std::chrono::steady_clock::time_point start; bool active = false; };

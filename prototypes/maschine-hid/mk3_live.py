@@ -520,7 +520,7 @@ class State:
         self.kit_names = {g: '' for g in GROUPS}   # kit charge sur chaque groupe
         self.sent_samples: dict = {}           # ce que le moteur a deja recu
         self.loops: dict = {}                  # (groupe, son) -> boucle {'on', 'start', 'end', 'sp'} (reglee dans DAW Pulses)
-        self.sp_latched: dict = {}             # Loop SP en marche : (groupe, son) -> note (un appui = marche / arret)
+        self.sp_latched: dict = {}             # Loop SP en marche : (groupe, son, note) -> note (un appui = marche / arret)
         self.sound_links: dict = {}            # (groupe, son) -> [(groupe, son)] joues aussi (DAW Pulses : Link with)
         self.sound_cuts: dict = {}             # (groupe, son) -> [(groupe, son)] coupes (DAW Pulses : Cuts)
         self.link_held: dict = {}              # pad -> [(groupe, son, note)] sons lies tenus
@@ -1829,7 +1829,8 @@ def play_note(st: State, group: str, snd: int, vel: int, note: int, gate: float 
     if chain:
         for g2, s2 in st.sound_cuts.get((group, snd), []):   # ce son coupe ses « Cuts »
             SOUND.send('/fuzzy/proto/cut', s2, GROUPS.index(g2))
-            st.sp_latched.pop((g2, s2), None)
+            for k in [k for k in st.sp_latched if k[:2] == (g2, s2)]:
+                st.sp_latched.pop(k, None)
     _play_one(st, group, snd, vel, note, gate)
     if chain:
         shift = note - default_note(snd)
@@ -1837,6 +1838,14 @@ def play_note(st: State, group: str, snd: int, vel: int, note: int, gate: float 
             if (g2, s2) == (group, snd) or not st.sound_audible(g2, s2) or not st.audible(g2):
                 continue
             n2 = max(0, min(127, default_note(s2) + shift))
+            if gate == 0 and is_loop_sp(st, g2, s2):     # son lie en Loop SP : marche / arret
+                k = (g2, s2, n2)
+                if k in st.sp_latched:
+                    release_notes(st, g2, [(s2, st.sp_latched.pop(k))])
+                else:
+                    st.sp_latched[k] = n2
+                    _play_one(st, g2, s2, vel, n2, -0.001)
+                continue
             _play_one(st, g2, s2, vel, n2, gate)
             if gate == 0 and st.env[(g2, s2)]['mode'] != 'ONE-SHOT':
                 held.append((g2, s2, n2))
@@ -1865,7 +1874,7 @@ def is_loop_sp(st: State, group: str, snd: int) -> bool:
 
 def stop_sp_loops(st: State) -> None:
     """Toutes les boucles Loop SP s'arretent."""
-    for (g, snd), note in list(st.sp_latched.items()):
+    for (g, snd, _n), note in list(st.sp_latched.items()):
         release_notes(st, g, [(snd, note)])
         for g2, s2 in st.sound_links.get((g, snd), []):
             SOUND.send('/fuzzy/proto/cut', s2, GROUPS.index(g2))
@@ -5490,7 +5499,7 @@ def led_frame(st: State) -> bytes:
         return pad_led_frame(colors)
     blink = int(now * 3) % 2 == 0                      # Loop SP en marche : le pad clignote
     return pad_led_frame({p: (pad_pair(st, p)[1] if blink else pad_pair(st, p)[0])
-                          if (st.group, p) in st.sp_latched else
+                          if any(k[0] == st.group and k[1] == p for k in st.sp_latched) else
                           (pad_pair(st, p)[0] if p == st.sound else 0)     # son vide : eteint
                           if not st.instrument(st.group, p) and p not in st.down
                           else pad_pair(st, p)[1] if (p in st.down or st.flash.get(p, 0) > now
@@ -5714,10 +5723,10 @@ def main() -> int:
                     sp = [(snd, n) for snd, n in notes if is_loop_sp(st, st.group, snd)]
                     if sp and len(notes) == 1 and not st.arp:   # Loop SP : un appui = marche / arret
                         snd, note = sp[0]
-                        key = (st.group, snd)
+                        key = (st.group, snd, note)          # clavier : chaque note a sa boucle
                         if key in st.sp_latched:
                             release_notes(st, st.group, [(snd, st.sp_latched.pop(key))])
-                            for g2, s2 in st.sound_links.get(key, []):   # ses sons lies s'arretent
+                            for g2, s2 in st.sound_links.get((st.group, snd), []):   # ses sons lies s'arretent
                                 SOUND.send('/fuzzy/proto/cut', s2, GROUPS.index(g2))
                         else:
                             v = out_vel(st, st.group, snd, ev[2])
