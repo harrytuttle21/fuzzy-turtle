@@ -35,10 +35,14 @@ EngineLink::EngineLink (QObject* parent) : QObject (parent)
         lastError = tr ("Port %1 already in use (is the Python prototype still running?)").arg (kReplyPort);
     connect (replies, &QUdpSocket::readyRead, this, &EngineLink::readReplies);
     process.setProcessChannelMode (QProcess::ForwardedChannels);   // messages du moteur dans le terminal
-    connect (&process, &QProcess::finished, this, [this] (int code, QProcess::ExitStatus)
+    connect (&process, &QProcess::finished, this, [this] (int code, QProcess::ExitStatus status)
     {
         audio = {};
-        emit stopped (tr ("Audio engine stopped (code %1)").arg (code));
+        const bool crash = ! stopping && (status == QProcess::CrashExit || code != 0);
+        stopping = false;
+        emit stopped (crash ? tr ("Audio engine crashed: restarting...") : tr ("Audio engine stopped (code %1)").arg (code));
+        if (crash)
+            emit crashed();
     });
 }
 
@@ -100,6 +104,7 @@ void EngineLink::stop()
 {
     if (process.state() == QProcess::NotRunning)
         return;
+    stopping = true;
     panic();
     process.terminate();
     if (! process.waitForFinished (1500))
