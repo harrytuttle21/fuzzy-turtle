@@ -107,6 +107,8 @@ private:
     void midiLearned (bool cc, int channel, int number);
     void runMidiAction (const QString& id, int value);
     void playFromPatternRow (int localRow);
+    int patternCursor = 0;                           // Piano Roll : depart de Play (ligne du pattern)
+    void backToPatternCursor();                      // Stop (patterns) : retour au curseur
     void loopDialogPad (int pad, bool down);          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
 
     // Projets .fuzzy (menu File)

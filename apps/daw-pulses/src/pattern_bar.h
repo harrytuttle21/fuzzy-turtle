@@ -26,6 +26,7 @@ public:
     std::function<void (int group)> startAudition;   // Play d'un pattern : ce groupe seul, lecture lancee
     std::function<void()> stopPlayback;              // Stop (pendant l'ecoute)
     std::function<void()> endAudition;               // une scene lancee : tous les groupes rejouent
+    std::function<void()> patternClicked;            // clic sur un pattern : Play joue les patterns (Song eteinte)
     // Presse-papiers (barre du haut et listes) : un pattern, une scene
     seq::Pattern clipPattern;
     std::string clipPatternName;

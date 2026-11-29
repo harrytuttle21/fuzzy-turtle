@@ -369,6 +369,21 @@ void PianoRollView::paintEvent (QPaintEvent*)
         g.drawRect (bandRect);
     }
     // Tete de lecture
+    {                                                // curseur (depart de Play), comme dans la Song
+        const int c = rulerDrag >= 0 ? rulerDrag : cursorRow;
+        const double x = xOfRow (c);
+        if (x >= kKeys)
+        {
+            g.save();
+            g.setClipping (false);
+            g.setPen (Qt::NoPen);
+            g.setBrush (QColor (252, 140, 40));
+            g.drawPolygon (QPolygonF ({ QPointF (x, kHeader - 1), QPointF (x - 6, kHeader - 11), QPointF (x + 6, kHeader - 11) }));
+            g.setPen (QPen (QColor (252, 140, 40, 150), 1, Qt::DashLine));
+            g.drawLine (QPointF (x, kHeader), QPointF (x, notesBottom()));
+            g.restore();
+        }
+    }
     if (playing && playRow >= 0)
     {
         const double x = xOfRow (playRow % std::max (1, pat.length));
@@ -447,20 +462,26 @@ void PianoRollView::setVelocityAt (const QPointF& p)
     update();
 }
 
+int PianoRollView::snapRow (double x, bool step) const
+{
+    const seq::Pattern pat = sequencer.pattern (state.group);
+    int row = (int) std::floor (rowAt (std::max ((double) kKeys, x)));
+    if (! step)
+        row -= ((row % 4) + 4) % 4;                  // cale sur le temps (Shift : sur le pas)
+    return std::clamp (row, 0, std::max (0, pat.length - 1));
+}
+
 void PianoRollView::mousePressEvent (QMouseEvent* e)
 {
     if (e->button() == Qt::RightButton || (e->modifiers() & Qt::MetaModifier))
         return;                                      // clic secondaire : contextMenuEvent
     const QPointF p = e->position();
-    if (p.y() < kHeader)                             // regle : curseur de lecture
+    if (p.y() < kHeader)                             // regle : curseur de lecture (glisser possible)
     {
         if (p.x() >= kKeys)
         {
-            int row = (int) std::floor (rowAt (p.x()));
-            if (! (e->modifiers() & Qt::ShiftModifier))
-                row -= ((row % 4) + 4) % 4;          // cale sur le temps
-            if (row >= 0)
-                emit cursorAt (row);
+            rulerDrag = snapRow (p.x(), e->modifiers() & Qt::ShiftModifier);
+            update();
         }
         return;
     }
@@ -549,6 +570,12 @@ void PianoRollView::mousePressEvent (QMouseEvent* e)
 
 void PianoRollView::mouseMoveEvent (QMouseEvent* e)
 {
+    if (rulerDrag >= 0 && (e->buttons() & Qt::LeftButton))   // curseur : glisser dans la regle
+    {
+        rulerDrag = snapRow (e->position().x(), e->modifiers() & Qt::ShiftModifier);
+        update();
+        return;
+    }
     const QPointF p = e->position();
     if (laneDrag)
     {
@@ -599,6 +626,15 @@ void PianoRollView::mouseMoveEvent (QMouseEvent* e)
 
 void PianoRollView::mouseReleaseEvent (QMouseEvent* e)
 {
+    if (rulerDrag >= 0)                              // curseur pose : la lecture va la
+    {
+        const int row = rulerDrag;
+        rulerDrag = -1;
+        cursorRow = row;
+        emit cursorAt (row);
+        update();
+        return;
+    }
     if (laneDrag)
     {
         laneDrag = false;
