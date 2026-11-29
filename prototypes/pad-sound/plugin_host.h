@@ -1,0 +1,318 @@
+// fuzzy : instruments plugins VST3 / AU (un par son : 16 groupes x 16 sons). V5a, 29/11/2026.
+//
+// Un son plugin est un petit fichier « .fzplugin » (XML) : la description du plugin (pour le
+// recreer) et son etat (tous ses reglages, en base64). L'appli met ce chemin a la place d'un
+// sample : copier, annuler, enregistrer un projet ou le pilote seul marchent comme pour un sample.
+//
+// Fils : charger, ouvrir la fenetre, enregistrer l'etat = fil principal (boucle de messages JUCE) ;
+// notes et calcul du son = moteur audio. Un plugin remplace n'est detruit que 2 s plus tard.
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <array>
+#include <atomic>
+#include <map>
+#include <memory>
+#include <vector>
+
+struct PluginSlot
+{
+    std::unique_ptr<juce::AudioPluginInstance> plugin;
+    juce::PluginDescription description;
+    juce::AudioBuffer<float> buffer;
+    juce::MidiBuffer midi;
+    float gainL = 1, gainR = 1;                       // panoramique (derniere note)
+    struct Off { int note = -1; int samplesLeft = 0; };
+    std::array<Off, 64> offs {};                      // fins de note programmees (duree des notes)
+    std::array<bool, 128> held {}, latched {};        // notes tenues (Loop SP : latched)
+    float peak = 0;                                   // vumetre du son
+    double rate = 0;
+};
+
+class PluginRack
+{
+public:
+    PluginRack() { juce::addDefaultFormatsToManager (formats); }
+    juce::AudioPluginFormatManager formats;
+
+    // --- fil principal ------------------------------------------------------------------
+    // Charge un .fzplugin sur le son (groupe x 16 + pad - 1). Renvoie "" ou l'erreur.
+    juce::String load (int slot, const juce::File& file, double sampleRate, int maxBlock, juce::String& name)
+    {
+        auto xml = juce::XmlDocument::parse (file);
+        if (xml == nullptr || ! xml->hasTagName ("FUZZYPLUGIN"))
+            return "not a Fuzzy plugin sound file";
+        auto made = std::make_unique<PluginSlot>();
+        if (auto* d = xml->getChildByName ("PLUGIN"); d == nullptr || ! made->description.loadFromXml (*d))
+            return "plugin description missing";
+        juce::String error;
+        made->plugin = formats.createPluginInstance (made->description, sampleRate, maxBlock, error);
+        if (made->plugin == nullptr)
+            return error.isEmpty() ? "the plugin could not be opened" : error;
+        made->plugin->enableAllBuses();
+        made->plugin->setPlayConfigDetails (0, 2, sampleRate, maxBlock);   // instrument : 2 sorties
+        made->plugin->prepareToPlay (sampleRate, maxBlock);
+        if (auto* st = xml->getChildByName ("STATE"))
+        {
+            juce::MemoryBlock state;
+            if (state.fromBase64Encoding (st->getAllSubText().trim()) && state.getSize() > 0)
+                made->plugin->setStateInformation (state.getData(), (int) state.getSize());
+        }
+        made->buffer.setSize (std::max (2, made->plugin->getTotalNumOutputChannels()), maxBlock);
+        made->midi.ensureSize (2048);
+        made->rate = sampleRate;
+        name = made->description.name;
+        files[(size_t) slot] = file;
+        swap (slot, std::move (made));
+        return {};
+    }
+
+    void clear (int slot)
+    {
+        if (slot < 0 || slot >= 256 || slots[(size_t) slot].load() == nullptr) return;
+        closeEditor (slot);
+        files[(size_t) slot] = juce::File();
+        swap (slot, nullptr);
+    }
+
+    // Ecrit description + etat actuel dans un .fzplugin (enregistrement du projet)
+    bool save (int slot, const juce::File& file)
+    {
+        PluginSlot* s = owned[(size_t) slot].get();
+        if (s == nullptr || s->plugin == nullptr) return false;
+        juce::MemoryBlock state;
+        s->plugin->getStateInformation (state);
+        juce::XmlElement root ("FUZZYPLUGIN");
+        root.setAttribute ("name", s->description.name);
+        root.addChildElement (s->description.createXml().release());
+        root.createNewChildElement ("STATE")->addTextElement (state.toBase64Encoding());
+        file.getParentDirectory().createDirectory();
+        const bool ok = root.writeTo (file);
+        if (ok) files[(size_t) slot] = file;
+        return ok;
+    }
+
+    bool has (int slot) const { return slot >= 0 && slot < 256 && slots[(size_t) slot].load() != nullptr; }
+
+    // Fenetre du plugin (son interface)
+    void openEditor (int slot, const juce::String& title)
+    {
+        PluginSlot* s = owned[(size_t) slot].get();
+        if (s == nullptr || s->plugin == nullptr) return;
+        if (auto& w = windows[(size_t) slot]; w != nullptr)
+        {
+            w->toFront (true);
+            return;
+        }
+        auto* editor = s->plugin->createEditorAndMakeActive();
+        if (editor == nullptr)
+            editor = new juce::GenericAudioProcessorEditor (*s->plugin);   // plugin sans interface : ses reglages
+        windows[(size_t) slot] = std::make_unique<Window> (title + " - " + s->description.name, editor, [this, slot] { closeEditor (slot); });
+        juce::Process::makeForegroundProcess();
+    }
+
+    void closeEditor (int slot)
+    {
+        if (slot >= 0 && slot < 256 && windows[(size_t) slot] != nullptr)
+        {
+            auto w = std::move (windows[(size_t) slot]);
+            w->clearContentComponent();               // l'editeur est detruit avant le plugin
+        }
+    }
+
+    // La frequence de la carte son a change : chaque plugin est recree (son etat garde)
+    void reprepare (double sampleRate, int maxBlock)
+    {
+        for (int i = 0; i < 256; ++i)
+        {
+            PluginSlot* s = owned[(size_t) i].get();
+            if (s == nullptr || s->rate == sampleRate) continue;
+            const juce::File tmp = juce::File::createTempFile (".fzplugin");
+            const juce::File original = files[(size_t) i];
+            if (save (i, tmp))
+            {
+                juce::String name;
+                closeEditor (i);
+                load (i, tmp, sampleRate, maxBlock, name);
+            }
+            files[(size_t) i] = original;
+            tmp.deleteFile();
+        }
+    }
+
+    // Plugins remplaces depuis plus de 2 s : detruits (le moteur ne les lit plus)
+    void freeRetired()
+    {
+        const auto now = juce::Time::getMillisecondCounter();
+        retired.erase (std::remove_if (retired.begin(), retired.end(), [now] (auto& r)
+        {
+            if (now - r.second < 2000) return false;
+            if (r.first && r.first->plugin) r.first->plugin->releaseResources();
+            return true;
+        }), retired.end());
+    }
+
+    // --- moteur audio -------------------------------------------------------------------
+    // gateSamples > 0 : fin de note programmee ; 0 : attend noteOff ; < 0 : Loop SP (attend son /off)
+    bool noteOn (int slot, int note, int velocity, int gateSamples, int pan)
+    {
+        PluginSlot* s = get (slot);
+        if (s == nullptr) return false;
+        note = juce::jlimit (0, 127, note);
+        if (s->held[(size_t) note])                   // meme note rejouee : la precedente s'arrete
+            s->midi.addEvent (juce::MidiMessage::noteOff (1, note), 0);
+        s->midi.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) juce::jlimit (1, 127, velocity)), 0);
+        s->held[(size_t) note] = true;
+        s->latched[(size_t) note] = gateSamples < 0;
+        const float p = juce::jlimit (0, 127, pan) / 127.0f;
+        s->gainL = std::min (1.0f, 2.0f * (1.0f - p));
+        s->gainR = std::min (1.0f, 2.0f * p);
+        for (auto& o : s->offs)
+            if (o.note == note) o.note = -1;
+        if (gateSamples > 0)
+            for (auto& o : s->offs)
+                if (o.note < 0) { o = { note, gateSamples }; break; }
+        return true;
+    }
+
+    bool noteOff (int slot, int note)                 // note < 0 : toutes
+    {
+        PluginSlot* s = get (slot);
+        if (s == nullptr) return false;
+        for (int n = 0; n < 128; ++n)
+            if (s->held[(size_t) n] && (note < 0 || n == note))
+            {
+                s->midi.addEvent (juce::MidiMessage::noteOff (1, n), 0);
+                s->held[(size_t) n] = s->latched[(size_t) n] = false;
+            }
+        return true;
+    }
+
+    // Plus aucun pad tenu : les notes tenues sans duree s'arretent (sauf Loop SP)
+    void releaseUnheld()
+    {
+        for (int i = 0; i < 256; ++i)
+            if (PluginSlot* s = get (i))
+                for (int n = 0; n < 128; ++n)
+                    if (s->held[(size_t) n] && ! s->latched[(size_t) n] && ! scheduled (*s, n))
+                    {
+                        s->midi.addEvent (juce::MidiMessage::noteOff (1, n), 0);
+                        s->held[(size_t) n] = false;
+                    }
+    }
+
+    bool cut (int slot)                               // un autre pad coupe ce son
+    {
+        PluginSlot* s = get (slot);
+        if (s == nullptr) return false;
+        s->midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+        s->held.fill (false);
+        s->latched.fill (false);
+        for (auto& o : s->offs) o.note = -1;
+        return true;
+    }
+
+    void panic() { for (int i = 0; i < 256; ++i) cut (i); }
+
+    // Calcule chaque plugin pour ce bloc. Renvoie les sons actifs (pour le melange).
+    int process (int numSamples, std::array<PluginSlot*, 256>& active)
+    {
+        int n = 0;
+        for (int i = 0; i < 256; ++i)
+        {
+            PluginSlot* s = get (i);
+            if (s == nullptr) continue;
+            for (auto& o : s->offs)                   // fins de note qui tombent dans ce bloc
+                if (o.note >= 0)
+                {
+                    if (o.samplesLeft < numSamples)
+                    {
+                        s->midi.addEvent (juce::MidiMessage::noteOff (1, o.note), std::max (0, o.samplesLeft));
+                        s->held[(size_t) o.note] = false;
+                        o.note = -1;
+                    }
+                    else
+                        o.samplesLeft -= numSamples;
+                }
+            const int len = std::min (numSamples, s->buffer.getNumSamples());
+            s->buffer.clear (0, len);
+            juce::AudioBuffer<float> view (s->buffer.getArrayOfWritePointers(), s->buffer.getNumChannels(), len);
+            s->plugin->processBlock (view, s->midi);
+            s->midi.clear();
+            active[(size_t) n++] = s;
+        }
+        return n;
+    }
+
+    PluginSlot* get (int slot) const { return slot >= 0 && slot < 256 ? slots[(size_t) slot].load (std::memory_order_acquire) : nullptr; }
+    int slotOf (const PluginSlot* s) const
+    {
+        for (int i = 0; i < 256; ++i) if (slots[(size_t) i].load() == s) return i;
+        return -1;
+    }
+
+private:
+    struct Window : juce::DocumentWindow
+    {
+        Window (const juce::String& title, juce::AudioProcessorEditor* editor, std::function<void()> onClose)
+            : DocumentWindow (title, juce::Colours::darkgrey, DocumentWindow::closeButton), closed (std::move (onClose))
+        {
+            setUsingNativeTitleBar (true);
+            setContentOwned (editor, true);
+            setResizable (editor->isResizable(), false);
+            centreWithSize (getWidth(), getHeight());
+            setVisible (true);
+        }
+        void closeButtonPressed() override { juce::MessageManager::callAsync (closed); }
+        std::function<void()> closed;
+    };
+
+    static bool scheduled (const PluginSlot& s, int note)
+    {
+        for (const auto& o : s.offs) if (o.note == note) return true;
+        return false;
+    }
+
+    void swap (int slot, std::unique_ptr<PluginSlot> made)
+    {
+        auto& own = owned[(size_t) slot];
+        slots[(size_t) slot].store (made.get(), std::memory_order_release);
+        if (own) retired.push_back ({ std::move (own), juce::Time::getMillisecondCounter() });
+        own = std::move (made);
+    }
+
+    std::array<std::atomic<PluginSlot*>, 256> slots {};
+    std::array<std::unique_ptr<PluginSlot>, 256> owned;
+    std::array<juce::File, 256> files;
+    std::array<std::unique_ptr<Window>, 256> windows;
+    std::vector<std::pair<std::unique_ptr<PluginSlot>, juce::uint32>> retired;
+};
+
+// --- Recherche des plugins (processus a part : un plugin qui plante n'arrete que la recherche) --
+// fuzzy_pad_sound --scan-plugins liste.xml  : ecrit la liste (KnownPluginList) ; le fichier
+// liste.xml.dead garde le plugin en cours : s'il plante, il est saute au lancement suivant.
+inline int scanPlugins (const juce::File& out)
+{
+    juce::AudioPluginFormatManager formats;
+    juce::addDefaultFormatsToManager (formats);
+    juce::KnownPluginList list;
+    if (auto old = juce::XmlDocument::parse (out))
+        list.recreateFromXml (*old);
+    const juce::File dead = out.getSiblingFile (out.getFileName() + ".dead");
+    for (auto* format : formats.getFormats())
+    {
+        juce::PluginDirectoryScanner scanner (list, *format, format->getDefaultLocationsToSearch(), true, dead, false);
+        juce::String name;
+        while (scanner.scanNextFile (true, name))
+        {
+            std::printf ("SCAN %s\n", name.toRawUTF8());
+            std::fflush (stdout);
+            if (auto xml = list.createXml()) xml->writeTo (out);   // apres chaque plugin (plantage = deja garde)
+        }
+        for (const auto& f : scanner.getFailedFiles())
+            std::printf ("FAILED %s\n", f.toRawUTF8());
+    }
+    if (auto xml = list.createXml()) xml->writeTo (out);
+    std::printf ("DONE %d\n", list.getNumTypes());
+    return 0;
+}

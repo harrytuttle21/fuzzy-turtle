@@ -18,29 +18,43 @@ FetchContent_MakeAvailable(JUCE)
 find_package(PkgConfig REQUIRED)
 pkg_search_module(HIDAPI REQUIRED IMPORTED_TARGET hidapi hidapi-hidraw)
 
-juce_add_console_app(fuzzy_pad_sound PRODUCT_NAME "Fuzzy Pad Sound")
+juce_add_console_app(fuzzy_pad_sound PRODUCT_NAME "Fuzzy Pad Sound"
+    PLUGINHOST_AU TRUE)   # Mac : AU + les frameworks necessaires (CoreAudioKit...)
 target_sources(fuzzy_pad_sound PRIVATE main.cpp)
+# Plugins VST3 / AU (V5a) : JUCE_PLUGINHOST_* ; la boucle principale fait tourner les messages (fenetres)
+target_compile_definitions(fuzzy_pad_sound PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1
+    JUCE_PLUGINHOST_LADSPA=0 JUCE_PLUGINHOST_LV2=0)
 target_compile_definitions(fuzzy_pad_sound PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
     JUCE_USE_MP3AUDIOFORMAT=1)   # MP3 lu directement (sur Mac, le decodeur du systeme le lit deja)
+if(APPLE)   # (au cas ou) frameworks des plugins AU et de leurs fenetres
+    target_link_libraries(fuzzy_pad_sound PRIVATE "-framework CoreAudioKit" "-framework AudioUnit" "-framework AudioToolbox" "-framework Cocoa")
+endif()
 target_link_libraries(fuzzy_pad_sound
-    PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_events juce::juce_osc PkgConfig::HIDAPI
+    PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_audio_processors juce::juce_events juce::juce_osc PkgConfig::HIDAPI
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 # Test du moteur sans carte son (cmake -DFUZZY_ENGINE_TESTS=ON) : notes tres rapides -> silence a la fin
 option(FUZZY_ENGINE_TESTS "Compiler les tests du moteur" OFF)
 if(FUZZY_ENGINE_TESTS)
-    juce_add_console_app(engine_tests PRODUCT_NAME "Engine Tests")
+    juce_add_console_app(engine_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Engine Tests")
     target_sources(engine_tests PRIVATE tests/stuck_notes_test.cpp)
     target_compile_definitions(engine_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
-    JUCE_USE_MP3AUDIOFORMAT=1)   # MP3 lu directement (sur Mac, le decodeur du systeme le lit deja)
+    JUCE_USE_MP3AUDIOFORMAT=1 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(engine_tests
-        PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_events juce::juce_osc PkgConfig::HIDAPI
+        PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_audio_processors juce::juce_events juce::juce_osc PkgConfig::HIDAPI
+        PUBLIC juce::juce_recommended_config_flags)
+    # Sons plugins : plugin_tests Plugin.vst3
+    juce_add_console_app(plugin_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Plugin Tests")
+    target_sources(plugin_tests PRIVATE tests/plugin_test.cpp)
+    target_compile_definitions(plugin_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(plugin_tests
+        PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_audio_processors juce::juce_events juce::juce_osc PkgConfig::HIDAPI
         PUBLIC juce::juce_recommended_config_flags)
     # Instruments SFZ / Decent Sampler : instrument_tests fichier.sfz [notes]
-    juce_add_console_app(instrument_tests PRODUCT_NAME "Instrument Tests")
+    juce_add_console_app(instrument_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Instrument Tests")
     target_sources(instrument_tests PRIVATE tests/instrument_test.cpp)
-    target_compile_definitions(instrument_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1)
+    target_compile_definitions(instrument_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(instrument_tests
-        PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_events juce::juce_osc PkgConfig::HIDAPI
+        PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_audio_processors juce::juce_events juce::juce_osc PkgConfig::HIDAPI
         PUBLIC juce::juce_recommended_config_flags)
 endif()

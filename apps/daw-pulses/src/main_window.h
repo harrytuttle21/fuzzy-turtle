@@ -115,7 +115,14 @@ private:
     void importInstrumentDialog();
     qint64 lastInstrumentWarning = 0;
     mutable QHash<QString, QString> instrumentNames;  // SoundFont : nom du preset (lu une fois)
-    QString choosePreset (const QString& path);       // SoundFont : quel instrument du fichier          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
+    QString choosePreset (const QString& path);       // SoundFont : quel instrument du fichier
+    // Plugins VST3 / AU (V5a) : un instrument plugin par son
+    void loadPluginDialog (int pad);
+    QWidget* prefPlugins();
+    // done (erreur) : "" = la recherche est allee au bout
+    void scanPlugins (std::function<void (const QString&)> progress, std::function<void (const QString&)> done);
+    bool savePluginStates (const QString& projectFolder);   // etats des plugins -> NOM.fuzzy/plugins
+    int pendingPluginWindow = -1;                    // son dont la fenetre s'ouvre une fois charge          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
 
     // Projets .fuzzy (menu File)
     void newProject();

@@ -26,6 +26,7 @@
 #include "piano_keys.h"
 #include "transport.h"
 #include "instrument_format.h"
+#include "plugins.h"
 
 #include <QAbstractSpinBox>
 #include <QApplication>
@@ -56,6 +57,9 @@
 #include <QTextDocument>
 #include <QRandomGenerator>
 #include <QDateTime>
+#include <QPointer>
+#include <QEventLoop>
+#include <QProcess>
 #include <set>
 #include <QRadioButton>
 #include <QTimer>
@@ -504,7 +508,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     // Menu Settings bien visible, une entree par page
     auto* settingsMenu = menuBar()->addMenu (tr ("&Settings"));
     settingsMenu->addAction (tr ("General..."), this, [this] { openSettings (-1); })->setMenuRole (QAction::NoRole);
-    const QStringList pages { tr ("Audio..."), tr ("MIDI..."), tr ("Colors..."), tr ("Keys..."), tr ("Hardware...") };
+    const QStringList pages { tr ("Audio..."), tr ("MIDI..."), tr ("Colors..."), tr ("Keys..."), tr ("Hardware..."), tr ("Plugins...") };
     for (int i = 0; i < pages.size(); ++i)
     {
         auto* a = settingsMenu->addAction (pages[i]);
@@ -674,6 +678,10 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         menu.addSeparator();
         auto* load = menu.addAction (tr ("Load Sample..."));
         load->setEnabled (! many);
+        auto* loadPlugin = menu.addAction (tr ("Load Instrument Plugin..."));   // VST3 / AU
+        loadPlugin->setEnabled (! many);
+        auto* pluginWindow = menu.addAction (tr ("Open Plugin Window"));
+        pluginWindow->setEnabled (! many && plugins::isPluginSound (state.samples[i]));
         // Copier / couper / coller les sons (aussi vers un autre groupe)
         menu.addSeparator();
         auto* copySound = menu.addAction (many ? tr ("Copy %1 Sounds").arg (targets.size()) : tr ("Copy Sound"));
@@ -733,6 +741,10 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
             editLoop (pad);
         else if (chosen == load)
             loadSampleDialog (pad);
+        else if (chosen == loadPlugin)
+            loadPluginDialog (pad);
+        else if (chosen == pluginWindow)
+            engine->editPlugin (g, pad);
         else if (chosen && chosen == remove)
         {
             rememberSounds (undoPads, {}, "Remove sample");
@@ -847,6 +859,23 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     connect (engine, &EngineLink::stateChanged, this, [this] { if (! midiSetupSent) sendMidiSetup(); });
     connect (engine, &EngineLink::stopped, this, [this] { midiSetupSent = false; });
     connect (engine, &EngineLink::midiNote, this, &MainWindow::onMidiNote);
+    connect (engine, &EngineLink::pluginLoaded, this, [this] (int g, int snd, const QString& name, const QString& error)
+    {
+        const int slot = g * 16 + snd - 1;
+        if (! error.isEmpty())
+        {
+            QMessageBox::warning (this, tr ("Plugin"), tr ("%1 (%2 %3) could not be opened:\n%4")
+                                      .arg (name.isEmpty() ? tr ("The plugin") : name, groupName (g)).arg (snd, 2, 10, QChar ('0')).arg (error));
+            pendingPluginWindow = -1;
+            return;
+        }
+        statusBar()->showMessage (tr ("Plugin %1 loaded on %2 %3").arg (name, groupName (g)).arg (snd, 2, 10, QChar ('0')), 3000);
+        if (slot == pendingPluginWindow)             // nouveau plugin : sa fenetre s'ouvre
+        {
+            pendingPluginWindow = -1;
+            engine->editPlugin (g, snd);
+        }
+    });
     connect (engine, &EngineLink::instrumentLoaded, this, [this] (int g, int snd, int zones, double mb, const QStringList& missing, const QString& error)
     {
         const QString name = padName (g, snd);
@@ -1763,9 +1792,10 @@ void MainWindow::openSettings (int page)
     dialog.addPage (prefMidi(), tr ("MIDI"));
     dialog.addPage (prefMidiLearn(), tr ("MIDI Learn"));
     dialog.addPage (prefHardware(), tr ("Hardware"));
+    dialog.addPage (prefPlugins(), tr ("Plugins"));
     dialog.resize (880, 560);
     // Menu Settings : Audio..., MIDI..., Colors..., Keys...
-    dialog.showPage (QStringList { tr ("Audio"), tr ("MIDI"), tr ("Colors"), tr ("Keys"), tr ("Hardware") }.value (page, tr ("General")));
+    dialog.showPage (QStringList { tr ("Audio"), tr ("MIDI"), tr ("Colors"), tr ("Keys"), tr ("Hardware"), tr ("Plugins") }.value (page, tr ("General")));
     if (page < 0)
         dialog.showPage (tr ("General"));
     dialog.exec();
@@ -3107,6 +3137,7 @@ bool MainWindow::saveProject()
 {
     if (project.file.isEmpty())
         return saveProjectAs();
+    savePluginStates (QFileInfo (project.file).absolutePath());   // reglages des plugins (avant le projet)
     project.fromApp (sequencer, state, bpmBox->value());
     QString error;
     // Enregistre dans le dossier du projet ouvert (meme s'il n'est pas dans le dossier par defaut)
@@ -3158,7 +3189,7 @@ bool MainWindow::saveProjectAs (bool withSamples)
         {
             if (sample.isEmpty() || QFileInfo (sample).absolutePath() == QDir (folder + "/samples").absolutePath())
                 continue;
-            if (session::isInstrumentPath (sample))  // instrument : reste dans son dossier (ses samples a cote)
+            if (session::isInstrumentPath (sample) || plugins::isPluginSound (sample))   // instrument / plugin : a part
                 continue;
             if (! copied.contains (sample))
             {
@@ -3184,6 +3215,7 @@ bool MainWindow::saveProjectAs (bool withSamples)
     }
     const QString oldName = project.name;
     project.name = name;
+    savePluginStates (folder);                       // reglages des plugins (avant le projet)
     project.fromApp (sequencer, state, bpmBox->value());
     QString error;
     if (! project.save (dir, error))
@@ -3807,6 +3839,11 @@ QWidget* MainWindow::muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bo
 QString MainWindow::padName (int group, int sound) const
 {
     const QString& path = state.samples[(size_t) (group * 16 + sound - 1)];
+    if (plugins::isPluginSound (path))                // plugin VST3 / AU
+    {
+        const QString name = plugins::nameOf (path);
+        return name.isEmpty() ? tr ("Plugin") : name;
+    }
     if (session::isInstrumentPath (path))             // instrument (kit : + la note)
     {
         const int key = fzinst::instrumentKey (path.toStdString());
@@ -9578,4 +9615,208 @@ void MainWindow::importInstrument (const QString& chosen, int pad)
     syncSamples();
     refreshAll();
     toast (QString ("KIT %1: %2 PADS").arg (name.toUpper()).arg (placed));
+}
+
+// --- Plugins VST3 / AU (V5a) ------------------------------------------------------------------
+void MainWindow::scanPlugins (std::function<void (const QString&)> progress, std::function<void (const QString&)> done)
+{
+    // Le moteur cherche les plugins dans un processus a part. S'il plante sur un plugin, on
+    // relance : ce plugin est saute (fichier .dead), jusqu'a 8 fois.
+    const QString program = EngineLink::findEngine();
+    if (program.isEmpty())
+    {
+        done (tr ("The sound engine (fuzzy_pad_sound) was not found: is it compiled? "
+                  "(cmake --build prototypes/pad-sound/build)"));
+        return;
+    }
+    QDir().mkpath (QFileInfo (plugins::listFile()).absolutePath());
+    auto attempts = std::make_shared<int> (0);
+    auto run = std::make_shared<std::function<void()>>();
+    *run = [this, program, progress, done, attempts, run]
+    {
+        auto* p = new QProcess (this);
+        auto finished = std::make_shared<bool> (false);
+        connect (p, &QProcess::readyReadStandardOutput, this, [p, progress, finished]
+        {
+            for (const QString& line : QString::fromUtf8 (p->readAllStandardOutput()).split ('\n', Qt::SkipEmptyParts))
+                if (line.startsWith ("SCAN "))
+                    progress (tr ("Checking %1").arg (QFileInfo (line.mid (5).trimmed()).fileName()));
+                else if (line.startsWith ("DONE"))
+                    *finished = true;
+        });
+        connect (p, &QProcess::errorOccurred, this, [p, done] (QProcess::ProcessError e)
+        {
+            if (e == QProcess::FailedToStart)
+            {
+                p->deleteLater();
+                done (tr ("The sound engine could not be started for the search."));
+            }
+        });
+        connect (p, &QProcess::finished, this, [p, progress, done, attempts, run, finished] (int code, QProcess::ExitStatus status)
+        {
+            p->deleteLater();
+            if (*finished)
+            {
+                done ({});
+                return;
+            }
+            if ((status == QProcess::CrashExit || code != 0) && ++*attempts < 8)
+            {
+                progress (tr ("A plugin crashed during the check: it is skipped, the search goes on..."));
+                (*run)();
+                return;
+            }
+            done (tr ("The search stopped before the end (code %1). Is the sound engine up to date?").arg (code));
+        });
+        p->start (program, { "--scan-plugins", plugins::listFile() });
+    };
+    (*run)();
+}
+
+QWidget* MainWindow::prefPlugins()
+{
+    auto* page = new QWidget;
+    auto* col = new QVBoxLayout (page);
+    auto* title = new QLabel (tr ("Instrument plugins (VST3, and AU on the Mac). Effects: next version."));
+    title->setStyleSheet ("font-weight: bold;");
+    col->addWidget (title);
+    auto* list = new QTreeWidget;
+    list->setHeaderLabels ({ tr ("Plugin"), tr ("Maker"), tr ("Format"), tr ("Type") });
+    list->setRootIsDecorated (false);
+    auto fill = [list]
+    {
+        list->clear();
+        for (const auto& p : plugins::load())
+            list->addTopLevelItem (new QTreeWidgetItem ({ p.name, p.maker, p.format, p.instrument ? tr ("Instrument") : tr ("Effect") }));
+        list->resizeColumnToContents (0);
+    };
+    fill();
+    col->addWidget (list, 1);
+    auto* row = new QHBoxLayout;
+    auto* scan = new QPushButton (tr ("Scan for plugins"));
+    auto* status = new QLabel (tr ("%1 plugin(s) found. Scan again after installing a plugin.").arg (list->topLevelItemCount()));
+    status->setObjectName ("hint");
+    status->setWordWrap (true);
+    row->addWidget (scan);
+    row->addWidget (status, 1);
+    col->addLayout (row);
+    QPointer<QLabel> statusPtr (status);
+    QPointer<QPushButton> scanPtr (scan);
+    connect (scan, &QPushButton::clicked, page, [this, scan, status, fill, list, statusPtr, scanPtr]
+    {
+        scan->setEnabled (false);
+        status->setText (tr ("Searching... (this can take a few minutes the first time)"));
+        scanPlugins ([statusPtr] (const QString& text) { if (statusPtr) statusPtr->setText (text); },
+                     [statusPtr, scanPtr, fill, list] (const QString& error)
+                     {
+                         if (! statusPtr) return;
+                         fill();
+                         statusPtr->setText (error.isEmpty() ? tr ("%1 plugin(s) found.").arg (list->topLevelItemCount()) : error);
+                         scanPtr->setEnabled (true);
+                     });
+    });
+    return page;
+}
+
+void MainWindow::loadPluginDialog (int pad)
+{
+    QList<plugins::Info> found;
+    for (const auto& p : plugins::load())
+        if (p.instrument)
+            found << p;
+    if (found.isEmpty())
+    {
+        if (QMessageBox::question (this, tr ("Load Instrument Plugin"),
+                                   tr ("No instrument plugin known yet. Search the plugins installed on this computer now?"))
+            == QMessageBox::Yes)
+            openSettings (5);                         // Settings > Plugins
+        return;
+    }
+    QDialog dialog (this);
+    dialog.setWindowTitle (tr ("Instrument plugin for pad %1 of group %2").arg (pad).arg (groupName (state.group)));
+    dialog.resize (480, 480);
+    auto* col = new QVBoxLayout (&dialog);
+    auto* search = new QLineEdit;
+    search->setPlaceholderText (tr ("Search"));
+    search->setClearButtonEnabled (true);
+    auto* list = new QListWidget;
+    for (int k = 0; k < found.size(); ++k)
+    {
+        auto* item = new QListWidgetItem (QString ("%1   (%2, %3)").arg (found[k].name, found[k].maker, found[k].format));
+        item->setData (Qt::UserRole, k);
+        list->addItem (item);
+    }
+    list->setCurrentRow (0);
+    connect (search, &QLineEdit::textChanged, &dialog, [list] (const QString& t)
+    {
+        for (int i = 0; i < list->count(); ++i)
+            list->item (i)->setHidden (! t.isEmpty() && ! list->item (i)->text().contains (t, Qt::CaseInsensitive));
+    });
+    auto* buttons = new QDialogButtonBox (QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect (list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
+    col->addWidget (search);
+    col->addWidget (list, 1);
+    col->addWidget (buttons);
+    if (dialog.exec() != QDialog::Accepted || ! list->currentItem())
+        return;
+    const plugins::Info& chosen = found[list->currentItem()->data (Qt::UserRole).toInt()];
+    const QString file = plugins::newSound (chosen);
+    if (file.isEmpty())
+        return;
+    const int g = state.group;
+    rememberSounds ({ { g, pad } }, {}, tr ("Load plugin"));
+    state.playMode[(size_t) session::State::index (g, pad)] = session::State::Gate;   // la note tient
+    pendingPluginWindow = g * 16 + pad - 1;
+    setPadSample (g, pad, file, false);
+    selectSound (pad);
+    toast ("PLUGIN " + chosen.name.toUpper() + ": PLAY IT WITH THE KEYBOARD");
+}
+
+bool MainWindow::savePluginStates (const QString& projectFolder)
+{
+    // Chaque son plugin : son etat actuel dans NOM.fuzzy/plugins/A-05.fzplugin (le moteur l'ecrit)
+    if (! engine->running())
+        return true;
+    QHash<QString, int> waiting;                     // fichier -> son
+    for (int g = 0; g < kGroups; ++g)
+        for (int p = 1; p <= 16; ++p)
+        {
+            const size_t i = (size_t) session::State::index (g, p);
+            if (! plugins::isPluginSound (state.samples[i]))
+                continue;
+            const QString target = projectFolder + QString ("/plugins/%1-%2.fzplugin").arg (groupName (g)).arg (p, 2, 10, QChar ('0'));
+            QDir().mkpath (projectFolder + "/plugins");
+            waiting.insert (target, (int) i);
+            engine->savePlugin (g, p, target);
+        }
+    if (waiting.isEmpty())
+        return true;
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot (true);
+    connect (&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    int failed = 0;
+    auto conn = connect (engine, &EngineLink::pluginSaved, &loop, [&] (int, int, const QString& file, bool ok)
+    {
+        if (! waiting.contains (file))
+            return;
+        const int i = waiting.take (file);
+        if (ok)
+        {
+            state.samples[(size_t) i] = file;        // le son pointe sur le fichier du projet
+            sentSamples[(size_t) i] = file;          // deja charge : pas de rechargement
+        }
+        else
+            ++failed;
+        if (waiting.isEmpty())
+            loop.quit();
+    });
+    timeout.start (5000);
+    loop.exec();
+    disconnect (conn);
+    if (failed || ! waiting.isEmpty())
+        QMessageBox::warning (this, tr ("Save Project"), tr ("The settings of %1 plugin(s) could not be saved.").arg (failed + waiting.size()));
+    return failed == 0 && waiting.isEmpty();
 }

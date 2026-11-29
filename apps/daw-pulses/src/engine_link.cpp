@@ -209,6 +209,16 @@ void EngineLink::setMidi (const QString& input, const QString& output, int clock
     send (fuzzy::osc::message ("/fuzzy/proto/midi/set", { input, output, clock, startStop ? 1 : 0, thru ? 1 : 0 }));
 }
 
+void EngineLink::editPlugin (int group, int sound) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/plugin/edit", { group, sound }));
+}
+
+void EngineLink::savePlugin (int group, int sound, const QString& file) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/plugin/save", { group, sound, file }));
+}
+
 void EngineLink::setTransport (bool playing, double bpm) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/transport", { playing ? 1 : 0, (float) bpm }));
@@ -267,6 +277,10 @@ void EngineLink::readReplies()
             midi.clockBpm = a[6].toDouble();
             emit midiStateChanged();
         }
+        else if (address == "/fuzzy/proto/plugin/loaded" && a.size() >= 4)
+            emit pluginLoaded (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toString());
+        else if (address == "/fuzzy/proto/plugin/saved" && a.size() >= 4)
+            emit pluginSaved (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toInt() != 0);
         else if (address == "/fuzzy/proto/instrument" && a.size() >= 6)
             emit instrumentLoaded (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toDouble(),
                                    a[4].toString().split ('\n', Qt::SkipEmptyParts), a[5].toString());

@@ -73,6 +73,9 @@ public:
     // MIDI (Settings > MIDI) : ports, horloge (0 non, 1 envoyer, 2 recevoir), Start / Stop, Thru
     void setMidi (const QString& input, const QString& output, int clock, bool startStop, bool thru) const;
     void setTransport (bool playing, double bpm) const;   // horloge MIDI envoyee
+    // Plugins (V5a) : fenetre du plugin, etat enregistre dans son fichier .fzplugin
+    void editPlugin (int group, int sound) const;
+    void savePlugin (int group, int sound, const QString& file) const;
     // Groupe joue par un instrument MIDI externe : canal 1-16 (0 = sons de l'app)
     void setMidiOutChannel (int group, int channel) { if (group >= 0 && group < 16) midiOutCh[(size_t) group] = channel; }
     int midiOutChannel (int group) const { return group >= 0 && group < 16 ? midiOutCh[(size_t) group].load() : 0; }
@@ -92,6 +95,8 @@ signals:
     void midiTransport (bool play);               // Start / Stop recu
     // Instrument SFZ / Decent Sampler charge : zones jouables, Mo, fichiers manquants, erreur
     void instrumentLoaded (int group, int sound, int zones, double megabytes, const QStringList& missing, const QString& error);
+    void pluginLoaded (int group, int sound, const QString& name, const QString& error);
+    void pluginSaved (int group, int sound, const QString& file, bool ok);
 
 private:
     void send (const QByteArray& packet) const;
