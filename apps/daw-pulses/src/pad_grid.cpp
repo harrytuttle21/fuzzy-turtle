@@ -211,7 +211,7 @@ namespace {
 // Fichiers audio parmi ce qui est glisse (WAV, AIFF, FLAC, Ogg, MP3, et sur Mac M4A / AAC)
 QStringList audioFiles (const QMimeData* mime)
 {
-    static const QStringList exts { "wav", "aif", "aiff", "flac", "ogg", "mp3", "m4a", "aac", "caf", "sfz", "dspreset" };   // + instruments
+    static const QStringList exts { "wav", "aif", "aiff", "flac", "ogg", "mp3", "m4a", "aac", "caf", "sfz", "dspreset", "sf2", "sf3" };   // + instruments
     QStringList out;
     for (const QUrl& u : mime->urls())
         if (u.isLocalFile() && exts.contains (QFileInfo (u.toLocalFile()).suffix().toLower()))

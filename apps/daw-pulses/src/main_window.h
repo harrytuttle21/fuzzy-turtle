@@ -113,7 +113,9 @@ private:
     // Instruments SFZ / Decent Sampler : un son melodique, ou un kit sur les 16 pads (choisi a l'import)
     void importInstrument (const QString& path, int pad);
     void importInstrumentDialog();
-    qint64 lastInstrumentWarning = 0;          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
+    qint64 lastInstrumentWarning = 0;
+    mutable QHash<QString, QString> instrumentNames;  // SoundFont : nom du preset (lu une fois)
+    QString choosePreset (const QString& path);       // SoundFont : quel instrument du fichier          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
 
     // Projets .fuzzy (menu File)
     void newProject();

@@ -366,7 +366,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     fileMenu->addAction (tr ("Import Group..."), this, [this] { importGroup(); });
     fileMenu->addSeparator();
     fileMenu->addSeparator();
-    fileMenu->addAction (tr ("Import Instrument (SFZ, Decent Sampler)..."), this, [this] { importInstrumentDialog(); });
+    fileMenu->addAction (tr ("Import Instrument (SFZ, Decent Sampler, SoundFont)..."), this, [this] { importInstrumentDialog(); });
     fileMenu->addAction (tr ("Import MIDI..."), this, [this]
     {
         QSettings settings;
@@ -3810,7 +3810,15 @@ QString MainWindow::padName (int group, int sound) const
     if (session::isInstrumentPath (path))             // instrument (kit : + la note)
     {
         const int key = fzinst::instrumentKey (path.toStdString());
-        const QString name = QFileInfo (session::instrumentFile (path)).completeBaseName();
+        QString name = QFileInfo (session::instrumentFile (path)).completeBaseName();
+        if (path.contains ("#preset="))               // SoundFont : le nom du preset
+        {
+            const QString file = path.section ("#key=", 0, 0);
+            if (! instrumentNames.contains (file))
+                instrumentNames.insert (file, QString::fromStdString (fzinst::load (file.toStdString()).name));
+            if (! instrumentNames.value (file).isEmpty())
+                name = instrumentNames.value (file);
+        }
         return key >= 0 ? QString ("%1 %2").arg (session::noteName (key), name) : name;
     }
     if (! path.isEmpty())
@@ -3875,7 +3883,7 @@ void MainWindow::loadSampleDialog (int pad)
     QSettings settings;
     const QString path = QFileDialog::getOpenFileName (this, tr ("Load Sample on pad %1").arg (pad, 2, 10, QChar ('0')),
                                                        settings.value ("sampleDir").toString(),
-                                                       tr ("Audio files and instruments (*.wav *.aif *.aiff *.flac *.ogg *.mp3 *.m4a *.aac *.caf *.sfz *.dspreset)"));
+                                                       tr ("Audio files and instruments (*.wav *.aif *.aiff *.flac *.ogg *.mp3 *.m4a *.aac *.caf *.sfz *.dspreset *.sf2 *.sf3)"));
     if (path.isEmpty())
         return;
     settings.setValue ("sampleDir", QFileInfo (path).absolutePath());
@@ -9415,20 +9423,73 @@ void MainWindow::importInstrumentDialog()
 {
     QSettings settings;
     const QString path = QFileDialog::getOpenFileName (this, tr ("Import Instrument"), settings.value ("instrumentDir", settings.value ("sampleDir")).toString(),
-                                                       tr ("Instruments (*.sfz *.dspreset)"));
+                                                       tr ("Instruments (*.sfz *.dspreset *.sf2 *.sf3)"));
     if (path.isEmpty())
         return;
     settings.setValue ("instrumentDir", QFileInfo (path).absolutePath());
     importInstrument (path, state.sound);
 }
 
-void MainWindow::importInstrument (const QString& path, int pad)
+QString MainWindow::choosePreset (const QString& path)
 {
+    // SoundFont : souvent plusieurs instruments (General MIDI : plus de 128) ; on en choisit un
+    const auto presets = fzinst::listPresets (path.toStdString());
+    if (presets.empty())
+        return path;                                  // illisible : l'erreur viendra ensuite
+    if (presets.size() == 1)
+        return path + QString ("#preset=%1:%2").arg (presets[0].bank).arg (presets[0].program);
+    QDialog dialog (this);
+    dialog.setWindowTitle (tr ("Choose an instrument in %1").arg (QFileInfo (path).fileName()));
+    dialog.resize (460, 520);
+    auto* col = new QVBoxLayout (&dialog);
+    auto* search = new QLineEdit;
+    search->setPlaceholderText (tr ("Search (name, or number)"));
+    search->setClearButtonEnabled (true);
+    auto* list = new QListWidget;
+    for (const auto& p : presets)
+    {
+        const QString bank = p.bank == 128 ? tr ("Drums  ") : p.bank > 0 ? tr ("Bank %1  ").arg (p.bank) : QString();
+        auto* item = new QListWidgetItem (QString ("%1%2   %3").arg (bank).arg (p.program + 1, 3, 10, QChar ('0'))
+                                             .arg (QString::fromStdString (p.name)));   // numero 1-128 (comme en General MIDI)
+        item->setData (Qt::UserRole, QString ("%1:%2").arg (p.bank).arg (p.program));
+        list->addItem (item);
+    }
+    list->setCurrentRow (0);
+    connect (search, &QLineEdit::textChanged, &dialog, [list] (const QString& t)
+    {
+        for (int i = 0; i < list->count(); ++i)
+            list->item (i)->setHidden (! t.isEmpty() && ! list->item (i)->text().contains (t, Qt::CaseInsensitive));
+    });
+    auto* hint = new QLabel (tr ("%1 instruments in this SoundFont. Bank 128 = drum kits.").arg (presets.size()));
+    hint->setObjectName ("hint");
+    auto* buttons = new QDialogButtonBox (QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect (list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
+    col->addWidget (search);
+    col->addWidget (list, 1);
+    col->addWidget (hint);
+    col->addWidget (buttons);
+    if (dialog.exec() != QDialog::Accepted || ! list->currentItem())
+        return {};
+    return path + "#preset=" + list->currentItem()->data (Qt::UserRole).toString();
+}
+
+void MainWindow::importInstrument (const QString& chosen, int pad)
+{
+    QString path = chosen;
+    const QString lowerPath = path.section ('#', 0, 0).toLower();
+    if ((lowerPath.endsWith (".sf2") || lowerPath.endsWith (".sf3")) && ! path.contains ("#preset="))
+    {
+        path = choosePreset (path);
+        if (path.isEmpty())
+            return;
+    }
     const fzinst::Instrument inst = fzinst::load (path.toStdString());
-    const QString name = QFileInfo (path).completeBaseName();
+    const QString name = path.contains ("#preset=") ? QString::fromStdString (inst.name) : QFileInfo (path.section ('#', 0, 0)).completeBaseName();
     if (inst.empty())
     {
-        QMessageBox::warning (this, tr ("Import Instrument"), tr ("%1: %2").arg (QFileInfo (path).fileName(), QString::fromStdString (inst.error)));
+        QMessageBox::warning (this, tr ("Import Instrument"), tr ("%1: %2").arg (QFileInfo (path.section ('#', 0, 0)).fileName(), QString::fromStdString (inst.error)));
         return;
     }
     const std::vector<int> keys = inst.keys();

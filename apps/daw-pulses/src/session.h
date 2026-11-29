@@ -86,7 +86,7 @@ inline int defaultNote (int sound)
 inline bool isInstrumentPath (const QString& path)
 {
     const QString p = path.section ('#', 0, 0).toLower();
-    return p.endsWith (".sfz") || p.endsWith (".dspreset");
+    return p.endsWith (".sfz") || p.endsWith (".dspreset") || p.endsWith (".sf2") || p.endsWith (".sf3");
 }
 inline QString instrumentFile (const QString& path) { return path.section ('#', 0, 0); }
 
