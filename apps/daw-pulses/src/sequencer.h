@@ -143,6 +143,7 @@ public:
     std::array<int, session::kGroups> currentCombo() const;   // ce qui joue (ou jouera) par groupe
     void launchScene (int index, bool playing);
     int currentScene() const;
+    int queuedScene() const;                             // scene en attente (-1 : aucune)
     void setCurrentScene (int index);                    // -1 = aucune
 
     // --- Morceau (Song)
@@ -188,6 +189,7 @@ private:
     std::array<bool, session::kGroups> off {};
     std::array<Scene, kPatternSlots> scenes;
     int sceneNow = -1;
+    int sceneQueued = -1;                                // scene lancee en lecture : attend la fin des patterns
     std::vector<SongEntry> entries;
     bool songOn = false, loopOn = true, songEnded = false;
     int songPos = 0, songRows = 0, songLen = 16, songStart = 0;

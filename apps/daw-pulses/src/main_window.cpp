@@ -55,6 +55,9 @@
 #include <QTextDocument>
 #include <QRandomGenerator>
 #include <QDateTime>
+#include <QFormLayout>
+#include <QTreeWidget>
+#include <QColorDialog>
 #include <QActionGroup>
 #include <QWidgetAction>
 #include <QFileDialog>
@@ -110,6 +113,9 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         g = 0;
 
     QSettings settings;
+    for (int g = 0; g < kGroups; ++g)                // Settings > Colors : couleurs des groupes
+        if (const QString c = settings.value (QString ("colors/group%1").arg (g)).toString(); ! c.isEmpty())
+            customGroupColors()[(size_t) g] = QColor (c);
     engine = new EngineLink (this);
     transport = new Transport (*engine, sequencer, state, this);
     transport->setBpm (settings.value ("bpm", 120).toDouble());
@@ -330,7 +336,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     auto* settingsAction = new QAction (tr ("Settings..."), this);
     settingsAction->setMenuRole (QAction::PreferencesRole);
     settingsAction->setShortcut (QKeySequence::Preferences);
-    connect (settingsAction, &QAction::triggered, this, [this] { openSettings (0); });
+    connect (settingsAction, &QAction::triggered, this, [this] { openSettings (-1); });   // General
     auto* fileMenu = menuBar()->addMenu (tr ("&File"));
     auto addFile = [this, fileMenu] (const QString& text, QKeySequence key, auto slot)
     {
@@ -465,7 +471,13 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         if (QSettings().contains ("layout/default"))  // « Save as Default » : la sienne
             defaultLayout = QSettings().value ("layout/default").toByteArray();
         QSettings s;
-        if (s.contains ("windowState"))
+        // Settings > Layout : au demarrage, la derniere disposition, ma vue par defaut, ou celle d'usine
+        const QString startWith = s.value ("layout/startWith", "last").toString();
+        if (startWith == "default")
+            restoreState (defaultLayout, kLayoutVersion);
+        else if (startWith == "factory")
+            restoreState (factoryLayout, kLayoutVersion);
+        else if (s.contains ("windowState"))
             restoreState (s.value ("windowState").toByteArray(), kLayoutVersion);
         if (! s.value ("layout/groupsBlockOpen", false).toBool())
             groupsDock->hide();                      // tout de suite : pas d'apparition avant l'interface
@@ -483,6 +495,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
 
     // Menu Settings bien visible, une entree par page
     auto* settingsMenu = menuBar()->addMenu (tr ("&Settings"));
+    settingsMenu->addAction (tr ("General..."), this, [this] { openSettings (-1); })->setMenuRole (QAction::NoRole);
     const QStringList pages { tr ("Audio..."), tr ("MIDI..."), tr ("Colors..."), tr ("Keys...") };
     for (int i = 0; i < pages.size(); ++i)
     {
@@ -492,7 +505,8 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     }
 
     // --- projet : le dernier ouvert revient au demarrage ; « * » dans le titre si modifie
-    const QString last = settings.value ("lastProject").toString();
+    // (Settings > General : on peut demander de partir d'un projet vide)
+    const QString last = settings.value ("general/reopenLast", true).toBool() ? settings.value ("lastProject").toString() : QString();
     if (last.isEmpty() || ! openProjectFile (last, true))
     {
         project.fromApp (sequencer, state, bpmBox->value());
@@ -1669,9 +1683,222 @@ QWidget* MainWindow::buildTransportBar()
 
 void MainWindow::openSettings (int page)
 {
+    // Settings : General, Audio, Layout, Colors, Keys (puis MIDI et Hardware a venir)
     SettingsDialog dialog (*engine, this);
-    dialog.showPage (page);
+    dialog.addPage (prefGeneral(), tr ("General"), 0);
+    dialog.addPage (prefLayout(), tr ("Layout"), 2);
+    dialog.addPage (prefColors(), tr ("Colors"), 3);
+    dialog.addPage (prefKeys(), tr ("Keys"), 4);
+    // Menu Settings : Audio..., MIDI..., Colors..., Keys...
+    dialog.showPage (QStringList { tr ("Audio"), tr ("MIDI"), tr ("Colors"), tr ("Keys") }.value (page, tr ("General")));
+    if (page < 0)
+        dialog.showPage (tr ("General"));
     dialog.exec();
+}
+
+QWidget* MainWindow::prefGeneral()
+{
+    auto* page = new QWidget;
+    auto* form = new QFormLayout (page);
+    // Dossier des projets
+    auto* dirRow = new QHBoxLayout;
+    auto* dir = new QLineEdit (projectsDir());
+    dir->setReadOnly (true);
+    auto* browse = new QPushButton (tr ("Choose..."));
+    dirRow->addWidget (dir, 1);
+    dirRow->addWidget (browse);
+    connect (browse, &QPushButton::clicked, page, [this, dir, page]
+    {
+        const QString d = QFileDialog::getExistingDirectory (page, tr ("Projects folder"), projectsDir());
+        if (d.isEmpty())
+            return;
+        QSettings().setValue ("projectsDir", d);
+        dir->setText (d);
+    });
+    form->addRow (tr ("Projects folder"), dirRow);
+    auto* reopen = new QCheckBox (tr ("Open the last project at start"));
+    reopen->setChecked (QSettings().value ("general/reopenLast", true).toBool());
+    connect (reopen, &QCheckBox::toggled, page, [] (bool on) { QSettings().setValue ("general/reopenLast", on); });
+    form->addRow (QString(), reopen);
+    // Nouveau projet
+    auto* bpm = new QSpinBox;
+    bpm->setRange (40, 300);
+    bpm->setSuffix (" BPM");
+    bpm->setValue (QSettings().value ("general/newBpm", 120).toInt());
+    connect (bpm, &QSpinBox::valueChanged, page, [] (int v) { QSettings().setValue ("general/newBpm", v); });
+    form->addRow (tr ("New project: tempo"), bpm);
+    auto* len = new QComboBox;
+    for (int l : { 16, 32, 48, 64 })
+        len->addItem (tr ("%1 steps (%2 bar%3)").arg (l).arg (l / 16).arg (l > 16 ? "s" : ""), l);
+    len->setCurrentIndex (std::max (0, len->findData (QSettings().value ("general/newLength", 16).toInt())));
+    connect (len, &QComboBox::activated, page, [len] { QSettings().setValue ("general/newLength", len->currentData().toInt()); });
+    form->addRow (tr ("New project: pattern length"), len);
+    // Vue Scenes par defaut
+    auto* scenes = new QComboBox;
+    scenes->addItems ({ tr ("Grid (Maschine style)"), tr ("Alternative View (table)") });
+    scenes->setCurrentIndex (QSettings().value ("scenes/alternative", false).toBool() ? 1 : 0);
+    connect (scenes, &QComboBox::activated, page, [this, scenes]
+    {
+        QSettings().setValue ("scenes/alternative", scenes->currentIndex() == 1);
+        if (sceneAltBtn)
+            sceneAltBtn->setChecked (scenes->currentIndex() == 1);
+    });
+    form->addRow (tr ("Scenes view"), scenes);
+    return page;
+}
+
+QWidget* MainWindow::prefLayout()
+{
+    auto* page = new QWidget;
+    auto* col = new QVBoxLayout (page);
+    auto* form = new QFormLayout;
+    auto* start = new QComboBox;
+    start->addItems ({ tr ("The layout of the last session"), tr ("My default view"), tr ("The factory view") });
+    const QString mode = QSettings().value ("layout/startWith", "last").toString();
+    start->setCurrentIndex (mode == "default" ? 1 : mode == "factory" ? 2 : 0);
+    connect (start, &QComboBox::activated, page, [start]
+    {
+        QSettings().setValue ("layout/startWith", QStringList { "last", "default", "factory" }[start->currentIndex()]);
+    });
+    form->addRow (tr ("At start, show"), start);
+    col->addLayout (form);
+    auto* info = new QLabel;
+    info->setObjectName ("hint");
+    info->setWordWrap (true);
+    auto refresh = [info]
+    {
+        info->setText (QSettings().contains ("layout/default")
+                           ? tr ("Your own default view is saved (View menu > Default).")
+                           : tr ("No default view of your own yet: the default view is the factory one."));
+    };
+    refresh();
+    auto* save = new QPushButton (tr ("Save the current layout as my default view"));
+    auto* apply = new QPushButton (tr ("Show my default view now"));
+    auto* factory = new QPushButton (tr ("Reset my default view to the factory one"));
+    connect (save, &QPushButton::clicked, page, [this, refresh]
+    {
+        defaultLayout = saveState (kLayoutVersion);
+        QSettings().setValue ("layout/default", defaultLayout);
+        toast ("THIS LAYOUT IS NOW THE DEFAULT VIEW");
+        refresh();
+    });
+    connect (apply, &QPushButton::clicked, page, [this] { applyView ("Default"); });
+    connect (factory, &QPushButton::clicked, page, [this, refresh]
+    {
+        QSettings().remove ("layout/default");
+        defaultLayout = factoryLayout;
+        applyView ("Default");
+        toast ("DEFAULT VIEW: FACTORY LAYOUT");
+        refresh();
+    });
+    for (auto* b : { save, apply, factory })
+        col->addWidget (b);
+    col->addWidget (info);
+    col->addStretch (1);
+    return page;
+}
+
+QWidget* MainWindow::prefColors()
+{
+    // Couleur de chaque groupe : partout dans l'appli, sur la Maschine et dans le projet (pilote)
+    auto* page = new QWidget;
+    auto* grid = new QGridLayout (page);
+    auto buttons = std::make_shared<std::array<QPushButton*, 16>>();
+    auto paint = [this, buttons]
+    {
+        for (int g = 0; g < kGroups; ++g)
+        {
+            const QColor c = groupColor (g);
+            (*buttons)[(size_t) g]->setText (groupTitle (state, g));
+            (*buttons)[(size_t) g]->setStyleSheet (QString ("QPushButton { background: %1; color: %2; font-weight: bold; border: 1px solid #222; padding: 6px; }")
+                                                       .arg (c.name(), c.lightness() > 140 ? "#111" : "#fff"));
+        }
+    };
+    auto changed = [this, paint]
+    {
+        QSettings s;
+        for (int g = 0; g < kGroups; ++g)
+        {
+            const QColor c = customGroupColors()[(size_t) g];
+            c.isValid() ? s.setValue (QString ("colors/group%1").arg (g), c.name()) : s.remove (QString ("colors/group%1").arg (g));
+        }
+        paint();
+        refreshAll();
+        refreshMuteSolo();
+        refreshMaschine();
+        for (auto* w : findChildren<QWidget*>())
+            w->update();
+    };
+    for (int g = 0; g < kGroups; ++g)
+    {
+        auto* b = new QPushButton;
+        (*buttons)[(size_t) g] = b;
+        b->setToolTip (tr ("Click = choose a color"));
+        connect (b, &QPushButton::clicked, page, [g, page, changed]
+        {
+            const QColor c = QColorDialog::getColor (groupColor (g), page, groupName (g));
+            if (! c.isValid())
+                return;
+            customGroupColors()[(size_t) g] = c;
+            changed();
+        });
+        auto* reset = new QPushButton (tr ("Reset"));
+        connect (reset, &QPushButton::clicked, page, [g, changed] { customGroupColors()[(size_t) g] = QColor(); changed(); });
+        const int row = g % 8, col = g < 8 ? 0 : 2;
+        grid->addWidget (b, row, col);
+        grid->addWidget (reset, row, col + 1);
+    }
+    auto* all = new QPushButton (tr ("Reset all colors (factory)"));
+    connect (all, &QPushButton::clicked, page, [changed] { customGroupColors().fill (QColor()); changed(); });
+    grid->addWidget (all, 8, 0, 1, 4);
+    auto* hint = new QLabel (tr ("The Maschine lights take the closest of its 16 colors."));
+    hint->setObjectName ("hint");
+    grid->addWidget (hint, 9, 0, 1, 4);
+    paint();
+    return page;
+}
+
+QWidget* MainWindow::prefKeys()
+{
+    auto* page = new QWidget;
+    auto* col = new QVBoxLayout (page);
+    auto* form = new QFormLayout;
+    auto* lay = new QComboBox;
+    lay->addItems ({ "AZERTY", "QWERTY" });
+    lay->setCurrentText (layoutBox ? layoutBox->currentText() : QSettings().value ("layout", "AZERTY").toString());
+    connect (lay, &QComboBox::activated, page, [this, lay]
+    {
+        if (layoutBox)
+            layoutBox->setCurrentText (lay->currentText());   // comme le choix de l'onglet Keyboard
+        QSettings().setValue ("layout", lay->currentText());
+    });
+    form->addRow (tr ("Computer keyboard (to play notes)"), lay);
+    col->addLayout (form);
+    // Tous les raccourcis des menus (lecture seule pour l'instant)
+    auto* list = new QTreeWidget;
+    list->setHeaderLabels ({ tr ("Menu / action"), tr ("Shortcut") });
+    list->setRootIsDecorated (false);
+    std::function<void (QMenu*, const QString&)> walk = [&walk, list] (QMenu* m, const QString& path)
+    {
+        emit m->aboutToShow();                       // menus remplis a l'ouverture
+        for (QAction* a : m->actions())
+        {
+            if (a->menu())
+                walk (a->menu(), path + " > " + a->menu()->title().remove ('&'));
+            else if (! a->shortcut().isEmpty())
+                list->addTopLevelItem (new QTreeWidgetItem ({ path + " > " + a->text().remove ('&').trimmed(),
+                                                              a->shortcut().toString (QKeySequence::NativeText) }));
+        }
+    };
+    for (QAction* a : menuBar()->actions())
+        if (a->menu())
+            walk (a->menu(), a->menu()->title().remove ('&'));
+    list->resizeColumnToContents (0);
+    col->addWidget (list, 1);
+    auto* hint = new QLabel (tr ("Changing the shortcuts will come later. Space = play / stop, Delete = erase."));
+    hint->setObjectName ("hint");
+    col->addWidget (hint);
+    return page;
 }
 
 QWidget* MainWindow::buildKeyboardPanel()
@@ -2740,7 +2967,10 @@ void MainWindow::newProject()
     state.resetSounds();
     syncSamples();
     state.masterVolume = 100;
-    bpmBox->setValue (120);
+    bpmBox->setValue (QSettings().value ("general/newBpm", 120).toInt());   // Settings > General
+    if (const int len = QSettings().value ("general/newLength", 16).toInt(); len != sequencer.patternLength (0))
+        for (int g = 0; g < kGroups; ++g)
+            sequencer.setPatternLength (g, len);
     project.fromApp (sequencer, state, bpmBox->value());
     project.markSaved();
     clearHistory();
@@ -5000,6 +5230,11 @@ MainWindow::SoundCopy MainWindow::takeSound (int g, int p) const
     s.loopEnd = state.loopEnd[i];
     s.reverse = state.soundReverse[i];
     s.poly = state.poly (g, p);
+    for (size_t w = 0; w < 4; ++w)
+    {
+        s.links[w] = state.linkMask[i][w];
+        s.cuts[w] = state.cutMask[i][w];
+    }
     return s;
 }
 
@@ -5020,6 +5255,23 @@ void MainWindow::putSound (int g, int p, const SoundCopy& s)
     state.loopEnd[i] = s.loopEnd;
     state.soundReverse[i] = s.reverse;
     state.soundPoly[i] = s.poly;
+    for (size_t w = 0; w < 4; ++w)
+    {
+        state.linkMask[i][w] = s.links[w];
+        state.cutMask[i][w] = s.cuts[w];
+    }
+}
+
+void MainWindow::remapSoundRefs (int from, int to, bool swap)
+{
+    // Un son deplace (ou echange) : les liens et coupures des autres sons le suivent
+    for (int i = 0; i < kGroups * 16; ++i)
+        for (auto* m : { &state.linkMask[(size_t) i], &state.cutMask[(size_t) i] })
+        {
+            const bool a = session::State::hasBit (*m, from), b = session::State::hasBit (*m, to);
+            session::State::setBit (*m, to, a);      // deplacer : l'ancien son de la destination disparait
+            session::State::setBit (*m, from, swap && b);
+        }
 }
 
 void MainWindow::emptySound (int g, int p)
@@ -5032,6 +5284,8 @@ void MainWindow::emptySound (int g, int p)
     state.loopEnd[i] = 1.0f;
     state.releaseMs[i] = 150;
     state.resetSoundSettings (i);
+    session::State::clearMask (state.linkMask[i]);   // ni liens ni coupures
+    session::State::clearMask (state.cutMask[i]);
 }
 
 bool MainWindow::soundIsEmpty (int g, int p) const
@@ -5050,6 +5304,8 @@ void MainWindow::transferSound (int fg, int fp, int tg, int tp, Transfer how)
         emptySound (fg, fp);
     else if (how == Transfer::Swap)
         putSound (fg, fp, to);
+    if (how != Transfer::Copy)                       // les liens des autres sons suivent
+        remapSoundRefs (state.index (fg, fp), state.index (tg, tp), how == Transfer::Swap);
     syncSamples();
     refreshAll();
     const QString a = QString ("%1 %2").arg (groupName (fg)).arg (fp, 2, 10, QChar ('0'));
@@ -5089,6 +5345,37 @@ void MainWindow::transferGroup (int from, int to, Transfer how)
             sequencer.clearGroupPatterns (from, sequencer.patternLength (from));
         state.groupVolume[(size_t) from] = how == Transfer::Swap ? vb : 100;
         state.groupLabel[(size_t) from] = how == Transfer::Swap ? lb : QString();
+    }
+    // Liens et coupures : un son du groupe copie qui visait son propre groupe vise le nouveau
+    // (B1 joue B5, comme A1 jouait A5) ; deplacer / echanger : ceux des autres sons suivent
+    auto inGroup = [this] (int g, int src, int dst)
+    {
+        for (int p = 1; p <= 16; ++p)
+            for (auto* m : { &state.linkMask[(size_t) state.index (g, p)], &state.cutMask[(size_t) state.index (g, p)] })
+            {
+                std::array<bool, 16> bits {};
+                for (int k = 0; k < 16; ++k)
+                    bits[(size_t) k] = session::State::hasBit (*m, src * 16 + k);
+                for (int k = 0; k < 16; ++k)
+                {
+                    session::State::setBit (*m, src * 16 + k, false);
+                    if (bits[(size_t) k])
+                        session::State::setBit (*m, dst * 16 + k, true);
+                }
+            }
+    };
+    if (how == Transfer::Swap)
+    {
+        for (int k = 0; k < 16; ++k)
+            remapSoundRefs (from * 16 + k, to * 16 + k, true);
+    }
+    else
+    {
+        if (how == Transfer::Move)
+            for (int k = 0; k < 16; ++k)
+                remapSoundRefs (from * 16 + k, to * 16 + k, false);
+        else
+            inGroup (to, from, to);
     }
     syncSamples();
     refreshAll();
@@ -5872,6 +6159,7 @@ QWidget* MainWindow::buildScenes()
     head->insertWidget (1, listBtn);
     // Vue par defaut : Scene Grid (facon Maschine) ; l'ancienne vue = Alternative View
     auto* altBtn = new QPushButton (tr ("Alternative View"));
+    sceneAltBtn = altBtn;
     altBtn->setCheckable (true);
     altBtn->setFocusPolicy (Qt::NoFocus);
     altBtn->setObjectName ("keys");
@@ -8165,6 +8453,16 @@ void MainWindow::refreshCounter (int row)
                     .arg (cut (songName, 12), clock (std::min (total, before + inEntry), false), clock (total, false))
                     .arg (std::min (entry + 1, (int) song.size())).arg (song.size())
                     .arg (sc + 1, 2, 10, QChar ('0')).arg (scName.isEmpty() ? QString() : " " + scName);
+    }
+    else if (const int q = sequencer.queuedScene(); q >= 0)   // scene en attente (fin des patterns) : orange
+    {
+        const int now = sequencer.currentScene();
+        if (now >= 0)
+            text += QString ("&nbsp;&nbsp;<span style='color:#9a9aa6'>S%1</span>").arg (now + 1, 2, 10, QChar ('0'));
+        text += QString ("&nbsp;&nbsp;<span style='color:#fc8c28'>\u2192 SCENE %1%2</span>")
+                    .arg (q + 1, 2, 10, QChar ('0'))
+                    .arg (cut (QString::fromStdString (sequencer.scene (q).name), 12).isEmpty() ? QString()
+                          : " " + cut (QString::fromStdString (sequencer.scene (q).name), 12));
     }
     else if (sequencer.currentScene() >= 0)          // mode Patterns : la derniere scene lancee
     {

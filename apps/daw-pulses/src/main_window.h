@@ -78,6 +78,11 @@ private:
     QWidget* buildLeftPanel();                   // onglets MIXER / PATTERN
     void showLeftTab (int index);
     void openSettings (int page = 0);
+    QWidget* prefGeneral();                          // Settings : pages construites ici
+    QWidget* prefLayout();
+    QWidget* prefColors();
+    QWidget* prefKeys();
+    QPushButton* sceneAltBtn = nullptr;
 
     // Projets .fuzzy (menu File)
     void newProject();
@@ -167,7 +172,9 @@ private:
         float loopStart = 0.0f, loopEnd = 1.0f;
         bool reverse = false;
         int poly = 4;
+        std::array<std::uint64_t, 4> links {}, cuts {};   // sons lies et coupures (suivent le son)
     };
+    void remapSoundRefs (int from, int to, bool swap);   // deplacer / echanger : les liens des autres suivent
     SoundCopy takeSound (int group, int pad) const;
     void putSound (int group, int pad, const SoundCopy& s);
     void emptySound (int group, int pad);            // pad vide (aucun instrument)

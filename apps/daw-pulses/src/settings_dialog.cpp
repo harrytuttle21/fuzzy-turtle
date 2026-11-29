@@ -13,7 +13,7 @@
 SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (parent), engine (e)
 {
     setWindowTitle (tr ("Settings"));
-    setMinimumSize (480, 300);
+    setMinimumSize (620, 460);
     tabs = new QTabWidget;
 
     // --- Audio
@@ -34,11 +34,12 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
     form->addRow (info);
     tabs->addTab (audioPage, tr ("Audio"));
 
-    // Pages prevues (comme SETTINGS sur la Maschine)
-    for (const auto& name : { tr ("MIDI"), tr ("Colors"), tr ("Keys") })
+    // Pages prevues (V3b) : MIDI (entrees, sorties, MIDI Learn) et Hardware (Maschine)
+    for (const auto& name : { tr ("MIDI"), tr ("Hardware") })
     {
-        auto* page = new QLabel (tr ("Coming next."));
+        auto* page = new QLabel (tr ("Coming next (MIDI Learn, Maschine brightness and pad sensitivity)."));
         page->setAlignment (Qt::AlignCenter);
+        page->setWordWrap (true);
         tabs->addTab (page, name);
     }
 
@@ -91,4 +92,16 @@ void SettingsDialog::apply()
 void SettingsDialog::showPage (int index)
 {
     tabs->setCurrentIndex (index);
+}
+
+void SettingsDialog::addPage (QWidget* page, const QString& title, int at)
+{
+    at < 0 ? tabs->addTab (page, title) : tabs->insertTab (at, page, title);
+}
+
+void SettingsDialog::showPage (const QString& title)
+{
+    for (int i = 0; i < tabs->count(); ++i)
+        if (tabs->tabText (i) == title)
+            tabs->setCurrentIndex (i);
 }

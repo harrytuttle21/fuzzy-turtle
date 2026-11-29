@@ -93,6 +93,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             gd["pan"] = state.groupPan[(size_t) g].load();   // meme cle que le pilote
         gd["off"] = sequencer.groupOff (g);
         gd["name"] = state.groupLabel[(size_t) g];     // meme cle que la Maschine
+        if (session::customGroupColors()[(size_t) g].isValid())   // Settings > Colors : le pilote suit
+            gd["hue"] = session::groupHue (g);
+        else
+            gd.remove ("hue");
         if (! gd.contains ("pan"))
             gd["pan"] = 64;
         if (! gd.contains ("name"))

@@ -109,6 +109,13 @@ void SceneGridView::paintEvent (QPaintEvent*)
         g.setPen (Qt::NoPen);
         g.setBrush (isChosen ? QColor (52, 52, 62) : QColor (30, 30, 36));
         g.drawRoundedRect (r, 3, 3);
+        if (i == sequencer.queuedScene())            // en attente (fin des patterns) : pointilles orange
+        {
+            g.setPen (QPen (QColor (252, 140, 40), 1.5, Qt::DashLine));
+            g.setBrush (Qt::NoBrush);
+            g.drawRoundedRect (r.adjusted (1, 1, -1, -1), 3, 3);
+            g.setPen (Qt::NoPen);
+        }
         if (isChosen)                                // la scene choisie : soulignee
         {
             g.setBrush (c.lighter (120));

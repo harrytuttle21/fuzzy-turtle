@@ -27,7 +27,34 @@ inline const std::array<QColor, 8> kGroupColors {
 inline const QColor kAccent (252, 95, 0);                                    // orange Fuzzy
 
 inline QString groupName (int g) { return QString (QChar ('A' + g % 8)) + (g >= 8 ? "2" : ""); }
-inline int groupHue (int g) { return g < 8 ? kGroupHues[(size_t) g] : kGroupHues[(size_t) (15 - g)]; }
+// Couleurs reglables (Settings > Colors) : 16 groupes ; vides = couleur d'usine
+inline std::array<QColor, 16>& customGroupColors() { static std::array<QColor, 16> c; return c; }
+inline QColor factoryGroupColor (int g) { return g < 8 ? kGroupColors[(size_t) g] : kGroupColors[(size_t) (15 - g)]; }
+inline int factoryGroupHue (int g) { return g < 8 ? kGroupHues[(size_t) g] : kGroupHues[(size_t) (15 - g)]; }
+// Teinte NI (1-16) la plus proche d'une couleur (lumieres de la Maschine)
+inline int niHueOf (const QColor& c)
+{
+    // teintes NI : 1 rouge, 2 orange, 3 orange clair, 4 jaune chaud, 5 jaune, 6 citron vert, 7 vert,
+    // 8 menthe, 9 cyan, 10 turquoise, 11 bleu, 12 prune, 13 violet, 14 pourpre, 15 magenta, 16 fuchsia
+    static constexpr std::array<int, 16> angle { 0, 20, 30, 40, 55, 75, 120, 150, 180, 195, 220, 250, 270, 285, 300, 330 };
+    const int h = c.hsvHue() < 0 ? 0 : c.hsvHue();
+    int best = 1, dist = 999;
+    for (int i = 0; i < 16; ++i)
+    {
+        const int d = std::min (std::abs (h - angle[(size_t) i]), 360 - std::abs (h - angle[(size_t) i]));
+        if (d < dist)
+        {
+            dist = d;
+            best = i + 1;
+        }
+    }
+    return best;
+}
+inline int groupHue (int g)
+{
+    const QColor& c = customGroupColors()[(size_t) g];
+    return c.isValid() ? niHueOf (c) : factoryGroupHue (g);
+}
 // Le premier fichier MIDI (.mid, .midi) parmi des URL glissees (vide sinon)
 inline QString midiFileIn (const QList<QUrl>& urls)
 {
@@ -38,7 +65,11 @@ inline QString midiFileIn (const QList<QUrl>& urls)
     return {};
 }
 
-inline QColor groupColor (int g) { return g < 8 ? kGroupColors[(size_t) g] : kGroupColors[(size_t) (15 - g)]; }
+inline QColor groupColor (int g)
+{
+    const QColor& c = customGroupColors()[(size_t) (g & 15)];
+    return c.isValid() ? c : factoryGroupColor (g);
+}
 
 // Hauteur par defaut d'un son : 1-4 batterie (C4), 5-16 C mineur pentatonique des C3
 // (comme le moteur et le prototype).

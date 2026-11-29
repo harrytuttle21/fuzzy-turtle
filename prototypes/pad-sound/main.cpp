@@ -1,4 +1,3 @@
-#include <unistd.h>
 // Fuzzy Turtle - prototype 4 : un son joue par JUCE au toucher d'un pad Maschine MK3.
 //
 // - lit les pads en HID (hidapi), comme le prototype 1 (protocole du pilote r22yb3m, MIT) ;
@@ -59,9 +58,8 @@ struct PadEvent
     int tag = -1;         // groupe (0-15) : une fin de note ne touche que ce groupe
     int mode = 0;         // 0 = ONE-SHOT (le son va au bout), 1 = ADSR (tient, puis relache)
     int releaseMs = 150;  // ADSR : relachement apres la fin de note
-    int gateMs = 0;       // ADSR : duree de la note (0 = jusqu'a /fuzzy/proto/off ; -1 = Loop SP : seulement /off)
+    int gateMs = 0;       // ADSR : duree de la note (0 = jusqu'a /fuzzy/proto/off)
     bool off = false;     // fin de note (ADSR)
-    bool cut = false;     // couper ce son tout de suite (fondu court), meme ONE-SHOT ou Loop SP
     int synth = 0;        // synthe : 1 Kick, 2 Snare, 3 Closed HH, 4 Open HH, 5 Tone, 6 Click (0 = celui du pad)
     int pan = 64;         // stereo : 0 gauche, 64 centre, 127 droite
     int poly = 4;         // polyphonie du son : notes en meme temps (1 = mono, comme Polyphony de Maschine)
@@ -226,7 +224,6 @@ struct Voice
     const Sample* sample = nullptr;          // fichier joue (nullptr = son de synthese)
     double pos = 0, step = 1;                // lecture du fichier
     bool looping = false;                    // boucle : de loopStart a loopEnd tant que la note tient
-    bool latched = false;                    // Loop SP : le filet « plus aucun pad tenu » ne l'arrete pas
     bool autoSustain = false;                // note tenue sans boucle reglee : tenue longue (piano)
     bool wrapped = false;                    // la boucle a deja fait un tour
     double sustainGain = 1;                  // tenue longue : descend lentement (comme une corde)
@@ -249,7 +246,6 @@ struct Voice
         adsr = e.mode == 1;
         held = adsr;
         gate = adsr && e.gateMs > 0 ? e.gateMs / 1000.0 : 0;
-        latched = e.gateMs < 0;                  // Loop SP : ne s'arrete que sur sa fin de note
         releaseTime = juce::jlimit (0.005, 5.0, e.releaseMs / 1000.0);
         drumRatio = std::pow (2.0, (e.note - 60) / 12.0);   // batterie de synthese : hauteur jouee
         // Boucle : seulement pour un sample tenu (mode ADSR), et assez longue (>= 5 ms)
@@ -392,7 +388,7 @@ struct Voice
         // La voix s'arrete quand elle est devenue inaudible (plus de coupure franche)
         if (time > 0.01 && level < 0.0005) active = false;
         if (held && gate > 0 && time >= gate) noteOff (sr);       // fin de note programmee
-        if (held && time > 30 && ! latched) noteOff (sr);         // securite : note oubliee (pas la Loop SP)
+        if (held && time > 30) noteOff (sr);                      // securite : note oubliee
         if (fadeStep > 0)
         {
             fade -= fadeStep;
@@ -443,20 +439,13 @@ public:
             if (e.pad == kLiveOff)
             {   // plus aucun pad tenu : toute note encore "tenue" sans duree est relachee
                 for (auto& v : voices)
-                    if (v.active && v.held && v.gate <= 0 && ! v.latched) v.noteOff (sampleRate);
+                    if (v.active && v.held && v.gate <= 0) v.noteOff (sampleRate);
                 continue;
             }
             if (e.pad == kPanic)
             {
                 for (auto& v : voices)
                     if (v.active) v.release (sampleRate);   // fondu de 10 ms, sans clic
-                continue;
-            }
-            if (e.cut)
-            {
-                for (auto& v : voices)                   // coupure (un autre pad coupe ce son)
-                    if (v.active && v.pad == e.pad && v.tag == e.tag)
-                        v.release (sampleRate);          // fondu de 10 ms, sans clic
                 continue;
             }
             if (e.off)
@@ -477,15 +466,12 @@ public:
             hits.fetch_add (1);
         }
         std::array<float, 16> groupPeak {};
-        std::array<float, 48> voicePeak {};             // crete de chaque voix (vumetres des sons)
         float masterPeak = 0;
         for (int i = 0; i < numSamples; ++i)
         {
             float left = 0, right = 0;
             std::array<float, 16> group {};              // vumetres : somme par groupe
-            for (size_t k = 0; k < voices.size(); ++k)
-            {
-                auto& v = voices[k];
+            for (auto& v : voices)
                 if (v.active)
                 {
                     const float s = v.render (sampleRate);
@@ -493,9 +479,7 @@ public:
                     right += s * v.gainR;
                     if (v.tag >= 0 && v.tag < 16)
                         group[(size_t) v.tag] += s;
-                    voicePeak[k] = std::max (voicePeak[k], std::abs (s));   // vumetre du son
                 }
-            }
             for (size_t g = 0; g < 16; ++g)
                 groupPeak[g] = std::max (groupPeak[g], std::abs (group[g]));
             left = std::tanh (left);                     // securite si beaucoup de notes s'empilent
@@ -509,12 +493,7 @@ public:
         for (size_t g = 0; g < 16; ++g)
             raiseMeter (meters[g], groupPeak[g]);
         raiseMeter (meters[16], masterPeak);
-        for (size_t k = 0; k < voices.size(); ++k)       // sons : groupe x 16 + pad - 1
-            if (voicePeak[k] > 0 && voices[k].tag >= 0 && voices[k].tag < 16 && voices[k].pad >= 1 && voices[k].pad <= 16)
-                raiseMeter (soundMeters[(size_t) (voices[k].tag * 16 + voices[k].pad - 1)], voicePeak[k]);
     }
-    // Vumetres des sons (vue Sounds) : 16 groupes x 16 sons
-    std::array<std::atomic<float>, 256> soundMeters {};
 
     // Vumetres : groupes A-H, A2-H2 puis master. Lus (et remis a zero) par le fil principal.
     std::array<std::atomic<float>, 17> meters {};
@@ -718,16 +697,6 @@ private:
             queue.push ({ kLiveOff, 0, -1, juce::Time::getHighResolutionTicks() });
             return;
         }
-        if (address == "/fuzzy/proto/cut")             // couper un son (son, groupe) : pads « Cuts »
-        {
-            const int pad = num (0);
-            if (pad < 1 || pad > 16) return;
-            PadEvent e { pad, 0, -1, juce::Time::getHighResolutionTicks() };
-            e.tag = m.size() > 1 ? num (1) : -1;
-            e.cut = true;
-            queue.push (e);
-            return;
-        }
         if (address == "/fuzzy/proto/off")             // fin de note (son, note, groupe)
         {
             const int pad = num (0);
@@ -902,16 +871,9 @@ int main (int argc, char* argv[])
     else
         reader = std::thread (readPads, dev, std::ref (queue));
     int seen = 0, loops = 0, rescans = 0;
-    bool metersWereOn = false, soundMetersWereOn = false;
+    bool metersWereOn = false;
     while (gRunning.load())
     {
-        // Mode OSC : l'appli (ou mk3_live.py) qui nous a lance a disparu (plantage) : on s'arrete,
-        // sinon on garderait le port et le moteur suivant ne pourrait pas demarrer
-        if (oscMode && ::getppid() == 1)
-        {
-            std::printf ("Interface fermee : arret du moteur.\n");
-            break;
-        }
         std::this_thread::sleep_for (std::chrono::milliseconds (50));
 
         // Reglages demandes par SETTINGS > AUDIO / MIDI
@@ -997,18 +959,6 @@ int main (int argc, char* argv[])
             if (any || metersWereOn)
                 sendUi (mt);
             metersWereOn = any;
-            // Les 256 sons (groupe x 16 + pad - 1) : /fuzzy/proto/soundmeters
-            juce::OSCMessage ms ("/fuzzy/proto/soundmeters");
-            bool anySound = false;
-            for (auto& m : engine.soundMeters)
-            {
-                const float v = m.exchange (0.0f);
-                anySound |= v > 0.0005f;
-                ms.addFloat32 (v);
-            }
-            if (anySound || soundMetersWereOn)
-                sendUi (ms);
-            soundMetersWereOn = anySound;
         }
 
         // Etat pour l'interface, deux fois par seconde

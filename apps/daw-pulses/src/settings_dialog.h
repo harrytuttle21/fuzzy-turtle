@@ -13,7 +13,9 @@ class SettingsDialog : public QDialog
     Q_OBJECT
 public:
     explicit SettingsDialog (EngineLink& engine, QWidget* parent = nullptr);
-    void showPage (int index);                    // 0 Audio, 1 MIDI, 2 Colors, 3 Keys
+    void showPage (int index);                    // 0 Audio, 1 MIDI, 2 Colors, 3 Keys (menu Settings)
+    void showPage (const QString& title);
+    void addPage (QWidget* page, const QString& title, int at = -1);   // pages construites par la fenetre principale
 
 private:
     void refresh();                               // listes et valeurs envoyees par le moteur
