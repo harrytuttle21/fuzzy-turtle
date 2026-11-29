@@ -1727,8 +1727,9 @@ void MainWindow::openSettings (int page)
     dialog.addPage (prefColors(), tr ("Colors"), 3);
     dialog.addPage (prefKeys(), tr ("Keys"), 4);
     dialog.addPage (prefMidi(), tr ("MIDI"));
+    dialog.addPage (prefMidiLearn(), tr ("MIDI Learn"));
     dialog.addPage (prefHardware(), tr ("Hardware"));
-    dialog.resize (880, 720);                        // la page MIDI a besoin de place
+    dialog.resize (880, 560);
     // Menu Settings : Audio..., MIDI..., Colors..., Keys...
     dialog.showPage (QStringList { tr ("Audio"), tr ("MIDI"), tr ("Colors"), tr ("Keys"), tr ("Hardware") }.value (page, tr ("General")));
     if (page < 0)
@@ -9180,9 +9181,17 @@ QWidget* MainWindow::prefMidi()
     }
     col->addWidget (outBox);
 
-    // MIDI Learn
-    auto* learnBox = new QGroupBox (tr ("MIDI Learn: link a knob, fader, button or pad of your controller"));
-    auto* learnCol = new QVBoxLayout (learnBox);
+    col->addStretch (1);
+    return page;
+}
+
+QWidget* MainWindow::prefMidiLearn()
+{
+    // MIDI Learn : onglet a part (la page MIDI etait trop haute pour l'ecran)
+    auto* page = new QWidget;
+    auto* learnCol = new QVBoxLayout (page);
+    auto* title = new QLabel (tr ("Link a knob, fader, button or pad of your MIDI controller to a command."));
+    learnCol->addWidget (title);
     auto* list = new QTreeWidget;
     list->setHeaderLabels ({ tr ("Command"), tr ("Controller") });
     list->setRootIsDecorated (false);
@@ -9193,7 +9202,6 @@ QWidget* MainWindow::prefMidi()
         list->addTopLevelItem (item);
     }
     list->setColumnWidth (0, 320);
-    list->setMinimumHeight (180);
     auto* learn = new QPushButton (tr ("Learn"));
     learn->setCheckable (true);
     auto* remove = new QPushButton (tr ("Remove"));
@@ -9252,7 +9260,6 @@ QWidget* MainWindow::prefMidi()
     learnCol->addWidget (list, 1);
     learnCol->addLayout (buttonsRow);
     learnCol->addWidget (learnHint);
-    col->addWidget (learnBox, 1);
     return page;
 }
 
