@@ -452,8 +452,18 @@ void PianoRollView::mousePressEvent (QMouseEvent* e)
     if (e->button() == Qt::RightButton || (e->modifiers() & Qt::MetaModifier))
         return;                                      // clic secondaire : contextMenuEvent
     const QPointF p = e->position();
-    if (p.y() < kHeader)
+    if (p.y() < kHeader)                             // regle : curseur de lecture
+    {
+        if (p.x() >= kKeys)
+        {
+            int row = (int) std::floor (rowAt (p.x()));
+            if (! (e->modifiers() & Qt::ShiftModifier))
+                row -= ((row % 4) + 4) % 4;          // cale sur le temps
+            if (row >= 0)
+                emit cursorAt (row);
+        }
         return;
+    }
     if (p.x() < kKeys)                               // clavier : ecouter
     {
         keyDown = pitchAt (p.y());

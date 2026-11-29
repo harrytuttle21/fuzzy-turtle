@@ -25,6 +25,8 @@ public:
     void pause();                                // arret, la position est gardee
     void stop();                                 // arret et retour au debut
     void restart();                              // retour au debut et lecture
+    void jumpTo (int target);
+    int rowIndexNow() const { return rowIndex.load(); }                       // Piano Roll / Tracker : la lecture continue a cette ligne
     bool playing() const { return isPlaying; }
 
     void setBpm (double bpm);
@@ -57,6 +59,7 @@ private:
     std::atomic<bool> metro { true };
     std::atomic<int> metroVolume { 90 };
     std::atomic<int> rowIndex { 0 };             // prochaine ligne a jouer
+    std::atomic<int> jumpRow { -1 };             // saut demande (lecture en cours)
     std::atomic<int> currentRow { 0 };           // ligne en cours
     std::atomic<long long> currentRowStartNs { 0 };   // heure de la ligne en cours (steady_clock)
 };

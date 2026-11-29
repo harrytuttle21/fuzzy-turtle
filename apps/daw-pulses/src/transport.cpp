@@ -79,6 +79,19 @@ void Transport::stop()
     QMetaObject::invokeMethod (this, [this] { emit row (0); }, Qt::QueuedConnection);
 }
 
+void Transport::jumpTo (int target)
+{
+    target = std::max (0, target);
+    if (isPlaying)
+    {
+        jumpRow = target;                        // pris par l'horloge a la prochaine ligne
+        return;
+    }
+    rowIndex = target;
+    currentRow = target;
+    QMetaObject::invokeMethod (this, [this, target] { emit row (target); }, Qt::QueuedConnection);
+}
+
 void Transport::restart()
 {
     stop();
@@ -131,6 +144,8 @@ void Transport::run()
         if (quit)
             break;
 
+        if (const int j = jumpRow.exchange (-1); j >= 0)
+            rowIndex = j;                        // Piano Roll / Tracker : saut tout de suite
         const int r = rowIndex;
         const double rowSec = rowSeconds();
         currentRow = r;

@@ -8,7 +8,7 @@ not a claim of bit-identical Native Instruments voicings.
 No I/O, hardware, MIDI emission, or Zynthian dependencies.
 """
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 
 # Eight MAJ columns (pads 1..12 top-to-bottom), then eight MIN columns.
@@ -115,6 +115,7 @@ class ChordSymbol:
     intervals: tuple[int, ...]
     bass_name: str | None
     bass_pc: int | None
+    octave: int = 0          # accord monte d'une octave (Min 6, pad 11 : Cm/G, 29/11)
 
     def display(self, shift=0):
         root = note_spelling(self.root_pc+shift, self.root_name, shift)
@@ -127,27 +128,18 @@ class ChordSymbol:
     def midi_notes(self, tonic=60):
         """Deterministic chord interpretation; not NI's unreleased MIDI voicing.
 
-        A chord-tone slash bass selects an inversion if feasible (Cmi/Eb =>
-        Eb4 G4 C5), while a nonchord-tone slash bass adds a lower voice
-        (Cmi/A => A3 C4 Eb4 G4). Keep exact notes for note-off matching.
+        Slash bass (29/11, comme DAW Pulses) : toujours une voix de plus, dans
+        l'octave juste sous la note la plus grave de l'accord (Am/C => C3 A3 C4 E4).
+        Keep exact notes for note-off matching.
         """
-        root = tonic + self.root_pc
+        root = tonic + self.root_pc + 12 * self.octave
         pitches = sorted(root + i for i in self.intervals)
-        if self.bass_pc is not None:
+        if self.bass_pc is not None and pitches:
             bass_pc = (self.bass_pc + tonic) % 12
-            # If requested bass already occurs in the chord, invert upward
-            # rather than adding a duplicate voice.
-            for _ in range(len(pitches)):
-                if pitches and pitches[0] % 12 == bass_pc:
-                    break
-                pitches.append(pitches.pop(0) + 12)
-                pitches.sort()
-            else:
-                # Nonchord bass placed below the sounding root/tonic.
-                bass = root - 1
-                while bass % 12 != bass_pc:
-                    bass -= 1
-                pitches = [bass, *sorted(root+i for i in self.intervals)]
+            bass = pitches[0] - 1
+            while bass % 12 != bass_pc:
+                bass -= 1
+            pitches = [bass, *pitches]
         return tuple(n for n in pitches if 0 <= n <= 127)
 
 
@@ -176,5 +168,9 @@ def _transpose_rows(rows):
 
 MACHINE_CHORD_SET_SOURCES = {family:_transpose_rows(rows)
                              for family, rows in _REFERENCE_ROWS.items()}
+# Min 6, pad 11 : Cm/G une octave plus haut, pour suivre les autres accords du jeu (29/11)
+_min = [list(bank) for bank in MACHINE_CHORD_SET_SOURCES['MIN']]
+_min[5][10] = replace(_min[5][10], octave=1)
+MACHINE_CHORD_SET_SOURCES['MIN'] = tuple(tuple(bank) for bank in _min)
 assert len(MACHINE_CHORD_SET_SOURCES['MAJ']) == len(MACHINE_CHORD_SET_SOURCES['MIN']) == 8
 assert all(len(bank)==12 for banks in MACHINE_CHORD_SET_SOURCES.values() for bank in banks)

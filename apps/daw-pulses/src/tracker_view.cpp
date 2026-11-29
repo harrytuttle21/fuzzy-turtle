@@ -192,6 +192,13 @@ void TrackerView::paintEvent (QPaintEvent*)
 void TrackerView::mousePressEvent (QMouseEvent* e)
 {
     int row = 0, track = 0, f = 0;
+    if (e->button() == Qt::LeftButton && e->position().x() < numW() && e->position().y() >= headerH())
+    {
+        const int r = firstRow() + int ((e->position().y() - headerH()) / rowH());   // numeros de ligne
+        if (r < sequencer.pattern (state.group).length)
+            emit cursorAt (r);
+        return;
+    }
     if (! hit (e->position(), row, track, f))
         return;
     if (row < 0)                                      // en-tete : mute (Shift = solo)

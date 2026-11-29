@@ -162,6 +162,8 @@ public:
     int songCursorRow() const;                           // ou est le curseur (lignes depuis le debut)
     int songPlayRow() const;                             // ou en est la lecture (lignes depuis le debut)
     int takeSeekRow();                                   // pour l'horloge : ligne de depart a reprendre (-1 : rien)
+    // Piano Roll / Tracker : la premiere ligne (a partir de fromRow) ou le pattern du groupe est a localRow
+    int alignRow (int group, int fromRow, int localRow) const;
     void songPosition (int& entry, int& rowInEntry) const;   // ou en est la lecture
     bool takeSongEnd();                                  // fin du morceau (sans boucle) : l'horloge s'arrete
     void setSongLoopRange (int from, int to);            // Loop sur les blocs from..to (-1 : tout le morceau)

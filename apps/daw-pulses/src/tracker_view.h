@@ -40,6 +40,7 @@ signals:
     void trackClicked (int track, bool solo);                      // en-tete : mute (Shift = solo)
     void cellClicked (int track);                                  // la piste = le son choisi
     void valueWheel (int row, int track, int field, int steps);   // Option + molette sur un champ
+    void cursorAt (int row);                                       // clic sur un numero de ligne : la lecture va la
 
 protected:
     void paintEvent (QPaintEvent*) override;

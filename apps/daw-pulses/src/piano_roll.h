@@ -59,6 +59,7 @@ signals:
     void keyPressed (int pitch);                     // clavier de gauche : ecouter
     void keyReleased (int pitch);
     void midiDropped (const QString& path, int sound);   // fichier .mid depose
+    void cursorAt (int row);                         // clic dans la regle : la lecture va la (temps ; Shift = pas)
 
 protected:
     void paintEvent (QPaintEvent*) override;

@@ -545,6 +545,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     {
         lastPad = pad;
         playPad (pad, vel, true);
+        loopDialogPad (pad, true);
         pads->flash (pad, true);
         if (! padKeyboard)                           // KEYBOARD / CHORDS : le son joue reste le meme
             selectSound (pad);
@@ -552,6 +553,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     connect (pads, &PadGrid::released, this, [this] (int pad)
     {
         playPad (pad, 0, false);
+        loopDialogPad (pad, false);
         pads->flash (pad, false);
     });
     connect (pads, &PadGrid::menuRequested, this, [this] (int pad, const QPoint& at)
@@ -772,6 +774,8 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     });
     connect (transport, &Transport::played, this, [this] (int g, int snd, int note, int gateMs)
     {
+        if (auto* d = qobject_cast<LoopDialog*> (openLoopDialog); d && d->groupIndex() == g && d->soundIndex() == snd)
+            d->notePlayedFor (std::max (10, gateMs));   // editeur de sample : curseur de lecture
         if (g == state.group && snd == state.sound)  // le son choisi : ses notes s'allument
             keyboardView->flash (note, gateMs);
     });
@@ -870,6 +874,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     maschine->setPadHandler ([this] (int pad, int vel, bool down) { playPad (pad, vel, down); });
     connect (maschine, &MaschineLink::pad, this, [this] (int pad, int, bool down)
     {
+        loopDialogPad (pad, down);
         pads->flash (pad, down);
         if (down && ! padKeyboard)                   // KEYBOARD / CHORDS : le son joue reste le meme
             selectSound (pad);
@@ -3904,6 +3909,7 @@ QWidget* MainWindow::buildPianoRoll()
     }
     col->addLayout (head);
     pianoRoll = new PianoRollView (sequencer, state);
+    connect (pianoRoll, &PianoRollView::cursorAt, this, &MainWindow::playFromPatternRow);
     {
         QSettings s;
         rollEditButton->setChecked (s.value ("roll/edit", true).toBool());
@@ -3987,6 +3993,7 @@ QWidget* MainWindow::buildPianoRoll()
     // Tracker (colonnes NOTE / VEL / LONG). Le reste de la barre suit l'affichage.
     stepView = new StepView (sequencer, state, *patternView);
     rollTracker = new TrackerView (sequencer, state, *patternView);
+    connect (rollTracker, &TrackerView::cursorAt, this, &MainWindow::playFromPatternRow);
     rollTracker->setSingleTrack (true);
     rollStack = new QStackedWidget;
     rollStack->addWidget (rollPage);
@@ -5843,6 +5850,7 @@ QWidget* MainWindow::buildTracker()
     head->addWidget (hint, 1);
     col->addLayout (head);
     tracker = new TrackerView (sequencer, state, *patternView);
+    connect (tracker, &TrackerView::cursorAt, this, &MainWindow::playFromPatternRow);
     col->addWidget (tracker, 1);
 
     QSettings s;
@@ -8989,6 +8997,7 @@ void MainWindow::onMidiNote (int channel, int note, int velocity)
         if (pad < 1 || pad > 16)
             return;
         playPad (pad, std::max (1, velocity), down);
+        loopDialogPad (pad, down);
         pads->flash (pad, down);
         if (down && ! padKeyboard)
             selectSound (pad);
@@ -9314,4 +9323,37 @@ QWidget* MainWindow::prefHardware()
     col->addWidget (hint);
     col->addStretch (1);
     return page;
+}
+
+// --- Piano Roll / Tracker : clic dans la regle (ou sur un numero de ligne) -----------------
+// En lecture : la lecture saute tout de suite a cette ligne du pattern du groupe choisi.
+// A l'arret : Play partira d'ici. Les autres groupes avancent d'autant (ils restent ensemble).
+void MainWindow::playFromPatternRow (int localRow)
+{
+    const int g = state.group;
+    const bool playing = transport->playing();
+    const int now = playing ? (int) std::floor (transport->position()) + 1 : transport->rowIndexNow();
+    if (sequencer.songMode())                        // Song : meme saut, dans le morceau
+    {
+        const int len = std::max (1, sequencer.pattern (g).length);
+        const int here = sequencer.localRow (g, now);
+        const int delta = ((localRow - here) % len + len) % len - (localRow < here ? len : 0);
+        sequencer.songSeekRow (std::max (0, sequencer.songPlayRow() + delta), false);
+        if (! playing)
+            refreshCounter (counterRow);
+    }
+    else
+        transport->jumpTo (sequencer.alignRow (g, now, localRow));
+    const int bar = localRow / seq::kRowsPerBar + 1, beat = localRow % seq::kRowsPerBar / 4 + 1;
+    toast (QString ("CURSOR %1.%2.%3").arg (bar).arg (beat).arg (localRow % 4 + 1));
+}
+
+// Editeur de sample (Edit Loop) ouvert : le curseur de lecture suit les frappes de son son
+void MainWindow::loopDialogPad (int pad, bool down)
+{
+    auto* d = qobject_cast<LoopDialog*> (openLoopDialog);
+    if (! d || d->groupIndex() != state.group)
+        return;
+    if (padKeyboard ? state.sound == d->soundIndex() : pad == d->soundIndex())
+        d->notePlayed (-1, down);
 }

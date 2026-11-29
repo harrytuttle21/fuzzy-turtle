@@ -232,6 +232,7 @@ struct Voice
     double sustainGain = 1;                  // tenue longue : descend lentement (comme une corde)
     double drumRatio = 1;                    // batterie de synthese : 1 = do 4 (hauteur d'origine)
     double loopStart = 0, loopEnd = 0, xfade = 0;   // en echantillons du fichier
+    double regionEnd = 0;                    // zone Start -> End de l'editeur : fin de lecture (29/11)
 
     void start (const PadEvent& e, const Sample* smp = nullptr, double sr = 48000, LoopInfo loop = {})
     {
@@ -242,7 +243,22 @@ struct Voice
         const float p = juce::jlimit (0, 127, e.pan) / 127.0f;
         gainL = std::min (1.0f, 2.0f * (1.0f - p));
         gainR = std::min (1.0f, 2.0f * p);
+        // Zone Start -> End (editeur de sample) : la lecture part de Start et s'arrete a End,
+        // dans tous les modes ; en boucle, elle boucle entre les deux
         pos = 0;
+        regionEnd = smp ? smp->data.getNumSamples() - 1 : 0;
+        if (smp)
+        {
+            const double last = smp->data.getNumSamples() - 2;
+            const double a = juce::jlimit (0.0, last, (double) loop.start * last);
+            const double b = juce::jlimit (0.0, last + 1, (double) loop.end * (last + 1));
+            if (b - a >= 0.005 * smp->rate)
+            {
+                pos = a;
+                regionEnd = b;
+            }
+        }
+        const double regionStart = pos;
         step = smp ? smp->rate / sr * std::pow (2.0, (note - smp->root) / 12.0) : 1;
         // volume par voix : laisse de la marge a plusieurs notes (un sample est deja mixe)
         amp = (smp ? 0.8 : 0.35) * e.velocity / 127.0;
@@ -257,11 +273,15 @@ struct Voice
         // Note tenue sans boucle reglee : sustain automatique, comme un synthe. Le sample se lit
         // normalement, puis une boucle douce sur sa deuxieme moitie tient le son jusqu'au
         // relachement (le fichier ne s'arrete plus au bout de 2-3 s).
-        autoSustain = smp && adsr && ! loop.on && smp->data.getNumSamples() > 0.2 * smp->rate;
+        autoSustain = smp && adsr && ! loop.on && regionEnd - regionStart > 0.2 * smp->rate;
         wrapped = false;
         sustainGain = 1;
-        if (autoSustain)
-            loop = { true, 0.55f, 0.95f };
+        if (autoSustain)                         // dans la zone Start -> End
+        {
+            const double last = std::max (1.0, (double) smp->data.getNumSamples() - 2);
+            loop = { true, (float) ((regionStart + 0.55 * (regionEnd - regionStart)) / last),
+                     (float) ((regionStart + 0.95 * (regionEnd - regionStart)) / last) };
+        }
         if (smp && adsr && loop.on)
         {
             const double last = smp->data.getNumSamples() - 2;
@@ -337,14 +357,14 @@ struct Voice
             }
             else
             {
-                if ((int) pos + 1 >= data.getNumSamples())
+                if ((int) pos + 1 >= data.getNumSamples() || pos >= regionEnd)
                 {
                     active = false;
                     return 0;
                 }
                 s = readAt (pos);
-                // fin du fichier : fondu de 5 ms (un fichier coupe net fait un petit clic)
-                const double left = (data.getNumSamples() - 1 - pos) / sample->rate / step;
+                // fin du fichier (ou de la zone) : fondu de 5 ms (un son coupe net fait un petit clic)
+                const double left = (std::min ((double) data.getNumSamples() - 1, regionEnd) - pos) / sample->rate / step;
                 if (left < 0.005)
                     s *= (float) std::max (0.0, left / 0.005);
                 pos += step;
