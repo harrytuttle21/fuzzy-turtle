@@ -744,7 +744,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         else if (chosen == loadPlugin)
             loadPluginDialog (pad);
         else if (chosen == pluginWindow)
-            engine->editPlugin (g, pad);
+            openPluginWindow (g, pad);
         else if (chosen && chosen == remove)
         {
             rememberSounds (undoPads, {}, "Remove sample");
@@ -871,10 +871,10 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
             return;
         }
         statusBar()->showMessage (tr ("Plugin %1 loaded on %2 %3").arg (name, groupName (g)).arg (snd, 2, 10, QChar ('0')), 3000);
-        if (slot == pendingPluginWindow)             // nouveau plugin : sa fenetre s'ouvre
+        if (slot == pendingPluginWindow)             // nouveau plugin : sa fenetre s'ouvre (sauf s'il est marque)
         {
             pendingPluginWindow = -1;
-            engine->editPlugin (g, snd);
+            openPluginWindow (g, snd, false);
         }
     });
     connect (engine, &EngineLink::instrumentLoaded, this, [this] (int g, int snd, int zones, double mb, const QStringList& missing, const QString& error)
@@ -9830,6 +9830,15 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
 void MainWindow::restartAfterCrash()
 {
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (! lastWindowPlugin.isEmpty() && now - lastWindowMs < 15000)   // plantage juste apres l'ouverture d'une fenetre
+    {
+        QStringList bad = QSettings().value ("plugins/badWindows").toStringList();
+        if (! bad.contains (lastWindowPlugin))
+            bad << lastWindowPlugin;
+        QSettings().setValue ("plugins/badWindows", bad);
+        statusBar()->showMessage (tr ("The window of %1 crashed the audio engine: it is now marked.").arg (lastWindowPlugin), 8000);
+        lastWindowPlugin.clear();
+    }
     engineCrashes.append (now);
     while (! engineCrashes.isEmpty() && now - engineCrashes.first() > 60000)
         engineCrashes.removeFirst();                 // les plantages de la derniere minute
@@ -9859,4 +9868,38 @@ void MainWindow::restartAfterCrash()
             engineLabel->setText (engine->error());
         // Les samples, plugins, boucles et le MIDI sont renvoyes quand il repond (stateChanged)
     });
+}
+
+void MainWindow::openPluginWindow (int g, int pad, bool askIfRisky)
+{
+    const QString path = state.samples[(size_t) session::State::index (g, pad)];
+    if (! plugins::isPluginSound (path))
+        return;
+    const QString name = plugins::nameOf (path);
+    if (QSettings().value ("plugins/badWindows").toStringList().contains (name))
+    {
+        if (! askIfRisky)                            // ouverture automatique (chargement) : non
+        {
+            statusBar()->showMessage (tr ("%1: its window crashed the engine before, it is not opened automatically.").arg (name), 6000);
+            return;
+        }
+        QMessageBox box (QMessageBox::Warning, tr ("Plugin window"),
+                         tr ("The window of %1 made the audio engine crash before (the sound stops, then comes back).\n\n"
+                             "Open it anyway?").arg (name), QMessageBox::NoButton, this);
+        auto* open = box.addButton (tr ("Open anyway"), QMessageBox::AcceptRole);
+        auto* forget = box.addButton (tr ("Open and forget the warning"), QMessageBox::ResetRole);
+        box.addButton (QMessageBox::Cancel);
+        box.exec();
+        if (box.clickedButton() == forget)
+        {
+            QStringList bad = QSettings().value ("plugins/badWindows").toStringList();
+            bad.removeAll (name);
+            QSettings().setValue ("plugins/badWindows", bad);
+        }
+        else if (box.clickedButton() != open)
+            return;
+    }
+    lastWindowPlugin = name;
+    lastWindowMs = QDateTime::currentMSecsSinceEpoch();
+    engine->editPlugin (g, pad);
 }
