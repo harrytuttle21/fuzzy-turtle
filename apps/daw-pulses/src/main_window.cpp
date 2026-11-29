@@ -194,7 +194,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     tabifyDockWidget (mixerDock, soundMixDock);     // onglet Sounds (mixeur des sons), apres le Mixer
     sceneDock = makeDock (tr ("Scenes"), "scenesDock", buildScenes());
     tabifyDockWidget (soundMixDock, sceneDock);     // onglet Scenes, apres Sounds
-    songDock = makeDock (tr ("Song"), "songDock", buildSong());
+    songDock = makeDock (tr ("Songs"), "songDock", buildSong());
     tabifyDockWidget (sceneDock, songDock);         // onglet Song, apres Scenes
     // Les grandes vues dans une zone qui defile si le panneau est trop petit : n'importe quel onglet
     // peut aller dans la barre du bas (ou du haut) sans que Qt le refuse pour sa taille minimale
@@ -1697,7 +1697,7 @@ QWidget* MainWindow::buildTransportBar()
     beatLabel->setSizePolicy (QSizePolicy::Maximum, QSizePolicy::Preferred);
     top->addWidget (metroBox);
     top->addSpacing (6);
-    songTransportButton = new QPushButton (tr ("SONG"));   // la lecture suit le morceau (vue Song)
+    songTransportButton = new QPushButton (tr ("PLAY SONG"));   // la lecture suit le morceau (vue Song)
     songTransportButton->setCheckable (true);
     songTransportButton->setObjectName ("keys");
     songTransportButton->setFocusPolicy (Qt::NoFocus);
@@ -3274,7 +3274,7 @@ void MainWindow::buildViewMenu (QMenu* menu)
         auto* tabs = menu->addMenu (tr ("Go to Tab"));
         const std::vector<std::pair<QDockWidget*, QString>> order {
             { patternDock, tr ("Patterns") }, { rollDock, tr ("Piano Roll") }, { trackerDock, tr ("Tracker") },
-            { mixerDock, tr ("Mixer") }, { soundMixDock, tr ("Mix Sounds") }, { sceneDock, tr ("Scenes") }, { songDock, tr ("Song") } };
+            { mixerDock, tr ("Mixer") }, { soundMixDock, tr ("Mix Sounds") }, { sceneDock, tr ("Scenes") }, { songDock, tr ("Songs") } };
         for (size_t k = 0; k < order.size(); ++k)
         {
             QDockWidget* d = order[k].first;
@@ -7181,7 +7181,7 @@ QWidget* MainWindow::buildSong()
     auto* col = new QVBoxLayout (panel);
     col->setContentsMargins (6, 4, 6, 4);
     auto* head = new QHBoxLayout;
-    auto* title = new QLabel (tr ("SONG"));
+    auto* title = new QLabel (tr ("SONGS"));
     title->setObjectName ("section");
     head->addWidget (title);
     auto button = [&] (const QString& text, const QString& tip, bool checkable = false)
@@ -7202,7 +7202,7 @@ QWidget* MainWindow::buildSong()
     songList->setToolTip (tr ("The song that plays (and that the Maschine sees)"));
     head->addWidget (songList);
     auto* songsMenuBtn = button (tr ("Songs \u25BE"), tr ("New, duplicate (alternative version), rename, delete a song"));
-    songButton = button (tr ("SONG"), tr ("Song mode: PLAY follows the song (off = patterns and scenes by hand)"), true);
+    songButton = button (tr ("PLAY SONG"), tr ("Song mode: PLAY follows the song (off = patterns and scenes by hand)"), true);
     loopButton = button (tr ("Loop"), tr ("At the end of the song, start again (off = stop)"), true);
     auto* from = button (tr ("▶ From here"), tr ("Play the song from the chosen block"));
     from->hide();                                    // remplace par le curseur libre (clic sur la regle)
@@ -9285,6 +9285,10 @@ QWidget* MainWindow::prefHardware()
     // Maschine : sensibilite des pads et luminosite des boutons (fichier partage avec le pilote seul)
     auto* page = new QWidget;
     auto* col = new QVBoxLayout (page);
+    auto* title = new QLabel (tr ("Maschine NATIVE Hardware (Maschine MK3 and Maschine+ in controller mode)"));
+    title->setStyleSheet ("font-weight: bold;");
+    col->addWidget (title);
+    col->addSpacing (6);
     auto* form = new QFormLayout;
     col->addLayout (form);
     const MaschineLink::Hardware h = maschine ? maschine->hardware() : MaschineLink::loadHardware();

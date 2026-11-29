@@ -467,7 +467,7 @@ int PianoRollView::snapRow (double x, bool step) const
     const seq::Pattern pat = sequencer.pattern (state.group);
     int row = (int) std::floor (rowAt (std::max ((double) kKeys, x)));
     if (! step)
-        row -= ((row % 4) + 4) % 4;                  // cale sur le temps (Shift : sur le pas)
+        row -= ((row % 4) + 4) % 4;                  // Shift : cale sur le temps (sinon : au pas, 1 step)
     return std::clamp (row, 0, std::max (0, pat.length - 1));
 }
 
@@ -480,7 +480,7 @@ void PianoRollView::mousePressEvent (QMouseEvent* e)
     {
         if (p.x() >= kKeys)
         {
-            rulerDrag = snapRow (p.x(), e->modifiers() & Qt::ShiftModifier);
+            rulerDrag = snapRow (p.x(), ! (e->modifiers() & Qt::ShiftModifier));
             update();
         }
         return;
@@ -572,7 +572,7 @@ void PianoRollView::mouseMoveEvent (QMouseEvent* e)
 {
     if (rulerDrag >= 0 && (e->buttons() & Qt::LeftButton))   // curseur : glisser dans la regle
     {
-        rulerDrag = snapRow (e->position().x(), e->modifiers() & Qt::ShiftModifier);
+        rulerDrag = snapRow (e->position().x(), ! (e->modifiers() & Qt::ShiftModifier));
         update();
         return;
     }
