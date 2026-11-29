@@ -6,7 +6,7 @@
 
 static float runScenario (int sounds, int groups, int maxHeld, int steps, unsigned seed)
 {
-    EventQueue q; SampleBank bank; Engine eng (q, bank);
+    EventQueue q; SampleBank bank; PluginRack rack; Engine eng (q, bank, rack);
     std::vector<float> L (128), R (128); float* outs[2] { L.data(), R.data() };
     juce::AudioIODeviceCallbackContext ctx {};
     auto render = [&] (int blocks) { float peak = 0; for (int b = 0; b < blocks; ++b) {
@@ -59,7 +59,7 @@ int main (int argc, char** argv)
             std::printf ("%s  %-45s graine %u : niveau final %.6f\n", ok ? "OK    " : "ECHEC ", c.name, seed, tail);
         }
     {   // Vumetres : une note du groupe 3 ne fait bouger que le groupe 3 et le master
-        EventQueue q; SampleBank bank; Engine eng (q, bank);
+        EventQueue q; SampleBank bank; PluginRack rack; Engine eng (q, bank, rack);
         std::vector<float> L (128), R (128); float* outs[2] { L.data(), R.data() };
         juce::AudioIODeviceCallbackContext ctx {};
         PadEvent e { 5, 120, 60, 0 }; e.tag = 3; e.mode = 1; q.push (e);
@@ -82,7 +82,7 @@ int main (int argc, char** argv)
         };
         for (const bool loopOn : { true, false })
         {
-            EventQueue q; SampleBank bank; Engine eng (q, bank);
+            EventQueue q; SampleBank bank; PluginRack rack; Engine eng (q, bank, rack);
             std::vector<float> L (128), R (128); float* outs[2] { L.data(), R.data() };
             juce::AudioIODeviceCallbackContext ctx {};
             bank.set (0, 1, makeSine());
@@ -116,7 +116,7 @@ int main (int argc, char** argv)
         // le meme en One-shot s'arrete a la fin du fichier
         for (const int mode : { 1, 0 })
         {
-            EventQueue q; SampleBank bank; Engine eng (q, bank);
+            EventQueue q; SampleBank bank; PluginRack rack; Engine eng (q, bank, rack);
             std::vector<float> L (128), R (128); float* outs[2] { L.data(), R.data() };
             juce::AudioIODeviceCallbackContext ctx {};
             auto smp = std::make_unique<Sample>();
@@ -153,7 +153,7 @@ int main (int argc, char** argv)
     {   // Reverse : un sample muet au debut et fort a la fin ; a l'envers, ca sonne tout de suite
         for (const bool rev : { false, true })
         {
-            EventQueue q; SampleBank bank; Engine eng (q, bank);
+            EventQueue q; SampleBank bank; PluginRack rack; Engine eng (q, bank, rack);
             std::vector<float> L (128), R (128); float* outs[2] { L.data(), R.data() };
             juce::AudioIODeviceCallbackContext ctx {};
             auto smp = std::make_unique<Sample>();
@@ -184,7 +184,7 @@ int main (int argc, char** argv)
         float peak = 0;
         if (sample != nullptr)
         {
-            EventQueue q; SampleBank bank; Engine eng (q, bank);
+            EventQueue q; SampleBank bank; PluginRack rack; Engine eng (q, bank, rack);
             std::vector<float> L (128), R (128); float* outs[2] { L.data(), R.data() };
             juce::AudioIODeviceCallbackContext ctx {};
             bank.set (0, 1, std::move (sample));

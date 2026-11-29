@@ -26,6 +26,7 @@ qt_add_executable(fuzzy-daw-pulses MACOSX_BUNDLE
     resources/resources.qrc
     src/main_window.cpp src/main_window.h
     src/engine_link.cpp src/engine_link.h
+    src/plugins.cpp src/plugins.h
     src/maschine_link.cpp src/maschine_link.h
     src/transport.cpp src/transport.h
     src/pad_grid.cpp src/pad_grid.h

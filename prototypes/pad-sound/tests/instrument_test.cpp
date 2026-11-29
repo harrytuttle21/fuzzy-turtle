@@ -10,7 +10,7 @@ int main (int argc, char** argv)
     juce::ScopedJuceInitialiser_GUI init;
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
-    EventQueue q; SampleBank bank; Engine eng (q, bank);
+    EventQueue q; SampleBank bank; PluginRack rack; Engine eng (q, bank, rack);
     juce::StringArray missing; juce::String error;
     const auto t0 = juce::Time::getMillisecondCounter();
     auto set = loadInstrument (formats, argv[1], 60, missing, error);

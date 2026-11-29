@@ -28,6 +28,7 @@
 
 #include "midi_bridge.h"
 #include "instrument_format.h"   // SFZ / Decent Sampler (29/11)
+#include "plugin_host.h"         // plugins VST3 / AU (V5a)
 
 #include <array>
 #include <atomic>
@@ -668,7 +669,7 @@ struct Voice
 class Engine : public juce::AudioIODeviceCallback
 {
 public:
-    Engine (EventQueue& q, const SampleBank& b) : queue (q), bank (b) {}
+    Engine (EventQueue& q, const SampleBank& b, PluginRack& r) : queue (q), bank (b), rack (r) {}
 
     void audioDeviceAboutToStart (juce::AudioIODevice* device) override
     {
@@ -705,12 +706,33 @@ public:
             {   // plus aucun pad tenu : toute note encore "tenue" sans duree est relachee
                 for (auto& v : voices)
                     if (v.active && v.held && v.gate <= 0 && ! v.latched) v.noteOff (sampleRate);
+                rack.releaseUnheld();
                 continue;
             }
             if (e.pad == kPanic)
             {
                 for (auto& v : voices)
                     if (v.active) v.release (sampleRate);   // fondu de 10 ms, sans clic
+                rack.panic();
+                continue;
+            }
+            const int pluginSlot = e.tag >= 0 && e.tag < 16 && e.pad >= 1 && e.pad <= 16 ? e.tag * 16 + e.pad - 1 : -1;
+            if (pluginSlot >= 0 && rack.get (pluginSlot) != nullptr)   // son plugin : des notes MIDI
+            {
+                if (e.cut)
+                    rack.cut (pluginSlot);
+                else if (e.off)
+                    rack.noteOff (pluginSlot, e.note);
+                else
+                {
+                    // duree : celle de la note ; One-shot sans duree : 300 ms ; Loop SP : jusqu'a son /off
+                    const int gate = e.gateMs < 0 ? -1 : e.gateMs > 0 ? (int) (e.gateMs * sampleRate / 1000.0)
+                                   : e.mode == 0 ? (int) (0.3 * sampleRate) : 0;
+                    rack.noteOn (pluginSlot, e.note >= 0 ? e.note : defaultNote (e.pad), e.velocity, gate, e.pan);
+                    lastPad.store (e.pad);
+                    lastVelocity.store (e.velocity);
+                    hits.fetch_add (1);
+                }
                 continue;
             }
             if (e.cut)
@@ -740,10 +762,29 @@ public:
         std::array<float, 16> groupPeak {};
         std::array<float, 48> voicePeak {};             // crete de chaque voix (vumetres des sons)
         float masterPeak = 0;
+        const int pluginCount = rack.process (numSamples, activePlugins);   // sons plugins de ce bloc
+        std::array<int, 256> pluginGroup {};
+        for (int k = 0; k < pluginCount; ++k)
+        {
+            pluginGroup[(size_t) k] = rack.slotOf (activePlugins[(size_t) k]) / 16;
+            activePlugins[(size_t) k]->peak = 0;
+        }
         for (int i = 0; i < numSamples; ++i)
         {
             float left = 0, right = 0;
             std::array<float, 16> group {};              // vumetres : somme par groupe
+            for (int k = 0; k < pluginCount; ++k)
+            {
+                PluginSlot* ps = activePlugins[(size_t) k];
+                if (i >= ps->buffer.getNumSamples()) continue;
+                const float l = ps->buffer.getSample (0, i) * ps->gainL;
+                const float r = ps->buffer.getSample (ps->buffer.getNumChannels() > 1 ? 1 : 0, i) * ps->gainR;
+                left += l;
+                right += r;
+                if (pluginGroup[(size_t) k] >= 0 && pluginGroup[(size_t) k] < 16)
+                    group[(size_t) pluginGroup[(size_t) k]] += 0.5f * (l + r);
+                ps->peak = std::max (ps->peak, std::max (std::abs (l), std::abs (r)));
+            }
             for (size_t k = 0; k < voices.size(); ++k)
             {
                 auto& v = voices[k];
@@ -770,6 +811,9 @@ public:
         for (size_t g = 0; g < 16; ++g)
             raiseMeter (meters[g], groupPeak[g]);
         raiseMeter (meters[16], masterPeak);
+        for (int k = 0; k < pluginCount; ++k)
+            if (const int slot = rack.slotOf (activePlugins[(size_t) k]); slot >= 0 && activePlugins[(size_t) k]->peak > 0)
+                raiseMeter (soundMeters[(size_t) slot], activePlugins[(size_t) k]->peak);
         for (size_t k = 0; k < voices.size(); ++k)       // sons : groupe x 16 + pad - 1
             if (voicePeak[k] > 0 && voices[k].tag >= 0 && voices[k].tag < 16 && voices[k].pad >= 1 && voices[k].pad <= 16)
                 raiseMeter (soundMeters[(size_t) (voices[k].tag * 16 + voices[k].pad - 1)], voicePeak[k]);
@@ -802,6 +846,8 @@ public:
 private:
     EventQueue& queue;
     const SampleBank& bank;
+    PluginRack& rack;                                // sons plugins (VST3 / AU)
+    std::array<PluginSlot*, 256> activePlugins {};
     // Un pad rejoue (meme note) fait s'eteindre son son precedent en 10 ms (fondu),
     // comme sur une Maschine. 48 voix laissent la place a ces fondus.
     std::array<Voice, 48> voices {};
@@ -932,6 +978,8 @@ struct Requests
     std::vector<LoopRequest> loops;
     std::vector<ReverseRequest> reverses;
     std::vector<std::pair<int, int>> peaks;              // forme d'onde demandee (groupe, son)
+    std::vector<std::pair<int, int>> pluginEdits;        // fenetre du plugin (groupe, son)
+    std::vector<SampleRequest> pluginSaves;              // etat du plugin -> fichier .fzplugin
 };
 
 // ----------------------------------------------------------------------------
@@ -987,6 +1035,18 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.peaks.push_back ({ num (0), num (1) });
+            return;
+        }
+        if (address == "/fuzzy/proto/plugin/edit")    // groupe, son : ouvrir la fenetre du plugin
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.pluginEdits.push_back ({ num (0), num (1) });
+            return;
+        }
+        if (address == "/fuzzy/proto/plugin/save")    // groupe, son, fichier .fzplugin : enregistrer son etat
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.pluginSaves.push_back ({ num (0), num (1), 0, str (2) });
             return;
         }
         if (address == "/fuzzy/proto/sample")         // groupe, son, fichier ("" = synthese), note d'origine
@@ -1102,6 +1162,7 @@ int main (int argc, char* argv[])
     int wantedBuffer = 96;   // compromis entre 128 (tres sur) et 64 (tres reactif)
     bool oscMode = false, quiet = false;
     juce::String wantedOutput;               // --output "nom" : sortie audio imposee
+    juce::String scanFile;                   // --scan-plugins liste.xml : chercher les plugins puis quitter
     constexpr int kOscPort = 57390;   // port de test des prototypes (hors plage 57300-57306 des apps)
     for (int i = 1; i < argc; ++i)
     {
@@ -1110,10 +1171,13 @@ int main (int argc, char* argv[])
         else if (arg == "--osc") oscMode = true;
         else if (arg == "--quiet") quiet = true;                 // pas de ligne par note
         else if (arg == "--output" && i + 1 < argc) wantedOutput = argv[++i];
+        else if (arg == "--scan-plugins" && i + 1 < argc) scanFile = argv[++i];
     }
 
     std::signal (SIGINT, [] (int) { gRunning.store (false); });
     juce::ScopedJuceInitialiser_GUI juceInit;
+    if (scanFile.isNotEmpty())
+        return scanPlugins (juce::File (scanFile));
 
     if (hid_init() != 0) { std::puts ("hidapi : initialisation impossible"); return 1; }
     hid_device* dev = oscMode ? nullptr : openMaschine();
@@ -1129,7 +1193,8 @@ int main (int argc, char* argv[])
     SampleBank bank;
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();                  // WAV, AIFF, FLAC, Ogg, MP3 (+ formats du Mac : M4A, AAC)
-    Engine engine (queue, bank);
+    PluginRack rack;                                 // sons plugins VST3 / AU
+    Engine engine (queue, bank, rack);
     juce::AudioDeviceManager audio;
     const auto err = audio.initialiseWithDefaultDevices (0, 2);
     if (err.isNotEmpty()) { std::printf ("Audio : %s\n", err.toRawUTF8()); return 1; }
@@ -1199,6 +1264,7 @@ int main (int argc, char* argv[])
     else
         reader = std::thread (readPads, dev, std::ref (queue));
     int seen = 0, loops = 0, rescans = 0;
+    double pluginRate = 0;
     bool metersWereOn = false, soundMetersWereOn = false;
     while (gRunning.load())
     {
@@ -1209,7 +1275,8 @@ int main (int argc, char* argv[])
             std::printf ("Interface fermee : arret du moteur.\n");
             break;
         }
-        std::this_thread::sleep_for (std::chrono::milliseconds (50));
+        // 50 ms : on fait aussi tourner les messages (fenetres des plugins)
+        juce::MessageManager::getInstance()->runDispatchLoopUntil (50);
 
         // Reglages demandes par SETTINGS > AUDIO / MIDI
         std::optional<AudioRequest> audioReq;
@@ -1217,18 +1284,41 @@ int main (int argc, char* argv[])
         std::vector<SampleRequest> sampleReqs;
         std::vector<LoopRequest> loopReqs;
         std::vector<ReverseRequest> reverseReqs;
-        std::vector<std::pair<int, int>> peakReqs;
+        std::vector<std::pair<int, int>> peakReqs, pluginEdits;
+        std::vector<SampleRequest> pluginSaves;
         {
             std::lock_guard<std::mutex> g (requests.lock);
             loopReqs.swap (requests.loops);
             reverseReqs.swap (requests.reverses);
             peakReqs.swap (requests.peaks);
+            pluginEdits.swap (requests.pluginEdits);
+            pluginSaves.swap (requests.pluginSaves);
             audioReq.swap (requests.audio);
             midiReq.swap (requests.midi);
             sampleReqs.swap (requests.samples);
         }
         for (const auto& r : sampleReqs)                 // samples a charger (kit, ou retour a la synthese)
         {
+            const int pslot = r.tag * 16 + r.pad - 1;
+            if (r.path.endsWithIgnoreCase (".fzplugin"))   // son plugin (VST3 / AU)
+            {
+                juce::String name;
+                const auto error = rack.load (pslot, juce::File (r.path), engine.sampleRate, std::max (4096, engine.bufferSize), name);
+                if (error.isEmpty())
+                {
+                    bank.set (r.tag, r.pad, nullptr);
+                    bank.setZones (r.tag, r.pad, nullptr);
+                }
+                std::printf ("Plugin %s : %s\n", name.toRawUTF8(), error.isEmpty() ? "ok" : error.toRawUTF8());
+                juce::OSCMessage info ("/fuzzy/proto/plugin/loaded");   // groupe, son, nom, erreur
+                info.addInt32 (r.tag);
+                info.addInt32 (r.pad);
+                info.addString (name);
+                info.addString (error);
+                sendUi (info);
+                continue;
+            }
+            rack.clear (pslot);                           // un sample (ou rien) remplace le plugin
             if (r.path.isEmpty())
             {
                 bank.set (r.tag, r.pad, nullptr);
@@ -1268,6 +1358,27 @@ int main (int argc, char* argv[])
             bank.set (r.tag, r.pad, std::move (sample));
         }
         bank.freeRetired ([&] (const Sample* smp) { return engine.uses (smp); });   // anciens instruments
+        rack.freeRetired();
+        if (engine.sampleRate != pluginRate)              // nouvelle frequence : plugins recrees
+        {
+            pluginRate = engine.sampleRate;
+            rack.reprepare (pluginRate, std::max (4096, engine.bufferSize));
+        }
+        for (const auto& [tag, pad] : pluginEdits)        // fenetre du plugin
+        {
+            static const char* names[] { "A", "B", "C", "D", "E", "F", "G", "H", "A2", "B2", "C2", "D2", "E2", "F2", "G2", "H2" };
+            rack.openEditor (tag * 16 + pad - 1, juce::String (names[tag & 15]) + "-" + juce::String (pad).paddedLeft ('0', 2));
+        }
+        for (const auto& r : pluginSaves)                 // etat du plugin -> .fzplugin (enregistrement du projet)
+        {
+            const bool ok = rack.save (r.tag * 16 + r.pad - 1, juce::File (r.path));
+            juce::OSCMessage done ("/fuzzy/proto/plugin/saved");   // groupe, son, fichier, 1 = ok
+            done.addInt32 (r.tag);
+            done.addInt32 (r.pad);
+            done.addString (r.path);
+            done.addInt32 (ok ? 1 : 0);
+            sendUi (done);
+        }
         for (const auto& r : loopReqs)
             bank.setLoop (r.tag, r.pad, r.loop);
         for (const auto& r : reverseReqs)
