@@ -851,6 +851,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         sentLoops = {};
         sentReverse.fill (-1);
     });
+    connect (engine, &EngineLink::crashed, this, &MainWindow::restartAfterCrash);
     if (opts.engine && ! engine->start (settings.value ("output").toString()))
         engineLabel->setText (engine->error());
 
@@ -3097,6 +3098,8 @@ void MainWindow::openProject()
 
 bool MainWindow::openProjectFile (const QString& path, bool quiet)
 {
+    pluginsSuspended = false;                        // projet (re)ouvert : les plugins rejouent
+    engineCrashes.clear();
     Project loaded;
     QString error;
     if (! loaded.load (path, error))
@@ -3892,10 +3895,12 @@ void MainWindow::syncSamples (bool all)
         for (int s = 1; s <= 16; ++s)
         {
             const size_t i = (size_t) (g * 16 + s - 1);
-            if (all || sentSamples[i] != state.samples[i])
+            // (plugins suspendus apres des plantages : le son reste dans le projet, mais muet)
+            const QString send = pluginsSuspended && plugins::isPluginSound (state.samples[i]) ? QString() : state.samples[i];
+            if (all || sentSamples[i] != send)
             {
-                engine->setSample (g, s, state.samples[i], defaultNote (s));
-                sentSamples[i] = state.samples[i];
+                engine->setSample (g, s, send, defaultNote (s));
+                sentSamples[i] = send;
             }
             // A l'envers (Reverse)
             const int rev = state.soundReverse[i] ? 1 : 0;
@@ -9819,4 +9824,39 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
     if (failed || ! waiting.isEmpty())
         QMessageBox::warning (this, tr ("Save Project"), tr ("The settings of %1 plugin(s) could not be saved.").arg (failed + waiting.size()));
     return failed == 0 && waiting.isEmpty();
+}
+
+// --- Le moteur a plante (le plus souvent un plugin) : on le relance avec le projet ----------
+void MainWindow::restartAfterCrash()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    engineCrashes.append (now);
+    while (! engineCrashes.isEmpty() && now - engineCrashes.first() > 60000)
+        engineCrashes.removeFirst();                 // les plantages de la derniere minute
+    bool anyPlugin = false;
+    for (const QString& s : state.samples)
+        anyPlugin |= plugins::isPluginSound (s);
+    if (engineCrashes.size() >= 2 && anyPlugin && ! pluginsSuspended)
+    {
+        // Deux plantages en une minute : un plugin est sans doute en cause. Relance sans eux.
+        pluginsSuspended = true;
+        QMessageBox::warning (this, tr ("Audio engine"),
+                              tr ("The audio engine crashed twice in a minute, probably because of a plugin.\n\n"
+                                  "It restarts now WITHOUT the plugins (their pads stay in the project, silent). "
+                                  "Remove or replace the plugin that causes the problem, then reopen the project "
+                                  "to hear the plugins again."));
+    }
+    else if (engineCrashes.size() >= 4)
+    {
+        QMessageBox::critical (this, tr ("Audio engine"),
+                               tr ("The audio engine keeps crashing: it is not restarted. Save your project, then restart DAW Pulses."));
+        return;
+    }
+    toast ("AUDIO ENGINE CRASHED: RESTARTING");
+    QTimer::singleShot (1000, this, [this]
+    {
+        if (! engine->start (QSettings().value ("output").toString()))
+            engineLabel->setText (engine->error());
+        // Les samples, plugins, boucles et le MIDI sont renvoyes quand il repond (stateChanged)
+    });
 }

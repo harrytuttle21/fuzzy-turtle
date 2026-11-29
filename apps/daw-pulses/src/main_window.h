@@ -122,7 +122,11 @@ private:
     // done (erreur) : "" = la recherche est allee au bout
     void scanPlugins (std::function<void (const QString&)> progress, std::function<void (const QString&)> done);
     bool savePluginStates (const QString& projectFolder);   // etats des plugins -> NOM.fuzzy/plugins
-    int pendingPluginWindow = -1;                    // son dont la fenetre s'ouvre une fois charge          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
+    int pendingPluginWindow = -1;
+    // Moteur qui plante (souvent un plugin) : relance automatique ; 2e plantage rapproche : sans plugins
+    QList<qint64> engineCrashes;
+    bool pluginsSuspended = false;
+    void restartAfterCrash();                    // son dont la fenetre s'ouvre une fois charge          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
 
     // Projets .fuzzy (menu File)
     void newProject();

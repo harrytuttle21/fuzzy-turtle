@@ -96,6 +96,7 @@ signals:
     // Instrument SFZ / Decent Sampler charge : zones jouables, Mo, fichiers manquants, erreur
     void instrumentLoaded (int group, int sound, int zones, double megabytes, const QStringList& missing, const QString& error);
     void pluginLoaded (int group, int sound, const QString& name, const QString& error);
+    void crashed();                               // le moteur s'est arrete tout seul (plantage, souvent un plugin)
     void pluginSaved (int group, int sound, const QString& file, bool ok);
 
 private:
@@ -107,6 +108,7 @@ private:
     int sendSocket = -1;                          // socket UDP simple : envoi sans verrou
     mutable std::atomic<int> lost { 0 };          // messages perdus malgre les nouveaux essais
     AudioState audio;
+    bool stopping = false;                        // arret demande (pas un plantage)
     MidiState midi;
     std::array<std::atomic<int>, 16> midiOutCh {};
     QString lastError;
