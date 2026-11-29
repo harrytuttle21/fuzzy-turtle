@@ -46,6 +46,16 @@ public:
         if (auto* d = xml->getChildByName ("PLUGIN"); d == nullptr || ! made->description.loadFromXml (*d))
             return "plugin description missing";
         juce::String error;
+       #if JUCE_MAC
+        // Mac : le moteur devient une vraie application (icone dans le Dock) AVANT d'ouvrir un
+        // plugin. Sans cela, les plugins dont l'interface utilise Qt (Kontakt, Battery, FM8 de
+        // Native Instruments...) ne trouvent pas l'ecran : leur fenetre plante ou reste cachee.
+        if (! madeForeground)
+        {
+            juce::Process::setDockIconVisible (true);
+            madeForeground = true;
+        }
+       #endif
         made->plugin = formats.createPluginInstance (made->description, sampleRate, maxBlock, error);
         if (made->plugin == nullptr)
             return error.isEmpty() ? "the plugin could not be opened" : error;
@@ -107,8 +117,9 @@ public:
         auto* editor = s->plugin->createEditorAndMakeActive();
         if (editor == nullptr)
             editor = new juce::GenericAudioProcessorEditor (*s->plugin);   // plugin sans interface : ses reglages
+        juce::Process::makeForegroundProcess();          // la fenetre passe devant l'appli
         windows[(size_t) slot] = std::make_unique<Window> (title + " - " + s->description.name, editor, [this, slot] { closeEditor (slot); });
-        juce::Process::makeForegroundProcess();
+        windows[(size_t) slot]->toFront (true);
     }
 
     void closeEditor (int slot)
@@ -260,7 +271,9 @@ private:
             setUsingNativeTitleBar (true);
             setContentOwned (editor, true);
             setResizable (editor->isResizable(), false);
-            centreWithSize (getWidth(), getHeight());
+            // sur l'ecran principal, au centre (avant d'etre affichee : la fenetre a deja un ecran)
+            const auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
+            setBounds (area.withSizeKeepingCentre (getWidth(), getHeight()));
             setVisible (true);
         }
         void closeButtonPressed() override { juce::MessageManager::callAsync (closed); }
@@ -286,6 +299,7 @@ private:
     std::array<juce::File, 256> files;
     std::array<std::unique_ptr<Window>, 256> windows;
     std::vector<std::pair<std::unique_ptr<PluginSlot>, juce::uint32>> retired;
+    bool madeForeground = false;
 };
 
 // --- Recherche des plugins (processus a part : un plugin qui plante n'arrete que la recherche) --
