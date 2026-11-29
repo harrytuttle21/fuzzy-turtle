@@ -105,7 +105,11 @@ int defaultNote (int pad)
 // Sampler : un fichier audio par son (16 groupes x 16 sons). Les fichiers sont lus par le
 // fil principal ; le moteur audio ne fait que lire un pointeur (aucun verrou, aucune attente).
 // Boucle d'un son : entre start et end (fractions du fichier), tant que la note est tenue
-struct LoopInfo { bool on = false; float start = 0, end = 1; };
+struct LoopInfo
+{
+    bool on = false; float start = 0, end = 1;
+    bool zone = true;     // true : start / end = zone lue (editeur) ; false (instrument) : boucle seule, lecture depuis le debut
+};
 
 struct Sample
 {
@@ -251,6 +255,54 @@ std::vector<float> samplePeaks (const Sample& smp, int n)
     return out;
 }
 
+// SoundFont : un sample (mono, ou stereo avec son canal droit lie). SF2 : 16 bits ; SF3 : Ogg Vorbis.
+std::unique_ptr<Sample> readSoundFontSample (const fzinst::Zone& z, std::unique_ptr<juce::FileInputStream>& in)
+{
+    if (in == nullptr)
+        in = std::make_unique<juce::FileInputStream> (juce::File (juce::String (z.path)));
+    if (in->failedToOpen())
+        return nullptr;
+    auto readChannel = [&] (long long a, long long b, std::vector<float>& out, double& rate) -> bool
+    {
+        if (b <= a) return false;
+        if (z.format == 1)                               // SF2 : echantillons 16 bits (30 s maximum)
+        {
+            const long long n = std::min<long long> (b - a, (long long) z.rate * 30);
+            std::vector<juce::int16> raw ((size_t) n);
+            if (! in->setPosition (z.dataOffset + a * 2) || in->read (raw.data(), (int) (n * 2)) != (int) (n * 2)) return false;
+            out.resize ((size_t) n);
+            for (size_t k = 0; k < (size_t) n; ++k)
+                out[k] = (juce::int16) juce::ByteOrder::swapIfBigEndian ((juce::uint16) raw[k]) / 32768.0f;   // petit-boutiste
+            rate = z.rate;
+            return true;
+        }
+        juce::MemoryBlock data;                          // SF3 : un flux Ogg Vorbis par sample
+        if (! in->setPosition (z.dataOffset + a) || in->readIntoMemoryBlock (data, (juce::int64) (b - a)) != (size_t) (b - a)) return false;
+        juce::OggVorbisAudioFormat ogg;
+        std::unique_ptr<juce::AudioFormatReader> reader (ogg.createReaderFor (new juce::MemoryInputStream (data, false), true));
+        if (reader == nullptr || reader->lengthInSamples <= 0) return false;
+        const int n = (int) std::min<juce::int64> (reader->lengthInSamples, (juce::int64) (reader->sampleRate * 30));
+        juce::AudioBuffer<float> buf (1, n);
+        reader->read (&buf, 0, n, 0, true, false);
+        out.assign (buf.getReadPointer (0), buf.getReadPointer (0) + n);
+        rate = reader->sampleRate;
+        return true;
+    };
+    std::vector<float> left, right;
+    double rate = z.rate;
+    if (! readChannel (z.start, z.end, left, rate)) return nullptr;
+    if (z.start2 >= 0) readChannel (z.start2, z.end2, right, rate);
+    auto sample = std::make_unique<Sample>();
+    const int n = (int) left.size();
+    sample->data.setSize (right.empty() ? 1 : 2, n + 1);
+    sample->data.clear();
+    sample->data.copyFrom (0, 0, left.data(), n);
+    if (! right.empty())
+        sample->data.copyFrom (1, 0, right.data(), std::min (n, (int) right.size()));
+    sample->rate = rate;
+    return sample;
+}
+
 // Instrument SFZ / Decent Sampler : lit seulement les morceaux de fichiers utilises (30 s maximum
 // chacun, 1,5 Go en tout). Renvoie nullptr si rien n'est jouable ; `missing` : fichiers introuvables.
 std::unique_ptr<ZoneSet> loadInstrument (juce::AudioFormatManager& formats, const juce::String& path, int padRoot,
@@ -266,6 +318,7 @@ std::unique_ptr<ZoneSet> loadInstrument (juce::AudioFormatManager& formats, cons
     std::map<std::tuple<std::string, long long, long long>, Sample*> cache;
     std::map<std::string, std::unique_ptr<juce::AudioFormatReader>> readers;
     juce::AudioBuffer<float> temp;                   // un morceau a la fois, avant de couper la fin muette
+    std::map<std::string, std::unique_ptr<juce::FileInputStream>> sfFiles;
     double bytes = 0;
     for (const auto& z : inst.zones)
     {
@@ -273,6 +326,25 @@ std::unique_ptr<ZoneSet> loadInstrument (juce::AudioFormatManager& formats, cons
         Sample* smp = nullptr;
         if (auto it = cache.find (key); it != cache.end())
             smp = it->second;
+        else if (z.format != 0)                          // SoundFont : le son est dans le fichier
+        {
+            auto sample = readSoundFontSample (z, sfFiles[z.path]);
+            if (sample == nullptr)
+            {
+                missing.addIfNotAlreadyThere (juce::File (juce::String (z.path)).getFileName() + " (sample)");
+                cache[key] = nullptr;
+                continue;
+            }
+            bytes += (double) sample->data.getNumSamples() * sample->data.getNumChannels() * sizeof (float);
+            if (bytes > 1.5e9)
+            {
+                error = "instrument too big (more than 1.5 GB in memory): the rest is not loaded.";
+                break;
+            }
+            smp = sample.get();
+            set->samples.push_back (std::move (sample));
+            cache[key] = smp;
+        }
         else
         {
             auto& reader = readers[z.path];
@@ -341,11 +413,12 @@ std::unique_ptr<ZoneSet> loadInstrument (juce::AudioFormatManager& formats, cons
         zone.rrPos = z.rrPos;
         zone.rrLen = z.rrLen;
         const double len = std::max (1, smp->data.getNumSamples() - 1);
-        if (z.loop && z.loopEnd > z.loopStart && z.loopStart >= z.start)
-            zone.loop = { true, (float) juce::jlimit (0.0, 1.0, (z.loopStart - z.start) / len),
-                          (float) juce::jlimit (0.0, 1.0, (z.loopEnd - z.start) / len) };
+        const long long from = z.format == 2 ? 0 : z.start;   // SF3 : boucle comptee depuis le debut du sample
+        if (z.loop && z.loopEnd > z.loopStart && z.loopStart >= from)
+            zone.loop = { true, (float) juce::jlimit (0.0, 1.0, (z.loopStart - from) / len),
+                          (float) juce::jlimit (0.0, 1.0, (z.loopEnd - from) / len), false };
         else
-            zone.loop = { false, 0.0f, 1.0f };
+            zone.loop = { false, 0.0f, 1.0f, false };
         if (set->preview == nullptr || std::abs (view->root - 60) < std::abs (set->preview->root - 60))
             set->preview = view.get();
         set->zones.push_back (zone);
@@ -414,7 +487,7 @@ struct Voice
         // dans tous les modes ; en boucle, elle boucle entre les deux
         pos = 0;
         regionEnd = smp ? smp->data.getNumSamples() - 1 : 0;
-        if (smp)
+        if (smp && loop.zone)
         {
             const double last = smp->data.getNumSamples() - 2;
             const double a = juce::jlimit (0.0, last, (double) loop.start * last);
@@ -440,7 +513,8 @@ struct Voice
         // Note tenue sans boucle reglee : sustain automatique, comme un synthe. Le sample se lit
         // normalement, puis une boucle douce sur sa deuxieme moitie tient le son jusqu'au
         // relachement (le fichier ne s'arrete plus au bout de 2-3 s).
-        autoSustain = smp && adsr && ! loop.on && regionEnd - regionStart > 0.2 * smp->rate;
+        // (instrument : jamais de tenue inventee, le sample joue tel qu'il a ete enregistre)
+        autoSustain = smp && adsr && ! loop.on && loop.zone && regionEnd - regionStart > 0.2 * smp->rate;
         wrapped = false;
         sustainGain = 1;
         if (autoSustain)                         // dans la zone Start -> End
