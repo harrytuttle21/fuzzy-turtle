@@ -3909,6 +3909,11 @@ def copy_sound(st: State, src: tuple, dst: tuple) -> None:
     st.env[dst] = dict(st.env[src])
     st.sound_vol[dst] = st.sound_vol[src]
     st.params[dst] = list(st.params[src])
+    for table in (st.sound_links, st.sound_cuts):   # sons lies et coupures suivent le son
+        if src in table:
+            table[dst] = list(table[src])
+        else:
+            table.pop(dst, None)
 
 
 def duplicate_pad(st: State, pad: int) -> None:
@@ -3946,6 +3951,9 @@ def duplicate_group(st: State, g: str) -> None:
     snapshot(st)
     for s in range(1, 17):
         copy_sound(st, (src[1], s), (g, s))
+        for table in (st.sound_links, st.sound_cuts):   # vise son propre groupe : vise le nouveau
+            if (g, s) in table:
+                table[(g, s)] = [(g if x == src[1] else x, y) for x, y in table[(g, s)]]
     st.patterns[g] = [None if p is None else json.loads(json.dumps(p)) for p in st.patterns[src[1]]]
     st.pat_index[g] = st.pat_index[src[1]]
     st.group_vol[g] = st.group_vol[src[1]]
@@ -4197,6 +4205,8 @@ def load_project(st: State, name: str) -> None:
         st.group_vol[g] = gd.get('volume', 100)
         st.group_pan[g] = gd.get('pan', 64)
         st.group_names[g] = gd.get('name', '')
+        if isinstance(gd.get('hue'), int) and 1 <= gd['hue'] <= 16:   # couleur choisie dans DAW Pulses
+            st.group_hue[g] = gd['hue']
         st.kit_names[g] = gd.get('kit', '')
         for snd in range(1, 17):
             st.samples.pop((g, snd), None)

@@ -39,6 +39,7 @@ void Sequencer::reset()
     songStartOff = songSeek = songJumpSeek = 0;
     seekRow = -1;
     sceneNow = -1;
+    sceneQueued = -1;
 }
 
 std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
@@ -82,6 +83,11 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
             }
             startEntry (row);
         }
+    }
+    if (sceneQueued >= 0 && std::all_of (queue.begin(), queue.end(), [] (int q) { return q == kNoQueue; }))
+    {
+        sceneNow = sceneQueued;                      // la scene en attente est partie
+        sceneQueued = -1;
     }
     for (int grp = 0; grp < session::kGroups; ++grp)
     {
@@ -730,7 +736,19 @@ void Sequencer::launchScene (int index, bool playing)
     for (int grp = 0; grp < session::kGroups; ++grp)
         if (s.pattern[(size_t) grp] != kFree)        // groupe libre : il garde son pattern
             choose (grp, s.pattern[(size_t) grp], playing);
-    sceneNow = index;
+    if (playing)                                     // elle devient « la scene » quand ses patterns partent
+        sceneQueued = index;
+    else
+    {
+        sceneNow = index;
+        sceneQueued = -1;
+    }
+}
+
+int Sequencer::queuedScene() const
+{
+    std::lock_guard<std::mutex> g (lock);
+    return sceneQueued;
 }
 
 int Sequencer::currentScene() const
