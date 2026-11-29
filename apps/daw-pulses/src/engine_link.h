@@ -90,6 +90,8 @@ signals:
     void midiCc (int channel, int number, int value);
     void midiClock (double bpm);                  // horloge recue
     void midiTransport (bool play);               // Start / Stop recu
+    // Instrument SFZ / Decent Sampler charge : zones jouables, Mo, fichiers manquants, erreur
+    void instrumentLoaded (int group, int sound, int zones, double megabytes, const QStringList& missing, const QString& error);
 
 private:
     void send (const QByteArray& packet) const;

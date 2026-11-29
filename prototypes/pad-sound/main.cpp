@@ -27,12 +27,14 @@
 #include <hidapi.h>
 
 #include "midi_bridge.h"
+#include "instrument_format.h"   // SFZ / Decent Sampler (29/11)
 
 #include <array>
 #include <atomic>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
+#include <map>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -102,15 +104,33 @@ int defaultNote (int pad)
 // ----------------------------------------------------------------------------
 // Sampler : un fichier audio par son (16 groupes x 16 sons). Les fichiers sont lus par le
 // fil principal ; le moteur audio ne fait que lire un pointeur (aucun verrou, aucune attente).
+// Boucle d'un son : entre start et end (fractions du fichier), tant que la note est tenue
+struct LoopInfo { bool on = false; float start = 0, end = 1; };
+
 struct Sample
 {
     juce::AudioBuffer<float> data;
     double rate = 44100;   // frequence du fichier
     int root = 60;         // note a laquelle le fichier joue a sa hauteur d'origine
+    double tune = 0;       // instrument : accordage de la zone (demi-tons)
+    float gain = 1;        // instrument : volume de la zone
 };
 
-// Boucle d'un son : entre start et end (fractions du fichier), tant que la note est tenue
-struct LoopInfo { bool on = false; float start = 0, end = 1; };
+// Instrument multi-samples (SFZ, Decent Sampler) : des zones (notes, velocites, alternance)
+struct Zone
+{
+    const Sample* sample = nullptr;
+    int lokey = 0, hikey = 127, lovel = 1, hivel = 127, rrPos = 1, rrLen = 1;
+    LoopInfo loop;
+};
+struct ZoneSet
+{
+    std::vector<std::unique_ptr<Sample>> samples;   // les morceaux de fichiers lus (partages par les zones)
+    std::vector<Zone> zones;
+    const Sample* preview = nullptr;                // pour la forme d'onde de l'editeur
+    double megabytes = 0;
+};
+
 
 class SampleBank
 {
@@ -145,6 +165,40 @@ public:
     {
         return tag >= 0 && tag <= 15 && pad >= 1 && pad <= 16 && reverse[(size_t) (tag * 16 + pad - 1)];
     }
+    // Instrument (zones) : fil principal pour set, moteur audio pour zones()
+    const ZoneSet* zones (int tag, int pad) const
+    {
+        if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return nullptr;
+        return zoneSets[(size_t) (tag * 16 + pad - 1)].load (std::memory_order_acquire);
+    }
+    int nextRoundRobin (int tag, int pad) const { return rrCount[(size_t) (tag * 16 + pad - 1)]++; }   // moteur audio seul
+    // L'ancien instrument est libere plus tard (une voix peut encore le lire)
+    void setZones (int tag, int pad, std::unique_ptr<ZoneSet> set)
+    {
+        if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return;
+        const ZoneSet* old = zoneSets[(size_t) (tag * 16 + pad - 1)].exchange (set.get(), std::memory_order_acq_rel);
+        if (set) keepZones.push_back (std::move (set));
+        for (auto& k : keepZones)
+            if (k.get() == old)
+            {
+                retired.push_back ({ std::move (k), juce::Time::getMillisecondCounter() });
+                break;
+            }
+        keepZones.erase (std::remove (keepZones.begin(), keepZones.end(), nullptr), keepZones.end());
+    }
+    // Fil principal : libere les instruments remplaces depuis 3 s et que plus aucune voix ne lit
+    template <typename IsUsed>
+    void freeRetired (IsUsed&& isUsed)
+    {
+        const auto now = juce::Time::getMillisecondCounter();
+        retired.erase (std::remove_if (retired.begin(), retired.end(), [&] (auto& r)
+        {
+            if (now - r.second < 3000) return false;
+            for (const auto& smp : r.first->samples)
+                if (isUsed (smp.get())) return false;
+            return true;
+        }), retired.end());
+    }
     void setReverse (int tag, int pad, bool on)
     {
         if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return;
@@ -172,6 +226,10 @@ private:
     std::array<std::atomic<const Sample*>, 256> slots {}, backwards {};
     std::array<std::atomic<bool>, 256> reverse {};
     std::vector<std::unique_ptr<Sample>> keep;
+    std::array<std::atomic<const ZoneSet*>, 256> zoneSets {};
+    mutable std::array<int, 256> rrCount {};
+    std::vector<std::unique_ptr<ZoneSet>> keepZones;
+    std::vector<std::pair<std::unique_ptr<ZoneSet>, juce::uint32>> retired;
     struct AtomicLoop { std::atomic<bool> on { false }; std::atomic<float> start { 0 }, end { 1 }; };
     std::array<AtomicLoop, 256> loops {};
 };
@@ -191,6 +249,115 @@ std::vector<float> samplePeaks (const Sample& smp, int n)
         }
     }
     return out;
+}
+
+// Instrument SFZ / Decent Sampler : lit seulement les morceaux de fichiers utilises (30 s maximum
+// chacun, 1,5 Go en tout). Renvoie nullptr si rien n'est jouable ; `missing` : fichiers introuvables.
+std::unique_ptr<ZoneSet> loadInstrument (juce::AudioFormatManager& formats, const juce::String& path, int padRoot,
+                                         juce::StringArray& missing, juce::String& error)
+{
+    const fzinst::Instrument inst = fzinst::load (path.toStdString());
+    if (inst.empty())
+    {
+        error = inst.error;
+        return nullptr;
+    }
+    auto set = std::make_unique<ZoneSet>();
+    std::map<std::tuple<std::string, long long, long long>, Sample*> cache;
+    std::map<std::string, std::unique_ptr<juce::AudioFormatReader>> readers;
+    juce::AudioBuffer<float> temp;                   // un morceau a la fois, avant de couper la fin muette
+    double bytes = 0;
+    for (const auto& z : inst.zones)
+    {
+        const auto key = std::make_tuple (z.path, z.start, z.end);
+        Sample* smp = nullptr;
+        if (auto it = cache.find (key); it != cache.end())
+            smp = it->second;
+        else
+        {
+            auto& reader = readers[z.path];
+            if (reader == nullptr)
+                reader.reset (formats.createReaderFor (juce::File (juce::String (z.path))));
+            if (reader == nullptr || reader->lengthInSamples <= 0)
+            {
+                missing.addIfNotAlreadyThere (juce::File (juce::String (z.path)).getFileName());
+                cache[key] = nullptr;
+                continue;
+            }
+            const juce::int64 a = juce::jlimit<juce::int64> (0, reader->lengthInSamples - 1, z.start);
+            juce::int64 b = z.end > 0 ? std::min<juce::int64> (reader->lengthInSamples, z.end + 1) : reader->lengthInSamples;
+            b = std::min<juce::int64> (b, a + (juce::int64) (reader->sampleRate * 30));
+            int length = (int) std::max<juce::int64> (1, b - a);
+            const int channels = (int) std::min (2u, reader->numChannels);
+            temp.setSize (channels, length + 1, false, false, true);
+            temp.clear();
+            reader->read (&temp, 0, length, a, true, channels > 1);
+            // La fin silencieuse (sous -66 dB) n'est pas gardee : beaucoup moins de memoire (piano)
+            int last = length - 1;
+            while (last > 0)
+            {
+                bool loud = false;
+                for (int ch = 0; ch < channels; ++ch)
+                    loud |= std::abs (temp.getSample (ch, last)) > 0.0005f;
+                if (loud) break;
+                --last;
+            }
+            if (! z.loop)
+                length = std::min (length, last + (int) (reader->sampleRate * 0.05) + 1);
+            bytes += (double) length * channels * sizeof (float);
+            if (bytes > 1.5e9)
+            {
+                error = "instrument too big (more than 1.5 GB in memory): the rest is not loaded. "
+                        "Choose a lighter version of it (one microphone) if there is one.";
+                break;
+            }
+            auto sample = std::make_unique<Sample>();
+            sample->data.setSize (channels, length + 1);
+            sample->data.clear();
+            for (int ch = 0; ch < channels; ++ch)
+                sample->data.copyFrom (ch, 0, temp, ch, 0, length);
+            sample->rate = reader->sampleRate;
+            smp = sample.get();
+            set->samples.push_back (std::move (sample));
+            cache[key] = smp;
+        }
+        if (smp == nullptr)
+            continue;
+        // Chaque zone a sa propre note d'origine : une copie legere du morceau n'est pas utile,
+        // on garde la note, l'accordage et le volume dans un Sample « vue » (memes donnees)
+        auto view = std::make_unique<Sample>();
+        view->rate = smp->rate;
+        view->root = z.root >= 0 ? z.root : padRoot;
+        view->tune = z.tune;
+        view->gain = (float) std::pow (10.0, z.gainDb / 20.0);
+        view->data.setDataToReferTo (const_cast<float* const*> (smp->data.getArrayOfReadPointers()),
+                                     smp->data.getNumChannels(), smp->data.getNumSamples());
+        Zone zone;
+        zone.sample = view.get();
+        zone.lokey = z.lokey;
+        zone.hikey = z.hikey;
+        zone.lovel = z.lovel;
+        zone.hivel = z.hivel;
+        zone.rrPos = z.rrPos;
+        zone.rrLen = z.rrLen;
+        const double len = std::max (1, smp->data.getNumSamples() - 1);
+        if (z.loop && z.loopEnd > z.loopStart && z.loopStart >= z.start)
+            zone.loop = { true, (float) juce::jlimit (0.0, 1.0, (z.loopStart - z.start) / len),
+                          (float) juce::jlimit (0.0, 1.0, (z.loopEnd - z.start) / len) };
+        else
+            zone.loop = { false, 0.0f, 1.0f };
+        if (set->preview == nullptr || std::abs (view->root - 60) < std::abs (set->preview->root - 60))
+            set->preview = view.get();
+        set->zones.push_back (zone);
+        set->samples.push_back (std::move (view));
+    }
+    set->megabytes = bytes / 1.0e6;
+    if (set->zones.empty())
+    {
+        if (error.isEmpty()) error = "no sample could be read";
+        return nullptr;
+    }
+    return set;
 }
 
 std::unique_ptr<Sample> loadSample (juce::AudioFormatManager& formats, const juce::String& path, int root)
@@ -259,9 +426,9 @@ struct Voice
             }
         }
         const double regionStart = pos;
-        step = smp ? smp->rate / sr * std::pow (2.0, (note - smp->root) / 12.0) : 1;
+        step = smp ? smp->rate / sr * std::pow (2.0, (note - smp->root + smp->tune) / 12.0) : 1;
         // volume par voix : laisse de la marge a plusieurs notes (un sample est deja mixe)
-        amp = (smp ? 0.8 : 0.35) * e.velocity / 127.0;
+        amp = (smp ? 0.8 * smp->gain : 0.35) * e.velocity / 127.0;
         adsr = e.mode == 1;
         held = adsr;
         gate = adsr && e.gateMs > 0 ? e.gateMs / 1000.0 : 0;
@@ -550,6 +717,13 @@ public:
     bool playOn[kMaxOut] = { true, true };       // sorties qui recoivent le son
     std::atomic<int> hits { 0 }, lastPad { 0 }, lastVelocity { 0 };
     std::atomic<double> lastWaitMs { 0 };
+    // Une voix lit-elle encore ce sample ? (avant de liberer un ancien instrument)
+    bool uses (const Sample* smp) const
+    {
+        for (const auto& v : voices)
+            if (v.active && v.sample == smp) return true;
+        return false;
+    }
 
 private:
     EventQueue& queue;
@@ -583,6 +757,35 @@ private:
         if (chosen == nullptr)                       // toutes occupees : la plus ancienne
             for (auto& v : voices)
                 if (chosen == nullptr || v.time > chosen->time) chosen = &v;
+        if (const ZoneSet* set = bank.zones (e.tag, e.pad))   // instrument : la zone de cette note
+        {
+            const int note = e.note >= 0 ? e.note : defaultNote (e.pad);
+            const Zone* pick = nullptr;
+            int rrLen = 1, count = 0;
+            for (const auto& z : set->zones)
+                if (z.lokey <= note && note <= z.hikey && z.lovel <= e.velocity && e.velocity <= z.hivel)
+                {
+                    rrLen = std::max (rrLen, z.rrLen);
+                    ++count;
+                }
+            const int want = rrLen > 1 && count > 0 ? bank.nextRoundRobin (e.tag, e.pad) % rrLen + 1 : 1;
+            for (const auto& z : set->zones)
+                if (z.lokey <= note && note <= z.hikey && z.lovel <= e.velocity && e.velocity <= z.hivel)
+                    if (pick == nullptr || (z.rrPos == want && pick->rrPos != want))
+                        pick = &z;
+            if (pick == nullptr)                          // aucune zone pour cette vitesse : la plus proche
+                for (const auto& z : set->zones)
+                    if (z.lokey <= note && note <= z.hikey)
+                        if (pick == nullptr || std::abs ((z.lovel + z.hivel) / 2 - e.velocity) < std::abs ((pick->lovel + pick->hivel) / 2 - e.velocity))
+                            pick = &z;
+            if (pick == nullptr)
+            {
+                chosen->active = false;                   // pas de sample sur cette note : silence
+                return;
+            }
+            chosen->start (e, pick->sample, sampleRate, pick->loop);
+            return;
+        }
         LoopInfo loop = bank.loop (e.tag, e.pad);
         if (bank.reversed (e.tag, e.pad))                 // a l'envers : la boucle aussi
             loop = { loop.on, 1.0f - loop.end, 1.0f - loop.start };
@@ -955,8 +1158,30 @@ int main (int argc, char* argv[])
             if (r.path.isEmpty())
             {
                 bank.set (r.tag, r.pad, nullptr);
+                bank.setZones (r.tag, r.pad, nullptr);
                 continue;
             }
+            if (fzinst::isInstrumentPath (r.path.toStdString()))   // SFZ / Decent Sampler
+            {
+                juce::StringArray missing;
+                juce::String error;
+                const auto t0 = juce::Time::getMillisecondCounter();
+                auto set = loadInstrument (formats, r.path, r.root, missing, error);
+                juce::OSCMessage info ("/fuzzy/proto/instrument");   // groupe, son, zones, Mo, manquants, erreur
+                info.addInt32 (r.tag);
+                info.addInt32 (r.pad);
+                info.addInt32 (set ? (int) set->zones.size() : 0);
+                info.addFloat32 (set ? (float) set->megabytes : 0.0f);
+                info.addString (missing.joinIntoString ("\n"));
+                info.addString (error);
+                std::printf ("Instrument %s : %d zones, %.0f Mo, %u ms%s\n", r.path.toRawUTF8(), set ? (int) set->zones.size() : 0,
+                             set ? set->megabytes : 0.0, juce::Time::getMillisecondCounter() - t0, error.isEmpty() ? "" : (" (" + error + ")").toRawUTF8());
+                bank.set (r.tag, r.pad, nullptr);
+                bank.setZones (r.tag, r.pad, std::move (set));
+                sendUi (info);
+                continue;
+            }
+            bank.setZones (r.tag, r.pad, nullptr);           // un simple sample remplace l'instrument
             auto sample = loadSample (formats, r.path, r.root);
             if (sample == nullptr)
             {
@@ -968,6 +1193,7 @@ int main (int argc, char* argv[])
             }
             bank.set (r.tag, r.pad, std::move (sample));
         }
+        bank.freeRetired ([&] (const Sample* smp) { return engine.uses (smp); });   // anciens instruments
         for (const auto& r : loopReqs)
             bank.setLoop (r.tag, r.pad, r.loop);
         for (const auto& r : reverseReqs)
@@ -978,6 +1204,8 @@ int main (int argc, char* argv[])
             reply.addInt32 (tag);
             reply.addInt32 (pad);
             const Sample* smp = bank.play (tag, pad);
+            if (smp == nullptr && bank.zones (tag, pad))      // instrument : la zone proche du do central
+                smp = bank.zones (tag, pad)->preview;
             if (smp == nullptr)
             {
                 reply.addFloat32 (0);

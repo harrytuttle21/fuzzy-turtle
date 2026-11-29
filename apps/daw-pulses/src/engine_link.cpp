@@ -267,6 +267,9 @@ void EngineLink::readReplies()
             midi.clockBpm = a[6].toDouble();
             emit midiStateChanged();
         }
+        else if (address == "/fuzzy/proto/instrument" && a.size() >= 6)
+            emit instrumentLoaded (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toDouble(),
+                                   a[4].toString().split ('\n', Qt::SkipEmptyParts), a[5].toString());
         else if (address == "/fuzzy/proto/midi/in" && a.size() >= 3)
             emit midiNote (a[0].toInt(), a[1].toInt(), a[2].toInt());
         else if (address == "/fuzzy/proto/midi/cc" && a.size() >= 3)

@@ -82,6 +82,14 @@ inline int defaultNote (int sound)
     return 48 + scale[deg % 5] + 12 * (deg / 5);
 }
 
+// Instruments SFZ / Decent Sampler : « fichier.sfz » (un son) ou « fichier.sfz#key=38 » (un pad d'un kit)
+inline bool isInstrumentPath (const QString& path)
+{
+    const QString p = path.section ('#', 0, 0).toLower();
+    return p.endsWith (".sfz") || p.endsWith (".dspreset");
+}
+inline QString instrumentFile (const QString& path) { return path.section ('#', 0, 0); }
+
 inline QString noteName (int note)
 {
     static const char* names[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
