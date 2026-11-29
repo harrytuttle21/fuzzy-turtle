@@ -57,6 +57,8 @@ PatternBar::PatternBar (seq::Sequencer& seqr, const session::State& st, QWidget*
         b->setContextMenuPolicy (Qt::CustomContextMenu);
         connect (b, &QPushButton::clicked, this, [this, scene, k]
         {
+            if (! scene && patternClicked)
+                patternClicked();
             scene ? chooseScene (sceneBank * seq::kSlotsPerBank + k) : choosePattern (patternBank * seq::kSlotsPerBank + k);
         });
         connect (b, &QPushButton::customContextMenuRequested, this, [this, b, scene, k] (const QPoint& p)
@@ -115,6 +117,8 @@ PatternBar::PatternBar (seq::Sequencer& seqr, const session::State& st, QWidget*
         if (i >= 0)
         {
             patternBank = i / seq::kSlotsPerBank;
+            if (patternClicked)
+                patternClicked();
             if (i != sequencer.currentPattern (state.group) || sequencer.groupOff (state.group))
                 choosePattern (i);
         }

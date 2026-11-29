@@ -168,6 +168,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     };
     patternBar->stopPlayback = [this] { transport->stop(); };
     patternBar->endAudition = [this] { state.audition = -1; };
+    patternBar->patternClicked = [this] { if (sequencer.songMode()) setSongMode (false); };   // Play : ce pattern
     connect (patternBar, &PatternBar::changed, this, &MainWindow::patternsChanged);
 
     // Tout est en panneaux (pas de zone centrale fixe) : Pattern et Mixer en onglets
@@ -8390,7 +8391,12 @@ QWidget* MainWindow::buildGroupColumn()
         c->setFocusPolicy (Qt::NoFocus);
         c->setContextMenuPolicy (Qt::CustomContextMenu);
         const int slot = k;                          // case 0-15 de la banque (rangees de 4)
-        connect (c, &QPushButton::clicked, this, [this, slot] { patternBar->choosePattern (patternBar->patternBank * 16 + slot); });
+        connect (c, &QPushButton::clicked, this, [this, slot]
+        {
+            if (sequencer.songMode())                // Pattern Select : Play joue ce pattern (Song eteinte)
+                setSongMode (false);
+            patternBar->choosePattern (patternBar->patternBank * 16 + slot);
+        });
         connect (c, &QPushButton::customContextMenuRequested, this, [this, slot, c] (const QPoint& p)
         {
             patternBar->patternMenu (patternBar->patternBank * 16 + slot, c->mapToGlobal (p));
@@ -8687,10 +8693,12 @@ void MainWindow::stopPressed()
     if (state.anySpLatched() && ! doubleStop)
     {
         transport->stop();
+        backToPatternCursor();
         toast ("STOP: Loop SP still playing (press Stop again to stop them)");
         return;
     }
     transport->stop();
+    backToPatternCursor();
     stopSpLoops();
     engine->panic();
 }
@@ -9330,20 +9338,15 @@ QWidget* MainWindow::prefHardware()
 // A l'arret : Play partira d'ici. Les autres groupes avancent d'autant (ils restent ensemble).
 void MainWindow::playFromPatternRow (int localRow)
 {
+    // Le pattern affiche : Play le joue, meme s'il n'est ni dans une scene ni dans la Song
+    if (sequencer.songMode())
+        setSongMode (false);
     const int g = state.group;
     const bool playing = transport->playing();
     const int now = playing ? (int) std::floor (transport->position()) + 1 : transport->rowIndexNow();
-    if (sequencer.songMode())                        // Song : meme saut, dans le morceau
-    {
-        const int len = std::max (1, sequencer.pattern (g).length);
-        const int here = sequencer.localRow (g, now);
-        const int delta = ((localRow - here) % len + len) % len - (localRow < here ? len : 0);
-        sequencer.songSeekRow (std::max (0, sequencer.songPlayRow() + delta), false);
-        if (! playing)
-            refreshCounter (counterRow);
-    }
-    else
-        transport->jumpTo (sequencer.alignRow (g, now, localRow));
+    patternCursor = localRow;
+    pianoRoll->setCursorRow (localRow);
+    transport->jumpTo (sequencer.alignRow (g, now, localRow));
     const int bar = localRow / seq::kRowsPerBar + 1, beat = localRow % seq::kRowsPerBar / 4 + 1;
     toast (QString ("CURSOR %1.%2.%3").arg (bar).arg (beat).arg (localRow % 4 + 1));
 }
@@ -9356,4 +9359,11 @@ void MainWindow::loopDialogPad (int pad, bool down)
         return;
     if (padKeyboard ? state.sound == d->soundIndex() : pad == d->soundIndex())
         d->notePlayed (-1, down);
+}
+
+void MainWindow::backToPatternCursor()
+{
+    // Patterns (pas la Song) : apres Stop, Play repart du curseur du Piano Roll
+    if (patternCursor > 0 && ! sequencer.songMode())
+        transport->jumpTo (sequencer.alignRow (state.group, 0, std::min (patternCursor, std::max (0, sequencer.pattern (state.group).length - 1))));
 }

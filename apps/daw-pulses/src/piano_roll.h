@@ -22,6 +22,7 @@ public:
     PianoRollView (seq::Sequencer& sequencer, const session::State& state, QWidget* parent = nullptr);
     void setPlayRow (int row) { playRow = row; }
     void setPlaying (bool on) { playing = on; }
+    void setCursorRow (int row) { cursorRow = row; update(); }   // depart de Play (comme la Song)
     void centerOn (int pitch);                       // la note au milieu de la vue
     // Zoom et defilement : temps (lignes visibles, premiere ligne) et hauteur (note du haut, taille)
     void setZoomX (int percent);                     // 100 = tout le pattern dans la largeur
@@ -59,7 +60,7 @@ signals:
     void keyPressed (int pitch);                     // clavier de gauche : ecouter
     void keyReleased (int pitch);
     void midiDropped (const QString& path, int sound);   // fichier .mid depose
-    void cursorAt (int row);                         // clic dans la regle : la lecture va la (temps ; Shift = pas)
+    void cursorAt (int row);                         // regle : clic ou glisser, la lecture va la (temps ; Shift = pas)
 
 protected:
     void paintEvent (QPaintEvent*) override;
@@ -102,6 +103,9 @@ private:
     int topPitch = 84;                               // note du haut de la vue
     int shownSound = -1;
     int playRow = -1;
+    int cursorRow = 0;                               // curseur (depart de Play)
+    int rulerDrag = -1;                              // glisser dans la regle : ligne en cours
+    int snapRow (double x, bool step) const;
     bool playing = false;
     // Glisser en cours
     enum class Drag { None, Move, Resize } drag = Drag::None;
