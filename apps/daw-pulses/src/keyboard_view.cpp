@@ -233,8 +233,16 @@ QList<int> chordFor (int note, const KeySettings& k)
         const int index = ((note - k.root) % 12 + 12) % 12;
         const int base = note - index;               // la tonique de cette octave
         const Chord& c = set.chords[(size_t) index];
-        if (c.bass >= 0)
-            out << base + c.bass - 12;
+        int lowest = 999;
+        for (int i : c.intervals)
+            lowest = std::min (lowest, base + c.root + i);
+        if (c.bass >= 0 && lowest < 999)             // basse : dans l'octave juste sous l'accord
+        {
+            int b = lowest - 1;
+            while (((b - base - c.bass) % 12 + 12) % 12 != 0)
+                --b;
+            out << b;
+        }
         for (int i : c.intervals)
             out << base + c.root + i;
     }

@@ -21,6 +21,7 @@ public:
     explicit WaveView (QWidget* parent = nullptr);
     void setPeaks (const QList<float>& p, double seconds);
     void setLoop (float start, float end, bool active);
+    void setPlayhead (float f) { playhead = f; update(); }   // curseur de lecture (< 0 : cache)
     void setColor (const QColor& c) { color = c; update(); }
     QSize sizeHint() const override { return { 640, 180 }; }
 
@@ -40,6 +41,7 @@ private:
     double seconds = 0;
     float start = 0, end = 1;
     bool active = true;                              // mode Loop : zone en couleur
+    float playhead = -1;
     int dragging = 0;                                // 1 = debut, 2 = fin
     QColor color { 230, 60, 60 };
 };
@@ -50,6 +52,11 @@ class LoopDialog : public QDialog
 public:
     LoopDialog (EngineLink& engine, session::State& state, int group, int sound,
                 const QString& title, const QColor& color, QWidget* parent = nullptr);
+
+    int groupIndex() const { return group; }
+    int soundIndex() const { return sound; }
+    void notePlayed (int note, bool down);           // le son joue (apercu, pad, Maschine, pattern) : curseur
+    void notePlayedFor (int ms);                     // note du pattern : duree connue
 
 protected:
     void reject() override;                          // Cancel : reglages d'avant
@@ -69,4 +76,10 @@ private:
     WaveView* wave = nullptr;
     QLabel* info = nullptr;
     QButtonGroup* modes = nullptr;
+    // curseur de lecture : calcule a partir du temps (le moteur ne renvoie pas sa position)
+    class QTimer* playTimer = nullptr;
+    qint64 startedMs = 0, releasedMs = -1, gateMs = 0;
+    double ratio = 1;                                // vitesse de lecture (hauteur jouee)
+    bool running = false;
+    void tickPlayhead();
 };

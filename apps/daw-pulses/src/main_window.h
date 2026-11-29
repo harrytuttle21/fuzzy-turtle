@@ -106,6 +106,8 @@ private:
     void onMidiCc (int channel, int number, int value);
     void midiLearned (bool cc, int channel, int number);
     void runMidiAction (const QString& id, int value);
+    void playFromPatternRow (int localRow);
+    void loopDialogPad (int pad, bool down);          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
 
     // Projets .fuzzy (menu File)
     void newProject();

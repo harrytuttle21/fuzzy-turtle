@@ -319,6 +319,14 @@ int Sequencer::songPlayRow() const
     return rowsBefore (songPos) + songRows;
 }
 
+int Sequencer::alignRow (int group, int fromRow, int localRow) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    const int len = std::max (1, cur (group).length);
+    const int now = ((fromRow - start[(size_t) group]) % len + len) % len;
+    return fromRow + ((localRow - now) % len + len) % len;
+}
+
 int Sequencer::takeSeekRow()
 {
     std::lock_guard<std::mutex> g (lock);

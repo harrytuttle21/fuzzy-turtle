@@ -10,6 +10,8 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QVBoxLayout>
+#include <QDateTime>
+#include <QTimer>
 
 #include <algorithm>
 #include <cmath>
@@ -64,10 +66,10 @@ void WaveView::paintEvent (QPaintEvent*)
                                                                           : tr ("Reading the sample..."));
         return;
     }
-    // Zone de la boucle
+    // Zone Start -> End (lue dans tous les modes ; plus marquee en boucle)
     const double x0 = xOf (start), x1 = xOf (end);
     QColor zone = color;
-    zone.setAlphaF (active ? 0.22 : 0.08);
+    zone.setAlphaF (active ? 0.22 : 0.12);
     g.fillRect (QRectF (x0, 0, x1 - x0, height()), zone);
     // Forme d'onde : une barre par crete
     const double w = (width() - 2 * kMargin) / peaks.size();
@@ -76,7 +78,13 @@ void WaveView::paintEvent (QPaintEvent*)
         const double x = kMargin + i * w, f = (i + 0.5) / peaks.size();
         const bool inside = f >= start && f <= end;
         g.fillRect (QRectF (x, mid - peaks[i] * half, std::max (1.0, w - 0.5), std::max (1.0, 2 * peaks[i] * half)),
-                    inside && active ? color : QColor (110, 110, 120));
+                    inside ? color : QColor (110, 110, 120));
+    }
+    if (playhead >= 0)                               // curseur de lecture
+    {
+        const double x = xOf (playhead);
+        g.setPen (QPen (QColor (255, 220, 60), 2));
+        g.drawLine (QPointF (x, 0), QPointF (x, height()));
     }
     // Poignees : debut (S) et fin (E)
     for (const bool isEnd : { false, true })
@@ -170,11 +178,16 @@ LoopDialog::LoopDialog (EngineLink& e, session::State& s, int g, int snd, const 
         previewNote = state.pitched (group, sound, session::defaultNote (sound));
         engine.hit (sound, 110, previewNote, group, state.held (group, sound), state.releaseMs[slot],
                     0, state.effSynth (group, sound), state.pan (group, sound), state.poly (group, sound));
+        notePlayed (previewNote, true);
     });
     connect (preview, &QPushButton::released, this, [this]
     {
         engine.noteOff (sound, previewNote, group);
+        notePlayed (previewNote, false);
     });
+    playTimer = new QTimer (this);
+    playTimer->setInterval (25);
+    connect (playTimer, &QTimer::timeout, this, &LoopDialog::tickPlayhead);
     bottom->addWidget (info, 1);
     bottom->addWidget (preview);
     col->addLayout (bottom);
@@ -192,14 +205,9 @@ LoopDialog::LoopDialog (EngineLink& e, session::State& s, int g, int snd, const 
     });
     connect (wave, &WaveView::loopChanged, this, [this] (float s, float e)
     {
+        // Start / End : la zone lue dans tous les modes (One-shot et Gate aussi) ; le mode ne change plus
         state.loopStart[slot] = s;
         state.loopEnd[slot] = e;
-        if (state.playMode[slot] < session::State::Loop)    // toucher la boucle = passer en Loop
-        {
-            state.playMode[slot] = session::State::Loop;
-            modes->button (session::State::Loop)->setChecked (true);
-            wave->setLoop (s, e, true);
-        }
         apply();
     });
     // Forme d'onde : demandee au moteur (c'est lui qui a le fichier en memoire)
@@ -225,14 +233,88 @@ void LoopDialog::apply()
 
 void LoopDialog::refreshText()
 {
-    if (state.playMode[slot] < session::State::Loop || seconds <= 0)
+    if (seconds <= 0)
     {
-        info->setText (seconds > 0 ? tr ("Length %1 s").arg (seconds, 0, 'f', 3) : QString());
+        info->setText (QString());
         return;
     }
     const double s = state.loopStart[slot] * seconds, e = state.loopEnd[slot] * seconds;
-    info->setText (tr ("Loop  start %1 s   end %2 s   length %3 s")
-                       .arg (s, 0, 'f', 3).arg (e, 0, 'f', 3).arg (e - s, 0, 'f', 3));
+    info->setText (tr ("%1  start %2 s   end %3 s   played %4 s (file %5 s)")
+                       .arg (state.playMode[slot] >= session::State::Loop ? tr ("Loop") : tr ("Played zone"))
+                       .arg (s, 0, 'f', 3).arg (e, 0, 'f', 3).arg (e - s, 0, 'f', 3).arg (seconds, 0, 'f', 3));
+}
+
+void LoopDialog::notePlayed (int note, bool down)
+{
+    if (seconds <= 0)
+        return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const int mode = state.playMode[slot];
+    if (mode == session::State::LoopSP)              // Loop SP : un appui lance, le suivant arrete
+    {
+        if (! down)
+            return;
+        if (running && releasedMs < 0)
+        {
+            releasedMs = now;
+            return;
+        }
+    }
+    else if (! down)
+    {
+        if (running && releasedMs < 0)
+            releasedMs = now;
+        return;
+    }
+    if (note < 0)
+        note = state.pitched (group, sound, session::defaultNote (sound));
+    ratio = std::pow (2.0, (note - session::defaultNote (sound)) / 12.0);
+    startedMs = now;
+    releasedMs = -1;
+    gateMs = 0;
+    running = true;
+    playTimer->start();
+    tickPlayhead();
+}
+
+void LoopDialog::notePlayedFor (int ms)
+{
+    notePlayed (-1, true);
+    gateMs = ms;
+}
+
+void LoopDialog::tickPlayhead()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const int mode = state.playMode[slot];
+    const bool oneShot = mode == session::State::OneShot;
+    if (gateMs > 0 && releasedMs < 0 && now - startedMs >= gateMs)
+        releasedMs = startedMs + gateMs;             // note du pattern : relachee apres sa duree
+    // Apres le relachement : encore le temps du release (sauf One-shot, qui va au bout)
+    if (! oneShot && releasedMs >= 0 && now - releasedMs > (mode == session::State::LoopSP ? 0 : state.releaseMs[slot].load()))
+        running = false;
+    const double a = state.loopStart[slot], b = state.loopEnd[slot];
+    const double zone = std::max (0.001, (b - a) * seconds);          // secondes de la zone
+    double t = (now - startedMs) / 1000.0 * ratio;                    // secondes lues dans le fichier
+    if (t >= zone)
+    {
+        if (mode >= session::State::Loop)
+            t = std::fmod (t, zone);                 // boucle : retour au Start
+        else if (mode == session::State::Gate && zone > 0.2)
+            t = 0.55 * zone + std::fmod (t - 0.55 * zone, 0.40 * zone);   // tenue : boucle douce (comme le moteur)
+        else
+            running = false;                         // fin de la zone
+    }
+    if (! running)
+    {
+        playTimer->stop();
+        wave->setPlayhead (-1);
+        return;
+    }
+    double f = a + t / seconds;
+    if (state.soundReverse[slot])                   // a l'envers : de End vers Start
+        f = b - t / seconds;
+    wave->setPlayhead ((float) f);
 }
 
 void LoopDialog::reject()
