@@ -7201,7 +7201,7 @@ QWidget* MainWindow::buildSong()
     songList->setMinimumWidth (130);
     songList->setToolTip (tr ("The song that plays (and that the Maschine sees)"));
     head->addWidget (songList);
-    auto* songsMenuBtn = button (tr ("Songs \u25BE"), tr ("New, duplicate (alternative version), rename, delete a song"));
+    auto* songsMenuBtn = button (tr ("Song version \u25BE"), tr ("New, duplicate (alternative version), rename, delete a song"));
     songButton = button (tr ("PLAY SONG"), tr ("Song mode: PLAY follows the song (off = patterns and scenes by hand)"), true);
     loopButton = button (tr ("Loop"), tr ("At the end of the song, start again (off = stop)"), true);
     auto* from = button (tr ("▶ From here"), tr ("Play the song from the chosen block"));
@@ -7306,7 +7306,7 @@ QWidget* MainWindow::buildSong()
     songArea->addWidget (songScroll, 1);
     col->addLayout (songArea, 1);
     auto* hint = new QLabel (tr ("click a group cell = its pattern in the scene \u00B7 drag on the ruler = loop zone \u00B7 drag a block = move · drag its right edge = length · double-click = scene · "
-                                 "right-click = repeats, length, duplicate, delete · click the ruler = song cursor on a beat (Shift = any line; Play starts there, Stop = pause) · 1 bar = 16 lines"));
+                                 "right-click = repeats, length, duplicate, delete · click the ruler = song cursor on a step (Shift = on a beat; Play starts there, Stop = pause) · 1 bar = 16 lines"));
     hint->setObjectName ("hint");
     registerHint (hint, "SONG");
     hint->setWordWrap (true);
