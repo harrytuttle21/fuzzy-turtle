@@ -59,8 +59,8 @@ public:
         made->plugin = formats.createPluginInstance (made->description, sampleRate, maxBlock, error);
         if (made->plugin == nullptr)
             return error.isEmpty() ? "the plugin could not be opened" : error;
-        made->plugin->enableAllBuses();
-        made->plugin->setPlayConfigDetails (0, 2, sampleRate, maxBlock);   // instrument : 2 sorties
+        // Disposition des sorties : celle du plugin (ne pas la forcer : certains, comme Waldorf
+        // Attack / PPG, ecrivent dans toutes leurs sorties et plantent s'il en manque)
         made->plugin->prepareToPlay (sampleRate, maxBlock);
         if (auto* st = xml->getChildByName ("STATE"))
         {
@@ -68,7 +68,7 @@ public:
             if (state.fromBase64Encoding (st->getAllSubText().trim()) && state.getSize() > 0)
                 made->plugin->setStateInformation (state.getData(), (int) state.getSize());
         }
-        made->buffer.setSize (std::max (2, made->plugin->getTotalNumOutputChannels()), maxBlock);
+        made->buffer.setSize (std::max ({ 2, made->plugin->getTotalNumOutputChannels(), made->plugin->getTotalNumInputChannels() }), maxBlock);
         made->midi.ensureSize (2048);
         made->rate = sampleRate;
         name = made->description.name;
@@ -274,6 +274,7 @@ private:
             // sur l'ecran principal, au centre (avant d'etre affichee : la fenetre a deja un ecran)
             const auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea;
             setBounds (area.withSizeKeepingCentre (getWidth(), getHeight()));
+            setAlwaysOnTop (true);                    // toujours au-dessus de DAW Pulses (sinon cachee dessous)
             setVisible (true);
         }
         void closeButtonPressed() override { juce::MessageManager::callAsync (closed); }
