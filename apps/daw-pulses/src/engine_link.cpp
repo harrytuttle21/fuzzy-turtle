@@ -1,6 +1,8 @@
 #include <QThread>
 // Fuzzy John DAW Pulses — lien avec le moteur audio. Licence : GPLv3.
 #include "engine_link.h"
+
+#include <algorithm>
 #include "osc.h"
 
 #include <QCoreApplication>
@@ -134,6 +136,13 @@ void EngineLink::send (const QByteArray& packet) const
 void EngineLink::hit (int sound, int velocity, int note, int group, bool adsr, int releaseMs,
                       int gateMs, int synth, int pan, int poly) const
 {
+    if (const int ch = midiOutChannel (group); ch > 0)   // groupe joue par un instrument MIDI externe
+    {
+        if (velocity > 0)
+            send (fuzzy::osc::message ("/fuzzy/proto/midi/note",
+                                       { ch, note >= 0 ? note : 35 + sound, velocity, gateMs > 0 ? gateMs : adsr ? 0 : 200 }));
+        return;
+    }
     send (fuzzy::osc::message ("/fuzzy/proto/hit",
                                { sound, velocity, note, group, adsr ? 1 : 0, releaseMs, gateMs, synth, pan, poly }));
 }
@@ -145,6 +154,11 @@ void EngineLink::cut (int sound, int group) const
 
 void EngineLink::noteOff (int sound, int note, int group) const
 {
+    if (const int ch = midiOutChannel (group); ch > 0)
+    {
+        send (fuzzy::osc::message ("/fuzzy/proto/midi/off", { ch, note >= 0 ? note : 35 + sound }));
+        return;
+    }
     send (fuzzy::osc::message ("/fuzzy/proto/off", { sound, note, group }));
 }
 
@@ -190,6 +204,16 @@ void EngineLink::setOutput (const QString& output) const
     send (fuzzy::osc::message ("/fuzzy/proto/audio/set", { output, QString(), 0, 0 }));
 }
 
+void EngineLink::setMidi (const QString& input, const QString& output, int clock, bool startStop, bool thru) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/midi/set", { input, output, clock, startStop ? 1 : 0, thru ? 1 : 0 }));
+}
+
+void EngineLink::setTransport (bool playing, double bpm) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/transport", { playing ? 1 : 0, (float) bpm }));
+}
+
 void EngineLink::setAudio (const QString& output, const QString& input, int rate, int buffer) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/audio/set", { output, input, rate, buffer }));
@@ -232,6 +256,25 @@ void EngineLink::readReplies()
                 peaks.append ((float) a[i].toDouble());
             emit samplePeaks (a[0].toInt(), a[1].toInt(), a[2].toDouble(), peaks);
         }
+        else if (address == "/fuzzy/proto/midi/state" && a.size() >= 7)
+        {
+            midi.inputs = a[0].toString().split ('\n', Qt::SkipEmptyParts);
+            midi.outputs = a[1].toString().split ('\n', Qt::SkipEmptyParts);
+            midi.input = a[2].toString();
+            midi.output = a[3].toString();
+            midi.inCount = a[4].toInt();
+            midi.outCount = a[5].toInt();
+            midi.clockBpm = a[6].toDouble();
+            emit midiStateChanged();
+        }
+        else if (address == "/fuzzy/proto/midi/in" && a.size() >= 3)
+            emit midiNote (a[0].toInt(), a[1].toInt(), a[2].toInt());
+        else if (address == "/fuzzy/proto/midi/cc" && a.size() >= 3)
+            emit midiCc (a[0].toInt(), a[1].toInt(), a[2].toInt());
+        else if (address == "/fuzzy/proto/clock/in" && ! a.isEmpty())
+            emit midiClock (a[0].toDouble());
+        else if (address == "/fuzzy/proto/transport/in" && ! a.isEmpty())
+            emit midiTransport (a[0].toInt() != 0);
         else if (address == "/fuzzy/proto/sample/error" && ! a.isEmpty())
             emit sampleError (a[0].toString());
         else if (address == "/fuzzy/proto/meters" && a.size() >= 17)

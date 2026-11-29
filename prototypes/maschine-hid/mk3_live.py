@@ -241,7 +241,8 @@ PC_LAYOUTS = {
     'QWERTY': {'notes': dict(zip('awsedftgyhujkolp;', range(17))), 'oct': 'zx', 'vel': 'cv',
                'white': 'ASDFGHJKL;', 'black': 'WE TYU OP'}}
 DEFAULT_AUDIO = {'output': '', 'maschine_audio': True, 'rate': 0, 'buffer': 96, 'input': ''}
-DEFAULT_MIDI = {'in': '', 'in_mode': 'OMNI', 'out': '', 'clock': 0, 'transport': True, 'thru': False}
+DEFAULT_MIDI = {'in': '', 'in_mode': 'OMNI', 'out': '', 'clock': 0, 'transport': True, 'thru': False,
+                'notes': 'KEYS'}     # notes recues : KEYS = son choisi, PADS = pads (C1 / note 36 = pad 1)
 CLOCK_MODES = ('OFF', 'SEND', 'RECEIVE')
 BUFFERS = (32, 64, 96, 128, 192, 256, 512)
 ENGINE_REPLY_PORT = 57391                             # le moteur renvoie son etat ici
@@ -647,12 +648,13 @@ class State:
         self.quit_request = False                    # Shift + bouton 8 (MASCHINE) : rendre a NI
         self.audio = dict(DEFAULT_AUDIO)             # reglages AUDIO (enregistres)
         self.midi = {**DEFAULT_MIDI, 'out_ch': {g: 0 for g in GROUPS}}
+        self.midi_pad_notes = {}                       # MIDI IN en mode PADS : notes de chaque pad tenu
         self.audio_state: dict = {}                  # etat renvoye par le moteur
         self.midi_state: dict = {}
         self.audio_pending = self.midi_pending = 0.0 # reglage a envoyer au moteur (heure du changement)
         self.engine_synced = False                   # reglages enregistres envoyes au demarrage
         self.audio_knobs = {i: Knob(40) for i in range(5)}
-        self.midi_knobs = {i: Knob(40) for i in range(7)}
+        self.midi_knobs = {i: Knob(40) for i in range(8)}
         self.midi_in_flash = self.midi_out_flash = 0.0
         self.card_types: dict[str, str] = {}         # carte son -> USB / Built-in / ... (macOS)
         self.audio_fallback = ''                     # sortie de secours si la carte choisie manque
@@ -1414,6 +1416,7 @@ def draw_set_midi(st: State, d, half: int, acc) -> None:
     param_box(d, 0, 'Clock', clock, acc)
     param_box(d, 1, 'Start/Stop', 'ON' if m['transport'] else 'OFF', acc)
     param_box(d, 2, 'Thru', 'ON' if m['thru'] else 'OFF', acc)
+    param_box(d, 3, 'Notes IN', 'PADS (36=1)' if m['notes'] == 'PADS' else 'KEYS', acc)
 
 
 CARD_TYPES = {'usb': 'USB', 'builtin': 'Built-in', 'bluetooth': 'Bluetooth', 'virtual': 'Virtual',
@@ -1613,7 +1616,7 @@ def cycle(options: list, current, n: int):
 
 
 def settings_knob(st: State, i: int, delta: int) -> None:
-    """Encodeurs des onglets AUDIO (1-5), MIDI (1-7) et KEYS (1-4)."""
+    """Encodeurs des onglets AUDIO (1-5), MIDI (1-8) et KEYS (1-4)."""
     if st.set_tab == 'KEYS' and i in st.pc_knobs:
         n = st.pc_knobs[i].steps(delta)
         if not n:
@@ -1675,6 +1678,9 @@ def settings_knob(st: State, i: int, delta: int) -> None:
             m['transport'] = not m['transport']
         elif i == 6:
             m['thru'] = not m['thru']
+        elif i == 7:
+            m['notes'] = 'PADS' if m['notes'] == 'KEYS' else 'KEYS'   # rien a envoyer au moteur
+            return
         st.midi_pending = time.monotonic()
 
 
@@ -1965,6 +1971,23 @@ def engine_listener(st: State, events: queue.Queue, running: threading.Event) ->
             elif 1 <= ch <= 16:
                 group = GROUPS[ch - 1]
             else:
+                continue
+            if m['notes'] == 'PADS':                    # comme les pads de DAW Pulses : note 36 = pad 1
+                pad = note - 35
+                if 1 <= pad <= 16:
+                    (st.midi_held.add if vel > 0 else st.midi_held.discard)((group, -pad))
+                    if vel > 0:
+                        notes = sound_for(st, pad)
+                        st.midi_pad_notes[pad] = (st.group, notes)
+                        for snd, n in notes:
+                            v = out_vel(st, st.group, snd, vel)
+                            if v and st.audible(st.group):
+                                play_note(st, st.group, snd, v, n)
+                        events.put(('pad_on', pad, vel))
+                    else:
+                        g0, notes = st.midi_pad_notes.pop(pad, (st.group, []))
+                        release_notes(st, g0, notes)
+                        events.put(('pad_off', pad, 0))
                 continue
             (st.midi_held.add if vel > 0 else st.midi_held.discard)((group, note))
             if vel > 0:                                # jouer tout de suite (comme un pad)
@@ -5289,6 +5312,27 @@ HUE_RGB = [(230, 30, 60), (235, 35, 25), (252, 95, 0), (250, 150, 30), (245, 180
            (60, 60, 235), (85, 55, 240), (105, 55, 240), (230, 40, 225), (240, 60, 150),
            (240, 20, 70)]
 SETTINGS_FILE = Path(__file__).with_name('fuzzy_settings.json')
+
+
+def load_hardware() -> dict:
+    """Settings > Hardware de DAW Pulses (fichier partage) : courbe des pads, velocite
+    minimale, luminosite des boutons (0 faible, 1 normale, 2 forte, 3 maximale)."""
+    home = os.path.expanduser('~' + os.environ['SUDO_USER']) if os.environ.get('SUDO_USER') else os.path.expanduser('~')
+    hw = {'curve': 0.5, 'min_velocity': 1, 'brightness': 1}
+    try:
+        data = json.loads(Path(home, '.config', 'fuzzy-turtle', 'hardware.json').read_text())
+        hw['curve'] = min(3.0, max(0.2, float(data.get('curve', 0.5))))
+        hw['min_velocity'] = min(127, max(1, int(data.get('min_velocity', 1))))
+        hw['brightness'] = min(3, max(0, int(data.get('brightness', 1))))
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return hw
+
+
+HARDWARE = load_hardware()
+# niveaux (doux, vif, ecran repos, ecran actif) ; normale = valeurs ci-dessus
+BTN_DIM, BTN_BRIGHT, SCREEN_IDLE, SCREEN_ACTIVE = ((2, 5, 6, 25), (BTN_DIM, BTN_BRIGHT, SCREEN_IDLE, SCREEN_ACTIVE),
+                                                   (8, 24, 24, 90), (16, 64, 40, 127))[HARDWARE['brightness']]
 # Vitesses (notes par temps) ; T = triolet
 NR_RATES = [('1/4', 1), ('1/4T', 1.5), ('1/8', 2), ('1/8T', 3), ('1/16', 4), ('1/16T', 6),
             ('1/32', 8), ('1/32T', 12)]
@@ -5640,7 +5684,8 @@ def palette_mode(dev, screens, dec) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description='Fuzzy Turtle - mini DAW Pulses sur Maschine MK3')
     ap.add_argument('--preview', action='store_true', help='sans Maschine : enregistrer des PNG')
-    ap.add_argument('--curve', choices=CURVES, default='soft')
+    ap.add_argument('--curve', choices=CURVES, default=None,
+                    help='courbe des pads (sinon : Settings > Hardware de DAW Pulses, ou soft)')
     ap.add_argument('--no-sound', action='store_true',
                     help='ne pas demarrer le moteur audio (fuzzy_pad_sound)')
     ap.add_argument('--output', metavar='NOM',
@@ -5702,7 +5747,7 @@ def main() -> int:
         if 'dev' in locals():
             dev.close()
         return 1
-    dec = Decoder(CURVES[a.curve])
+    dec = Decoder(CURVES[a.curve] if a.curve else HARDWARE['curve'])
     if a.palette:
         return palette_mode(dev, screens, dec)
     if a.led_scan:
@@ -5726,6 +5771,9 @@ def main() -> int:
                 print(f'[maschine] pad {ev[1]} : relachement perdu, note arretee '
                       f'(plus grand ecart normal entre deux pressions : {dec.max_gap * 1000:.0f} ms)')
                 evs.append(ev)
+            if HARDWARE['min_velocity'] > 1:            # Settings > Hardware : velocite minimale
+                evs = [(e[0], e[1], max(e[2], HARDWARE['min_velocity'])) + tuple(e[3:]) if e[0] == 'pad_on' else e
+                       for e in evs]
             for ev in evs:
                 if ev[0] == 'pad_on':
                     # Lecture simple de l'etat, sans attendre le verrou (pris pendant le dessin)

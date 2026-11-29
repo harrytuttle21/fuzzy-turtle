@@ -16,6 +16,7 @@
 #include "fuzzy_control/lights.h"
 #include "fuzzy_control/maschine_mk3.h"
 
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -42,6 +43,15 @@ public:
     void setLightPainter (LightPainter p) { paintLights = std::move (p); }
     void setScreenPainter (ScreenPainter p) { paintScreens = std::move (p); }
 
+    // Settings > Hardware : courbe des pads (0.35 tres doux ... 1.6 dur), velocite minimale,
+    // luminosite des boutons (0 faible, 1 normale, 2 forte, 3 maximale). Fichier partage avec
+    // le pilote seul : ~/.config/fuzzy-turtle/hardware.json
+    struct Hardware { double curve = 0.5; int minVelocity = 1; int brightness = 1; };
+    static Hardware loadHardware();
+    static bool saveHardware (const Hardware& h);
+    void setHardware (const Hardware& h);
+    Hardware hardware() const { return hw; }
+
     void updateLights() { lightsDirty = true; }      // redessiner au prochain tour
     void updateScreens() { screensDirty = true; }
 
@@ -67,4 +77,8 @@ private:
     std::vector<fuzzy::control::Event> pending;      // evenements a passer a l'interface
     QTimer timer;
     QString statusText, productName;
+    Hardware hw = loadHardware();
+    std::atomic<int> minVelocity { 1 };
+    std::unique_ptr<fuzzy::control::Calibration> cal;   // calibration de la Maschine ouverte
+    void applyLevels (fuzzy::control::Calibration& c) const;
 };
