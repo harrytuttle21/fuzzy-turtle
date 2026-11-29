@@ -34,6 +34,7 @@
 #include <atomic>
 #include <cmath>
 #include <csignal>
+#include <cstdlib>
 #include <cstdio>
 #include <map>
 #include <mutex>
@@ -1177,7 +1178,13 @@ int main (int argc, char* argv[])
     std::signal (SIGINT, [] (int) { gRunning.store (false); });
     juce::ScopedJuceInitialiser_GUI juceInit;
     if (scanFile.isNotEmpty())
-        return scanPlugins (juce::File (scanFile));
+    {
+        // Sortie immediate : certains plugins (HALion Sonic / licence Steinberg...) plantent en
+        // se dechargeant a la fin du programme. La liste est deja ecrite.
+        const int code = scanPlugins (juce::File (scanFile));
+        std::fflush (stdout);
+        std::_Exit (code);
+    }
 
     if (hid_init() != 0) { std::puts ("hidapi : initialisation impossible"); return 1; }
     hid_device* dev = oscMode ? nullptr : openMaschine();
@@ -1509,5 +1516,6 @@ int main (int argc, char* argv[])
     if (dev != nullptr) hid_close (dev);
     hid_exit();
     std::puts ("\nArrete.");
-    return 0;
+    std::fflush (stdout);
+    std::_Exit (0);   // sans decharger les plugins un par un (certains plantent a ce moment-la)
 }
