@@ -34,14 +34,7 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
     form->addRow (info);
     tabs->addTab (audioPage, tr ("Audio"));
 
-    // Pages prevues (V3b) : MIDI (entrees, sorties, MIDI Learn) et Hardware (Maschine)
-    for (const auto& name : { tr ("MIDI"), tr ("Hardware") })
-    {
-        auto* page = new QLabel (tr ("Coming next (MIDI Learn, Maschine brightness and pad sensitivity)."));
-        page->setAlignment (Qt::AlignCenter);
-        page->setWordWrap (true);
-        tabs->addTab (page, name);
-    }
+    // Les autres pages (General, Layout, Colors, Keys, MIDI, Hardware) : ajoutees par la fenetre principale
 
     auto* buttons = new QDialogButtonBox (QDialogButtonBox::Close);
     connect (buttons, &QDialogButtonBox::rejected, this, &QDialog::accept);

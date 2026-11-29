@@ -1,6 +1,7 @@
 // Fuzzy Turtle - prototype : MIDI du moteur audio (SETTINGS > MIDI de mk3_live.py).
 //
 // - MIDI IN  : les notes recues sont transmises a l'interface (OSC /fuzzy/proto/midi/in),
+//              les controles (CC) aussi (/fuzzy/proto/midi/cc : canal, numero, valeur),
 //              qui choisit le groupe et le son ; option Thru (renvoi vers la sortie).
 // - MIDI OUT : notes envoyees par l'interface (/fuzzy/proto/midi/note), avec note-off
 //              automatique apres une duree (gate) ou sur demande (/fuzzy/proto/midi/off).
@@ -187,6 +188,15 @@ private:
         {
             juce::OSCMessage msg ("/fuzzy/proto/transport/in");
             msg.addInt32 (m.isMidiStop() ? 0 : 1);
+            toUi (msg);
+            return;
+        }
+        if (m.isController())                           // boutons / potentiometres (MIDI Learn de DAW Pulses)
+        {
+            juce::OSCMessage msg ("/fuzzy/proto/midi/cc");
+            msg.addInt32 (m.getChannel());
+            msg.addInt32 (m.getControllerNumber());
+            msg.addInt32 (m.getControllerValue());
             toUi (msg);
             return;
         }

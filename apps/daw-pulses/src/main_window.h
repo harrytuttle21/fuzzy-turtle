@@ -83,6 +83,28 @@ private:
     QWidget* prefColors();
     QWidget* prefKeys();
     QPushButton* sceneAltBtn = nullptr;
+    QWidget* prefMidi();
+    QWidget* prefHardware();
+
+    // --- MIDI (Settings > MIDI) : notes et controles recus par le moteur, MIDI Learn
+    struct MidiBinding { QString action; bool cc = false; int channel = 1; int number = 0; };
+    QList<MidiBinding> midiMap;                      // MIDI Learn : controle -> commande de l'app
+    QString midiLearning;                            // commande qui attend un controle
+    std::function<void()> midiLearnDone;             // la page MIDI se met a jour
+    QHash<int, int> midiCcLast;                      // derniere valeur de chaque CC (boutons : front montant)
+    bool midiPadsMode = true;                        // notes recues : pads (sinon clavier, son choisi)
+    int midiPadBase = 36, midiChannel = 0;           // C1 = pad 1 ; canal ecoute (0 = tous)
+    bool midiSetupSent = false, sentPlaying = false;
+    double sentBpm = 0;
+    static QList<QPair<QString, QString>> midiActions();   // id, nom affiche
+    static QString midiMessageName (const MidiBinding& b);
+    void loadMidi();
+    void saveMidiMap();
+    void sendMidiSetup();
+    void onMidiNote (int channel, int note, int velocity);
+    void onMidiCc (int channel, int number, int value);
+    void midiLearned (bool cc, int channel, int number);
+    void runMidiAction (const QString& id, int value);
 
     // Projets .fuzzy (menu File)
     void newProject();

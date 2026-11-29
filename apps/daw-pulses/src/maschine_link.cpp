@@ -4,6 +4,13 @@
 #include "fuzzy_control/calibration.h"
 #include "fuzzy_control/ni_agent.h"
 
+#include <QDir>
+#include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <algorithm>
+#include <cstdlib>
+
 using namespace fuzzy::control;
 
 MaschineLink::MaschineLink (QObject* parent) : QObject (parent)
@@ -42,19 +49,26 @@ bool MaschineLink::open()
     }
 
     // Calibration : valeurs du modele, puis le fichier de l'utilisateur s'il existe
-    Calibration cal = Calibration::defaultsFor (device->productName());
+    cal = std::make_unique<Calibration> (Calibration::defaultsFor (device->productName()));
     std::vector<std::string> warnings;
-    cal.load (defaultCalibrationPath (device->productName()), warnings);
-    device->decoder().applyCalibration (cal);
-    lights = std::make_unique<Mk3Lights> (cal);
+    cal->load (defaultCalibrationPath (device->productName()), warnings);
+    Calibration used = *cal;                         // + Settings > Hardware
+    used.velocityExponent = hw.curve;
+    applyLevels (used);
+    minVelocity = hw.minVelocity;
+    device->decoder().applyCalibration (used);
+    lights = std::make_unique<Mk3Lights> (used);
 
     if (! device->start ([this] (const Event& e)
         {
             // Tache des pads : le son part tout de suite, l'interface suit.
-            if ((e.type == Event::Type::PadOn || e.type == Event::Type::PadOff) && padHandler)
-                padHandler (e.id, e.value, e.type == Event::Type::PadOn);
+            Event ev = e;
+            if (ev.type == Event::Type::PadOn)            // Settings > Hardware : velocite minimale
+                ev.value = std::max (ev.value, minVelocity.load());
+            if ((ev.type == Event::Type::PadOn || ev.type == Event::Type::PadOff) && padHandler)
+                padHandler (ev.id, ev.value, ev.type == Event::Type::PadOn);
             std::lock_guard<std::mutex> g (lock);
-            pending.push_back (e);
+            pending.push_back (ev);
         }, error))
     {
         statusText = tr ("Maschine: %1").arg (QString::fromStdString (error));
@@ -134,4 +148,64 @@ void MaschineLink::poll()
         paintScreens (display.screen (0), display.screen (1));
         display.send (*device);                      // seulement les lignes qui ont change
     }
+}
+
+// --- Settings > Hardware ---------------------------------------------------------------
+static QString hardwareFile()
+{
+    return QDir::homePath() + "/.config/fuzzy-turtle/hardware.json";
+}
+
+MaschineLink::Hardware MaschineLink::loadHardware()
+{
+    Hardware h;
+    QFile f (hardwareFile());
+    if (f.open (QIODevice::ReadOnly))
+    {
+        const QJsonObject o = QJsonDocument::fromJson (f.readAll()).object();
+        h.curve = std::clamp (o["curve"].toDouble (0.5), 0.2, 3.0);
+        h.minVelocity = std::clamp (o["min_velocity"].toInt (1), 1, 127);
+        h.brightness = std::clamp (o["brightness"].toInt (1), 0, 3);
+    }
+    return h;
+}
+
+bool MaschineLink::saveHardware (const Hardware& h)
+{
+    QDir().mkpath (QDir::homePath() + "/.config/fuzzy-turtle");
+    QFile f (hardwareFile());
+    if (! f.open (QIODevice::WriteOnly | QIODevice::Truncate))
+        return false;
+    f.write (QJsonDocument (QJsonObject { { "curve", h.curve }, { "min_velocity", h.minVelocity },
+                                          { "brightness", h.brightness } }).toJson());
+    return true;
+}
+
+void MaschineLink::applyLevels (fuzzy::control::Calibration& c) const
+{
+    // niveaux des boutons a une couleur (doux / vif) et des boutons d'ecran (repos / actif)
+    static constexpr int kLevels[4][4] { { 2, 4, 6, 25 }, { 4, 7, 12, 50 }, { 8, 24, 24, 90 }, { 16, 64, 40, 127 } };
+    if (hw.brightness == 1)
+        return;                                      // normale : la calibration telle quelle
+    const auto& l = kLevels[std::clamp (hw.brightness, 0, 3)];
+    c.buttonDim = (uint8_t) l[0];
+    c.buttonBright = (uint8_t) l[1];
+    c.screenIdle = (uint8_t) l[2];
+    c.screenActive = (uint8_t) l[3];
+}
+
+void MaschineLink::setHardware (const Hardware& h)
+{
+    hw = h;
+    saveHardware (h);
+    minVelocity = h.minVelocity;
+    if (! isOpen() || ! cal || ! lights)
+        return;
+    fuzzy::control::Calibration used = *cal;
+    used.velocityExponent = h.curve;
+    applyLevels (used);
+    device->decoder().setVelocityExponent (h.curve);
+    lights->applyCalibration (used);
+    lights->forceResend();
+    lightsDirty = true;
 }

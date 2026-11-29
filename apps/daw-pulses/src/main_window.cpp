@@ -55,6 +55,9 @@
 #include <QTextDocument>
 #include <QRandomGenerator>
 #include <QDateTime>
+#include <QTimer>
+#include <QSignalBlocker>
+#include <QGroupBox>
 #include <QFormLayout>
 #include <QTreeWidget>
 #include <QColorDialog>
@@ -496,7 +499,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     // Menu Settings bien visible, une entree par page
     auto* settingsMenu = menuBar()->addMenu (tr ("&Settings"));
     settingsMenu->addAction (tr ("General..."), this, [this] { openSettings (-1); })->setMenuRole (QAction::NoRole);
-    const QStringList pages { tr ("Audio..."), tr ("MIDI..."), tr ("Colors..."), tr ("Keys...") };
+    const QStringList pages { tr ("Audio..."), tr ("MIDI..."), tr ("Colors..."), tr ("Keys..."), tr ("Hardware...") };
     for (int i = 0; i < pages.size(); ++i)
     {
         auto* a = settingsMenu->addAction (pages[i]);
@@ -827,6 +830,40 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     });
     if (opts.engine && ! engine->start (settings.value ("output").toString()))
         engineLabel->setText (engine->error());
+
+    // --- MIDI : ports et horloge envoyes au moteur des qu'il repond ; notes et controles recus
+    loadMidi();
+    connect (engine, &EngineLink::stateChanged, this, [this] { if (! midiSetupSent) sendMidiSetup(); });
+    connect (engine, &EngineLink::stopped, this, [this] { midiSetupSent = false; });
+    connect (engine, &EngineLink::midiNote, this, &MainWindow::onMidiNote);
+    connect (engine, &EngineLink::midiCc, this, &MainWindow::onMidiCc);
+    connect (engine, &EngineLink::midiClock, this, [this] (double bpm)
+    {
+        if (QSettings().value ("midi/clock", 0).toInt() == 2 && bpm >= 40 && bpm <= 300)
+            bpmBox->setValue (qRound (bpm));         // horloge recue : le tempo suit
+    });
+    connect (engine, &EngineLink::midiTransport, this, [this] (bool play)
+    {
+        if (QSettings().value ("midi/clock", 0).toInt() != 2 || ! QSettings().value ("midi/startStop", true).toBool())
+            return;
+        if (play && ! transport->playing())
+            transport->play();
+        else if (! play && transport->playing())
+            stopPressed();
+    });
+    auto* clockTimer = new QTimer (this);            // lecture / tempo -> horloge MIDI envoyee
+    connect (clockTimer, &QTimer::timeout, this, [this]
+    {
+        const bool playing = transport->playing();
+        const double bpm = bpmBox->value();
+        if (playing != sentPlaying || bpm != sentBpm)
+        {
+            sentPlaying = playing;
+            sentBpm = bpm;
+            engine->setTransport (playing, bpm);
+        }
+    });
+    clockTimer->start (20);
 
     // --- Maschine
     maschine = new MaschineLink (this);
@@ -1689,8 +1726,11 @@ void MainWindow::openSettings (int page)
     dialog.addPage (prefLayout(), tr ("Layout"), 2);
     dialog.addPage (prefColors(), tr ("Colors"), 3);
     dialog.addPage (prefKeys(), tr ("Keys"), 4);
+    dialog.addPage (prefMidi(), tr ("MIDI"));
+    dialog.addPage (prefHardware(), tr ("Hardware"));
+    dialog.resize (880, 720);                        // la page MIDI a besoin de place
     // Menu Settings : Audio..., MIDI..., Colors..., Keys...
-    dialog.showPage (QStringList { tr ("Audio"), tr ("MIDI"), tr ("Colors"), tr ("Keys") }.value (page, tr ("General")));
+    dialog.showPage (QStringList { tr ("Audio"), tr ("MIDI"), tr ("Colors"), tr ("Keys"), tr ("Hardware") }.value (page, tr ("General")));
     if (page < 0)
         dialog.showPage (tr ("General"));
     dialog.exec();
@@ -8847,4 +8887,424 @@ void MainWindow::fillRecentMenu (QMenu* menu)
         QSettings().remove ("recentProjects");
     });
     menu->setToolTipsVisible (true);
+}
+
+// --- MIDI (Settings > MIDI) --------------------------------------------------------------
+// Le moteur ouvre les ports MIDI ; il renvoie les notes et les controles (CC) recus.
+// Notes : jouent les pads (C1 = pad 1) ou le clavier (son choisi), comme la Maschine.
+// MIDI Learn : un controle (CC ou note) est relie a une commande de l'app.
+
+QList<QPair<QString, QString>> MainWindow::midiActions()
+{
+    QList<QPair<QString, QString>> list {
+        { "play", tr ("Play / Pause") }, { "stop", tr ("Stop") }, { "rec", tr ("Record") },
+        { "restart", tr ("Restart") }, { "metro", tr ("Metronome on / off") },
+        { "tempo", tr ("Tempo (knob: 40-240 BPM)") }, { "master", tr ("Master volume (knob)") },
+    };
+    for (int g = 0; g < kGroups; ++g)
+        list.append ({ QString ("vol:%1").arg (g), tr ("Group %1: volume (knob)").arg (groupName (g)) });
+    for (int g = 0; g < kGroups; ++g)
+        list.append ({ QString ("mute:%1").arg (g), tr ("Group %1: mute").arg (groupName (g)) });
+    for (int g = 0; g < kGroups; ++g)
+        list.append ({ QString ("group:%1").arg (g), tr ("Group %1: select").arg (groupName (g)) });
+    for (int s = 0; s < 16; ++s)
+        list.append ({ QString ("scene:%1").arg (s), tr ("Scene %1: launch").arg (s + 1) });
+    return list;
+}
+
+QString MainWindow::midiMessageName (const MidiBinding& b)
+{
+    return (b.cc ? QString ("CC %1").arg (b.number) : QString ("Note %1").arg (session::noteName (b.number)))
+           + QString (" (ch %1)").arg (b.channel);
+}
+
+void MainWindow::loadMidi()
+{
+    QSettings s;
+    midiPadsMode = s.value ("midi/notes", "pads").toString() == "pads";
+    midiPadBase = s.value ("midi/padBase", 36).toInt();
+    midiChannel = s.value ("midi/channel", 0).toInt();
+    for (int g = 0; g < kGroups; ++g)
+        engine->setMidiOutChannel (g, s.value (QString ("midi/outCh%1").arg (g), 0).toInt());
+    midiMap.clear();
+    for (const QString& line : s.value ("midi/learn").toStringList())
+    {
+        const QStringList p = line.split ('|');
+        if (p.size() == 4)
+            midiMap.append ({ p[0], p[1] == "cc", p[2].toInt(), p[3].toInt() });
+    }
+}
+
+void MainWindow::saveMidiMap()
+{
+    QStringList lines;
+    for (const auto& b : midiMap)
+        lines << QString ("%1|%2|%3|%4").arg (b.action, b.cc ? "cc" : "note").arg (b.channel).arg (b.number);
+    QSettings().setValue ("midi/learn", lines);
+}
+
+void MainWindow::sendMidiSetup()
+{
+    QSettings s;
+    engine->setMidi (s.value ("midi/in").toString(), s.value ("midi/out").toString(), s.value ("midi/clock", 0).toInt(),
+                     s.value ("midi/startStop", true).toBool(), s.value ("midi/thru", false).toBool());
+    engine->setTransport (transport->playing(), bpmBox->value());
+    midiSetupSent = true;
+}
+
+void MainWindow::midiLearned (bool cc, int channel, int number)
+{
+    const QString action = midiLearning;
+    midiLearning.clear();
+    midiMap.erase (std::remove_if (midiMap.begin(), midiMap.end(), [&] (const MidiBinding& b)
+    {
+        return b.action == action || (b.cc == cc && b.channel == channel && b.number == number);
+    }), midiMap.end());
+    const MidiBinding b { action, cc, channel, number };
+    midiMap.append (b);
+    saveMidiMap();
+    toast ("MIDI LEARN: " + midiMessageName (b));
+    if (midiLearnDone)
+        midiLearnDone();
+}
+
+void MainWindow::onMidiNote (int channel, int note, int velocity)
+{
+    const bool down = velocity > 0;
+    if (! midiLearning.isEmpty() && down)
+        return midiLearned (false, channel, note);
+    for (const auto& b : midiMap)                    // note reliee a une commande : pas jouee
+        if (! b.cc && b.channel == channel && b.number == note)
+        {
+            if (down)
+                runMidiAction (b.action, velocity);
+            return;
+        }
+    if (midiChannel > 0 && channel != midiChannel)
+        return;
+    if (midiPadsMode)                                // pads : comme les pads de la Maschine
+    {
+        const int pad = note - midiPadBase + 1;
+        if (pad < 1 || pad > 16)
+            return;
+        playPad (pad, std::max (1, velocity), down);
+        pads->flash (pad, down);
+        if (down && ! padKeyboard)
+            selectSound (pad);
+    }
+    else
+    {
+        playNote (note, std::max (1, velocity), down);
+        if (keyboardView)
+            keyboardView->setActive (note, down);
+    }
+    if (maschine)
+        maschine->updateLights();
+}
+
+void MainWindow::onMidiCc (int channel, int number, int value)
+{
+    const int key = channel * 128 + number;
+    const int before = midiCcLast.value (key, 0);
+    midiCcLast[key] = value;
+    if (! midiLearning.isEmpty())
+        return midiLearned (true, channel, number);
+    for (const auto& b : midiMap)
+        if (b.cc && b.channel == channel && b.number == number)
+        {
+            const bool knob = b.action == "tempo" || b.action == "master" || b.action.startsWith ("vol:");
+            if (knob)
+                runMidiAction (b.action, value);
+            else if (value >= 64 && before < 64)     // bouton : a l'appui seulement
+                runMidiAction (b.action, value);
+            return;
+        }
+}
+
+void MainWindow::runMidiAction (const QString& id, int value)
+{
+    const int n = id.section (':', 1).toInt();
+    if (id == "play" || id == "rec" || id == "restart")
+        onMaschineButton (id, true);
+    else if (id == "stop")
+        stopPressed();
+    else if (id == "metro")
+        metroButton->toggle();
+    else if (id == "tempo")
+        bpmBox->setValue (40 + value * 200 / 127);
+    else if (id == "master" || id.startsWith ("vol:"))
+    {
+        auto& v = id == "master" ? state.masterVolume : state.groupVolume[(size_t) std::clamp (n, 0, kGroups - 1)];
+        v = std::clamp (value, 0, 127);
+        mixer->update();
+        QSettings().setValue (id == "master" ? QString ("volume/master") : QString ("volume/%1").arg (groupName (n)), value);
+    }
+    else if (id.startsWith ("mute:"))
+        toggleGroup (n, false);
+    else if (id.startsWith ("group:"))
+        selectGroup (n);
+    else if (id.startsWith ("scene:"))
+        gridChooseScene (n);
+    refreshMaschine();
+}
+
+QWidget* MainWindow::prefMidi()
+{
+    auto* page = new QWidget;
+    auto* col = new QVBoxLayout (page);
+    auto* top = new QHBoxLayout;
+    auto* form = new QFormLayout;
+    auto* form2 = new QFormLayout;
+    top->addLayout (form, 1);
+    top->addSpacing (16);
+    top->addLayout (form2, 1);
+    col->addLayout (top);
+
+    // Ports (listes du moteur) ; « Fuzzy (virtual) » : port vu par les autres logiciels
+    auto* in = new QComboBox;
+    auto* out = new QComboBox;
+    auto fillPorts = [this, in, out]
+    {
+        const MidiState& m = engine->midiState();
+        for (auto [box, list, key] : { std::tuple { in, m.inputs, "midi/in" }, std::tuple { out, m.outputs, "midi/out" } })
+        {
+            const QString want = QSettings().value (key).toString();
+            QStringList items { tr ("None") };
+            items << list;
+            if (! want.isEmpty() && ! list.contains (want))
+                items << want;                       // appareil debranche : garde son nom
+            QStringList now;
+            for (int i = 0; i < box->count(); ++i)
+                now << box->itemText (i);
+            if (now != items)
+            {
+                QSignalBlocker block (box);
+                box->clear();
+                box->addItems (items);
+            }
+            QSignalBlocker block (box);
+            box->setCurrentIndex (want.isEmpty() ? 0 : std::max (0, box->findText (want)));
+        }
+    };
+    fillPorts();
+    auto sendLater = [this] { sendMidiSetup(); };
+    for (auto [box, key] : { std::pair { in, "midi/in" }, std::pair { out, "midi/out" } })
+        connect (box, &QComboBox::activated, page, [box, key, sendLater]
+        {
+            QSettings().setValue (key, box->currentIndex() == 0 ? QString() : box->currentText());
+            sendLater();
+        });
+    form->addRow (tr ("Input"), in);
+    form->addRow (tr ("Output"), out);
+
+    auto* notes = new QComboBox;
+    notes->addItems ({ tr ("Play the pads (like the Maschine)"), tr ("Play the selected sound (keyboard)") });
+    notes->setCurrentIndex (midiPadsMode ? 0 : 1);
+    auto* base = new QSpinBox;
+    base->setRange (0, 112);
+    base->setValue (midiPadBase);
+    auto baseText = [base] { base->setSuffix (QString ("  (%1 = pad 1)").arg (session::noteName (base->value()))); };
+    baseText();
+    connect (notes, &QComboBox::activated, page, [this, notes, base]
+    {
+        midiPadsMode = notes->currentIndex() == 0;
+        QSettings().setValue ("midi/notes", midiPadsMode ? "pads" : "keys");
+        base->setEnabled (midiPadsMode);
+    });
+    base->setEnabled (midiPadsMode);
+    connect (base, &QSpinBox::valueChanged, page, [this, baseText] (int v)
+    {
+        midiPadBase = v;
+        QSettings().setValue ("midi/padBase", v);
+        baseText();
+    });
+    auto* channel = new QComboBox;
+    channel->addItem (tr ("All channels"));
+    for (int c = 1; c <= 16; ++c)
+        channel->addItem (tr ("Channel %1").arg (c));
+    channel->setCurrentIndex (midiChannel);
+    connect (channel, &QComboBox::activated, page, [this, channel]
+    {
+        midiChannel = channel->currentIndex();
+        QSettings().setValue ("midi/channel", midiChannel);
+    });
+    form->addRow (tr ("Notes received"), notes);
+    form->addRow (tr ("First pad"), base);
+    form->addRow (tr ("Listen to"), channel);
+
+    auto* clock = new QComboBox;
+    clock->addItems ({ tr ("Off"), tr ("Send (this app leads)"), tr ("Receive (follow another device)") });
+    clock->setCurrentIndex (QSettings().value ("midi/clock", 0).toInt());
+    auto* startStop = new QCheckBox (tr ("Start / Stop with the clock"));
+    startStop->setChecked (QSettings().value ("midi/startStop", true).toBool());
+    auto* thru = new QCheckBox (tr ("Thru (input copied to the output)"));
+    thru->setChecked (QSettings().value ("midi/thru", false).toBool());
+    connect (clock, &QComboBox::activated, page, [clock, sendLater] { QSettings().setValue ("midi/clock", clock->currentIndex()); sendLater(); });
+    connect (startStop, &QCheckBox::toggled, page, [sendLater] (bool on) { QSettings().setValue ("midi/startStop", on); sendLater(); });
+    connect (thru, &QCheckBox::toggled, page, [sendLater] (bool on) { QSettings().setValue ("midi/thru", on); sendLater(); });
+    form2->addRow (tr ("Clock"), clock);
+    form2->addRow (QString(), startStop);
+    form2->addRow (QString(), thru);
+    auto* activity = new QLabel;
+    activity->setObjectName ("hint");
+    auto showActivity = [this, activity]
+    {
+        const MidiState& m = engine->midiState();
+        activity->setText (tr ("Received %1, sent %2%3").arg (m.inCount).arg (m.outCount)
+                               .arg (m.clockBpm > 0 ? tr (", clock %1 BPM").arg (m.clockBpm, 0, 'f', 1) : QString()));
+    };
+    showActivity();
+    connect (engine, &EngineLink::midiStateChanged, page, [fillPorts, showActivity] { fillPorts(); showActivity(); });
+    form2->addRow (tr ("Activity"), activity);
+
+    // Groupes joues par un instrument MIDI externe (sortie ci-dessus)
+    auto* outBox = new QGroupBox (tr ("Groups played by an external instrument (MIDI output)"));
+    auto* outGrid = new QGridLayout (outBox);
+    for (int g = 0; g < kGroups; ++g)
+    {
+        auto* ch = new QComboBox;
+        ch->addItem (tr ("App sounds"));
+        for (int c = 1; c <= 16; ++c)
+            ch->addItem (tr ("MIDI ch %1").arg (c));
+        ch->setCurrentIndex (engine->midiOutChannel (g));
+        connect (ch, &QComboBox::activated, page, [this, g, ch]
+        {
+            engine->setMidiOutChannel (g, ch->currentIndex());
+            QSettings().setValue (QString ("midi/outCh%1").arg (g), ch->currentIndex());
+        });
+        auto* label = new QLabel (groupName (g));
+        label->setStyleSheet (QString ("color: %1; font-weight: bold;").arg (groupColor (g).name()));
+        const int row = g % 4, c = (g / 4) * 2;
+        outGrid->addWidget (label, row, c);
+        outGrid->addWidget (ch, row, c + 1);
+    }
+    col->addWidget (outBox);
+
+    // MIDI Learn
+    auto* learnBox = new QGroupBox (tr ("MIDI Learn: link a knob, fader, button or pad of your controller"));
+    auto* learnCol = new QVBoxLayout (learnBox);
+    auto* list = new QTreeWidget;
+    list->setHeaderLabels ({ tr ("Command"), tr ("Controller") });
+    list->setRootIsDecorated (false);
+    for (const auto& [id, name] : midiActions())
+    {
+        auto* item = new QTreeWidgetItem ({ name, QString() });
+        item->setData (0, Qt::UserRole, id);
+        list->addTopLevelItem (item);
+    }
+    list->setColumnWidth (0, 320);
+    list->setMinimumHeight (180);
+    auto* learn = new QPushButton (tr ("Learn"));
+    learn->setCheckable (true);
+    auto* remove = new QPushButton (tr ("Remove"));
+    auto* removeAll = new QPushButton (tr ("Remove all"));
+    auto* learnHint = new QLabel (tr ("Choose a command, click Learn, then move a control on your MIDI controller."));
+    learnHint->setObjectName ("hint");
+    learnHint->setWordWrap (true);
+    auto refresh = [this, list, learn, learnHint]
+    {
+        for (int i = 0; i < list->topLevelItemCount(); ++i)
+        {
+            auto* item = list->topLevelItem (i);
+            QString text;
+            for (const auto& b : midiMap)
+                if (b.action == item->data (0, Qt::UserRole).toString())
+                    text = midiMessageName (b);
+            item->setText (1, text);
+        }
+        QSignalBlocker block (learn);
+        learn->setChecked (! midiLearning.isEmpty());
+        learn->setText (midiLearning.isEmpty() ? tr ("Learn") : tr ("Waiting... move a control"));
+        learnHint->setText (midiLearning.isEmpty() ? tr ("Choose a command, click Learn, then move a control on your MIDI controller.")
+                                                   : tr ("Move a knob or press a button / pad on the controller (click again to cancel)."));
+    };
+    refresh();
+    midiLearnDone = refresh;
+    connect (page, &QObject::destroyed, this, [this] { midiLearnDone = nullptr; midiLearning.clear(); });
+    connect (learn, &QPushButton::toggled, page, [this, list, refresh] (bool on)
+    {
+        auto* item = list->currentItem();
+        midiLearning = on && item ? item->data (0, Qt::UserRole).toString() : QString();
+        refresh();
+    });
+    connect (list, &QTreeWidget::itemDoubleClicked, page, [learn] { learn->setChecked (true); });
+    connect (remove, &QPushButton::clicked, page, [this, list, refresh]
+    {
+        if (auto* item = list->currentItem())
+        {
+            const QString id = item->data (0, Qt::UserRole).toString();
+            midiMap.erase (std::remove_if (midiMap.begin(), midiMap.end(), [&] (const MidiBinding& b) { return b.action == id; }), midiMap.end());
+            saveMidiMap();
+            refresh();
+        }
+    });
+    connect (removeAll, &QPushButton::clicked, page, [this, refresh]
+    {
+        midiMap.clear();
+        saveMidiMap();
+        refresh();
+    });
+    auto* buttonsRow = new QHBoxLayout;
+    buttonsRow->addWidget (learn);
+    buttonsRow->addWidget (remove);
+    buttonsRow->addWidget (removeAll);
+    buttonsRow->addStretch (1);
+    learnCol->addWidget (list, 1);
+    learnCol->addLayout (buttonsRow);
+    learnCol->addWidget (learnHint);
+    col->addWidget (learnBox, 1);
+    return page;
+}
+
+QWidget* MainWindow::prefHardware()
+{
+    // Maschine : sensibilite des pads et luminosite des boutons (fichier partage avec le pilote seul)
+    auto* page = new QWidget;
+    auto* col = new QVBoxLayout (page);
+    auto* form = new QFormLayout;
+    col->addLayout (form);
+    const MaschineLink::Hardware h = maschine ? maschine->hardware() : MaschineLink::loadHardware();
+    auto* curve = new QComboBox;
+    const QList<QPair<QString, double>> curves { { tr ("Very soft (light touch is enough)"), 0.35 }, { tr ("Soft (default)"), 0.5 },
+                                                 { tr ("Linear"), 1.0 }, { tr ("Hard (hit harder for loud notes)"), 1.6 } };
+    for (const auto& [name, v] : curves)
+        curve->addItem (name, v);
+    int best = 1;
+    for (int i = 0; i < curves.size(); ++i)
+        if (std::abs (curves[i].second - h.curve) < std::abs (curves[best].second - h.curve))
+            best = i;
+    curve->setCurrentIndex (best);
+    auto* minVel = new QSpinBox;
+    minVel->setRange (1, 127);
+    minVel->setValue (h.minVelocity);
+    auto* bright = new QComboBox;
+    bright->addItems ({ tr ("Low"), tr ("Normal"), tr ("High"), tr ("Maximum") });
+    bright->setCurrentIndex (h.brightness);
+    auto apply = [this, curve, minVel, bright]
+    {
+        MaschineLink::Hardware n;
+        n.curve = curve->currentData().toDouble();
+        n.minVelocity = minVel->value();
+        n.brightness = bright->currentIndex();
+        if (maschine)
+            maschine->setHardware (n);
+        else
+            MaschineLink::saveHardware (n);
+        refreshMaschine();
+    };
+    connect (curve, &QComboBox::activated, page, apply);
+    connect (minVel, &QSpinBox::valueChanged, page, apply);
+    connect (bright, &QComboBox::activated, page, apply);
+    form->addRow (tr ("Pad sensitivity"), curve);
+    form->addRow (tr ("Minimum velocity"), minVel);
+    form->addRow (tr ("Button lights"), bright);
+    auto* hint = new QLabel (tr ("Minimum velocity: even a very soft hit plays at least this loud.\n"
+                                 "Button lights: the one-color buttons and the buttons above the screens "
+                                 "(pad colors keep their own levels).\n"
+                                 "The Maschine driver alone (mk3_live.py) uses the same settings at its next start."));
+    hint->setObjectName ("hint");
+    hint->setWordWrap (true);
+    col->addWidget (hint);
+    col->addStretch (1);
+    return page;
 }

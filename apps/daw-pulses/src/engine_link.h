@@ -26,6 +26,14 @@ struct AudioState
     bool valid() const { return rate > 0; }
 };
 
+struct MidiState                                  // Settings > MIDI : ports vus par le moteur
+{
+    QStringList inputs, outputs;
+    QString input, output;                        // ports ouverts
+    int inCount = 0, outCount = 0;                // messages recus / envoyes (temoins)
+    double clockBpm = 0;                          // tempo de l'horloge recue
+};
+
 class EngineLink : public QObject
 {
     Q_OBJECT
@@ -62,6 +70,13 @@ public:
     void setOutput (const QString& output) const;
     // Reglages audio complets (vide / 0 = garder la valeur actuelle)
     void setAudio (const QString& output, const QString& input, int rate, int buffer) const;
+    // MIDI (Settings > MIDI) : ports, horloge (0 non, 1 envoyer, 2 recevoir), Start / Stop, Thru
+    void setMidi (const QString& input, const QString& output, int clock, bool startStop, bool thru) const;
+    void setTransport (bool playing, double bpm) const;   // horloge MIDI envoyee
+    // Groupe joue par un instrument MIDI externe : canal 1-16 (0 = sons de l'app)
+    void setMidiOutChannel (int group, int channel) { if (group >= 0 && group < 16) midiOutCh[(size_t) group] = channel; }
+    int midiOutChannel (int group) const { return group >= 0 && group < 16 ? midiOutCh[(size_t) group].load() : 0; }
+    const MidiState& midiState() const { return midi; }
 
 signals:
     void stateChanged();                          // nouvel etat audio recu
@@ -70,6 +85,11 @@ signals:
     void stopped (const QString& why);
     void sampleError (const QString& path);       // fichier illisible
     void samplePeaks (int group, int sound, double seconds, const QList<float>& peaks);   // 0-1
+    void midiStateChanged();
+    void midiNote (int channel, int note, int velocity);   // velocite 0 = relachee
+    void midiCc (int channel, int number, int value);
+    void midiClock (double bpm);                  // horloge recue
+    void midiTransport (bool play);               // Start / Stop recu
 
 private:
     void send (const QByteArray& packet) const;
@@ -80,5 +100,7 @@ private:
     int sendSocket = -1;                          // socket UDP simple : envoi sans verrou
     mutable std::atomic<int> lost { 0 };          // messages perdus malgre les nouveaux essais
     AudioState audio;
+    MidiState midi;
+    std::array<std::atomic<int>, 16> midiOutCh {};
     QString lastError;
 };
