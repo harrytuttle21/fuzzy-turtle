@@ -109,7 +109,11 @@ private:
     void playFromPatternRow (int localRow);
     int patternCursor = 0;                           // Piano Roll : depart de Play (ligne du pattern)
     void backToPatternCursor();                      // Stop (patterns) : retour au curseur
-    void loopDialogPad (int pad, bool down);          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
+    void loopDialogPad (int pad, bool down);
+    // Instruments SFZ / Decent Sampler : un son melodique, ou un kit sur les 16 pads (choisi a l'import)
+    void importInstrument (const QString& path, int pad);
+    void importInstrumentDialog();
+    qint64 lastInstrumentWarning = 0;          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
 
     // Projets .fuzzy (menu File)
     void newProject();

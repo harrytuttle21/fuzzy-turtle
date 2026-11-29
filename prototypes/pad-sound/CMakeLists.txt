@@ -36,4 +36,11 @@ if(FUZZY_ENGINE_TESTS)
     target_link_libraries(engine_tests
         PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_events juce::juce_osc PkgConfig::HIDAPI
         PUBLIC juce::juce_recommended_config_flags)
+    # Instruments SFZ / Decent Sampler : instrument_tests fichier.sfz [notes]
+    juce_add_console_app(instrument_tests PRODUCT_NAME "Instrument Tests")
+    target_sources(instrument_tests PRIVATE tests/instrument_test.cpp)
+    target_compile_definitions(instrument_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1)
+    target_link_libraries(instrument_tests
+        PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_events juce::juce_osc PkgConfig::HIDAPI
+        PUBLIC juce::juce_recommended_config_flags)
 endif()

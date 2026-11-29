@@ -25,6 +25,7 @@
 #include "pad_grid.h"
 #include "piano_keys.h"
 #include "transport.h"
+#include "instrument_format.h"
 
 #include <QAbstractSpinBox>
 #include <QApplication>
@@ -55,6 +56,8 @@
 #include <QTextDocument>
 #include <QRandomGenerator>
 #include <QDateTime>
+#include <set>
+#include <QRadioButton>
 #include <QTimer>
 #include <QSignalBlocker>
 #include <QGroupBox>
@@ -363,6 +366,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     fileMenu->addAction (tr ("Import Group..."), this, [this] { importGroup(); });
     fileMenu->addSeparator();
     fileMenu->addSeparator();
+    fileMenu->addAction (tr ("Import Instrument (SFZ, Decent Sampler)..."), this, [this] { importInstrumentDialog(); });
     fileMenu->addAction (tr ("Import MIDI..."), this, [this]
     {
         QSettings settings;
@@ -754,6 +758,8 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     connect (pads, &PadGrid::soundDropped, this, &MainWindow::soundDropMenu);
     connect (pads, &PadGrid::filesDropped, this, [this] (int pad, const QStringList& files)
     {
+        if (session::isInstrumentPath (files.first()))   // instrument SFZ / Decent Sampler
+            return importInstrument (files.first(), pad);
         // Un fichier = ce pad ; plusieurs = ce pad et les suivants (par ordre de nom)
         for (int k = 0; k < files.size() && pad + k <= 16; ++k)
             setPadSample (state.group, pad + k, files[k]);
@@ -841,6 +847,28 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     connect (engine, &EngineLink::stateChanged, this, [this] { if (! midiSetupSent) sendMidiSetup(); });
     connect (engine, &EngineLink::stopped, this, [this] { midiSetupSent = false; });
     connect (engine, &EngineLink::midiNote, this, &MainWindow::onMidiNote);
+    connect (engine, &EngineLink::instrumentLoaded, this, [this] (int g, int snd, int zones, double mb, const QStringList& missing, const QString& error)
+    {
+        const QString name = padName (g, snd);
+        if (zones > 0 && missing.isEmpty() && error.isEmpty())
+        {
+            statusBar()->showMessage (tr ("%1: %2 samples, %3 MB").arg (name).arg (zones).arg (mb, 0, 'f', 0), 4000);
+            return;
+        }
+        // Un kit envoie 16 pads : un seul message
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - lastInstrumentWarning < 3000)
+            return;
+        lastInstrumentWarning = now;
+        QString text = zones > 0 ? tr ("%1 is loaded, but some samples are missing.").arg (name)
+                                 : tr ("%1 could not be loaded.").arg (name);
+        if (! missing.isEmpty())
+            text += "\n\n" + tr ("Missing files (they must be next to the instrument file):") + "\n" + missing.mid (0, 8).join ("\n")
+                    + (missing.size() > 8 ? "\n..." : "");
+        if (! error.isEmpty())
+            text += "\n\n" + error;
+        QMessageBox::warning (this, tr ("Instrument"), text);
+    });
     connect (engine, &EngineLink::midiCc, this, &MainWindow::onMidiCc);
     connect (engine, &EngineLink::midiClock, this, [this] (double bpm)
     {
@@ -3130,6 +3158,8 @@ bool MainWindow::saveProjectAs (bool withSamples)
         {
             if (sample.isEmpty() || QFileInfo (sample).absolutePath() == QDir (folder + "/samples").absolutePath())
                 continue;
+            if (session::isInstrumentPath (sample))  // instrument : reste dans son dossier (ses samples a cote)
+                continue;
             if (! copied.contains (sample))
             {
                 const QFileInfo src (sample);
@@ -3777,6 +3807,12 @@ QWidget* MainWindow::muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bo
 QString MainWindow::padName (int group, int sound) const
 {
     const QString& path = state.samples[(size_t) (group * 16 + sound - 1)];
+    if (session::isInstrumentPath (path))             // instrument (kit : + la note)
+    {
+        const int key = fzinst::instrumentKey (path.toStdString());
+        const QString name = QFileInfo (session::instrumentFile (path)).completeBaseName();
+        return key >= 0 ? QString ("%1 %2").arg (session::noteName (key), name) : name;
+    }
     if (! path.isEmpty())
         return QFileInfo (path).completeBaseName();
     static const char* synths[] { "", "Kick", "Snare", "Closed HH", "Open HH", "" };
@@ -3839,10 +3875,12 @@ void MainWindow::loadSampleDialog (int pad)
     QSettings settings;
     const QString path = QFileDialog::getOpenFileName (this, tr ("Load Sample on pad %1").arg (pad, 2, 10, QChar ('0')),
                                                        settings.value ("sampleDir").toString(),
-                                                       tr ("Audio files (*.wav *.aif *.aiff *.flac *.ogg *.mp3 *.m4a *.aac *.caf)"));
+                                                       tr ("Audio files and instruments (*.wav *.aif *.aiff *.flac *.ogg *.mp3 *.m4a *.aac *.caf *.sfz *.dspreset)"));
     if (path.isEmpty())
         return;
     settings.setValue ("sampleDir", QFileInfo (path).absolutePath());
+    if (session::isInstrumentPath (path))
+        return importInstrument (path, pad);
     setPadSample (state.group, pad, path);
     selectSound (pad);
 }
@@ -6470,7 +6508,7 @@ bool MainWindow::exportGroupTo (const QString& path, bool copy)
         if (! s.sample.isEmpty())
         {
             QString where = s.sample;
-            if (copy)
+            if (copy && ! session::isInstrumentPath (s.sample))   // instrument : chemin d'origine
             {
                 const QString dir = QFileInfo (path).absolutePath() + "/" + sampleDir;
                 QDir().mkpath (dir);
@@ -6565,7 +6603,7 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
         QString sample = sd["sample"].toString();
         if (! sample.isEmpty() && QFileInfo (sample).isRelative())
             sample = base.filePath (sample);          // samples copies a cote du fichier
-        if (! sample.isEmpty() && ! QFileInfo::exists (sample))
+        if (! sample.isEmpty() && ! QFileInfo::exists (session::instrumentFile (sample)))
             ++missing;
         s.sample = sample;
         putSound (g, p, s);
@@ -9370,4 +9408,113 @@ void MainWindow::backToPatternCursor()
     // Patterns (pas la Song) : apres Stop, Play repart du curseur du Piano Roll
     if (patternCursor > 0 && ! sequencer.songMode())
         transport->jumpTo (sequencer.alignRow (state.group, 0, std::min (patternCursor, std::max (0, sequencer.pattern (state.group).length - 1))));
+}
+
+// --- Instruments SFZ / Decent Sampler ------------------------------------------------------
+void MainWindow::importInstrumentDialog()
+{
+    QSettings settings;
+    const QString path = QFileDialog::getOpenFileName (this, tr ("Import Instrument"), settings.value ("instrumentDir", settings.value ("sampleDir")).toString(),
+                                                       tr ("Instruments (*.sfz *.dspreset)"));
+    if (path.isEmpty())
+        return;
+    settings.setValue ("instrumentDir", QFileInfo (path).absolutePath());
+    importInstrument (path, state.sound);
+}
+
+void MainWindow::importInstrument (const QString& path, int pad)
+{
+    const fzinst::Instrument inst = fzinst::load (path.toStdString());
+    const QString name = QFileInfo (path).completeBaseName();
+    if (inst.empty())
+    {
+        QMessageBox::warning (this, tr ("Import Instrument"), tr ("%1: %2").arg (QFileInfo (path).fileName(), QString::fromStdString (inst.error)));
+        return;
+    }
+    const std::vector<int> keys = inst.keys();
+    std::set<std::pair<int, int>> layers;
+    int rr = 1;
+    for (const auto& z : inst.zones)
+    {
+        layers.insert ({ z.lovel, z.hivel });
+        rr = std::max (rr, z.rrLen);
+    }
+    const int g = state.group;
+
+    // Choix a chaque import : un son melodique, ou un kit (une note par pad)
+    QDialog dialog (this);
+    dialog.setWindowTitle (tr ("Import Instrument"));
+    auto* col = new QVBoxLayout (&dialog);
+    auto* title = new QLabel (QString ("<b>%1</b>").arg (name.toHtmlEscaped()));
+    col->addWidget (title);
+    auto* info = new QLabel (tr ("%1 samples, notes %2 to %3, %4 velocity layer(s)%5")
+                                 .arg (inst.zones.size()).arg (session::noteName (keys.front()), session::noteName (keys.back()))
+                                 .arg (layers.size()).arg (rr > 1 ? tr (", %1 alternating takes (round robin)").arg (rr) : QString()));
+    info->setObjectName ("hint");
+    col->addWidget (info);
+    col->addSpacing (8);
+    auto* melodic = new QRadioButton (tr ("One sound: pad %1 of group %2, played with the keyboard (all notes)").arg (pad).arg (groupName (g)));
+    auto* kit = new QRadioButton (tr ("Drum kit: one note per pad, on the 16 pads of group %1").arg (groupName (g)));
+    (inst.looksLikeKit() ? kit : melodic)->setChecked (true);
+    col->addWidget (melodic);
+    col->addWidget (kit);
+    auto* firstRow = new QHBoxLayout;
+    auto* firstLabel = new QLabel (tr ("First note (pad 1)"));
+    auto* first = new QSpinBox;
+    first->setRange (0, 112);
+    const bool has36 = std::find (keys.begin(), keys.end(), 36) != keys.end();
+    first->setValue (has36 ? 36 : keys.front());
+    auto showFirst = [first] { first->setSuffix (QString ("  (%1)").arg (session::noteName (first->value()))); };
+    showFirst();
+    connect (first, &QSpinBox::valueChanged, &dialog, showFirst);
+    firstRow->addSpacing (24);
+    firstRow->addWidget (firstLabel);
+    firstRow->addWidget (first);
+    firstRow->addStretch (1);
+    col->addLayout (firstRow);
+    auto enableFirst = [kit, first, firstLabel] { first->setEnabled (kit->isChecked()); firstLabel->setEnabled (kit->isChecked()); };
+    enableFirst();
+    connect (kit, &QRadioButton::toggled, &dialog, enableFirst);
+    auto* warn = new QLabel (tr ("The samples stay in the instrument folder (they are not copied with the project)."));
+    warn->setObjectName ("hint");
+    warn->setWordWrap (true);
+    col->addSpacing (6);
+    col->addWidget (warn);
+    auto* buttons = new QDialogButtonBox (QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    col->addWidget (buttons);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    const int releaseMs = inst.release > 0 ? std::clamp ((int) std::lround (inst.release * 1000), 20, 5000) : 300;
+    if (melodic->isChecked())
+    {
+        rememberSounds ({ { g, pad } }, {}, tr ("Import instrument"));
+        const size_t i = (size_t) session::State::index (g, pad);
+        state.playMode[i] = session::State::Gate;     // la note tient tant que la touche est enfoncee
+        state.releaseMs[i] = releaseMs;
+        setPadSample (g, pad, path, false);
+        selectSound (pad);
+        toast ("INSTRUMENT " + name.toUpper() + ": PLAY IT WITH THE KEYBOARD");
+        return;
+    }
+    std::vector<std::pair<int, int>> pads;
+    for (int p = 1; p <= 16; ++p)
+        pads.push_back ({ g, p });
+    rememberSounds (pads, {}, tr ("Import drum kit"));
+    int placed = 0;
+    for (int p = 1; p <= 16; ++p)
+    {
+        const int key = first->value() + p - 1;
+        if (std::find (keys.begin(), keys.end(), key) == keys.end())
+            continue;                                 // pas de sample sur cette note : pad laisse tel quel
+        const size_t i = (size_t) session::State::index (g, p);
+        state.playMode[i] = session::State::OneShot;
+        state.samples[i] = path + QString ("#key=%1").arg (key);
+        ++placed;
+    }
+    syncSamples();
+    refreshAll();
+    toast (QString ("KIT %1: %2 PADS").arg (name.toUpper()).arg (placed));
 }
