@@ -84,6 +84,7 @@ private:
     QWidget* prefKeys();
     QPushButton* sceneAltBtn = nullptr;
     QWidget* prefMidi();
+    QWidget* prefMidiLearn();
     QWidget* prefHardware();
 
     // --- MIDI (Settings > MIDI) : notes et controles recus par le moteur, MIDI Learn
