@@ -62,7 +62,8 @@ public:
     void click (bool accent, int volume) const;   // metronome
     void panic() const;
     // Sample d'un son (WAV, AIFF, FLAC, Ogg, MP3... lu directement) ; "" = retour au son de synthese
-    void setSample (int group, int sound, const QString& path, int rootNote) const;
+    void setSample (int group, int sound, const QString& path, int rootNote, int maxSeconds = 30) const;
+    void setAudioMode (int group, int sound, bool on) const;   // V5f : lecture du fichier entier
     // Boucle d'un son (debut et fin en fractions du fichier) ; forme d'onde pour l'editeur
     void setLoop (int group, int sound, bool on, float start, float end) const;
     void requestPeaks (int group, int sound) const;
@@ -95,6 +96,7 @@ signals:
     void stopped (const QString& why);
     void sampleError (const QString& path);       // fichier illisible
     void samplePeaks (int group, int sound, double seconds, const QList<float>& peaks);   // 0-1
+    void soundEnded (int group, int sound);       // V5f : un son Audio SP est arrive au bout
     void midiStateChanged();
     void midiNote (int channel, int note, int velocity);   // velocite 0 = relachee
     void midiCc (int channel, int number, int value);

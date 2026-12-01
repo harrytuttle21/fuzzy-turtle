@@ -182,10 +182,17 @@ struct State
     // Comment joue chaque son : One-shot (va au bout), Gate (s'arrete au relachement),
     // Loop (boucle de loopStart a loopEnd, fractions du fichier, tant que la note tient)
     // LoopSP : boucle verrouillee (facon SP-404) : un appui lance la boucle, un 2e l'arrete
-    enum PlayMode { OneShot = 0, Gate = 1, Loop = 2, LoopSP = 3 };
+    // Audio / AudioSP (V5f) : le fichier se lit en entier, sans limite de duree. Audio part au
+    // premier appui et va au bout ; Audio SP s'arrete au deuxieme appui, comme Loop SP.
+    enum PlayMode { OneShot = 0, Gate = 1, Loop = 2, LoopSP = 3, Audio = 4, AudioSP = 5 };
+    static constexpr int kPlayModes = 6;
+    static constexpr int kAudioMaxSeconds = 600;     // 10 minutes par son en mode Audio
     std::array<std::atomic<bool>, kGroups * 16> spLatched {};   // boucle SP en marche
     std::array<std::atomic<int>, kGroups * 16> spNote {};       // la note envoyee (pour l'arreter)
     bool looped (int g, int sound) const { const int m = mode (g, sound); return m == Loop || m == LoopSP; }
+    bool isAudio (int g, int sound) const { const int m = mode (g, sound); return m == Audio || m == AudioSP; }
+    // Un appui lance, le suivant arrete (Loop SP et Audio SP)
+    bool latchedMode (int g, int sound) const { const int m = mode (g, sound); return m == LoopSP || m == AudioSP; }
     bool anySpLatched() const { for (const auto& l : spLatched) if (l) return true; return false; }
     // Sons lies (un pad joue aussi d'autres sons, tous groupes) et coupures (un pad coupe des sons) :
     // un bit par son (groupe x 16 + son - 1), 4 x 64 bits
@@ -248,7 +255,7 @@ struct State
     }
     int poly (int g, int sound) const { return std::clamp (soundPoly[(size_t) index (g, sound)].load(), 1, 16); }
     int mode (int g, int sound) const { return playMode[(size_t) index (g, sound)]; }
-    bool held (int g, int sound) const { return mode (g, sound) != OneShot; }   // note tenue (ADSR)
+    bool held (int g, int sound) const { const int m = mode (g, sound); return m != OneShot && m != Audio; }
     static int defaultMode (int sound) { return sound <= 4 ? OneShot : Gate; }  // batterie / notes
 
     void resetSounds()                               // nouveau projet : sons par defaut

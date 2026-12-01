@@ -184,9 +184,14 @@ void EngineLink::panic() const
     send (fuzzy::osc::message ("/fuzzy/proto/panic"));
 }
 
-void EngineLink::setSample (int group, int sound, const QString& path, int rootNote) const
+void EngineLink::setSample (int group, int sound, const QString& path, int rootNote, int maxSeconds) const
 {
-    send (fuzzy::osc::message ("/fuzzy/proto/sample", { group, sound, path, rootNote }));
+    send (fuzzy::osc::message ("/fuzzy/proto/sample", { group, sound, path, rootNote, maxSeconds }));
+}
+
+void EngineLink::setAudioMode (int group, int sound, bool on) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/sample/audio", { group, sound, on ? 1 : 0 }));
 }
 
 void EngineLink::setLoop (int group, int sound, bool on, float start, float end) const
@@ -316,6 +321,8 @@ void EngineLink::readReplies()
             emit pluginLoaded (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toString());
         else if (address == "/fuzzy/proto/plugin/saved" && a.size() >= 4)
             emit pluginSaved (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toInt() != 0);
+        else if (address == "/fuzzy/proto/sound/ended" && a.size() >= 2)
+            emit soundEnded (a[0].toInt(), a[1].toInt());
         else if (address == "/fuzzy/proto/fx/loaded" && a.size() >= 4)
             emit fxLoaded (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toString());
         else if (address == "/fuzzy/proto/fx/saved" && a.size() >= 4)

@@ -119,6 +119,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
 {
     setWindowTitle ("Fuzzy John DAW Pulses");
     sentReverse.fill (-1);                           // rien encore envoye au moteur
+    sentAudio.fill (-1);
     for (auto& g : padGroup)
         g = 0;
 
@@ -615,8 +616,9 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         // Lecture du son : One-shot / Gate / Loop (la boucle demande un sample)
         auto* playGroup = new QActionGroup (&menu);
         QList<QAction*> modeActions;
-        const QStringList modeNames { tr ("One-shot"), tr ("Gate"), tr ("Loop"), tr ("Loop SP (press = on / off)") };
-        for (int m = 0; m < 4; ++m)
+        const QStringList modeNames { tr ("One-shot"), tr ("Gate"), tr ("Loop"), tr ("Loop SP (press = on / off)"),
+                                      tr ("Audio (whole file)"), tr ("Audio SP (press = on / off)") };
+        for (int m = 0; m < session::State::kPlayModes; ++m)
         {
             auto* a = menu.addAction (modeNames[m]);
             a->setCheckable (true);
@@ -850,6 +852,13 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         sentSamples = {};                              // un moteur relance ne connait plus rien
         sentLoops = {};
         sentReverse.fill (-1);
+        sentAudio.fill (-1);
+    });
+    connect (engine, &EngineLink::soundEnded, this, [this] (int g, int snd)
+    {   // V5f : un son Audio SP est arrive au bout du fichier — son pad s'eteint
+        const size_t i = (size_t) session::State::index (g, snd);
+        if (state.spLatched[i].exchange (false))
+            refreshSpLoops();
     });
     connect (engine, &EngineLink::crashed, this, &MainWindow::restartAfterCrash);
     connectFx();                                     // effets en insert dans le Mixer (V5b)
@@ -2209,7 +2218,7 @@ void MainWindow::playPad (int pad, int velocity, bool down)
             return;
         }
         const int v = state.outVelocity (g, pad, velocity);   // volume du son, du groupe et master
-        if (state.mode (g, pad) == session::State::LoopSP)    // Loop SP : appui = marche / arret
+        if (state.latchedMode (g, pad))                  // Loop SP et Audio SP : appui = marche / arret
         {
             const size_t si = (size_t) state.index (g, pad);
             if (state.spLatched[si].exchange (false))
@@ -2261,7 +2270,7 @@ void MainWindow::playPad (int pad, int velocity, bool down)
             return;
         }
         if (state.held (padGroup[(size_t) pad], pad)
-            && state.mode (padGroup[(size_t) pad], pad) != session::State::LoopSP)   // Loop SP : elle continue
+            && ! state.latchedMode (padGroup[(size_t) pad], pad))   // Loop SP / Audio SP : ils continuent
             engine->noteOff (pad, padSent[(size_t) pad], padGroup[(size_t) pad]);
         {
             std::lock_guard<std::mutex> lk (linkLock);   // sons lies tenus : fin de note aussi
@@ -2282,7 +2291,7 @@ void MainWindow::playNote (int note, int velocity, bool down)
     const int snd = state.sound;
     const int v = state.outVelocity (state.group, snd, velocity);
     // Loop SP au clavier : chaque note se lance en boucle a l'appui, et s'arrete au 2e appui
-    if (state.mode (state.group, snd) == session::State::LoopSP)
+    if (state.latchedMode (state.group, snd))
     {
         const int si = state.index (state.group, snd);
         const int key = si * 128 + note;
@@ -3885,6 +3894,15 @@ void MainWindow::setPadSample (int group, int sound, const QString& path, bool u
         statusBar()->showMessage (tr ("Pad %1: %2").arg (sound, 2, 10, QChar ('0')).arg (QFileInfo (path).fileName()), 2000);
 }
 
+QString MainWindow::sampleKey (int group, int sound, const QString& path) const
+{
+    // V5f : ce qu'on a envoye au moteur, c'est le fichier ET la duree permise. En mode Audio elle
+    // change, donc le son doit etre recharge.
+    if (path.isEmpty())
+        return path;
+    return path + QString ("|%1").arg (state.isAudio (group, sound) ? session::State::kAudioMaxSeconds : 30);
+}
+
 void MainWindow::syncSamples (bool all)
 {
     // Qui a un instrument (sample ou synthe) : la lecture et les pads s'en servent
@@ -3899,10 +3917,20 @@ void MainWindow::syncSamples (bool all)
             const size_t i = (size_t) (g * 16 + s - 1);
             // (plugins suspendus apres des plantages : le son reste dans le projet, mais muet)
             const QString send = pluginsSuspended && plugins::isPluginSound (state.samples[i]) ? QString() : state.samples[i];
-            if (all || sentSamples[i] != send)
+            // V5f : en mode Audio / Audio SP le fichier est lu en entier (sinon 30 s au plus).
+            // La duree permise fait partie de ce qu'on a envoye : changer de mode recharge le son.
+            const bool audio = state.isAudio (g, s);
+            const int maxSec = audio ? session::State::kAudioMaxSeconds : 30;
+            const QString sendKey = sampleKey (g, s, send);
+            if (all || sentSamples[i] != sendKey)
             {
-                engine->setSample (g, s, send, defaultNote (s));
-                sentSamples[i] = send;
+                engine->setSample (g, s, send, defaultNote (s), maxSec);
+                sentSamples[i] = sendKey;
+            }
+            if (all || sentAudio[i] != (audio ? 1 : 0))
+            {
+                engine->setAudioMode (g, s, audio);
+                sentAudio[i] = audio ? 1 : 0;
             }
             // A l'envers (Reverse)
             const int rev = state.soundReverse[i] ? 1 : 0;
@@ -4329,14 +4357,14 @@ void MainWindow::quickVariation()
 void MainWindow::cyclePlayMode()
 {
     const size_t i = (size_t) session::State::index (state.group, state.sound);
-    int m = (state.playMode[i] + 1) % 4;
+    int m = (state.playMode[i] + 1) % session::State::kPlayModes;
     if (m >= session::State::Loop && state.samples[i].isEmpty())   // boucles : samples seulement
         m = session::State::OneShot;
     state.playMode[i] = m;
     syncSamples();
     refreshAll();
     refreshSpLoops();
-    toast (QString ("Sound %1 : %2").arg (state.sound.load(), 2, 10, QChar ('0')).arg (QStringList { "ONE-SHOT", "GATE", "LOOP", "LOOP SP" }.value (m)));
+    toast (QString ("Sound %1 : %2").arg (state.sound.load(), 2, 10, QChar ('0')).arg (QStringList { "ONE-SHOT", "GATE", "LOOP", "LOOP SP", "AUDIO", "AUDIO SP" }.value (m)));
 }
 
 // ------------------------------------------------------------------------------- vues, clavier
@@ -4897,8 +4925,11 @@ QWidget* MainWindow::buildSoundTab()
 
     // Lecture : One-shot / Gate / Loop, boucle, release
     soundUi.mode = new QComboBox;
-    soundUi.mode->addItems ({ tr ("One-shot"), tr ("Gate"), tr ("Loop"), tr ("Loop SP") });
+    soundUi.mode->addItems ({ tr ("One-shot"), tr ("Gate"), tr ("Loop"), tr ("Loop SP"),
+                              tr ("Audio"), tr ("Audio SP") });
     soundUi.mode->setItemData (3, tr ("Like a SP-404: press = the loop plays on, press again = stop"), Qt::ToolTipRole);
+    soundUi.mode->setItemData (4, tr ("Long file played whole, up to 10 minutes (a track, a stem)"), Qt::ToolTipRole);
+    soundUi.mode->setItemData (5, tr ("Long file: press = it plays on, press again = stop"), Qt::ToolTipRole);
     soundUi.mode->setFocusPolicy (Qt::ClickFocus);
     connect (soundUi.mode, &QComboBox::currentIndexChanged, this, [this] (int m)
     {
@@ -5139,8 +5170,23 @@ void MainWindow::refreshPadModeButtons()
     chordsModeButton->setChecked (padChords);
 }
 
+void MainWindow::leaveChords()
+{
+    // V5e : on quitte le mode CHORDS (PAD MODE, KEYBOARD, ou 2e appui sur CHORDS). Le menu Chords
+    // repasse sur Off — sinon le clavier de l'ecran et les touches de l'ordinateur continuaient
+    // de jouer des accords. Le reglage est garde : il revient au prochain appui sur CHORDS.
+    if (keySettings.chordMode == 0)
+        return;
+    QSettings().setValue ("keys/lastChordMode", keySettings.chordMode);
+    keySettings.chordMode = 0;
+    if (saveKeySettings)
+        saveKeySettings();                           // etiquette du menu, clavier, pads
+}
+
 void MainWindow::setPadChords (bool on)
 {
+    if (! on)
+        leaveChords();
     if (on && keySettings.chordMode == 0)
     {
         // Pas d'accord choisi : le dernier reglage d'accords, sinon Harmonizer « Oct +1 »
@@ -5257,6 +5303,8 @@ QString MainWindow::padLabel (int pad) const
 
 void MainWindow::setPadKeyboard (bool on)
 {
+    if (padChords)                                   // V5e : PAD MODE / KEYBOARD coupent les accords
+        leaveChords();
     padKeyboard = on;
     padChords = false;
     if (on)
@@ -8785,7 +8833,7 @@ void MainWindow::stopPressed()
     {
         transport->stop();
         backToPatternCursor();
-        toast ("STOP: Loop SP still playing (press Stop again to stop them)");
+        toast ("STOP: Loop SP / Audio SP still playing (press Stop again to stop them)");
         return;
     }
     transport->stop();
@@ -8818,7 +8866,7 @@ void MainWindow::refreshSpLoops()
 {
     // Un son qui n'est plus en Loop SP : sa boucle s'arrete
     for (int i = 0; i < session::kGroups * 16; ++i)
-        if (state.playMode[(size_t) i] != session::State::LoopSP && state.spLatched[(size_t) i].exchange (false))
+        if (! state.latchedMode ((int) i / 16, (int) i % 16 + 1) && state.spLatched[(size_t) i].exchange (false))
             engine->noteOff (i % 16 + 1, state.spNote[(size_t) i], i / 16);
     // Pads en boucle SP : ils clignotent (appli et Maschine) tant qu'une boucle tourne
     std::array<bool, 16> on {};
@@ -9981,7 +10029,7 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
         if (ok)
         {
             state.samples[(size_t) i] = file;        // le son pointe sur le fichier du projet
-            sentSamples[(size_t) i] = file;          // deja charge : pas de rechargement
+            sentSamples[(size_t) i] = sampleKey ((int) i / 16, (int) i % 16 + 1, file);   // deja charge
         }
         else
             ++failed;

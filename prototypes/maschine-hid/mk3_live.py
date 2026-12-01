@@ -246,7 +246,11 @@ DEFAULT_MIDI = {'in': '', 'in_mode': 'OMNI', 'out': '', 'clock': 0, 'transport':
 CLOCK_MODES = ('OFF', 'SEND', 'RECEIVE')
 BUFFERS = (32, 64, 96, 128, 192, 256, 512)
 ENGINE_REPLY_PORT = 57391                             # le moteur renvoie son etat ici
-ENV_MODES = ('ONE-SHOT', 'ADSR')                      # enveloppe d'un son (comme Maschine)
+# Enveloppe d'un son (comme Maschine) ; AUDIO et AUDIO-SP (V5f) : le fichier est lu en entier,
+# sans la limite de 30 s. AUDIO va au bout, AUDIO-SP s'arrete au deuxieme appui.
+ENV_MODES = ('ONE-SHOT', 'ADSR', 'AUDIO', 'AUDIO-SP')
+AUDIO_MODES = ('AUDIO', 'AUDIO-SP')
+AUDIO_MAX_SECONDS = 600                               # 10 minutes par son en mode Audio
 RELEASES = (5, 10, 20, 50, 80, 120, 150, 200, 300, 500, 800, 1200, 2000, 3000)   # ms
 
 
@@ -1828,11 +1832,17 @@ def sync_samples(st: State) -> None:
     """Envoie au moteur les samples qui ont change (fichier, ou '' = retour a la synthese)."""
     for key in set(st.samples) | set(st.sent_samples):
         path = st.samples.get(key, '')
-        if st.sent_samples.get(key, '') != path:
-            g, snd = key
-            SOUND.send('/fuzzy/proto/sample', GROUPS.index(g), snd, path, default_note(snd))
+        g, snd = key
+        # V5f : en mode Audio le fichier est lu en entier. La duree permise fait partie de ce
+        # qu'on a envoye : changer de mode recharge le son.
+        audio = st.env[(g, snd)]['mode'] in AUDIO_MODES
+        want = (path, audio)
+        if st.sent_samples.get(key) != want:
+            SOUND.send('/fuzzy/proto/sample', GROUPS.index(g), snd, path, default_note(snd),
+                       AUDIO_MAX_SECONDS if audio else 30)
+            SOUND.send('/fuzzy/proto/sample/audio', GROUPS.index(g), snd, int(audio))
             if path:
-                st.sent_samples[key] = path
+                st.sent_samples[key] = want
             else:
                 st.sent_samples.pop(key, None)
     # A l'envers (Reverse, regle dans DAW Pulses)
@@ -2008,14 +2018,18 @@ def _play_one(st: State, group: str, snd: int, vel: int, note: int, gate: float)
         st.midi_out_flash = time.monotonic()
     elif st.instrument(group, snd):                  # sans instrument : rien a jouer
         env = st.env[(group, snd)]
-        SOUND.hit(snd, vel, note, GROUPS.index(group), ENV_MODES.index(env['mode']),
+        # AUDIO joue comme ONE-SHOT (il va au bout), AUDIO-SP comme ADSR verrouille (gate -1)
+        held_mode = 1 if env['mode'] in ('ADSR', 'AUDIO-SP') else 0
+        SOUND.hit(snd, vel, note, GROUPS.index(group), held_mode,
                   int(env['release']), int(gate * 1000), st.synth.get((group, snd), 0),
                   max(0, min(127, st.params[(group, snd)][1] + st.group_pan[group] - 64)),   # Pan son + groupe
                   st.poly.get((group, snd), 4))                                             # polyphonie (DAW Pulses)
 
 
 def is_loop_sp(st: State, group: str, snd: int) -> bool:
-    """Son en Loop SP (reglage de DAW Pulses) : un appui lance la boucle, un 2e l'arrete."""
+    """Son en Loop SP ou Audio SP : un appui lance, un 2e arrete."""
+    if st.env[(group, snd)]['mode'] == 'AUDIO-SP':   # V5f
+        return True
     lp = st.loops.get((group, snd))
     return bool(lp and lp.get('on') and lp.get('sp')) and st.env[(group, snd)]['mode'] != 'ONE-SHOT'
 
@@ -2100,6 +2114,12 @@ def engine_listener(st: State, events: queue.Queue, running: threading.Event) ->
                              'cur_in': args[2], 'cur_out': args[3], 'in_count': args[4],
                              'out_count': args[5], 'bpm': args[6]}
             if st.settings and st.set_tab == 'MIDI':
+                events.put(('redraw',))
+        elif addr == '/fuzzy/proto/sound/ended' and len(args) >= 2:   # V5f : Audio SP au bout
+            g = GROUPS[args[0]] if 0 <= args[0] < len(GROUPS) else None
+            if g is not None:
+                for k in [k for k in st.sp_latched if k[:2] == (g, args[1])]:
+                    st.sp_latched.pop(k, None)
                 events.put(('redraw',))
         elif addr == '/fuzzy/proto/sample/error' and args:
             st.toast = (f'Unreadable sample: {Path(args[0]).name}', time.monotonic() + 3)
@@ -4891,6 +4911,7 @@ def plugin_knob(st: State, i: int, delta: int) -> None:
         mode = ENV_MODES[(ENV_MODES.index(first['mode']) + n) % len(ENV_MODES)]
         for s in targets:
             st.env[(st.group, s)]['mode'] = mode
+        sync_samples(st)                             # V5f : AUDIO recharge le son en entier
     else:
         k = min(range(len(RELEASES)), key=lambda j: abs(RELEASES[j] - first['release']))
         rel = RELEASES[max(0, min(len(RELEASES) - 1, k + n))]
@@ -4974,6 +4995,7 @@ def draw_plugin(st: State, half: int) -> Image.Image:
                font=font(12), fill=(170, 170, 170))
     lines = ['ONE-SHOT: plays to its end. ADSR: holds the note,',
              'then fades out with the release.',
+             'AUDIO: long file played whole. AUDIO-SP: press = on / off.',
              'SELECT + pads: several sounds at once.',
              'KIT: 16 samples on the pads.  SYNTH: a synth sound.']
     for k, line in enumerate(lines):

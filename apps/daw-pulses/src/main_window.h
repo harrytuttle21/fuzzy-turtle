@@ -280,6 +280,8 @@ private:
     QPushButton* padModeButton = nullptr;            // sous les pads : Keyboard Mode / Pad Mode
     QCheckBox* reverseBox = nullptr;                 // onglet Sound : sample a l'envers
     std::array<int, session::kGroups * 16> sentReverse {};   // deja envoye au moteur (-1 = jamais)
+    std::array<int, session::kGroups * 16> sentAudio {};     // V5f : mode Audio deja envoye
+    QString sampleKey (int group, int sound, const QString& path) const;   // V5f : chemin + duree permise
     music::KeySettings keySettings;
     QHash<int, QList<int>> keyChords;                // touche -> notes jouees (accord compris)
     bool chordMerge = false;                         // enregistrement : ajouter a l'accord de la case
@@ -303,6 +305,7 @@ private:
     bool chordClipFull = false;
     QString padLabel (int pad) const;                // texte d'un pad selon le mode (son, note, accord)
     void setPadChords (bool on);
+    void leaveChords();                              // V5e : quitter CHORDS (PAD MODE / KEYBOARD)
     void useMelodicSound();                          // KEYBOARD / CHORDS : pas une batterie de synthese
     void refreshPadModeButtons();
     QPushButton* chordsModeButton = nullptr;
