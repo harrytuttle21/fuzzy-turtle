@@ -117,8 +117,11 @@ struct State
     std::atomic<int> masterVolume { 100 };
 
     // Effets en insert (V5b) : 4 par groupe (chaines 0-15) et 4 sur le master (chaine 16).
+    // V5g : 4 de plus par son (chaines 17 et au-dela, 17 + groupe x 16 + son - 1).
     // Chemin du fichier .fzplugin de l'effet ("" = case vide) ; bypass = l'effet ne travaille pas.
-    static constexpr int kFxChains = kGroups + 1, kFxSlots = 4, kMasterFx = kGroups;
+    static constexpr int kFxSlots = 4, kMasterFx = kGroups, kSoundFxBase = kGroups + 1;
+    static constexpr int kFxChains = kSoundFxBase + kGroups * 16;
+    static int soundFxChain (int g, int sound) { return kSoundFxBase + index (g, sound); }
     std::array<std::array<QString, kFxSlots>, kFxChains> fxPath {};
     std::array<std::array<bool, kFxSlots>, kFxChains> fxBypass {};
     // V5d : bouton FX de la voie — toute la chaine court-circuitee (les effets restent en place)

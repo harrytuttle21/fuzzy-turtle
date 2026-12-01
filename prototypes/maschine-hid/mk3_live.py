@@ -284,13 +284,36 @@ def list_kits() -> list:
 SYNTHS = ('Kick', 'Snare', 'Closed HH', 'Open HH', 'Tone')   # synthes du moteur (1-5)
 # Effets en insert (V5b, choisis dans DAW Pulses) : 4 par groupe et 4 sur le master.
 # Chaine du moteur : 0-15 = groupes, 16 = master. MIXER > bouton 2 FX : voir / bypass.
-FX_CHAINS = GROUPS + ('MASTER',)
+# V5g : chaque son a aussi sa chaine, nommee « A-05 » ici et dans le projet.
+FX_CHAINS = GROUPS + ('MASTER',) + tuple(f'{g}-{s:02d}' for g in GROUPS for s in range(1, 17))
 FX_SLOTS = 4
 _fx_names: dict = {}
 
 
+def sound_chain(group: str, snd: int) -> str:
+    return f'{group}-{snd:02d}'
+
+
 def fx_chain_index(chain: str) -> int:
-    return 16 if chain == 'MASTER' else GROUPS.index(chain)
+    """Numero de la chaine pour le moteur : 0-15 groupes, 16 master, 17+ les sons."""
+    if chain == 'MASTER':
+        return 16
+    if '-' in chain:
+        g, _, snd = chain.partition('-')
+        return 17 + GROUPS.index(g) * 16 + int(snd) - 1
+    return GROUPS.index(chain)
+
+
+def fx_chain_label(st, chain: str) -> str:
+    """Titre d'une chaine dans la vue FX : « Group A » ou « 05 Vocal »."""
+    if '-' in chain:
+        g, _, snd = chain.partition('-')
+        return f'{int(snd):02d} {st.sound_name(int(snd))}'[:12]
+    return f'Group {chain}'
+
+
+def fx_chain_group(chain: str) -> str:
+    return chain.partition('-')[0] if '-' in chain else chain
 
 
 def fx_name(path: str) -> str:
@@ -1196,7 +1219,9 @@ def draw_mixer(st: State, half: int) -> Image.Image:
 
 
 def fx_channels(st: State) -> list:
-    """Vue FX : les 8 groupes de la page (1 : A-H, 2 : A2-H2)."""
+    """Vue FX : les 8 sons de la page en Pad mode (V5g), sinon les 8 groupes de la page."""
+    if not st.melodic():
+        return [sound_chain(st.group, s) for s in range(1 + 8 * st.mixer_page, 9 + 8 * st.mixer_page)]
     return list(GROUPS[8 * st.mixer_page: 8 * st.mixer_page + 8])
 
 
@@ -1209,10 +1234,10 @@ def draw_mixer_fx(st: State, half: int, img, d) -> Image.Image:
                font=font(12), fill=(210, 90, 80) if off else (170, 170, 170))
     for k, g in enumerate(fx_channels(st)[half * 4: half * 4 + 4]):
         x = k * 120
-        col = hue_rgb(st.group_hue[g])
-        # chaine coupee (bouton FX de la voie, V5d) : nom du groupe en rouge
+        col = hue_rgb(st.group_hue[fx_chain_group(g)])
+        # chaine coupee (bouton FX de la voie, V5d) : nom de la voie en rouge
         chain_off = st.fx_off[g] and any(st.fx[g])
-        title = f'Group {g} OFF' if chain_off else f'Group {g}'
+        title = fx_chain_label(st, g) + (' OFF' if chain_off else '')
         d.text((x + 60 - d.textlength(title, font=font(13)) / 2, 34), title, font=font(13),
                fill=(210, 90, 80) if chain_off else 'white')
         for slot in range(FX_SLOTS):
@@ -1861,7 +1886,7 @@ def sync_samples(st: State) -> None:
             st.sent_loops[key] = val
     # Effets en insert (V5b) : fichier .fzplugin ('' = retirer), puis bypass
     for c in FX_CHAINS:
-        if st.sent_fx_off.get(c) != st.fx_off[c]:      # V5d : bouton FX de la voie
+        if st.sent_fx_off.get(c, False) != st.fx_off[c]:   # V5d : bouton FX de la voie
             SOUND.send('/fuzzy/proto/fx/chain', fx_chain_index(c), int(st.fx_off[c]))
             st.sent_fx_off[c] = st.fx_off[c]
         for k in range(FX_SLOTS):
@@ -4311,7 +4336,11 @@ def project_data(st: State) -> dict:
                                          **({'cuts': [f'{x}-{y:02d}' for x, y in st.sound_cuts[(g, s)]]}
                                             if st.sound_cuts.get((g, s)) else {}),
                                          **({'synth': SYNTHS[st.synth[(g, s)] - 1] if st.synth[(g, s)] else 'None'}
-                                            if (g, s) in st.synth else {})}
+                                            if (g, s) in st.synth else {}),
+                                         **({'fx': fx_list(st, sound_chain(g, s))}      # V5g
+                                            if any(st.fx[sound_chain(g, s)]) else {}),
+                                         **({'fx_off': True} if any(st.fx[sound_chain(g, s)])
+                                            and st.fx_off[sound_chain(g, s)] else {})}
                                 for s in range(1, 17)}}
     scenes = [{'index': i, 'name': st.scene_names[i], 'groups': sc,
                **({'locked': True} if i in st.scene_locked else {})}
@@ -4459,6 +4488,8 @@ def load_project(st: State, name: str) -> None:
                                          'start': float(sd['loop'].get('start', 0)),
                                          'end': float(sd['loop'].get('end', 1)),
                                          **({'sp': True} if sd['loop'].get('sp') else {})}
+            st.fx[sound_chain(g, int(s))] = read_fx(sd.get('fx'))        # effets du son (V5g)
+            st.fx_off[sound_chain(g, int(s))] = bool(sd.get('fx_off', False))
             if sd.get('synth') in SYNTHS:
                 st.synth[(g, int(s))] = SYNTHS.index(sd['synth']) + 1
             elif sd.get('synth') == 'None':

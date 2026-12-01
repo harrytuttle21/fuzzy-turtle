@@ -7,9 +7,11 @@
 // Fils : charger, ouvrir la fenetre, enregistrer l'etat = fil principal (boucle de messages JUCE) ;
 // notes et calcul du son = moteur audio. Un plugin remplace n'est detruit que 2 s plus tard.
 //
-// V5b (01/12/2026) : effets en insert. Les emplacements 256-323 sont des effets : 17 chaines
-// (groupes 0-15, 16 = master) de 4 effets, emplacement = 256 + chaine x 4 + effet. Ils se
-// chargent, s'ouvrent et s'enregistrent comme les instruments (meme fichier .fzplugin).
+// V5b (01/12/2026) : effets en insert. Apres les 256 instruments viennent les effets, ranges par
+// chaine de 4 : emplacement = 256 + chaine x 4 + effet.
+// V5g (01/12/2026) : chaque son a aussi sa chaine. Chaines : 0-15 les groupes, 16 le master,
+// 17 et au-dela les 256 sons (17 + groupe x 16 + son - 1). Les effets se chargent, s'ouvrent et
+// s'enregistrent comme les instruments (meme fichier .fzplugin).
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -37,10 +39,12 @@ class PluginRack
 {
 public:
     static constexpr int kSounds = 256;              // instruments : groupe x 16 + son - 1
-    static constexpr int kFxChains = 17;             // effets : groupes 0-15, 16 = master
+    static constexpr int kMasterChain = 16;
+    static constexpr int kSoundChainBase = 17;       // V5g : une chaine d'effets par son
+    static constexpr int kFxChains = kSoundChainBase + kSounds;   // 16 groupes + master + 256 sons
     static constexpr int kFxPerChain = 4;
     static constexpr int kSlots = kSounds + kFxChains * kFxPerChain;
-    static constexpr int kMasterChain = 16;
+    static int soundChain (int sound) { return kSoundChainBase + sound; }   // sound = groupe x 16 + son - 1
     static int fxSlot (int chain, int k) { return kSounds + chain * kFxPerChain + k; }
     static bool validFx (int chain, int k) { return chain >= 0 && chain < kFxChains && k >= 0 && k < kFxPerChain; }
 

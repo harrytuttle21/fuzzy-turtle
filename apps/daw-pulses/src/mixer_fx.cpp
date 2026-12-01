@@ -35,7 +35,12 @@ using session::State;
 
 QString MainWindow::fxChainName (int chain) const
 {
-    return chain == State::kMasterFx ? QStringLiteral ("MASTER") : session::groupName (chain);
+    if (chain == State::kMasterFx)
+        return QStringLiteral ("MASTER");
+    if (chain < State::kMasterFx)
+        return session::groupName (chain);
+    const int i = chain - State::kSoundFxBase;           // V5g : un son, « A-05 »
+    return QString ("%1-%2").arg (session::groupName (i / 16)).arg (i % 16 + 1, 2, 10, QChar ('0'));
 }
 
 void MainWindow::connectFx()
@@ -103,7 +108,7 @@ void MainWindow::syncFx (bool all)
     {
         // V5d : bouton FX de la voie (toute la chaine court-circuitee)
         const bool chainOff = ! pluginsSuspended && state.fxChainOff[(size_t) c];
-        if (all || sentFxChainOff[(size_t) c] != chainOff)
+        if ((chainOff || sentFxChainOff[(size_t) c]) && (all || sentFxChainOff[(size_t) c] != chainOff))
         {
             engine->setFxChainOff (c, chainOff);
             sentFxChainOff[(size_t) c] = chainOff;
@@ -115,6 +120,8 @@ void MainWindow::syncFx (bool all)
             const QString send = pluginsSuspended ? QString() : path;
             const bool bypass = state.fxBypass[(size_t) c][(size_t) k];
             QString& sent = sentFx[(size_t) c][(size_t) k];
+            if (send.isEmpty() && sent.isEmpty() && ! bypass && ! sentFxBypass[(size_t) c][(size_t) k])
+                continue;                                // case vide des deux cotes : rien a dire
             const bool changed = all || sent != send;
             if (changed)
             {

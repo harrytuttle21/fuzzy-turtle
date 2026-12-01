@@ -716,6 +716,19 @@ public:
             b.setSize (2, busCapacity, false, true, false);
         masterBus.setSize (2, busCapacity, false, true, false);
         postBus.setSize (2, busCapacity, false, true, false);
+        for (int i = 0; i < 256; ++i)                 // V5g : bus des sons deja utilises
+            if (soundBusReady[(size_t) i].load())
+                soundBus[(size_t) i].setSize (2, busCapacity, false, true, false);
+    }
+
+    // V5g, fil principal : un son recoit son premier effet, il lui faut son bus. La place est
+    // prise ici, jamais pendant le calcul du son.
+    void ensureSoundBus (int sound)
+    {
+        if (sound < 0 || sound >= 256 || busCapacity <= 0 || soundBusReady[(size_t) sound].load())
+            return;
+        soundBus[(size_t) sound].setSize (2, busCapacity, false, true, false);
+        soundBusReady[(size_t) sound].store (true);
     }
     void audioDeviceStopped() override {}
 
@@ -795,10 +808,11 @@ public:
         std::array<float, 48> voicePeak {};             // crete de chaque voix (vumetres des sons)
         float masterPeak = 0;
         const int pluginCount = rack.process (numSamples, activePlugins);   // sons plugins de ce bloc
-        std::array<int, 256> pluginGroup {};
+        std::array<int, 256> pluginGroup {}, pluginSound {};
         for (int k = 0; k < pluginCount; ++k)
         {
-            pluginGroup[(size_t) k] = rack.slotOf (activePlugins[(size_t) k]) / 16;
+            pluginSound[(size_t) k] = rack.slotOf (activePlugins[(size_t) k]);
+            pluginGroup[(size_t) k] = pluginSound[(size_t) k] / 16;
             activePlugins[(size_t) k]->peak = 0;
         }
         // Effets en insert (V5b) : un groupe qui a un effet actif est melange dans son propre bus,
@@ -814,7 +828,21 @@ public:
                 groupBus[(size_t) g].clear (0, numSamples);
         }
         const bool masterFx = fxReady && rack.chainActive (PluginRack::kMasterChain);
-        const bool twoPass = anyFx || masterFx;      // le son passe d'abord par les bus
+        // V5g : chaque son peut avoir ses propres effets. Ses voix (et son instrument plugin) sont
+        // additionnees dans son bus, passent dans ses effets, puis rejoignent son groupe.
+        std::array<bool, 256> fxSound {};
+        bool anySoundFx = false;
+        for (int i = 0; i < 256; ++i)
+        {
+            fxSound[(size_t) i] = fxReady && soundBusReady[(size_t) i].load()
+                               && rack.chainActive (PluginRack::soundChain (i));
+            if (fxSound[(size_t) i])
+            {
+                soundBus[(size_t) i].clear (0, numSamples);
+                anySoundFx = true;
+            }
+        }
+        const bool twoPass = anyFx || masterFx || anySoundFx;   // le son passe d'abord par les bus
         float* masterL = twoPass ? masterBus.getWritePointer (0) : nullptr;
         float* masterR = twoPass ? masterBus.getWritePointer (1) : nullptr;
         float* postL = twoPass ? postBus.getWritePointer (0) : nullptr;
@@ -823,6 +851,11 @@ public:
         {
             groupBus[(size_t) g].getWritePointer (0)[i] += l;
             groupBus[(size_t) g].getWritePointer (1)[i] += r;
+        };
+        const auto toSoundBus = [this] (int snd, int i, float l, float r)
+        {
+            soundBus[(size_t) snd].getWritePointer (0)[i] += l;
+            soundBus[(size_t) snd].getWritePointer (1)[i] += r;
         };
         for (int i = 0; i < numSamples; ++i)
         {
@@ -836,7 +869,10 @@ public:
                 const float l = ps->buffer.getSample (0, i) * ps->gainL;
                 const float r = ps->buffer.getSample (ps->buffer.getNumChannels() > 1 ? 1 : 0, i) * ps->gainR;
                 const int pg = pluginGroup[(size_t) k];
-                if (pg >= 0 && pg < 16 && fxGroup[(size_t) pg])
+                const int psnd = pluginSound[(size_t) k];
+                if (psnd >= 0 && psnd < 256 && fxSound[(size_t) psnd])
+                    toSoundBus (psnd, i, l, r);      // V5g : effets de ce son
+                else if (pg >= 0 && pg < 16 && fxGroup[(size_t) pg])
                     toGroupBus (pg, i, l, r);
                 else
                 {
@@ -853,7 +889,11 @@ public:
                 if (v.active)
                 {
                     const float s = v.render (sampleRate);
-                    if (v.tag >= 0 && v.tag < 16 && fxGroup[(size_t) v.tag])
+                    const int vs = v.tag >= 0 && v.tag < 16 && v.pad >= 1 && v.pad <= 16
+                                 ? v.tag * 16 + v.pad - 1 : -1;
+                    if (vs >= 0 && fxSound[(size_t) vs])
+                        toSoundBus (vs, i, s * v.gainL, s * v.gainR);   // V5g : effets de ce son
+                    else if (v.tag >= 0 && v.tag < 16 && fxGroup[(size_t) v.tag])
                         toGroupBus (v.tag, i, s * v.gainL, s * v.gainR);
                     else if (v.tag < 0 && twoPass)
                     {
@@ -889,6 +929,34 @@ public:
         }
         if (twoPass)
         {
+            for (int i = 0; i < 256; ++i)                // V5g : effets de chaque son
+            {
+                if (! fxSound[(size_t) i]) continue;
+                float* sl = soundBus[(size_t) i].getWritePointer (0);
+                float* sr = soundBus[(size_t) i].getWritePointer (1);
+                rack.processChain (PluginRack::soundChain (i), sl, sr, numSamples);
+                const int g = i / 16;
+                float peak = 0;
+                for (int n = 0; n < numSamples; ++n)
+                {
+                    if (! std::isfinite (sl[n])) sl[n] = 0;   // un effet qui deraille ne casse pas tout
+                    if (! std::isfinite (sr[n])) sr[n] = 0;
+                    peak = std::max (peak, std::max (std::abs (sl[n]), std::abs (sr[n])));
+                    if (fxGroup[(size_t) g])
+                    {
+                        groupBus[(size_t) g].getWritePointer (0)[n] += sl[n];
+                        groupBus[(size_t) g].getWritePointer (1)[n] += sr[n];
+                    }
+                    else
+                    {
+                        masterL[n] += sl[n];
+                        masterR[n] += sr[n];
+                        groupPeak[(size_t) g] = std::max (groupPeak[(size_t) g], std::abs (0.5f * (sl[n] + sr[n])));
+                    }
+                }
+                if (peak > 0)                            // vumetre du son : apres ses effets
+                    raiseMeter (soundMeters[(size_t) i], peak);
+            }
             for (int g = 0; g < 16; ++g)                 // effets de chaque groupe, puis vers le master
             {
                 if (! fxGroup[(size_t) g]) continue;
@@ -930,7 +998,11 @@ public:
                 raiseMeter (soundMeters[(size_t) slot], activePlugins[(size_t) k]->peak);
         for (size_t k = 0; k < voices.size(); ++k)       // sons : groupe x 16 + pad - 1
             if (voicePeak[k] > 0 && voices[k].tag >= 0 && voices[k].tag < 16 && voices[k].pad >= 1 && voices[k].pad <= 16)
-                raiseMeter (soundMeters[(size_t) (voices[k].tag * 16 + voices[k].pad - 1)], voicePeak[k]);
+            {
+                const int vs = voices[k].tag * 16 + voices[k].pad - 1;
+                if (! fxSound[(size_t) vs])             // avec effets : le vumetre vient du bus
+                    raiseMeter (soundMeters[(size_t) vs], voicePeak[k]);
+            }
     }
     // V5f : sons en Audio SP arrives au bout (lus et remis a zero par le fil principal)
     std::array<std::atomic<bool>, 256> audioEnded {};
@@ -966,6 +1038,8 @@ private:
     PluginRack& rack;                                // sons plugins (VST3 / AU)
     std::array<PluginSlot*, 256> activePlugins {};
     std::array<juce::AudioBuffer<float>, 16> groupBus;   // effets : un bus stereo par groupe
+    std::array<juce::AudioBuffer<float>, 256> soundBus;  // V5g : un bus par son qui a des effets
+    std::array<std::atomic<bool>, 256> soundBusReady {};
     juce::AudioBuffer<float> masterBus, postBus;          // master (avant / apres ses effets : metronome)
     int busCapacity = 0;
     // Un pad rejoue (meme note) fait s'eteindre son son precedent en 10 ms (fondu),
@@ -1582,10 +1656,22 @@ int main (int argc, char* argv[])
             sendUi (done);
         }
         // --- Effets en insert (V5b) -----------------------------------------------------
-        static const char* chainNames[] { "A", "B", "C", "D", "E", "F", "G", "H", "A2", "B2", "C2", "D2", "E2", "F2", "G2", "H2", "MASTER" };
+        // Nom d'une chaine : "A".."H2", "MASTER", ou un son "A-05" (V5g)
+        static const char* groupNames[] { "A", "B", "C", "D", "E", "F", "G", "H", "A2", "B2", "C2", "D2", "E2", "F2", "G2", "H2" };
+        const auto chainName = [&] (int chain) -> juce::String
+        {
+            if (chain >= 0 && chain < 16) return groupNames[chain];
+            if (chain == PluginRack::kMasterChain) return "MASTER";
+            const int snd = chain - PluginRack::kSoundChainBase;
+            if (snd >= 0 && snd < 256)
+                return juce::String (groupNames[snd / 16]) + "-" + juce::String (snd % 16 + 1).paddedLeft ('0', 2);
+            return "?";
+        };
         for (const auto& r : fxSets)                      // charger ou retirer un effet
         {
             if (! PluginRack::validFx (r.tag, r.pad)) continue;
+            if (r.tag >= PluginRack::kSoundChainBase && r.path.isNotEmpty())
+                engine.ensureSoundBus (r.tag - PluginRack::kSoundChainBase);   // V5g : son avec effets
             const int slot = PluginRack::fxSlot (r.tag, r.pad);
             juce::String name, error;
             rack.closeEditor (slot);                      // la fenetre de l'ancien effet se ferme
@@ -1594,7 +1680,8 @@ int main (int argc, char* argv[])
             else
                 error = rack.load (slot, juce::File (r.path), engine.sampleRate, std::max (4096, engine.bufferSize), name);
             if (r.path.isNotEmpty())
-                std::printf ("Effet %s %d %s : %s\n", chainNames[r.tag], r.pad + 1, name.toRawUTF8(), error.isEmpty() ? "ok" : error.toRawUTF8());
+                std::printf ("Effet %s %d %s : %s\n", chainName (r.tag).toRawUTF8(), r.pad + 1,
+                             name.toRawUTF8(), error.isEmpty() ? "ok" : error.toRawUTF8());
             juce::OSCMessage info ("/fuzzy/proto/fx/loaded");   // chaine, effet, nom, erreur
             info.addInt32 (r.tag);
             info.addInt32 (r.pad);
@@ -1611,7 +1698,7 @@ int main (int argc, char* argv[])
             rack.moveFx (m[0], m[1], m[2]);
         for (const auto& [chain, k] : fxEdits)            // fenetre de l'effet
             if (PluginRack::validFx (chain, k))
-                rack.openEditor (PluginRack::fxSlot (chain, k), juce::String (chainNames[chain]) + " FX " + juce::String (k + 1));
+                rack.openEditor (PluginRack::fxSlot (chain, k), chainName (chain) + " FX " + juce::String (k + 1));
         for (const auto& r : fxSaves)                     // etat de l'effet -> .fzplugin (projet)
         {
             const bool ok = PluginRack::validFx (r.tag, r.pad) && rack.save (PluginRack::fxSlot (r.tag, r.pad), juce::File (r.path));

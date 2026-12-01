@@ -1416,6 +1416,16 @@ QWidget* MainWindow::buildSoundMixer()
     soundMixer = new MixerView (state, true);
     soundMixer->soundName = [this] (int pad) { return padName (state.group, pad); };
     soundMixer->soundClicked = [this] (int pad) { selectSound (pad); soundMixer->update(); };
+    // V5g : sous le nom, ce qui est charge sur la voie (le nom du plugin est deja au-dessus)
+    soundMixer->soundSource = [this] (int pad)
+    {
+        const QString& path = state.samples[(size_t) session::State::index (state.group, pad)];
+        if (path.isEmpty())
+            return state.effSynth (state.group, pad) != 0 ? tr ("synth") : QString();
+        if (plugins::isPluginSound (path))
+            return tr ("plugin");
+        return QFileInfo (session::instrumentFile (path)).suffix().toUpper();
+    };
     connect (soundMixer, &MixerView::muteSoloChanged, this, [this] { refreshMuteSolo(); });
     connect (soundMixer, &MixerView::volumeChanged, this, [this] { refreshSoundPanel(); });   // fiche Sound a jour
     col->addWidget (soundMixer, 1);
