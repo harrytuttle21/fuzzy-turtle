@@ -1,6 +1,7 @@
 #include "plugins.h"
 
 #include <QDir>
+#include <QSettings>
 #include <QFile>
 #include <QHash>
 #include <QUuid>
@@ -86,5 +87,67 @@ QString nameOf (const QString& soundFile)
     }
     cache.insert (soundFile, name);
     return name;
+}
+}
+
+namespace plugins
+{
+QString keyOf (const QString& soundFile)
+{
+    QFile f (soundFile);
+    if (! f.open (QIODevice::ReadOnly))
+        return {};
+    QXmlStreamReader xml (&f);
+    while (xml.readNextStartElement())
+    {
+        if (xml.name() == QLatin1String ("PLUGIN"))
+        {
+            const auto a = xml.attributes();
+            return a.value ("format").toString() + "|" + a.value ("file").toString() + "|" + a.value ("name").toString();
+        }
+        if (xml.name() != QLatin1String ("FUZZYPLUGIN"))
+            xml.skipCurrentElement();
+    }
+    return {};
+}
+
+QStringList scanCrashed()
+{
+    QStringList out;
+    QFile f (listFile());
+    if (! f.open (QIODevice::ReadOnly))
+        return out;
+    QXmlStreamReader xml (&f);
+    while (xml.readNextStartElement())
+    {
+        if (xml.name() == QLatin1String ("KNOWNPLUGINS"))
+            continue;
+        if (xml.name() == QLatin1String ("BLACKLISTED"))
+            out << xml.attributes().value ("id").toString();
+        xml.skipCurrentElement();
+    }
+    return out;
+}
+
+QStringList disabled() { return QSettings().value ("plugins/disabled").toStringList(); }
+void setDisabled (const QStringList& keys) { QSettings().setValue ("plugins/disabled", keys); }
+bool formatOn (const QString& format) { return QSettings().value ("plugins/use" + format, true).toBool(); }
+QStringList extraPaths() { return QSettings().value ("plugins/paths").toStringList(); }
+
+QStringList standardPaths()
+{
+#if defined(Q_OS_MAC)
+    return { "/Library/Audio/Plug-Ins/VST3", QDir::homePath() + "/Library/Audio/Plug-Ins/VST3",
+             "/Library/Audio/Plug-Ins/Components (Audio Units)", QDir::homePath() + "/Library/Audio/Plug-Ins/Components (Audio Units)" };
+#elif defined(Q_OS_WIN)
+    return { "C:/Program Files/Common Files/VST3" };
+#else
+    return { QDir::homePath() + "/.vst3", "/usr/lib/vst3", "/usr/local/lib/vst3" };
+#endif
+}
+
+bool usable (const Info& plugin)
+{
+    return formatOn (plugin.format) && ! disabled().contains (plugin.key());
 }
 }
