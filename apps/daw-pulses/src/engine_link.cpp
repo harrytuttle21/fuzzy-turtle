@@ -224,6 +224,26 @@ void EngineLink::savePlugin (int group, int sound, const QString& file) const
     send (fuzzy::osc::message ("/fuzzy/proto/plugin/save", { group, sound, file }));
 }
 
+void EngineLink::setFx (int chain, int slot, const QString& file) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/fx/set", { chain, slot, file }));
+}
+
+void EngineLink::setFxBypass (int chain, int slot, bool on) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/fx/bypass", { chain, slot, on ? 1 : 0 }));
+}
+
+void EngineLink::editFx (int chain, int slot) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/fx/edit", { chain, slot }));
+}
+
+void EngineLink::saveFx (int chain, int slot, const QString& file) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/fx/save", { chain, slot, file }));
+}
+
 void EngineLink::setTransport (bool playing, double bpm) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/transport", { playing ? 1 : 0, (float) bpm }));
@@ -286,6 +306,10 @@ void EngineLink::readReplies()
             emit pluginLoaded (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toString());
         else if (address == "/fuzzy/proto/plugin/saved" && a.size() >= 4)
             emit pluginSaved (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toInt() != 0);
+        else if (address == "/fuzzy/proto/fx/loaded" && a.size() >= 4)
+            emit fxLoaded (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toString());
+        else if (address == "/fuzzy/proto/fx/saved" && a.size() >= 4)
+            emit fxSaved (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toInt() != 0);
         else if (address == "/fuzzy/proto/instrument" && a.size() >= 6)
             emit instrumentLoaded (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toDouble(),
                                    a[4].toString().split ('\n', Qt::SkipEmptyParts), a[5].toString());

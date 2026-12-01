@@ -22,12 +22,18 @@ public:
     void setSoundLevels (const std::vector<float>& peaks); // 256 sons : groupe x 16 + son - 1
     std::function<QString (int)> soundName;                 // nom du son 1-16 du groupe choisi
     std::function<void (int)> soundClicked;                 // clic sur le nom : ce son au clavier (1-16)
-    QSize sizeHint() const override { return { 460, 220 }; }
-    QSize minimumSizeHint() const override { return { 300, 150 }; }
+    // Effets en insert (V5b), voies des groupes : 4 cases sous chaque voie et sous le master.
+    // chaine 0-15 = groupe, 16 = master ; nom de l'effet ("" = case vide)
+    std::function<QString (int, int)> fxName;
+    QSize sizeHint() const override { return { 460, soundsMode ? 220 : 300 }; }
+    QSize minimumSizeHint() const override { return { 300, soundsMode ? 150 : 230 }; }
 
 signals:
     void volumeChanged();                                   // un volume (ou un pan) a bouge
     void muteSoloChanged();                                 // bouton M ou S d'une voie
+    void fxClicked (int chain, int slot);                   // case d'effet : vide = choisir, sinon fenetre
+    void fxBypassClicked (int chain, int slot);             // petit bouton a droite de la case
+    void fxMenuRequested (int chain, int slot, const QPoint& global);   // clic droit
 
 protected:
     void paintEvent (QPaintEvent*) override;
@@ -56,6 +62,13 @@ private:
     int shownGroup = -1;                                    // Sounds : groupe des niveaux affiches
     void setVolumeFromY (int strip, double y);
     void applyLevels (const std::array<float, 17>& peaks);
+    // Effets (V5b)
+    static constexpr int kFxRows = 4;
+    double fxArea() const { return soundsMode ? 0.0 : 76.0; }   // hauteur gardee sous les voies
+    int chainOf (int strip) const { const int g = groupOf (strip); return g < 0 ? 16 : g; }
+    QRectF fxRect (int strip, int slot) const;              // case entiere
+    QRectF fxBypassRect (int strip, int slot) const;        // bouton bypass (a droite)
+    bool fxAt (const QPointF& p, int& strip, int& slot) const;
 
     session::State& st;
     std::array<float, 17> hold {};                          // trait de crete (reste ~1 s)

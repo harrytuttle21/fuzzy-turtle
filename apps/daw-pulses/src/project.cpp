@@ -74,6 +74,34 @@ bool cellFromJson (const QJsonArray& a, int& row, int& track, seq::Cell& c)
     return c.note >= 0 && c.note < 128;
 }
 
+// Effets en insert (V5b) : [ {"file": ..., "bypass": false}, {}, {}, {} ] ; rien si la chaine est vide
+void writeFx (QJsonObject& o, const char* keyName, const session::State& state, int chain)
+{
+    bool any = false;
+    QJsonArray list;
+    for (int k = 0; k < session::State::kFxSlots; ++k)
+    {
+        const QString& f = state.fxPath[(size_t) chain][(size_t) k];
+        any |= ! f.isEmpty();
+        list.append (f.isEmpty() ? QJsonObject() : QJsonObject { { "file", f }, { "bypass", state.fxBypass[(size_t) chain][(size_t) k] } });
+    }
+    if (any)
+        o[keyName] = list;
+    else
+        o.remove (keyName);
+}
+
+void readFx (const QJsonObject& o, const char* keyName, session::State& state, int chain)
+{
+    const QJsonArray list = o[keyName].toArray();
+    for (int k = 0; k < session::State::kFxSlots; ++k)
+    {
+        const QJsonObject e = k < list.size() ? list[k].toObject() : QJsonObject();
+        state.fxPath[(size_t) chain][(size_t) k] = e["file"].toString();
+        state.fxBypass[(size_t) chain][(size_t) k] = e["bypass"].toBool (false);
+    }
+}
+
 // Le fichier complet, avec l'etat actuel de l'app par-dessus ce qui a ete lu
 QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& sequencer,
                    const session::State& state, int bpm)
@@ -195,9 +223,11 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
         }
         if (! sounds.isEmpty())
             gd["sounds"] = sounds;
+        writeFx (gd, "fx", state, g);                  // effets du groupe (V5b)
         groups[key (g)] = gd;
     }
     d["groups"] = groups;
+    writeFx (d, "master_fx", state, session::State::kMasterFx);   // effets du master (V5b)
     // Scenes : le pattern de chaque groupe (null = groupe libre, -1 = silence), comme le pilote
     QJsonArray scenes;
     for (int i = 0; i < seq::kPatternSlots; ++i)
@@ -302,6 +332,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
 {
     bpm = std::clamp (data["bpm"].toInt (120), 30, 300);
     state.masterVolume = std::clamp (data["master"].toInt (100), 0, 127);
+    readFx (data, "master_fx", state, session::State::kMasterFx);   // effets du master (V5b)
     const QJsonObject groups = data["groups"].toObject();
     for (int g = 0; g < session::kGroups; ++g)
     {
@@ -309,6 +340,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
         state.groupPan[(size_t) g] = std::clamp (gd["pan"].toInt (64), 0, 127);
         state.groupLabel[(size_t) g] = gd["name"].toString().trimmed().left (8).toUpper();
+        readFx (gd, "fx", state, g);                   // effets du groupe (V5b)
         const QJsonObject sounds = gd["sounds"].toObject();
         for (int s = 1; s <= 16; ++s)
         {

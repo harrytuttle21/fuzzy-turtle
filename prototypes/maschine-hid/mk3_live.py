@@ -278,6 +278,42 @@ def list_kits() -> list:
 
 
 SYNTHS = ('Kick', 'Snare', 'Closed HH', 'Open HH', 'Tone')   # synthes du moteur (1-5)
+# Effets en insert (V5b, choisis dans DAW Pulses) : 4 par groupe et 4 sur le master.
+# Chaine du moteur : 0-15 = groupes, 16 = master. MIXER > bouton 2 FX : voir / bypass.
+FX_CHAINS = GROUPS + ('MASTER',)
+FX_SLOTS = 4
+_fx_names: dict = {}
+
+
+def fx_chain_index(chain: str) -> int:
+    return 16 if chain == 'MASTER' else GROUPS.index(chain)
+
+
+def fx_name(path: str) -> str:
+    """Nom du plugin d'un fichier .fzplugin (attribut name), garde en memoire."""
+    if path not in _fx_names:
+        name = ''
+        try:
+            import xml.etree.ElementTree as ET
+            name = ET.parse(path).getroot().get('name', '')
+        except (OSError, Exception):
+            pass
+        _fx_names[path] = name or ('? ' + Path(path).stem)
+    return _fx_names[path]
+
+
+def read_fx(lst) -> list:
+    """Effets d'une chaine lus dans le projet : [{'file', 'bypass'} ou None] x 4."""
+    out = [None] * FX_SLOTS
+    for k, e in enumerate((lst or [])[:FX_SLOTS]):
+        if isinstance(e, dict) and e.get('file'):
+            out[k] = {'file': str(e['file']), 'bypass': bool(e.get('bypass', False))}
+    return out
+
+
+def fx_list(st, chain: str) -> list:
+    """Effets d'une chaine pour le projet (meme forme que DAW Pulses : {} = case vide)."""
+    return [{'file': e['file'], 'bypass': e['bypass']} if e else {} for e in st.fx[chain]]
 
 
 def default_synth(sound: int) -> int:
@@ -529,6 +565,8 @@ class State:
         self.poly: dict = {}                   # (groupe, son) -> polyphonie 1-16 (reglee dans DAW Pulses ; 4 sinon)
         self.sent_reverse: dict = {}
         self.sent_loops: dict = {}             # boucles deja envoyees au moteur
+        self.fx = {c: [None] * FX_SLOTS for c in FX_CHAINS}   # effets en insert (V5b, DAW Pulses)
+        self.sent_fx: dict = {}                # (chaine, effet) -> (fichier, bypass) deja envoye
         self.browse = None                     # PLUG-IN : liste ouverte ('kit' / 'synth' / None)
         self.kit_sel = 0
         self.synth_sel = 0
@@ -611,6 +649,8 @@ class State:
         self.group_vol = {g: 100 for g in GROUPS}
         self.group_pan = {g: 64 for g in GROUPS}       # stereo des groupes (0 G, 64 centre, 127 D)
         self.mix_pan = False                           # MIXER : bouton 4 = vue PAN
+        self.mix_fx = False                            # MIXER : bouton 2 = vue FX (effets en insert)
+        self.fx_sel = ('A', 0)                         # vue FX : effet choisi (bouton 1 = BYPASS)
         self.sound_vol = {(g, s): 100 for g in GROUPS for s in range(1, 17)}
         self.mix_knobs = [Knob(4) for _ in range(8)]
         # Settings (Shift + MIDI) : couleurs des groupes et des pads
@@ -1095,12 +1135,17 @@ def draw_mixer(st: State, half: int) -> Image.Image:
     # a sa couleur, les pads montrent le groupe)
     neutral = acc if not st.melodic() else (58, 58, 66)
     if half == 0:                                    # boutons 3 TRACKER, 4 PAN
-        header(d, f"{'PAN' if st.mix_pan else 'MIXER'}  {what}", '', neutral)
+        header(d, '' if st.mix_fx else f"{'PAN' if st.mix_pan else 'MIXER'}  {what}", '', neutral)
         keys = None if not st.melodic() else (34, 34, 40)
+        if st.mix_fx:                                # vue FX : 1 BYPASS de l'effet choisi
+            softkey(d, st, 0, 'BYPASS', False, keys)
+        softkey(d, st, 1, 'FX', st.mix_fx, keys)
         softkey(d, st, 2, 'TRACKER', False, keys)
         softkey(d, st, 3, 'PAN', st.mix_pan, keys)
     else:
         header(d, f'MASTER {st.master}', f'page {st.mixer_page + 1}/2   < >', neutral)
+    if st.mix_fx:
+        return draw_mixer_fx(st, half, img, d)
     chans = mixer_channels(st)[half * 4: half * 4 + 4]
     for k, (name, key) in enumerate(chans):
         x = k * 120
@@ -1138,6 +1183,51 @@ def draw_mixer(st: State, half: int) -> Image.Image:
         if tag:
             d.text((x + 86, 60), tag, font=font(14), fill=(200, 60, 60) if tag == 'M' else (240, 200, 40))
     return img
+
+
+def fx_channels(st: State) -> list:
+    """Vue FX : les 8 groupes de la page (1 : A-H, 2 : A2-H2)."""
+    return list(GROUPS[8 * st.mixer_page: 8 * st.mixer_page + 8])
+
+
+def draw_mixer_fx(st: State, half: int, img, d) -> Image.Image:
+    """MIXER > FX : les 4 effets de chaque groupe (gris = bypass) ; l'encodeur choisit l'effet."""
+    if half == 1:                                    # effets du master (en bas de l'ecran droit)
+        names = [fx_name(e['file']) + (' (off)' if e['bypass'] else '') for e in st.fx['MASTER'] if e]
+        d.text((8, 248), 'MASTER FX: ' + (', '.join(names) if names else '-'), font=font(12), fill=(170, 170, 170))
+    for k, g in enumerate(fx_channels(st)[half * 4: half * 4 + 4]):
+        x = k * 120
+        col = hue_rgb(st.group_hue[g])
+        d.text((x + 60 - d.textlength(f'Group {g}', font=font(13)) / 2, 34), f'Group {g}', font=font(13), fill='white')
+        for slot in range(FX_SLOTS):
+            e = st.fx[g][slot]
+            y = 58 + slot * 46
+            chosen = st.fx_sel == (g, slot)
+            rounded(d, (x + 6, y, x + 114, y + 40), fill=(24, 24, 32) if e else (14, 14, 18),
+                    outline='white' if chosen else (shade(col, 0.6) if e else (50, 50, 58)), r=5)
+            if not e:
+                d.text((x + 60 - d.textlength('-', font=font(13)) / 2, y + 12), '-', font=font(13), fill=(90, 90, 98))
+                continue
+            name = fx_name(e['file'])
+            f = font(13)
+            while name and d.textlength(name, font=f) > 98:
+                name = name[:-2] + '.'
+            d.text((x + 12, y + 4), name, font=f, fill=(110, 110, 118) if e['bypass'] else 'white')
+            d.text((x + 12, y + 22), 'BYPASS' if e['bypass'] else 'ON', font=font(11),
+                   fill=(150, 150, 158) if e['bypass'] else col)
+    return img
+
+
+def fx_toggle_bypass(st: State) -> None:
+    """MIXER > FX > bouton 1 : bypass de l'effet choisi (enregistre dans le projet)."""
+    g, slot = st.fx_sel
+    e = st.fx[g][slot]
+    if not e:
+        st.toast = ('No effect here (effects are added in DAW Pulses)', time.monotonic() + 2)
+        return
+    e['bypass'] = not e['bypass']
+    sync_samples(st)
+    st.toast = (f"{fx_name(e['file'])}: {'BYPASS' if e['bypass'] else 'ON'}", time.monotonic() + 2)
 
 
 # --- SETTINGS : 4 onglets (boutons 1-4) ---------------------------------------------
@@ -1723,6 +1813,17 @@ def sync_samples(st: State) -> None:
             g, snd = key
             SOUND.send('/fuzzy/proto/sample/loop', GROUPS.index(g), snd, int(val[0]), val[1], val[2])
             st.sent_loops[key] = val
+    # Effets en insert (V5b) : fichier .fzplugin ('' = retirer), puis bypass
+    for c in FX_CHAINS:
+        for k in range(FX_SLOTS):
+            e = st.fx[c][k]
+            val = (e['file'], e['bypass']) if e else ('', False)
+            sent = st.sent_fx.get((c, k), ('', False))
+            if val[0] != sent[0]:
+                SOUND.send('/fuzzy/proto/fx/set', fx_chain_index(c), k, val[0])
+            if val[0] != sent[0] or val[1] != sent[1]:
+                SOUND.send('/fuzzy/proto/fx/bypass', fx_chain_index(c), k, int(val[1]))
+            st.sent_fx[(c, k)] = val
 
 
 def load_kit(st: State, folder: Path) -> None:
@@ -1819,6 +1920,7 @@ def engine_sync(st: State, keep_output: bool) -> None:
     st.sent_samples = {}                               # moteur (re)demarre : tout renvoyer
     st.sent_loops = {}
     st.sent_reverse = {}
+    st.sent_fx = {}
     sync_samples(st)
     st.engine_synced = True
     threading.Thread(target=scan_card_types, args=(st,), daemon=True).start()
@@ -3288,11 +3390,19 @@ def handle(st: State, ev: tuple) -> None:
                 open_settings(st)
             st.set_tab = 'MIDI'
             return
+        if st.mixer and not st.settings and name in ('screen_1', 'screen_2'):
+            if name == 'screen_2':                   # 2 : FX (effets en insert, V5b)
+                st.mix_fx = not st.mix_fx
+                st.mix_pan = False
+            elif st.mix_fx:                          # 1 : BYPASS de l'effet choisi
+                fx_toggle_bypass(st)
+            return
         if st.mixer and not st.settings and name in ('screen_3', 'screen_4'):
             if name == 'screen_4':                   # 4 : PAN (stereo) / volumes
                 st.mix_pan = not st.mix_pan
+                st.mix_fx = False
             else:                                    # 3 : retour au TRACKER
-                st.mixer = st.mix_pan = st.events_mode = False
+                st.mixer = st.mix_pan = st.mix_fx = st.events_mode = False
                 if st.right_view in ('keyboard', 'chords'):
                     st.trk_left = True
                 else:
@@ -3509,7 +3619,7 @@ def handle(st: State, ev: tuple) -> None:
         elif name == 'mixer':                        # MIXER : ouvrir / fermer le mixeur
             st.mixer = not st.mixer
             st.mixer_page = 0
-            st.mix_pan = False
+            st.mix_pan = st.mix_fx = False
             if st.mixer:                             # les encodeurs vont au mixeur
                 st.plugin_mode = st.arranger_mode = st.file_mode = False
                 st.nr_menu = False
@@ -3632,6 +3742,13 @@ def handle(st: State, ev: tuple) -> None:
                 st.arp_dir = (st.arp_dir + n) % len(ARP_DIRS)
             elif n and i == 3:
                 st.arp_oct = max(-3, min(3, st.arp_oct + n))
+            return
+        if st.mixer and st.mix_fx:                   # MIXER > FX : l'encodeur du groupe choisit son effet
+            n = st.mix_knobs[i].steps(ev[2])
+            if n and i < 8:
+                g = fx_channels(st)[i]
+                cur = st.fx_sel[1] if st.fx_sel[0] == g else (0 if n > 0 else FX_SLOTS - 1) - n
+                st.fx_sel = (g, max(0, min(FX_SLOTS - 1, cur + n)))
             return
         if st.mixer:                                 # MIXER : un encodeur par voie
             n = (st.pan_knobs if st.mix_pan else st.mix_knobs)[i].steps(ev[2])
@@ -4111,6 +4228,7 @@ def project_data(st: State) -> dict:
                          'cells': cells})
         groups[g] = {'patterns': pats, 'current': st.pat_index[g], 'off': g in st.pat_off,
                      'name': st.group_names[g],
+                     **({'fx': fx_list(st, g)} if any(st.fx[g]) else {}),
                      'volume': st.group_vol[g], 'pan': st.group_pan[g], 'key': st.keys[g],
                      'kit': st.kit_names[g],
                      'sounds': {str(s): {'volume': st.sound_vol[(g, s)], 'params': st.params[(g, s)],
@@ -4132,6 +4250,7 @@ def project_data(st: State) -> dict:
     return {'format': 'fuzzy-proto', 'version': PROJECT_VERSION, 'name': st.project_name,
             'bpm': st.bpm, 'swing': st.swing, 'master': st.master, 'linked': sorted(st.linked),
             'groups': groups, 'scenes': scenes,
+            **({'master_fx': fx_list(st, 'MASTER')} if any(st.fx['MASTER']) else {}),
             'arrangement': st.arrangement, 'arr_loop': st.arr_loop, 'song_mode': st.arr_on}
 
 
@@ -4206,6 +4325,7 @@ def load_project(st: State, name: str) -> None:
     st.master = int(data.get('master', st.master))
     st.linked = set(data.get('linked', [])) & set(GROUPS)
     st.project_name = data.get('name', name)
+    st.fx['MASTER'] = read_fx(data.get('master_fx'))   # effets du master (V5b)
     for g in GROUPS:
         gd = data.get('groups', {}).get(g, {})
         st.patterns[g] = [None] * PAT_SLOTS
@@ -4231,6 +4351,7 @@ def load_project(st: State, name: str) -> None:
         if isinstance(gd.get('hue'), int) and 1 <= gd['hue'] <= 16:   # couleur choisie dans DAW Pulses
             st.group_hue[g] = gd['hue']
         st.kit_names[g] = gd.get('kit', '')
+        st.fx[g] = read_fx(gd.get('fx'))               # effets en insert (V5b)
         for snd in range(1, 17):
             st.samples.pop((g, snd), None)
             st.synth.pop((g, snd), None)
@@ -5384,7 +5505,9 @@ def available_buttons(st: State) -> set:
     if st.step_mode or st.mixer:
         on |= {'nav_prev', 'nav_next'}                 # < > : pages STEP ou pages du mixeur
     if st.mixer:
-        on |= {'screen_3', 'screen_4'}                 # 3 TRACKER, 4 PAN
+        on |= {'screen_2', 'screen_3', 'screen_4'}     # 2 FX, 3 TRACKER, 4 PAN
+        if st.mix_fx:
+            on.add('screen_1')                         # 1 BYPASS
     if not st.mixer:
         on.add('screen_3')                             # TRACKER
         if st.right_view == 'keyboard' and not st.tracker16:
@@ -5417,7 +5540,7 @@ def button_frame(st: State) -> bytes:
               'settings': st.settings, 'follow': st.follow,
               'midi_channel': st.settings and st.set_tab == 'MIDI',
               'screen_1': st.settings and st.set_tab == SET_TABS[0],
-              'screen_2': st.settings and st.set_tab == SET_TABS[1],
+              'screen_2': (st.set_tab == SET_TABS[1]) if st.settings else (st.mixer and st.mix_fx),
               'screen_4': (st.set_tab == SET_TABS[3]) if st.settings else (st.mixer and st.mix_pan),
               'note_repeat': st.nr_active, 'lock': st.nr_lock,
               'tap': st.metro or st.countin is not None,

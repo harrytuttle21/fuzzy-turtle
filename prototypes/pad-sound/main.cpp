@@ -693,6 +693,12 @@ public:
         }
         for (; slot < kMaxOut; ++slot)
             playOn[slot] = false;
+        // Bus des effets en insert (V5b) : prets avant le son (rien a reserver pendant le calcul)
+        busCapacity = std::max (4096, bufferSize);
+        for (auto& b : groupBus)
+            b.setSize (2, busCapacity, false, true, false);
+        masterBus.setSize (2, busCapacity, false, true, false);
+        postBus.setSize (2, busCapacity, false, true, false);
     }
     void audioDeviceStopped() override {}
 
@@ -770,9 +776,33 @@ public:
             pluginGroup[(size_t) k] = rack.slotOf (activePlugins[(size_t) k]) / 16;
             activePlugins[(size_t) k]->peak = 0;
         }
+        // Effets en insert (V5b) : un groupe qui a un effet actif est melange dans son propre bus,
+        // passe dans ses effets, puis rejoint le master. Sans effet : le chemin d'avant, a l'identique.
+        const bool fxReady = numSamples <= busCapacity;
+        std::array<bool, 16> fxGroup {};
+        bool anyFx = false;
+        for (int g = 0; g < 16; ++g)
+        {
+            fxGroup[(size_t) g] = fxReady && rack.chainActive (g);
+            anyFx |= fxGroup[(size_t) g];
+            if (fxGroup[(size_t) g])
+                groupBus[(size_t) g].clear (0, numSamples);
+        }
+        const bool masterFx = fxReady && rack.chainActive (PluginRack::kMasterChain);
+        const bool twoPass = anyFx || masterFx;      // le son passe d'abord par les bus
+        float* masterL = twoPass ? masterBus.getWritePointer (0) : nullptr;
+        float* masterR = twoPass ? masterBus.getWritePointer (1) : nullptr;
+        float* postL = twoPass ? postBus.getWritePointer (0) : nullptr;
+        float* postR = twoPass ? postBus.getWritePointer (1) : nullptr;
+        const auto toGroupBus = [this] (int g, int i, float l, float r)
+        {
+            groupBus[(size_t) g].getWritePointer (0)[i] += l;
+            groupBus[(size_t) g].getWritePointer (1)[i] += r;
+        };
         for (int i = 0; i < numSamples; ++i)
         {
             float left = 0, right = 0;
+            float afterL = 0, afterR = 0;                // metronome (groupe -1) : apres les effets du master
             std::array<float, 16> group {};              // vumetres : somme par groupe
             for (int k = 0; k < pluginCount; ++k)
             {
@@ -780,10 +810,16 @@ public:
                 if (i >= ps->buffer.getNumSamples()) continue;
                 const float l = ps->buffer.getSample (0, i) * ps->gainL;
                 const float r = ps->buffer.getSample (ps->buffer.getNumChannels() > 1 ? 1 : 0, i) * ps->gainR;
-                left += l;
-                right += r;
-                if (pluginGroup[(size_t) k] >= 0 && pluginGroup[(size_t) k] < 16)
-                    group[(size_t) pluginGroup[(size_t) k]] += 0.5f * (l + r);
+                const int pg = pluginGroup[(size_t) k];
+                if (pg >= 0 && pg < 16 && fxGroup[(size_t) pg])
+                    toGroupBus (pg, i, l, r);
+                else
+                {
+                    left += l;
+                    right += r;
+                    if (pg >= 0 && pg < 16)
+                        group[(size_t) pg] += 0.5f * (l + r);
+                }
                 ps->peak = std::max (ps->peak, std::max (std::abs (l), std::abs (r)));
             }
             for (size_t k = 0; k < voices.size(); ++k)
@@ -792,21 +828,70 @@ public:
                 if (v.active)
                 {
                     const float s = v.render (sampleRate);
-                    left += s * v.gainL;
-                    right += s * v.gainR;
-                    if (v.tag >= 0 && v.tag < 16)
-                        group[(size_t) v.tag] += s;
+                    if (v.tag >= 0 && v.tag < 16 && fxGroup[(size_t) v.tag])
+                        toGroupBus (v.tag, i, s * v.gainL, s * v.gainR);
+                    else if (v.tag < 0 && twoPass)
+                    {
+                        afterL += s * v.gainL;
+                        afterR += s * v.gainR;
+                    }
+                    else
+                    {
+                        left += s * v.gainL;
+                        right += s * v.gainR;
+                        if (v.tag >= 0 && v.tag < 16)
+                            group[(size_t) v.tag] += s;
+                    }
                     voicePeak[k] = std::max (voicePeak[k], std::abs (s));   // vumetre du son
                 }
             }
             for (size_t g = 0; g < 16; ++g)
                 groupPeak[g] = std::max (groupPeak[g], std::abs (group[g]));
+            if (twoPass)                                 // la suite apres les effets (plus bas)
+            {
+                masterL[i] = left;
+                masterR[i] = right;
+                postL[i] = afterL;
+                postR[i] = afterR;
+                continue;
+            }
             left = std::tanh (left);                     // securite si beaucoup de notes s'empilent
             right = std::tanh (right);
             masterPeak = std::max (masterPeak, std::max (std::abs (left), std::abs (right)));
             for (int ch = 0; ch < numOut; ++ch)          // sorties paires = gauche, impaires = droite
                 if (out[ch] != nullptr)
                     out[ch][i] = (ch < kMaxOut && playOn[ch]) ? (ch % 2 == 0 ? left : right) : 0.0f;
+        }
+        if (twoPass)
+        {
+            for (int g = 0; g < 16; ++g)                 // effets de chaque groupe, puis vers le master
+            {
+                if (! fxGroup[(size_t) g]) continue;
+                float* gl = groupBus[(size_t) g].getWritePointer (0);
+                float* gr = groupBus[(size_t) g].getWritePointer (1);
+                rack.processChain (g, gl, gr, numSamples);
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    if (! std::isfinite (gl[i])) gl[i] = 0;   // un effet qui deraille ne casse pas tout
+                    if (! std::isfinite (gr[i])) gr[i] = 0;
+                    masterL[i] += gl[i];
+                    masterR[i] += gr[i];
+                    groupPeak[(size_t) g] = std::max (groupPeak[(size_t) g], std::max (std::abs (gl[i]), std::abs (gr[i])));
+                }
+            }
+            if (masterFx)
+                rack.processChain (PluginRack::kMasterChain, masterL, masterR, numSamples);
+            for (int i = 0; i < numSamples; ++i)
+            {
+                const float ml = std::isfinite (masterL[i]) ? masterL[i] : 0.0f;
+                const float mr = std::isfinite (masterR[i]) ? masterR[i] : 0.0f;
+                const float left = std::tanh (ml + postL[i]);
+                const float right = std::tanh (mr + postR[i]);
+                masterPeak = std::max (masterPeak, std::max (std::abs (left), std::abs (right)));
+                for (int ch = 0; ch < numOut; ++ch)
+                    if (out[ch] != nullptr)
+                        out[ch][i] = (ch < kMaxOut && playOn[ch]) ? (ch % 2 == 0 ? left : right) : 0.0f;
+            }
         }
         // Crete du bloc : gardee jusqu'a ce que le fil principal l'envoie a l'interface
         for (size_t g = 0; g < 16; ++g)
@@ -849,6 +934,9 @@ private:
     const SampleBank& bank;
     PluginRack& rack;                                // sons plugins (VST3 / AU)
     std::array<PluginSlot*, 256> activePlugins {};
+    std::array<juce::AudioBuffer<float>, 16> groupBus;   // effets : un bus stereo par groupe
+    juce::AudioBuffer<float> masterBus, postBus;          // master (avant / apres ses effets : metronome)
+    int busCapacity = 0;
     // Un pad rejoue (meme note) fait s'eteindre son son precedent en 10 ms (fondu),
     // comme sur une Maschine. 48 voix laissent la place a ces fondus.
     std::array<Voice, 48> voices {};
@@ -981,6 +1069,10 @@ struct Requests
     std::vector<std::pair<int, int>> peaks;              // forme d'onde demandee (groupe, son)
     std::vector<std::pair<int, int>> pluginEdits;        // fenetre du plugin (groupe, son)
     std::vector<SampleRequest> pluginSaves;              // etat du plugin -> fichier .fzplugin
+    // Effets en insert (V5b) : chaine (0-15 groupes, 16 master) dans tag, effet (0-3) dans pad
+    std::vector<SampleRequest> fxSets, fxSaves;          // charger ("" = retirer) / enregistrer
+    std::vector<std::pair<int, int>> fxEdits;            // fenetre de l'effet
+    std::vector<std::array<int, 3>> fxBypass;            // chaine, effet, 1 = bypass
 };
 
 // ----------------------------------------------------------------------------
@@ -1048,6 +1140,31 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.pluginSaves.push_back ({ num (0), num (1), 0, str (2) });
+            return;
+        }
+        // --- Effets en insert (V5b) : chaine 0-15 = groupe, 16 = master ; effet 0-3 ---------
+        if (address == "/fuzzy/proto/fx/set")         // chaine, effet, fichier .fzplugin ("" = retirer)
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.fxSets.push_back ({ num (0), num (1), 0, str (2) });
+            return;
+        }
+        if (address == "/fuzzy/proto/fx/bypass")      // chaine, effet, 1 = bypass
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.fxBypass.push_back ({ num (0), num (1), num (2) });
+            return;
+        }
+        if (address == "/fuzzy/proto/fx/edit")        // chaine, effet : ouvrir la fenetre
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.fxEdits.push_back ({ num (0), num (1) });
+            return;
+        }
+        if (address == "/fuzzy/proto/fx/save")        // chaine, effet, fichier .fzplugin : enregistrer son etat
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.fxSaves.push_back ({ num (0), num (1), 0, str (2) });
             return;
         }
         if (address == "/fuzzy/proto/sample")         // groupe, son, fichier ("" = synthese), note d'origine
@@ -1296,6 +1413,9 @@ int main (int argc, char* argv[])
         std::vector<ReverseRequest> reverseReqs;
         std::vector<std::pair<int, int>> peakReqs, pluginEdits;
         std::vector<SampleRequest> pluginSaves;
+        std::vector<SampleRequest> fxSets, fxSaves;
+        std::vector<std::pair<int, int>> fxEdits;
+        std::vector<std::array<int, 3>> fxBypass;
         {
             std::lock_guard<std::mutex> g (requests.lock);
             loopReqs.swap (requests.loops);
@@ -1303,6 +1423,10 @@ int main (int argc, char* argv[])
             peakReqs.swap (requests.peaks);
             pluginEdits.swap (requests.pluginEdits);
             pluginSaves.swap (requests.pluginSaves);
+            fxSets.swap (requests.fxSets);
+            fxSaves.swap (requests.fxSaves);
+            fxEdits.swap (requests.fxEdits);
+            fxBypass.swap (requests.fxBypass);
             audioReq.swap (requests.audio);
             midiReq.swap (requests.midi);
             sampleReqs.swap (requests.samples);
@@ -1383,6 +1507,43 @@ int main (int argc, char* argv[])
         {
             const bool ok = rack.save (r.tag * 16 + r.pad - 1, juce::File (r.path));
             juce::OSCMessage done ("/fuzzy/proto/plugin/saved");   // groupe, son, fichier, 1 = ok
+            done.addInt32 (r.tag);
+            done.addInt32 (r.pad);
+            done.addString (r.path);
+            done.addInt32 (ok ? 1 : 0);
+            sendUi (done);
+        }
+        // --- Effets en insert (V5b) -----------------------------------------------------
+        static const char* chainNames[] { "A", "B", "C", "D", "E", "F", "G", "H", "A2", "B2", "C2", "D2", "E2", "F2", "G2", "H2", "MASTER" };
+        for (const auto& r : fxSets)                      // charger ou retirer un effet
+        {
+            if (! PluginRack::validFx (r.tag, r.pad)) continue;
+            const int slot = PluginRack::fxSlot (r.tag, r.pad);
+            juce::String name, error;
+            rack.closeEditor (slot);                      // la fenetre de l'ancien effet se ferme
+            if (r.path.isEmpty())
+                rack.clear (slot);
+            else
+                error = rack.load (slot, juce::File (r.path), engine.sampleRate, std::max (4096, engine.bufferSize), name);
+            if (r.path.isNotEmpty())
+                std::printf ("Effet %s %d %s : %s\n", chainNames[r.tag], r.pad + 1, name.toRawUTF8(), error.isEmpty() ? "ok" : error.toRawUTF8());
+            juce::OSCMessage info ("/fuzzy/proto/fx/loaded");   // chaine, effet, nom, erreur
+            info.addInt32 (r.tag);
+            info.addInt32 (r.pad);
+            info.addString (name);
+            info.addString (error);
+            sendUi (info);
+        }
+        for (const auto& b : fxBypass)
+            if (PluginRack::validFx (b[0], b[1]))
+                rack.setBypass (PluginRack::fxSlot (b[0], b[1]), b[2] != 0);
+        for (const auto& [chain, k] : fxEdits)            // fenetre de l'effet
+            if (PluginRack::validFx (chain, k))
+                rack.openEditor (PluginRack::fxSlot (chain, k), juce::String (chainNames[chain]) + " FX " + juce::String (k + 1));
+        for (const auto& r : fxSaves)                     // etat de l'effet -> .fzplugin (projet)
+        {
+            const bool ok = PluginRack::validFx (r.tag, r.pad) && rack.save (PluginRack::fxSlot (r.tag, r.pad), juce::File (r.path));
+            juce::OSCMessage done ("/fuzzy/proto/fx/saved");   // chaine, effet, fichier, 1 = ok
             done.addInt32 (r.tag);
             done.addInt32 (r.pad);
             done.addString (r.path);
