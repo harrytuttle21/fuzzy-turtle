@@ -64,6 +64,7 @@ public:
     // Sample d'un son (WAV, AIFF, FLAC, Ogg, MP3... lu directement) ; "" = retour au son de synthese
     void setSample (int group, int sound, const QString& path, int rootNote, int maxSeconds = 30) const;
     void setAudioMode (int group, int sound, bool on) const;   // V5f : lecture du fichier entier
+    void setSoundMuted (int group, int sound, bool on) const;  // V5i : coupe pendant la lecture
     // Boucle d'un son (debut et fin en fractions du fichier) ; forme d'onde pour l'editeur
     void setLoop (int group, int sound, bool on, float start, float end) const;
     void requestPeaks (int group, int sound) const;

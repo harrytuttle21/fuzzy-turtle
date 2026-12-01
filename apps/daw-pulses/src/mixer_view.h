@@ -71,8 +71,16 @@ private:
     void applyLevels (const std::array<float, 17>& peaks);
     // Effets (V5b)
     static constexpr int kFxRows = 4;
+    // V5i : le vumetre ne s'etire plus sans fin quand la fenetre grandit. Au-dela de kMaxMeter,
+    // la hauteur en trop (spare) va aux effets : cases plus hautes, bandeau plus large.
+    static constexpr double kMaxMeter = 240.0;
+    double meterTop() const { return soundsMode ? 38.0 : 22.0; }
+    double spare() const;
     double fxArea() const { return soundsMode ? 22.0 : 76.0; }   // hauteur gardee sous les voies
     double rackArea() const { return soundsMode ? 36.0 : 0.0; }  // bandeau du son deplie (V5g)
+    double bandHeight() const { return rackArea() + std::min (spare(), 30.0); }
+    double bandTop() const;                          // le bandeau se place sous les voies
+    double fxStep() const { return 16.0 + std::min (spare(), 40.0) / 4.0; }
     int chainOf (int strip) const;
     int fxOpenSound = -1;                                   // Sounds : son dont le rack est ouvert
     QRectF fxLineRect (int strip) const;                    // ligne « FX 2 » d'un son

@@ -194,6 +194,11 @@ void EngineLink::setAudioMode (int group, int sound, bool on) const
     send (fuzzy::osc::message ("/fuzzy/proto/sample/audio", { group, sound, on ? 1 : 0 }));
 }
 
+void EngineLink::setSoundMuted (int group, int sound, bool on) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/sound/mute", { group, sound, on ? 1 : 0 }));
+}
+
 void EngineLink::setLoop (int group, int sound, bool on, float start, float end) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/sample/loop", { group, sound, on ? 1 : 0, start, end }));

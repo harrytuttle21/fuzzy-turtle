@@ -143,6 +143,7 @@ private:
     std::array<std::array<bool, session::State::kFxSlots>, session::State::kFxChains> sentFxBypass {};
     int pendingFxWindow = -1;                        // effet dont la fenetre s'ouvre une fois charge
     // V5d : bouton FX de la voie, ordre des effets, copier / coller
+    void updateMixers();                             // les deux vues du Mixer (groupes et sons)
     void toggleFxChain (int chain);
     void moveFx (int chain, int from, int to);
     void copyFx (int chain, int slot);                // snapshot des reglages du moment
@@ -282,6 +283,8 @@ private:
     std::array<int, session::kGroups * 16> sentReverse {};   // deja envoye au moteur (-1 = jamais)
     std::array<int, session::kGroups * 16> sentAudio {};     // V5f : mode Audio deja envoye
     QString sampleKey (int group, int sound, const QString& path) const;   // V5f : chemin + duree permise
+    void syncMutes (bool all = false);               // V5i : sons coupes, pendant la lecture
+    std::array<int, session::kGroups * 16> sentMuted {};
     music::KeySettings keySettings;
     QHash<int, QList<int>> keyChords;                // touche -> notes jouees (accord compris)
     bool chordMerge = false;                         // enregistrement : ajouter a l'accord de la case

@@ -132,8 +132,19 @@ double MixerView::stripLeft (int strip) const
 QRectF MixerView::meterRect (int strip) const
 {
     const double w = soundsMode ? width() / 16.0 : width() / 9.4;
-    const double top = soundsMode ? 38.0 : 22.0;        // Sounds : nom du son + instrument
-    return { stripLeft (strip) + w * 0.28, top, w * 0.44, height() - top - 62.0 - fxArea() - rackArea() };
+    const double avail = height() - meterTop() - 62.0 - fxArea() - rackArea();
+    return { stripLeft (strip) + w * 0.28, meterTop(), w * 0.44, std::max (40.0, std::min (avail, kMaxMeter)) };
+}
+
+// Le bandeau du rack se range juste sous les voies ; sur une fenetre courte il reste colle en bas.
+double MixerView::bandTop() const
+{
+    return std::min (height() - bandHeight(), meterRect (0).bottom() + 70.0);
+}
+
+double MixerView::spare() const
+{
+    return std::max (0.0, height() - meterTop() - 62.0 - fxArea() - rackArea() - kMaxMeter);
 }
 
 int MixerView::chainOf (int strip) const
@@ -154,7 +165,8 @@ QRectF MixerView::fxLineRect (int strip) const
 
 QRectF MixerView::rackCloseRect() const
 {
-    return { width() - 22.0, height() - 30.0, 16.0, 20.0 };
+    const double bh = bandHeight();
+    return { width() - 22.0, bandTop() + 7, 16.0, bh - 14 };
 }
 
 QRectF MixerView::fxRect (int strip, int slot) const
@@ -163,12 +175,13 @@ QRectF MixerView::fxRect (int strip, int slot) const
     {   // V5g : le rack du son ouvert, en bas sur toute la largeur (noms entiers)
         if (strip != fxOpenSound)
             return {};
+        const double bh = bandHeight();
         const double x0 = 96, w = (width() - x0 - 28) / kFxRows;
-        return { x0 + slot * w + 2, height() - 30.0, w - 6, 20.0 };
+        return { x0 + slot * w + 2, bandTop() + 7, w - 6, bh - 14 };
     }
-    const double w = width() / 9.4;
-    const double y = meterRect (strip).bottom() + 60 + slot * 16.0;
-    return { stripLeft (strip) + 3, y, std::max (20.0, w - 6), 14.0 };
+    const double w = width() / 9.4, step = fxStep();
+    const double y = meterRect (strip).bottom() + 60 + slot * step;
+    return { stripLeft (strip) + 3, y, std::max (20.0, w - 6), step - 2 };
 }
 
 QRectF MixerView::fxBypassRect (int strip, int slot) const
@@ -254,7 +267,7 @@ void MixerView::paintEvent (QPaintEvent*)
     // V5g, vue Sounds : le bandeau du bas porte le rack du son ouvert (noms entiers)
     if (soundsMode && fxName)
     {
-        const QRectF band (0, height() - 34.0, (double) width(), 34.0);
+        const QRectF band (0, bandTop(), (double) width(), bandHeight());
         g.setPen (Qt::NoPen);
         g.setBrush (QColor (16, 16, 20));
         g.drawRect (band);
@@ -271,7 +284,7 @@ void MixerView::paintEvent (QPaintEvent*)
         else
         {
             g.setPen (QColor (Qt::white));
-            g.drawText (QRectF (8, height() - 30.0, 86, 20), Qt::AlignVCenter | Qt::AlignLeft,
+            g.drawText (QRectF (8, bandTop() + 7, 86, bandHeight() - 14), Qt::AlignVCenter | Qt::AlignLeft,
                         QString ("%1-%2  FX").arg (groupName (st.group)).arg (fxOpenSound + 1, 2, 10, QChar ('0')));
             const QRectF c = rackCloseRect();        // croix de fermeture
             g.setPen (QPen (QColor (130, 130, 140), 1.5));

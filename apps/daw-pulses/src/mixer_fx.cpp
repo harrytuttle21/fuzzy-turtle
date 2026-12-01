@@ -43,33 +43,44 @@ QString MainWindow::fxChainName (int chain) const
     return QString ("%1-%2").arg (session::groupName (i / 16)).arg (i % 16 + 1, 2, 10, QChar ('0'));
 }
 
+void MainWindow::updateMixers()
+{
+    mixer->update();
+    soundMixer->update();
+}
+
 void MainWindow::connectFx()
 {
-    mixer->fxName = [this] (int chain, int slot)
+    // Les deux vues du Mixer (groupes et sons) sont branchees de la meme facon : les effets d'un
+    // groupe, du master et d'un son passent tous par les memes fonctions, seule la chaine change.
+    for (MixerView* view : { mixer, soundMixer })
     {
-        const QString& path = state.fxPath[(size_t) chain][(size_t) slot];
-        if (path.isEmpty())
-            return QString();
-        const QString name = plugins::nameOf (path);
-        return name.isEmpty() ? "? " + QFileInfo (path).completeBaseName() : name;
-    };
-    connect (mixer, &MixerView::fxClicked, this, [this] (int chain, int slot)
-    {
-        if (state.fxPath[(size_t) chain][(size_t) slot].isEmpty())
-            chooseFx (chain, slot);
-        else
-            openFxWindow (chain, slot);
-    });
-    connect (mixer, &MixerView::fxBypassClicked, this, [this] (int chain, int slot)
-    {
-        bool& b = state.fxBypass[(size_t) chain][(size_t) slot];
-        b = ! b;
-        syncFx();
-        mixer->update();
-    });
-    connect (mixer, &MixerView::fxMenuRequested, this, &MainWindow::fxMenu);
-    connect (mixer, &MixerView::fxChainToggled, this, &MainWindow::toggleFxChain);
-    connect (mixer, &MixerView::fxMoved, this, &MainWindow::moveFx);
+        view->fxName = [this] (int chain, int slot)
+        {
+            const QString& path = state.fxPath[(size_t) chain][(size_t) slot];
+            if (path.isEmpty())
+                return QString();
+            const QString name = plugins::nameOf (path);
+            return name.isEmpty() ? "? " + QFileInfo (path).completeBaseName() : name;
+        };
+        connect (view, &MixerView::fxClicked, this, [this] (int chain, int slot)
+        {
+            if (state.fxPath[(size_t) chain][(size_t) slot].isEmpty())
+                chooseFx (chain, slot);
+            else
+                openFxWindow (chain, slot);
+        });
+        connect (view, &MixerView::fxBypassClicked, this, [this] (int chain, int slot)
+        {
+            bool& b = state.fxBypass[(size_t) chain][(size_t) slot];
+            b = ! b;
+            syncFx();
+            updateMixers();
+        });
+        connect (view, &MixerView::fxMenuRequested, this, &MainWindow::fxMenu);
+        connect (view, &MixerView::fxChainToggled, this, &MainWindow::toggleFxChain);
+        connect (view, &MixerView::fxMoved, this, &MainWindow::moveFx);
+    }
 
     connect (engine, &EngineLink::stopped, this, [this]
     {
@@ -81,7 +92,7 @@ void MainWindow::connectFx()
     {
         if (chain < 0 || chain >= State::kFxChains || slot < 0 || slot >= State::kFxSlots)
             return;
-        mixer->update();
+        updateMixers();
         if (state.fxPath[(size_t) chain][(size_t) slot].isEmpty())
             return;                                  // effet retire
         if (! error.isEmpty())
@@ -142,7 +153,7 @@ void MainWindow::toggleFxChain (int chain)
     bool& off = state.fxChainOff[(size_t) chain];
     off = ! off;
     syncFx();
-    mixer->update();
+    updateMixers();
     statusBar()->showMessage (off ? tr ("%1: effects bypassed").arg (fxChainName (chain))
                                   : tr ("%1: effects on").arg (fxChainName (chain)), 2000);
 }
@@ -166,7 +177,7 @@ void MainWindow::moveFx (int chain, int from, int to)
     shift (sentFx[(size_t) chain]);
     shift (sentFxBypass[(size_t) chain]);
     engine->moveFx (chain, from, to);
-    mixer->update();
+    updateMixers();
 }
 
 void MainWindow::copyFx (int chain, int slot)
@@ -232,7 +243,7 @@ void MainWindow::pasteFx (int chain, int slot)
     setFx (chain, slot, target);
     state.fxBypass[(size_t) chain][(size_t) slot] = fxClipBypass;
     syncFx();
-    mixer->update();
+    updateMixers();
     statusBar()->showMessage (tr ("%1 pasted on %2 (%3)").arg (fxClipName, fxChainName (chain)).arg (slot + 1), 3000);
 }
 
@@ -241,7 +252,7 @@ void MainWindow::setFx (int chain, int slot, const QString& file)
     state.fxPath[(size_t) chain][(size_t) slot] = file;
     state.fxBypass[(size_t) chain][(size_t) slot] = false;
     syncFx();
-    mixer->update();
+    updateMixers();
 }
 
 void MainWindow::chooseFx (int chain, int slot)
@@ -312,7 +323,7 @@ void MainWindow::fxMenu (int chain, int slot, const QPoint& where)
         {
             state.fxBypass[(size_t) chain][(size_t) slot] = on;
             syncFx();
-            mixer->update();
+            updateMixers();
         });
         menu.addSeparator();
         // Ordre des effets (V5d) : aussi en glissant une case sur une autre dans la voie
