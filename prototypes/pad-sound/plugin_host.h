@@ -273,9 +273,40 @@ public:
     void setBypass (int slot, bool on) { if (slot >= kSounds && slot < kSlots) bypassed[(size_t) slot].store (on); }
     bool isBypassed (int slot) const { return slot >= kSounds && slot < kSlots && bypassed[(size_t) slot].load(); }
 
+    // V5d : bypass de toute la chaine (bouton FX du groupe ou du master). Les effets restent
+    // charges et gardent leurs reglages : le son les saute, sans coupure ni clic.
+    void setChainOff (int chain, bool off) { if (chain >= 0 && chain < kFxChains) chainOff[(size_t) chain].store (off); }
+    bool chainIsOff (int chain) const { return chain >= 0 && chain < kFxChains && chainOff[(size_t) chain].load(); }
+
+    // V5d : change la place d'un effet dans sa chaine (glisser dans le Mixer, menu Move up / down).
+    // Les plugins ne sont pas recrees : ils gardent leurs reglages, et le son ne se coupe pas.
+    bool moveFx (int chain, int from, int to)
+    {
+        if (! validFx (chain, from) || ! validFx (chain, to) || from == to) return false;
+        const int step = from < to ? 1 : -1;
+        auto rotate = [&] (auto& array)
+        {
+            auto held = std::move (array[(size_t) fxSlot (chain, from)]);
+            for (int k = from; k != to; k += step)
+                array[(size_t) fxSlot (chain, k)] = std::move (array[(size_t) fxSlot (chain, k + step)]);
+            array[(size_t) fxSlot (chain, to)] = std::move (held);
+        };
+        rotate (owned);
+        rotate (files);
+        rotate (windows);
+        const bool held = bypassed[(size_t) fxSlot (chain, from)].load();
+        for (int k = from; k != to; k += step)
+            bypassed[(size_t) fxSlot (chain, k)].store (bypassed[(size_t) fxSlot (chain, k + step)].load());
+        bypassed[(size_t) fxSlot (chain, to)].store (held);
+        for (int k = 0; k < kFxPerChain; ++k)             // le moteur audio voit la nouvelle suite
+            slots[(size_t) fxSlot (chain, k)].store (owned[(size_t) fxSlot (chain, k)].get(), std::memory_order_release);
+        return true;
+    }
+
     // Moteur audio : la chaine a-t-elle un effet qui travaille (charge et pas en bypass) ?
     bool chainActive (int chain) const
     {
+        if (chainIsOff (chain)) return false;
         for (int k = 0; k < kFxPerChain; ++k)
             if (get (fxSlot (chain, k)) != nullptr && ! isBypassed (fxSlot (chain, k)))
                 return true;
@@ -348,6 +379,7 @@ private:
     std::array<juce::File, kSlots> files;
     std::array<std::unique_ptr<Window>, kSlots> windows;
     std::array<std::atomic<bool>, kSlots> bypassed {};   // effets : bypass (garde au rechargement)
+    std::array<std::atomic<bool>, kFxChains> chainOff {};   // V5d : chaine entiere court-circuitee
     std::vector<std::pair<std::unique_ptr<PluginSlot>, juce::uint32>> retired;
     bool madeForeground = false;
 };

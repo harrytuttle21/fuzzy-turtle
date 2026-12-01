@@ -1073,6 +1073,8 @@ struct Requests
     std::vector<SampleRequest> fxSets, fxSaves;          // charger ("" = retirer) / enregistrer
     std::vector<std::pair<int, int>> fxEdits;            // fenetre de l'effet
     std::vector<std::array<int, 3>> fxBypass;            // chaine, effet, 1 = bypass
+    std::vector<std::pair<int, int>> fxChainOff;         // V5d : chaine, 1 = toute la chaine coupee
+    std::vector<std::array<int, 3>> fxMoves;             // V5d : chaine, place de depart, place d'arrivee
 };
 
 // ----------------------------------------------------------------------------
@@ -1153,6 +1155,18 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.fxBypass.push_back ({ num (0), num (1), num (2) });
+            return;
+        }
+        if (address == "/fuzzy/proto/fx/move")        // V5d : chaine, depart, arrivee (ordre des effets)
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.fxMoves.push_back ({ num (0), num (1), num (2) });
+            return;
+        }
+        if (address == "/fuzzy/proto/fx/chain")       // V5d : chaine, 1 = toute la chaine coupee
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.fxChainOff.push_back ({ num (0), num (1) });
             return;
         }
         if (address == "/fuzzy/proto/fx/edit")        // chaine, effet : ouvrir la fenetre
@@ -1416,6 +1430,8 @@ int main (int argc, char* argv[])
         std::vector<SampleRequest> fxSets, fxSaves;
         std::vector<std::pair<int, int>> fxEdits;
         std::vector<std::array<int, 3>> fxBypass;
+        std::vector<std::pair<int, int>> fxChainOff;
+        std::vector<std::array<int, 3>> fxMoves;
         {
             std::lock_guard<std::mutex> g (requests.lock);
             loopReqs.swap (requests.loops);
@@ -1427,6 +1443,8 @@ int main (int argc, char* argv[])
             fxSaves.swap (requests.fxSaves);
             fxEdits.swap (requests.fxEdits);
             fxBypass.swap (requests.fxBypass);
+            fxChainOff.swap (requests.fxChainOff);
+            fxMoves.swap (requests.fxMoves);
             audioReq.swap (requests.audio);
             midiReq.swap (requests.midi);
             sampleReqs.swap (requests.samples);
@@ -1537,6 +1555,10 @@ int main (int argc, char* argv[])
         for (const auto& b : fxBypass)
             if (PluginRack::validFx (b[0], b[1]))
                 rack.setBypass (PluginRack::fxSlot (b[0], b[1]), b[2] != 0);
+        for (const auto& [chain, off] : fxChainOff)       // V5d : bouton FX du groupe / du master
+            rack.setChainOff (chain, off != 0);
+        for (const auto& m : fxMoves)                     // V5d : nouvel ordre des effets
+            rack.moveFx (m[0], m[1], m[2]);
         for (const auto& [chain, k] : fxEdits)            // fenetre de l'effet
             if (PluginRack::validFx (chain, k))
                 rack.openEditor (PluginRack::fxSlot (chain, k), juce::String (chainNames[chain]) + " FX " + juce::String (k + 1));

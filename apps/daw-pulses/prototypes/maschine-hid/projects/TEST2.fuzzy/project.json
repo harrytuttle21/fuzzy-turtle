@@ -29,6 +29,18 @@
     "groups": {
         "A": {
             "current": 0,
+            "fx": [
+                {
+                    "bypass": false,
+                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-A-1.fzplugin"
+                },
+                {
+                },
+                {
+                },
+                {
+                }
+            ],
             "name": "DRUMS",
             "off": false,
             "pan": 64,
@@ -1350,7 +1362,7 @@
         "B": {
             "current": 0,
             "name": "MELODIE",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -1536,7 +1548,7 @@
                 "9": {
                 }
             },
-            "volume": 100
+            "volume": 74
         },
         "B2": {
             "current": 0,
@@ -1583,6 +1595,18 @@
         },
         "C": {
             "current": 0,
+            "fx": [
+                {
+                    "bypass": false,
+                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-C-1.fzplugin"
+                },
+                {
+                },
+                {
+                },
+                {
+                }
+            ],
             "name": "CHORD",
             "off": false,
             "pan": 64,
@@ -1723,7 +1747,7 @@
         "D": {
             "current": 0,
             "name": "VOICE",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -2465,6 +2489,18 @@
         }
     },
     "master": 100,
+    "master_fx": [
+        {
+        },
+        {
+            "bypass": true,
+            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-MASTER-2.fzplugin"
+        },
+        {
+        },
+        {
+        }
+    ],
     "name": "TEST2",
     "scenes": [
         {

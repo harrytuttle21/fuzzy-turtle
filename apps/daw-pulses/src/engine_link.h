@@ -79,6 +79,8 @@ public:
     // Effets en insert (V5b) : chaine 0-15 = groupe, 16 = master ; effet 0-3
     void setFx (int chain, int slot, const QString& file) const;   // "" = retirer
     void setFxBypass (int chain, int slot, bool on) const;
+    void setFxChainOff (int chain, bool off) const;   // V5d : toute la chaine court-circuitee
+    void moveFx (int chain, int from, int to) const;  // V5d : ordre des effets (plugins gardes)
     void editFx (int chain, int slot) const;
     void saveFx (int chain, int slot, const QString& file) const;
     // Groupe joue par un instrument MIDI externe : canal 1-16 (0 = sons de l'app)

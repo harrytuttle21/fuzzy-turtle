@@ -234,6 +234,16 @@ void EngineLink::setFxBypass (int chain, int slot, bool on) const
     send (fuzzy::osc::message ("/fuzzy/proto/fx/bypass", { chain, slot, on ? 1 : 0 }));
 }
 
+void EngineLink::setFxChainOff (int chain, bool off) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/fx/chain", { chain, off ? 1 : 0 }));
+}
+
+void EngineLink::moveFx (int chain, int from, int to) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/fx/move", { chain, from, to }));
+}
+
 void EngineLink::editFx (int chain, int slot) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/fx/edit", { chain, slot }));

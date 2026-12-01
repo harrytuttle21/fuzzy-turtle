@@ -142,6 +142,14 @@ private:
     std::array<std::array<QString, session::State::kFxSlots>, session::State::kFxChains> sentFx {};
     std::array<std::array<bool, session::State::kFxSlots>, session::State::kFxChains> sentFxBypass {};
     int pendingFxWindow = -1;                        // effet dont la fenetre s'ouvre une fois charge
+    // V5d : bouton FX de la voie, ordre des effets, copier / coller
+    void toggleFxChain (int chain);
+    void moveFx (int chain, int from, int to);
+    void copyFx (int chain, int slot);                // snapshot des reglages du moment
+    void pasteFx (int chain, int slot);
+    std::array<bool, session::State::kFxChains> sentFxChainOff {};
+    QString fxClipFile, fxClipName;                   // presse-papier des effets
+    bool fxClipBypass = false;
     qint64 lastWindowMs = 0;                    // son dont la fenetre s'ouvre une fois charge          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
 
     // Projets .fuzzy (menu File)

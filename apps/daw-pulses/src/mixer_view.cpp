@@ -161,11 +161,15 @@ bool MixerView::fxAt (const QPointF& p, int& strip, int& slot) const
     return false;
 }
 
-QRectF MixerView::buttonRect (int strip, bool solo) const
+QRectF MixerView::buttonRect (int strip, int which) const
 {
     const QRectF m = meterRect (strip);
-    const double bw = std::min (22.0, m.width() * 0.9 + 4), y = m.bottom() + 6;
-    return { m.center().x() + (solo ? 1.0 : -1.0 - bw), y, bw, 18.0 };
+    const double w = soundsMode ? width() / 16.0 : width() / 9.4;
+    const double bw = std::min (22.0, w * 0.32), y = m.bottom() + 6;
+    if (groupOf (strip) < 0)                                // master : le bouton FX seul, centre
+        return { m.center().x() - bw / 2, y, bw, 18.0 };
+    const double left = m.center().x() - (3 * bw + 4) / 2;
+    return { left + which * (bw + 2), y, bw, 18.0 };
 }
 
 QRectF MixerView::panRect (int strip) const
@@ -286,7 +290,7 @@ void MixerView::paintEvent (QPaintEvent*)
         if (grp >= 0)
             for (const bool solo : { false, true })
             {
-                const QRectF b = buttonRect (s, solo);
+                const QRectF b = buttonRect (s, solo ? 1 : 0);
                 const bool on = solo ? soloOf (s).load() : muteOf (s).load();
                 g.setPen (QColor (60, 60, 70));
                 g.setBrush (on ? (solo ? QColor (232, 192, 64) : QColor (208, 72, 72)) : QColor (22, 22, 27));
@@ -294,6 +298,26 @@ void MixerView::paintEvent (QPaintEvent*)
                 g.setPen (on ? QColor (15, 15, 15) : QColor (150, 150, 158));
                 g.drawText (b, Qt::AlignCenter, solo ? "S" : "M");
             }
+        // Bouton FX (V5d) : toute la chaine court-circuitee. Eteint et pale si la voie n'a aucun
+        // effet. Rouge quand les effets sont coupes, comme le M d'un groupe muet.
+        if (! soundsMode && fxName)
+        {
+            const int chain = chainOf (s);
+            bool any = false;
+            for (int k = 0; k < kFxRows; ++k)
+                any |= ! fxName (chain, k).isEmpty();
+            const bool off = st.fxChainOff[(size_t) chain];
+            const QRectF b = buttonRect (s, 2);
+            g.setPen (QColor (60, 60, 70));
+            g.setBrush (any && off ? QColor (208, 72, 72) : QColor (22, 22, 27));
+            g.drawRoundedRect (b, 3, 3);
+            QFont small = f;
+            small.setPixelSize (10);
+            g.setFont (small);
+            g.setPen (! any ? QColor (70, 70, 78) : off ? QColor (15, 15, 15) : QColor (150, 150, 158));
+            g.drawText (b, Qt::AlignCenter, "FX");
+            g.setFont (f);
+        }
         // Pan du groupe : barre gauche / droite, curseur au centre = 64
         if (grp >= 0)
         {
@@ -330,10 +354,19 @@ void MixerView::paintEvent (QPaintEvent*)
             for (int k = 0; k < kFxRows; ++k)
             {
                 const QRectF fr = fxRect (s, k);
+                if (fxDragging && s == fxPressStrip && k == fxDropSlot && k != fxPressSlot)
+                {   // place d'arrivee pendant le glisser
+                    g.setPen (QPen (grp < 0 ? kAccent : color, 2));
+                    g.setBrush (Qt::NoBrush);
+                    g.drawRoundedRect (fr.adjusted (-2, -2, 2, 2), 4, 4);
+                }
                 const QString name = fxName (chain, k);
-                const bool bypassed = ! name.isEmpty() && st.fxBypass[(size_t) chain][(size_t) k];
+                // chaine entiere coupee (bouton FX) : les cases s'eteignent comme un bypass
+                const bool bypassed = ! name.isEmpty()
+                                   && (st.fxBypass[(size_t) chain][(size_t) k] || st.fxChainOff[(size_t) chain]);
+                const bool lifted = fxDragging && s == fxPressStrip && k == fxPressSlot;
                 g.setPen (QColor (52, 52, 62));
-                g.setBrush (name.isEmpty() ? QColor (18, 18, 22) : QColor (30, 30, 38));
+                g.setBrush (lifted ? QColor (44, 44, 54) : name.isEmpty() ? QColor (18, 18, 22) : QColor (30, 30, 38));
                 g.drawRoundedRect (fr, 3, 3);
                 if (name.isEmpty())
                 {
@@ -366,7 +399,13 @@ void MixerView::mousePressEvent (QMouseEvent* e)
         else if (loaded && fxBypassRect (fxStrip, fxSlot).adjusted (-3, -1, 1, 1).contains (e->position()))
             emit fxBypassClicked (chain, fxSlot);
         else
-            emit fxClicked (chain, fxSlot);
+        {   // V5d : le clic agit au relachement — en bougeant, l'effet se deplace dans sa voie
+            fxPressStrip = fxStrip;
+            fxPressSlot = fxSlot;
+            fxDropSlot = fxSlot;
+            fxDragging = false;
+            fxPressPos = e->position();
+        }
         return;
     }
     if (soundsMode && e->position().y() < 20 && soundClicked)   // nom du son : il passe au clavier
@@ -378,12 +417,24 @@ void MixerView::mousePressEvent (QMouseEvent* e)
     }
     for (int strip = 0; strip < strips(); ++strip)       // M / S : couper, solo
         for (const bool solo : { false, true })
-            if (buttonRect (strip, solo).contains (e->position()))
+            if (buttonRect (strip, solo ? 1 : 0).contains (e->position()))
             {
                 auto& flag = solo ? soloOf (strip) : muteOf (strip);
                 flag = ! flag;
                 emit muteSoloChanged();
                 update();
+                return;
+            }
+    if (! soundsMode && fxName)                          // bouton FX de la voie (V5d)
+        for (int strip = 0; strip < total(); ++strip)
+            if (buttonRect (strip, 2).contains (e->position()))
+            {
+                const int chain = chainOf (strip);
+                bool any = false;
+                for (int k = 0; k < kFxRows; ++k)
+                    any |= ! fxName (chain, k).isEmpty();
+                if (any)
+                    emit fxChainToggled (chain);
                 return;
             }
     for (int strip = 0; strip < strips(); ++strip)       // pan : barre gauche / droite
@@ -411,6 +462,19 @@ void MixerView::mousePressEvent (QMouseEvent* e)
 
 void MixerView::mouseMoveEvent (QMouseEvent* e)
 {
+    if (fxPressStrip >= 0)                               // glisser un effet (V5d)
+    {
+        if (! fxDragging && (e->position() - fxPressPos).manhattanLength() > 4
+            && ! fxName (chainOf (fxPressStrip), fxPressSlot).isEmpty())
+            fxDragging = true;
+        if (fxDragging)
+        {
+            int strip = -1, slot = -1;                   // seulement dans la meme voie
+            fxDropSlot = fxAt (e->position(), strip, slot) && strip == fxPressStrip ? slot : fxPressSlot;
+            update();
+        }
+        return;
+    }
     if (dragging >= 0)
         panDrag ? setPanFromX (dragging, e->position().x()) : setVolumeFromY (dragging, e->position().y());
 }
@@ -452,6 +516,19 @@ void MixerView::wheelEvent (QWheelEvent* e)
 
 void MixerView::mouseReleaseEvent (QMouseEvent*)
 {
+    if (fxPressStrip >= 0)                               // effets (V5d) : clic ou deplacement
+    {
+        const int chain = chainOf (fxPressStrip), from = fxPressSlot, to = fxDropSlot;
+        const bool moved = fxDragging;
+        fxPressStrip = fxPressSlot = fxDropSlot = -1;
+        fxDragging = false;
+        if (! moved)
+            emit fxClicked (chain, from);
+        else if (to >= 0 && to != from)
+            emit fxMoved (chain, from, to);
+        update();
+        return;
+    }
     dragging = -1;
     panDrag = false;
     update();

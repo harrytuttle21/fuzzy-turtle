@@ -85,10 +85,20 @@ void writeFx (QJsonObject& o, const char* keyName, const session::State& state, 
         any |= ! f.isEmpty();
         list.append (f.isEmpty() ? QJsonObject() : QJsonObject { { "file", f }, { "bypass", state.fxBypass[(size_t) chain][(size_t) k] } });
     }
+    const QString flag = QString (keyName) + "_off";   // V5d : bouton FX de la voie
     if (any)
+    {
         o[keyName] = list;
+        if (state.fxChainOff[(size_t) chain])
+            o[flag] = true;
+        else
+            o.remove (flag);
+    }
     else
+    {
         o.remove (keyName);
+        o.remove (flag);
+    }
 }
 
 void readFx (const QJsonObject& o, const char* keyName, session::State& state, int chain)
@@ -100,6 +110,7 @@ void readFx (const QJsonObject& o, const char* keyName, session::State& state, i
         state.fxPath[(size_t) chain][(size_t) k] = e["file"].toString();
         state.fxBypass[(size_t) chain][(size_t) k] = e["bypass"].toBool (false);
     }
+    state.fxChainOff[(size_t) chain] = o[QString (keyName) + "_off"].toBool (false);   // V5d
 }
 
 // Le fichier complet, avec l'etat actuel de l'app par-dessus ce qui a ete lu

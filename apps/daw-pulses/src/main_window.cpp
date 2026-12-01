@@ -1360,7 +1360,7 @@ QWidget* MainWindow::buildMixer()
     panel->setObjectName ("panel");
     auto* col = new QVBoxLayout (panel);
     auto* head = new QHBoxLayout;
-    auto* hint = new QLabel (tr ("drag the white line = volume \u00B7 double-click = 100 \u00B7 M = mute \u00B7 S = solo \u00B7 drag the L / R bar = pan (sticks at the center) \u00B7 double-click or Option + click = center \u00B7 FX: click = add / open, dot = bypass, right-click = menu"));
+    auto* hint = new QLabel (tr ("drag the white line = volume \u00B7 double-click = 100 \u00B7 M = mute \u00B7 S = solo \u00B7 drag the L / R bar = pan (sticks at the center) \u00B7 double-click or Option + click = center \u00B7 FX button = bypass the whole chain \u00B7 FX slot: click = add / open, dot = bypass, drag = reorder, right-click = copy / paste / menu"));
     hint->setObjectName ("hint");
     registerHint (hint, "MIXER");
     hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);   // peut retrecir
