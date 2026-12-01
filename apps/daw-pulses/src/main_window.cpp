@@ -9673,50 +9673,216 @@ void MainWindow::scanPlugins (std::function<void (const QString&)> progress, std
             }
             done (tr ("The search stopped before the end (code %1). Is the sound engine up to date?").arg (code));
         });
-        p->start (program, { "--scan-plugins", plugins::listFile() });
+        // Formats coches et dossiers en plus (Settings > Plugins)
+        QStringList formats;
+        for (const QString& f : { QString ("VST3"), QString ("AudioUnit") })
+            if (plugins::formatOn (f))
+                formats << f;
+        p->start (program, { "--scan-plugins", plugins::listFile(), "--plugin-formats", formats.join (','),
+                             "--plugin-paths", plugins::extraPaths().join (';') });
     };
     (*run)();
 }
 
 QWidget* MainWindow::prefPlugins()
 {
+    // Settings > Plugins : Manager (cocher les plugins, etat) et Locations (dossiers de recherche)
     auto* page = new QWidget;
     auto* col = new QVBoxLayout (page);
-    auto* title = new QLabel (tr ("Instrument plugins (VST3, and AU on the Mac). Effects: next version."));
-    title->setStyleSheet ("font-weight: bold;");
-    col->addWidget (title);
+    auto* tabs = new QTabWidget;
+    col->addWidget (tabs, 1);
+
+    // --- Manager
+    auto* manager = new QWidget;
+    auto* mcol = new QVBoxLayout (manager);
+    auto* search = new QLineEdit;
+    search->setPlaceholderText (tr ("Search (name, maker, format)"));
+    search->setClearButtonEnabled (true);
+    mcol->addWidget (search);
     auto* list = new QTreeWidget;
-    list->setHeaderLabels ({ tr ("Plugin"), tr ("Maker"), tr ("Format"), tr ("Type") });
+    list->setHeaderLabels ({ tr ("Plugin"), tr ("Format"), tr ("Maker"), tr ("Type"), tr ("Status") });
     list->setRootIsDecorated (false);
-    auto fill = [list]
-    {
-        list->clear();
-        for (const auto& p : plugins::load())
-            list->addTopLevelItem (new QTreeWidgetItem ({ p.name, p.maker, p.format, p.instrument ? tr ("Instrument") : tr ("Effect") }));
-        list->resizeColumnToContents (0);
-    };
-    fill();
-    col->addWidget (list, 1);
-    auto* row = new QHBoxLayout;
-    auto* scan = new QPushButton (tr ("Scan for plugins"));
-    auto* status = new QLabel (tr ("%1 plugin(s) found. Scan again after installing a plugin.").arg (list->topLevelItemCount()));
+    list->setSortingEnabled (true);
+    mcol->addWidget (list, 1);
+    auto* status = new QLabel;
     status->setObjectName ("hint");
     status->setWordWrap (true);
+    auto filling = std::make_shared<bool> (false);
+    auto fill = [list, status, filling, search]
+    {
+        *filling = true;
+        list->clear();
+        const QStringList off = plugins::disabled();
+        const QStringList bad = QSettings().value ("plugins/badWindows").toStringList();
+        int count = 0;
+        for (const auto& p : plugins::load())
+        {
+            auto* item = new QTreeWidgetItem ({ p.name, p.format == "AudioUnit" ? "AU" : p.format, p.maker,
+                                                p.instrument ? tr ("Instrument") : tr ("Effect"),
+                                                bad.contains (p.name) ? QString::fromUtf8 ("⚠ ") + tr ("Window crashed") : QString() });
+            item->setFlags (item->flags() | Qt::ItemIsUserCheckable);
+            item->setCheckState (0, off.contains (p.key()) ? Qt::Unchecked : Qt::Checked);
+            item->setData (0, Qt::UserRole, p.key());
+            if (! plugins::formatOn (p.format))
+                item->setDisabled (true);            // format decoche plus bas
+            list->addTopLevelItem (item);
+            ++count;
+        }
+        for (const QString& f : plugins::scanCrashed())   // plantes pendant la recherche : jamais charges
+        {
+            auto* item = new QTreeWidgetItem ({ QFileInfo (f).completeBaseName(), QFileInfo (f).suffix().toUpper(), QString(), QString(),
+                                                QString::fromUtf8 ("⛔ ") + tr ("Crashed during scan") });
+            item->setDisabled (true);
+            list->addTopLevelItem (item);
+        }
+        list->sortItems (0, Qt::AscendingOrder);
+        for (int c = 0; c < 5; ++c)
+            list->resizeColumnToContents (c);
+        status->setText (tr ("%1 plugin(s). Unchecked plugins are not offered in the menus.").arg (count));
+        *filling = false;
+        const QString t = search->text();
+        for (int i = 0; i < list->topLevelItemCount(); ++i)
+        {
+            auto* it = list->topLevelItem (i);
+            it->setHidden (! t.isEmpty() && ! (it->text (0) + " " + it->text (1) + " " + it->text (2)).contains (t, Qt::CaseInsensitive));
+        }
+    };
+    connect (search, &QLineEdit::textChanged, page, [list] (const QString& t)
+    {
+        for (int i = 0; i < list->topLevelItemCount(); ++i)
+        {
+            auto* it = list->topLevelItem (i);
+            it->setHidden (! t.isEmpty() && ! (it->text (0) + " " + it->text (1) + " " + it->text (2)).contains (t, Qt::CaseInsensitive));
+        }
+    });
+    connect (list, &QTreeWidget::itemChanged, page, [filling] (QTreeWidgetItem* item, int column)
+    {
+        if (*filling || column != 0 || item->data (0, Qt::UserRole).toString().isEmpty())
+            return;
+        QStringList off = plugins::disabled();
+        const QString key = item->data (0, Qt::UserRole).toString();
+        off.removeAll (key);
+        if (item->checkState (0) == Qt::Unchecked)
+            off << key;
+        plugins::setDisabled (off);
+    });
+    auto* checkRow = new QHBoxLayout;
+    auto* all = new QPushButton (tr ("Check all"));
+    auto* none = new QPushButton (tr ("Uncheck all"));
+    auto setAll = [list, filling] (bool on)
+    {
+        QStringList off = plugins::disabled();
+        *filling = true;
+        for (int i = 0; i < list->topLevelItemCount(); ++i)
+        {
+            auto* it = list->topLevelItem (i);
+            const QString key = it->data (0, Qt::UserRole).toString();
+            if (it->isHidden() || key.isEmpty())
+                continue;                            // seulement ceux affiches (recherche)
+            it->setCheckState (0, on ? Qt::Checked : Qt::Unchecked);
+            off.removeAll (key);
+            if (! on)
+                off << key;
+        }
+        *filling = false;
+        plugins::setDisabled (off);
+    };
+    connect (all, &QPushButton::clicked, page, [setAll] { setAll (true); });
+    connect (none, &QPushButton::clicked, page, [setAll] { setAll (false); });
+    checkRow->addWidget (all);
+    checkRow->addWidget (none);
+    checkRow->addStretch (1);
+    mcol->addLayout (checkRow);
+    auto* useVst3 = new QCheckBox (tr ("Use VST3 plugins"));
+    auto* useAu = new QCheckBox (tr ("Use Audio Units (Mac)"));
+    useVst3->setChecked (plugins::formatOn ("VST3"));
+    useAu->setChecked (plugins::formatOn ("AudioUnit"));
+    connect (useVst3, &QCheckBox::toggled, page, [fill] (bool on) { QSettings().setValue ("plugins/useVST3", on); fill(); });
+    connect (useAu, &QCheckBox::toggled, page, [fill] (bool on) { QSettings().setValue ("plugins/useAudioUnit", on); fill(); });
+    mcol->addWidget (useVst3);
+    mcol->addWidget (useAu);
+    auto* hint = new QLabel (tr ("VST2 plugins are not supported (Steinberg no longer distributes the VST2 kit): use their VST3 or AU version."));
+    hint->setObjectName ("hint");
+    hint->setWordWrap (true);
+    mcol->addWidget (hint);
+    tabs->addTab (manager, tr ("Manager"));
+
+    // --- Locations
+    auto* locations = new QWidget;
+    auto* lcol = new QVBoxLayout (locations);
+    auto* paths = new QListWidget;
+    auto fillPaths = [paths]
+    {
+        paths->clear();
+        for (const QString& p : plugins::standardPaths())
+        {
+            auto* item = new QListWidgetItem (QString::fromUtf8 ("\U0001F4C1  ") + p + "   " + tr ("(standard)"));
+            item->setFlags (Qt::ItemIsEnabled);          // toujours cherche, non modifiable
+            item->setForeground (QColor (140, 140, 150));
+            paths->addItem (item);
+        }
+        for (const QString& p : plugins::extraPaths())
+        {
+            auto* item = new QListWidgetItem (QString::fromUtf8 ("\U0001F4C1  ") + p);
+            item->setData (Qt::UserRole, p);
+            paths->addItem (item);
+        }
+    };
+    fillPaths();
+    lcol->addWidget (paths, 1);
+    auto* pathRow = new QHBoxLayout;
+    auto* add = new QPushButton (tr ("Add..."));
+    auto* remove = new QPushButton (tr ("Remove"));
+    connect (add, &QPushButton::clicked, page, [page, fillPaths]
+    {
+        const QString d = QFileDialog::getExistingDirectory (page, tr ("Folder with VST3 plugins"));
+        if (d.isEmpty())
+            return;
+        QStringList p = plugins::extraPaths();
+        if (! p.contains (d))
+            p << d;
+        QSettings().setValue ("plugins/paths", p);
+        fillPaths();
+    });
+    connect (remove, &QPushButton::clicked, page, [paths, fillPaths]
+    {
+        if (! paths->currentItem() || paths->currentItem()->data (Qt::UserRole).toString().isEmpty())
+            return;
+        QStringList p = plugins::extraPaths();
+        p.removeAll (paths->currentItem()->data (Qt::UserRole).toString());
+        QSettings().setValue ("plugins/paths", p);
+        fillPaths();
+    });
+    pathRow->addWidget (add);
+    pathRow->addWidget (remove);
+    pathRow->addStretch (1);
+    lcol->addLayout (pathRow);
+    auto* lhint = new QLabel (tr ("Your own folders are searched for VST3 plugins. Audio Units are found by the system. Click Rescan after a change."));
+    lhint->setObjectName ("hint");
+    lhint->setWordWrap (true);
+    lcol->addWidget (lhint);
+    tabs->addTab (locations, tr ("Locations"));
+
+    // --- Rescan (sous les onglets)
+    auto* row = new QHBoxLayout;
+    auto* scan = new QPushButton (tr ("Rescan"));
     row->addWidget (scan);
     row->addWidget (status, 1);
     col->addLayout (row);
+    fill();
     QPointer<QLabel> statusPtr (status);
     QPointer<QPushButton> scanPtr (scan);
-    connect (scan, &QPushButton::clicked, page, [this, scan, status, fill, list, statusPtr, scanPtr]
+    connect (scan, &QPushButton::clicked, page, [this, scan, status, fill, statusPtr, scanPtr]
     {
         scan->setEnabled (false);
         status->setText (tr ("Searching... (this can take a few minutes the first time)"));
         scanPlugins ([statusPtr] (const QString& text) { if (statusPtr) statusPtr->setText (text); },
-                     [statusPtr, scanPtr, fill, list] (const QString& error)
+                     [statusPtr, scanPtr, fill] (const QString& error)
                      {
                          if (! statusPtr) return;
                          fill();
-                         statusPtr->setText (error.isEmpty() ? tr ("%1 plugin(s) found.").arg (list->topLevelItemCount()) : error);
+                         if (! error.isEmpty())
+                             statusPtr->setText (error);
                          scanPtr->setEnabled (true);
                      });
     });
@@ -9727,7 +9893,7 @@ void MainWindow::loadPluginDialog (int pad)
 {
     QList<plugins::Info> found;
     for (const auto& p : plugins::load())
-        if (p.instrument)
+        if (p.instrument && plugins::usable (p))     // coche dans Settings > Plugins > Manager
             found << p;
     if (found.isEmpty())
     {
@@ -9836,6 +10002,12 @@ void MainWindow::restartAfterCrash()
         if (! bad.contains (lastWindowPlugin))
             bad << lastWindowPlugin;
         QSettings().setValue ("plugins/badWindows", bad);
+        if (! lastWindowKey.isEmpty())               // et decoche (Settings > Plugins > Manager)
+        {
+            QStringList off = plugins::disabled();
+            if (! off.contains (lastWindowKey))
+                plugins::setDisabled (off << lastWindowKey);
+        }
         statusBar()->showMessage (tr ("The window of %1 crashed the audio engine: it is now marked.").arg (lastWindowPlugin), 8000);
         lastWindowPlugin.clear();
     }
@@ -9900,6 +10072,7 @@ void MainWindow::openPluginWindow (int g, int pad, bool askIfRisky)
             return;
     }
     lastWindowPlugin = name;
+    lastWindowKey = plugins::keyOf (path);
     lastWindowMs = QDateTime::currentMSecsSinceEpoch();
     engine->editPlugin (g, pad);
 }

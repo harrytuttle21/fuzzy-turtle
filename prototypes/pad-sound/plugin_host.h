@@ -304,9 +304,10 @@ private:
 };
 
 // --- Recherche des plugins (processus a part : un plugin qui plante n'arrete que la recherche) --
-// fuzzy_pad_sound --scan-plugins liste.xml  : ecrit la liste (KnownPluginList) ; le fichier
-// liste.xml.dead garde le plugin en cours : s'il plante, il est saute au lancement suivant.
-inline int scanPlugins (const juce::File& out)
+// fuzzy_pad_sound --scan-plugins liste.xml [--plugin-formats VST3,AudioUnit] [--plugin-paths "dossier;dossier"]
+// Ecrit la liste (KnownPluginList) ; le fichier liste.xml.dead garde le plugin en cours : s'il plante,
+// il est mis de cote (BLACKLISTED dans la liste) au lancement suivant.
+inline int scanPlugins (const juce::File& out, const juce::String& formatsWanted = {}, const juce::String& extraPaths = {})
 {
     juce::AudioPluginFormatManager formats;
     juce::addDefaultFormatsToManager (formats);
@@ -314,9 +315,23 @@ inline int scanPlugins (const juce::File& out)
     if (auto old = juce::XmlDocument::parse (out))
         list.recreateFromXml (*old);
     const juce::File dead = out.getSiblingFile (out.getFileName() + ".dead");
+    const juce::StringArray wanted = juce::StringArray::fromTokens (formatsWanted, ",", "");
     for (auto* format : formats.getFormats())
     {
-        juce::PluginDirectoryScanner scanner (list, *format, format->getDefaultLocationsToSearch(), true, dead, false);
+        if (! wanted.isEmpty() && ! wanted.contains (format->getName()))
+        {
+            // format non voulu : ses plugins sortent de la liste
+            for (const auto& t : list.getTypes())
+                if (t.pluginFormatName == format->getName())
+                    list.removeType (t);
+            continue;
+        }
+        juce::FileSearchPath where = format->getDefaultLocationsToSearch();
+        if (format->getName() == "VST3")             // dossiers ajoutes dans Settings > Plugins > Locations
+            for (const auto& d : juce::StringArray::fromTokens (extraPaths, ";", ""))
+                if (juce::File::isAbsolutePath (d) && juce::File (d).isDirectory())
+                    where.add (juce::File (d));
+        juce::PluginDirectoryScanner scanner (list, *format, where, true, dead, false);
         juce::String name;
         while (scanner.scanNextFile (true, name))
         {
@@ -326,6 +341,18 @@ inline int scanPlugins (const juce::File& out)
         }
         for (const auto& f : scanner.getFailedFiles())
             std::printf ("FAILED %s\n", f.toRawUTF8());
+        // Plugins disparus (desinstalles, ou dossier retire des Locations) : sortent de la liste
+        if (where.getNumPaths() > 0)
+            for (const auto& t : list.getTypes())
+                if (t.pluginFormatName == format->getName())
+                {
+                    const juce::File f (t.fileOrIdentifier);
+                    bool inside = false;
+                    for (int k = 0; k < where.getNumPaths(); ++k)
+                        inside |= f.isAChildOf (where.getRawString (k)) || f == juce::File (where.getRawString (k));
+                    if (! f.exists() || ! inside)
+                        list.removeType (t);
+                }
     }
     if (auto xml = list.createXml()) xml->writeTo (out);
     std::printf ("DONE %d\n", list.getNumTypes());

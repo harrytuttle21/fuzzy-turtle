@@ -129,7 +129,7 @@ private:
     void restartAfterCrash();
     // Plugins dont la fenetre a fait planter le moteur : marques, l'appli previent avant de la rouvrir
     void openPluginWindow (int group, int pad, bool askIfRisky = true);
-    QString lastWindowPlugin;                        // fenetre demandee juste avant un plantage ?
+    QString lastWindowPlugin, lastWindowKey;         // fenetre demandee juste avant un plantage ?
     qint64 lastWindowMs = 0;                    // son dont la fenetre s'ouvre une fois charge          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
 
     // Projets .fuzzy (menu File)
