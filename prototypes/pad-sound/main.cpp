@@ -210,6 +210,20 @@ public:
         if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return;
         reverse[(size_t) (tag * 16 + pad - 1)] = on;
     }
+    // V5i : Mute et Solo pendant la lecture. Un son coupe continue d'avancer (sa place dans le
+    // fichier ne bouge pas), on ne l'entend simplement plus : c'est ce qu'il faut pour un fichier
+    // long, qu'on ne pouvait pas couper une fois parti.
+    bool isMuted (int tag, int pad) const
+    {
+        return tag >= 0 && tag <= 15 && pad >= 1 && pad <= 16 && muted[(size_t) (tag * 16 + pad - 1)];
+    }
+    bool isMutedSound (int sound) const { return sound >= 0 && sound < 256 && muted[(size_t) sound]; }
+    void setMuted (int tag, int pad, bool on)
+    {
+        if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return;
+        muted[(size_t) (tag * 16 + pad - 1)] = on;
+    }
+
     // V5f, modes Audio et Audio SP : le fichier se lit tel quel, du debut a la fin. Pas de boucle,
     // pas de tenue inventee : un morceau entier joue comme il a ete enregistre.
     bool isAudio (int tag, int pad) const
@@ -241,7 +255,7 @@ public:
     }
 private:
     std::array<std::atomic<const Sample*>, 256> slots {}, backwards {};
-    std::array<std::atomic<bool>, 256> reverse {}, audioMode {};
+    std::array<std::atomic<bool>, 256> reverse {}, audioMode {}, muted {};
     std::vector<std::unique_ptr<Sample>> keep;
     std::array<std::atomic<const ZoneSet*>, 256> zoneSets {};
     mutable std::array<int, 256> rrCount {};
@@ -866,10 +880,11 @@ public:
             {
                 PluginSlot* ps = activePlugins[(size_t) k];
                 if (i >= ps->buffer.getNumSamples()) continue;
-                const float l = ps->buffer.getSample (0, i) * ps->gainL;
-                const float r = ps->buffer.getSample (ps->buffer.getNumChannels() > 1 ? 1 : 0, i) * ps->gainR;
                 const int pg = pluginGroup[(size_t) k];
                 const int psnd = pluginSound[(size_t) k];
+                if (bank.isMutedSound (psnd)) continue;      // V5i : coupe, mais il continue d'avancer
+                const float l = ps->buffer.getSample (0, i) * ps->gainL;
+                const float r = ps->buffer.getSample (ps->buffer.getNumChannels() > 1 ? 1 : 0, i) * ps->gainR;
                 if (psnd >= 0 && psnd < 256 && fxSound[(size_t) psnd])
                     toSoundBus (psnd, i, l, r);      // V5g : effets de ce son
                 else if (pg >= 0 && pg < 16 && fxGroup[(size_t) pg])
@@ -891,6 +906,8 @@ public:
                     const float s = v.render (sampleRate);
                     const int vs = v.tag >= 0 && v.tag < 16 && v.pad >= 1 && v.pad <= 16
                                  ? v.tag * 16 + v.pad - 1 : -1;
+                    if (vs >= 0 && bank.isMutedSound (vs))
+                        continue;                        // V5i : coupe ; la lecture, elle, continue
                     if (vs >= 0 && fxSound[(size_t) vs])
                         toSoundBus (vs, i, s * v.gainL, s * v.gainR);   // V5g : effets de ce son
                     else if (v.tag >= 0 && v.tag < 16 && fxGroup[(size_t) v.tag])
@@ -1163,6 +1180,7 @@ struct SampleRequest { int tag = 0, pad = 1, root = 60; juce::String path; doubl
 struct LoopRequest { int tag = 0, pad = 1; LoopInfo loop; };
 struct ReverseRequest { int tag = 0, pad = 1; bool on = false; };
 struct AudioRequestMode { int tag = 0, pad = 1; bool on = false; };   // V5f : mode Audio / Audio SP
+struct MuteRequest { int tag = 0, pad = 1; bool on = false; };        // V5i : son coupe (Mute / Solo)
 
 struct Requests
 {
@@ -1173,6 +1191,7 @@ struct Requests
     std::vector<LoopRequest> loops;
     std::vector<ReverseRequest> reverses;
     std::vector<AudioRequestMode> audioModes;            // V5f
+    std::vector<MuteRequest> mutes;                      // V5i
     std::vector<std::pair<int, int>> peaks;              // forme d'onde demandee (groupe, son)
     std::vector<std::pair<int, int>> pluginEdits;        // fenetre du plugin (groupe, son)
     std::vector<SampleRequest> pluginSaves;              // etat du plugin -> fichier .fzplugin
@@ -1231,6 +1250,12 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.reverses.push_back ({ num (0), num (1), num (2) != 0 });
+            return;
+        }
+        if (address == "/fuzzy/proto/sound/mute")     // V5i : groupe, son, 1 = coupe (Mute / Solo)
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.mutes.push_back ({ num (0), num (1), num (2) != 0 });
             return;
         }
         if (address == "/fuzzy/proto/sample/audio")   // V5f : groupe, son, 1 = mode Audio / Audio SP
@@ -1540,6 +1565,7 @@ int main (int argc, char* argv[])
         std::vector<LoopRequest> loopReqs;
         std::vector<ReverseRequest> reverseReqs;
         std::vector<AudioRequestMode> audioModeReqs;
+        std::vector<MuteRequest> muteReqs;
         std::vector<std::pair<int, int>> peakReqs, pluginEdits;
         std::vector<SampleRequest> pluginSaves;
         std::vector<SampleRequest> fxSets, fxSaves;
@@ -1552,6 +1578,7 @@ int main (int argc, char* argv[])
             loopReqs.swap (requests.loops);
             reverseReqs.swap (requests.reverses);
             audioModeReqs.swap (requests.audioModes);
+            muteReqs.swap (requests.mutes);
             peakReqs.swap (requests.peaks);
             pluginEdits.swap (requests.pluginEdits);
             pluginSaves.swap (requests.pluginSaves);
@@ -1715,6 +1742,8 @@ int main (int argc, char* argv[])
             bank.setReverse (r.tag, r.pad, r.on);
         for (const auto& r : audioModeReqs)               // V5f : modes Audio et Audio SP
             bank.setAudio (r.tag, r.pad, r.on);
+        for (const auto& r : muteReqs)                    // V5i : Mute / Solo pendant la lecture
+            bank.setMuted (r.tag, r.pad, r.on);
         for (const auto& [tag, pad] : peakReqs)          // forme d'onde : duree (s) + 256 crêtes
         {
             juce::OSCMessage reply ("/fuzzy/proto/sample/peaks");

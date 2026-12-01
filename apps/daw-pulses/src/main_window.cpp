@@ -120,6 +120,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     setWindowTitle ("Fuzzy John DAW Pulses");
     sentReverse.fill (-1);                           // rien encore envoye au moteur
     sentAudio.fill (-1);
+    sentMuted.fill (-1);
     for (auto& g : padGroup)
         g = 0;
 
@@ -839,7 +840,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
 
     // --- moteur audio
     connect (engine, &EngineLink::stateChanged, this, &MainWindow::refreshEngine);
-    connect (engine, &EngineLink::stateChanged, this, [this] { syncSamples(); });   // moteur pret : ses samples
+    connect (engine, &EngineLink::stateChanged, this, [this] { syncSamples(); syncMutes(); });   // moteur pret
     connect (engine, &EngineLink::sampleError, this, [this] (const QString& path)
     {
         statusBar()->showMessage (tr ("Unreadable sample: %1").arg (QFileInfo (path).fileName()), 4000);
@@ -853,6 +854,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         sentLoops = {};
         sentReverse.fill (-1);
         sentAudio.fill (-1);
+        sentMuted.fill (-1);
     });
     connect (engine, &EngineLink::soundEnded, this, [this] (int g, int snd)
     {   // V5f : un son Audio SP est arrive au bout du fichier — son pad s'eteint
@@ -3766,6 +3768,7 @@ void MainWindow::toggleSound (int group, int sound, bool solo)
 
 void MainWindow::refreshMuteSolo()
 {
+    syncMutes();                                     // V5i : le moteur coupe aussi ce qui joue deja
     if (sceneView)
         sceneView->update();
     if (sceneGrid)
@@ -3902,6 +3905,26 @@ void MainWindow::setPadSample (int group, int sound, const QString& path, bool u
     refreshAll();
     if (! path.isEmpty())
         statusBar()->showMessage (tr ("Pad %1: %2").arg (sound, 2, 10, QChar ('0')).arg (QFileInfo (path).fileName()), 2000);
+}
+
+void MainWindow::syncMutes (bool all)
+{
+    // V5i : Mute et Solo etaient seulement regardes au depart du son. Un fichier long ne pouvait
+    // donc plus etre coupe une fois parti. Le moteur sait maintenant quels sons sont coupes, et
+    // il les coupe pendant la lecture : le fichier continue d'avancer, on ne l'entend plus.
+    if (! engine->running())
+        return;
+    for (int g = 0; g < session::kGroups; ++g)
+        for (int s = 1; s <= 16; ++s)
+        {
+            const size_t i = (size_t) session::State::index (g, s);
+            const int off = state.audible (g, s) ? 0 : 1;
+            if (all || sentMuted[i] != off)
+            {
+                engine->setSoundMuted (g, s, off != 0);
+                sentMuted[i] = off;
+            }
+        }
 }
 
 QString MainWindow::sampleKey (int group, int sound, const QString& path) const

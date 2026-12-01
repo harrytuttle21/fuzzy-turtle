@@ -596,6 +596,7 @@ class State:
         self.fx_off = {c: False for c in FX_CHAINS}   # V5d : toute la chaine court-circuitee
         self.sent_fx: dict = {}                # (chaine, effet) -> (fichier, bypass) deja envoye
         self.sent_fx_off: dict = {}            # V5d : chaines deja envoyees
+        self.sent_muted: dict = {}             # V5i : sons coupes deja envoyes au moteur
         self.browse = None                     # PLUG-IN : liste ouverte ('kit' / 'synth' / None)
         self.kit_sel = 0
         self.synth_sel = 0
@@ -1853,6 +1854,18 @@ def send_midi(st: State) -> None:
                int(m['thru']))
 
 
+def sync_mutes(st: State) -> None:
+    """V5i : Mute et Solo n'etaient regardes qu'au depart du son, donc un fichier long ne pouvait
+    plus etre coupe une fois parti. Le moteur les applique maintenant pendant la lecture : le
+    fichier continue d'avancer, on ne l'entend plus."""
+    for g in GROUPS:
+        for snd in range(1, 17):
+            off = not (st.sound_audible(g, snd) and st.audible(g))
+            if st.sent_muted.get((g, snd)) != off:
+                SOUND.send('/fuzzy/proto/sound/mute', GROUPS.index(g), snd, int(off))
+                st.sent_muted[(g, snd)] = off
+
+
 def sync_samples(st: State) -> None:
     """Envoie au moteur les samples qui ont change (fichier, ou '' = retour a la synthese)."""
     for key in set(st.samples) | set(st.sent_samples):
@@ -1884,6 +1897,7 @@ def sync_samples(st: State) -> None:
             g, snd = key
             SOUND.send('/fuzzy/proto/sample/loop', GROUPS.index(g), snd, int(val[0]), val[1], val[2])
             st.sent_loops[key] = val
+    sync_mutes(st)                                     # V5i : Mute / Solo pendant la lecture
     # Effets en insert (V5b) : fichier .fzplugin ('' = retirer), puis bypass
     for c in FX_CHAINS:
         if st.sent_fx_off.get(c, False) != st.fx_off[c]:   # V5d : bouton FX de la voie
@@ -1996,6 +2010,7 @@ def engine_sync(st: State, keep_output: bool) -> None:
     st.sent_reverse = {}
     st.sent_fx = {}
     st.sent_fx_off = {}
+    st.sent_muted = {}
     sync_samples(st)
     st.engine_synced = True
     threading.Thread(target=scan_card_types, args=(st,), daemon=True).start()
@@ -3269,9 +3284,11 @@ def handle(st: State, ev: tuple) -> None:
                      or (not st.melodic() and not st.step_mode))     # l'ecran montre deja l'etat
             if 'mute' in st.held:
                 st.sound_muted ^= {key}
+                sync_mutes(st)                       # V5i : coupe aussi ce qui joue deja
                 msg = f"Sound {pad:02d} {st.sound_name(pad)} " + ('muted' if key in st.sound_muted else 'on')
             else:
                 st.sound_solo ^= {key}
+                sync_mutes(st)
                 solo = sorted(k[1] for k in st.sound_solo if k[0] == st.group)
                 msg = ('Solo: ' + ', '.join(f'{k:02d}' for k in solo)) if solo else 'Solo off'
             if not shown:
@@ -3581,8 +3598,10 @@ def handle(st: State, ev: tuple) -> None:
                 duplicate_group(st, g)               # DUPLICATE + groupe + groupe : copier le groupe
             elif 'mute' in st.held:                    # MUTE + groupe : couper / reactiver
                 st.muted ^= {g}
+                sync_mutes(st)                       # V5i : coupe aussi ce qui joue deja
             elif 'solo' in st.held:                  # SOLO + groupe(s) : n'ecouter que ceux-la
                 st.solo ^= {g}
+                sync_mutes(st)
             elif st.link_edit:                       # LINK : lier / delier ce groupe
                 st.link_toggle(g)
             else:
