@@ -6,6 +6,10 @@
 //
 // Fils : charger, ouvrir la fenetre, enregistrer l'etat = fil principal (boucle de messages JUCE) ;
 // notes et calcul du son = moteur audio. Un plugin remplace n'est detruit que 2 s plus tard.
+//
+// V5b (01/12/2026) : effets en insert. Les emplacements 256-323 sont des effets : 17 chaines
+// (groupes 0-15, 16 = master) de 4 effets, emplacement = 256 + chaine x 4 + effet. Ils se
+// chargent, s'ouvrent et s'enregistrent comme les instruments (meme fichier .fzplugin).
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
@@ -32,6 +36,14 @@ struct PluginSlot
 class PluginRack
 {
 public:
+    static constexpr int kSounds = 256;              // instruments : groupe x 16 + son - 1
+    static constexpr int kFxChains = 17;             // effets : groupes 0-15, 16 = master
+    static constexpr int kFxPerChain = 4;
+    static constexpr int kSlots = kSounds + kFxChains * kFxPerChain;
+    static constexpr int kMasterChain = 16;
+    static int fxSlot (int chain, int k) { return kSounds + chain * kFxPerChain + k; }
+    static bool validFx (int chain, int k) { return chain >= 0 && chain < kFxChains && k >= 0 && k < kFxPerChain; }
+
     PluginRack() { juce::addDefaultFormatsToManager (formats); }
     juce::AudioPluginFormatManager formats;
 
@@ -79,7 +91,7 @@ public:
 
     void clear (int slot)
     {
-        if (slot < 0 || slot >= 256 || slots[(size_t) slot].load() == nullptr) return;
+        if (slot < 0 || slot >= kSlots || slots[(size_t) slot].load() == nullptr) return;
         closeEditor (slot);
         files[(size_t) slot] = juce::File();
         swap (slot, nullptr);
@@ -102,7 +114,7 @@ public:
         return ok;
     }
 
-    bool has (int slot) const { return slot >= 0 && slot < 256 && slots[(size_t) slot].load() != nullptr; }
+    bool has (int slot) const { return slot >= 0 && slot < kSlots && slots[(size_t) slot].load() != nullptr; }
 
     // Fenetre du plugin (son interface)
     void openEditor (int slot, const juce::String& title)
@@ -124,7 +136,7 @@ public:
 
     void closeEditor (int slot)
     {
-        if (slot >= 0 && slot < 256 && windows[(size_t) slot] != nullptr)
+        if (slot >= 0 && slot < kSlots && windows[(size_t) slot] != nullptr)
         {
             auto w = std::move (windows[(size_t) slot]);
             w->clearContentComponent();               // l'editeur est detruit avant le plugin
@@ -134,7 +146,7 @@ public:
     // La frequence de la carte son a change : chaque plugin est recree (son etat garde)
     void reprepare (double sampleRate, int maxBlock)
     {
-        for (int i = 0; i < 256; ++i)
+        for (int i = 0; i < kSlots; ++i)
         {
             PluginSlot* s = owned[(size_t) i].get();
             if (s == nullptr || s->rate == sampleRate) continue;
@@ -255,7 +267,43 @@ public:
         return n;
     }
 
-    PluginSlot* get (int slot) const { return slot >= 0 && slot < 256 ? slots[(size_t) slot].load (std::memory_order_acquire) : nullptr; }
+    PluginSlot* get (int slot) const { return slot >= 0 && slot < kSlots ? slots[(size_t) slot].load (std::memory_order_acquire) : nullptr; }
+
+    // --- effets en insert (V5b) ---------------------------------------------------------
+    void setBypass (int slot, bool on) { if (slot >= kSounds && slot < kSlots) bypassed[(size_t) slot].store (on); }
+    bool isBypassed (int slot) const { return slot >= kSounds && slot < kSlots && bypassed[(size_t) slot].load(); }
+
+    // Moteur audio : la chaine a-t-elle un effet qui travaille (charge et pas en bypass) ?
+    bool chainActive (int chain) const
+    {
+        for (int k = 0; k < kFxPerChain; ++k)
+            if (get (fxSlot (chain, k)) != nullptr && ! isBypassed (fxSlot (chain, k)))
+                return true;
+        return false;
+    }
+
+    // Moteur audio : le bus stereo (L, R, n echantillons) passe dans les effets de la chaine, dans
+    // l'ordre 1 -> 4. Un effet en bypass est saute. Un effet mono : sa sortie va a gauche et a droite.
+    void processChain (int chain, float* left, float* right, int n)
+    {
+        for (int k = 0; k < kFxPerChain; ++k)
+        {
+            const int slot = fxSlot (chain, k);
+            PluginSlot* s = get (slot);
+            if (s == nullptr || isBypassed (slot)) continue;
+            const int len = std::min (n, s->buffer.getNumSamples());
+            const int chans = s->buffer.getNumChannels();
+            s->buffer.clear (0, len);
+            s->buffer.copyFrom (0, 0, left, len);
+            if (chans > 1) s->buffer.copyFrom (1, 0, right, len);
+            juce::AudioBuffer<float> view (s->buffer.getArrayOfWritePointers(), chans, len);
+            s->plugin->processBlock (view, s->midi);
+            s->midi.clear();
+            const bool mono = s->plugin->getTotalNumOutputChannels() < 2 || chans < 2;
+            std::copy (s->buffer.getReadPointer (0), s->buffer.getReadPointer (0) + len, left);
+            std::copy (s->buffer.getReadPointer (mono ? 0 : 1), s->buffer.getReadPointer (mono ? 0 : 1) + len, right);
+        }
+    }
     int slotOf (const PluginSlot* s) const
     {
         for (int i = 0; i < 256; ++i) if (slots[(size_t) i].load() == s) return i;
@@ -295,10 +343,11 @@ private:
         own = std::move (made);
     }
 
-    std::array<std::atomic<PluginSlot*>, 256> slots {};
-    std::array<std::unique_ptr<PluginSlot>, 256> owned;
-    std::array<juce::File, 256> files;
-    std::array<std::unique_ptr<Window>, 256> windows;
+    std::array<std::atomic<PluginSlot*>, kSlots> slots {};
+    std::array<std::unique_ptr<PluginSlot>, kSlots> owned;
+    std::array<juce::File, kSlots> files;
+    std::array<std::unique_ptr<Window>, kSlots> windows;
+    std::array<std::atomic<bool>, kSlots> bypassed {};   // effets : bypass (garde au rechargement)
     std::vector<std::pair<std::unique_ptr<PluginSlot>, juce::uint32>> retired;
     bool madeForeground = false;
 };

@@ -76,6 +76,11 @@ public:
     // Plugins (V5a) : fenetre du plugin, etat enregistre dans son fichier .fzplugin
     void editPlugin (int group, int sound) const;
     void savePlugin (int group, int sound, const QString& file) const;
+    // Effets en insert (V5b) : chaine 0-15 = groupe, 16 = master ; effet 0-3
+    void setFx (int chain, int slot, const QString& file) const;   // "" = retirer
+    void setFxBypass (int chain, int slot, bool on) const;
+    void editFx (int chain, int slot) const;
+    void saveFx (int chain, int slot, const QString& file) const;
     // Groupe joue par un instrument MIDI externe : canal 1-16 (0 = sons de l'app)
     void setMidiOutChannel (int group, int channel) { if (group >= 0 && group < 16) midiOutCh[(size_t) group] = channel; }
     int midiOutChannel (int group) const { return group >= 0 && group < 16 ? midiOutCh[(size_t) group].load() : 0; }
@@ -98,6 +103,8 @@ signals:
     void pluginLoaded (int group, int sound, const QString& name, const QString& error);
     void crashed();                               // le moteur s'est arrete tout seul (plantage, souvent un plugin)
     void pluginSaved (int group, int sound, const QString& file, bool ok);
+    void fxLoaded (int chain, int slot, const QString& name, const QString& error);
+    void fxSaved (int chain, int slot, const QString& file, bool ok);
 
 private:
     void send (const QByteArray& packet) const;

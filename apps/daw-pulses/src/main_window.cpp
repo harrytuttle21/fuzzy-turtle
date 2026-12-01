@@ -852,6 +852,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         sentReverse.fill (-1);
     });
     connect (engine, &EngineLink::crashed, this, &MainWindow::restartAfterCrash);
+    connectFx();                                     // effets en insert dans le Mixer (V5b)
     if (opts.engine && ! engine->start (settings.value ("output").toString()))
         engineLabel->setText (engine->error());
 
@@ -1359,7 +1360,7 @@ QWidget* MainWindow::buildMixer()
     panel->setObjectName ("panel");
     auto* col = new QVBoxLayout (panel);
     auto* head = new QHBoxLayout;
-    auto* hint = new QLabel (tr ("drag the white line = volume \u00B7 double-click = 100 \u00B7 M = mute \u00B7 S = solo \u00B7 drag the L / R bar = pan (sticks at the center) \u00B7 double-click or Option + click = center"));
+    auto* hint = new QLabel (tr ("drag the white line = volume \u00B7 double-click = 100 \u00B7 M = mute \u00B7 S = solo \u00B7 drag the L / R bar = pan (sticks at the center) \u00B7 double-click or Option + click = center \u00B7 FX: click = add / open, dot = bypass, right-click = menu"));
     hint->setObjectName ("hint");
     registerHint (hint, "MIXER");
     hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);   // peut retrecir
@@ -3071,6 +3072,7 @@ void MainWindow::newProject()
         state.groupLabel[(size_t) g].clear();
     }
     state.resetSounds();
+    state.clearFx();                                 // nouveau projet : sans effets (V5b)
     syncSamples();
     state.masterVolume = 100;
     bpmBox->setValue (QSettings().value ("general/newBpm", 120).toInt());   // Settings > General
@@ -3918,6 +3920,7 @@ void MainWindow::syncSamples (bool all)
                 sentLoops[i] = key;
             }
         }
+    syncFx (all);                                    // effets en insert (V5b)
 }
 
 void MainWindow::loadSampleDialog (int pad)
@@ -9950,6 +9953,7 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
     // Chaque son plugin : son etat actuel dans NOM.fuzzy/plugins/A-05.fzplugin (le moteur l'ecrit)
     if (! engine->running())
         return true;
+    const bool fxOk = saveFxStates (projectFolder);  // effets en insert (V5b) : FX-A-1.fzplugin...
     QHash<QString, int> waiting;                     // fichier -> son
     for (int g = 0; g < kGroups; ++g)
         for (int p = 1; p <= 16; ++p)
@@ -9963,7 +9967,7 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
             engine->savePlugin (g, p, target);
         }
     if (waiting.isEmpty())
-        return true;
+        return fxOk;
     QEventLoop loop;
     QTimer timeout;
     timeout.setSingleShot (true);
@@ -9989,7 +9993,7 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
     disconnect (conn);
     if (failed || ! waiting.isEmpty())
         QMessageBox::warning (this, tr ("Save Project"), tr ("The settings of %1 plugin(s) could not be saved.").arg (failed + waiting.size()));
-    return failed == 0 && waiting.isEmpty();
+    return fxOk && failed == 0 && waiting.isEmpty();
 }
 
 // --- Le moteur a plante (le plus souvent un plugin) : on le relance avec le projet ----------
@@ -10017,6 +10021,9 @@ void MainWindow::restartAfterCrash()
     bool anyPlugin = false;
     for (const QString& s : state.samples)
         anyPlugin |= plugins::isPluginSound (s);
+    for (const auto& c : state.fxPath)               // effets en insert (V5b) : des plugins aussi
+        for (const QString& f : c)
+            anyPlugin |= ! f.isEmpty();
     if (engineCrashes.size() >= 2 && anyPlugin && ! pluginsSuspended)
     {
         // Deux plantages en une minute : un plugin est sans doute en cause. Relance sans eux.

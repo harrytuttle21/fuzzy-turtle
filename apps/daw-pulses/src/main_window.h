@@ -130,6 +130,18 @@ private:
     // Plugins dont la fenetre a fait planter le moteur : marques, l'appli previent avant de la rouvrir
     void openPluginWindow (int group, int pad, bool askIfRisky = true);
     QString lastWindowPlugin, lastWindowKey;         // fenetre demandee juste avant un plantage ?
+    // Effets en insert (V5b, mixer_fx.cpp) : 4 par groupe et 4 sur le master, dans le Mixer
+    void connectFx();                                // signaux du Mixer et du moteur
+    void syncFx (bool all = false);                  // envoie au moteur les effets qui ont change
+    void chooseFx (int chain, int slot);             // liste des effets coches (Settings > Plugins)
+    void fxMenu (int chain, int slot, const QPoint& where);
+    void setFx (int chain, int slot, const QString& file);
+    void openFxWindow (int chain, int slot, bool askIfRisky = true);
+    bool saveFxStates (const QString& projectFolder);   // etats des effets -> NOM.fuzzy/plugins
+    QString fxChainName (int chain) const;           // "A" ... "H2", "MASTER"
+    std::array<std::array<QString, session::State::kFxSlots>, session::State::kFxChains> sentFx {};
+    std::array<std::array<bool, session::State::kFxSlots>, session::State::kFxChains> sentFxBypass {};
+    int pendingFxWindow = -1;                        // effet dont la fenetre s'ouvre une fois charge
     qint64 lastWindowMs = 0;                    // son dont la fenetre s'ouvre une fois charge          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
 
     // Projets .fuzzy (menu File)

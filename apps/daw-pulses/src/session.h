@@ -116,6 +116,17 @@ struct State
     std::atomic<int> swing { 0 };                        // 0-100 % : une double-croche sur deux plus tard      // mixeur : stereo du groupe (0 G, 64 centre, 127 D)
     std::atomic<int> masterVolume { 100 };
 
+    // Effets en insert (V5b) : 4 par groupe (chaines 0-15) et 4 sur le master (chaine 16).
+    // Chemin du fichier .fzplugin de l'effet ("" = case vide) ; bypass = l'effet ne travaille pas.
+    static constexpr int kFxChains = kGroups + 1, kFxSlots = 4, kMasterFx = kGroups;
+    std::array<std::array<QString, kFxSlots>, kFxChains> fxPath {};
+    std::array<std::array<bool, kFxSlots>, kFxChains> fxBypass {};
+    void clearFx()
+    {
+        for (auto& c : fxPath) for (auto& p : c) p.clear();
+        for (auto& c : fxBypass) c.fill (false);
+    }
+
     // Mute / solo, comme le prototype : un groupe joue s'il n'est pas coupe et, si un solo
     // existe, s'il en fait partie ; un son pareil, mais le solo d'un son vaut dans son groupe.
     std::array<std::atomic<bool>, kGroups> groupMute {}, groupSolo {};
