@@ -2493,7 +2493,7 @@
         {
         },
         {
-            "bypass": false,
+            "bypass": true,
             "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-MASTER-2.fzplugin"
         },
         {

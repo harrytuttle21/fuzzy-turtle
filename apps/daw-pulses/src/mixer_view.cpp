@@ -1,6 +1,8 @@
 // Fuzzy John DAW Pulses — mixeur. Licence : GPLv3.
 #include "mixer_view.h"
 
+#include "session.h"
+
 #include <QMouseEvent>
 #include <QPainter>
 #include <QWheelEvent>
@@ -130,11 +132,40 @@ double MixerView::stripLeft (int strip) const
 QRectF MixerView::meterRect (int strip) const
 {
     const double w = soundsMode ? width() / 16.0 : width() / 9.4;
-    return { stripLeft (strip) + w * 0.28, 22.0, w * 0.44, height() - 92.0 - fxArea() };
+    const double top = soundsMode ? 38.0 : 22.0;        // Sounds : nom du son + instrument
+    return { stripLeft (strip) + w * 0.28, top, w * 0.44, height() - top - 62.0 - fxArea() - rackArea() };
+}
+
+int MixerView::chainOf (int strip) const
+{
+    if (soundsMode)                                      // V5g : une chaine d'effets par son
+        return session::State::soundFxChain (st.group, strip + 1);
+    const int g = groupOf (strip);
+    return g < 0 ? session::State::kMasterFx : g;
+}
+
+// Vue Sounds : la ligne « FX 2 » sous la voie ; un clic ouvre le rack de ce son en bas
+QRectF MixerView::fxLineRect (int strip) const
+{
+    const QRectF m = meterRect (strip);
+    const double w = width() / 16.0;
+    return { stripLeft (strip) + 3, m.bottom() + 46, std::max (20.0, w - 6), 16.0 };
+}
+
+QRectF MixerView::rackCloseRect() const
+{
+    return { width() - 22.0, height() - 30.0, 16.0, 20.0 };
 }
 
 QRectF MixerView::fxRect (int strip, int slot) const
 {
+    if (soundsMode)
+    {   // V5g : le rack du son ouvert, en bas sur toute la largeur (noms entiers)
+        if (strip != fxOpenSound)
+            return {};
+        const double x0 = 96, w = (width() - x0 - 28) / kFxRows;
+        return { x0 + slot * w + 2, height() - 30.0, w - 6, 20.0 };
+    }
     const double w = width() / 9.4;
     const double y = meterRect (strip).bottom() + 60 + slot * 16.0;
     return { stripLeft (strip) + 3, y, std::max (20.0, w - 6), 14.0 };
@@ -152,7 +183,7 @@ bool MixerView::fxAt (const QPointF& p, int& strip, int& slot) const
         return false;
     for (int s = 0; s < total(); ++s)
         for (int k = 0; k < kFxRows; ++k)
-            if (fxRect (s, k).adjusted (0, -1, 0, 1).contains (p))
+            if (! fxRect (s, k).isEmpty() && fxRect (s, k).adjusted (0, -1, 0, 1).contains (p))
             {
                 strip = s;
                 slot = k;
@@ -165,7 +196,7 @@ QRectF MixerView::buttonRect (int strip, int which) const
 {
     const QRectF m = meterRect (strip);
     const double w = soundsMode ? width() / 16.0 : width() / 9.4;
-    const double bw = std::min (22.0, w * 0.32), y = m.bottom() + 6;
+    const double bw = std::min (22.0, (w - (soundsMode ? 14.0 : 6.0)) / 3.0), y = m.bottom() + 6;
     if (groupOf (strip) < 0)                                // master : le bouton FX seul, centre
         return { m.center().x() - bw / 2, y, bw, 18.0 };
     const double left = m.center().x() - (3 * bw + 4) / 2;
@@ -175,7 +206,7 @@ QRectF MixerView::buttonRect (int strip, int which) const
 QRectF MixerView::panRect (int strip) const
 {
     const QRectF m = meterRect (strip);
-    const double w = std::min (64.0, (soundsMode ? width() / 16.0 : width() / 9.4) * 0.8);
+    const double w = std::min (64.0, (soundsMode ? width() / 16.0 : width() / 9.4) * (soundsMode ? 0.72 : 0.8));
     return { m.center().x() - w / 2, m.bottom() + 30, w, 12.0 };
 }
 
@@ -220,6 +251,35 @@ void MixerView::paintEvent (QPaintEvent*)
     QFont f = font();
     f.setPixelSize (11);
     g.setFont (f);
+    // V5g, vue Sounds : le bandeau du bas porte le rack du son ouvert (noms entiers)
+    if (soundsMode && fxName)
+    {
+        const QRectF band (0, height() - 34.0, (double) width(), 34.0);
+        g.setPen (Qt::NoPen);
+        g.setBrush (QColor (16, 16, 20));
+        g.drawRect (band);
+        g.setPen (QColor (44, 44, 52));
+        g.drawLine (band.topLeft(), band.topRight());
+        QFont small = f;
+        small.setPixelSize (10);
+        g.setFont (small);
+        if (fxOpenSound < 0)
+        {
+            g.setPen (QColor (95, 95, 105));
+            g.drawText (band, Qt::AlignCenter, tr ("Click the FX line of a sound to open its effects"));
+        }
+        else
+        {
+            g.setPen (QColor (Qt::white));
+            g.drawText (QRectF (8, height() - 30.0, 86, 20), Qt::AlignVCenter | Qt::AlignLeft,
+                        QString ("%1-%2  FX").arg (groupName (st.group)).arg (fxOpenSound + 1, 2, 10, QChar ('0')));
+            const QRectF c = rackCloseRect();        // croix de fermeture
+            g.setPen (QPen (QColor (130, 130, 140), 1.5));
+            g.drawLine (QPointF (c.left() + 4, c.top() + 6), QPointF (c.right() - 4, c.bottom() - 6));
+            g.drawLine (QPointF (c.right() - 4, c.top() + 6), QPointF (c.left() + 4, c.bottom() - 6));
+        }
+        g.setFont (f);
+    }
     for (int s = 0; s < total(); ++s)
     {
         const int grp = groupOf (s);
@@ -235,6 +295,17 @@ void MixerView::paintEvent (QPaintEvent*)
             g.setPen (s + 1 == st.sound ? QColor (Qt::white) : color);
             g.drawText (QRectF (r.center().x() - nameW / 2, 2, nameW, 16), Qt::AlignCenter,
                         g.fontMetrics().elidedText (QString ("%1 %2").arg (s + 1).arg (name), Qt::ElideRight, (int) nameW));
+            // V5g : l'instrument charge sur la voie (plugin, instrument, sample)
+            if (soundSource)
+            {
+                QFont small = f;
+                small.setPixelSize (10);
+                g.setFont (small);
+                g.setPen (QColor (120, 120, 130));
+                g.drawText (QRectF (r.center().x() - nameW / 2, 18, nameW, 14), Qt::AlignCenter,
+                            g.fontMetrics().elidedText (soundSource (s + 1), Qt::ElideRight, (int) nameW));
+                g.setFont (f);
+            }
         }
         else
         {
@@ -278,14 +349,21 @@ void MixerView::paintEvent (QPaintEvent*)
             if (r.left() - 26 > stripLeft (s) - 2)
                 g.drawText (QRectF (r.left() - 28, my - 7, 22, 14), Qt::AlignRight | Qt::AlignVCenter, QString::number (mark));
         }
-        // Volume : le petit trait blanc
+        // Volume : le petit trait blanc. Sa valeur s'affiche pendant qu'on le deplace (V5g :
+        // la ligne de chiffres sous les voies a disparu, elle prenait de la place pour rien).
         const int vol = volumeOf (s);
         const double vy = r.bottom() - r.height() * vol / 127.0;
         g.setPen (QPen (Qt::white, 2));
         g.drawLine (QPointF (r.left() - 5, vy), QPointF (r.right() + 5, vy));
-        // Valeur sous la voie, centree
-        g.setPen (QColor (180, 180, 186));
-        g.drawText (QRectF (r.center().x() - 30, height() - 20, 60, 16), Qt::AlignCenter, QString::number (vol));
+        if (dragging == s && ! panDrag)
+        {
+            const QRectF box (r.center().x() - 20, std::max (2.0, vy - 18), 40, 15);
+            g.setPen (Qt::NoPen);
+            g.setBrush (QColor (0, 0, 0, 190));
+            g.drawRoundedRect (box, 3, 3);
+            g.setPen (QColor (245, 245, 250));
+            g.drawText (box, Qt::AlignCenter, QString::number (vol));
+        }
         // Boutons M (mute) et S (solo) des groupes
         if (grp >= 0)
             for (const bool solo : { false, true })
@@ -300,7 +378,7 @@ void MixerView::paintEvent (QPaintEvent*)
             }
         // Bouton FX (V5d) : toute la chaine court-circuitee. Eteint et pale si la voie n'a aucun
         // effet. Rouge quand les effets sont coupes, comme le M d'un groupe muet.
-        if (! soundsMode && fxName)
+        if (fxName && (grp >= 0 || ! soundsMode))
         {
             const int chain = chainOf (s);
             bool any = false;
@@ -334,9 +412,12 @@ void MixerView::paintEvent (QPaintEvent*)
             g.drawLine (QPointF (cx, pr.top() + 1), QPointF (cx, pr.bottom() - 1));
             g.setPen (QPen (Qt::white, 2));
             g.drawLine (QPointF (px, pr.top() - 2), QPointF (px, pr.bottom() + 2));
-            g.setPen (QColor (120, 120, 130));
-            g.drawText (QRectF (pr.left() - 12, pr.top() - 2, 10, 16), Qt::AlignCenter, "L");
-            g.drawText (QRectF (pr.right() + 2, pr.top() - 2, 10, 16), Qt::AlignCenter, "R");
+            if (! soundsMode)                            // 16 voies : pas la place pour L et R
+            {
+                g.setPen (QColor (120, 120, 130));
+                g.drawText (QRectF (pr.left() - 12, pr.top() - 2, 10, 16), Qt::AlignCenter, "L");
+                g.drawText (QRectF (pr.right() + 2, pr.top() - 2, 10, 16), Qt::AlignCenter, "R");
+            }
             if (panDrag && dragging == s)                    // valeur pendant qu'on tire : C, L 20, R 35
             {
                 g.setPen (QColor (245, 201, 160));
@@ -344,8 +425,28 @@ void MixerView::paintEvent (QPaintEvent*)
                             pan == 64 ? QString ("C") : pan < 64 ? QString ("L %1").arg (64 - pan) : QString ("R %1").arg (pan - 64));
             }
         }
+        // V5g, vue Sounds : une ligne « FX 2 » par son ; un clic ouvre son rack en bas
+        if (soundsMode && fxName)
+        {
+            const int chain = chainOf (s);
+            int count = 0;
+            for (int k = 0; k < kFxRows; ++k)
+                count += fxName (chain, k).isEmpty() ? 0 : 1;
+            const QRectF lr = fxLineRect (s);
+            const bool open = s == fxOpenSound;
+            QFont small = f;
+            small.setPixelSize (10);
+            g.setFont (small);
+            g.setPen (open ? QColor (Qt::white) : QColor (52, 52, 62));
+            g.setBrush (count > 0 ? QColor (30, 30, 38) : QColor (18, 18, 22));
+            g.drawRoundedRect (lr, 3, 3);
+            g.setPen (count > 0 ? (st.fxChainOff[(size_t) chain] ? QColor (210, 120, 110) : color)
+                                : QColor (80, 80, 90));
+            g.drawText (lr, Qt::AlignCenter, count > 0 ? QString ("FX %1").arg (count) : QString ("FX"));
+            g.setFont (f);
+        }
         // Effets en insert (V5b) : 4 cases ; vide = « + FX », sinon le nom et le bouton bypass
-        if (! soundsMode && fxName)
+        if (fxName)
         {
             QFont small = f;
             small.setPixelSize (10);
@@ -354,6 +455,8 @@ void MixerView::paintEvent (QPaintEvent*)
             for (int k = 0; k < kFxRows; ++k)
             {
                 const QRectF fr = fxRect (s, k);
+                if (fr.isEmpty())
+                    continue;                            // vue Sounds : seul le son ouvert a son rack
                 if (fxDragging && s == fxPressStrip && k == fxDropSlot && k != fxPressSlot)
                 {   // place d'arrivee pendant le glisser
                     g.setPen (QPen (grp < 0 ? kAccent : color, 2));
@@ -408,7 +511,13 @@ void MixerView::mousePressEvent (QMouseEvent* e)
         }
         return;
     }
-    if (soundsMode && e->position().y() < 20 && soundClicked)   // nom du son : il passe au clavier
+    if (soundsMode && fxName && fxOpenSound >= 0 && rackCloseRect().adjusted (-4, -4, 4, 4).contains (e->position()))
+    {
+        fxOpenSound = -1;                                // V5g : fermer le rack du son
+        update();
+        return;
+    }
+    if (soundsMode && e->position().y() < 34 && soundClicked)   // nom du son : il passe au clavier
     {
         const int s = (int) (e->position().x() / (width() / 16.0));
         if (s >= 0 && s < 16)
@@ -425,7 +534,15 @@ void MixerView::mousePressEvent (QMouseEvent* e)
                 update();
                 return;
             }
-    if (! soundsMode && fxName)                          // bouton FX de la voie (V5d)
+    if (soundsMode && fxName)                            // V5g : ligne « FX 2 » d'un son
+        for (int strip = 0; strip < strips(); ++strip)
+            if (fxLineRect (strip).contains (e->position()))
+            {
+                fxOpenSound = fxOpenSound == strip ? -1 : strip;
+                update();
+                return;
+            }
+    if (fxName)                                          // bouton FX de la voie (V5d)
         for (int strip = 0; strip < total(); ++strip)
             if (buttonRect (strip, 2).contains (e->position()))
             {
@@ -503,7 +620,7 @@ void MixerView::mouseDoubleClickEvent (QMouseEvent* e)
 
 void MixerView::wheelEvent (QWheelEvent* e)
 {
-    if (! soundsMode && e->position().y() > meterRect (0).bottom() + 56)   // zone des effets
+    if (e->position().y() > meterRect (0).bottom() + (soundsMode ? 44 : 56))   // boutons, pan, effets
         return;
     const int s = stripAt (e->position().x());
     if (s < 0)

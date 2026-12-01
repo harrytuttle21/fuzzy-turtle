@@ -232,6 +232,7 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                     lo["sp"] = true;                 // boucle SP : un appui = marche, un appui = arret
                 sd["loop"] = lo;
             }
+            writeFx (sd, "fx", state, session::State::soundFxChain (g, s));   // effets du son (V5g)
             if (! sd.isEmpty() || sounds.contains (QString::number (s)))
                 sounds[QString::number (s)] = sd;
         }
@@ -400,6 +401,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             state.releaseMs[i] = std::clamp (env["release"].toInt (150), 5, 5000);
             state.loopStart[i] = (float) std::clamp (loop["start"].toDouble (0), 0.0, 1.0);
             state.loopEnd[i] = (float) std::clamp (loop["end"].toDouble (1), 0.0, 1.0);
+            readFx (sd, "fx", state, session::State::soundFxChain (g, s));   // effets du son (V5g)
         }
         // Tous les patterns du groupe ; le pattern choisi (« current ») existe toujours
         sequencer.selectPattern (g, 0, false);         // on repart de rien

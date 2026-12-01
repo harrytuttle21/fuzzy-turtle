@@ -1278,6 +1278,10 @@
             ],
             "sounds": {
                 "1": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    }
                 },
                 "10": {
                 },
@@ -1314,7 +1318,7 @@
                 "9": {
                 }
             },
-            "volume": 100
+            "volume": 74
         },
         "A2": {
             "current": 0,
@@ -1607,8 +1611,9 @@
                 {
                 }
             ],
+            "fx_off": true,
             "name": "CHORD",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -2245,28 +2250,66 @@
             ],
             "sounds": {
                 "1": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "loop": {
+                        "end": 1,
+                        "on": true,
+                        "sp": true,
+                        "start": 0
+                    },
+                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-steelyvibe-what-the-hell-happened.wav"
                 },
                 "10": {
                 },
                 "11": {
+                    "params": [
+                        91,
+                        64,
+                        64,
+                        90
+                    ],
+                    "volume": 91
                 },
                 "12": {
                 },
                 "13": {
                 },
                 "14": {
+                    "params": [
+                        97,
+                        64,
+                        64,
+                        90
+                    ],
+                    "volume": 97
                 },
                 "15": {
                 },
                 "16": {
                 },
                 "2": {
+                    "envelope": {
+                        "mode": "AUDIO",
+                        "release": 150
+                    },
+                    "polyphony": 2,
+                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-steelyvibe-what-the-hell-happened-part-2.wav"
                 },
                 "3": {
+                    "envelope": {
+                        "mode": "AUDIO",
+                        "release": 150
+                    },
+                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-pallaso-before-you-hate-me.wav"
                 },
                 "4": {
+                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-mikematta-acapella-80-bpm-key-f-ethereal.wav"
                 },
                 "5": {
+                    "synth": "Kick"
                 },
                 "6": {
                 },

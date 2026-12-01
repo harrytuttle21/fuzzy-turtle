@@ -26,8 +26,10 @@ public:
     // Effets en insert (V5b), voies des groupes : 4 cases sous chaque voie et sous le master.
     // chaine 0-15 = groupe, 16 = master ; nom de l'effet ("" = case vide)
     std::function<QString (int, int)> fxName;
-    QSize sizeHint() const override { return { 460, soundsMode ? 220 : 300 }; }
-    QSize minimumSizeHint() const override { return { 300, soundsMode ? 150 : 230 }; }
+    // Nom de l'instrument charge sur un son (vue Sounds) : "" = rien
+    std::function<QString (int)> soundSource;
+    QSize sizeHint() const override { return { 460, soundsMode ? 260 : 300 }; }
+    QSize minimumSizeHint() const override { return { 300, soundsMode ? 200 : 230 }; }
 
 signals:
     void volumeChanged();                                   // un volume (ou un pan) a bouge
@@ -69,8 +71,12 @@ private:
     void applyLevels (const std::array<float, 17>& peaks);
     // Effets (V5b)
     static constexpr int kFxRows = 4;
-    double fxArea() const { return soundsMode ? 0.0 : 76.0; }   // hauteur gardee sous les voies
-    int chainOf (int strip) const { const int g = groupOf (strip); return g < 0 ? 16 : g; }
+    double fxArea() const { return soundsMode ? 22.0 : 76.0; }   // hauteur gardee sous les voies
+    double rackArea() const { return soundsMode ? 36.0 : 0.0; }  // bandeau du son deplie (V5g)
+    int chainOf (int strip) const;
+    int fxOpenSound = -1;                                   // Sounds : son dont le rack est ouvert
+    QRectF fxLineRect (int strip) const;                    // ligne « FX 2 » d'un son
+    QRectF rackCloseRect() const;
     QRectF fxRect (int strip, int slot) const;              // case entiere
     QRectF fxBypassRect (int strip, int slot) const;        // bouton bypass (a droite)
     bool fxAt (const QPointF& p, int& strip, int& slot) const;
