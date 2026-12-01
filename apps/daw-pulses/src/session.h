@@ -121,10 +121,19 @@ struct State
     static constexpr int kFxChains = kGroups + 1, kFxSlots = 4, kMasterFx = kGroups;
     std::array<std::array<QString, kFxSlots>, kFxChains> fxPath {};
     std::array<std::array<bool, kFxSlots>, kFxChains> fxBypass {};
+    // V5d : bouton FX de la voie — toute la chaine court-circuitee (les effets restent en place)
+    std::array<bool, kFxChains> fxChainOff {};
     void clearFx()
     {
         for (auto& c : fxPath) for (auto& p : c) p.clear();
         for (auto& c : fxBypass) c.fill (false);
+        fxChainOff.fill (false);
+    }
+    bool hasFx (int chain) const
+    {
+        for (const auto& p : fxPath[(size_t) chain])
+            if (! p.isEmpty()) return true;
+        return false;
     }
 
     // Mute / solo, comme le prototype : un groupe joue s'il n'est pas coupe et, si un solo

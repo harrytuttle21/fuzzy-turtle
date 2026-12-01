@@ -4,6 +4,7 @@
 #pragma once
 #include "session.h"
 
+#include <QPointF>
 #include <QTimer>
 #include <QWidget>
 
@@ -34,6 +35,8 @@ signals:
     void fxClicked (int chain, int slot);                   // case d'effet : vide = choisir, sinon fenetre
     void fxBypassClicked (int chain, int slot);             // petit bouton a droite de la case
     void fxMenuRequested (int chain, int slot, const QPoint& global);   // clic droit
+    void fxChainToggled (int chain);                        // bouton FX : toute la chaine (V5d)
+    void fxMoved (int chain, int from, int to);             // effet glisse a une autre place (V5d)
 
 protected:
     void paintEvent (QPaintEvent*) override;
@@ -46,7 +49,9 @@ protected:
 private:
     int stripAt (double x) const;                           // 0-7 voies, 8 = master, -1 = rien
     QRectF meterRect (int strip) const;
-    QRectF buttonRect (int strip, bool solo) const;         // boutons M et S sous la voie
+    // Boutons sous la voie : 0 = M (mute), 1 = S (solo), 2 = FX (V5d : toute la chaine d'effets).
+    // Le master n'a que le bouton FX, centre.
+    QRectF buttonRect (int strip, int which) const;
     QRectF panRect (int strip) const;                       // pan gauche / droite (sous M et S)
     void setPanFromX (int strip, double x);
     bool panDrag = false;
@@ -69,6 +74,11 @@ private:
     QRectF fxRect (int strip, int slot) const;              // case entiere
     QRectF fxBypassRect (int strip, int slot) const;        // bouton bypass (a droite)
     bool fxAt (const QPointF& p, int& strip, int& slot) const;
+    // Glisser-deposer d'un effet dans sa voie (V5d) : on attend le relachement pour savoir si
+    // c'est un clic (ouvrir la fenetre) ou un deplacement.
+    int fxPressStrip = -1, fxPressSlot = -1, fxDropSlot = -1;
+    bool fxDragging = false;
+    QPointF fxPressPos;
 
     session::State& st;
     std::array<float, 17> hold {};                          // trait de crete (reste ~1 s)

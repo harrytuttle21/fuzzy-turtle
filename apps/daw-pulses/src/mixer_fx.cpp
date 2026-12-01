@@ -24,9 +24,11 @@
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QFile>
 #include <QSettings>
 #include <QStatusBar>
 #include <QTimer>
+#include <QUuid>
 #include <QVBoxLayout>
 
 using session::State;
@@ -61,11 +63,14 @@ void MainWindow::connectFx()
         mixer->update();
     });
     connect (mixer, &MixerView::fxMenuRequested, this, &MainWindow::fxMenu);
+    connect (mixer, &MixerView::fxChainToggled, this, &MainWindow::toggleFxChain);
+    connect (mixer, &MixerView::fxMoved, this, &MainWindow::moveFx);
 
     connect (engine, &EngineLink::stopped, this, [this]
     {
         for (auto& c : sentFx) for (auto& p : c) p.clear();   // un moteur relance n'a plus d'effet
         for (auto& c : sentFxBypass) c.fill (false);
+        sentFxChainOff.fill (false);
     });
     connect (engine, &EngineLink::fxLoaded, this, [this] (int chain, int slot, const QString& name, const QString& error)
     {
@@ -95,6 +100,14 @@ void MainWindow::syncFx (bool all)
     if (! engine->running())
         return;
     for (int c = 0; c < State::kFxChains; ++c)
+    {
+        // V5d : bouton FX de la voie (toute la chaine court-circuitee)
+        const bool chainOff = ! pluginsSuspended && state.fxChainOff[(size_t) c];
+        if (all || sentFxChainOff[(size_t) c] != chainOff)
+        {
+            engine->setFxChainOff (c, chainOff);
+            sentFxChainOff[(size_t) c] = chainOff;
+        }
         for (int k = 0; k < State::kFxSlots; ++k)
         {
             // (plugins suspendus apres des plantages : l'effet reste dans le projet, mais ne tourne pas)
@@ -114,6 +127,106 @@ void MainWindow::syncFx (bool all)
                 sentFxBypass[(size_t) c][(size_t) k] = bypass;
             }
         }
+    }
+}
+
+void MainWindow::toggleFxChain (int chain)
+{
+    bool& off = state.fxChainOff[(size_t) chain];
+    off = ! off;
+    syncFx();
+    mixer->update();
+    statusBar()->showMessage (off ? tr ("%1: effects bypassed").arg (fxChainName (chain))
+                                  : tr ("%1: effects on").arg (fxChainName (chain)), 2000);
+}
+
+void MainWindow::moveFx (int chain, int from, int to)
+{
+    // L'effet change de place dans sa voie. Le moteur deplace le plugin tel quel (ses reglages
+    // sont gardes, le son ne se coupe pas) : on bouge les memes cases ici et dans ce qu'il a recu.
+    if (from == to || from < 0 || to < 0 || from >= State::kFxSlots || to >= State::kFxSlots)
+        return;
+    const auto shift = [&] (auto& array)
+    {
+        auto held = array[(size_t) from];
+        const int step = from < to ? 1 : -1;
+        for (int k = from; k != to; k += step)
+            array[(size_t) k] = array[(size_t) (k + step)];
+        array[(size_t) to] = held;
+    };
+    shift (state.fxPath[(size_t) chain]);
+    shift (state.fxBypass[(size_t) chain]);
+    shift (sentFx[(size_t) chain]);
+    shift (sentFxBypass[(size_t) chain]);
+    engine->moveFx (chain, from, to);
+    mixer->update();
+}
+
+void MainWindow::copyFx (int chain, int slot)
+{
+    // Copie = les reglages du moment : le moteur ecrit l'etat actuel dans un fichier a part.
+    const QString source = state.fxPath[(size_t) chain][(size_t) slot];
+    if (source.isEmpty())
+        return;
+    const QString dir = QDir::homePath() + "/.config/fuzzy-turtle/plugin-sounds";
+    QDir().mkpath (dir);
+    const QString target = dir + "/clipboard-" + QUuid::createUuid().toString (QUuid::WithoutBraces) + ".fzplugin";
+    bool ok = false;
+    if (engine->running() && ! sentFx[(size_t) chain][(size_t) slot].isEmpty())
+    {
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot (true);
+        connect (&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+        auto conn = connect (engine, &EngineLink::fxSaved, &loop, [&] (int, int, const QString& file, bool saved)
+        {
+            if (file != target)
+                return;
+            ok = saved;
+            loop.quit();
+        });
+        engine->saveFx (chain, slot, target);
+        timeout.start (3000);
+        loop.exec();
+        disconnect (conn);
+    }
+    if (! ok)                                        // moteur absent ou refus : le fichier tel quel
+    {
+        QFile::remove (target);
+        ok = QFile::copy (source, target);
+    }
+    if (! ok)
+    {
+        statusBar()->showMessage (tr ("The effect could not be copied."), 4000);
+        return;
+    }
+    fxClipFile = target;
+    fxClipName = plugins::nameOf (source);
+    fxClipBypass = state.fxBypass[(size_t) chain][(size_t) slot];
+    statusBar()->showMessage (tr ("%1 copied").arg (fxClipName), 3000);
+}
+
+void MainWindow::pasteFx (int chain, int slot)
+{
+    if (fxClipFile.isEmpty() || ! QFile::exists (fxClipFile))
+    {
+        statusBar()->showMessage (tr ("No effect copied yet."), 3000);
+        return;
+    }
+    // Chaque collage est un effet a part : une copie du fichier, avec ses propres reglages ensuite
+    const QString dir = QDir::homePath() + "/.config/fuzzy-turtle/plugin-sounds";
+    QDir().mkpath (dir);
+    const QString target = dir + "/" + QUuid::createUuid().toString (QUuid::WithoutBraces) + ".fzplugin";
+    if (! QFile::copy (fxClipFile, target))
+    {
+        statusBar()->showMessage (tr ("The effect could not be pasted."), 4000);
+        return;
+    }
+    setFx (chain, slot, target);
+    state.fxBypass[(size_t) chain][(size_t) slot] = fxClipBypass;
+    syncFx();
+    mixer->update();
+    statusBar()->showMessage (tr ("%1 pasted on %2 (%3)").arg (fxClipName, fxChainName (chain)).arg (slot + 1), 3000);
 }
 
 void MainWindow::setFx (int chain, int slot, const QString& file)
@@ -194,6 +307,19 @@ void MainWindow::fxMenu (int chain, int slot, const QPoint& where)
             syncFx();
             mixer->update();
         });
+        menu.addSeparator();
+        // Ordre des effets (V5d) : aussi en glissant une case sur une autre dans la voie
+        auto* up = menu.addAction (tr ("Move Up"), this, [this, chain, slot] { moveFx (chain, slot, slot - 1); });
+        up->setEnabled (slot > 0);
+        auto* down = menu.addAction (tr ("Move Down"), this, [this, chain, slot] { moveFx (chain, slot, slot + 1); });
+        down->setEnabled (slot + 1 < State::kFxSlots);
+        menu.addSeparator();
+        menu.addAction (tr ("Copy"), this, [this, chain, slot] { copyFx (chain, slot); });
+    }
+    auto* paste = menu.addAction (tr ("Paste"), this, [this, chain, slot] { pasteFx (chain, slot); });
+    paste->setEnabled (! fxClipFile.isEmpty());
+    if (loaded)
+    {
         menu.addSeparator();
         menu.addAction (tr ("Replace..."), this, [this, chain, slot] { chooseFx (chain, slot); });
         menu.addAction (tr ("Remove"), this, [this, chain, slot] { setFx (chain, slot, {}); });

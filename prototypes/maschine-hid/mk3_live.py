@@ -566,7 +566,9 @@ class State:
         self.sent_reverse: dict = {}
         self.sent_loops: dict = {}             # boucles deja envoyees au moteur
         self.fx = {c: [None] * FX_SLOTS for c in FX_CHAINS}   # effets en insert (V5b, DAW Pulses)
+        self.fx_off = {c: False for c in FX_CHAINS}   # V5d : toute la chaine court-circuitee
         self.sent_fx: dict = {}                # (chaine, effet) -> (fichier, bypass) deja envoye
+        self.sent_fx_off: dict = {}            # V5d : chaines deja envoyees
         self.browse = None                     # PLUG-IN : liste ouverte ('kit' / 'synth' / None)
         self.kit_sel = 0
         self.synth_sel = 0
@@ -1137,9 +1139,13 @@ def draw_mixer(st: State, half: int) -> Image.Image:
     if half == 0:                                    # boutons 3 TRACKER, 4 PAN
         header(d, '' if st.mix_fx else f"{'PAN' if st.mix_pan else 'MIXER'}  {what}", '', neutral)
         keys = None if not st.melodic() else (34, 34, 40)
-        if st.mix_fx:                                # vue FX : 1 BYPASS de l'effet choisi
-            softkey(d, st, 0, 'BYPASS', False, keys)
-        softkey(d, st, 1, 'FX', st.mix_fx, keys)
+        if st.mix_fx:                                # vue FX : 1 BYPASS, Shift = chaines entieres
+            shifted = 'shift' in st.held
+            softkey(d, st, 0, 'GRP OFF' if shifted else 'BYPASS', shifted and st.fx_off[st.fx_sel[0]], keys)
+        if st.mix_fx and 'shift' in st.held:
+            softkey(d, st, 1, 'MST OFF', st.fx_off['MASTER'], keys)
+        else:
+            softkey(d, st, 1, 'FX', st.mix_fx, keys)
         softkey(d, st, 2, 'TRACKER', False, keys)
         softkey(d, st, 3, 'PAN', st.mix_pan, keys)
     else:
@@ -1194,11 +1200,17 @@ def draw_mixer_fx(st: State, half: int, img, d) -> Image.Image:
     """MIXER > FX : les 4 effets de chaque groupe (gris = bypass) ; l'encodeur choisit l'effet."""
     if half == 1:                                    # effets du master (en bas de l'ecran droit)
         names = [fx_name(e['file']) + (' (off)' if e['bypass'] else '') for e in st.fx['MASTER'] if e]
-        d.text((8, 248), 'MASTER FX: ' + (', '.join(names) if names else '-'), font=font(12), fill=(170, 170, 170))
+        off = st.fx_off['MASTER']
+        d.text((8, 248), ('MASTER FX BYPASS: ' if off else 'MASTER FX: ') + (', '.join(names) if names else '-'),
+               font=font(12), fill=(210, 90, 80) if off else (170, 170, 170))
     for k, g in enumerate(fx_channels(st)[half * 4: half * 4 + 4]):
         x = k * 120
         col = hue_rgb(st.group_hue[g])
-        d.text((x + 60 - d.textlength(f'Group {g}', font=font(13)) / 2, 34), f'Group {g}', font=font(13), fill='white')
+        # chaine coupee (bouton FX de la voie, V5d) : nom du groupe en rouge
+        chain_off = st.fx_off[g] and any(st.fx[g])
+        title = f'Group {g} OFF' if chain_off else f'Group {g}'
+        d.text((x + 60 - d.textlength(title, font=font(13)) / 2, 34), title, font=font(13),
+               fill=(210, 90, 80) if chain_off else 'white')
         for slot in range(FX_SLOTS):
             e = st.fx[g][slot]
             y = 58 + slot * 46
@@ -1212,9 +1224,10 @@ def draw_mixer_fx(st: State, half: int, img, d) -> Image.Image:
             f = font(13)
             while name and d.textlength(name, font=f) > 98:
                 name = name[:-2] + '.'
-            d.text((x + 12, y + 4), name, font=f, fill=(110, 110, 118) if e['bypass'] else 'white')
+            dim = e['bypass'] or chain_off               # chaine coupee : tout s'eteint
+            d.text((x + 12, y + 4), name, font=f, fill=(110, 110, 118) if dim else 'white')
             d.text((x + 12, y + 22), 'BYPASS' if e['bypass'] else 'ON', font=font(11),
-                   fill=(150, 150, 158) if e['bypass'] else col)
+                   fill=(150, 150, 158) if dim else col)
     return img
 
 
@@ -1228,6 +1241,29 @@ def fx_toggle_bypass(st: State) -> None:
     e['bypass'] = not e['bypass']
     sync_samples(st)
     st.toast = (f"{fx_name(e['file'])}: {'BYPASS' if e['bypass'] else 'ON'}", time.monotonic() + 2)
+
+
+def fx_toggle_chain(st: State, chain: str) -> None:
+    """MIXER > FX > Shift + bouton 1 (groupe choisi) ou 2 (master) : toute la chaine coupee."""
+    if not any(st.fx[chain]):
+        st.toast = (f'{chain}: no effect', time.monotonic() + 2)
+        return
+    st.fx_off[chain] = not st.fx_off[chain]
+    sync_samples(st)
+    st.toast = (f"{chain} FX: {'BYPASS' if st.fx_off[chain] else 'ON'}", time.monotonic() + 2)
+
+
+def fx_move(st: State, chain: str, frm: int, to: int) -> None:
+    """V5d : l'effet change de place dans sa chaine (le moteur garde le plugin et ses reglages)."""
+    if frm == to or not 0 <= to < FX_SLOTS or not st.fx[chain][frm]:
+        return
+    chainlist = st.fx[chain]
+    chainlist.insert(to, chainlist.pop(frm))
+    SOUND.send('/fuzzy/proto/fx/move', fx_chain_index(chain), frm, to)
+    for k in range(FX_SLOTS):                        # ce que le moteur a : meme ordre, sans recharger
+        e = chainlist[k]
+        st.sent_fx[(chain, k)] = (e['file'], e['bypass']) if e else ('', False)
+    st.fx_sel = (chain, to)
 
 
 # --- SETTINGS : 4 onglets (boutons 1-4) ---------------------------------------------
@@ -1815,6 +1851,9 @@ def sync_samples(st: State) -> None:
             st.sent_loops[key] = val
     # Effets en insert (V5b) : fichier .fzplugin ('' = retirer), puis bypass
     for c in FX_CHAINS:
+        if st.sent_fx_off.get(c) != st.fx_off[c]:      # V5d : bouton FX de la voie
+            SOUND.send('/fuzzy/proto/fx/chain', fx_chain_index(c), int(st.fx_off[c]))
+            st.sent_fx_off[c] = st.fx_off[c]
         for k in range(FX_SLOTS):
             e = st.fx[c][k]
             val = (e['file'], e['bypass']) if e else ('', False)
@@ -1921,6 +1960,7 @@ def engine_sync(st: State, keep_output: bool) -> None:
     st.sent_loops = {}
     st.sent_reverse = {}
     st.sent_fx = {}
+    st.sent_fx_off = {}
     sync_samples(st)
     st.engine_synced = True
     threading.Thread(target=scan_card_types, args=(st,), daemon=True).start()
@@ -3391,7 +3431,9 @@ def handle(st: State, ev: tuple) -> None:
             st.set_tab = 'MIDI'
             return
         if st.mixer and not st.settings and name in ('screen_1', 'screen_2'):
-            if name == 'screen_2':                   # 2 : FX (effets en insert, V5b)
+            if st.mix_fx and 'shift' in st.held:     # V5d : Shift = toute la chaine
+                fx_toggle_chain(st, 'MASTER' if name == 'screen_2' else st.fx_sel[0])
+            elif name == 'screen_2':                 # 2 : FX (effets en insert, V5b)
                 st.mix_fx = not st.mix_fx
                 st.mix_pan = False
             elif st.mix_fx:                          # 1 : BYPASS de l'effet choisi
@@ -3747,6 +3789,12 @@ def handle(st: State, ev: tuple) -> None:
             n = st.mix_knobs[i].steps(ev[2])
             if n and i < 8:
                 g = fx_channels(st)[i]
+                if 'shift' in st.held:               # V5d : Shift + encodeur = changer sa place
+                    if st.fx_sel[0] == g:
+                        fx_move(st, g, st.fx_sel[1], st.fx_sel[1] + (1 if n > 0 else -1))
+                    else:
+                        st.fx_sel = (g, 0)
+                    return
                 cur = st.fx_sel[1] if st.fx_sel[0] == g else (0 if n > 0 else FX_SLOTS - 1) - n
                 st.fx_sel = (g, max(0, min(FX_SLOTS - 1, cur + n)))
             return
@@ -4229,6 +4277,7 @@ def project_data(st: State) -> dict:
         groups[g] = {'patterns': pats, 'current': st.pat_index[g], 'off': g in st.pat_off,
                      'name': st.group_names[g],
                      **({'fx': fx_list(st, g)} if any(st.fx[g]) else {}),
+                     **({'fx_off': True} if any(st.fx[g]) and st.fx_off[g] else {}),
                      'volume': st.group_vol[g], 'pan': st.group_pan[g], 'key': st.keys[g],
                      'kit': st.kit_names[g],
                      'sounds': {str(s): {'volume': st.sound_vol[(g, s)], 'params': st.params[(g, s)],
@@ -4251,6 +4300,7 @@ def project_data(st: State) -> dict:
             'bpm': st.bpm, 'swing': st.swing, 'master': st.master, 'linked': sorted(st.linked),
             'groups': groups, 'scenes': scenes,
             **({'master_fx': fx_list(st, 'MASTER')} if any(st.fx['MASTER']) else {}),
+            **({'master_fx_off': True} if any(st.fx['MASTER']) and st.fx_off['MASTER'] else {}),
             'arrangement': st.arrangement, 'arr_loop': st.arr_loop, 'song_mode': st.arr_on}
 
 
@@ -4326,6 +4376,7 @@ def load_project(st: State, name: str) -> None:
     st.linked = set(data.get('linked', [])) & set(GROUPS)
     st.project_name = data.get('name', name)
     st.fx['MASTER'] = read_fx(data.get('master_fx'))   # effets du master (V5b)
+    st.fx_off['MASTER'] = bool(data.get('master_fx_off', False))   # V5d
     for g in GROUPS:
         gd = data.get('groups', {}).get(g, {})
         st.patterns[g] = [None] * PAT_SLOTS
@@ -4352,6 +4403,7 @@ def load_project(st: State, name: str) -> None:
             st.group_hue[g] = gd['hue']
         st.kit_names[g] = gd.get('kit', '')
         st.fx[g] = read_fx(gd.get('fx'))               # effets en insert (V5b)
+        st.fx_off[g] = bool(gd.get('fx_off', False))   # V5d : chaine court-circuitee
         for snd in range(1, 17):
             st.samples.pop((g, snd), None)
             st.synth.pop((g, snd), None)
