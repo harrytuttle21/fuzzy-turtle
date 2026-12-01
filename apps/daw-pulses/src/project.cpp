@@ -178,7 +178,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             if (sd.contains ("envelope") || mode != session::State::defaultMode (s) || state.releaseMs[i] != 150)
             {
                 QJsonObject env = sd["envelope"].toObject();
-                env["mode"] = mode == session::State::OneShot ? "ONE-SHOT" : "ADSR";
+                env["mode"] = mode == session::State::OneShot ? "ONE-SHOT"
+                            : mode == session::State::Audio ? "AUDIO"          // V5f
+                            : mode == session::State::AudioSP ? "AUDIO-SP"
+                            : "ADSR";
                 env["release"] = state.releaseMs[i].load();
                 sd["envelope"] = env;
             }
@@ -390,6 +393,8 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             const QJsonObject loop = sd["loop"].toObject();
             state.playMode[i] = ! env.contains ("mode") ? session::State::defaultMode (s)
                               : env["mode"].toString() == "ONE-SHOT" ? session::State::OneShot
+                              : env["mode"].toString() == "AUDIO" ? session::State::Audio          // V5f
+                              : env["mode"].toString() == "AUDIO-SP" ? session::State::AudioSP
                               : loop["on"].toBool() ? (loop["sp"].toBool() ? session::State::LoopSP : session::State::Loop)
                               : session::State::Gate;
             state.releaseMs[i] = std::clamp (env["release"].toInt (150), 5, 5000);

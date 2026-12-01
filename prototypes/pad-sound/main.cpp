@@ -210,6 +210,17 @@ public:
         if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return;
         reverse[(size_t) (tag * 16 + pad - 1)] = on;
     }
+    // V5f, modes Audio et Audio SP : le fichier se lit tel quel, du debut a la fin. Pas de boucle,
+    // pas de tenue inventee : un morceau entier joue comme il a ete enregistre.
+    bool isAudio (int tag, int pad) const
+    {
+        return tag >= 0 && tag <= 15 && pad >= 1 && pad <= 16 && audioMode[(size_t) (tag * 16 + pad - 1)];
+    }
+    void setAudio (int tag, int pad, bool on)
+    {
+        if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return;
+        audioMode[(size_t) (tag * 16 + pad - 1)] = on;
+    }
     // Fil principal seulement. Les anciens samples sont gardes en memoire : une voix qui
     // joue encore peut les lire sans risque.
     void set (int tag, int pad, std::unique_ptr<Sample> sample)
@@ -230,7 +241,7 @@ public:
     }
 private:
     std::array<std::atomic<const Sample*>, 256> slots {}, backwards {};
-    std::array<std::atomic<bool>, 256> reverse {};
+    std::array<std::atomic<bool>, 256> reverse {}, audioMode {};
     std::vector<std::unique_ptr<Sample>> keep;
     std::array<std::atomic<const ZoneSet*>, 256> zoneSets {};
     mutable std::array<int, 256> rrCount {};
@@ -435,12 +446,15 @@ std::unique_ptr<ZoneSet> loadInstrument (juce::AudioFormatManager& formats, cons
     return set;
 }
 
-std::unique_ptr<Sample> loadSample (juce::AudioFormatManager& formats, const juce::String& path, int root)
+// maxSeconds : 30 s pour les modes habituels ; bien plus en mode Audio / Audio SP (V5f), ou le
+// fichier est lu en entier (l'appli envoie la duree permise avec le chemin du fichier).
+std::unique_ptr<Sample> loadSample (juce::AudioFormatManager& formats, const juce::String& path, int root,
+                                    double maxSeconds = 30.0)
 {
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (juce::File (path)));
     if (reader == nullptr || reader->lengthInSamples <= 0) return nullptr;
     const int length = (int) std::min<juce::int64> (reader->lengthInSamples,
-                                                    (juce::int64) (reader->sampleRate * 30));   // 30 s maximum
+                                                    (juce::int64) (reader->sampleRate * std::max (1.0, maxSeconds)));
     const int channels = (int) std::min (2u, reader->numChannels);
     auto sample = std::make_unique<Sample>();
     sample->data.setSize (channels, length + 1);
@@ -470,14 +484,17 @@ struct Voice
     bool looping = false;                    // boucle : de loopStart a loopEnd tant que la note tient
     bool latched = false;                    // Loop SP : le filet « plus aucun pad tenu » ne l'arrete pas
     bool autoSustain = false;                // note tenue sans boucle reglee : tenue longue (piano)
+    bool audioMode = false;                  // V5f : lecture simple du fichier, du debut a la fin
     bool wrapped = false;                    // la boucle a deja fait un tour
     double sustainGain = 1;                  // tenue longue : descend lentement (comme une corde)
     double drumRatio = 1;                    // batterie de synthese : 1 = do 4 (hauteur d'origine)
     double loopStart = 0, loopEnd = 0, xfade = 0;   // en echantillons du fichier
     double regionEnd = 0;                    // zone Start -> End de l'editeur : fin de lecture (29/11)
 
-    void start (const PadEvent& e, const Sample* smp = nullptr, double sr = 48000, LoopInfo loop = {})
+    void start (const PadEvent& e, const Sample* smp = nullptr, double sr = 48000, LoopInfo loop = {},
+                bool audio = false)
     {
+        audioMode = audio;
         note = e.note >= 0 ? e.note : defaultNote (e.pad);
         pad = e.pad; tag = e.tag; active = true; phase = 0; time = 0; fade = 1; fadeStep = 0;
         sample = smp;
@@ -516,7 +533,7 @@ struct Voice
         // normalement, puis une boucle douce sur sa deuxieme moitie tient le son jusqu'au
         // relachement (le fichier ne s'arrete plus au bout de 2-3 s).
         // (instrument : jamais de tenue inventee, le sample joue tel qu'il a ete enregistre)
-        autoSustain = smp && adsr && ! loop.on && loop.zone && regionEnd - regionStart > 0.2 * smp->rate;
+        autoSustain = ! audio && smp && adsr && ! loop.on && loop.zone && regionEnd - regionStart > 0.2 * smp->rate;
         wrapped = false;
         sustainGain = 1;
         if (autoSustain)                         // dans la zone Start -> End
@@ -525,7 +542,7 @@ struct Voice
             loop = { true, (float) ((regionStart + 0.55 * (regionEnd - regionStart)) / last),
                      (float) ((regionStart + 0.95 * (regionEnd - regionStart)) / last) };
         }
-        if (smp && adsr && loop.on)
+        if (smp && adsr && loop.on && ! audio)       // Audio / Audio SP : jamais de boucle
         {
             const double last = smp->data.getNumSamples() - 2;
             loopStart = juce::jlimit (0.0, last, (double) loop.start * last);
@@ -766,6 +783,14 @@ public:
             lastWaitMs.store (waited);
             hits.fetch_add (1);
         }
+        // V5f : les sons en Audio SP qui arrivent au bout du fichier (l'appli eteint leur pad)
+        std::array<int, 48> watchAudio {};
+        for (size_t k = 0; k < voices.size(); ++k)
+        {
+            const auto& v = voices[k];
+            watchAudio[k] = v.active && v.audioMode && v.latched && v.tag >= 0 && v.tag < 16
+                            && v.pad >= 1 && v.pad <= 16 ? v.tag * 16 + v.pad - 1 : -1;
+        }
         std::array<float, 16> groupPeak {};
         std::array<float, 48> voicePeak {};             // crete de chaque voix (vumetres des sons)
         float masterPeak = 0;
@@ -893,6 +918,9 @@ public:
                         out[ch][i] = (ch < kMaxOut && playOn[ch]) ? (ch % 2 == 0 ? left : right) : 0.0f;
             }
         }
+        for (size_t k = 0; k < voices.size(); ++k)      // V5f : le fichier est arrive a sa fin
+            if (watchAudio[k] >= 0 && ! voices[k].active)
+                audioEnded[(size_t) watchAudio[k]].store (true);
         // Crete du bloc : gardee jusqu'a ce que le fil principal l'envoie a l'interface
         for (size_t g = 0; g < 16; ++g)
             raiseMeter (meters[g], groupPeak[g]);
@@ -904,6 +932,9 @@ public:
             if (voicePeak[k] > 0 && voices[k].tag >= 0 && voices[k].tag < 16 && voices[k].pad >= 1 && voices[k].pad <= 16)
                 raiseMeter (soundMeters[(size_t) (voices[k].tag * 16 + voices[k].pad - 1)], voicePeak[k]);
     }
+    // V5f : sons en Audio SP arrives au bout (lus et remis a zero par le fil principal)
+    std::array<std::atomic<bool>, 256> audioEnded {};
+
     // Vumetres des sons (vue Sounds) : 16 groupes x 16 sons
     std::array<std::atomic<float>, 256> soundMeters {};
 
@@ -992,13 +1023,13 @@ private:
                 chosen->active = false;                   // pas de sample sur cette note : silence
                 return;
             }
-            chosen->start (e, pick->sample, sampleRate, pick->loop);
+            chosen->start (e, pick->sample, sampleRate, pick->loop, bank.isAudio (e.tag, e.pad));
             return;
         }
         LoopInfo loop = bank.loop (e.tag, e.pad);
         if (bank.reversed (e.tag, e.pad))                 // a l'envers : la boucle aussi
             loop = { loop.on, 1.0f - loop.end, 1.0f - loop.start };
-        chosen->start (e, bank.play (e.tag, e.pad), sampleRate, loop);
+        chosen->start (e, bank.play (e.tag, e.pad), sampleRate, loop, bank.isAudio (e.tag, e.pad));
     }
 };
 
@@ -1054,9 +1085,10 @@ void readPads (hid_device* dev, EventQueue& queue)
 struct AudioRequest { juce::String output, input; int sampleRate = 0, buffer = 0; };
 struct MidiRequest { juce::String input, output; int clock = 0; bool transport = false, thru = false; };
 
-struct SampleRequest { int tag = 0, pad = 1, root = 60; juce::String path; };
+struct SampleRequest { int tag = 0, pad = 1, root = 60; juce::String path; double maxSeconds = 30.0; };
 struct LoopRequest { int tag = 0, pad = 1; LoopInfo loop; };
 struct ReverseRequest { int tag = 0, pad = 1; bool on = false; };
+struct AudioRequestMode { int tag = 0, pad = 1; bool on = false; };   // V5f : mode Audio / Audio SP
 
 struct Requests
 {
@@ -1066,6 +1098,7 @@ struct Requests
     std::vector<SampleRequest> samples;
     std::vector<LoopRequest> loops;
     std::vector<ReverseRequest> reverses;
+    std::vector<AudioRequestMode> audioModes;            // V5f
     std::vector<std::pair<int, int>> peaks;              // forme d'onde demandee (groupe, son)
     std::vector<std::pair<int, int>> pluginEdits;        // fenetre du plugin (groupe, son)
     std::vector<SampleRequest> pluginSaves;              // etat du plugin -> fichier .fzplugin
@@ -1126,6 +1159,12 @@ private:
             requests.reverses.push_back ({ num (0), num (1), num (2) != 0 });
             return;
         }
+        if (address == "/fuzzy/proto/sample/audio")   // V5f : groupe, son, 1 = mode Audio / Audio SP
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.audioModes.push_back ({ num (0), num (1), num (2) != 0 });
+            return;
+        }
         if (address == "/fuzzy/proto/sample/peaks")   // groupe, son : forme d'onde pour l'editeur
         {
             std::lock_guard<std::mutex> g (requests.lock);
@@ -1182,9 +1221,10 @@ private:
             return;
         }
         if (address == "/fuzzy/proto/sample")         // groupe, son, fichier ("" = synthese), note d'origine
-        {
+        {                                             // 5e valeur (V5f) : duree maximale lue, en secondes
             std::lock_guard<std::mutex> g (requests.lock);
-            requests.samples.push_back ({ num (0), num (1), num (3), str (2) });
+            requests.samples.push_back ({ num (0), num (1), num (3), str (2),
+                                          m.size() > 4 && num (4) > 0 ? (double) num (4) : 30.0 });
             return;
         }
         if (address == "/fuzzy/proto/midi/note")
@@ -1425,6 +1465,7 @@ int main (int argc, char* argv[])
         std::vector<SampleRequest> sampleReqs;
         std::vector<LoopRequest> loopReqs;
         std::vector<ReverseRequest> reverseReqs;
+        std::vector<AudioRequestMode> audioModeReqs;
         std::vector<std::pair<int, int>> peakReqs, pluginEdits;
         std::vector<SampleRequest> pluginSaves;
         std::vector<SampleRequest> fxSets, fxSaves;
@@ -1436,6 +1477,7 @@ int main (int argc, char* argv[])
             std::lock_guard<std::mutex> g (requests.lock);
             loopReqs.swap (requests.loops);
             reverseReqs.swap (requests.reverses);
+            audioModeReqs.swap (requests.audioModes);
             peakReqs.swap (requests.peaks);
             pluginEdits.swap (requests.pluginEdits);
             pluginSaves.swap (requests.pluginSaves);
@@ -1498,7 +1540,7 @@ int main (int argc, char* argv[])
                 continue;
             }
             bank.setZones (r.tag, r.pad, nullptr);           // un simple sample remplace l'instrument
-            auto sample = loadSample (formats, r.path, r.root);
+            auto sample = loadSample (formats, r.path, r.root, r.maxSeconds);
             if (sample == nullptr)
             {
                 std::printf ("Sample illisible : %s\n", r.path.toRawUTF8());
@@ -1509,6 +1551,14 @@ int main (int argc, char* argv[])
             }
             bank.set (r.tag, r.pad, std::move (sample));
         }
+        for (int i = 0; i < 256; ++i)                    // V5f : Audio SP arrive au bout du fichier
+            if (engine.audioEnded[(size_t) i].exchange (false))
+            {
+                juce::OSCMessage done ("/fuzzy/proto/sound/ended");   // groupe, son
+                done.addInt32 (i / 16);
+                done.addInt32 (i % 16 + 1);
+                sendUi (done);
+            }
         bank.freeRetired ([&] (const Sample* smp) { return engine.uses (smp); });   // anciens instruments
         rack.freeRetired();
         if (engine.sampleRate != pluginRate)              // nouvelle frequence : plugins recrees
@@ -1576,6 +1626,8 @@ int main (int argc, char* argv[])
             bank.setLoop (r.tag, r.pad, r.loop);
         for (const auto& r : reverseReqs)
             bank.setReverse (r.tag, r.pad, r.on);
+        for (const auto& r : audioModeReqs)               // V5f : modes Audio et Audio SP
+            bank.setAudio (r.tag, r.pad, r.on);
         for (const auto& [tag, pad] : peakReqs)          // forme d'onde : duree (s) + 256 crêtes
         {
             juce::OSCMessage reply ("/fuzzy/proto/sample/peaks");
