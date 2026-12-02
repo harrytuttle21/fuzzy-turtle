@@ -18,6 +18,9 @@ struct Info
 QString listFile();                                // ~/.config/fuzzy-turtle/plugins.xml
 QList<Info> load();                                // plugins trouves par la derniere recherche
 QString newSound (const Info& plugin);             // nouveau .fzplugin (sans reglages) ; "" si erreur
+QString newSoundFile();                            // chemin libre pour un .fzplugin
+// V6c : duplique un .fzplugin (nouveau fichier, memes reglages) ; le chemin d'origine si impossible
+QString copySound (const QString& soundFile);
 QString nameOf (const QString& soundFile);         // nom du plugin d'un .fzplugin
 QString keyOf (const QString& soundFile);         // identifiant du plugin d'un .fzplugin
 QStringList scanCrashed();                        // fichiers qui ont plante pendant la recherche

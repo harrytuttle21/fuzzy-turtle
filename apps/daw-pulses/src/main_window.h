@@ -263,6 +263,10 @@ private:
     };
     void remapSoundRefs (int from, int to, bool swap);   // deplacer / echanger : les liens des autres suivent
     SoundCopy takeSound (int group, int pad) const;
+    // V6c : avant de deplacer ou copier un son plugin, son etat en cours est ecrit dans son
+    // fichier (sinon le pad d'arrivee recharge les reglages du dernier enregistrement)
+    void refreshPluginFiles (const std::vector<std::pair<int, int>>& pads);
+    SoundCopy withOwnPlugin (SoundCopy s) const;     // copie : le son recoit son propre fichier
     void putSound (int group, int pad, const SoundCopy& s);
     void emptySound (int group, int pad);            // pad vide (aucun instrument)
     bool soundIsEmpty (int group, int pad) const;
