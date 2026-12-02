@@ -29,6 +29,24 @@ void Transport::setBpm (double bpm)
     tempo = std::clamp (bpm, 30.0, 300.0);
 }
 
+double Transport::multiSeconds() const
+{
+    if (! isPlaying)
+        return multiBase.load();
+    const long long now = std::chrono::duration_cast<std::chrono::nanoseconds> (
+                              Clock::now().time_since_epoch()).count();
+    return multiBase.load() + double (now - multiStartNs.load()) * 1e-9;
+}
+
+void Transport::setMultiSeconds (double seconds)
+{
+    multiBase.store (std::max (0.0, seconds));
+    multiStartNs.store (std::chrono::duration_cast<std::chrono::nanoseconds> (
+                            Clock::now().time_since_epoch()).count());
+    if (isPlaying)
+        engine.playClips (multiBase.load());     // le moteur repart de la nouvelle position
+}
+
 double Transport::position() const
 {
     if (! isPlaying)
@@ -54,6 +72,9 @@ void Transport::play()
         currentRow = seek;
     }
     isPlaying = true;
+    multiStartNs.store (std::chrono::duration_cast<std::chrono::nanoseconds> (
+                            Clock::now().time_since_epoch()).count());
+    engine.playClips (multiBase.load());         // V6b : les blocs de l'onglet Multi
     clock = std::thread ([this] { run(); });
     emit playingChanged (true);
 }
@@ -65,9 +86,14 @@ void Transport::pause()
     quit = true;
     if (clock.joinable())
         clock.join();
+    const double where = multiSeconds();         // V6b : avant de couper la lecture
     const bool was = isPlaying.exchange (false);
     if (was)
+    {
+        multiBase.store (where);
+        engine.stopClips();
         emit playingChanged (false);
+    }
 }
 
 void Transport::stop()
@@ -75,6 +101,8 @@ void Transport::stop()
     pause();
     rowIndex = 0;
     currentRow = 0;
+    multiBase.store (0);                         // V6b : la timeline Multi revient au debut
+    engine.stopClips();
     sequencer.resetPlayback();                       // patterns en attente : maintenant ; tout repart du debut
     QMetaObject::invokeMethod (this, [this] { emit row (0); }, Qt::QueuedConnection);
 }

@@ -41,6 +41,11 @@ public:
     double position() const;
     double rowSeconds() const { return 60.0 / tempo / 4.0; }
 
+    // V6b : position de la timeline Multi, en secondes. Elle avance tout droit et ne reboucle
+    // pas avec les patterns : une longue prise se deroule entiere pendant que le pattern tourne.
+    double multiSeconds() const;
+    void setMultiSeconds (double seconds);       // deplacement du curseur, a l'arret
+
 signals:
     void beat (int beatInBar);                   // 0-3, dans la tache de l'interface
     void row (int row);                          // ligne jouee (tete de lecture)
@@ -61,5 +66,7 @@ private:
     std::atomic<int> rowIndex { 0 };             // prochaine ligne a jouer
     std::atomic<int> jumpRow { -1 };             // saut demande (lecture en cours)
     std::atomic<int> currentRow { 0 };           // ligne en cours
+    std::atomic<double> multiBase { 0 };         // V6b : position de la timeline au dernier depart
+    std::atomic<long long> multiStartNs { 0 };   // heure de ce depart (steady_clock)
     std::atomic<long long> currentRowStartNs { 0 };   // heure de la ligne en cours (steady_clock)
 };

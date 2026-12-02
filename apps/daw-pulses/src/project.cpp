@@ -113,6 +113,59 @@ void readFx (const QJsonObject& o, const char* keyName, session::State& state, i
     state.fxChainOff[(size_t) chain] = o[QString (keyName) + "_off"].toBool (false);   // V5d
 }
 
+// Onglet Multi (V6a) : les pistes audio et leurs blocs. La duree et la forme d'onde ne sont pas
+// enregistrees : le moteur les redonne au chargement, a partir des fichiers.
+void writeMulti (QJsonObject& d, const session::State& state)
+{
+    QJsonArray tracks;
+    for (int i = 0; i < state.multi.size(); ++i)
+    {
+        const session::MultiTrack& t = state.multi[i];
+        QJsonArray clips;
+        for (const session::Clip& c : t.clips)
+            if (! c.file.isEmpty())
+                clips.append (QJsonObject { { "file", c.file }, { "start", c.start } });
+        QJsonObject td { { "name", t.name }, { "mute", t.mute }, { "solo", t.solo }, { "armed", t.armed },
+                         { "volume", t.volume }, { "height", t.height }, { "clips", clips } };
+        if (i < session::State::kMultiFxTracks)          // effets de la piste (V6a1)
+            writeFx (td, "fx", state, session::State::multiFxChain (i));
+        tracks.append (td);
+    }
+    if (tracks.isEmpty())
+        d.remove ("multi");
+    else
+        d["multi"] = tracks;
+}
+
+void readMulti (const QJsonObject& d, session::State& state)
+{
+    state.multi.clear();
+    for (const QJsonValue& v : d["multi"].toArray())
+    {
+        const QJsonObject o = v.toObject();
+        session::MultiTrack t;
+        t.name = o["name"].toString();
+        t.mute = o["mute"].toBool (false);
+        t.solo = o["solo"].toBool (false);
+        t.armed = o["armed"].toBool (false);
+        t.volume = std::clamp (o["volume"].toInt (100), 0, 127);
+        t.height = std::clamp (o["height"].toInt (56), 32, 220);
+        if (state.multi.size() < session::State::kMultiFxTracks)      // effets de la piste (V6a1)
+            readFx (o, "fx", state, session::State::multiFxChain (state.multi.size()));
+        for (const QJsonValue& cv : o["clips"].toArray())
+        {
+            const QJsonObject co = cv.toObject();
+            if (co["file"].toString().isEmpty())
+                continue;
+            session::Clip c;
+            c.file = co["file"].toString();
+            c.start = std::max (0.0, co["start"].toDouble (0));
+            t.clips.append (c);
+        }
+        state.multi.append (t);
+    }
+}
+
 // Le fichier complet, avec l'etat actuel de l'app par-dessus ce qui a ete lu
 QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& sequencer,
                    const session::State& state, int bpm)
@@ -261,6 +314,7 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
         scenes.append (so);
     }
     d["scenes"] = scenes;
+    writeMulti (d, state);                             // onglet Multi (V6a)
     // Morceau : meme format que le pilote (arrangement, arr_loop, song_mode)
     QJsonArray arr;
     for (const seq::SongEntry& e : sequencer.song())
@@ -435,6 +489,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
     for (int i = 0; i < seq::kPatternSlots; ++i)
         sequencer.setScene (i, seq::Scene());
     sequencer.setCurrentScene (-1);
+    readMulti (data, state);                           // onglet Multi (V6a)
     for (const auto& sv : data["scenes"].toArray())
     {
         const QJsonObject sd = sv.toObject();

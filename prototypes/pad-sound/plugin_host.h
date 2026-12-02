@@ -41,10 +41,13 @@ public:
     static constexpr int kSounds = 256;              // instruments : groupe x 16 + son - 1
     static constexpr int kMasterChain = 16;
     static constexpr int kSoundChainBase = 17;       // V5g : une chaine d'effets par son
-    static constexpr int kFxChains = kSoundChainBase + kSounds;   // 16 groupes + master + 256 sons
+    static constexpr int kMultiChainBase = kSoundChainBase + kSounds;   // V6a1 : pistes de l'onglet Multi
+    static constexpr int kMultiTracks = 16;
+    static constexpr int kFxChains = kMultiChainBase + kMultiTracks;
     static constexpr int kFxPerChain = 4;
     static constexpr int kSlots = kSounds + kFxChains * kFxPerChain;
     static int soundChain (int sound) { return kSoundChainBase + sound; }   // sound = groupe x 16 + son - 1
+    static int multiChain (int track) { return kMultiChainBase + track; }   // V6a1
     static int fxSlot (int chain, int k) { return kSounds + chain * kFxPerChain + k; }
     static bool validFx (int chain, int k) { return chain >= 0 && chain < kFxChains && k >= 0 && k < kFxPerChain; }
 

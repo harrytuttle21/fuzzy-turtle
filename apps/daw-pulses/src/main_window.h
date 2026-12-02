@@ -143,6 +143,24 @@ private:
     std::array<std::array<bool, session::State::kFxSlots>, session::State::kFxChains> sentFxBypass {};
     int pendingFxWindow = -1;                        // effet dont la fenetre s'ouvre une fois charge
     // V5d : bouton FX de la voie, ordre des effets, copier / coller
+    // Onglet Multi (V6a, multi_tab.cpp) : pistes audio sur une ligne de temps
+    static constexpr int kClipSlots = 64;            // autant que le moteur en garde
+    static constexpr int kClipSpots = 32;            // blocs par piste que le moteur peut jouer
+    void syncMultiTimeline();                        // V6b : la timeline donnee au moteur
+    std::array<int, session::State::kMultiFxTracks> sentSpots {};   // places deja remplies, par piste
+    QWidget* buildMulti();
+    void connectMulti();
+    void addMultiTrack();
+    void addClip (int track, const QString& file, double start);
+    void removeMultiTrack (int track);
+    void copyClip (int track, int index, bool cut);
+    void pasteClip (int track);
+    session::Clip multiClipboard;                    // copier / coller d'un bloc (un « clipboard » existe deja)
+    void syncClips();                                // (re)donne tous les blocs au moteur
+    int freeClipSlot() const;
+    class MultiView* multiView = nullptr;
+    QDockWidget* multiDock = nullptr;
+
     void updateMixers();                             // les deux vues du Mixer (groupes et sons)
     void toggleFxChain (int chain);
     void moveFx (int chain, int from, int to);
@@ -535,7 +553,12 @@ private:
     QPushButton* padsUnsolo = nullptr;
     QPushButton* mixUnmute = nullptr;
     QPushButton* mixUnsolo = nullptr;
-    QWidget* muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bool groups, bool vertical = false);
+    QWidget* muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bool groups, bool vertical = false,
+                          QWidget* above = nullptr);
+    // Bouton « Plugin » : ouvre la fenetre du plugin charge sur le son choisi (vues Pads, Sound, Keyboard)
+    std::array<QPushButton*, 3> pluginButtons {};
+    QPushButton* makePluginButton (int slot, bool compact);
+    void refreshPluginButtons();
 
     // Samples des pads (envoyes au moteur ; ce qui a deja ete envoye, pour n'envoyer que les changements)
     std::array<QString, session::kGroups * 16> sentSamples;

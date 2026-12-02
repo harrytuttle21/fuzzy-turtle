@@ -62,7 +62,7 @@ void PatternView::paintEvent (QPaintEvent*)
         const char tag = state.soundTag (state.group, t + 1);
         if (tag == 'M' || tag == 'S')                // piste coupee / en solo : M ou S
         {
-            g.setPen (tag == 'S' ? QColor (232, 192, 64) : QColor (208, 72, 72));
+            g.setPen (tag == 'S' ? QColor (232, 192, 64) : QColor (96, 136, 210));   // M : bleu
             g.drawText (r, Qt::AlignCenter, QString ("%1 %2").arg (t + 1, 2, 10, QChar ('0')).arg (QChar (tag)));
             continue;
         }

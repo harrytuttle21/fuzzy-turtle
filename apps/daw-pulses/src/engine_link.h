@@ -65,6 +65,13 @@ public:
     void setSample (int group, int sound, const QString& path, int rootNote, int maxSeconds = 30) const;
     void setAudioMode (int group, int sound, bool on) const;   // V5f : lecture du fichier entier
     void setSoundMuted (int group, int sound, bool on) const;  // V5i : coupe pendant la lecture
+    void loadClip (int slot, const QString& file) const;       // V6a : bloc Multi ("" = liberer)
+    // V6b : lecture des blocs du Multi. La timeline est en secondes et ne reboucle pas.
+    void setClipSpot (int track, int index, int slot, double start) const;   // slot -1 = place vide
+    void clearClipSpots (int track) const;
+    void setClipTrack (int track, bool mute, bool solo, int volume) const;   // volume 0-100
+    void playClips (double fromSeconds) const;
+    void stopClips() const;
     // Boucle d'un son (debut et fin en fractions du fichier) ; forme d'onde pour l'editeur
     void setLoop (int group, int sound, bool on, float start, float end) const;
     void requestPeaks (int group, int sound) const;
@@ -98,6 +105,8 @@ signals:
     void sampleError (const QString& path);       // fichier illisible
     void samplePeaks (int group, int sound, double seconds, const QList<float>& peaks);   // 0-1
     void soundEnded (int group, int sound);       // V5f : un son Audio SP est arrive au bout
+    // V6a : bloc charge — emplacement, fichier, duree (s), erreur, 256 crêtes
+    void clipLoaded (int slot, const QString& file, double seconds, const QString& error, const QVector<float>& peaks);
     void midiStateChanged();
     void midiNote (int channel, int note, int velocity);   // velocite 0 = relachee
     void midiCc (int channel, int number, int value);

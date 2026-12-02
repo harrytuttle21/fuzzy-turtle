@@ -331,9 +331,9 @@ void SongView::paintEvent (QPaintEvent*)
             const bool on = solo ? state.groupSolo[(size_t) g].load() : state.groupMute[(size_t) g].load();
             const QRectF b = muteBox ((int) k, solo);
             p.setPen (on ? Qt::NoPen : QPen (QColor (70, 70, 80)));
-            p.setBrush (on ? (solo ? QColor (232, 192, 64) : QColor (224, 80, 80)) : QColor (22, 22, 27));
+            p.setBrush (on ? (solo ? QColor (232, 192, 64) : QColor (42, 76, 140)) : QColor (22, 22, 27));
             p.drawRoundedRect (b, 3, 3);
-            p.setPen (on ? QColor (15, 15, 18) : QColor (110, 110, 120));
+            p.setPen (on ? (solo ? QColor (15, 15, 18) : QColor (232, 238, 248)) : QColor (110, 110, 120));
             p.drawText (b, Qt::AlignCenter, solo ? "S" : "M");
         }
     }

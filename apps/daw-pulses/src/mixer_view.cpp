@@ -384,9 +384,10 @@ void MixerView::paintEvent (QPaintEvent*)
                 const QRectF b = buttonRect (s, solo ? 1 : 0);
                 const bool on = solo ? soloOf (s).load() : muteOf (s).load();
                 g.setPen (QColor (60, 60, 70));
-                g.setBrush (on ? (solo ? QColor (232, 192, 64) : QColor (208, 72, 72)) : QColor (22, 22, 27));
+                // Mute : bleu fonce (choix du 02/12) ; Solo : jaune
+                g.setBrush (on ? (solo ? QColor (232, 192, 64) : QColor (42, 76, 140)) : QColor (22, 22, 27));
                 g.drawRoundedRect (b, 3, 3);
-                g.setPen (on ? QColor (15, 15, 15) : QColor (150, 150, 158));
+                g.setPen (on ? (solo ? QColor (15, 15, 15) : QColor (232, 238, 248)) : QColor (150, 150, 158));
                 g.drawText (b, Qt::AlignCenter, solo ? "S" : "M");
             }
         // Bouton FX (V5d) : toute la chaine court-circuitee. Eteint et pale si la voie n'a aucun

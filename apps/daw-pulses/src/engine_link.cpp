@@ -199,6 +199,37 @@ void EngineLink::setSoundMuted (int group, int sound, bool on) const
     send (fuzzy::osc::message ("/fuzzy/proto/sound/mute", { group, sound, on ? 1 : 0 }));
 }
 
+void EngineLink::loadClip (int slot, const QString& file) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/load", { slot, file }));
+}
+
+void EngineLink::setClipSpot (int track, int index, int slot, double start) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/spot", { track, index, slot, start }));
+}
+
+void EngineLink::clearClipSpots (int track) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/clear", { track }));
+}
+
+void EngineLink::setClipTrack (int track, bool mute, bool solo, int volume) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/track",
+                               { track, mute ? 1 : 0, solo ? 1 : 0, volume / 100.0 }));
+}
+
+void EngineLink::playClips (double fromSeconds) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/play", { fromSeconds }));
+}
+
+void EngineLink::stopClips() const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/stop"));
+}
+
 void EngineLink::setLoop (int group, int sound, bool on, float start, float end) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/sample/loop", { group, sound, on ? 1 : 0, start, end }));
@@ -326,6 +357,13 @@ void EngineLink::readReplies()
             emit pluginLoaded (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toString());
         else if (address == "/fuzzy/proto/plugin/saved" && a.size() >= 4)
             emit pluginSaved (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toInt() != 0);
+        else if (address == "/fuzzy/proto/clip/loaded" && a.size() >= 4)
+        {
+            QVector<float> peaks;
+            for (int i = 4; i < a.size(); ++i)
+                peaks.append ((float) a[i].toDouble());
+            emit clipLoaded (a[0].toInt(), a[1].toString(), a[2].toDouble(), a[3].toString(), peaks);
+        }
         else if (address == "/fuzzy/proto/sound/ended" && a.size() >= 2)
             emit soundEnded (a[0].toInt(), a[1].toInt());
         else if (address == "/fuzzy/proto/fx/loaded" && a.size() >= 4)
