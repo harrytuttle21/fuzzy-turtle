@@ -423,6 +423,15 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     editMenu->addSeparator();
     addEdit (tr ("Cut"), QKeySequence::Cut, "Meta+X", [this] { copySelection (true); });
     addEdit (tr ("Copy"), QKeySequence::Copy, "Meta+C", [this] { copySelection (false); });
+    {   // V6d : copier un son ou un groupe avec ses effets (pas de raccourci standard pour cela)
+        auto* a = editMenu->addAction (tr ("Copy with FX"));
+        QList<QKeySequence> keys { QKeySequence ("Ctrl+Shift+C") };
+#ifdef Q_OS_MACOS
+        keys << QKeySequence ("Meta+Shift+C");       // touche Ctrl physique du Mac
+#endif
+        a->setShortcuts (keys);
+        connect (a, &QAction::triggered, this, [this] { copySelection (false, true); });
+    }
     addEdit (tr ("Paste"), QKeySequence::Paste, "Meta+V", [this] { paste(); });
     addEdit (tr ("Select All"), QKeySequence::SelectAll, "Meta+A", [this] { selectAll(); });
     editMenu->addSeparator();
@@ -693,6 +702,9 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         menu.addSeparator();
         auto* copySound = menu.addAction (many ? tr ("Copy %1 Sounds").arg (targets.size()) : tr ("Copy Sound"));
         auto* cutSound = menu.addAction (many ? tr ("Cut %1 Sounds (move)").arg (targets.size()) : tr ("Cut Sound (move)"));
+        // V6d : le son part avec ses effets (leurs reglages du moment, et chacun son fichier)
+        auto* copySoundFx = menu.addAction (many ? tr ("Copy %1 Sounds with FX").arg (targets.size())
+                                                 : tr ("Copy Sound with FX"));
         const int clipFirst = soundClips.empty() ? 0 : soundClips.front().first;
         auto* pasteSound = menu.addAction (soundClips.empty() ? tr ("Paste Sound")
                                            : soundClips.size() > 1 ? tr ("Paste %1 Sounds (from pad %2)").arg (soundClips.size()).arg (pad, 2, 10, QChar ('0'))
@@ -732,6 +744,8 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         }
         else if (chosen == copySound || chosen == cutSound)
             copySounds (targets, chosen == cutSound);
+        else if (chosen == copySoundFx)
+            copySounds (targets, false, true);
         else if (chosen == pasteSound)
             pasteSounds (pad);
         else if (modeActions.contains (chosen))
@@ -3663,7 +3677,7 @@ void MainWindow::showPatternState()
     patternView->clearSelection();
 }
 
-void MainWindow::copySelection (bool cut)
+void MainWindow::copySelection (bool cut, bool withFx)
 {
     if (lastArea == Area::Song && songView && ! songView->visibleRegion().isEmpty())
     {
@@ -3673,12 +3687,12 @@ void MainWindow::copySelection (bool cut)
     if (lastArea == Area::Pads)                      // pads choisis (sinon le dernier pad clique)
     {
         QList<int> sel = pads->selection();
-        copySounds (sel.isEmpty() ? QList<int> { lastPad } : sel, cut);
+        copySounds (sel.isEmpty() ? QList<int> { lastPad } : sel, cut, withFx);
         return;
     }
     if (lastArea == Area::Groups)
     {
-        copyGroups (groupTargets (state.group), cut);
+        copyGroups (groupTargets (state.group), cut, withFx);
         return;
     }
     if (! patternShown())
@@ -4926,10 +4940,14 @@ void MainWindow::shiftPad (int pad)
             toast ("CLEAR" + scope);
             break;
         case 11:
+        {
+            // V6d : sur les pads ou les groupes, un 2e appui rapide copie aussi les effets
+            const bool withFx = twice && (lastArea == Area::Pads || lastArea == Area::Groups);
             patternView->setSelection (targets);
-            copySelection (false);
-            toast ("COPY" + scope);
+            copySelection (false, withFx);
+            toast (withFx ? QString ("COPY + FX") : "COPY" + scope);
             break;
+        }
         case 12:
             paste();
             toast ("PASTE");
@@ -5498,6 +5516,73 @@ void MainWindow::transposeRoll (int step)
 
 // ------------------------------------------------------------ copier / deplacer sons et groupes
 
+// V6d : la chaine d'effets d'un son ou d'un groupe, pour la copier avec lui.
+MainWindow::FxChainCopy MainWindow::takeChain (int chain) const
+{
+    FxChainCopy c;
+    if (chain < 0 || chain >= session::State::kFxChains)
+        return c;
+    c.valid = true;
+    for (int k = 0; k < session::State::kFxSlots; ++k)
+    {
+        c.path[(size_t) k] = state.fxPath[(size_t) chain][(size_t) k];
+        c.bypass[(size_t) k] = state.fxBypass[(size_t) chain][(size_t) k];
+    }
+    c.off = state.fxChainOff[(size_t) chain];
+    return c;
+}
+
+// ownFiles : chaque effet recoit son propre fichier (copie) ; sinon il garde le sien (deplacement)
+void MainWindow::putChain (int chain, const FxChainCopy& c, bool ownFiles)
+{
+    if (! c.valid || chain < 0 || chain >= session::State::kFxChains)
+        return;
+    for (int k = 0; k < session::State::kFxSlots; ++k)
+    {
+        state.fxPath[(size_t) chain][(size_t) k] = ownFiles ? plugins::copySound (c.path[(size_t) k])
+                                                            : c.path[(size_t) k];
+        state.fxBypass[(size_t) chain][(size_t) k] = c.bypass[(size_t) k];
+    }
+    state.fxChainOff[(size_t) chain] = c.off;
+}
+
+// Comme pour les instruments : l'etat du moment de chaque effet est ecrit dans son fichier
+// avant qu'on le copie, sinon la copie repartirait des reglages du dernier enregistrement.
+void MainWindow::refreshFxFiles (const std::vector<int>& chains)
+{
+    if (! engine->running())
+        return;
+    QSet<QString> waiting;
+    for (int c : chains)
+    {
+        if (c < 0 || c >= session::State::kFxChains)
+            continue;
+        for (int k = 0; k < session::State::kFxSlots; ++k)
+        {
+            const QString& path = state.fxPath[(size_t) c][(size_t) k];
+            if (path.isEmpty() || sentFx[(size_t) c][(size_t) k].isEmpty() || waiting.contains (path))
+                continue;                            // vide, ou pas charge dans le moteur
+            waiting.insert (path);
+            engine->saveFx (c, k, path);
+        }
+    }
+    if (waiting.isEmpty())
+        return;
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot (true);
+    connect (&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    auto conn = connect (engine, &EngineLink::fxSaved, &loop, [&] (int, int, const QString& file, bool)
+    {
+        waiting.remove (file);
+        if (waiting.isEmpty())
+            loop.quit();
+    });
+    timeout.start (2000);
+    loop.exec();
+    disconnect (conn);
+}
+
 // V6c : les reglages d'un plugin (preset choisi, boutons tournes) vivent dans le plugin charge
 // en memoire ; son fichier .fzplugin n'est reecrit qu'a l'enregistrement du projet. Avant de
 // deplacer ou copier un son, on demande donc au moteur d'ecrire son etat du moment dans son
@@ -5909,7 +5994,7 @@ void MainWindow::useMelodicSound()
 
 // ------------------------------------------------------------ copier / coller : sons et groupes
 
-void MainWindow::copySounds (const QList<int>& list, bool cut)
+void MainWindow::copySounds (const QList<int>& list, bool cut, bool withFx)
 {
     soundClips.clear();
     QStringList names;
@@ -5919,14 +6004,26 @@ void MainWindow::copySounds (const QList<int>& list, bool cut)
             pads.push_back ({ state.group, p });
         refreshPluginFiles (pads);
     }
+    if (withFx)                                      // V6d : idem pour les effets de chaque son
+    {
+        std::vector<int> chains;
+        for (int p : list)
+            chains.push_back (session::State::soundFxChain (state.group, p));
+        refreshFxFiles (chains);
+    }
+    soundClipFx = withFx;
     for (int p : list)
     {
-        soundClips.push_back ({ p, takeSound (state.group, p) });
+        SoundCopy s = takeSound (state.group, p);
+        if (withFx)
+            s.fx = takeChain (session::State::soundFxChain (state.group, p));
+        soundClips.push_back ({ p, s });
         names << QString ("%1").arg (p, 2, 10, QChar ('0'));
     }
     soundClipGroup = state.group;
     soundClipCut = cut;
-    toast (QString ("%1 %2 %3").arg (cut ? "CUT" : "COPY").arg (groupName (state.group)).arg (names.join (" ")));
+    toast (QString ("%1%2 %3 %4").arg (cut ? "CUT" : "COPY").arg (withFx ? " + FX" : "")
+               .arg (groupName (state.group)).arg (names.join (" ")));
 }
 
 void MainWindow::pasteSounds (int pad)
@@ -5951,8 +6048,9 @@ void MainWindow::pasteSounds (int pad)
     }
     const Transfer how = soundClipCut ? Transfer::Move : Transfer::Copy;
     if (place.empty() || (! replaced.isEmpty()
-        && QMessageBox::question (this, tr ("Paste Sound"), tr ("%1 %2 sound(s) to group %3?\nIt replaces: %4.")
+        && QMessageBox::question (this, tr ("Paste Sound"), tr ("%1 %2 sound(s)%3 to group %4?\nIt replaces: %5.")
                                       .arg (how == Transfer::Move ? tr ("Move") : tr ("Copy")).arg (place.size())
+                                      .arg (soundClipFx ? tr (" with their effects") : QString())
                                       .arg (groupName (g)).arg (replaced.join (", "))) != QMessageBox::Yes))
         return;
     std::vector<std::pair<int, int>> touched;
@@ -5964,12 +6062,25 @@ void MainWindow::pasteSounds (int pad)
     rememberSounds (touched, {}, "Paste sound");
     if (how == Transfer::Move)                       // d'abord vider l'origine (les pads peuvent se chevaucher)
         for (const auto& [p, s] : soundClips)
+        {
             emptySound (soundClipGroup, p);
+            if (s.fx.valid)                          // V6d : deplacement, les effets quittent le depart
+                putChain (session::State::soundFxChain (soundClipGroup, p), FxChainCopy { true, {}, {}, false }, false);
+        }
     for (const auto& [to, s] : place)
+    {
         putSound (g, to, how == Transfer::Copy ? withOwnPlugin (s) : s);
+        if (s.fx.valid)                              // V6d : la chaine d'effets suit le son
+            putChain (session::State::soundFxChain (g, to), s.fx, how == Transfer::Copy);
+    }
     if (how == Transfer::Move)
         soundClips.clear();
     syncSamples();
+    if (soundClipFx)
+    {
+        syncFx();
+        updateMixers();
+    }
     refreshAll();
     toast (QString ("PASTE %1 sound(s) > %2 %3").arg (place.size()).arg (groupName (g)).arg (pad, 2, 10, QChar ('0')));
 }
@@ -5983,14 +6094,15 @@ QList<int> MainWindow::groupTargets (int g) const
     return out;
 }
 
-void MainWindow::copyGroups (const QList<int>& list, bool cut)
+void MainWindow::copyGroups (const QList<int>& list, bool cut, bool withFx)
 {
     groupClips.assign (list.begin(), list.end());
     groupClipCut = cut;
+    groupClipFx = withFx;                            // V6d : les effets du groupe et de ses sons
     QStringList names;
     for (int g : list)
         names << groupName (g);
-    toast (QString ("%1 GROUP %2").arg (cut ? "CUT" : "COPY").arg (names.join (" ")));
+    toast (QString ("%1%2 GROUP %3").arg (cut ? "CUT" : "COPY").arg (withFx ? " + FX" : "").arg (names.join (" ")));
 }
 
 void MainWindow::pasteGroups (int target)
@@ -6009,7 +6121,19 @@ void MainWindow::pasteGroups (int target)
                 pads.push_back ({ from, p });
         refreshPluginFiles (pads);
     }
-    struct Save { int from, to; std::array<SoundCopy, 16> sounds; seq::GroupPatterns patterns; int volume; QString label; };
+    if (groupClipFx)                                 // V6d : etat des effets ecrit avant la copie
+    {
+        std::vector<int> chains;
+        for (int from : groupClips)
+        {
+            chains.push_back (from);                 // la chaine du groupe lui-meme
+            for (int p = 1; p <= 16; ++p)
+                chains.push_back (session::State::soundFxChain (from, p));
+        }
+        refreshFxFiles (chains);
+    }
+    struct Save { int from, to; std::array<SoundCopy, 16> sounds; seq::GroupPatterns patterns; int volume; QString label;
+                  FxChainCopy fx; };
     std::vector<Save> saves;
     QStringList what;
     for (int from : groupClips)
@@ -6017,9 +6141,14 @@ void MainWindow::pasteGroups (int target)
         const int to = target + from - first;
         if (to < 0 || to >= kGroups || (to == from && ! groupClipCut))
             continue;
-        Save s { from, to, {}, sequencer.groupPatterns (from), state.groupVolume[(size_t) from].load(), state.groupLabel[(size_t) from] };
+        Save s { from, to, {}, sequencer.groupPatterns (from), state.groupVolume[(size_t) from].load(),
+                 state.groupLabel[(size_t) from], groupClipFx ? takeChain (from) : FxChainCopy {} };
         for (int p = 1; p <= 16; ++p)
+        {
             s.sounds[(size_t) p - 1] = takeSound (from, p);
+            if (groupClipFx)
+                s.sounds[(size_t) p - 1].fx = takeChain (session::State::soundFxChain (from, p));
+        }
         saves.push_back (s);
         what << groupName (from) + " > " + groupName (to);
     }
@@ -6055,11 +6184,29 @@ void MainWindow::pasteGroups (int target)
     for (const auto& s : saves)
     {
         for (int p = 1; p <= 16; ++p)
+        {
             putSound (s.to, p, groupClipCut ? s.sounds[(size_t) p - 1]
                                             : withOwnPlugin (s.sounds[(size_t) p - 1]));
+            if (s.sounds[(size_t) p - 1].fx.valid)   // V6d : les effets de chaque son suivent
+                putChain (session::State::soundFxChain (s.to, p), s.sounds[(size_t) p - 1].fx, ! groupClipCut);
+        }
+        if (s.fx.valid)                              // V6d : les effets du groupe lui-meme
+            putChain (s.to, s.fx, ! groupClipCut);
         sequencer.setGroupPatterns (s.to, s.patterns);
         state.groupVolume[(size_t) s.to] = s.volume;
         state.groupLabel[(size_t) s.to] = s.label;
+    }
+    if (groupClipFx)
+    {
+        if (groupClipCut)                            // deplacement : le depart perd ses effets
+            for (const auto& s : saves)
+            {
+                putChain (s.from, FxChainCopy { true, {}, {}, false }, false);
+                for (int p = 1; p <= 16; ++p)
+                    putChain (session::State::soundFxChain (s.from, p), FxChainCopy { true, {}, {}, false }, false);
+            }
+        syncFx();
+        updateMixers();
     }
     if (groupClipCut)
         groupClips.clear();
@@ -8539,6 +8686,9 @@ void MainWindow::groupContextMenu (int g, const QPoint& at)
         names << groupName (t);
     auto* copyGroup = menu.addAction (several ? tr ("Copy %1 groups").arg (count) : tr ("Copy Group %1").arg (groupName (g)));
     auto* cutGroup = menu.addAction (several ? tr ("Cut %1 groups (move)").arg (count) : tr ("Cut Group %1 (move)").arg (groupName (g)));
+    // V6d : le groupe part avec ses effets et ceux de ses 16 sons
+    auto* copyGroupFx = menu.addAction (several ? tr ("Copy %1 groups with FX").arg (count)
+                                                : tr ("Copy Group %1 with FX").arg (groupName (g)));
     QStringList clipNames;
     for (int t : groupClips)
         clipNames << groupName (t);
@@ -8560,7 +8710,7 @@ void MainWindow::groupContextMenu (int g, const QPoint& at)
         refreshMuteSolo();
     }
     else if (picked == copyGroup || picked == cutGroup)
-        copyGroups (targets, picked == cutGroup);
+        copyGroups (targets, picked == cutGroup, picked == copyGroupFx);
     else if (picked == pasteGroup)
         pasteGroups (g);
     else if (picked == renameAction)
