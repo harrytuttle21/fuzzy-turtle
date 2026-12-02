@@ -192,8 +192,8 @@ QRectF MixerView::fxBypassRect (int strip, int slot) const
 
 bool MixerView::fxAt (const QPointF& p, int& strip, int& slot) const
 {
-    if (soundsMode || ! fxName)
-        return false;
+    if (! fxName)
+        return false;        // V5g : en vue Sounds, seul le son ouvert a ses cases (fxRect est vide ailleurs)
     for (int s = 0; s < total(); ++s)
         for (int k = 0; k < kFxRows; ++k)
             if (! fxRect (s, k).isEmpty() && fxRect (s, k).adjusted (0, -1, 0, 1).contains (p))
@@ -485,8 +485,8 @@ void MixerView::paintEvent (QPaintEvent*)
                 g.setBrush (lifted ? QColor (44, 44, 54) : name.isEmpty() ? QColor (18, 18, 22) : QColor (30, 30, 38));
                 g.drawRoundedRect (fr, 3, 3);
                 if (name.isEmpty())
-                {
-                    g.setPen (QColor (80, 80, 90));
+                {   // case vide : « + FX » assez clair pour qu'on voie qu'elle est cliquable
+                    g.setPen (QColor (125, 125, 138));
                     g.drawText (fr, Qt::AlignCenter, "+ FX");
                     continue;
                 }
