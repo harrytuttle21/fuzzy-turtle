@@ -251,9 +251,29 @@ private:
     void transposePattern (int semitones);           // selection (ou case du curseur) : demi-tons / octaves
     void transposeRoll (int semitones);              // piano roll : selection, sinon la derniere note
     // Copier / deplacer un son (sample, synthe, mode, boucle, reglages) ou un groupe entier
+    // V6d : une chaine d'effets qui voyage avec un son ou un groupe (« Copy ... with FX »)
+    struct FxChainCopy
+    {
+        bool valid = false;
+        std::array<QString, session::State::kFxSlots> path {};
+        std::array<bool, session::State::kFxSlots> bypass {};
+        bool off = false;                            // toute la chaine court-circuitee (bouton FX)
+        bool empty() const
+        {
+            for (const QString& f : path)
+                if (! f.isEmpty())
+                    return false;
+            return true;
+        }
+    };
+    FxChainCopy takeChain (int chain) const;
+    void putChain (int chain, const FxChainCopy& c, bool ownFiles);   // ownFiles : copie des fichiers
+    void refreshFxFiles (const std::vector<int>& chains);   // etat des effets ecrit dans leurs fichiers
+
     struct SoundCopy
     {
         bool valid = false;
+        FxChainCopy fx;                              // V6d : les effets du son, si on les emporte
         QString sample;
         int mode = 0, release = 150, synth = -1, volume = 100, pan = 64, pitch = 64, cutoff = 90;
         float loopStart = 0.0f, loopEnd = 1.0f;
@@ -280,14 +300,16 @@ private:
     std::vector<std::pair<int, SoundCopy>> soundClips;   // « Copy Sound » : pad d'origine -> son (un ou plusieurs)
     int soundClipGroup = -1;                         // groupe d'origine (« Cut » : sons a vider au collage)
     bool soundClipCut = false;
+    bool soundClipFx = false;        // V6d : le presse-papiers des sons emporte leurs effets
     std::vector<int> groupClips;                     // « Copy Group » : un ou plusieurs groupes
     bool groupClipCut = false;
+    bool groupClipFx = false;        // V6d : idem pour les groupes (leurs effets et ceux de leurs sons)
     QSet<int> groupChosen;                           // groupes choisis (Shift / Cmd + clic)
     int groupAnchor = -1;
     QList<int> groupTargets (int g) const;           // groupes choisis si g en fait partie, sinon g
-    void copySounds (const QList<int>& pads, bool cut);
+    void copySounds (const QList<int>& pads, bool cut, bool withFx = false);
     void pasteSounds (int pad);
-    void copyGroups (const QList<int>& groups, bool cut);
+    void copyGroups (const QList<int>& groups, bool cut, bool withFx = false);
     void pasteGroups (int group);
     // Ou agissent Cmd+C / X / V : la derniere zone cliquee
     enum class Area { Pattern, Pads, Groups, Song } lastArea = Area::Pattern;
@@ -542,7 +564,7 @@ private:
     // Copier / coller : notes relatives a la premiere ligne copiee
     struct Clip { int row, track; seq::Cell cell; };
     std::vector<Clip> clipboard;
-    void copySelection (bool cut);
+    void copySelection (bool cut, bool withFx = false);   // V6d : withFx = les effets suivent
     void paste();
     void selectAll();
     void doublePattern();
