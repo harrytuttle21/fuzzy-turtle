@@ -4,6 +4,7 @@
 #include "engine_link.h"
 #include "maschine_link.h"
 #include "mixer_view.h"
+#include "multi_view.h"
 #include "pattern_view.h"
 #include "tracker_view.h"
 #include "step_view.h"
@@ -205,9 +206,11 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     tabifyDockWidget (soundMixDock, sceneDock);     // onglet Scenes, apres Sounds
     songDock = makeDock (tr ("Songs"), "songDock", buildSong());
     tabifyDockWidget (sceneDock, songDock);         // onglet Song, apres Scenes
+    multiDock = makeDock (tr ("Multi"), "multiDock", buildMulti());   // V6a : pistes audio
+    tabifyDockWidget (songDock, multiDock);         // onglet Multi, apres Songs
     // Les grandes vues dans une zone qui defile si le panneau est trop petit : n'importe quel onglet
     // peut aller dans la barre du bas (ou du haut) sans que Qt le refuse pour sa taille minimale
-    for (auto* d : { patternDock, rollDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock })
+    for (auto* d : { patternDock, rollDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
     {
         auto* area = new QScrollArea;
         area->setFrameShape (QFrame::NoFrame);
@@ -272,7 +275,8 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         padsOnlyButton->setChecked (true);
         row->insertStretch (0, 1);                   // les 3 boutons au centre
         row->addStretch (1);
-        row->addWidget (muteSoloRow (padsUnmute, padsUnsolo, false, true));   // A/M sur A/S, a droite
+        row->addWidget (muteSoloRow (padsUnmute, padsUnsolo, false, true,
+                                     makePluginButton (0, true)));   // Plugin, puis A/M sur A/S, a droite
         padsCol->addLayout (row);
     }
     padsDock = makeDock (tr ("Pads"), "padsDock", padsPanel);
@@ -320,7 +324,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     addDockWidget (Qt::LeftDockWidgetArea, groupColDock);
     splitDockWidget (groupColDock, patternSelDock, Qt::Vertical);
     // Vue de devant : Mixer = colonne et cases cachees ; Scenes / Song = groupes caches (deja en lignes)
-    for (auto* d : { patternDock, rollDock, trackerDock, mixerDock, sceneDock, songDock })
+    for (auto* d : { patternDock, rollDock, trackerDock, mixerDock, sceneDock, songDock, multiDock })
         connect (d, &QDockWidget::visibilityChanged, this, [this, d] (bool shown)
         {
             d->setProperty ("front", shown);
@@ -1653,7 +1657,7 @@ void MainWindow::placeTracker()
             removeDockWidget (soundMixDock);
             tabifyDockWidget (mixerDock, soundMixDock);
             soundMixDock->show();
-            for (auto* d : { patternDock, rollDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock })
+            for (auto* d : { patternDock, rollDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
                 if (d->windowTitle() == front)
                     d->raise();
         }
@@ -2128,6 +2132,8 @@ void MainWindow::applyTheme()
         QSpinBox::up-arrow { image: url(:/arrow_up.png); width: 10px; height: 6px; }
         QSpinBox::down-arrow { image: url(:/arrow_down.png); width: 10px; height: 6px; }
         QPushButton#unmute, QPushButton#unsolo { font-size: 11px; font-weight: bold; padding: 2px 8px; min-width: 30px; }
+        QPushButton#pluginSmall { font-size: 11px; font-weight: bold; padding: 2px 8px; min-width: 30px; }
+        QPushButton#pluginSmall:disabled, QPushButton#pluginBtn:disabled { background: #17171c; color: #55555e; }
         QPushButton#unmute:enabled { background: #e05050; color: #111; border-color: #e05050; }
         QPushButton#unsolo:enabled { background: #e8c040; color: #111; border-color: #e8c040; }
         QPushButton#unmute:disabled, QPushButton#unsolo:disabled { background: #17171c; color: #55555e; }
@@ -2426,6 +2432,7 @@ void MainWindow::refreshAll()
     if (patternBar)
         patternBar->refresh();                       // patterns / scenes du groupe
     refreshSoundPanel();
+    refreshPluginButtons();                          // V6a3 : actif seulement si le son a un plugin
     if (rollTitle)                                   // Piano Roll : le son choisi
         {
             const QString full = tr ("SOUND %1 — %2").arg (state.sound.load(), 2, 10, QChar ('0')).arg (padName (state.group, state.sound));
@@ -2719,8 +2726,18 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     }
     else if (name == "pad_mode")                     // pads : les 16 sons
         setPadKeyboard (false);
-    else if (name == "plug_in")                      // PLUG-IN : reglages du son choisi
-        toggleView (4, "SOUND");
+    else if (name == "plug_in")                      // PLUG-IN : reglages du son choisi ; Shift = sa fenetre
+    {
+        if (! shift)
+            toggleView (4, "SOUND");
+        else if (plugins::isPluginSound (state.samples[(size_t) state.index (state.group, state.sound)]))
+        {
+            toast ("PLUGIN WINDOW");                  // V6a3 : comme le bouton « Plugin » des vues
+            openPluginWindow (state.group, state.sound);
+        }
+        else
+            toast ("NO PLUGIN ON THIS SOUND");
+    }
     else if (name == "mixer")
         toggleView (0, "MIXER");
     else if (name == "variation")                    // nouveau tirage ; Shift = la fenetre Generate
@@ -3138,6 +3155,9 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     bpmBox->setValue (bpm);
     project.fromApp (sequencer, state, bpm);          // reference pour savoir s'il est modifie
     syncSamples();
+    syncClips();                                     // onglet Multi (V6a) : les blocs du projet
+    if (multiView)
+        multiView->update();
     if (songsRefresh)
         songsRefresh();                              // la liste des songs du projet
     if (swingBox)                                    // SWING du projet
@@ -3362,7 +3382,8 @@ void MainWindow::buildViewMenu (QMenu* menu)
         auto* tabs = menu->addMenu (tr ("Go to Tab"));
         const std::vector<std::pair<QDockWidget*, QString>> order {
             { patternDock, tr ("Patterns") }, { rollDock, tr ("Piano Roll") }, { trackerDock, tr ("Tracker") },
-            { mixerDock, tr ("Mixer") }, { soundMixDock, tr ("Mix Sounds") }, { sceneDock, tr ("Scenes") }, { songDock, tr ("Songs") } };
+            { mixerDock, tr ("Mixer") }, { soundMixDock, tr ("Mix Sounds") }, { sceneDock, tr ("Scenes") },
+            { songDock, tr ("Songs") }, { multiDock, tr ("Multi") } };
         for (size_t k = 0; k < order.size(); ++k)
         {
             QDockWidget* d = order[k].first;
@@ -3821,7 +3842,8 @@ void MainWindow::refreshMuteSolo()
     refreshMaschine();
 }
 
-QWidget* MainWindow::muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bool groups, bool vertical)
+QWidget* MainWindow::muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bool groups, bool vertical,
+                                  QWidget* above)
 {
     // Deux petits boutons : tout reactiver d'un coup (sons du groupe, ou groupes du mixeur) ;
     // vertical : l'un au-dessus de l'autre (panneau Pads, gagne une ligne)
@@ -3856,9 +3878,41 @@ QWidget* MainWindow::muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bo
     });
     if (! groups)
         h->addStretch();
+    if (above)                                       // V6a3 : le bouton « Plugin », juste au-dessus
+        h->addWidget (above);
     h->addWidget (unmute);
     h->addWidget (unsolo);
     return row;
+}
+
+// V6a3 : bouton « Plugin » des vues Pads, Sound et Keyboard.
+// Il ouvre la fenetre du plugin charge sur le son choisi (openPluginWindow fait tous les controles) ;
+// il reste grise quand le son n'a pas de plugin, et son info-bulle le dit.
+QPushButton* MainWindow::makePluginButton (int slot, bool compact)
+{
+    auto* b = new QPushButton (tr ("Plugin"));
+    b->setObjectName (compact ? "pluginSmall" : "pluginBtn");
+    b->setFocusPolicy (Qt::NoFocus);
+    b->setEnabled (false);
+    connect (b, &QPushButton::clicked, this, [this] { openPluginWindow (state.group, state.sound); });
+    pluginButtons[(size_t) slot] = b;
+    return b;
+}
+
+void MainWindow::refreshPluginButtons()
+{
+    const QString path = state.samples[(size_t) session::State::index (state.group, state.sound)];
+    const bool on = plugins::isPluginSound (path);
+    const QString name = on ? plugins::nameOf (path) : QString();
+    const QString tip = on ? tr ("Plugin: open the window of %1 (sound %2)")
+                                 .arg (name.isEmpty() ? tr ("the plugin") : name).arg (state.sound.load(), 2, 10, QChar ('0'))
+                           : tr ("Plugin: no plugin on this sound (load one with Load plugin..., right-click on the pad)");
+    for (QPushButton* b : pluginButtons)
+        if (b)
+        {
+            b->setEnabled (on);
+            b->setToolTip (tip);
+        }
 }
 
 // ------------------------------------------------------------------------------- samples des pads
@@ -4624,6 +4678,8 @@ QWidget* MainWindow::buildKeyboardTab()
     row->addSpacing (10);
     row->addWidget (velocitySpin);
     row->addWidget (keyHint ("C / V"));
+    row->addSpacing (10);
+    row->addWidget (makePluginButton (2, false));     // V6a3 : apres « C / V »
     row->addStretch (1);
     row->addWidget (pcKeys);
     row->addWidget (layout2);
@@ -4918,6 +4974,7 @@ QWidget* MainWindow::buildSoundTab()
     connect (preview, &QPushButton::pressed, this, [this] { playPad (state.sound, 110, true); pads->flash (state.sound, true); });
     connect (preview, &QPushButton::released, this, [this] { playPad (state.sound, 0, false); pads->flash (state.sound, false); });
     head->addWidget (soundUi.title, 1);
+    head->addWidget (makePluginButton (1, false));   // V6a3 : a gauche de « Hold to preview »
     head->addWidget (preview);
     col->addLayout (head);
 
@@ -10162,5 +10219,10 @@ void MainWindow::openPluginWindow (int g, int pad, bool askIfRisky)
     lastWindowPlugin = name;
     lastWindowKey = plugins::keyOf (path);
     lastWindowMs = QDateTime::currentMSecsSinceEpoch();
+    // V6a3 : le moteur est un programme separe ; en vrai plein ecran macOS lui donne son propre bureau,
+    // sa fenetre ne peut donc pas passer devant. On le dit, au lieu de laisser croire a une panne.
+    if (isFullScreen())
+        statusBar()->showMessage (tr ("%1: in fullscreen its window stays behind — use a maximized window instead "
+                                      "(double-click the title bar).").arg (name), 8000);
     engine->editPlugin (g, pad);
 }

@@ -42,7 +42,7 @@
                 }
             ],
             "name": "DRUMS",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -1278,6 +1278,10 @@
             ],
             "sounds": {
                 "1": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    }
                 },
                 "10": {
                 },
@@ -1301,20 +1305,46 @@
                 },
                 "5": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
-                    }
+                    },
+                    "fx": [
+                        {
+                            "bypass": false,
+                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-A-05-1.fzplugin"
+                        },
+                        {
+                        },
+                        {
+                        },
+                        {
+                        }
+                    ],
+                    "synth": "None"
                 },
                 "6": {
                 },
                 "7": {
+                    "fx": [
+                        {
+                            "bypass": false,
+                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-A-07-1.fzplugin"
+                        },
+                        {
+                        },
+                        {
+                        },
+                        {
+                        }
+                    ]
                 },
                 "8": {
                 },
                 "9": {
+                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/A-09.fzplugin"
                 }
             },
-            "volume": 100
+            "volume": 74
         },
         "A2": {
             "current": 0,
@@ -1607,8 +1637,9 @@
                 {
                 }
             ],
+            "fx_off": true,
             "name": "CHORD",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -2057,7 +2088,12 @@
             ],
             "sounds": {
                 "1": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/kick1.aif"
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/E-01.fzplugin",
+                    "synth": "Tone"
                 },
                 "10": {
                     "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/rimshot.aif"
@@ -2161,34 +2197,48 @@
                 "1": {
                 },
                 "10": {
+                    "synth": "None"
                 },
                 "11": {
+                    "synth": "None"
                 },
                 "12": {
+                    "synth": "None"
                 },
                 "13": {
+                    "synth": "None"
                 },
                 "14": {
+                    "synth": "None"
                 },
                 "15": {
+                    "synth": "None"
                 },
                 "16": {
+                    "synth": "None"
                 },
                 "2": {
                 },
                 "3": {
+                    "synth": "None"
                 },
                 "4": {
+                    "synth": "None"
                 },
                 "5": {
+                    "synth": "None"
                 },
                 "6": {
+                    "synth": "None"
                 },
                 "7": {
+                    "synth": "None"
                 },
                 "8": {
+                    "synth": "None"
                 },
                 "9": {
+                    "synth": "None"
                 }
             },
             "volume": 100
@@ -2245,28 +2295,66 @@
             ],
             "sounds": {
                 "1": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "loop": {
+                        "end": 1,
+                        "on": true,
+                        "sp": true,
+                        "start": 0
+                    },
+                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-steelyvibe-what-the-hell-happened.wav"
                 },
                 "10": {
                 },
                 "11": {
+                    "params": [
+                        91,
+                        64,
+                        64,
+                        90
+                    ],
+                    "volume": 91
                 },
                 "12": {
                 },
                 "13": {
                 },
                 "14": {
+                    "params": [
+                        97,
+                        64,
+                        64,
+                        90
+                    ],
+                    "volume": 97
                 },
                 "15": {
                 },
                 "16": {
                 },
                 "2": {
+                    "envelope": {
+                        "mode": "AUDIO",
+                        "release": 150
+                    },
+                    "polyphony": 2,
+                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-steelyvibe-what-the-hell-happened-part-2.wav"
                 },
                 "3": {
+                    "envelope": {
+                        "mode": "AUDIO",
+                        "release": 150
+                    },
+                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-pallaso-before-you-hate-me.wav"
                 },
                 "4": {
+                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-mikematta-acapella-80-bpm-key-f-ethereal.wav"
                 },
                 "5": {
+                    "synth": "Kick"
                 },
                 "6": {
                 },
@@ -2324,7 +2412,7 @@
         },
         "H": {
             "current": 0,
-            "name": "DRUME2",
+            "name": "SYNTH",
             "off": true,
             "pan": 64,
             "patterns": [
@@ -2346,7 +2434,31 @@
             ],
             "sounds": {
                 "1": {
-                    "synth": "None"
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "fx": [
+                        {
+                            "bypass": false,
+                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-H-01-1.fzplugin"
+                        },
+                        {
+                        },
+                        {
+                        },
+                        {
+                        }
+                    ],
+                    "params": [
+                        103,
+                        64,
+                        64,
+                        90
+                    ],
+                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/H-01.fzplugin",
+                    "synth": "Tone",
+                    "volume": 103
                 },
                 "10": {
                     "envelope": {
@@ -2493,12 +2605,42 @@
         {
         },
         {
-            "bypass": true,
+            "bypass": false,
             "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-MASTER-2.fzplugin"
         },
         {
         },
         {
+        }
+    ],
+    "multi": [
+        {
+            "armed": false,
+            "clips": [
+                {
+                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-hemanifezt-no-more-pain.wav",
+                    "start": 0
+                }
+            ],
+            "height": 56,
+            "mute": false,
+            "name": "Drums",
+            "solo": false,
+            "volume": 100
+        },
+        {
+            "armed": false,
+            "clips": [
+                {
+                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-metaled-cant-get-right.wav",
+                    "start": 0
+                }
+            ],
+            "height": 56,
+            "mute": false,
+            "name": "mon son 2",
+            "solo": false,
+            "volume": 100
         }
     ],
     "name": "TEST2",

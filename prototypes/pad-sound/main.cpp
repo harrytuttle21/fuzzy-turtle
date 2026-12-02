@@ -697,11 +697,80 @@ struct Voice
     }
 };
 
+// Un bloc = un fichier de l'onglet Multi, charge en entier a un emplacement (V6a). Depuis la
+// V6b le moteur le lit : le fil principal charge et libere, le fil audio lit le pointeur
+// « live ». Un bloc remplace n'est detruit qu'apres 3 secondes, bien apres que le fil audio
+// s'en soit servi (il ne garde un pointeur que le temps d'un bloc de calcul).
+class ClipBank
+{
+public:
+    static constexpr int kClips = 64;
+    static constexpr double kMaxSeconds = 1200.0;    // 20 minutes par bloc
+
+    juce::String load (juce::AudioFormatManager& formats, int slot, const juce::String& path)
+    {
+        if (slot < 0 || slot >= kClips) return "emplacement hors limites";
+        auto sample = loadSample (formats, path, 60, kMaxSeconds);
+        if (sample == nullptr) return "fichier illisible";
+        live[(size_t) slot].store (sample.get(), std::memory_order_release);
+        retire (slot);                                // l'ancien part a la poubelle differee
+        owned[(size_t) slot] = std::move (sample);
+        files[(size_t) slot] = path;
+        return {};
+    }
+    void free (int slot)
+    {
+        if (slot < 0 || slot >= kClips) return;
+        live[(size_t) slot].store (nullptr, std::memory_order_release);
+        retire (slot);
+        files[(size_t) slot].clear();
+    }
+    const Sample* get (int slot) const                // fil principal (duree, forme d'onde)
+    {
+        return slot >= 0 && slot < kClips ? owned[(size_t) slot].get() : nullptr;
+    }
+    const Sample* playing (int slot) const            // fil audio
+    {
+        return slot >= 0 && slot < kClips ? live[(size_t) slot].load (std::memory_order_acquire) : nullptr;
+    }
+    double seconds (int slot) const
+    {
+        const Sample* s = get (slot);
+        return s != nullptr && s->rate > 0 ? s->data.getNumSamples() / s->rate : 0.0;
+    }
+    void freeRetired()                                // fil principal : les blocs remplaces il y a 3 s
+    {
+        const auto now = juce::Time::getMillisecondCounter();
+        retired.erase (std::remove_if (retired.begin(), retired.end(),
+                                       [now] (const auto& r) { return now - r.second >= 3000; }),
+                       retired.end());
+    }
+
+private:
+    void retire (int slot)
+    {
+        if (owned[(size_t) slot] != nullptr)
+            retired.push_back ({ std::move (owned[(size_t) slot]), juce::Time::getMillisecondCounter() });
+    }
+    std::array<std::unique_ptr<Sample>, kClips> owned;
+    std::array<std::atomic<const Sample*>, kClips> live {};
+    std::array<juce::String, kClips> files;
+    std::vector<std::pair<std::unique_ptr<Sample>, juce::uint32>> retired;
+};
+
 // ----------------------------------------------------------------------------
 class Engine : public juce::AudioIODeviceCallback
 {
 public:
-    Engine (EventQueue& q, const SampleBank& b, PluginRack& r) : queue (q), bank (b), rack (r) {}
+    Engine (EventQueue& q, const SampleBank& b, PluginRack& r) : queue (q), bank (b), rack (r)
+    {
+        for (int t = 0; t < kMultiTracks; ++t)        // V6b : pistes du Multi, vides et au volume plein
+        {
+            trackGain[(size_t) t].store (1.0f);
+            for (int k = 0; k < kSpots; ++k)
+                spotSlot[(size_t) t][(size_t) k].store (-1);
+        }
+    }
 
     void audioDeviceAboutToStart (juce::AudioIODevice* device) override
     {
@@ -724,8 +793,16 @@ public:
         }
         for (; slot < kMaxOut; ++slot)
             playOn[slot] = false;
-        // Bus des effets en insert (V5b) : prets avant le son (rien a reserver pendant le calcul)
-        busCapacity = std::max (4096, bufferSize);
+        prepareBuses (sampleRate, bufferSize);
+    }
+
+    // Bus des effets en insert (V5b) : prets avant le son (rien a reserver pendant le calcul).
+    // Appele au demarrage de la carte son, et par les tests qui tournent sans carte son.
+    void prepareBuses (double rate, int block)
+    {
+        sampleRate = rate;
+        bufferSize = block;
+        busCapacity = std::max (4096, block);
         for (auto& b : groupBus)
             b.setSize (2, busCapacity, false, true, false);
         masterBus.setSize (2, busCapacity, false, true, false);
@@ -733,6 +810,8 @@ public:
         for (int i = 0; i < 256; ++i)                 // V5g : bus des sons deja utilises
             if (soundBusReady[(size_t) i].load())
                 soundBus[(size_t) i].setSize (2, busCapacity, false, true, false);
+        for (auto& b : multiBus)                      // V6b : bus des pistes de l'onglet Multi
+            b.setSize (2, busCapacity, false, true, false);
     }
 
     // V5g, fil principal : un son recoit son premier effet, il lui faut son bus. La place est
@@ -744,6 +823,40 @@ public:
         soundBus[(size_t) sound].setSize (2, busCapacity, false, true, false);
         soundBusReady[(size_t) sound].store (true);
     }
+    // ------------------------------------------------- V6b : blocs audio de l'onglet Multi
+    // La timeline est en secondes, en ligne droite : elle ne reboucle pas avec les patterns.
+    // Tout passe par des valeurs atomiques, ecrites par l'arrivee OSC et lues par le fil audio,
+    // sans attendre le fil principal (sinon le depart aurait jusqu'a 50 ms de retard).
+    static constexpr int kMultiTracks = 16;
+    static constexpr int kSpots = 32;                 // blocs par piste
+
+    void setClips (const ClipBank& c) { clipBank = &c; }
+    void setSpot (int track, int index, int slot, double start)
+    {
+        if (track < 0 || track >= kMultiTracks || index < 0 || index >= kSpots) return;
+        spotStart[(size_t) track][(size_t) index].store (start);
+        spotSlot[(size_t) track][(size_t) index].store (slot);   // en dernier : le debut est deja pose
+    }
+    void clearSpots (int track)
+    {
+        if (track < 0 || track >= kMultiTracks) return;
+        for (int k = 0; k < kSpots; ++k)
+            spotSlot[(size_t) track][(size_t) k].store (-1);
+    }
+    void setTrack (int track, bool mute, bool solo, float gain)
+    {
+        if (track < 0 || track >= kMultiTracks) return;
+        trackMute[(size_t) track].store (mute);
+        trackSolo[(size_t) track].store (solo);
+        trackGain[(size_t) track].store (std::clamp (gain, 0.0f, 2.0f));
+    }
+    void playClips (double fromSeconds)
+    {
+        clipPos.store (std::max (0.0, fromSeconds));
+        clipsOn.store (true);
+    }
+    void stopClips() { clipsOn.store (false); }
+
     void audioDeviceStopped() override {}
 
     void audioDeviceIOCallbackWithContext (const float* const*, int,
@@ -856,7 +969,50 @@ public:
                 anySoundFx = true;
             }
         }
-        const bool twoPass = anyFx || masterFx || anySoundFx;   // le son passe d'abord par les bus
+        // V6b : blocs audio de l'onglet Multi. On repere d'abord les blocs qui tombent dans ce
+        // bloc de calcul (une poignee au plus) ; le son lui-meme est melange plus bas, en un
+        // seul passage par bloc, jamais echantillon par echantillon sur les 16 x 32 places.
+        struct ClipRead { const Sample* smp; double pos; double step; float gain; int track; };
+        std::array<ClipRead, 64> reads {};
+        int readCount = 0;
+        std::array<bool, kMultiTracks> fxMulti {};
+        bool anyMultiFx = false;
+        for (int t = 0; t < kMultiTracks; ++t)
+        {
+            fxMulti[(size_t) t] = fxReady && rack.chainActive (PluginRack::multiChain (t));
+            anyMultiFx |= fxMulti[(size_t) t];
+            if (fxMulti[(size_t) t])
+                multiBus[(size_t) t].clear (0, numSamples);
+        }
+        const double blockSeconds = numSamples / sampleRate;
+        const double clipFrom = clipPos.load();
+        if (clipsOn.load() && clipBank != nullptr && fxReady)
+        {
+            bool anySolo = false;
+            for (int t = 0; t < kMultiTracks; ++t)
+                anySolo |= trackSolo[(size_t) t].load();
+            for (int t = 0; t < kMultiTracks && readCount < (int) reads.size(); ++t)
+            {
+                if (trackMute[(size_t) t].load() || (anySolo && ! trackSolo[(size_t) t].load()))
+                    continue;                         // coupee : elle avance quand meme, sans son
+                const float gain = trackGain[(size_t) t].load();
+                for (int k = 0; k < kSpots && readCount < (int) reads.size(); ++k)
+                {
+                    const int slot = spotSlot[(size_t) t][(size_t) k].load();
+                    if (slot < 0) continue;
+                    const Sample* smp = clipBank->playing (slot);
+                    if (smp == nullptr || smp->rate <= 0) continue;
+                    const double start = spotStart[(size_t) t][(size_t) k].load();
+                    const double length = (smp->data.getNumSamples() - 1) / smp->rate;
+                    if (clipFrom + blockSeconds <= start || clipFrom >= start + length)
+                        continue;                     // pas encore commence, ou deja fini
+                    reads[(size_t) readCount++] = { smp, (clipFrom - start) * smp->rate,
+                                                    smp->rate / sampleRate, gain, t };
+                }
+            }
+        }
+        // Les blocs passent par les bus, comme les effets : le master doit donc exister
+        const bool twoPass = anyFx || masterFx || anySoundFx || anyMultiFx || readCount > 0;
         float* masterL = twoPass ? masterBus.getWritePointer (0) : nullptr;
         float* masterR = twoPass ? masterBus.getWritePointer (1) : nullptr;
         float* postL = twoPass ? postBus.getWritePointer (0) : nullptr;
@@ -946,6 +1102,25 @@ public:
         }
         if (twoPass)
         {
+            for (int r = 0; r < readCount; ++r)          // V6b : le son des blocs du Multi
+            {
+                const ClipRead& c = reads[(size_t) r];
+                const auto& data = c.smp->data;
+                const int last = data.getNumSamples() - 2;
+                const float* d0 = data.getReadPointer (0);
+                const float* d1 = data.getReadPointer (data.getNumChannels() > 1 ? 1 : 0);
+                float* dl = fxMulti[(size_t) c.track] ? multiBus[(size_t) c.track].getWritePointer (0) : masterL;
+                float* dr = fxMulti[(size_t) c.track] ? multiBus[(size_t) c.track].getWritePointer (1) : masterR;
+                double pos = c.pos;                      // negatif tant que le bloc n'a pas commence
+                for (int i = 0; i < numSamples; ++i, pos += c.step)
+                {
+                    if (pos < 0 || pos > last) continue;
+                    const int i0 = (int) pos;
+                    const float f = (float) (pos - i0);
+                    dl[i] += (d0[i0] + (d0[i0 + 1] - d0[i0]) * f) * c.gain;
+                    dr[i] += (d1[i0] + (d1[i0 + 1] - d1[i0]) * f) * c.gain;
+                }
+            }
             for (int i = 0; i < 256; ++i)                // V5g : effets de chaque son
             {
                 if (! fxSound[(size_t) i]) continue;
@@ -989,6 +1164,20 @@ public:
                     groupPeak[(size_t) g] = std::max (groupPeak[(size_t) g], std::max (std::abs (gl[i]), std::abs (gr[i])));
                 }
             }
+            for (int t = 0; t < kMultiTracks; ++t)       // V6b : effets de chaque piste du Multi
+            {
+                if (! fxMulti[(size_t) t]) continue;
+                float* ml = multiBus[(size_t) t].getWritePointer (0);
+                float* mr = multiBus[(size_t) t].getWritePointer (1);
+                rack.processChain (PluginRack::multiChain (t), ml, mr, numSamples);
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    if (! std::isfinite (ml[i])) ml[i] = 0;   // un effet qui deraille ne casse pas tout
+                    if (! std::isfinite (mr[i])) mr[i] = 0;
+                    masterL[i] += ml[i];
+                    masterR[i] += mr[i];
+                }
+            }
             if (masterFx)
                 rack.processChain (PluginRack::kMasterChain, masterL, masterR, numSamples);
             for (int i = 0; i < numSamples; ++i)
@@ -1020,6 +1209,8 @@ public:
                 if (! fxSound[(size_t) vs])             // avec effets : le vumetre vient du bus
                     raiseMeter (soundMeters[(size_t) vs], voicePeak[k]);
             }
+        if (clipsOn.load())                              // V6b : la timeline avance d'un bloc
+            clipPos.store (clipFrom + blockSeconds);
     }
     // V5f : sons en Audio SP arrives au bout (lus et remis a zero par le fil principal)
     std::array<std::atomic<bool>, 256> audioEnded {};
@@ -1056,6 +1247,14 @@ private:
     std::array<PluginSlot*, 256> activePlugins {};
     std::array<juce::AudioBuffer<float>, 16> groupBus;   // effets : un bus stereo par groupe
     std::array<juce::AudioBuffer<float>, 256> soundBus;  // V5g : un bus par son qui a des effets
+    std::array<juce::AudioBuffer<float>, kMultiTracks> multiBus;   // V6b : un bus par piste du Multi
+    const ClipBank* clipBank = nullptr;                  // blocs charges (pose au demarrage)
+    std::array<std::array<std::atomic<int>, kSpots>, kMultiTracks> spotSlot {};
+    std::array<std::array<std::atomic<double>, kSpots>, kMultiTracks> spotStart {};
+    std::array<std::atomic<bool>, kMultiTracks> trackMute {}, trackSolo {};
+    std::array<std::atomic<float>, kMultiTracks> trackGain {};
+    std::atomic<bool> clipsOn { false };                 // lecture des blocs en cours
+    std::atomic<double> clipPos { 0 };                   // position de la timeline, en secondes
     std::array<std::atomic<bool>, 256> soundBusReady {};
     juce::AudioBuffer<float> masterBus, postBus;          // master (avant / apres ses effets : metronome)
     int busCapacity = 0;
@@ -1176,11 +1375,14 @@ void readPads (hid_device* dev, EventQueue& queue)
 struct AudioRequest { juce::String output, input; int sampleRate = 0, buffer = 0; };
 struct MidiRequest { juce::String input, output; int clock = 0; bool transport = false, thru = false; };
 
+// --- Blocs audio de l'onglet Multi (V6a) ------------------------------------------------
+
 struct SampleRequest { int tag = 0, pad = 1, root = 60; juce::String path; double maxSeconds = 30.0; };
 struct LoopRequest { int tag = 0, pad = 1; LoopInfo loop; };
 struct ReverseRequest { int tag = 0, pad = 1; bool on = false; };
 struct AudioRequestMode { int tag = 0, pad = 1; bool on = false; };   // V5f : mode Audio / Audio SP
 struct MuteRequest { int tag = 0, pad = 1; bool on = false; };        // V5i : son coupe (Mute / Solo)
+struct ClipRequest { int slot = 0; juce::String path; };              // V6a : bloc de l'onglet Multi
 
 struct Requests
 {
@@ -1192,6 +1394,7 @@ struct Requests
     std::vector<ReverseRequest> reverses;
     std::vector<AudioRequestMode> audioModes;            // V5f
     std::vector<MuteRequest> mutes;                      // V5i
+    std::vector<ClipRequest> clipLoads;                  // V6a : charger un bloc ("" = liberer)
     std::vector<std::pair<int, int>> peaks;              // forme d'onde demandee (groupe, son)
     std::vector<std::pair<int, int>> pluginEdits;        // fenetre du plugin (groupe, son)
     std::vector<SampleRequest> pluginSaves;              // etat du plugin -> fichier .fzplugin
@@ -1209,7 +1412,8 @@ struct Requests
 class OscInput : private juce::OSCReceiver::Listener<juce::OSCReceiver::RealtimeCallback>
 {
 public:
-    OscInput (EventQueue& q, Requests& r, MidiBridge& m) : queue (q), requests (r), midi (m) {}
+    OscInput (EventQueue& q, Requests& r, MidiBridge& m, Engine& e)
+        : queue (q), requests (r), midi (m), engine (e) {}
     bool start (int port)
     {
         if (! receiver.connect (port)) return false;
@@ -1250,6 +1454,29 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.reverses.push_back ({ num (0), num (1), num (2) != 0 });
+            return;
+        }
+        // V6b : lecture des blocs. Ces messages ne passent pas par le fil principal : le depart
+        // doit tomber juste, et le fil principal ne se reveille que toutes les 50 ms.
+        if (address.startsWith ("/fuzzy/proto/clip/") && address != "/fuzzy/proto/clip/load")
+        {
+            const auto flt = [&m] (int i, float d) { return i < m.size() && m[i].isFloat32() ? m[i].getFloat32() : d; };
+            if (address == "/fuzzy/proto/clip/spot")      // piste, place, emplacement (-1 = vide), debut (s)
+                engine.setSpot (num (0), num (1), num (2), flt (3, 0));
+            else if (address == "/fuzzy/proto/clip/clear")        // piste : toutes ses places videes
+                engine.clearSpots (num (0));
+            else if (address == "/fuzzy/proto/clip/track")        // piste, mute, solo, volume (1 = plein)
+                engine.setTrack (num (0), num (1) != 0, num (2) != 0, flt (3, 1));
+            else if (address == "/fuzzy/proto/clip/play")         // depart a cette position (s)
+                engine.playClips (flt (0, 0));
+            else if (address == "/fuzzy/proto/clip/stop")
+                engine.stopClips();
+            return;
+        }
+        if (address == "/fuzzy/proto/clip/load")      // V6a : emplacement, fichier ("" = liberer)
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.clipLoads.push_back ({ num (0), str (1) });
             return;
         }
         if (address == "/fuzzy/proto/sound/mute")     // V5i : groupe, son, 1 = coupe (Mute / Solo)
@@ -1392,6 +1619,7 @@ private:
     EventQueue& queue;
     Requests& requests;
     MidiBridge& midi;
+    Engine& engine;                   // V6b : les blocs du Multi partent directement au moteur
     juce::OSCReceiver receiver;
 };
 
@@ -1471,10 +1699,12 @@ int main (int argc, char* argv[])
 
     EventQueue queue;
     SampleBank bank;
+    ClipBank clips;                                  // V6a : blocs audio de l'onglet Multi
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();                  // WAV, AIFF, FLAC, Ogg, MP3 (+ formats du Mac : M4A, AAC)
     PluginRack rack;                                 // sons plugins VST3 / AU
     Engine engine (queue, bank, rack);
+    engine.setClips (clips);                         // V6b : le moteur lit les blocs du Multi
     juce::AudioDeviceManager audio;
     const auto err = audio.initialiseWithDefaultDevices (0, 2);
     if (err.isNotEmpty()) { std::printf ("Audio : %s\n", err.toRawUTF8()); return 1; }
@@ -1530,7 +1760,7 @@ int main (int argc, char* argv[])
     MidiBridge midi (sendUi);
     Requests requests;
 
-    OscInput osc (queue, requests, midi);
+    OscInput osc (queue, requests, midi, engine);
     std::thread reader;
     if (oscMode)
     {
@@ -1566,6 +1796,7 @@ int main (int argc, char* argv[])
         std::vector<ReverseRequest> reverseReqs;
         std::vector<AudioRequestMode> audioModeReqs;
         std::vector<MuteRequest> muteReqs;
+        std::vector<ClipRequest> clipReqs;
         std::vector<std::pair<int, int>> peakReqs, pluginEdits;
         std::vector<SampleRequest> pluginSaves;
         std::vector<SampleRequest> fxSets, fxSaves;
@@ -1579,6 +1810,7 @@ int main (int argc, char* argv[])
             reverseReqs.swap (requests.reverses);
             audioModeReqs.swap (requests.audioModes);
             muteReqs.swap (requests.mutes);
+            clipReqs.swap (requests.clipLoads);
             peakReqs.swap (requests.peaks);
             pluginEdits.swap (requests.pluginEdits);
             pluginSaves.swap (requests.pluginSaves);
@@ -1661,6 +1893,7 @@ int main (int argc, char* argv[])
                 sendUi (done);
             }
         bank.freeRetired ([&] (const Sample* smp) { return engine.uses (smp); });   // anciens instruments
+        clips.freeRetired();                             // V6b : blocs remplaces il y a plus de 3 s
         rack.freeRetired();
         if (engine.sampleRate != pluginRate)              // nouvelle frequence : plugins recrees
         {
@@ -1692,6 +1925,9 @@ int main (int argc, char* argv[])
             const int snd = chain - PluginRack::kSoundChainBase;
             if (snd >= 0 && snd < 256)
                 return juce::String (groupNames[snd / 16]) + "-" + juce::String (snd % 16 + 1).paddedLeft ('0', 2);
+            const int track = chain - PluginRack::kMultiChainBase;      // V6a1 : piste de l'onglet Multi
+            if (track >= 0 && track < PluginRack::kMultiTracks)
+                return "AUDIO " + juce::String (track + 1);
             return "?";
         };
         for (const auto& r : fxSets)                      // charger ou retirer un effet
@@ -1744,6 +1980,27 @@ int main (int argc, char* argv[])
             bank.setAudio (r.tag, r.pad, r.on);
         for (const auto& r : muteReqs)                    // V5i : Mute / Solo pendant la lecture
             bank.setMuted (r.tag, r.pad, r.on);
+        for (const auto& r : clipReqs)                   // V6a : blocs de l'onglet Multi
+        {
+            if (r.path.isEmpty())
+            {
+                clips.free (r.slot);
+                continue;
+            }
+            const juce::String error = clips.load (formats, r.slot, r.path);
+            std::printf ("Bloc %d %s : %s\n", r.slot, juce::File (r.path).getFileName().toRawUTF8(),
+                         error.isEmpty() ? "ok" : error.toRawUTF8());
+            // emplacement, fichier, duree (s), erreur, puis 256 crêtes pour le dessin
+            juce::OSCMessage reply ("/fuzzy/proto/clip/loaded");
+            reply.addInt32 (r.slot);
+            reply.addString (r.path);
+            reply.addFloat32 ((float) clips.seconds (r.slot));
+            reply.addString (error);
+            if (const Sample* smp = clips.get (r.slot))
+                for (const float p : samplePeaks (*smp, 256))
+                    reply.addFloat32 (p);
+            sendUi (reply);
+        }
         for (const auto& [tag, pad] : peakReqs)          // forme d'onde : duree (s) + 256 crêtes
         {
             juce::OSCMessage reply ("/fuzzy/proto/sample/peaks");

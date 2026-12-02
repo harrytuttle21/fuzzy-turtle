@@ -6,6 +6,7 @@
 #include <QString>
 #include <QUrl>
 #include <QList>
+#include <QVector>
 
 #include <algorithm>
 #include <array>
@@ -105,6 +106,29 @@ inline QString soundName (int sound)
 // Sons 1-4 : ONE-SHOT (le son joue jusqu'au bout) ; 5-16 : ADSR (la note tient).
 inline bool adsr (int sound) { return sound > 4; }
 
+// --- Onglet Multi (V6a) : des blocs audio poses sur une ligne de temps -----------------
+// La regle affiche les mesures, mais un bloc est ancre dans le temps reel (en secondes) : changer
+// le tempo ne deplace pas un enregistrement. Un bloc = un fichier entier ; le rognage viendra plus tard.
+struct Clip
+{
+    QString file;                                    // fichier audio
+    double start = 0;                                // debut sur la ligne de temps, en secondes
+    double length = 0;                               // duree du fichier (donnee par le moteur)
+    int slot = -1;                                   // emplacement dans le moteur (-1 = pas charge)
+    QString error;                                   // fichier illisible : la raison
+    QVector<float> peaks;                            // 256 crêtes, pour le dessin
+};
+
+struct MultiTrack
+{
+    QString name;
+    bool mute = false, solo = false;
+    bool armed = false;                              // bouton R : prête pour l'ecriture (V6a1)
+    int volume = 100;
+    int height = 56;                                 // hauteur de la ligne, reglable (32 a 220)
+    QVector<Clip> clips;
+};
+
 struct State
 {
     std::atomic<int> group { 0 };     // 0-15
@@ -116,12 +140,18 @@ struct State
     std::atomic<int> swing { 0 };                        // 0-100 % : une double-croche sur deux plus tard      // mixeur : stereo du groupe (0 G, 64 centre, 127 D)
     std::atomic<int> masterVolume { 100 };
 
+    // Onglet Multi (V6a) : pistes ajoutees a la demande. Lu et ecrit par la tache de l'interface.
+    QVector<MultiTrack> multi;
+
     // Effets en insert (V5b) : 4 par groupe (chaines 0-15) et 4 sur le master (chaine 16).
     // V5g : 4 de plus par son (chaines 17 et au-dela, 17 + groupe x 16 + son - 1).
     // Chemin du fichier .fzplugin de l'effet ("" = case vide) ; bypass = l'effet ne travaille pas.
     static constexpr int kFxSlots = 4, kMasterFx = kGroups, kSoundFxBase = kGroups + 1;
-    static constexpr int kFxChains = kSoundFxBase + kGroups * 16;
+    static constexpr int kMultiFxBase = kSoundFxBase + kGroups * 16;   // V6a1 : pistes de l'onglet Multi
+    static constexpr int kMultiFxTracks = 16;        // les 16 premieres pistes audio ont leurs effets
+    static constexpr int kFxChains = kMultiFxBase + kMultiFxTracks;
     static int soundFxChain (int g, int sound) { return kSoundFxBase + index (g, sound); }
+    static int multiFxChain (int track) { return kMultiFxBase + track; }
     std::array<std::array<QString, kFxSlots>, kFxChains> fxPath {};
     std::array<std::array<bool, kFxSlots>, kFxChains> fxBypass {};
     // V5d : bouton FX de la voie — toute la chaine court-circuitee (les effets restent en place)

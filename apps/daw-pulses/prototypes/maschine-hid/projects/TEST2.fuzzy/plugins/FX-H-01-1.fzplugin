@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<FUZZYPLUGIN name="AUDelay">
+  <PLUGIN name="AUDelay" format="AudioUnit" category="Effect" manufacturer="Apple"
+          version="1.6.0" file="AudioUnit:Effects/aufx,dely,appl" uniqueId="64607a6d"
+          isInstrument="0" fileTime="0" infoUpdateTime="1a2297e6a4a" numInputs="2"
+          numOutputs="2" isShell="0" hasARAExtension="0" uid="64607a6d"/>
+  <STATE>183.hAGaoMGcv.i0AHv.DTfAGfPBJr.CT4VXsUFWsEla0YVXiQWcxUlbTQVXzEFUzkGbkc0b0IFc4AWYWYWYxMWZu4FVU4FcoQGakQlDgAGbr8DDr...............D.....fPHA......A7Cf......f.BgD......LPQhDeQRDVclgmDjUFa4AA.HTgFmvRL4DjRO42fHB.......DP..........z....................fh</STATE>
+</FUZZYPLUGIN>
