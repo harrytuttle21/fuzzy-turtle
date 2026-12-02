@@ -1223,6 +1223,14 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
 MainWindow::~MainWindow()
 {
     qApp->removeEventFilter (this);
+    // V6c : le moteur, le transport et la Maschine sont des enfants de la fenetre : ils sont
+    // detruits APRES nos membres. Le moteur, en s'arretant, emet « stopped », et le code qui
+    // ecoute ce signal touchait alors des donnees deja detruites (trouve au detecteur memoire :
+    // ecriture dans une zone liberee, a chaque fermeture de l'app moteur allume). On coupe donc
+    // d'abord toutes leurs liaisons vers cette fenetre.
+    for (QObject* o : { (QObject*) engine, (QObject*) transport, (QObject*) maschine })
+        if (o != nullptr)
+            o->disconnect (this);
     patternManagerRefresh = nullptr;
     sceneListRefresh = nullptr;
     delete patternManagerDialog;                     // avant nos membres (sa fermeture les touche)
@@ -5490,6 +5498,49 @@ void MainWindow::transposeRoll (int step)
 
 // ------------------------------------------------------------ copier / deplacer sons et groupes
 
+// V6c : les reglages d'un plugin (preset choisi, boutons tournes) vivent dans le plugin charge
+// en memoire ; son fichier .fzplugin n'est reecrit qu'a l'enregistrement du projet. Avant de
+// deplacer ou copier un son, on demande donc au moteur d'ecrire son etat du moment dans son
+// propre fichier : le pad d'arrivee repart alors des bons reglages.
+void MainWindow::refreshPluginFiles (const std::vector<std::pair<int, int>>& pads)
+{
+    if (! engine->running())
+        return;
+    QSet<QString> waiting;
+    for (const auto& [g, p] : pads)
+    {
+        if (g < 0 || g >= kGroups || p < 1 || p > 16)
+            continue;
+        const QString& path = state.samples[(size_t) session::State::index (g, p)];
+        if (plugins::isPluginSound (path) && ! waiting.contains (path))
+        {
+            waiting.insert (path);
+            engine->savePlugin (g, p, path);
+        }
+    }
+    if (waiting.isEmpty())
+        return;                                      // aucun plugin la-dedans : rien a attendre
+    QEventLoop loop;                                 // comme a l'enregistrement du projet
+    QTimer timeout;
+    timeout.setSingleShot (true);
+    connect (&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    auto conn = connect (engine, &EngineLink::pluginSaved, &loop, [&] (int, int, const QString& file, bool)
+    {
+        waiting.remove (file);
+        if (waiting.isEmpty())
+            loop.quit();
+    });
+    timeout.start (2000);                            // le moteur ne repond pas : on continue sans
+    loop.exec();
+    disconnect (conn);
+}
+
+MainWindow::SoundCopy MainWindow::withOwnPlugin (SoundCopy s) const
+{
+    s.sample = plugins::copySound (s.sample);        // un plugin copie recoit son propre fichier
+    return s;
+}
+
 MainWindow::SoundCopy MainWindow::takeSound (int g, int p) const
 {
     const size_t i = (size_t) state.index (g, p);
@@ -5576,8 +5627,9 @@ void MainWindow::transferSound (int fg, int fp, int tg, int tp, Transfer how)
     if (fg == tg && fp == tp)
         return;
     rememberSounds ({ { fg, fp }, { tg, tp } }, {}, how == Transfer::Copy ? "Copy sound" : how == Transfer::Move ? "Move sound" : "Swap sounds");
+    refreshPluginFiles ({ { fg, fp }, { tg, tp } });  // V6c : les reglages des plugins suivent
     const SoundCopy from = takeSound (fg, fp), to = takeSound (tg, tp);
-    putSound (tg, tp, from);
+    putSound (tg, tp, how == Transfer::Copy ? withOwnPlugin (from) : from);
     if (how == Transfer::Move)
         emptySound (fg, fp);
     else if (how == Transfer::Swap)
@@ -5598,6 +5650,15 @@ void MainWindow::transferGroup (int from, int to, Transfer how)
     if (from == to || from < 0 || to < 0)
         return;
     std::array<SoundCopy, 16> a, b;
+    {
+        std::vector<std::pair<int, int>> pads;        // V6c : les reglages des plugins suivent
+        for (int p = 1; p <= 16; ++p)
+        {
+            pads.push_back ({ from, p });
+            pads.push_back ({ to, p });
+        }
+        refreshPluginFiles (pads);
+    }
     for (int p = 1; p <= 16; ++p)
     {
         a[(size_t) p - 1] = takeSound (from, p);
@@ -5609,7 +5670,7 @@ void MainWindow::transferGroup (int from, int to, Transfer how)
     rememberSounds ({}, how == Transfer::Copy ? std::vector<int> { to } : std::vector<int> { from, to },
                     how == Transfer::Copy ? "Copy group" : how == Transfer::Move ? "Move group" : "Swap groups");
     for (int p = 1; p <= 16; ++p)
-        putSound (to, p, a[(size_t) p - 1]);
+        putSound (to, p, how == Transfer::Copy ? withOwnPlugin (a[(size_t) p - 1]) : a[(size_t) p - 1]);
     sequencer.setGroupPatterns (to, pa);
     state.groupVolume[(size_t) to] = va;
     state.groupLabel[(size_t) to] = la;
@@ -5852,6 +5913,12 @@ void MainWindow::copySounds (const QList<int>& list, bool cut)
 {
     soundClips.clear();
     QStringList names;
+    {
+        std::vector<std::pair<int, int>> pads;       // V6c : etat des plugins ecrit avant la copie
+        for (int p : list)
+            pads.push_back ({ state.group, p });
+        refreshPluginFiles (pads);
+    }
     for (int p : list)
     {
         soundClips.push_back ({ p, takeSound (state.group, p) });
@@ -5899,7 +5966,7 @@ void MainWindow::pasteSounds (int pad)
         for (const auto& [p, s] : soundClips)
             emptySound (soundClipGroup, p);
     for (const auto& [to, s] : place)
-        putSound (g, to, s);
+        putSound (g, to, how == Transfer::Copy ? withOwnPlugin (s) : s);
     if (how == Transfer::Move)
         soundClips.clear();
     syncSamples();
@@ -5935,6 +6002,13 @@ void MainWindow::pasteGroups (int target)
         return;
     }
     const int first = groupClips.front();
+    {
+        std::vector<std::pair<int, int>> pads;        // V6c : les reglages des plugins suivent
+        for (int from : groupClips)
+            for (int p = 1; p <= 16; ++p)
+                pads.push_back ({ from, p });
+        refreshPluginFiles (pads);
+    }
     struct Save { int from, to; std::array<SoundCopy, 16> sounds; seq::GroupPatterns patterns; int volume; QString label; };
     std::vector<Save> saves;
     QStringList what;
@@ -5981,7 +6055,8 @@ void MainWindow::pasteGroups (int target)
     for (const auto& s : saves)
     {
         for (int p = 1; p <= 16; ++p)
-            putSound (s.to, p, s.sounds[(size_t) p - 1]);
+            putSound (s.to, p, groupClipCut ? s.sounds[(size_t) p - 1]
+                                            : withOwnPlugin (s.sounds[(size_t) p - 1]));
         sequencer.setGroupPatterns (s.to, s.patterns);
         state.groupVolume[(size_t) s.to] = s.volume;
         state.groupLabel[(size_t) s.to] = s.label;

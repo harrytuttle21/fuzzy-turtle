@@ -24,11 +24,11 @@
             "scene": 6
         }
     ],
-    "bpm": 80,
+    "bpm": 75,
     "format": "fuzzy-proto",
     "groups": {
         "A": {
-            "current": 0,
+            "current": 3,
             "fx": [
                 {
                     "bypass": false,
@@ -42,7 +42,7 @@
                 }
             ],
             "name": "DRUMS",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -1639,7 +1639,7 @@
             ],
             "fx_off": true,
             "name": "CHORD",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -2622,7 +2622,7 @@
                     "start": 0
                 }
             ],
-            "height": 56,
+            "height": 69,
             "mute": false,
             "name": "Drums",
             "solo": false,
@@ -2639,6 +2639,16 @@
             "height": 56,
             "mute": false,
             "name": "mon son 2",
+            "solo": false,
+            "volume": 100
+        },
+        {
+            "armed": false,
+            "clips": [
+            ],
+            "height": 56,
+            "mute": false,
+            "name": "Audio 3",
             "solo": false,
             "volume": 100
         }

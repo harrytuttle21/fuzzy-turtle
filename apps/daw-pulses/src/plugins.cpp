@@ -51,11 +51,29 @@ QList<Info> load()
     return out;
 }
 
-QString newSound (const Info& plugin)
+QString newSoundFile()
 {
     const QString dir = QDir::homePath() + "/.config/fuzzy-turtle/plugin-sounds";   // avant le 1er enregistrement du projet
     QDir().mkpath (dir);
-    const QString path = dir + "/" + QUuid::createUuid().toString (QUuid::WithoutBraces) + ".fzplugin";
+    return dir + "/" + QUuid::createUuid().toString (QUuid::WithoutBraces) + ".fzplugin";
+}
+
+// V6c : le son colle recoit sa propre copie du fichier, sinon les deux pads partageraient
+// le meme etat et le premier enregistrement du projet ecraserait l'un avec l'autre.
+QString copySound (const QString& soundFile)
+{
+    if (! isPluginSound (soundFile) || ! QFile::exists (soundFile))
+        return soundFile;
+    const QString path = newSoundFile();
+    if (! QFile::copy (soundFile, path))
+        return soundFile;
+    QFile::setPermissions (path, QFile::permissions (path) | QFileDevice::WriteOwner);
+    return path;
+}
+
+QString newSound (const Info& plugin)
+{
+    const QString path = newSoundFile();
     QFile f (path);
     if (! f.open (QIODevice::WriteOnly))
         return {};
