@@ -156,7 +156,9 @@ private:
     void copyClip (int track, int index, bool cut);
     void pasteClip (int track);
     session::Clip multiClipboard;                    // copier / coller d'un bloc (un « clipboard » existe deja)
-    void syncClips();                                // (re)donne tous les blocs au moteur
+    void syncClips (bool all = false);                // blocs du Multi : seulement ceux que le moteur n'a pas (all : tous)
+    void sendClip (int slot, const QString& file);    // charger / liberer un bloc, sans recharger ce qu'il a deja
+    std::array<QString, kClipSlots> sentClips;        // fichier deja donne au moteur, par emplacement
     int freeClipSlot() const;
     class MultiView* multiView = nullptr;
     QDockWidget* multiDock = nullptr;
@@ -548,8 +550,12 @@ private:
         std::vector<seq::Scene> scenes;
         std::vector<seq::SongSlot> songs;            // les songs (avec les scenes)
         int songIndex = 0;
+        // V6e : un bloc du Multi (rognage) : piste, place, fichier (pour verifier), debut, entree, duree
+        struct ClipPlace { int track = -1, index = -1; QString file; double start = 0, fileIn = 0, keep = 0, fadeIn = 0, fadeOut = 0; };
+        ClipPlace clip;
         QString label;
     };
+    void rememberClip (int track, int index, const QString& label);   // V6e : avant de rogner un bloc
     void rememberPatterns (int group, const QString& label);   // tous les patterns du groupe + les scenes
     void openPatternManager();                       // Pattern > List : la liste du groupe
     void openSceneList();                            // Scenes > List : les scenes et leurs patterns

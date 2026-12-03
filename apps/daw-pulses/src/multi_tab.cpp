@@ -123,7 +123,7 @@ void MainWindow::connectMulti()
             return;
         const session::Clip c = state.multi[track].clips[index];
         if (c.slot >= 0 && engine->running())
-            engine->loadClip (c.slot, {});               // le moteur libere le fichier
+            sendClip (c.slot, {});                       // le moteur libere le fichier
         state.multi[track].clips.remove (index);
         statusBar()->showMessage (tr ("%1 removed").arg (QFileInfo (c.file).fileName()), 2500);
         syncMultiTimeline();
@@ -144,6 +144,39 @@ void MainWindow::connectMulti()
         }
         syncMultiTimeline();
         multiView->update();
+    });
+    // V6e : un bord tire = bloc rogne (Cmd+Z le remet)
+    connect (multiView, &MultiView::clipTrimmed, this,
+             [this] (int track, int index, double start, double fileIn, double keep)
+    {
+        if (track < 0 || track >= state.multi.size() || index < 0 || index >= state.multi[track].clips.size())
+            return;
+        session::Clip& c = state.multi[track].clips[index];
+        rememberClip (track, index, tr ("Trim block"));
+        c.start = std::max (0.0, start);
+        c.fileIn = std::max (0.0, fileIn);
+        c.keep = std::max (0.0, keep);
+        c.clampFades();                                  // V6f : un bloc raccourci raccourcit ses fondus
+        syncMultiTimeline();
+        multiView->update();
+        statusBar()->showMessage (tr ("%1: plays %2 s from %3 s of the file")
+                                      .arg (QFileInfo (c.file).fileName()).arg (c.shown(), 0, 'f', 2)
+                                      .arg (c.fileIn, 0, 'f', 2), 3000);
+    });
+    // V6f : poignee de fondu tiree (Cmd+Z le remet)
+    connect (multiView, &MultiView::clipFadesChanged, this, [this] (int track, int index, double fadeIn, double fadeOut)
+    {
+        if (track < 0 || track >= state.multi.size() || index < 0 || index >= state.multi[track].clips.size())
+            return;
+        session::Clip& c = state.multi[track].clips[index];
+        rememberClip (track, index, tr ("Fade"));
+        c.fadeIn = fadeIn;
+        c.fadeOut = fadeOut;
+        c.clampFades();
+        syncMultiTimeline();
+        multiView->update();
+        statusBar()->showMessage (tr ("%1: fade in %2 s, fade out %3 s").arg (QFileInfo (c.file).fileName())
+                                      .arg (c.fadeIn, 0, 'f', 2).arg (c.fadeOut, 0, 'f', 2), 3000);
     });
     // Clic droit sur l'en-tete : renommer, ajouter, retirer (la croix a disparu, trop facile a cliquer)
     connect (multiView, &MultiView::trackMenuRequested, this, [this] (int track, const QPoint& where)
@@ -254,7 +287,7 @@ void MainWindow::removeMultiTrack (int track)
     if (engine->running())
         for (const session::Clip& c : state.multi[track].clips)
             if (c.slot >= 0)
-                engine->loadClip (c.slot, {});
+                sendClip (c.slot, {});
     state.multi.remove (track);
     syncMultiTimeline();
     multiView->update();
@@ -277,7 +310,17 @@ void MainWindow::pasteClip (int track)
     if (multiClipboard.file.isEmpty() || track < 0 || track >= state.multi.size())
         return;
     // Colle a la tete de lecture : c'est la ou on regarde, et ca evite de recouvrir le bloc copie
+    const int before = state.multi[track].clips.size();
     addClip (track, multiClipboard.file, transport->multiSeconds());
+    if (state.multi[track].clips.size() > before)    // V6e : le collage garde le rognage
+    {
+        state.multi[track].clips.back().fileIn = multiClipboard.fileIn;
+        state.multi[track].clips.back().keep = multiClipboard.keep;
+        state.multi[track].clips.back().fadeIn = multiClipboard.fadeIn;     // V6f
+        state.multi[track].clips.back().fadeOut = multiClipboard.fadeOut;
+        syncMultiTimeline();
+        multiView->update();
+    }
 }
 
 void MainWindow::addMultiTrack()
@@ -327,16 +370,28 @@ void MainWindow::addClip (int track, const QString& file, double start)
     }
     state.multi[track].clips.append (c);
     if (engine->running())
-        engine->loadClip (slot, file);
+        sendClip (slot, file);
     syncMultiTimeline();
     multiView->update();
 }
 
-void MainWindow::syncClips()
+void MainWindow::sendClip (int slot, const QString& file)
 {
-    // Tous les blocs du projet sont (re)donnes au moteur : c'est lui qui tient les fichiers
+    if (slot < 0 || slot >= kClipSlots)
+        return;
+    engine->loadClip (slot, file);
+    sentClips[(size_t) slot] = file;
+}
+
+void MainWindow::syncClips (bool all)
+{
+    // Les blocs du projet sont donnes au moteur : c'est lui qui tient les fichiers. Correction du
+    // 03/12 : cette fonction suit l'etat du moteur, qui arrive deux fois par seconde ; elle
+    // rechargeait alors TOUS les fichiers deux fois par seconde. Maintenant : seulement ceux que
+    // le moteur n'a pas encore (au demarrage, apres une relance), ou tous a l'ouverture d'un projet.
     if (! engine->running())
         return;
+    std::array<bool, kClipSlots> used {};
     for (session::MultiTrack& t : state.multi)
         for (session::Clip& c : t.clips)
         {
@@ -344,9 +399,15 @@ void MainWindow::syncClips()
                 continue;
             if (c.slot < 0)
                 c.slot = freeClipSlot();
-            if (c.slot >= 0)
-                engine->loadClip (c.slot, c.file);
+            if (c.slot < 0)
+                continue;
+            used[(size_t) c.slot] = true;
+            if (all || sentClips[(size_t) c.slot] != c.file)
+                sendClip (c.slot, c.file);
         }
+    for (int i = 0; i < kClipSlots; ++i)             // emplacements qui ne servent plus : liberes
+        if (! used[(size_t) i] && ! sentClips[(size_t) i].isEmpty())
+            sendClip (i, {});
     syncMultiTimeline();
 }
 
@@ -366,7 +427,7 @@ void MainWindow::syncMultiTimeline()
             engine->setClipTrack (t, track.mute, track.solo, track.volume);
             for (const session::Clip& c : track.clips)
                 if (c.slot >= 0 && index < kClipSpots)
-                    engine->setClipSpot (t, index++, c.slot, c.start);
+                    engine->setClipSpot (t, index++, c.slot, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut);
         }
         for (int k = index; k < sentSpots[(size_t) t]; ++k)
             engine->setClipSpot (t, k, -1, 0);               // places liberees

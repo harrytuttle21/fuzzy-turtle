@@ -67,7 +67,8 @@ public:
     void setSoundMuted (int group, int sound, bool on) const;  // V5i : coupe pendant la lecture
     void loadClip (int slot, const QString& file) const;       // V6a : bloc Multi ("" = liberer)
     // V6b : lecture des blocs du Multi. La timeline est en secondes et ne reboucle pas.
-    void setClipSpot (int track, int index, int slot, double start) const;   // slot -1 = place vide
+    void setClipSpot (int track, int index, int slot, double start, double fileIn = 0, double keep = 0,
+                      double fadeIn = 0, double fadeOut = 0) const;   // slot -1 = place vide ; V6e : rognage ; V6f : fondus
     void clearClipSpots (int track) const;
     void setClipTrack (int track, bool mute, bool solo, int volume) const;   // volume 0-100
     void playClips (double fromSeconds) const;

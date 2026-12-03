@@ -114,6 +114,22 @@ struct Clip
     QString file;                                    // fichier audio
     double start = 0;                                // debut sur la ligne de temps, en secondes
     double length = 0;                               // duree du fichier (donnee par le moteur)
+    double fileIn = 0;                               // V6e : rognage, entree dans le fichier (s)
+    double keep = 0;                                 // V6e : duree gardee (s, 0 = jusqu'a la fin)
+    double fadeIn = 0, fadeOut = 0;                  // V6f : fondus (s), courbe a puissance constante
+    double shown() const                             // duree jouee et dessinee sur la ligne de temps
+    {
+        const double rest = length > fileIn ? length - fileIn : 0.0;
+        return keep > 0 ? (keep < rest || length <= 0 ? keep : rest) : rest;
+    }
+    void clampFades()                                // V6f : les fondus tiennent dans le bloc
+    {
+        const double len = shown();
+        if (len <= 0)
+            return;
+        fadeOut = std::clamp (fadeOut, 0.0, len);
+        fadeIn = std::clamp (fadeIn, 0.0, len - fadeOut);
+    }
     int slot = -1;                                   // emplacement dans le moteur (-1 = pas charge)
     QString error;                                   // fichier illisible : la raison
     QVector<float> peaks;                            // 256 crêtes, pour le dessin

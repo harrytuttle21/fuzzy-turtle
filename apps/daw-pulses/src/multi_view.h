@@ -4,11 +4,13 @@
 // A gauche l'en-tete de chaque piste (nom, M, S, retirer), a droite la ligne de temps. La regle
 // montre les mesures, mais un bloc est ancre en secondes : changer le tempo ne deplace pas un
 // enregistrement. On depose un fichier audio depuis le Finder, il se pose la ou on le lache.
-// V6a : poser, deplacer, retirer. Pas encore de lecture, de rognage ni de fondu.
+// V6a : poser, deplacer, retirer. V6b : lecture. V6e : rognage par les bords, defilement vertical.
+// V6f : fondus (poignees en haut des blocs), barre de defilement horizontale.
 #pragma once
 #include "session.h"
 
 #include <QPointF>
+#include <QScrollBar>
 #include <QTimer>
 #include <QWidget>
 
@@ -42,6 +44,9 @@ signals:
     void clipDropped (int track, const QString& file, double startSeconds);
     void clipRemoved (int track, int index);
     void clipMoved (int track, int index, int newTrack, double startSeconds);
+    // V6e : bloc rogne par un bord (debut sur la ligne de temps, entree dans le fichier, duree gardee)
+    void clipTrimmed (int track, int index, double startSeconds, double fileIn, double keep);
+    void clipFadesChanged (int track, int index, double fadeIn, double fadeOut);   // V6f
     void trackMuteSoloChanged();
     void trackMenuRequested (int track, const QPoint& global);   // clic droit sur l'en-tete
     void clipMenuRequested (int track, int index, const QPoint& global);
@@ -60,6 +65,7 @@ protected:
     void dragMoveEvent (QDragMoveEvent*) override;
     void dropEvent (QDropEvent*) override;
     void keyPressEvent (QKeyEvent*) override;
+    void resizeEvent (QResizeEvent*) override;
 
 private:
     static constexpr double kHeader = 150.0;                // largeur de la colonne de gauche
@@ -77,7 +83,14 @@ private:
     QRectF resizeRect (int track) const;                    // le bas de l'en-tete : regler la hauteur
     double trackTop (int track) const;                      // les hauteurs sont reglables une a une
     double trackHeight (int track) const;
-    double totalHeight() const;
+    double totalHeight() const;                             // bas de la derniere piste (a l'ecran)
+    double contentHeight() const;                           // V6e : hauteur de toutes les pistes
+    void updateScrollBar();                                 // V6e : barre verticale si ca deborde
+    int trimEdgeAt (const QPointF& p, int& track, int& index) const;   // V6e : 0 gauche, 1 droite, -1
+    QRectF fadeHandleRect (int track, int index, int side) const;      // V6f : 0 entree, 1 sortie
+    int fadeHandleAt (const QPointF& p, int& track, int& index) const;
+    void clipFades (int track, int index, double& fadeIn, double& fadeOut) const;   // tels qu'affiches
+    double laneBottom() const { return height() - kHBar; }  // V6f : la barre horizontale est en dessous
     int trackAt (double y) const;
     double timeAt (double x) const { return std::max (0.0, (x - kHeader) / pxPerSecond + scrollSeconds); }
     double xOf (double seconds) const { return kHeader + (seconds - scrollSeconds) * pxPerSecond; }
@@ -105,4 +118,20 @@ private:
     QTimer playTimer;
     double lastPlayheadX = -1e9;
     void refreshPlayhead();
+    // V6e : defilement vertical (barre a droite, Shift + molette) et rognage par les bords
+    double scrollY = 0;
+    QScrollBar* vbar = nullptr;
+    static constexpr double kEdge = 6.0;                    // largeur de la prise d'un bord, en pixels
+    static constexpr double kMinKeep = 0.05;                // un bloc garde au moins 50 ms
+    int trimTrack = -1, trimClip = -1, trimEdge = -1;       // bloc dont on tire un bord
+    double trimStart = 0, trimIn = 0, trimKeep = 0;         // valeurs proposees pendant le geste
+    double trimStart0 = 0, trimIn0 = 0, trimShown0 = 0;     // valeurs au debut du geste
+    bool trimming (int track, int index) const { return track == trimTrack && index == trimClip; }
+    // V6f : fondus et barre horizontale
+    static constexpr double kHBar = 12.0;                   // hauteur de la barre horizontale
+    QScrollBar* hbar = nullptr;
+    int fadeTrack = -1, fadeClip = -1, fadeSide = -1;       // poignee de fondu tiree
+    double fadeInNow = 0, fadeOutNow = 0;                   // valeurs proposees pendant le geste
+    double fadeIn0 = 0, fadeOut0 = 0;
+    bool fading (int track, int index) const { return track == fadeTrack && index == fadeClip; }
 };
