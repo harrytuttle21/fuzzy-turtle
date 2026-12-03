@@ -7,9 +7,11 @@
 // V6a : poser, deplacer, retirer. V6b : lecture. V6e : rognage par les bords, defilement vertical.
 // V6f : fondus (poignees en haut des blocs), barre de defilement horizontale.
 // V6g : volume de chaque piste (fader dans l'en-tete) et vumetre.
+// V6h : bande des scenes sous la regle (les blocs de la song choisie, en lecture seule).
 #pragma once
 #include "session.h"
 
+#include <QColor>
 #include <QPointF>
 #include <QScrollBar>
 #include <QTimer>
@@ -26,6 +28,7 @@ public:
     explicit MultiView (session::State& state, QWidget* parent = nullptr);
 
     double bpm = 120.0;                                     // pour la regle (mesures)
+    std::function<double()> bpmNow;                         // V6h : le tempo du moment (sinon bpm)
     bool snapToBar = true;                                  // poser et deplacer au debut d'une mesure
     std::function<double()> playheadSeconds;                // tete de lecture ("" = rien)
 
@@ -44,6 +47,19 @@ public:
     std::function<QString (int, int)> trackFxName;
     void setMeters (const std::vector<float>& peaks);      // V6g : vumetres des 16 pistes (crete lineaire)
     static QString volumeText (int volume);                 // « 85 (-1.4 dB) »
+
+    // V6h : bande des scenes. Les blocs de la song choisie, mis bout a bout (duree en lignes de
+    // pattern, 16 par mesure). active = mode Song allume (sinon la bande est grise).
+    struct SceneBlock { int rows = 16; QString name; QColor color; bool used = true; };
+    struct SceneBand
+    {
+        std::vector<SceneBlock> blocks;
+        bool active = false;
+        bool loop = false;                                  // Loop allume
+        int loopFrom = -1, loopTo = -1;                     // zone de boucle (blocs ; -1 : tout)
+    };
+    std::function<SceneBand()> sceneBand;
+    std::function<int()> songEntryNow;                      // bloc qui joue (-1 : aucun)
 
 signals:
     void clipDropped (int track, const QString& file, double startSeconds);
@@ -77,11 +93,16 @@ protected:
 private:
     static constexpr double kHeader = 150.0;                // largeur de la colonne de gauche
     static constexpr double kRuler = 20.0;                  // hauteur de la regle
+    static constexpr double kBand = 22.0;                   // V6h : bande des scenes, sous la regle
+    static constexpr double kTop = kRuler + kBand;          // V6h : les pistes commencent ici
+    int lastBandEntry = -2;                                 // V6h : bloc surligne au dernier dessin
+    void drawSceneBand (QPainter& g) const;
+    double sceneBlockAt (double x, int& entry) const;       // debut (secondes) du bloc sous x ; -1 : aucun
     static constexpr double kTrackH = 56.0;                 // hauteur par defaut d'une piste
     static constexpr double kMinTrackH = 32.0, kMaxTrackH = 220.0;
 
     int trackCount() const { return (int) st.multi.size(); }
-    double barSeconds() const { return 240.0 / std::max (20.0, bpm); }   // 4 temps
+    double barSeconds() const { return 240.0 / std::max (20.0, bpmNow ? bpmNow() : bpm); }   // 4 temps
     QRectF trackRect (int track) const;                     // la piste entiere, en-tete comprise
     QRectF headerRect (int track) const;
     QRectF laneRect (int track) const;                      // la partie ligne de temps

@@ -1226,6 +1226,22 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
             right.fillRect (0, 0, 480, 26, rgb (acc));
             right.text (8, 5, QString ("MULTI  tracks %1-%2  (Shift: %3-%4)").arg (first + 1).arg (first + 8)
                                   .arg (first == 0 ? 9 : 1).arg (first == 0 ? 16 : 8).toStdString(), fc::kBlack);
+            // V6h : mode Song : la scene qui joue (a l'arret : celle du curseur), a droite du titre
+            if (const std::vector<seq::SongEntry> song = sequencer.song(); sequencer.songMode() && ! song.empty())
+            {
+                int entry = sequencer.songFrom(), row = 0;
+                if (transport->playing())
+                    sequencer.songPosition (entry, row);
+                if (entry >= 0 && entry < (int) song.size())
+                {
+                    const int sc = song[(size_t) entry].scene;
+                    std::string name = QString ("S%1 %2").arg (sc + 1)
+                                           .arg (QString::fromStdString (sequencer.scene (sc).name).left (10)).trimmed().toStdString();
+                    const int w = fc::Canvas::textWidth (name, 1);
+                    right.fillRect (472 - w - 6, 3, w + 6, 20, fc::kBlack);
+                    right.text (472 - w - 3, 5, name, rgb (acc));
+                }
+            }
             for (int k = 0; k < 8; ++k)
             {
                 const int t = first + k;

@@ -1,11 +1,29 @@
 {
+    "arrangement": [
+        {
+            "repeats": 1,
+            "scene": 0
+        }
+    ],
     "bpm": 108,
     "format": "fuzzy-proto",
     "groups": {
         "A": {
             "current": 0,
+            "fx": [
+                {
+                    "bypass": false,
+                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-A-1.fzplugin"
+                },
+                {
+                },
+                {
+                },
+                {
+                }
+            ],
             "name": "SAMPLE",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -193,6 +211,18 @@
             ],
             "sounds": {
                 "1": {
+                    "fx": [
+                        {
+                            "bypass": false,
+                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-A-01-1.fzplugin"
+                        },
+                        {
+                        },
+                        {
+                        },
+                        {
+                        }
+                    ],
                     "polyphony": 2
                 },
                 "10": {
@@ -238,7 +268,7 @@
                 "9": {
                 }
             },
-            "volume": 100
+            "volume": 98
         },
         "A2": {
             "current": 0,
@@ -285,7 +315,19 @@
         },
         "B": {
             "current": 0,
-            "name": "",
+            "fx": [
+                {
+                    "bypass": false,
+                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-B-1.fzplugin"
+                },
+                {
+                },
+                {
+                },
+                {
+                }
+            ],
+            "name": "SYNTH",
             "off": false,
             "pan": 64,
             "patterns": [
@@ -320,6 +362,7 @@
                     "synth": "None"
                 },
                 "2": {
+                    "synth": "None"
                 },
                 "3": {
                     "synth": "None"
@@ -328,6 +371,14 @@
                     "synth": "None"
                 },
                 "5": {
+                    "params": [
+                        100,
+                        64,
+                        58,
+                        90
+                    ],
+                    "synth": "None",
+                    "volume": 100
                 },
                 "6": {
                     "synth": "None"
@@ -342,7 +393,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 100
+            "volume": 12
         },
         "B2": {
             "current": 0,
@@ -390,7 +441,7 @@
         "C": {
             "current": 0,
             "name": "",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
             ],
@@ -471,6 +522,13 @@
                 "16": {
                 },
                 "2": {
+                    "params": [
+                        96,
+                        64,
+                        64,
+                        90
+                    ],
+                    "volume": 96
                 },
                 "3": {
                 },
@@ -492,7 +550,7 @@
         "D": {
             "current": 0,
             "name": "",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
             ],
@@ -594,7 +652,7 @@
         "E": {
             "current": 0,
             "name": "",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
             ],
@@ -1005,34 +1063,79 @@
         {
             "armed": false,
             "clips": [
+            ],
+            "fx": [
                 {
-                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-grotesk-life-aint-always-what-you-think-it-should-be.wav",
-                    "start": 0
+                    "bypass": false,
+                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-A2-01-1.fzplugin"
+                },
+                {
+                },
+                {
+                },
+                {
                 }
             ],
-            "height": 98,
+            "height": 75,
             "mute": true,
             "name": "Audio 1",
             "solo": false,
-            "volume": 100
+            "volume": 112
         },
         {
             "armed": false,
             "clips": [
                 {
-                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-benitolayton-freestyle-acapella.wav",
+                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/100-ratsouk-moving-fast.wav",
+                    "in": 6.666666666666664,
+                    "keep": 154.19539388020834,
                     "start": 0
                 }
             ],
-            "height": 56,
-            "mute": true,
+            "fx": [
+                {
+                    "bypass": false,
+                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-A2-02-1.fzplugin"
+                },
+                {
+                },
+                {
+                },
+                {
+                }
+            ],
+            "height": 141,
+            "mute": false,
             "name": "Audio 2",
             "solo": false,
-            "volume": 100
+            "volume": 107
         }
     ],
     "name": "SAMPLES1",
     "scenes": [
+        {
+            "groups": {
+                "A": 0,
+                "A2": -1,
+                "B": 0,
+                "B2": -1,
+                "C": 0,
+                "C2": -1,
+                "D": 0,
+                "D2": -1,
+                "E": 0,
+                "E2": -1,
+                "F": -1,
+                "F2": -1,
+                "G": -1,
+                "G2": -1,
+                "H": -1,
+                "H2": -1
+            },
+            "index": 0,
+            "name": ""
+        }
     ],
+    "song_mode": true,
     "version": 1
 }

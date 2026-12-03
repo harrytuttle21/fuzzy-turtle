@@ -7,6 +7,7 @@
 #include <QMetaObject>
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <vector>
 
@@ -70,6 +71,9 @@ void Transport::play()
     {
         rowIndex = seek;
         currentRow = seek;
+        // V6h : le curseur du morceau vaut aussi pour la timeline Multi (une seule tete de lecture)
+        if (multiFollow && sequencer.songMode() && ! sequencer.song().empty())
+            multiBase.store (seek * rowSeconds());
     }
     isPlaying = true;
     multiStartNs.store (std::chrono::duration_cast<std::chrono::nanoseconds> (
@@ -154,6 +158,7 @@ void Transport::run()
     };
 
     auto at = Clock::now();                      // heure de la prochaine ligne
+    int prevSongRow = -2;                        // V6h : ligne du morceau a la ligne precedente
     while (! quit)
     {
         // Attendre la ligne, en jouant les notes decalees qui tombent avant
@@ -181,6 +186,23 @@ void Transport::run()
         if (metro && r % 4 == 0)
             engine.click (r % 16 == 0, metroVolume);           // un coup par temps, accent sur la mesure
         const std::vector<seq::Hit> hits = sequencer.hitsForRow (r, rowSec * 1000.0);
+        // V6h : le morceau a saute (retour de boucle, bloc choisi, depart) : la timeline Multi
+        // repart au meme endroit, a l'heure de cette ligne. Sans saut, on la laisse avancer seule.
+        if (const int sr = sequencer.lastSongRow(); sr >= 0 && multiFollow)
+        {
+            const long long atNs = std::chrono::duration_cast<std::chrono::nanoseconds> (at.time_since_epoch()).count();
+            const double multiAt = multiBase.load() + double (atNs - multiStartNs.load()) * 1e-9;
+            const double wanted = sr * rowSec;
+            if (sr != prevSongRow + 1 && std::abs (multiAt - wanted) > rowSec * 0.25)
+            {
+                multiBase.store (wanted);
+                multiStartNs.store (atNs);
+                engine.playClips (wanted);
+            }
+            prevSongRow = sr;
+        }
+        else
+            prevSongRow = -2;
         if (sequencer.takeSongEnd())                 // fin du morceau (sans boucle) : STOP
         {
             isPlaying = false;

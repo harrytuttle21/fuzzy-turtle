@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<FUZZYPLUGIN name="AUPitch">
+  <PLUGIN name="AUPitch" format="AudioUnit" category="Effect" manufacturer="Apple"
+          version="1.6.0" file="AudioUnit:Effects/aufx,tmpt,appl" uniqueId="74686660"
+          isInstrument="0" fileTime="0" infoUpdateTime="1a2297e6514" numInputs="2"
+          numOutputs="2" isShell="0" hasARAExtension="0" uid="74686660"/>
+  <STATE>388.hAGaoMGcv.y0AHv.DTfAGfPBJr.CM3.WsEla0YVXiQWcxUlbTQVXzE1UyUmXzkGbk4kbk4FYkIWKwUWXrkFc4QEc4AWYWYWYxMWZu4FUtEVakIQXvAGaOAA0..............PF..............P.DQ.......HfPN.......CHDF.......ABgI......TfPSMyL....F.Df......vA+.H......f.P........I.........fB+.N......rvOSNyL....L7CP......PC+.L......3vO.B......OHDl.......D7bOY5C...DAPfB......R.Df......vDAAB......PQPf.......U.........fE+.H......bwO.B......X7Cf..fDz0FbzAweRDVclgGD.jUUtklckI2bgwF.H.vE.PB.o.PL..D.EAPS.HE.WEfKALS.0DfNAvC.......f.A.........vC..................P.FA</STATE>
+</FUZZYPLUGIN>

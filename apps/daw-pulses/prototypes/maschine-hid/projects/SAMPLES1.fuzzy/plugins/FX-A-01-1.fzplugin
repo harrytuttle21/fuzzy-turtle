@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<FUZZYPLUGIN name="AULowpass">
+  <PLUGIN name="AULowpass" format="AudioUnit" category="Effect" manufacturer="Apple"
+          version="1.6.0" file="AudioUnit:Effects/aufx,lpas,appl" uniqueId="6c757767"
+          isInstrument="0" fileTime="0" infoUpdateTime="1a2297e69f2" numInputs="2"
+          numOutputs="2" isShell="0" hasARAExtension="0" uid="6c757767"/>
+  <STATE>167.hAGaoMGcv.i0AHv.DTfAGfPBJr.CT4VXsUFWsEla0YVXiQWcxUlbTQVXzEFUzkGbkc0b0IFc4AWYWYWYxMWZu4FVU4FcoQGakQlDgAGbr8DDb...............B......QRZpD....A.rboAhDgUmY3IAavE1bP..BUnwIrDSNAozStMGd........AD..........M....................nG</STATE>
+</FUZZYPLUGIN>

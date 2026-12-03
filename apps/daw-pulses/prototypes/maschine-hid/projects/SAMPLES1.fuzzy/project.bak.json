@@ -1,4 +1,10 @@
 {
+    "arrangement": [
+        {
+            "repeats": 1,
+            "scene": 0
+        }
+    ],
     "bpm": 108,
     "format": "fuzzy-proto",
     "groups": {
@@ -286,7 +292,7 @@
         "B": {
             "current": 0,
             "name": "",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
             ],
@@ -328,6 +334,13 @@
                     "synth": "None"
                 },
                 "5": {
+                    "params": [
+                        100,
+                        64,
+                        58,
+                        90
+                    ],
+                    "volume": 100
                 },
                 "6": {
                     "synth": "None"
@@ -390,7 +403,7 @@
         "C": {
             "current": 0,
             "name": "",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
             ],
@@ -492,7 +505,7 @@
         "D": {
             "current": 0,
             "name": "",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
             ],
@@ -594,7 +607,7 @@
         "E": {
             "current": 0,
             "name": "",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
             ],
@@ -1010,11 +1023,23 @@
                     "start": 0
                 }
             ],
-            "height": 98,
-            "mute": true,
+            "fx": [
+                {
+                    "bypass": false,
+                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-A2-01-1.fzplugin"
+                },
+                {
+                },
+                {
+                },
+                {
+                }
+            ],
+            "height": 75,
+            "mute": false,
             "name": "Audio 1",
             "solo": false,
-            "volume": 100
+            "volume": 112
         },
         {
             "armed": false,
@@ -1024,15 +1049,50 @@
                     "start": 0
                 }
             ],
-            "height": 56,
-            "mute": true,
+            "fx": [
+                {
+                    "bypass": false,
+                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-A2-02-1.fzplugin"
+                },
+                {
+                },
+                {
+                },
+                {
+                }
+            ],
+            "height": 101,
+            "mute": false,
             "name": "Audio 2",
             "solo": false,
-            "volume": 100
+            "volume": 113
         }
     ],
     "name": "SAMPLES1",
     "scenes": [
+        {
+            "groups": {
+                "A": 0,
+                "A2": -1,
+                "B": 0,
+                "B2": -1,
+                "C": 0,
+                "C2": -1,
+                "D": 0,
+                "D2": -1,
+                "E": 0,
+                "E2": -1,
+                "F": -1,
+                "F2": -1,
+                "G": -1,
+                "G2": -1,
+                "H": -1,
+                "H2": -1
+            },
+            "index": 0,
+            "name": ""
+        }
     ],
+    "song_mode": true,
     "version": 1
 }
