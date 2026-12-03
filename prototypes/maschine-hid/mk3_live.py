@@ -2305,7 +2305,10 @@ def draw_left(st: State) -> Image.Image:
                 d.rectangle((x, y, x + 110, y + 28), fill=acc, outline=acc, width=2)
             elif tonic:
                 d.rectangle((x, y, x + 110, y + 28), outline=acc, width=2)
-            d.text((x + 58 - d.textlength(label, font=fm) / 2, y + 6), label, font=fm,
+            d.text((x + 3, y + 1), f'{pad:02d}', font=font(9),   # numero du pad, petit, en haut a gauche
+                   fill=(60, 60, 60) if lit else (120, 120, 130))
+            box = d.textbbox((0, 0), label, font=fm)  # centre dans la case, en largeur et en hauteur
+            d.text((x + 55 - (box[0] + box[2]) / 2, y + 14 - (box[1] + box[3]) / 2), label, font=fm,
                    fill='black' if lit else (80, 80, 90) if empty else acc if tonic else 'white')
             continue
         label = st.sound_name(pad)
@@ -3483,6 +3486,7 @@ def handle(st: State, ev: tuple) -> None:
             st.next_row_time = time.monotonic()
         elif not ev[1]:
             st.playing = False
+            SOUND.send('/fuzzy/proto/stop_notes')    # 03/12 : les notes longues s'arretent
     elif kind == 'engine':                           # etat du moteur recu
         if st.settings and st.set_tab == 'STATUS' and ev[1] == 'first':
             refresh_status(st)
@@ -3697,6 +3701,10 @@ def handle(st: State, ev: tuple) -> None:
             st.playing = not st.playing
             st.step_manual = None                    # en lecture, les pages suivent a nouveau
             st.next_row_time = time.monotonic()
+        elif name == 'tap' and 'rec' in st.held and not st.playing:   # V6g : REC tenu + TAP : decompte
+            st.recording = True                      # (comme REC tenu + PLAY)
+            st.countin = (time.monotonic(), 0)
+            st.tap_turned = True                     # le relache de TAP ne touche pas au metronome
         elif name == 'tap':                          # TAP : marche / arret au relachement
             st.tap_turned = False                    # (TAP tenu + molette : volume)
         elif name == 'restart':                      # RESTART : retour au debut, et lecture
@@ -3715,6 +3723,7 @@ def handle(st: State, ev: tuple) -> None:
                 st.toast = ('STOP: Loop SP still playing (STOP again = stop them)', now_s + 3)
             st.playing = False
             st.countin = None
+            SOUND.send('/fuzzy/proto/stop_notes')    # 03/12 : les notes longues du pattern s'arretent
             reset_playback(st)
         elif name == 'rec':
             st.recording = not st.recording
@@ -5558,6 +5567,7 @@ def tick(st: State) -> bool:
     while now >= st.next_row_time:
         if st.arr_on and not arr_step(st):                  # SONG : fin du morceau (sans LOOP)
             st.playing = False
+            SOUND.send('/fuzzy/proto/stop_notes')           # 03/12 : les notes longues s'arretent
             reset_playback(st)
             return True
         for g in GROUPS:                                    # tous les groupes qui sonnent

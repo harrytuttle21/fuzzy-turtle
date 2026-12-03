@@ -739,7 +739,9 @@ void PianoRollView::contextMenuEvent (QContextMenuEvent* e)
         removeNote (row, pitch);
         emit edited();
         update();
+        return;
     }
+    emit menuRequested (e->globalPos());             // 03/12 : ailleurs : le menu (Quantize...)
 }
 
 void PianoRollView::wheelEvent (QWheelEvent* e)

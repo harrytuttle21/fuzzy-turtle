@@ -7,6 +7,7 @@
 
 #include "engine_link.h"
 #include "multi_view.h"
+#include "maschine_link.h"
 #include "plugins.h"
 #include "transport.h"
 
@@ -193,6 +194,17 @@ void MainWindow::connectMulti()
                 state.multi[track].name = name.trimmed();
             multiView->update();
         });
+        menu.addAction (tr ("Volume..."), this, [this, track]   // V6g : aussi quand le fader est cache
+        {
+            bool ok = false;
+            const int v = QInputDialog::getInt (this, tr ("Track volume"), tr ("%1 volume (0-127, 100 = normal):").arg (state.multi[track].name),
+                                                state.multi[track].volume, 0, 127, 1, &ok);
+            if (! ok)
+                return;
+            state.multi[track].volume = v;
+            emit multiView->trackVolumeChanged (track, true);
+            multiView->update();
+        });
         menu.addAction (tr ("Add Track"), this, [this] { addMultiTrack(); });
         menu.addSeparator();
         menu.addAction (tr ("Remove Track"), this, [this, track] { removeMultiTrack (track); });
@@ -245,6 +257,17 @@ void MainWindow::connectMulti()
         menu.exec (where);
     });
     connect (multiView, &MultiView::trackMuteSoloChanged, this, [this] { syncMultiTimeline(); multiView->update(); });
+    // V6g : fader de volume d'une piste, et vumetres envoyes par le moteur
+    connect (multiView, &MultiView::trackVolumeChanged, this, [this] (int track, bool)
+    {
+        if (track < 0 || track >= state.multi.size())
+            return;
+        syncMultiTimeline();                         // le moteur recoit le volume (/clip/track)
+        statusBar()->showMessage (tr ("%1 : volume %2").arg (state.multi[track].name, MultiView::volumeText (state.multi[track].volume)), 2500);
+        if (maschine)
+            maschine->updateScreens();
+    });
+    connect (engine, &EngineLink::multiMeters, multiView, &MultiView::setMeters);
     // V6b : clic sur la regle — la tete de lecture se pose la (et la lecture suit, si elle tourne)
     connect (multiView, &MultiView::playheadMoved, this, [this] (double seconds)
     {

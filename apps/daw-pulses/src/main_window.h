@@ -393,6 +393,20 @@ private:
     void shiftPad (int pad);                         // Shift + pad : fonctions de la serigraphie
     void switchBank();                               // A-H <-> A2-H2
     void patternMenu (int row, int track, const QPoint& at);   // clic droit dans la grille
+    // 03/12 : Quantize partout (menu Edit, clic droit, Shift + pad 5 / 6). amount 1 = sur la ligne,
+    // 0.5 = a mi-chemin. Cible : la selection de la vue, sinon toute la piste. Renvoie les notes deplacees.
+    int quantizeNotes (double amount, bool roll, int track = -1);
+    void quantize (double amount);                   // la vue ou l'on travaille (Piano Roll ou Pattern / Tracker / Step)
+    bool lastNoteViewRoll = false;                   // derniere vue de notes cliquee : le Piano Roll ?
+    // V6g : volume des pistes du Multi sur les encodeurs (Multi a l'ecran) et decompte avant REC
+    bool multiShown() const;
+    void multiKnob (int index, int delta);           // encodeur 0-7 (+8 avec Shift)
+    int multiKnobTrack = -1;                         // derniere piste tournee (surlignee sur l'ecran droit)
+    class QCheckBox* countInBox = nullptr;           // « Count-in » a cote de REC
+    QTimer countInTimer;
+    int countInBeat = -1;                            // -1 : pas de decompte ; 0-3 : temps deja battus
+    void startCountIn();                             // 4 temps de metronome, puis REC + lecture
+    bool cancelCountIn();                            // PLAY / STOP pendant le decompte : renvoie true s'il tournait
     void noteOptions (int row, int track);           // vue avancee d'une note
     void fillFrame (int every);                      // la zone tracee : la note du son choisi
     void moveCells (const QList<QPoint>& cells, int dr, int dt, bool copy);

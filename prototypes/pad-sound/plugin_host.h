@@ -29,7 +29,7 @@ struct PluginSlot
     juce::MidiBuffer midi;
     float gainL = 1, gainR = 1;                       // panoramique (derniere note)
     struct Off { int note = -1; int samplesLeft = 0; };
-    std::array<Off, 64> offs {};                      // fins de note programmees (duree des notes)
+    std::array<Off, 256> offs {};                     // fins de note programmees (duree des notes ; 64 avant le 03/12)
     std::array<bool, 128> held {}, latched {};        // notes tenues (Loop SP : latched)
     float peak = 0;                                   // vumetre du son
     double rate = 0;
@@ -200,8 +200,23 @@ public:
         for (auto& o : s->offs)
             if (o.note == note) o.note = -1;
         if (gateSamples > 0)
-            for (auto& o : s->offs)
-                if (o.note < 0) { o = { note, gateSamples }; break; }
+        {
+            PluginSlot::Off* freeOff = nullptr;
+            PluginSlot::Off* soonest = nullptr;                   // 03/12 : plus de place ? la fin la plus proche
+            for (auto& o : s->offs)                   // arrive tout de suite, pour qu'aucune note ne reste bloquee
+            {
+                if (o.note < 0) { freeOff = &o; break; }
+                if (soonest == nullptr || o.samplesLeft < soonest->samplesLeft) soonest = &o;
+            }
+            if (freeOff == nullptr && soonest != nullptr)
+            {
+                s->midi.addEvent (juce::MidiMessage::noteOff (1, soonest->note), 0);
+                s->held[(size_t) soonest->note] = false;
+                freeOff = soonest;
+            }
+            if (freeOff != nullptr)
+                *freeOff = { note, gateSamples };
+        }
         return true;
     }
 
@@ -243,6 +258,21 @@ public:
     }
 
     void panic() { for (int i = 0; i < 256; ++i) cut (i); }
+
+    // 03/12 : Stop du transport : les notes dont la fin etait programmee (notes du pattern) s'arretent
+    // maintenant ; les notes tenues aux pads et les Loop SP continuent
+    void stopScheduled()
+    {
+        for (int i = 0; i < 256; ++i)
+            if (PluginSlot* s = get (i))
+                for (auto& o : s->offs)
+                    if (o.note >= 0)
+                    {
+                        s->midi.addEvent (juce::MidiMessage::noteOff (1, o.note), 0);
+                        s->held[(size_t) o.note] = false;
+                        o.note = -1;
+                    }
+    }
 
     // Calcule chaque plugin pour ce bloc. Renvoie les sons actifs (pour le melange).
     int process (int numSamples, std::array<PluginSlot*, 256>& active)

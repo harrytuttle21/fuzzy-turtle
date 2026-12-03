@@ -6,6 +6,7 @@
 // enregistrement. On depose un fichier audio depuis le Finder, il se pose la ou on le lache.
 // V6a : poser, deplacer, retirer. V6b : lecture. V6e : rognage par les bords, defilement vertical.
 // V6f : fondus (poignees en haut des blocs), barre de defilement horizontale.
+// V6g : volume de chaque piste (fader dans l'en-tete) et vumetre.
 #pragma once
 #include "session.h"
 
@@ -14,7 +15,9 @@
 #include <QTimer>
 #include <QWidget>
 
+#include <array>
 #include <functional>
+#include <vector>
 
 class MultiView : public QWidget
 {
@@ -39,6 +42,8 @@ public:
 
     // Nom de l'effet d'une piste ("" = case vide), pour le bouton FX
     std::function<QString (int, int)> trackFxName;
+    void setMeters (const std::vector<float>& peaks);      // V6g : vumetres des 16 pistes (crete lineaire)
+    static QString volumeText (int volume);                 // « 85 (-1.4 dB) »
 
 signals:
     void clipDropped (int track, const QString& file, double startSeconds);
@@ -47,6 +52,7 @@ signals:
     // V6e : bloc rogne par un bord (debut sur la ligne de temps, entree dans le fichier, duree gardee)
     void clipTrimmed (int track, int index, double startSeconds, double fileIn, double keep);
     void clipFadesChanged (int track, int index, double fadeIn, double fadeOut);   // V6f
+    void trackVolumeChanged (int track, bool done);         // V6g : fader tire (done : relache)
     void trackMuteSoloChanged();
     void trackMenuRequested (int track, const QPoint& global);   // clic droit sur l'en-tete
     void clipMenuRequested (int track, int index, const QPoint& global);
@@ -66,6 +72,7 @@ protected:
     void dropEvent (QDropEvent*) override;
     void keyPressEvent (QKeyEvent*) override;
     void resizeEvent (QResizeEvent*) override;
+    void mouseDoubleClickEvent (QMouseEvent*) override;     // V6g : double-clic sur le fader = 100
 
 private:
     static constexpr double kHeader = 150.0;                // largeur de la colonne de gauche
@@ -134,4 +141,12 @@ private:
     double fadeInNow = 0, fadeOutNow = 0;                   // valeurs proposees pendant le geste
     double fadeIn0 = 0, fadeOut0 = 0;
     bool fading (int track, int index) const { return track == fadeTrack && index == fadeClip; }
+    // V6g : fader de volume et vumetre dans l'en-tete
+    QRectF faderRect (int track) const;                     // vide si la piste est trop basse
+    QRectF meterRect (int track) const;
+    void setVolumeAt (int track, double x);
+    int volumeTrack = -1;                                   // fader en cours de reglage
+    std::array<float, 16> meterLevel {}, meterHold {};
+    std::array<qint64, 16> holdUntil {};
+    QTimer meterTimer;                                      // le vumetre redescend doucement
 };
