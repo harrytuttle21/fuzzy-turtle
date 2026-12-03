@@ -184,6 +184,17 @@ void EngineLink::panic() const
     send (fuzzy::osc::message ("/fuzzy/proto/panic"));
 }
 
+void EngineLink::exportStart (int bits, const QStringList& paths) const
+{
+    QVariantList args { bits };
+    for (int k = 0; k < 33; ++k)
+        args << (k < paths.size() ? paths[k] : QString());
+    send (fuzzy::osc::message ("/fuzzy/proto/export/start", args));
+}
+
+void EngineLink::exportStop() const { send (fuzzy::osc::message ("/fuzzy/proto/export/stop")); }
+void EngineLink::exportCancel() const { send (fuzzy::osc::message ("/fuzzy/proto/export/cancel")); }
+
 void EngineLink::stopNotes() const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/stop_notes"));
@@ -410,6 +421,15 @@ void EngineLink::readReplies()
             for (int i = 0; i < 16; ++i)
                 peaks[(size_t) i] = (float) a[i].toDouble();
             emit multiMeters (peaks);
+        }
+        else if (address == "/fuzzy/proto/export/ready")                 // V6j
+            emit exportReady (a.value (0).toDouble());
+        else if (address == "/fuzzy/proto/export/done" && a.size() >= 4)
+        {
+            QStringList files;
+            for (int i = 4; i < a.size(); ++i)
+                files << a[i].toString();
+            emit exportDone (a[0].toInt() != 0, a[1].toDouble(), a[2].toInt(), a[3].toDouble(), files);
         }
     }
 }

@@ -17,6 +17,8 @@
 //                            i start/stop, i thru
 //   /fuzzy/proto/midi/note   i canal, i note, i velocite, i duree ms ; /fuzzy/proto/midi/off
 //   /fuzzy/proto/transport   i lecture, f tempo
+//   /fuzzy/proto/export/start i bits, 33 x s chemin (mix, groupes, pistes) ; /export/stop ; /export/cancel
+//     -> /fuzzy/proto/export/ready f frequence ; /export/done i ok, f crete, i perdus, f secondes, s fichiers...
 // et renvoie son etat a l'interface (port 57391) : /fuzzy/proto/audio/state, /midi/state,
 // /midi/in, /midi/cc, /clock/in, /transport/in.
 // Licence : GPLv3 (JUCE utilise sous AGPLv3).
@@ -813,6 +815,9 @@ public:
                 soundBus[(size_t) i].setSize (2, busCapacity, false, true, false);
         for (auto& b : multiBus)                      // V6b : bus des pistes de l'onglet Multi
             b.setSize (2, busCapacity, false, true, false);
+        exportMix.setSize (2, busCapacity, false, true, false);   // V6j
+        exportSilence.setSize (2, busCapacity, false, true, false);
+        exportSilence.clear();
     }
 
     // V5g, fil principal : un son recoit son premier effet, il lui faut son bus. La place est
@@ -832,6 +837,24 @@ public:
     static constexpr int kSpots = 32;                 // blocs par piste
 
     void setClips (const ClipBank& c) { clipBank = &c; }
+
+    // ------------------------------------------------- V6j : export WAV en temps reel
+    // Pendant l'export, le fil audio ecrit la sortie (sans le metronome) et, si demande, chaque
+    // groupe et chaque piste du Multi dans des fichiers WAV. L'ecriture sur le disque se fait dans
+    // une tache a part (ThreadedWriter) : le fil audio ne fait que copier dans une file d'attente.
+    // Les ecrivains sont crees et detruits par le fil principal, jamais par le fil audio.
+    static constexpr int kStems = 1 + 16 + 16;      // 0 mix, 1-16 groupes, 17-32 pistes du Multi
+    struct ExportSet
+    {
+        std::array<std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter>, kStems> writers;
+        std::array<juce::File, kStems> files;
+        std::array<std::atomic<float>, kStems> peak {};
+        std::atomic<long long> frames { 0 };
+        std::atomic<int> dropped { 0 };             // blocs perdus (disque trop lent)
+        bool groups = false, multi = false;
+    };
+    std::atomic<ExportSet*> exportSet { nullptr };
+    std::atomic<unsigned long long> callbacks { 0 };   // blocs de calcul faits (pour liberer l'export)
     // V6e : fileIn = point d'entree dans le fichier (s), keep = duree gardee (s, 0 = jusqu'a la fin)
     // V6f : fadeIn / fadeOut = fondus (s), courbe a puissance constante ; 2 ms au moins (anti-clic)
     void setSpot (int track, int index, int slot, double start, double fileIn = 0, double keep = 0,
@@ -939,6 +962,7 @@ public:
             lastWaitMs.store (waited);
             hits.fetch_add (1);
         }
+        ExportSet* const ex = exportSet.load (std::memory_order_acquire);   // V6j : export en cours ?
         // V5f : les sons en Audio SP qui arrivent au bout du fichier (l'appli eteint leur pad)
         std::array<int, 48> watchAudio {};
         for (size_t k = 0; k < voices.size(); ++k)
@@ -970,6 +994,15 @@ public:
             if (fxGroup[(size_t) g])
                 groupBus[(size_t) g].clear (0, numSamples);
         }
+        // V6j : bus de groupe utilise (effets, ou export des groupes : chaque groupe a son fichier)
+        std::array<bool, 16> busGroup = fxGroup;
+        if (ex != nullptr && ex->groups && fxReady)
+            for (int g = 0; g < 16; ++g)
+                if (! busGroup[(size_t) g])
+                {
+                    busGroup[(size_t) g] = true;
+                    groupBus[(size_t) g].clear (0, numSamples);
+                }
         const bool masterFx = fxReady && rack.chainActive (PluginRack::kMasterChain);
         // V5g : chaque son peut avoir ses propres effets. Ses voix (et son instrument plugin) sont
         // additionnees dans son bus, passent dans ses effets, puis rejoignent son groupe.
@@ -1040,7 +1073,8 @@ public:
             }
         }
         // Les blocs passent par les bus, comme les effets : le master doit donc exister
-        const bool twoPass = anyFx || masterFx || anySoundFx || anyMultiFx || readCount > 0;
+        const bool twoPass = anyFx || masterFx || anySoundFx || anyMultiFx || readCount > 0
+                             || (ex != nullptr && fxReady);   // V6j : l'export passe par le master
         float* masterL = twoPass ? masterBus.getWritePointer (0) : nullptr;
         float* masterR = twoPass ? masterBus.getWritePointer (1) : nullptr;
         float* postL = twoPass ? postBus.getWritePointer (0) : nullptr;
@@ -1071,7 +1105,7 @@ public:
                 const float r = ps->buffer.getSample (ps->buffer.getNumChannels() > 1 ? 1 : 0, i) * ps->gainR;
                 if (psnd >= 0 && psnd < 256 && fxSound[(size_t) psnd])
                     toSoundBus (psnd, i, l, r);      // V5g : effets de ce son
-                else if (pg >= 0 && pg < 16 && fxGroup[(size_t) pg])
+                else if (pg >= 0 && pg < 16 && busGroup[(size_t) pg])
                     toGroupBus (pg, i, l, r);
                 else
                 {
@@ -1094,7 +1128,7 @@ public:
                         continue;                        // V5i : coupe ; la lecture, elle, continue
                     if (vs >= 0 && fxSound[(size_t) vs])
                         toSoundBus (vs, i, s * v.gainL, s * v.gainR);   // V5g : effets de ce son
-                    else if (v.tag >= 0 && v.tag < 16 && fxGroup[(size_t) v.tag])
+                    else if (v.tag >= 0 && v.tag < 16 && busGroup[(size_t) v.tag])
                         toGroupBus (v.tag, i, s * v.gainL, s * v.gainR);
                     else if (v.tag < 0 && twoPass)
                     {
@@ -1133,6 +1167,13 @@ public:
             // V6g : chaque piste qui sonne passe par son bus (avec ou sans effets) : on y mesure
             // son vumetre, apres son volume et ses effets, avant de l'ajouter au master
             std::array<bool, kMultiTracks> useBus = fxMulti;
+            if (ex != nullptr && ex->multi)              // V6j : chaque piste a son fichier, meme muette
+                for (int t = 0; t < kMultiTracks; ++t)
+                    if (! useBus[(size_t) t])
+                    {
+                        useBus[(size_t) t] = true;
+                        multiBus[(size_t) t].clear (0, numSamples);
+                    }
             for (int r = 0; r < readCount; ++r)
             {
                 const int t = reads[(size_t) r].track;
@@ -1181,7 +1222,7 @@ public:
                     if (! std::isfinite (sl[n])) sl[n] = 0;   // un effet qui deraille ne casse pas tout
                     if (! std::isfinite (sr[n])) sr[n] = 0;
                     peak = std::max (peak, std::max (std::abs (sl[n]), std::abs (sr[n])));
-                    if (fxGroup[(size_t) g])
+                    if (busGroup[(size_t) g])
                     {
                         groupBus[(size_t) g].getWritePointer (0)[n] += sl[n];
                         groupBus[(size_t) g].getWritePointer (1)[n] += sr[n];
@@ -1198,10 +1239,11 @@ public:
             }
             for (int g = 0; g < 16; ++g)                 // effets de chaque groupe, puis vers le master
             {
-                if (! fxGroup[(size_t) g]) continue;
+                if (! busGroup[(size_t) g]) continue;
                 float* gl = groupBus[(size_t) g].getWritePointer (0);
                 float* gr = groupBus[(size_t) g].getWritePointer (1);
-                rack.processChain (g, gl, gr, numSamples);
+                if (fxGroup[(size_t) g])
+                    rack.processChain (g, gl, gr, numSamples);
                 for (int i = 0; i < numSamples; ++i)
                 {
                     if (! std::isfinite (gl[i])) gl[i] = 0;   // un effet qui deraille ne casse pas tout
@@ -1210,6 +1252,8 @@ public:
                     masterR[i] += gr[i];
                     groupPeak[(size_t) g] = std::max (groupPeak[(size_t) g], std::max (std::abs (gl[i]), std::abs (gr[i])));
                 }
+                if (ex != nullptr && ex->groups)         // V6j : le groupe, apres ses effets
+                    writeStem (ex, 1 + g, gl, gr, numSamples);
             }
             for (int t = 0; t < kMultiTracks; ++t)       // V6b : effets de chaque piste du Multi
             {
@@ -1228,13 +1272,22 @@ public:
                     peak = std::max (peak, std::max (std::abs (ml[i]), std::abs (mr[i])));
                 }
                 raiseMeter (multiMeters[(size_t) t], peak);   // V6g : vumetre de la piste
+                if (ex != nullptr && ex->multi)          // V6j : la piste, apres son volume et ses effets
+                    writeStem (ex, 17 + t, ml, mr, numSamples);
             }
             if (masterFx)
                 rack.processChain (PluginRack::kMasterChain, masterL, masterR, numSamples);
+            float* xl = exportMix.getWritePointer (0);   // V6j
+            float* xr = exportMix.getWritePointer (1);
             for (int i = 0; i < numSamples; ++i)
             {
                 const float ml = std::isfinite (masterL[i]) ? masterL[i] : 0.0f;
                 const float mr = std::isfinite (masterR[i]) ? masterR[i] : 0.0f;
+                if (ex != nullptr)                       // V6j : la sortie, sans le metronome
+                {
+                    xl[i] = std::tanh (ml);
+                    xr[i] = std::tanh (mr);
+                }
                 const float left = std::tanh (ml + postL[i]);
                 const float right = std::tanh (mr + postR[i]);
                 masterPeak = std::max (masterPeak, std::max (std::abs (left), std::abs (right)));
@@ -1243,6 +1296,19 @@ public:
                         out[ch][i] = (ch < kMaxOut && playOn[ch]) ? (ch % 2 == 0 ? left : right) : 0.0f;
             }
         }
+        if (ex != nullptr)                               // V6j : le mix (silence si le bloc est trop grand)
+        {
+            if (twoPass)
+                writeStem (ex, 0, exportMix.getReadPointer (0), exportMix.getReadPointer (1), numSamples);
+            else
+            {
+                ex->dropped.fetch_add (1);
+                const int n = std::min (numSamples, exportSilence.getNumSamples());
+                writeStem (ex, 0, exportSilence.getReadPointer (0), exportSilence.getReadPointer (1), n);
+            }
+            ex->frames.fetch_add (numSamples);
+        }
+        callbacks.fetch_add (1, std::memory_order_release);
         for (size_t k = 0; k < voices.size(); ++k)      // V5f : le fichier est arrive a sa fin
             if (watchAudio[k] >= 0 && ! voices[k].active)
                 audioEnded[(size_t) watchAudio[k]].store (true);
@@ -1313,6 +1379,19 @@ private:
     std::atomic<double> clipPos { 0 };                   // position de la timeline, en secondes
     std::array<std::atomic<bool>, 256> soundBusReady {};
     juce::AudioBuffer<float> masterBus, postBus;          // master (avant / apres ses effets : metronome)
+    juce::AudioBuffer<float> exportMix, exportSilence;    // V6j : sortie a ecrire ; piste muette
+    void writeStem (ExportSet* ex, int k, const float* l, const float* r, int n)
+    {
+        auto& w = ex->writers[(size_t) k];
+        if (! w) return;
+        const float* ch[2] { l, r };
+        if (! w->write (ch, n))
+            ex->dropped.fetch_add (1);
+        float p = 0;
+        for (int i = 0; i < n; ++i)
+            p = std::max (p, std::max (std::abs (l[i]), std::abs (r[i])));
+        raiseMeter (ex->peak[(size_t) k], p);
+    }
     int busCapacity = 0;
     // Un pad rejoue (meme note) fait s'eteindre son son precedent en 10 ms (fondu),
     // comme sur une Maschine. 48 voix laissent la place a ces fondus.
@@ -1460,6 +1539,9 @@ struct Requests
     std::vector<std::array<int, 3>> fxBypass;            // chaine, effet, 1 = bypass
     std::vector<std::pair<int, int>> fxChainOff;         // V5d : chaine, 1 = toute la chaine coupee
     std::vector<std::array<int, 3>> fxMoves;             // V5d : chaine, place de depart, place d'arrivee
+    // V6j : export WAV : bits (16, 24, 32 = flottant) et un chemin par fichier ("" = pas de fichier)
+    std::optional<std::pair<int, std::vector<juce::String>>> exportStart;
+    int exportStop = 0;                                  // 1 = fin normale, 2 = annule (fichiers effaces)
 };
 
 // ----------------------------------------------------------------------------
@@ -1528,6 +1610,23 @@ private:
                 engine.playClips (flt (0, 0));
             else if (address == "/fuzzy/proto/clip/stop")
                 engine.stopClips();
+            return;
+        }
+        // V6j : export WAV en temps reel. start : bits, puis 33 chemins (mix, 16 groupes, 16 pistes ;
+        // "" = pas de fichier). stop : fin (les fichiers restent) ; cancel : annule (effaces).
+        if (address == "/fuzzy/proto/export/start")
+        {
+            std::vector<juce::String> paths;
+            for (int i = 1; i < m.size(); ++i)
+                paths.push_back (str (i));
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.exportStart = std::make_pair (num (0), paths);
+            return;
+        }
+        if (address == "/fuzzy/proto/export/stop" || address == "/fuzzy/proto/export/cancel")
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.exportStop = address.endsWith ("cancel") ? 2 : 1;
             return;
         }
         if (address == "/fuzzy/proto/clip/load")      // V6a : emplacement, fichier ("" = liberer)
@@ -1718,6 +1817,43 @@ juce::String joinInts (const juce::Array<int>& values)
 } // namespace
 
 // ----------------------------------------------------------------------------
+// V6j : prepare un export (fil principal) : un fichier WAV par chemin non vide. nullptr + error si rate.
+static std::unique_ptr<Engine::ExportSet> openExport (Engine& engine, juce::TimeSliceThread& thread, int bits,
+                                                      const std::vector<juce::String>& paths, juce::String& error)
+{
+    auto ex = std::make_unique<Engine::ExportSet>();
+    bits = bits == 16 || bits == 32 ? bits : 24;
+    juce::WavAudioFormat wav;
+    for (int k = 0; k < Engine::kStems && k < (int) paths.size(); ++k)
+    {
+        if (paths[(size_t) k].isEmpty()) continue;
+        const juce::File f (paths[(size_t) k]);
+        f.getParentDirectory().createDirectory();
+        f.deleteFile();
+        std::unique_ptr<juce::OutputStream> stream (f.createOutputStream().release());
+        if (stream == nullptr) { error = "cannot write " + f.getFullPathName(); break; }
+        const auto opts = juce::AudioFormatWriterOptions {}
+                              .withSampleRate (engine.sampleRate).withNumChannels (2).withBitsPerSample (bits)
+                              .withSampleFormat (bits == 32 ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
+                                                            : juce::AudioFormatWriterOptions::SampleFormat::integral);
+        auto writer = wav.createWriterFor (stream, opts);
+        if (writer == nullptr) { error = "WAV writer refused " + juce::String (bits) + " bits"; break; }
+        ex->files[(size_t) k] = f;
+        ex->writers[(size_t) k] = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (writer.release(), thread, 1 << 17);
+        if (k >= 1 && k <= 16) ex->groups = true;
+        if (k >= 17) ex->multi = true;
+    }
+    if (error.isEmpty() && ! ex->writers[0])
+        error = "no mix file";
+    if (error.isNotEmpty())
+    {
+        for (auto& w : ex->writers) w.reset();
+        for (const auto& f : ex->files) if (f != juce::File()) f.deleteFile();
+        return nullptr;
+    }
+    return ex;
+}
+
 int main (int argc, char* argv[])
 {
     int wantedBuffer = 96;   // compromis entre 128 (tres sur) et 64 (tres reactif)
@@ -1836,6 +1972,15 @@ int main (int argc, char* argv[])
     else
         reader = std::thread (readPads, dev, std::ref (queue));
     int seen = 0, loops = 0, rescans = 0;
+    // V6j : export WAV. Les ecrivains tournent dans cette tache ; un export arrete n'est libere
+    // qu'apres quelques blocs de calcul (le fil audio ne s'en sert plus).
+    juce::TimeSliceThread exportThread ("Fuzzy export");
+    exportThread.startThread();
+    Engine::ExportSet* closing = nullptr;
+    bool closingCancel = false;
+    unsigned long long closeAfter = 0;
+    double closeDeadline = 0;
+    std::optional<std::pair<int, std::vector<juce::String>>> pendingExport;   // demande en attente
     double pluginRate = 0;
     bool metersWereOn = false, soundMetersWereOn = false, multiMetersWereOn = false;
     while (gRunning.load())
@@ -1866,6 +2011,8 @@ int main (int argc, char* argv[])
         std::vector<std::array<int, 3>> fxBypass;
         std::vector<std::pair<int, int>> fxChainOff;
         std::vector<std::array<int, 3>> fxMoves;
+        std::optional<std::pair<int, std::vector<juce::String>>> exportStartReq;   // V6j
+        int exportStopReq = 0;
         {
             std::lock_guard<std::mutex> g (requests.lock);
             loopReqs.swap (requests.loops);
@@ -1885,6 +2032,76 @@ int main (int argc, char* argv[])
             audioReq.swap (requests.audio);
             midiReq.swap (requests.midi);
             sampleReqs.swap (requests.samples);
+            exportStartReq.swap (requests.exportStart);
+            exportStopReq = std::exchange (requests.exportStop, 0);
+        }
+        // V6j : export WAV --------------------------------------------------------------
+        if (exportStartReq)
+            pendingExport = std::move (exportStartReq);
+        else if (exportStopReq != 0)
+            pendingExport.reset();                          // stop / cancel : aussi une demande pas encore partie
+        if (exportStopReq != 0 || pendingExport)            // arreter celui en cours (un nouveau le remplace)
+            if (Engine::ExportSet* ex = engine.exportSet.exchange (nullptr); ex != nullptr)
+            {
+                if (closing != nullptr)                     // (tres rare) un autre se fermait encore
+                {
+                    juce::Thread::sleep (30);
+                    for (auto& w : closing->writers) w.reset();
+                    delete closing;
+                }
+                closing = ex;
+                closingCancel = exportStopReq == 2 || pendingExport.has_value();
+                closeAfter = engine.callbacks.load() + 3;
+                closeDeadline = juce::Time::getMillisecondCounterHiRes() + 1000;   // sans son : 1 s
+            }
+        if (closing != nullptr && (engine.callbacks.load() >= closeAfter
+                                   || juce::Time::getMillisecondCounterHiRes() > closeDeadline))
+        {
+            for (auto& w : closing->writers) w.reset();     // vide la file et ferme les fichiers
+            juce::OSCMessage done ("/fuzzy/proto/export/done");   // ok, crete du mix, blocs perdus, secondes, fichiers
+            done.addInt32 (closingCancel ? 0 : 1);
+            done.addFloat32 (closing->peak[0].load());
+            done.addInt32 (closing->dropped.load());
+            done.addFloat32 ((float) (closing->frames.load() / std::max (1.0, engine.sampleRate)));
+            for (int k = 0; k < Engine::kStems; ++k)
+            {
+                const juce::File& f = closing->files[(size_t) k];
+                if (f == juce::File()) continue;
+                if (closingCancel || (k > 0 && closing->peak[(size_t) k].load() <= 0.0f))
+                    f.deleteFile();                         // annule, ou groupe / piste muet tout du long
+                else
+                    done.addString (f.getFullPathName());
+            }
+            std::printf ("Export %s : %.1f s, crete %.3f, %d bloc(s) perdu(s)\n", closingCancel ? "annule" : "fini",
+                         closing->frames.load() / std::max (1.0, engine.sampleRate), closing->peak[0].load(), closing->dropped.load());
+            std::fflush (stdout);
+            delete closing;
+            closing = nullptr;
+            if (! pendingExport)                            // un nouvel export remplace l'ancien : pas de done
+                sendUi (done);
+        }
+        if (pendingExport && closing == nullptr)
+        {
+            juce::String error;
+            auto ex = openExport (engine, exportThread, pendingExport->first, pendingExport->second, error);
+            if (ex == nullptr)
+            {
+                juce::OSCMessage done ("/fuzzy/proto/export/done");
+                done.addInt32 (0);
+                done.addFloat32 (0);
+                done.addInt32 (0);
+                done.addFloat32 (0);
+                done.addString ("error: " + error);
+                sendUi (done);
+            }
+            else
+            {
+                engine.exportSet.store (ex.release(), std::memory_order_release);
+                juce::OSCMessage ready ("/fuzzy/proto/export/ready");
+                ready.addFloat32 ((float) engine.sampleRate);
+                sendUi (ready);
+            }
+            pendingExport.reset();
         }
         for (const auto& r : sampleReqs)                 // samples a charger (kit, ou retour a la synthese)
         {

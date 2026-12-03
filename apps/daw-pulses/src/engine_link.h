@@ -62,6 +62,11 @@ public:
     void click (bool accent, int volume) const;   // metronome
     void panic() const;
     void stopNotes() const;                          // 03/12 : Stop : les notes du pattern (avec duree) s'arretent
+    // V6j : export WAV en temps reel : bits (16, 24, 32 flottant), 33 chemins (mix, 16 groupes,
+    // 16 pistes du Multi ; "" = pas de fichier). stop : les fichiers restent ; cancel : effaces.
+    void exportStart (int bits, const QStringList& paths) const;
+    void exportStop() const;
+    void exportCancel() const;
     // Sample d'un son (WAV, AIFF, FLAC, Ogg, MP3... lu directement) ; "" = retour au son de synthese
     void setSample (int group, int sound, const QString& path, int rootNote, int maxSeconds = 30) const;
     void setAudioMode (int group, int sound, bool on) const;   // V5f : lecture du fichier entier
@@ -104,6 +109,9 @@ signals:
     void meters (const std::array<float, 17>& peaks);   // vumetres : groupes 0-15 + master
     void soundMeters (const std::vector<float>& peaks); // vumetres des 256 sons (groupe x 16 + son - 1)
     void multiMeters (const std::vector<float>& peaks); // V6g : vumetres des 16 pistes du Multi
+    void exportReady (double sampleRate);                // V6j : le moteur ecrit, on peut jouer
+    // V6j : export fini (ok = 0 : annule ou erreur ; files = fichiers ecrits, ou « error: ... »)
+    void exportDone (bool ok, double mixPeak, int dropped, double seconds, const QStringList& files);
     void stopped (const QString& why);
     void sampleError (const QString& path);       // fichier illisible
     void samplePeaks (int group, int sound, double seconds, const QList<float>& peaks);   // 0-1
