@@ -831,10 +831,17 @@ public:
     static constexpr int kSpots = 32;                 // blocs par piste
 
     void setClips (const ClipBank& c) { clipBank = &c; }
-    void setSpot (int track, int index, int slot, double start)
+    // V6e : fileIn = point d'entree dans le fichier (s), keep = duree gardee (s, 0 = jusqu'a la fin)
+    // V6f : fadeIn / fadeOut = fondus (s), courbe a puissance constante ; 2 ms au moins (anti-clic)
+    void setSpot (int track, int index, int slot, double start, double fileIn = 0, double keep = 0,
+                  double fadeIn = 0, double fadeOut = 0)
     {
         if (track < 0 || track >= kMultiTracks || index < 0 || index >= kSpots) return;
         spotStart[(size_t) track][(size_t) index].store (start);
+        spotFadeIn[(size_t) track][(size_t) index].store (std::max (0.0, fadeIn));
+        spotFadeOut[(size_t) track][(size_t) index].store (std::max (0.0, fadeOut));
+        spotIn[(size_t) track][(size_t) index].store (std::max (0.0, fileIn));
+        spotKeep[(size_t) track][(size_t) index].store (std::max (0.0, keep));
         spotSlot[(size_t) track][(size_t) index].store (slot);   // en dernier : le debut est deja pose
     }
     void clearSpots (int track)
@@ -972,7 +979,8 @@ public:
         // V6b : blocs audio de l'onglet Multi. On repere d'abord les blocs qui tombent dans ce
         // bloc de calcul (une poignee au plus) ; le son lui-meme est melange plus bas, en un
         // seul passage par bloc, jamais echantillon par echantillon sur les 16 x 32 places.
-        struct ClipRead { const Sample* smp; double pos; double step; float gain; int track; };
+        struct ClipRead { const Sample* smp; double pos; double step; float gain; int track; double first, last;
+                          double fadeIn, fadeOut; };   // V6f : fondus, en echantillons du fichier
         std::array<ClipRead, 64> reads {};
         int readCount = 0;
         std::array<bool, kMultiTracks> fxMulti {};
@@ -1003,11 +1011,22 @@ public:
                     const Sample* smp = clipBank->playing (slot);
                     if (smp == nullptr || smp->rate <= 0) continue;
                     const double start = spotStart[(size_t) t][(size_t) k].load();
-                    const double length = (smp->data.getNumSamples() - 1) / smp->rate;
-                    if (clipFrom + blockSeconds <= start || clipFrom >= start + length)
+                    const double fileLength = (smp->data.getNumSamples() - 1) / smp->rate;
+                    // V6e : bloc rogne = seulement [fileIn, fileIn + keep] du fichier
+                    const double fileIn = std::min (spotIn[(size_t) t][(size_t) k].load(), fileLength);
+                    const double keep = spotKeep[(size_t) t][(size_t) k].load();
+                    const double length = keep > 0 ? std::min (keep, fileLength - fileIn) : fileLength - fileIn;
+                    if (length <= 0 || clipFrom + blockSeconds <= start || clipFrom >= start + length)
                         continue;                     // pas encore commence, ou deja fini
-                    reads[(size_t) readCount++] = { smp, (clipFrom - start) * smp->rate,
-                                                    smp->rate / sampleRate, gain, t };
+                    // V6f : fondus (2 ms au moins, contre le clic d'un bloc coupe net), jamais plus que le bloc
+                    constexpr double kAntiClick = 0.002;
+                    double fadeOut = std::min (length, std::max (kAntiClick, spotFadeOut[(size_t) t][(size_t) k].load()));
+                    double fadeIn = std::min (length - fadeOut, std::max (kAntiClick, spotFadeIn[(size_t) t][(size_t) k].load()));
+                    if (fadeIn < 0) { fadeIn = length / 2; fadeOut = length / 2; }
+                    reads[(size_t) readCount++] = { smp, (clipFrom - start + fileIn) * smp->rate,
+                                                    smp->rate / sampleRate, gain, t,
+                                                    fileIn * smp->rate, (fileIn + length) * smp->rate,
+                                                    fadeIn * smp->rate, fadeOut * smp->rate };
                 }
             }
         }
@@ -1106,19 +1125,26 @@ public:
             {
                 const ClipRead& c = reads[(size_t) r];
                 const auto& data = c.smp->data;
-                const int last = data.getNumSamples() - 2;
+                const double last = std::min ((double) data.getNumSamples() - 2, c.last);   // V6e : fin gardee
                 const float* d0 = data.getReadPointer (0);
                 const float* d1 = data.getReadPointer (data.getNumChannels() > 1 ? 1 : 0);
                 float* dl = fxMulti[(size_t) c.track] ? multiBus[(size_t) c.track].getWritePointer (0) : masterL;
                 float* dr = fxMulti[(size_t) c.track] ? multiBus[(size_t) c.track].getWritePointer (1) : masterR;
-                double pos = c.pos;                      // negatif tant que le bloc n'a pas commence
+                double pos = c.pos;                      // avant le point d'entree tant que le bloc n'a pas commence
                 for (int i = 0; i < numSamples; ++i, pos += c.step)
                 {
-                    if (pos < 0 || pos > last) continue;
+                    if (pos < c.first || pos > last) continue;
                     const int i0 = (int) pos;
                     const float f = (float) (pos - i0);
-                    dl[i] += (d0[i0] + (d0[i0 + 1] - d0[i0]) * f) * c.gain;
-                    dr[i] += (d1[i0] + (d1[i0 + 1] - d1[i0]) * f) * c.gain;
+                    float g = c.gain;
+                    // V6f : fondus a puissance constante (pas de creux au milieu d'un fondu enchaine)
+                    const double fromStart = pos - c.first, toEnd = c.last - pos;
+                    if (fromStart < c.fadeIn)
+                        g *= (float) std::sin (juce::MathConstants<double>::halfPi * fromStart / c.fadeIn);
+                    if (toEnd < c.fadeOut)
+                        g *= (float) std::sin (juce::MathConstants<double>::halfPi * std::max (0.0, toEnd) / c.fadeOut);
+                    dl[i] += (d0[i0] + (d0[i0 + 1] - d0[i0]) * f) * g;
+                    dr[i] += (d1[i0] + (d1[i0 + 1] - d1[i0]) * f) * g;
                 }
             }
             for (int i = 0; i < 256; ++i)                // V5g : effets de chaque son
@@ -1251,6 +1277,10 @@ private:
     const ClipBank* clipBank = nullptr;                  // blocs charges (pose au demarrage)
     std::array<std::array<std::atomic<int>, kSpots>, kMultiTracks> spotSlot {};
     std::array<std::array<std::atomic<double>, kSpots>, kMultiTracks> spotStart {};
+    std::array<std::array<std::atomic<double>, kSpots>, kMultiTracks> spotIn {};     // V6e : entree dans le fichier (s)
+    std::array<std::array<std::atomic<double>, kSpots>, kMultiTracks> spotKeep {};   // V6e : duree gardee (s, 0 = tout)
+    std::array<std::array<std::atomic<double>, kSpots>, kMultiTracks> spotFadeIn {};  // V6f : fondus (s)
+    std::array<std::array<std::atomic<double>, kSpots>, kMultiTracks> spotFadeOut {};
     std::array<std::atomic<bool>, kMultiTracks> trackMute {}, trackSolo {};
     std::array<std::atomic<float>, kMultiTracks> trackGain {};
     std::atomic<bool> clipsOn { false };                 // lecture des blocs en cours
@@ -1462,7 +1492,8 @@ private:
         {
             const auto flt = [&m] (int i, float d) { return i < m.size() && m[i].isFloat32() ? m[i].getFloat32() : d; };
             if (address == "/fuzzy/proto/clip/spot")      // piste, place, emplacement (-1 = vide), debut (s)
-                engine.setSpot (num (0), num (1), num (2), flt (3, 0));
+                engine.setSpot (num (0), num (1), num (2), flt (3, 0),   // V6e : + entree, duree gardee (s)
+                                flt (4, 0), flt (5, 0), flt (6, 0), flt (7, 0));   // V6f : + fondus (s)
             else if (address == "/fuzzy/proto/clip/clear")        // piste : toutes ses places videes
                 engine.clearSpots (num (0));
             else if (address == "/fuzzy/proto/clip/track")        // piste, mute, solo, volume (1 = plein)

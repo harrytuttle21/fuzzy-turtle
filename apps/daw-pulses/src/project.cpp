@@ -124,7 +124,19 @@ void writeMulti (QJsonObject& d, const session::State& state)
         QJsonArray clips;
         for (const session::Clip& c : t.clips)
             if (! c.file.isEmpty())
-                clips.append (QJsonObject { { "file", c.file }, { "start", c.start } });
+            {
+                QJsonObject co { { "file", c.file }, { "start", c.start } };
+                if (c.fileIn > 0 || c.keep > 0)          // V6e : bloc rogne (absent = fichier entier)
+                {
+                    co["in"] = c.fileIn;
+                    co["keep"] = c.keep;
+                }
+                if (c.fadeIn > 0)                         // V6f : fondus (absents = aucun)
+                    co["fadeIn"] = c.fadeIn;
+                if (c.fadeOut > 0)
+                    co["fadeOut"] = c.fadeOut;
+                clips.append (co);
+            }
         QJsonObject td { { "name", t.name }, { "mute", t.mute }, { "solo", t.solo }, { "armed", t.armed },
                          { "volume", t.volume }, { "height", t.height }, { "clips", clips } };
         if (i < session::State::kMultiFxTracks)          // effets de la piste (V6a1)
@@ -160,6 +172,10 @@ void readMulti (const QJsonObject& d, session::State& state)
             session::Clip c;
             c.file = co["file"].toString();
             c.start = std::max (0.0, co["start"].toDouble (0));
+            c.fileIn = std::max (0.0, co["in"].toDouble (0));     // V6e : rognage
+            c.keep = std::max (0.0, co["keep"].toDouble (0));
+            c.fadeIn = std::max (0.0, co["fadeIn"].toDouble (0));      // V6f
+            c.fadeOut = std::max (0.0, co["fadeOut"].toDouble (0));
             t.clips.append (c);
         }
         state.multi.append (t);

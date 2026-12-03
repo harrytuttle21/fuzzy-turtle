@@ -873,6 +873,8 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         sentReverse.fill (-1);
         sentAudio.fill (-1);
         sentMuted.fill (-1);
+        sentClips = {};                                // blocs du Multi : a redonner au moteur relance
+        sentSpots = {};
     });
     connect (engine, &EngineLink::soundEnded, this, [this] (int g, int snd)
     {   // V5f : un son Audio SP est arrive au bout du fichier — son pad s'eteint
@@ -3197,7 +3199,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     bpmBox->setValue (bpm);
     project.fromApp (sequencer, state, bpm);          // reference pour savoir s'il est modifie
     syncSamples();
-    syncClips();                                     // onglet Multi (V6a) : les blocs du projet
+    syncClips (true);                                // onglet Multi (V6a) : les blocs du projet (tous recharges)
     if (multiView)
         multiView->update();
     if (songsRefresh)
@@ -3560,6 +3562,19 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
         now.groups.push_back ({ gs.group, sequencer.groupPatterns (gs.group), state.groupVolume[(size_t) gs.group].load(), state.groupLabel[(size_t) gs.group] });
     for (const auto& entry : like.sounds)
         now.sounds.push_back ({ entry.first, takeSound (entry.first / 16, entry.first % 16 + 1) });
+    if (like.clip.track >= 0)                         // V6e : le bloc tel qu'il est maintenant
+    {
+        now.clip = like.clip;
+        if (like.clip.track < state.multi.size() && like.clip.index < state.multi[like.clip.track].clips.size())
+        {
+            const session::Clip& c = state.multi[like.clip.track].clips[like.clip.index];
+            now.clip.start = c.start;
+            now.clip.fileIn = c.fileIn;
+            now.clip.keep = c.keep;
+            now.clip.fadeIn = c.fadeIn;               // V6f
+            now.clip.fadeOut = c.fadeOut;
+        }
+    }
     if (like.hasScenes)
     {
         now.hasScenes = true;
@@ -3603,6 +3618,21 @@ void MainWindow::rememberSounds (const std::vector<std::pair<int, int>>& pads, c
         for (int p = 1; p <= 16; ++p)
             step.sounds.push_back ({ state.index (g, p), takeSound (g, p) });
     }
+    std::lock_guard<std::mutex> lk (undoLock);
+    undoStack.push_back (std::move (step));
+    if (undoStack.size() > 100)
+        undoStack.erase (undoStack.begin());
+    redoStack.clear();
+}
+
+void MainWindow::rememberClip (int track, int index, const QString& label)
+{
+    if (track < 0 || track >= state.multi.size() || index < 0 || index >= state.multi[track].clips.size())
+        return;
+    const session::Clip& c = state.multi[track].clips[index];
+    UndoStep step;
+    step.label = label;
+    step.clip = { track, index, c.file, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut };
     std::lock_guard<std::mutex> lk (undoLock);
     undoStack.push_back (std::move (step));
     if (undoStack.size() > 100)
@@ -3660,6 +3690,25 @@ void MainWindow::undo (bool redoIt)
             songView->update();
         if (songsRefresh)
             songsRefresh();
+    }
+    if (step.clip.track >= 0)                         // V6e : rognage d'un bloc du Multi
+    {
+        const auto& cp = step.clip;
+        if (cp.track < state.multi.size() && cp.index < state.multi[cp.track].clips.size()
+            && state.multi[cp.track].clips[cp.index].file == cp.file)
+        {
+            session::Clip& c = state.multi[cp.track].clips[cp.index];
+            c.start = cp.start;
+            c.fileIn = cp.fileIn;
+            c.keep = cp.keep;
+            c.fadeIn = cp.fadeIn;                     // V6f
+            c.fadeOut = cp.fadeOut;
+            syncMultiTimeline();
+            if (multiView)
+                multiView->update();
+        }
+        statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
+        return;                                       // rien d'autre dans ce pas
     }
     for (const auto& [i, s] : step.sounds)
         putSound (i / 16, i % 16 + 1, s);

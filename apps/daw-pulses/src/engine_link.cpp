@@ -204,9 +204,11 @@ void EngineLink::loadClip (int slot, const QString& file) const
     send (fuzzy::osc::message ("/fuzzy/proto/clip/load", { slot, file }));
 }
 
-void EngineLink::setClipSpot (int track, int index, int slot, double start) const
+void EngineLink::setClipSpot (int track, int index, int slot, double start, double fileIn, double keep,
+                              double fadeIn, double fadeOut) const
 {
-    send (fuzzy::osc::message ("/fuzzy/proto/clip/spot", { track, index, slot, start }));
+    // V6e : + entree dans le fichier et duree gardee (s) ; V6f : + fondus (s). Un ancien moteur les ignore.
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/spot", { track, index, slot, start, fileIn, keep, fadeIn, fadeOut }));
 }
 
 void EngineLink::clearClipSpots (int track) const

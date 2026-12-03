@@ -1,0 +1,834 @@
+{
+    "bpm": 120,
+    "format": "fuzzy-proto",
+    "groups": {
+        "A": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                },
+                "10": {
+                },
+                "11": {
+                },
+                "12": {
+                },
+                "13": {
+                },
+                "14": {
+                },
+                "15": {
+                },
+                "16": {
+                },
+                "2": {
+                },
+                "3": {
+                },
+                "4": {
+                },
+                "5": {
+                    "sample": "/Volumes/2_EFat2G/Samples/NATIVE_pack/SampleScienceVortexSoundWavesv2Free/Sfz/1980 Modality/A3 1980 Modality.wav"
+                },
+                "6": {
+                },
+                "7": {
+                },
+                "8": {
+                },
+                "9": {
+                }
+            },
+            "volume": 100
+        },
+        "A2": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                },
+                "10": {
+                },
+                "11": {
+                },
+                "12": {
+                },
+                "13": {
+                },
+                "14": {
+                },
+                "15": {
+                },
+                "16": {
+                },
+                "2": {
+                },
+                "3": {
+                },
+                "4": {
+                },
+                "5": {
+                },
+                "6": {
+                },
+                "7": {
+                },
+                "8": {
+                },
+                "9": {
+                }
+            },
+            "volume": 100
+        },
+        "B": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                    "synth": "None"
+                },
+                "10": {
+                    "synth": "None"
+                },
+                "11": {
+                    "synth": "None"
+                },
+                "12": {
+                    "synth": "None"
+                },
+                "13": {
+                    "synth": "None"
+                },
+                "14": {
+                    "synth": "None"
+                },
+                "15": {
+                    "synth": "None"
+                },
+                "16": {
+                    "synth": "None"
+                },
+                "2": {
+                    "synth": "None"
+                },
+                "3": {
+                    "synth": "None"
+                },
+                "4": {
+                    "synth": "None"
+                },
+                "5": {
+                    "synth": "None"
+                },
+                "6": {
+                    "synth": "None"
+                },
+                "7": {
+                    "synth": "None"
+                },
+                "8": {
+                    "synth": "None"
+                },
+                "9": {
+                    "synth": "None"
+                }
+            },
+            "volume": 100
+        },
+        "B2": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                },
+                "10": {
+                },
+                "11": {
+                },
+                "12": {
+                },
+                "13": {
+                },
+                "14": {
+                },
+                "15": {
+                },
+                "16": {
+                },
+                "2": {
+                },
+                "3": {
+                },
+                "4": {
+                },
+                "5": {
+                },
+                "6": {
+                },
+                "7": {
+                },
+                "8": {
+                },
+                "9": {
+                }
+            },
+            "volume": 100
+        },
+        "C": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                    "synth": "None"
+                },
+                "10": {
+                    "synth": "None"
+                },
+                "11": {
+                    "synth": "None"
+                },
+                "12": {
+                    "synth": "None"
+                },
+                "13": {
+                    "synth": "None"
+                },
+                "14": {
+                    "synth": "None"
+                },
+                "15": {
+                    "synth": "None"
+                },
+                "16": {
+                    "synth": "None"
+                },
+                "2": {
+                    "synth": "None"
+                },
+                "3": {
+                    "synth": "None"
+                },
+                "4": {
+                    "synth": "None"
+                },
+                "5": {
+                    "synth": "None"
+                },
+                "6": {
+                    "synth": "None"
+                },
+                "7": {
+                    "synth": "None"
+                },
+                "8": {
+                    "synth": "None"
+                },
+                "9": {
+                    "synth": "None"
+                }
+            },
+            "volume": 100
+        },
+        "C2": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                },
+                "10": {
+                },
+                "11": {
+                },
+                "12": {
+                },
+                "13": {
+                },
+                "14": {
+                },
+                "15": {
+                },
+                "16": {
+                },
+                "2": {
+                },
+                "3": {
+                },
+                "4": {
+                },
+                "5": {
+                },
+                "6": {
+                },
+                "7": {
+                },
+                "8": {
+                },
+                "9": {
+                }
+            },
+            "volume": 100
+        },
+        "D": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                    "synth": "None"
+                },
+                "10": {
+                    "synth": "None"
+                },
+                "11": {
+                    "synth": "None"
+                },
+                "12": {
+                    "synth": "None"
+                },
+                "13": {
+                    "synth": "None"
+                },
+                "14": {
+                    "synth": "None"
+                },
+                "15": {
+                    "synth": "None"
+                },
+                "16": {
+                    "synth": "None"
+                },
+                "2": {
+                    "synth": "None"
+                },
+                "3": {
+                    "synth": "None"
+                },
+                "4": {
+                    "synth": "None"
+                },
+                "5": {
+                    "synth": "None"
+                },
+                "6": {
+                    "synth": "None"
+                },
+                "7": {
+                    "synth": "None"
+                },
+                "8": {
+                    "synth": "None"
+                },
+                "9": {
+                    "synth": "None"
+                }
+            },
+            "volume": 100
+        },
+        "D2": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                },
+                "10": {
+                },
+                "11": {
+                },
+                "12": {
+                },
+                "13": {
+                },
+                "14": {
+                },
+                "15": {
+                },
+                "16": {
+                },
+                "2": {
+                },
+                "3": {
+                },
+                "4": {
+                },
+                "5": {
+                },
+                "6": {
+                },
+                "7": {
+                },
+                "8": {
+                },
+                "9": {
+                }
+            },
+            "volume": 100
+        },
+        "E": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                    "synth": "None"
+                },
+                "10": {
+                    "synth": "None"
+                },
+                "11": {
+                    "synth": "None"
+                },
+                "12": {
+                    "synth": "None"
+                },
+                "13": {
+                    "synth": "None"
+                },
+                "14": {
+                    "synth": "None"
+                },
+                "15": {
+                    "synth": "None"
+                },
+                "16": {
+                    "synth": "None"
+                },
+                "2": {
+                    "synth": "None"
+                },
+                "3": {
+                    "synth": "None"
+                },
+                "4": {
+                    "synth": "None"
+                },
+                "5": {
+                    "synth": "None"
+                },
+                "6": {
+                    "synth": "None"
+                },
+                "7": {
+                    "synth": "None"
+                },
+                "8": {
+                    "synth": "None"
+                },
+                "9": {
+                    "synth": "None"
+                }
+            },
+            "volume": 100
+        },
+        "E2": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                },
+                "10": {
+                },
+                "11": {
+                },
+                "12": {
+                },
+                "13": {
+                },
+                "14": {
+                },
+                "15": {
+                },
+                "16": {
+                },
+                "2": {
+                },
+                "3": {
+                },
+                "4": {
+                },
+                "5": {
+                },
+                "6": {
+                },
+                "7": {
+                },
+                "8": {
+                },
+                "9": {
+                }
+            },
+            "volume": 100
+        },
+        "F": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                    "synth": "None"
+                },
+                "10": {
+                    "synth": "None"
+                },
+                "11": {
+                    "synth": "None"
+                },
+                "12": {
+                    "synth": "None"
+                },
+                "13": {
+                    "synth": "None"
+                },
+                "14": {
+                    "synth": "None"
+                },
+                "15": {
+                    "synth": "None"
+                },
+                "16": {
+                    "synth": "None"
+                },
+                "2": {
+                    "synth": "None"
+                },
+                "3": {
+                    "synth": "None"
+                },
+                "4": {
+                    "synth": "None"
+                },
+                "5": {
+                    "synth": "None"
+                },
+                "6": {
+                    "synth": "None"
+                },
+                "7": {
+                    "synth": "None"
+                },
+                "8": {
+                    "synth": "None"
+                },
+                "9": {
+                    "synth": "None"
+                }
+            },
+            "volume": 100
+        },
+        "F2": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                },
+                "10": {
+                },
+                "11": {
+                },
+                "12": {
+                },
+                "13": {
+                },
+                "14": {
+                },
+                "15": {
+                },
+                "16": {
+                },
+                "2": {
+                },
+                "3": {
+                },
+                "4": {
+                },
+                "5": {
+                },
+                "6": {
+                },
+                "7": {
+                },
+                "8": {
+                },
+                "9": {
+                }
+            },
+            "volume": 100
+        },
+        "G": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                    "synth": "None"
+                },
+                "10": {
+                    "synth": "None"
+                },
+                "11": {
+                    "synth": "None"
+                },
+                "12": {
+                    "synth": "None"
+                },
+                "13": {
+                    "synth": "None"
+                },
+                "14": {
+                    "synth": "None"
+                },
+                "15": {
+                    "synth": "None"
+                },
+                "16": {
+                    "synth": "None"
+                },
+                "2": {
+                    "synth": "None"
+                },
+                "3": {
+                    "synth": "None"
+                },
+                "4": {
+                    "synth": "None"
+                },
+                "5": {
+                    "synth": "None"
+                },
+                "6": {
+                    "synth": "None"
+                },
+                "7": {
+                    "synth": "None"
+                },
+                "8": {
+                    "synth": "None"
+                },
+                "9": {
+                    "synth": "None"
+                }
+            },
+            "volume": 100
+        },
+        "G2": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                },
+                "10": {
+                },
+                "11": {
+                },
+                "12": {
+                },
+                "13": {
+                },
+                "14": {
+                },
+                "15": {
+                },
+                "16": {
+                },
+                "2": {
+                },
+                "3": {
+                },
+                "4": {
+                },
+                "5": {
+                },
+                "6": {
+                },
+                "7": {
+                },
+                "8": {
+                },
+                "9": {
+                }
+            },
+            "volume": 100
+        },
+        "H": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                    "synth": "None"
+                },
+                "10": {
+                    "synth": "None"
+                },
+                "11": {
+                    "synth": "None"
+                },
+                "12": {
+                    "synth": "None"
+                },
+                "13": {
+                    "synth": "None"
+                },
+                "14": {
+                    "synth": "None"
+                },
+                "15": {
+                    "synth": "None"
+                },
+                "16": {
+                    "synth": "None"
+                },
+                "2": {
+                    "synth": "None"
+                },
+                "3": {
+                    "synth": "None"
+                },
+                "4": {
+                    "synth": "None"
+                },
+                "5": {
+                    "synth": "None"
+                },
+                "6": {
+                    "synth": "None"
+                },
+                "7": {
+                    "synth": "None"
+                },
+                "8": {
+                    "synth": "None"
+                },
+                "9": {
+                    "synth": "None"
+                }
+            },
+            "volume": 100
+        },
+        "H2": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                },
+                "10": {
+                },
+                "11": {
+                },
+                "12": {
+                },
+                "13": {
+                },
+                "14": {
+                },
+                "15": {
+                },
+                "16": {
+                },
+                "2": {
+                },
+                "3": {
+                },
+                "4": {
+                },
+                "5": {
+                },
+                "6": {
+                },
+                "7": {
+                },
+                "8": {
+                },
+                "9": {
+                }
+            },
+            "volume": 100
+        }
+    },
+    "master": 100,
+    "multi": [
+        {
+            "armed": false,
+            "clips": [
+            ],
+            "height": 185,
+            "mute": false,
+            "name": "Audio 1",
+            "solo": true,
+            "volume": 100
+        },
+        {
+            "armed": false,
+            "clips": [
+            ],
+            "height": 56,
+            "mute": false,
+            "name": "Audio 2",
+            "solo": false,
+            "volume": 100
+        }
+    ],
+    "name": "TEST",
+    "scenes": [
+    ],
+    "version": 1
+}

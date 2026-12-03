@@ -4,7 +4,7 @@
     "groups": {
         "A": {
             "current": 0,
-            "name": "",
+            "name": "SAMPLE",
             "off": true,
             "pan": 64,
             "patterns": [
@@ -33,8 +33,20 @@
                 "4": {
                 },
                 "5": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "loop": {
+                        "end": 1,
+                        "on": true,
+                        "sp": true,
+                        "start": 0
+                    },
+                    "sample": "/Volumes/Nvme4TO/Samples1/LoopLoft_MiniDemoPack_WAV/WorldDrumsV1/108_SN_HH_6.wav"
                 },
                 "6": {
+                    "sample": "/Volumes/Nvme4TO/Samples1/NATIVE_pack/Samples/6 - Synth/Bell To Buzz.wav"
                 },
                 "7": {
                 },
@@ -97,7 +109,11 @@
             ],
             "sounds": {
                 "1": {
-                    "synth": "None"
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 300
+                    },
+                    "sample": "/Volumes/2_EFat2G/Samples/NATIVE_pack/SampleScienceVortexSoundWavesv2Free/Sfz/1980 Modality/1980 Modality.sfz"
                 },
                 "10": {
                     "synth": "None"
@@ -121,7 +137,6 @@
                     "synth": "None"
                 },
                 "2": {
-                    "synth": "None"
                 },
                 "3": {
                     "synth": "None"
@@ -804,6 +819,38 @@
         }
     },
     "master": 100,
+    "multi": [
+        {
+            "armed": false,
+            "clips": [
+                {
+                    "fadeIn": 23.052246594274713,
+                    "fadeOut": 15.9492945434206,
+                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-benitolayton-freestyle-acapella.wav",
+                    "start": 0
+                }
+            ],
+            "height": 185,
+            "mute": false,
+            "name": "Audio 1",
+            "solo": true,
+            "volume": 100
+        },
+        {
+            "armed": false,
+            "clips": [
+                {
+                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-grotesk-life-aint-always-what-you-think-it-should-be.wav",
+                    "start": 0
+                }
+            ],
+            "height": 56,
+            "mute": false,
+            "name": "Audio 2",
+            "solo": false,
+            "volume": 100
+        }
+    ],
     "name": "SAMPLES1",
     "scenes": [
     ],

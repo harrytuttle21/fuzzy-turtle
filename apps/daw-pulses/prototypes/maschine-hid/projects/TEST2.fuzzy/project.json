@@ -2816,10 +2816,12 @@
             "clips": [
                 {
                     "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-hemanifezt-no-more-pain.wav",
+                    "in": 0,
+                    "keep": 169.60000000000002,
                     "start": 0
                 }
             ],
-            "height": 69,
+            "height": 97,
             "mute": false,
             "name": "Drums",
             "solo": false,
@@ -2830,10 +2832,12 @@
             "clips": [
                 {
                     "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-metaled-cant-get-right.wav",
+                    "in": 0,
+                    "keep": 169.60000000000002,
                     "start": 0
                 }
             ],
-            "height": 56,
+            "height": 97,
             "mute": false,
             "name": "mon son 2",
             "solo": false,

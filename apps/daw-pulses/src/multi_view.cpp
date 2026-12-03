@@ -9,6 +9,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QResizeEvent>
 #include <QWheelEvent>
 
 using session::Clip;
@@ -38,6 +39,76 @@ MultiView::MultiView (session::State& state, QWidget* parent) : QWidget (parent)
     playTimer.setInterval (33);
     connect (&playTimer, &QTimer::timeout, this, &MultiView::refreshPlayhead);
     playTimer.start();
+    // V6e : barre verticale, a droite, sous la regle ; visible seulement si les pistes debordent
+    vbar = new QScrollBar (Qt::Vertical, this);
+    vbar->setCursor (Qt::ArrowCursor);
+    vbar->hide();
+    connect (vbar, &QScrollBar::valueChanged, this, [this] (int v)
+    {
+        scrollY = v;
+        update();
+    });
+    // V6f : barre horizontale, sous les pistes : le temps, en centiemes de seconde
+    hbar = new QScrollBar (Qt::Horizontal, this);
+    hbar->setCursor (Qt::ArrowCursor);
+    connect (hbar, &QScrollBar::valueChanged, this, [this] (int v)
+    {
+        scrollSeconds = v / 100.0;
+        update();
+    });
+}
+
+double MultiView::contentHeight() const
+{
+    double h = 0;
+    for (int t = 0; t < trackCount(); ++t)
+        h += trackHeight (t);
+    return h;
+}
+
+void MultiView::updateScrollBar()
+{
+    // Verticale : seulement si les pistes debordent
+    const double visible = std::max (0.0, laneBottom() - kRuler);
+    const double extra = std::max (0.0, contentHeight() - visible);
+    scrollY = std::clamp (scrollY, 0.0, extra);
+    const bool vOn = extra > 0.5;
+    if (vbar)
+    {
+        const QSignalBlocker block (vbar);
+        vbar->setGeometry (width() - 12, (int) kRuler, 12, std::max (0, (int) (laneBottom() - kRuler)));
+        vbar->setRange (0, (int) std::ceil (extra));
+        vbar->setPageStep ((int) visible);
+        vbar->setSingleStep (20);
+        vbar->setValue ((int) std::round (scrollY));
+        vbar->setVisible (vOn);
+    }
+    // V6f : horizontale, toujours la : jusqu'a la fin du dernier bloc (ou la tete de lecture), plus
+    // une demi-page de marge pour pouvoir poser plus loin
+    if (hbar)
+    {
+        const double page = std::max (1.0, (width() - kHeader) / pxPerSecond);
+        double end = scrollSeconds + page;
+        for (const MultiTrack& tr : st.multi)
+            for (const Clip& c : tr.clips)
+                end = std::max (end, c.start + c.shown());
+        if (playheadSeconds)
+            end = std::max (end, playheadSeconds());
+        end += page / 2;
+        const QSignalBlocker block (hbar);
+        hbar->setGeometry ((int) kHeader, (int) laneBottom(), std::max (0, width() - (int) kHeader - (vOn ? 12 : 0)), (int) kHBar);
+        hbar->setRange (0, (int) std::ceil ((end - page) * 100));
+        hbar->setPageStep ((int) (page * 100));
+        hbar->setSingleStep (std::max (1, (int) (page * 10)));      // une fleche = 1/10 de page
+        hbar->setValue ((int) std::round (scrollSeconds * 100));
+        hbar->setVisible (trackCount() > 0);
+    }
+}
+
+void MultiView::resizeEvent (QResizeEvent* e)
+{
+    QWidget::resizeEvent (e);
+    updateScrollBar();
 }
 
 void MultiView::refreshPlayhead()
@@ -48,7 +119,7 @@ void MultiView::refreshPlayhead()
     if (std::abs (x - lastPlayheadX) < 0.5)
         return;                                          // rien n'a bouge : pas de repeinture
     // On ne repeint que les deux fines bandes concernees, l'ancienne et la nouvelle
-    const int h = (int) std::ceil (totalHeight());
+    const int h = height();
     update (QRect ((int) lastPlayheadX - 2, 0, 5, h));
     update (QRect ((int) x - 2, 0, 5, h));
     lastPlayheadX = x;
@@ -72,6 +143,7 @@ void MultiView::setZoom (double pixelsPerSecond)
     if (z == pxPerSecond)
         return;
     pxPerSecond = z;
+    updateScrollBar();
     update();
     emit zoomChanged();
 }
@@ -88,6 +160,7 @@ void MultiView::setAllTrackHeights (int height)
         }
     if (! moved)
         return;
+    updateScrollBar();
     update();
     emit changed();
     emit zoomChanged();
@@ -106,7 +179,7 @@ double MultiView::trackHeight (int track) const
 
 double MultiView::trackTop (int track) const
 {
-    double y = kRuler;
+    double y = kRuler - scrollY;                         // V6e : les pistes defilent sous la regle
     for (int t = 0; t < track && t < trackCount(); ++t)
         y += trackHeight (t);
     return y;
@@ -147,8 +220,9 @@ QRectF MultiView::clipRect (int track, int index) const
     if (index < 0 || index >= clips.size())
         return {};
     const Clip& c = clips[index];
-    const double start = dragging && track == dragTrack && index == dragClip ? dragStart : c.start;
-    const double len = std::max (0.05, c.length);
+    const bool trim = trimming (track, index);
+    const double start = trim ? trimStart : dragging && track == dragTrack && index == dragClip ? dragStart : c.start;
+    const double len = std::max (kMinKeep, trim ? trimKeep : c.shown());
     const QRectF lane = laneRect (dragging && track == dragTrack && index == dragClip && dragToTrack >= 0
                                  ? dragToTrack : track);
     return { xOf (start), lane.top() + 3, len * pxPerSecond, lane.height() - 6 };
@@ -165,7 +239,9 @@ QRectF MultiView::buttonRect (int track, int which) const
 
 int MultiView::trackAt (double y) const
 {
-    double top = kRuler;
+    if (y < kRuler || y >= laneBottom())                     // la regle et la barre couvrent les pistes
+        return -1;
+    double top = kRuler - scrollY;
     for (int t = 0; t < trackCount(); ++t)
     {
         const double h = trackHeight (t);
@@ -200,6 +276,64 @@ bool MultiView::clipAt (const QPointF& p, int& track, int& index) const
     return false;
 }
 
+// V6e : un bord de bloc sous la souris ? (seulement si le bloc est assez large pour garder un milieu)
+int MultiView::trimEdgeAt (const QPointF& p, int& track, int& index) const
+{
+    int t = -1, i = -1;
+    if (! clipAt (p, t, i))
+        return -1;
+    const QRectF r = clipRect (t, i);
+    if (r.width() < 3 * kEdge)
+        return -1;
+    track = t;
+    index = i;
+    if (p.x() <= r.left() + kEdge)
+        return 0;
+    if (p.x() >= r.right() - kEdge)
+        return 1;
+    return -1;
+}
+
+// V6f : les fondus tels qu'on les voit (pendant un geste : les valeurs proposees), tenus dans le bloc
+void MultiView::clipFades (int track, int index, double& fadeIn, double& fadeOut) const
+{
+    const Clip& c = st.multi[track].clips[index];
+    fadeIn = fading (track, index) ? fadeInNow : c.fadeIn;
+    fadeOut = fading (track, index) ? fadeOutNow : c.fadeOut;
+    const double len = std::max (kMinKeep, trimming (track, index) ? trimKeep : c.shown());
+    fadeOut = std::clamp (fadeOut, 0.0, len);
+    fadeIn = std::clamp (fadeIn, 0.0, len - fadeOut);
+}
+
+QRectF MultiView::fadeHandleRect (int track, int index, int side) const
+{
+    const QRectF r = clipRect (track, index);
+    double fi = 0, fo = 0;
+    clipFades (track, index, fi, fo);
+    const double x = side == 0 ? r.left() + fi * pxPerSecond : r.right() - fo * pxPerSecond;
+    QRectF h (x - 4, r.top() + 1, 8, 8);
+    if (h.left() < r.left() + 1)
+        h.moveLeft (r.left() + 1);
+    if (h.right() > r.right() - 1)
+        h.moveRight (r.right() - 1);
+    return h;
+}
+
+int MultiView::fadeHandleAt (const QPointF& p, int& track, int& index) const
+{
+    int t = -1, i = -1;
+    if (! clipAt (p, t, i) || clipRect (t, i).width() < 24)
+        return -1;
+    for (int side = 0; side < 2; ++side)
+        if (fadeHandleRect (t, i, side).adjusted (-3, -3, 3, 3).contains (p))
+        {
+            track = t;
+            index = i;
+            return side;
+        }
+    return -1;
+}
+
 void MultiView::drawClip (QPainter& g, int track, int index, bool lifted) const
 {
     const Clip& c = st.multi[track].clips[index];
@@ -208,7 +342,7 @@ void MultiView::drawClip (QPainter& g, int track, int index, bool lifted) const
         return;
     const bool sel = track == selTrack && index == selClip;
     g.save();
-    g.setClipRect (QRectF (kHeader, r.top(), width() - kHeader, r.height()));
+    g.setClipRect (QRectF (kHeader, r.top(), width() - kHeader, r.height()), Qt::IntersectClip);
     QColor body = c.error.isEmpty() ? (sel ? kClipSel : kClip) : QColor (140, 70, 70);
     if (lifted)
         body.setAlpha (150);
@@ -224,20 +358,63 @@ void MultiView::drawClip (QPainter& g, int track, int index, bool lifted) const
         const QRectF damaged = g.clipBoundingRect();
         const double x0 = std::max ({ r.left(), kHeader, damaged.left() });
         const double x1 = std::min ({ r.right(), (double) width(), damaged.right() });
+        // V6e : seule la partie gardee du fichier est dessinee
+        const double fileIn = trimming (track, index) ? trimIn : c.fileIn;
         for (double x = x0; x < x1; x += 1.0)
         {
-            const int k = std::clamp ((int) ((x - r.left()) / r.width() * c.peaks.size()), 0, (int) c.peaks.size() - 1);
+            const double inFile = c.length > 0 ? (fileIn + (x - r.left()) / pxPerSecond) / c.length
+                                               : (x - r.left()) / r.width();
+            const int k = std::clamp ((int) (inFile * c.peaks.size()), 0, (int) c.peaks.size() - 1);
             const double h = std::max (1.0, c.peaks[k] * half);
             g.drawLine (QPointF (x, mid - h), QPointF (x, mid + h));
         }
     }
+    // V6f : fondus : la zone attenuee est assombrie, la courbe (puissance constante) par-dessus
+    double fi = 0, fo = 0;
+    clipFades (track, index, fi, fo);
+    for (int side = 0; side < 2; ++side)
+    {
+        const double w = (side == 0 ? fi : fo) * pxPerSecond;
+        if (w < 1)
+            continue;
+        QPainterPath shade, curve;
+        const int n = std::max (8, (int) std::min (w, 200.0));
+        for (int k = 0; k <= n; ++k)
+        {
+            const double u = (double) k / n;                 // 0 = silence, 1 = plein
+            const double gain = std::sin (1.5707963267948966 * u);   // pi / 2;
+            const double x = side == 0 ? r.left() + u * w : r.right() - u * w;
+            const QPointF pt (x, r.bottom() - gain * (r.height() - 2));
+            if (k == 0)
+                curve.moveTo (pt);
+            else
+                curve.lineTo (pt);
+        }
+        shade = curve;
+        shade.lineTo (side == 0 ? r.left() + w : r.right() - w, r.top());
+        shade.lineTo (side == 0 ? r.left() : r.right(), r.top());
+        shade.closeSubpath();
+        g.setPen (Qt::NoPen);
+        g.setBrush (QColor (0, 0, 0, 95));
+        g.drawPath (shade);
+        g.setBrush (Qt::NoBrush);
+        g.setPen (QPen (QColor (255, 255, 255, 190), 1.2));
+        g.drawPath (curve);
+    }
+    if (r.width() >= 24)                                     // les deux poignees, en haut
+        for (int side = 0; side < 2; ++side)
+        {
+            g.setPen (QColor (30, 40, 55));
+            g.setBrush (QColor (240, 242, 248));
+            g.drawRect (fadeHandleRect (track, index, side));
+        }
     QFont f = g.font();
     f.setPixelSize (10);
     g.setFont (f);
     g.setPen (QColor (235, 240, 248));
     const QString label = c.error.isEmpty() ? QFileInfo (c.file).fileName()
                                             : QFileInfo (c.file).fileName() + "  (" + c.error + ")";
-    const QRectF tr = r.adjusted (6, 2, -6, 0);
+    const QRectF tr = r.adjusted (12, 2, -12, 0);              // V6f : entre les deux poignees
     g.drawText (tr, Qt::AlignTop | Qt::AlignLeft,
                 g.fontMetrics().elidedText (label, Qt::ElideMiddle, (int) tr.width()));
     g.restore();
@@ -260,25 +437,11 @@ void MultiView::paintEvent (QPaintEvent*)
         return;
     }
 
-    // Regle : les mesures, et les secondes en petit
+    updateScrollBar();
     const double bar = barSeconds();
-    g.fillRect (QRectF (0, 0, (double) width(), kRuler), QColor (20, 20, 25));
-    g.setPen (kLine);
-    g.drawLine (QPointF (0, kRuler), QPointF ((double) width(), kRuler));
     const int firstBar = (int) std::floor (scrollSeconds / bar);
-    for (int b = firstBar; ; ++b)
-    {
-        const double x = xOf (b * bar);
-        if (x > width())
-            break;
-        if (x < kHeader - 1)
-            continue;
-        g.setPen (kBar);
-        g.drawLine (QPointF (x, 2), QPointF (x, kRuler));
-        g.setPen (QColor (150, 150, 162));
-        g.drawText (QRectF (x + 3, 2, 60, kRuler - 3), Qt::AlignVCenter | Qt::AlignLeft, QString::number (b + 1));
-    }
-
+    g.save();
+    g.setClipRect (QRectF (0, kRuler, (double) width(), laneBottom() - kRuler));   // V6e : sous la regle (V6f : au-dessus de la barre)
     for (int t = 0; t < trackCount(); ++t)
     {
         const MultiTrack& tr = st.multi[t];
@@ -344,6 +507,24 @@ void MultiView::paintEvent (QPaintEvent*)
         }
         g.setFont (f);
     }
+    g.restore();
+
+    // Regle : les mesures, et les secondes en petit
+    g.fillRect (QRectF (0, 0, (double) width(), kRuler), QColor (20, 20, 25));
+    g.setPen (kLine);
+    g.drawLine (QPointF (0, kRuler), QPointF ((double) width(), kRuler));
+    for (int b = firstBar; ; ++b)
+    {
+        const double x = xOf (b * bar);
+        if (x > width())
+            break;
+        if (x < kHeader - 1)
+            continue;
+        g.setPen (kBar);
+        g.drawLine (QPointF (x, 2), QPointF (x, kRuler));
+        g.setPen (QColor (150, 150, 162));
+        g.drawText (QRectF (x + 3, 2, 60, kRuler - 3), Qt::AlignVCenter | Qt::AlignLeft, QString::number (b + 1));
+    }
 
     // Tete de lecture
     if (playheadSeconds)
@@ -352,7 +533,7 @@ void MultiView::paintEvent (QPaintEvent*)
         if (x >= kHeader && x <= width())
         {
             g.setPen (QPen (kPlayhead, 1.5));
-            g.drawLine (QPointF (x, 0), QPointF (x, totalHeight()));
+            g.drawLine (QPointF (x, 0), QPointF (x, std::min ((double) height(), totalHeight())));
         }
     }
 }
@@ -410,6 +591,34 @@ void MultiView::mousePressEvent (QMouseEvent* e)
         }
         return;
     }
+    if (const int side = fadeHandleAt (e->position(), ct, ci); side >= 0 && e->button() == Qt::LeftButton)
+    {   // V6f : tirer une poignee du haut = regler un fondu
+        selTrack = ct;
+        selClip = ci;
+        double fi = 0, fo = 0;
+        clipFades (ct, ci, fi, fo);
+        fadeTrack = ct;
+        fadeClip = ci;
+        fadeSide = side;
+        fadeInNow = fadeIn0 = fi;
+        fadeOutNow = fadeOut0 = fo;
+        update();
+        return;
+    }
+    if (const int edge = trimEdgeAt (e->position(), ct, ci); edge >= 0)
+    {   // V6e : tirer un bord = rogner le bloc (le fichier n'est pas touche)
+        const Clip& c = st.multi[ct].clips[ci];
+        selTrack = ct;
+        selClip = ci;
+        trimTrack = ct;
+        trimClip = ci;
+        trimEdge = edge;
+        trimStart = trimStart0 = c.start;
+        trimIn = trimIn0 = c.fileIn;
+        trimKeep = trimShown0 = std::max (kMinKeep, c.shown());
+        update();
+        return;
+    }
     if (clipAt (e->position(), ct, ci))                      // un bloc : on le choisit, puis on peut le glisser
     {
         selTrack = ct;
@@ -430,8 +639,44 @@ void MultiView::mousePressEvent (QMouseEvent* e)
 
 void MultiView::mouseMoveEvent (QMouseEvent* e)
 {
-    if (resizeTrack < 0 && dragTrack < 0)                    // survol : montrer qu'on peut tirer
-        setCursor (resizeBandAt (e->position()) >= 0 ? Qt::SizeVerCursor : Qt::ArrowCursor);
+    if (resizeTrack < 0 && dragTrack < 0 && trimTrack < 0 && fadeTrack < 0)   // survol : montrer qu'on peut tirer
+    {
+        int t = -1, i = -1;
+        setCursor (resizeBandAt (e->position()) >= 0 ? Qt::SizeVerCursor
+                   : fadeHandleAt (e->position(), t, i) >= 0 || trimEdgeAt (e->position(), t, i) >= 0
+                     ? Qt::SizeHorCursor : Qt::ArrowCursor);
+    }
+    if (fadeTrack >= 0)                                      // V6f : fondu en cours de reglage
+    {
+        const Clip& c = st.multi[fadeTrack].clips[fadeClip];
+        const double len = std::max (kMinKeep, c.shown());
+        const double at = timeAt (e->position().x());
+        if (fadeSide == 0)
+            fadeInNow = std::clamp (at - c.start, 0.0, len - fadeOut0);
+        else
+            fadeOutNow = std::clamp (c.start + len - at, 0.0, len - fadeIn0);
+        update();
+        return;
+    }
+    if (trimTrack >= 0)                                      // V6e : rognage en cours
+    {
+        const Clip& c = st.multi[trimTrack].clips[trimClip];
+        const double at = snapped (timeAt (e->position().x()));
+        const double fileLeft = c.length > 0 ? c.length : 1e9;   // duree inconnue : pas de limite
+        if (trimEdge == 1)                                   // bord droit : la fin bouge
+            trimKeep = std::clamp (at - trimStart0, kMinKeep, std::max (kMinKeep, fileLeft - trimIn0));
+        else
+        {   // bord gauche : la fin reste en place, l'entree dans le fichier suit le debut
+            const double end = trimIn0 + trimShown0;         // fin, dans le fichier
+            double in = trimIn0 + (at - trimStart0);
+            in = std::clamp (in, std::max (0.0, trimIn0 - trimStart0), end - kMinKeep);
+            trimIn = in;
+            trimStart = trimStart0 + (in - trimIn0);
+            trimKeep = end - in;
+        }
+        update();
+        return;
+    }
     if (resizeTrack >= 0)                                    // hauteur de la piste
     {
         st.multi[resizeTrack].height = (int) std::clamp (resizeHeight + e->position().y() - resizeFrom,
@@ -453,9 +698,37 @@ void MultiView::mouseMoveEvent (QMouseEvent* e)
 
 void MultiView::mouseReleaseEvent (QMouseEvent*)
 {
+    if (fadeTrack >= 0)                                      // V6f : fin du reglage d'un fondu
+    {
+        const int t = fadeTrack, i = fadeClip;
+        const bool moved = std::abs (fadeInNow - fadeIn0) > 1e-9 || std::abs (fadeOutNow - fadeOut0) > 1e-9;
+        fadeTrack = fadeClip = fadeSide = -1;
+        if (moved)
+        {
+            emit clipFadesChanged (t, i, fadeInNow, fadeOutNow);
+            emit changed();
+        }
+        update();
+        return;
+    }
+    if (trimTrack >= 0)                                      // V6e : fin du rognage
+    {
+        const int t = trimTrack, i = trimClip;
+        const bool moved = std::abs (trimStart - trimStart0) > 1e-9 || std::abs (trimIn - trimIn0) > 1e-9
+                        || std::abs (trimKeep - trimShown0) > 1e-9;
+        trimTrack = trimClip = trimEdge = -1;
+        if (moved)
+        {
+            emit clipTrimmed (t, i, trimStart, trimIn, trimKeep);
+            emit changed();
+        }
+        update();
+        return;
+    }
     if (resizeTrack >= 0)
     {
         resizeTrack = -1;
+        updateScrollBar();
         emit changed();
         update();
         return;
@@ -476,9 +749,18 @@ void MultiView::mouseReleaseEvent (QMouseEvent*)
 
 void MultiView::wheelEvent (QWheelEvent* e)
 {
-    const double steps = e->angleDelta().y() / 120.0;
+    // Sur Mac, Shift + molette arrive souvent comme un defilement horizontal : on prend l'axe qui bouge
+    const QPoint d = e->angleDelta();
+    const double steps = (d.y() != 0 ? d.y() : d.x()) / 120.0;
     if (steps == 0)
         return;
+    if (e->modifiers() & Qt::ShiftModifier)
+    {   // V6e : Shift + molette = monter / descendre dans les pistes
+        scrollY -= steps * 40.0;
+        updateScrollBar();
+        update();
+        return;
+    }
     if (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier))
     {   // Cmd + molette : zoom, en gardant sous la souris le moment qu'on regarde
         const double under = timeAt (e->position().x());
@@ -487,6 +769,7 @@ void MultiView::wheelEvent (QWheelEvent* e)
     }
     else
         scrollSeconds = std::max (0.0, scrollSeconds - steps * 2.0);
+    updateScrollBar();                                       // V6f : la barre horizontale suit
     update();
 }
 
