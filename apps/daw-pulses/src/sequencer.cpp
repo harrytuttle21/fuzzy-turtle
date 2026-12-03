@@ -38,6 +38,7 @@ void Sequencer::reset()
     songPos = songRows = songStart = 0;
     songStartOff = songSeek = songJumpSeek = 0;
     seekRow = -1;
+    playedSongRow = -1;
     sceneNow = -1;
     sceneQueued = -1;
 }
@@ -46,6 +47,7 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
 {
     std::vector<Hit> out;
     std::lock_guard<std::mutex> g (lock);
+    playedSongRow = -1;                              // V6h
     // Toutes les notes de la case (accord compris)
     auto add = [&out, rowMs] (int grp, int t, const Cell& c, double delay)
     {
@@ -83,6 +85,7 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
             }
             startEntry (row);
         }
+        playedSongRow = rowsBefore (songPos) + songRows;   // V6h : ou en est le morceau a cette ligne
     }
     if (sceneQueued >= 0 && std::all_of (queue.begin(), queue.end(), [] (int q) { return q == kNoQueue; }))
     {
@@ -325,6 +328,18 @@ int Sequencer::alignRow (int group, int fromRow, int localRow) const
     const int len = std::max (1, cur (group).length);
     const int now = ((fromRow - start[(size_t) group]) % len + len) % len;
     return fromRow + ((localRow - now) % len + len) % len;
+}
+
+int Sequencer::peekSeekRow() const
+{
+    std::lock_guard<std::mutex> g (lock);
+    return seekRow;
+}
+
+int Sequencer::lastSongRow() const
+{
+    std::lock_guard<std::mutex> g (lock);
+    return playedSongRow;
 }
 
 int Sequencer::takeSeekRow()

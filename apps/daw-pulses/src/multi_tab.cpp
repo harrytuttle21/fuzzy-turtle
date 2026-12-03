@@ -12,6 +12,8 @@
 #include "transport.h"
 
 #include <QCheckBox>
+#include <QSettings>
+#include "song_view.h"
 #include <QInputDialog>
 #include <QMenu>
 #include <QMessageBox>
@@ -46,8 +48,23 @@ QWidget* MainWindow::buildMulti()
                                  "· Cmd + wheel zooms · wheel scrolls"));
     hint->setStyleSheet ("color:#8a8a96");
     hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);   // peut retrecir
+    // V6h : Free run : la timeline ne suit pas les retours de boucle et les sauts de la Song
+    auto* freeRun = new QCheckBox (tr ("Free run"));
+    freeRun->setFocusPolicy (Qt::NoFocus);
+    freeRun->setToolTip (tr ("Checked: the audio timeline runs straight on, even when the Song loops or jumps.\n"
+                             "Unchecked: in Song mode, it stays locked to the scenes."));
+    freeRun->setChecked (QSettings().value ("multiFreeRun", false).toBool());
+    transport->setMultiFollowsSong (! freeRun->isChecked());
+    connect (freeRun, &QCheckBox::toggled, this, [this] (bool on)
+    {
+        transport->setMultiFollowsSong (! on);
+        QSettings().setValue ("multiFreeRun", on);
+        statusBar()->showMessage (on ? tr ("Free run: the audio timeline runs straight on")
+                                     : tr ("The audio timeline follows the Song"), 2500);
+    });
     head->addWidget (addTrack);
     head->addWidget (snap);
+    head->addWidget (freeRun);
     head->addStretch();
     col->addLayout (head);
 
@@ -104,8 +121,45 @@ QWidget* MainWindow::buildMulti()
 
 void MainWindow::connectMulti()
 {
-    multiView->playheadSeconds = [this] { return transport->multiSeconds(); };
+    // V6h : a l'arret, un curseur pose dans la Song vaut aussi pour le Multi (Play partira de la)
+    multiView->playheadSeconds = [this]
+    {
+        if (! transport->playing() && transport->multiFollowsSong() && sequencer.songMode())
+            if (const int seek = sequencer.peekSeekRow(); seek >= 0 && ! sequencer.song().empty())
+                return seek * transport->rowSeconds();
+        return transport->multiSeconds();
+    };
     multiView->bpm = transport->bpm();
+    multiView->bpmNow = [this] { return transport->bpm(); };
+    // V6h : bande des scenes (la song choisie) et bloc qui joue
+    multiView->sceneBand = [this]
+    {
+        MultiView::SceneBand band;
+        const std::vector<seq::SongEntry> song = sequencer.song();
+        for (const seq::SongEntry& e : song)
+        {
+            const seq::Scene sc = sequencer.scene (e.scene);
+            MultiView::SceneBlock b;
+            b.rows = std::max (1, sequencer.entryRows (e));
+            b.used = sc.used;
+            b.color = seq::sceneColor (e.scene, sc.color);
+            const QString name = QString ("S%1 %2").arg (e.scene + 1).arg (QString::fromStdString (sc.name)).trimmed();
+            b.name = e.bars > 0 ? name : e.repeats > 1 ? name + QString::fromUtf8 (" ×%1").arg (e.repeats) : name;
+            band.blocks.push_back (b);
+        }
+        band.active = sequencer.songMode();
+        band.loop = sequencer.songLoop();
+        sequencer.songLoopRange (band.loopFrom, band.loopTo);
+        return band;
+    };
+    multiView->songEntryNow = [this]
+    {
+        if (! transport->playing() || ! sequencer.songMode())
+            return -1;
+        int entry = -1, row = 0;
+        sequencer.songPosition (entry, row);
+        return entry;
+    };
     multiView->trackFxName = [this] (int track, int slot)
     {
         if (track < 0 || track >= session::State::kMultiFxTracks)
@@ -271,6 +325,31 @@ void MainWindow::connectMulti()
     // V6b : clic sur la regle — la tete de lecture se pose la (et la lecture suit, si elle tourne)
     connect (multiView, &MultiView::playheadMoved, this, [this] (double seconds)
     {
+        // V6h : mode Song, dans le morceau : une seule tete de lecture. Le curseur de la Song se pose
+        // sur la meme ligne ; en lecture, le saut se fait a la fin de la mesure (comme dans Songs)
+        // et la timeline suit a ce moment-la (sauf Free run).
+        int songRows = 0;
+        for (const seq::SongEntry& e : sequencer.song())
+            songRows += std::max (1, sequencer.entryRows (e));
+        const double rowSec = transport->rowSeconds();
+        const int row = (int) std::floor (seconds / rowSec + 1e-6);
+        if (sequencer.songMode() && row < songRows)
+        {
+            const bool playing = transport->playing();
+            sequencer.songSeekRow (row, playing);
+            if (! playing)
+                transport->setMultiSeconds (row * rowSec);
+            else if (! transport->multiFollowsSong())
+                transport->setMultiSeconds (seconds);
+            const int bar = row / seq::kRowsPerBar + 1, beat = row % seq::kRowsPerBar / 4 + 1;
+            statusBar()->showMessage (tr ("Song and audio timeline at bar %1.%2%3").arg (bar).arg (beat)
+                                          .arg (playing ? tr (" (next bar)") : QString()), 2500);
+            if (songView)
+                songView->update();
+            refreshCounter (counterRow);
+            multiView->update();
+            return;
+        }
         transport->setMultiSeconds (seconds);
         statusBar()->showMessage (tr ("Audio timeline at %1:%2").arg ((int) seconds / 60)
                                       .arg ((int) seconds % 60, 2, 10, QChar ('0')), 2000);

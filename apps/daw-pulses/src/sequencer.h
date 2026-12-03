@@ -162,6 +162,10 @@ public:
     int songCursorRow() const;                           // ou est le curseur (lignes depuis le debut)
     int songPlayRow() const;                             // ou en est la lecture (lignes depuis le debut)
     int takeSeekRow();                                   // pour l'horloge : ligne de depart a reprendre (-1 : rien)
+    int peekSeekRow() const;                             // V6h : la meme, sans la prendre (affichage du Multi)
+    // V6h : ligne du morceau jouee a la derniere ligne de l'horloge (depuis le debut du morceau ;
+    // -1 : le morceau ne jouait pas). Sert a caler la timeline Multi sur les scenes.
+    int lastSongRow() const;
     // Piano Roll / Tracker : la premiere ligne (a partir de fromRow) ou le pattern du groupe est a localRow
     int alignRow (int group, int fromRow, int localRow) const;
     void songPosition (int& entry, int& rowInEntry) const;   // ou en est la lecture
@@ -200,6 +204,7 @@ private:
     int songStartOff = 0;                                // curseur : lignes dans le bloc songStart
     int songSeek = 0, songJumpSeek = 0;                  // a appliquer au prochain debut de bloc
     int seekRow = -1;                                    // l'horloge doit repartir de cette ligne
+    int playedSongRow = -1;                              // V6h : voir lastSongRow()
     int rowsBefore (int entry) const;                    // lignes des blocs avant celui-ci (verrou pris)
     std::vector<SongSlot> songList { SongSlot() };       // les songs ; songList[songIndex] = la choisie
     int songIndex = 0;

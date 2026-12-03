@@ -45,6 +45,10 @@ public:
     // pas avec les patterns : une longue prise se deroule entiere pendant que le pattern tourne.
     double multiSeconds() const;
     void setMultiSeconds (double seconds);       // deplacement du curseur, a l'arret
+    // V6h : en mode Song, la timeline Multi suit le morceau (retour de boucle, saut de bloc) ;
+    // « Free run » (false) : elle continue tout droit, comme avant.
+    void setMultiFollowsSong (bool on) { multiFollow = on; }
+    bool multiFollowsSong() const { return multiFollow; }
 
 signals:
     void beat (int beatInBar);                   // 0-3, dans la tache de l'interface
@@ -68,5 +72,6 @@ private:
     std::atomic<int> currentRow { 0 };           // ligne en cours
     std::atomic<double> multiBase { 0 };         // V6b : position de la timeline au dernier depart
     std::atomic<long long> multiStartNs { 0 };   // heure de ce depart (steady_clock)
+    std::atomic<bool> multiFollow { true };      // V6h
     std::atomic<long long> currentRowStartNs { 0 };   // heure de la ligne en cours (steady_clock)
 };

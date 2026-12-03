@@ -89,14 +89,14 @@ double MultiView::contentHeight() const
 void MultiView::updateScrollBar()
 {
     // Verticale : seulement si les pistes debordent
-    const double visible = std::max (0.0, laneBottom() - kRuler);
+    const double visible = std::max (0.0, laneBottom() - kTop);
     const double extra = std::max (0.0, contentHeight() - visible);
     scrollY = std::clamp (scrollY, 0.0, extra);
     const bool vOn = extra > 0.5;
     if (vbar)
     {
         const QSignalBlocker block (vbar);
-        vbar->setGeometry (width() - 12, (int) kRuler, 12, std::max (0, (int) (laneBottom() - kRuler)));
+        vbar->setGeometry (width() - 12, (int) kTop, 12, std::max (0, (int) (laneBottom() - kTop)));
         vbar->setRange (0, (int) std::ceil (extra));
         vbar->setPageStep ((int) visible);
         vbar->setSingleStep (20);
@@ -133,7 +133,15 @@ void MultiView::resizeEvent (QResizeEvent* e)
 
 void MultiView::refreshPlayhead()
 {
-    if (! playheadSeconds || trackCount() == 0 || ! isVisible())
+    if (trackCount() == 0 || ! isVisible())
+        return;
+    if (songEntryNow)                                    // V6h : le bloc surligne a change
+        if (const int e = songEntryNow(); e != lastBandEntry)
+        {
+            lastBandEntry = e;
+            update (QRect (0, (int) kRuler, width(), (int) kBand + 1));
+        }
+    if (! playheadSeconds)
         return;
     const double x = xOf (playheadSeconds());
     if (std::abs (x - lastPlayheadX) < 0.5)
@@ -199,7 +207,7 @@ double MultiView::trackHeight (int track) const
 
 double MultiView::trackTop (int track) const
 {
-    double y = kRuler - scrollY;                         // V6e : les pistes defilent sous la regle
+    double y = kTop - scrollY;                           // V6e : les pistes defilent sous la regle (V6h : et la bande)
     for (int t = 0; t < track && t < trackCount(); ++t)
         y += trackHeight (t);
     return y;
@@ -259,9 +267,9 @@ QRectF MultiView::buttonRect (int track, int which) const
 
 int MultiView::trackAt (double y) const
 {
-    if (y < kRuler || y >= laneBottom())                     // la regle et la barre couvrent les pistes
+    if (y < kTop || y >= laneBottom())                       // la regle, la bande et la barre couvrent les pistes
         return -1;
-    double top = kRuler - scrollY;
+    double top = kTop - scrollY;
     for (int t = 0; t < trackCount(); ++t)
     {
         const double h = trackHeight (t);
@@ -532,7 +540,7 @@ void MultiView::paintEvent (QPaintEvent*)
     const double bar = barSeconds();
     const int firstBar = (int) std::floor (scrollSeconds / bar);
     g.save();
-    g.setClipRect (QRectF (0, kRuler, (double) width(), laneBottom() - kRuler));   // V6e : sous la regle (V6f : au-dessus de la barre)
+    g.setClipRect (QRectF (0, kTop, (double) width(), laneBottom() - kTop));   // V6e : sous la regle (V6f : au-dessus de la barre)
     for (int t = 0; t < trackCount(); ++t)
     {
         const MultiTrack& tr = st.multi[t];
@@ -631,6 +639,8 @@ void MultiView::paintEvent (QPaintEvent*)
     }
     g.restore();
 
+    drawSceneBand (g);                                       // V6h
+
     // Regle : les mesures, et les secondes en petit
     g.fillRect (QRectF (0, 0, (double) width(), kRuler), QColor (20, 20, 25));
     g.setPen (kLine);
@@ -669,6 +679,16 @@ void MultiView::mousePressEvent (QMouseEvent* e)
         emit playheadMoved (std::max (0.0, secondsOf (e->position().x())));
         return;
     }
+    // V6h : clic sur la bande des scenes : la tete de lecture va au debut du bloc (ou la, hors des blocs)
+    if (e->button() == Qt::LeftButton && e->position().y() < kTop && e->position().x() >= kHeader)
+    {
+        int entry = -1;
+        const double at = sceneBlockAt (e->position().x(), entry);
+        emit playheadMoved (at >= 0 ? at : std::max (0.0, secondsOf (e->position().x())));
+        return;
+    }
+    if (e->position().y() < kTop)                            // V6h : l'en-tete de la bande : rien
+        return;
     if (const int rt = resizeBandAt (e->position()); rt >= 0 && e->button() == Qt::LeftButton)
     {   // tirer le bas de l'en-tete : regler la hauteur de cette piste
         resizeTrack = rt;
@@ -992,4 +1012,91 @@ void MultiView::dropEvent (QDropEvent* e)
     e->acceptProposedAction();
     emit changed();
     update();
+}
+
+// V6h : bande des scenes ---------------------------------------------------------------
+double MultiView::sceneBlockAt (double x, int& entry) const
+{
+    entry = -1;
+    if (! sceneBand)
+        return -1;
+    const SceneBand band = sceneBand();
+    const double rowSec = barSeconds() / 16.0;
+    const double t = secondsOf (x);
+    double rows = 0;
+    for (int i = 0; i < (int) band.blocks.size(); ++i)
+    {
+        const double a = rows * rowSec, b = (rows + band.blocks[(size_t) i].rows) * rowSec;
+        if (t >= a && t < b)
+        {
+            entry = i;
+            return a;
+        }
+        rows += band.blocks[(size_t) i].rows;
+    }
+    return -1;
+}
+
+void MultiView::drawSceneBand (QPainter& g) const
+{
+    const QRectF all (0, kRuler, (double) width(), kBand);
+    g.fillRect (all, QColor (22, 22, 27));
+    g.setPen (kLine);
+    g.drawLine (QPointF (0, kTop), QPointF ((double) width(), kTop));
+    g.drawLine (QPointF (kHeader, kRuler), QPointF (kHeader, kTop));
+    const SceneBand band = sceneBand ? sceneBand() : SceneBand();
+    QFont f = g.font();
+    f.setPixelSize (10);
+    g.setFont (f);
+    g.setPen (band.active ? QColor (200, 200, 210) : QColor (110, 110, 120));
+    g.drawText (QRectF (8, kRuler, kHeader - 12, kBand), Qt::AlignVCenter | Qt::AlignLeft,
+                band.blocks.empty() ? tr ("Song: empty") : band.active ? tr ("Song") : tr ("Song (off)"));
+    if (band.blocks.empty())
+        return;
+    g.save();
+    g.setClipRect (QRectF (kHeader, kRuler, width() - kHeader, kBand));
+    const double rowSec = barSeconds() / 16.0;
+    const int playing = band.active && songEntryNow ? songEntryNow() : -1;
+    double rows = 0;
+    std::vector<double> starts;                              // debut de chaque bloc (lignes), et la fin
+    for (int i = 0; i < (int) band.blocks.size(); ++i)
+    {
+        const SceneBlock& b = band.blocks[(size_t) i];
+        starts.push_back (rows);
+        const double x0 = xOf (rows * rowSec), x1 = xOf ((rows + b.rows) * rowSec);
+        rows += b.rows;
+        if (x1 < kHeader || x0 > width())
+            continue;
+        QColor c = b.used ? b.color : QColor (70, 70, 78);
+        if (! band.active)                                   // Song eteinte : la bande est grise
+        {
+            const int grey = qGray (c.rgb());
+            c = QColor (40 + grey / 4, 40 + grey / 4, 46 + grey / 4);
+        }
+        const QRectF r (x0 + 1, kRuler + 3, std::max (1.0, x1 - x0 - 2), kBand - 6);
+        g.setPen (i == playing ? QPen (QColor (255, 255, 255), 1.5) : QPen (c.darker (140), 1));
+        g.setBrush (i == playing ? c.lighter (125) : c);
+        g.drawRoundedRect (r, 3, 3);
+        if (r.width() > 18)
+        {
+            g.setPen (! band.active ? QColor (150, 150, 160) : qGray (c.rgb()) > 140 ? QColor (15, 15, 18) : QColor (235, 238, 245));
+            g.drawText (r.adjusted (5, 0, -3, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                        g.fontMetrics().elidedText (b.name, Qt::ElideRight, (int) r.width() - 8));
+        }
+    }
+    starts.push_back (rows);
+    // Zone de boucle de la Song : un voile orange pale (plus marque si Loop est allume)
+    int la = band.loopFrom, lb = band.loopTo;
+    if ((la < 0 || lb < la) && band.loop)
+    {
+        la = 0;
+        lb = (int) band.blocks.size() - 1;
+    }
+    if (band.active && la >= 0 && lb >= la && lb < (int) band.blocks.size())   // Song eteinte : pas de voile
+    {
+        const double x0 = xOf (starts[(size_t) la] * rowSec), x1 = xOf (starts[(size_t) lb + 1] * rowSec);
+        g.fillRect (QRectF (x0, kRuler + 1, x1 - x0, kBand - 2), QColor (245, 201, 160, band.loop ? 55 : 22));
+        g.fillRect (QRectF (x0, kRuler + 1, x1 - x0, 2), QColor (245, 201, 160, band.loop ? 200 : 90));
+    }
+    g.restore();
 }
