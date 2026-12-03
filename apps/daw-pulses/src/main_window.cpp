@@ -1071,6 +1071,12 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     maschine->setScreenPainter ([this] (fc::Canvas& left, fc::Canvas& right)
     {
         const QColor acc = groupColor (state.group);
+        // V6f1 : modes KEYBOARD et CHORDS : l'ecran gauche montre la note ou l'accord de chaque pad,
+        // allume tant qu'on le joue (meme disposition que les pads : 13-16 en haut)
+        if (padKeyboard)
+            paintKeyboardScreen (left, acc);
+        else
+        {
         // Ecran gauche : les 16 sons du groupe, comme les pads
         left.fill (fc::kBlack);
         left.fillRect (0, 0, 480, 26, rgb (acc));
@@ -1105,6 +1111,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
                 const std::string t = lines[k].toStdString();
                 left.text (x + (110 - fc::Canvas::textWidth (t)) / 2, top + k * 14, t, ink);
             }
+        }
         }
         // Ecran droit, PATTERN ou SCENE tenu : les 16 noms de la banque, places comme les pads
         if (patternHeld || sceneHeld)
@@ -1234,6 +1241,55 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     selectSound (state.sound);
     updateKeyLabels();
     refreshEngine();
+}
+
+void MainWindow::paintKeyboardScreen (fc::Canvas& left, const QColor& acc) const
+{
+    // V6f1 : ecran gauche de la Maschine en mode KEYBOARD (notes) ou CHORDS (accords)
+    static const char* roots[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    const bool chords = padChords;
+    const int g = state.group;
+    const bool playable = state.hasInstrument[(size_t) state.index (g, state.sound)];
+    left.fill (fc::kBlack);
+    left.fillRect (0, 0, 480, 26, rgb (acc));
+    const QString what = chords ? "CHORDS  " + music::chordLabel (keySettings)
+                                : QString ("KEYBOARD  %1 %2").arg (roots[((keySettings.root % 12) + 12) % 12])
+                                      .arg (music::scaleLabel (keySettings.scale).section (':', -1).trimmed());
+    const std::string head = what.left (36).toStdString();
+    left.text (8, 5, head, fc::kBlack);
+    const std::string snd = QString ("%1").arg (state.sound.load(), 2, 10, QChar ('0')).toStdString();
+    left.text (480 - 8 - fc::Canvas::textWidth (snd), 5, snd, fc::kBlack);
+    for (int p = 1; p <= 16; ++p)
+    {
+        const int x = 8 + (p - 1) % 4 * 118, y = 34 + (3 - (p - 1) / 4) * 58;
+        QString label;
+        bool tonic = false;
+        if (chords)
+        {
+            if (padChordKey (p) >= 1)
+                label = padChordLabel (p);
+        }
+        else
+        {
+            const int note = padNote (p);
+            label = noteName (note);
+            tonic = ((note - keySettings.root) % 12 + 12) % 12 == 0;
+        }
+        const bool empty = label.isEmpty() || label == "-" || ! playable;
+        const bool lit = padKey[(size_t) p] > 0;     // pad tenu : sa note / son accord sonne
+        left.fillRect (x, y, 110, 50, lit ? rgb (acc) : empty ? fc::Rgb { 16, 16, 20 } : fc::Rgb { 26, 26, 34 });
+        left.frameRect (x, y, 110, 50, tonic && ! lit ? rgb (acc) : rgb (acc.darker (150)));
+        if (tonic && ! lit)                          // tonique : cadre double, comme les pads vifs
+            left.frameRect (x + 1, y + 1, 108, 48, rgb (acc));
+        left.text (x + 3, y + 2, QString ("%1").arg (p, 2, 10, QChar ('0')).toStdString(),
+                   lit ? fc::Rgb { 40, 40, 40 } : fc::Rgb { 100, 100, 110 });
+        if (label.isEmpty())
+            label = "-";
+        const std::string t = label.left (13).toStdString();
+        const int scale = fc::Canvas::textWidth (t, 2) <= 104 ? 2 : 1;   // gros si ca tient
+        const fc::Rgb ink = lit ? fc::kBlack : empty ? fc::Rgb { 80, 80, 90 } : tonic ? rgb (acc.lighter (130)) : fc::kWhite;
+        left.text (x + (110 - fc::Canvas::textWidth (t, scale)) / 2, y + (scale == 2 ? 17 : 21), t, ink, scale);
+    }
 }
 
 MainWindow::~MainWindow()
@@ -2244,6 +2300,18 @@ void MainWindow::playPad (int pad, int velocity, bool down)
             }, Qt::QueuedConnection);
             return;
         }
+        if (padKeyboard && selectHeld && ! arrangerMode)   // V6f1 : SELECT + pad = choisir le son du pad, sans jouer
+        {
+            padSelectOnly[(size_t) pad] = true;      // son relachement ne joue rien non plus
+            QMetaObject::invokeMethod (this, [this, pad]
+            {
+                selectSound (pad);
+                toast (QString ("SOUND %1 : %2").arg (pad, 2, 10, QChar ('0')).arg (padLabel (pad)));
+                if (maschine)
+                    maschine->updateScreens();
+            }, Qt::QueuedConnection);
+            return;
+        }
         if (padKeyboard && ! muteHeld && ! soloHeld)  // KEYBOARD : une note ; CHORDS : un accord
         {
             const bool chords = padChords;
@@ -2251,7 +2319,12 @@ void MainWindow::playPad (int pad, int velocity, bool down)
             if (note < 1)                            // pad sans accord (Chord Set : pads 13-16)
                 return;
             padKey[(size_t) pad] = note;
-            QMetaObject::invokeMethod (this, [this, note, velocity, chords] { playKey (note, velocity, true, chords); }, Qt::QueuedConnection);
+            QMetaObject::invokeMethod (this, [this, note, velocity, chords]
+            {
+                playKey (note, velocity, true, chords);
+                if (maschine)
+                    maschine->updateScreens();       // V6f1 : la case du pad s'allume sur l'ecran gauche
+            }, Qt::QueuedConnection);
             return;
         }
         if (muteHeld || soloHeld)                   // MUTE / SOLO + pad : couper / solo ce son
@@ -2305,10 +2378,17 @@ void MainWindow::playPad (int pad, int velocity, bool down)
     }
     else
     {
+        if (padSelectOnly[(size_t) pad].exchange (false))   // V6f1 : fin d'un SELECT + pad : rien a arreter
+            return;
         if (padKey[(size_t) pad] > 0)                 // mode KEYBOARD : fin de la note de ce pad
         {
             const int note = padKey[(size_t) pad].exchange (0);
-            QMetaObject::invokeMethod (this, [this, note] { playKey (note, 0, false); }, Qt::QueuedConnection);   // puis liveCheck
+            QMetaObject::invokeMethod (this, [this, note]
+            {
+                playKey (note, 0, false);             // puis liveCheck
+                if (maschine)
+                    maschine->updateScreens();       // V6f1 : la case s'eteint
+            }, Qt::QueuedConnection);
             return;
         }
         if (state.held (padGroup[(size_t) pad], pad)

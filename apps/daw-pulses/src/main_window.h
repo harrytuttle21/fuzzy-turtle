@@ -29,6 +29,7 @@
 
 class EngineLink;
 class MaschineLink;
+namespace fuzzy::control { class Canvas; }          // V6f1 : ecran de la Maschine
 class MixerView;
 class PatternView;
 class QStackedWidget;
@@ -353,6 +354,7 @@ private:
     std::atomic<bool> padChords { false };           // mode CHORDS : chaque pad joue un accord (menu Chords)
     int padChordKey (int pad) const;                 // touche jouee par un pad en mode CHORDS (-1 = aucun accord)
     QString padChordLabel (int pad) const;           // nom de l'accord du pad
+    void paintKeyboardScreen (fuzzy::control::Canvas& left, const QColor& acc) const;   // V6f1 : ecran gauche KEYBOARD / CHORDS
     void chordPadMenu (int pad, const QPoint& at);   // mode Chords, clic droit sur un pad : accords User
     void chordDropMenu (int fromPad, int toPad, const QPoint& at);   // set User : pad lache sur un pad
     std::vector<int> chordClip;                      // Copy / Paste d'un accord User
@@ -370,6 +372,7 @@ private:
     bool rollKeyHeld = false;                        // clavier du Piano Roll tenu
     void liveCheck();                                // plus rien de tenu : filet de securite du moteur
     std::array<std::atomic<int>, 17> padKey {};      // note jouee par chaque pad en mode KEYBOARD
+    std::array<std::atomic<bool>, 17> padSelectOnly {};   // V6f1 : SELECT + pad (Keyboard / Chords) : ni note ni fin de note
     int padNote (int pad) const;                     // note d'un pad en mode KEYBOARD
     void setPadKeyboard (bool on);
     struct SoundWidgets

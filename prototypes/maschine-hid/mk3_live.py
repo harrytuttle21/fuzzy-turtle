@@ -2271,7 +2271,15 @@ def draw_left(st: State) -> Image.Image:
     d = ImageDraw.Draw(img)
     info = (f'SOLO {"".join(sorted(st.solo))}  ' if st.solo else '') + \
            (f'MUTE {"".join(sorted(st.muted))}  ' if st.muted else '')
-    left_header(d, st, f'FUZZY TURTLE  {st.group} {st.group_names[st.group]}'.rstrip(), f'{st.bpm} BPM')
+    # V6f1 : KEYBOARD / CHORDS (sans tracker a gauche) : chaque case montre la note ou l'accord du pad
+    melodic = st.melodic()
+    chords = st.right_view == 'chords'
+    if melodic:
+        title = (f'CHORDS  {st.chord_set_label()}' if chords
+                 else f'KEYBOARD  {NOTES[st.root % 12]} {st.scale()[0]}')
+        left_header(d, st, title[:34], f'Sound {st.sound:02d}')
+    else:
+        left_header(d, st, f'FUZZY TURTLE  {st.group} {st.group_names[st.group]}'.rstrip(), f'{st.bpm} BPM')
     f = font(13)
     for i in range(16):
         pad = 13 + i % 4 - 4 * (i // 4)            # pad 13 en haut a gauche, comme sur la Maschine
@@ -2284,6 +2292,22 @@ def draw_left(st: State) -> Image.Image:
         tag = ' M' if (st.group, pad) in st.sound_muted else ' S' if (st.group, pad) in st.sound_solo else ''
         # Numero du pad petit en haut a gauche ; nom du sample centre, sur toute la case
         d.text((x + 3, y + 1), f'{pad:02d}', font=font(9), fill=(60, 60, 60) if chosen else (120, 120, 130))
+        if melodic:                                  # V6f1 : note (Keyboard) ou accord (Chords) du pad
+            label = st.chord_label(pad) if chords else note_name(st.pad_note(pad))
+            tonic = not chords and (st.pad_note(pad) - st.root) % 12 == 0
+            empty = label in ('', '-') or not st.instrument(st.group, st.sound)
+            label = label or '-'
+            fm = font(16)
+            d.rectangle((x, y, x + 110, y + 28), fill='black', outline=(70, 70, 70), width=2)   # sans le cadre du son
+            while label and d.textlength(label, font=fm) > 100:
+                label = label[:-1]
+            if lit:                                  # tenu : la case s'allume en plein
+                d.rectangle((x, y, x + 110, y + 28), fill=acc, outline=acc, width=2)
+            elif tonic:
+                d.rectangle((x, y, x + 110, y + 28), outline=acc, width=2)
+            d.text((x + 58 - d.textlength(label, font=fm) / 2, y + 6), label, font=fm,
+                   fill='black' if lit else (80, 80, 90) if empty else acc if tonic else 'white')
+            continue
         label = st.sound_name(pad)
         while label and d.textlength(label + tag, font=f) > 88:
             label = label[:-1]
