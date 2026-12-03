@@ -2217,7 +2217,7 @@
         },
         "F": {
             "current": 0,
-            "name": "SYNTH",
+            "name": "SYNTH2",
             "off": true,
             "pan": 64,
             "patterns": [
@@ -2315,7 +2315,31 @@
                     "synth": "None"
                 },
                 "2": {
-                    "synth": "None"
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "fx": [
+                        {
+                            "bypass": false,
+                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-F-02-1.fzplugin"
+                        },
+                        {
+                        },
+                        {
+                        },
+                        {
+                        }
+                    ],
+                    "params": [
+                        103,
+                        64,
+                        64,
+                        90
+                    ],
+                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/F-02.fzplugin",
+                    "synth": "Tone",
+                    "volume": 103
                 },
                 "3": {
                     "synth": "None"
@@ -2359,7 +2383,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 105
+            "volume": 97
         },
         "F2": {
             "current": 0,
@@ -2406,10 +2430,25 @@
         },
         "G": {
             "current": 0,
-            "name": "",
+            "name": "SYNTH",
             "off": true,
             "pan": 64,
             "patterns": [
+                {
+                    "cells": [
+                        [
+                            0,
+                            0,
+                            60,
+                            103,
+                            1,
+                            -2
+                        ]
+                    ],
+                    "index": 0,
+                    "length": 64,
+                    "name": ""
+                }
             ],
             "sounds": {
                 "1": {
@@ -2419,71 +2458,129 @@
                     },
                     "loop": {
                         "end": 1,
-                        "on": true,
-                        "sp": true,
+                        "on": false,
                         "start": 0
                     },
-                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-steelyvibe-what-the-hell-happened.wav"
+                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/G-01.fzplugin",
+                    "synth": "Tone"
                 },
                 "10": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
                 },
                 "11": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
                     "params": [
-                        91,
+                        100,
                         64,
                         64,
                         90
                     ],
-                    "volume": 91
+                    "synth": "None",
+                    "volume": 100
                 },
                 "12": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
                 },
                 "13": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
                 },
                 "14": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
                     "params": [
-                        97,
+                        100,
                         64,
                         64,
                         90
                     ],
-                    "volume": 97
+                    "synth": "None",
+                    "volume": 100
                 },
                 "15": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
                 },
                 "16": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
                 },
                 "2": {
                     "envelope": {
-                        "mode": "AUDIO",
+                        "mode": "ONE-SHOT",
                         "release": 150
                     },
-                    "polyphony": 2,
-                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-steelyvibe-what-the-hell-happened-part-2.wav"
+                    "synth": "None"
                 },
                 "3": {
                     "envelope": {
-                        "mode": "AUDIO",
+                        "mode": "ONE-SHOT",
                         "release": 150
                     },
-                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-pallaso-before-you-hate-me.wav"
+                    "synth": "None"
                 },
                 "4": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-mikematta-acapella-80-bpm-key-f-ethereal.wav"
+                    "synth": "None"
                 },
                 "5": {
-                    "synth": "Kick"
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
                 },
                 "6": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
                 },
                 "7": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
                 },
                 "8": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
                 },
                 "9": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
                 }
             },
-            "volume": 100
+            "volume": 105
         },
         "G2": {
             "current": 0,

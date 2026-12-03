@@ -42,7 +42,7 @@
                 }
             ],
             "name": "DRUMS",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -1639,7 +1639,7 @@
             ],
             "fx_off": true,
             "name": "CHORD",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -2430,20 +2430,12 @@
         },
         "G": {
             "current": 0,
-            "name": "SYNTH",
+            "name": "",
             "off": true,
             "pan": 64,
             "patterns": [
                 {
                     "cells": [
-                        [
-                            0,
-                            0,
-                            60,
-                            103,
-                            1,
-                            -2
-                        ]
                     ],
                     "index": 0,
                     "length": 64,
@@ -2453,7 +2445,7 @@
             "sounds": {
                 "1": {
                     "envelope": {
-                        "mode": "ADSR",
+                        "mode": "ONE-SHOT",
                         "release": 150
                     },
                     "loop": {
@@ -2461,19 +2453,18 @@
                         "on": false,
                         "start": 0
                     },
-                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/G-01.fzplugin",
-                    "synth": "Tone"
+                    "synth": "None"
                 },
                 "10": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
                     },
                     "synth": "None"
                 },
                 "11": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
                     },
                     "params": [
@@ -2487,21 +2478,21 @@
                 },
                 "12": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
                     },
                     "synth": "None"
                 },
                 "13": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
                     },
                     "synth": "None"
                 },
                 "14": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
                     },
                     "params": [
@@ -2515,14 +2506,14 @@
                 },
                 "15": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
                     },
                     "synth": "None"
                 },
                 "16": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
                     },
                     "synth": "None"
@@ -2546,41 +2537,41 @@
                 },
                 "5": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
                     },
                     "synth": "None"
                 },
                 "6": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
                     },
                     "synth": "None"
                 },
                 "7": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
                     },
                     "synth": "None"
                 },
                 "8": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
                     },
                     "synth": "None"
                 },
                 "9": {
                     "envelope": {
-                        "mode": "ONE-SHOT",
+                        "mode": "ADSR",
                         "release": 150
                     },
                     "synth": "None"
                 }
             },
-            "volume": 105
+            "volume": 100
         },
         "G2": {
             "current": 0,
