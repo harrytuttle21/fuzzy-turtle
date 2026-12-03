@@ -42,7 +42,7 @@
                 }
             ],
             "name": "DRUMS",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -1392,7 +1392,7 @@
         "B": {
             "current": 0,
             "name": "MELODIE",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -1639,7 +1639,7 @@
             ],
             "fx_off": true,
             "name": "CHORD",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -1838,7 +1838,7 @@
         "D": {
             "current": 0,
             "name": "VOICE",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -3023,6 +3023,7 @@
             "name": ""
         }
     ],
+    "solo_all": true,
     "song_mode": true,
     "version": 1
 }

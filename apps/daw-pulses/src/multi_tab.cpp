@@ -65,6 +65,22 @@ QWidget* MainWindow::buildMulti()
     head->addWidget (addTrack);
     head->addWidget (snap);
     head->addWidget (freeRun);
+    // V6i : solo commun (garde dans le projet)
+    soloAllBox = new QCheckBox (tr ("Solo affects all"));
+    soloAllBox->setFocusPolicy (Qt::NoFocus);
+    soloAllBox->setToolTip (tr ("Checked: a solo anywhere (group, sound or Multi track) silences everything else that is not solo.\n"
+                                "Unchecked: pads and Multi tracks have their own solos."));
+    soloAllBox->setChecked (state.soloAll);
+    connect (soloAllBox, &QCheckBox::toggled, this, [this] (bool on)
+    {
+        state.soloAll = on;
+        projectModified = true;                      // reglage du projet
+        updateTitle();
+        refreshMuteSolo();
+        statusBar()->showMessage (on ? tr ("Solo affects all: pads and Multi share their solos")
+                                     : tr ("Pads and Multi tracks have their own solos"), 2500);
+    });
+    head->addWidget (soloAllBox);
     head->addStretch();
     col->addLayout (head);
 
@@ -310,7 +326,7 @@ void MainWindow::connectMulti()
         }
         menu.exec (where);
     });
-    connect (multiView, &MultiView::trackMuteSoloChanged, this, [this] { syncMultiTimeline(); multiView->update(); });
+    connect (multiView, &MultiView::trackMuteSoloChanged, this, [this] { refreshMuteSolo(); });   // V6i : temoin, solo commun
     // V6g : fader de volume d'une piste, et vumetres envoyes par le moteur
     connect (multiView, &MultiView::trackVolumeChanged, this, [this] (int track, bool)
     {
@@ -526,7 +542,7 @@ void MainWindow::syncMultiTimeline()
         if (t < state.multi.size())
         {
             const session::MultiTrack& track = state.multi[t];
-            engine->setClipTrack (t, track.mute, track.solo, track.volume);
+            engine->setClipTrack (t, track.mute || state.multiSilencedByPads(), track.solo, track.volume);   // V6i
             for (const session::Clip& c : track.clips)
                 if (c.slot >= 0 && index < kClipSpots)
                     engine->setClipSpot (t, index++, c.slot, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut);
