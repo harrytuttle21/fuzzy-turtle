@@ -26,6 +26,10 @@ public:
 
     void setZoom (double pixelsPerSecond);
     double zoom() const { return pxPerSecond; }
+    // V6d1 : Zoom V = toutes les pistes a la meme hauteur (on peut ensuite en regler une seule)
+    void setAllTrackHeights (int height);
+    int commonTrackHeight() const;                          // hauteur de la 1re piste (56 si aucune)
+    static constexpr int kMinHeight = 32, kMaxHeight = 220;
     double secondsShown() const { return std::max (1.0, (width() - kHeader) / pxPerSecond); }
 
     QSize sizeHint() const override { return { 900, 260 }; }
@@ -44,6 +48,7 @@ signals:
     void trackFxRequested (int track, const QPoint& global);     // bouton FX de la piste
     void changed();                                         // le projet a bougé
     void playheadMoved (double seconds);                    // V6b : clic sur la règle
+    void zoomChanged();                                     // V6d1 : zoom H ou hauteurs changes
 
 protected:
     void paintEvent (QPaintEvent*) override;

@@ -633,6 +633,7 @@ class State:
         self.last_click = None                   # molette 4D : (heure, ligne, piste) du dernier clic court
         self.clip_pattern = None                 # Shift + pad 11 / 12 en mode PATTERN
         self.dup_src = None                      # DUPLICATE tenu : ('sound', groupe, pad) ou ('group', groupe)
+        self.erase_ask = None                    # V6d1 : ERASE + groupe : (groupe, limite) en attente du 2e appui
         self.clip_scene = None                   # Shift + pad 11 / 12 en mode SCENE
         self.file_mode = False                   # FILE : projets (enregistrer, ouvrir...)
         # ARRANGER : liste de scenes jouees dans l'ordre (mode SONG)
@@ -3592,6 +3593,11 @@ def handle(st: State, ev: tuple) -> None:
             g = letter + ('2' if st.group.endswith('2') else '')    # meme banque que le groupe choisi
             if st.scene_mode and 'select' in st.held:   # SCENE : SELECT + groupe = libre / fixe
                 scene_free_toggle(st, g)
+            elif 'erase' in st.held and not (st.pattern_mode or st.scene_mode or st.arranger_mode):
+                if 'shift' in st.held:               # V6d1 : SHIFT + ERASE + groupe (2 fois) : vider le groupe
+                    erase_group(st, g)
+                else:                                # ERASE seul : trop pres de PLAY / REC, rien
+                    st.toast = ('SHIFT + ERASE + group to delete it', time.monotonic() + 2)
             elif 'shift' in st.held and not ({'mute', 'solo'} & st.held) and not st.link_edit:
                 st.group = letter if g.endswith('2') else letter + '2'   # Shift + groupe : autre banque
             elif 'duplicate' in st.held and not (st.pattern_mode or st.arranger_mode):
@@ -4213,6 +4219,46 @@ def duplicate_group(st: State, g: str) -> None:
     sync_samples(st)
     st.dup_src = None
     st.toast = (f'Group {src[1]} copied to {g}', now + 2)
+
+
+def erase_group(st: State, g: str) -> None:
+    """V6d1 : SHIFT + ERASE tenus + groupe, deux fois de suite (3 s) : le groupe redevient vide, comme
+    Delete Group dans DAW Pulses (16 sons, patterns, volume, nom du kit, effets, mute / solo)."""
+    now = time.monotonic()
+    ask = st.erase_ask
+    if not ask or ask[0] != g or now > ask[1]:       # 1er appui : demander confirmation
+        st.erase_ask = (g, now + 3)
+        st.toast = (f'DELETE GROUP {g}? press {g} again', now + 3)
+        return
+    st.erase_ask = None
+    for s in range(1, 17):
+        snd = (g, s)
+        for table in (st.samples, st.loops, st.poly, st.sound_links, st.sound_cuts):
+            table.pop(snd, None)
+        st.reverse.discard(snd)
+        st.sound_muted.discard(snd)
+        st.synth[snd] = 0                            # aucun instrument (comme « None »)
+        st.env[snd] = default_env(s)
+        st.sound_vol[snd] = 100
+        st.params[snd] = [100, 64, 64, 90]
+        st.fx[sound_chain(g, s)] = [None] * FX_SLOTS
+        st.fx_off[sound_chain(g, s)] = False
+    st.fx[g] = [None] * FX_SLOTS
+    st.fx_off[g] = False
+    st.patterns[g] = [None] * PAT_SLOTS
+    st.patterns[g][0] = new_pattern(16)
+    st.pat_index[g] = 0
+    st.grids[g] = st.patterns[g][0]['grid']
+    st.pat_queue.pop(g, None)
+    st.group_vol[g] = 100
+    st.kit_names[g] = ''
+    st.muted.discard(g)
+    st.solo.discard(g)
+    if g == st.group:
+        st.cursor = min(st.cursor, st.length - 1)
+    sync_samples(st)
+    sync_mutes(st)
+    st.toast = (f'Group {g} erased', now + 2)
 
 
 def pattern_function(st: State, pad: int) -> None:

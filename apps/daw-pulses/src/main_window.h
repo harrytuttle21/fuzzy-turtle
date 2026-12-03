@@ -311,11 +311,16 @@ private:
     void pasteSounds (int pad);
     void copyGroups (const QList<int>& groups, bool cut, bool withFx = false);
     void pasteGroups (int group);
+    // V6d1 : vider un ou plusieurs groupes (sons, patterns, volume, nom, effets) ; ask = confirmer a l'ecran
+    bool deleteGroups (const QList<int>& groups, bool ask);
     // Ou agissent Cmd+C / X / V : la derniere zone cliquee
     enum class Area { Pattern, Pads, Groups, Song } lastArea = Area::Pattern;
     int lastPad = 1;                                 // dernier pad clique (cible de Coller)
     int dupGroup = -1, dupPad = 0;                   // Maschine : DUPLICATE + source + cible
     std::atomic<bool> duplicateHeld { false };
+    bool eraseHeld = false;                          // V6d1 : ERASE tenu + groupe (2 fois) = vider le groupe
+    int eraseAskGroup = -1;
+    qint64 eraseAskUntil = 0;
     QPushButton *groupUnmute = nullptr, *groupUnsolo = nullptr;
     QPoint groupPress { -1, -1 };                    // glisser un bouton de groupe
     int groupPressIndex = -1;
