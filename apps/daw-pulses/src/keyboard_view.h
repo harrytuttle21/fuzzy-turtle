@@ -56,6 +56,7 @@ public:
     KeyboardView (const session::State& state, const music::KeySettings& keys, QWidget* parent = nullptr);
     void setActive (int note, bool on);              // note tenue (clavier, souris, Maschine)
     void flash (int note, int ms);                   // note jouee par le pattern
+    void clearFlashes() { flashes.clear(); update(); }   // 03/12 : Stop : les notes du pattern s'eteignent
     void setKeyLabels (const QMap<int, QString>& labels) { keyLabels = labels; update(); }   // lettres de l'ordinateur (note -> lettre)
     void setColorScale (bool on) { colorScale = on; update(); }   // gamme en couleur, ou touches classiques
     QSize sizeHint() const override { return { 900, 260 }; }

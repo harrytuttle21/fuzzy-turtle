@@ -58,6 +58,7 @@ signals:
     void edited();                                   // apres une modification
     void viewChanged();                              // zoom ou defilement (barres de la fenetre)
     void keyPressed (int pitch);                     // clavier de gauche : ecouter
+    void menuRequested (const QPoint& global);       // 03/12 : clic droit hors d'une note (Quantize...)
     void keyReleased (int pitch);
     void midiDropped (const QString& path, int sound);   // fichier .mid depose
     void cursorAt (int row);                         // regle : clic ou glisser, la lecture va la (pas ; Shift = temps)

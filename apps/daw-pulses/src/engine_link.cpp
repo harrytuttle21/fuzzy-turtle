@@ -184,6 +184,11 @@ void EngineLink::panic() const
     send (fuzzy::osc::message ("/fuzzy/proto/panic"));
 }
 
+void EngineLink::stopNotes() const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/stop_notes"));
+}
+
 void EngineLink::setSample (int group, int sound, const QString& path, int rootNote, int maxSeconds) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/sample", { group, sound, path, rootNote, maxSeconds }));
@@ -398,6 +403,13 @@ void EngineLink::readReplies()
             for (int i = 0; i < 256; ++i)
                 peaks[(size_t) i] = (float) a[i].toDouble();
             emit soundMeters (peaks);
+        }
+        else if (address == "/fuzzy/proto/multimeters" && a.size() >= 16)   // V6g : pistes du Multi
+        {
+            std::vector<float> peaks (16);
+            for (int i = 0; i < 16; ++i)
+                peaks[(size_t) i] = (float) a[i].toDouble();
+            emit multiMeters (peaks);
         }
     }
 }

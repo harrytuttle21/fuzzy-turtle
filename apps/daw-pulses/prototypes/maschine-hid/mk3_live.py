@@ -8,7 +8,7 @@ Modes, comme sur Maschine :
                 sur les deux ecrans ; un 2e appui revient a la vue precedente
   TEMPO         taper plusieurs fois en rythme = tap tempo ; TEMPO tenu + molette 4D = +/- 1 BPM
   Molette 4D    tourner : ligne du curseur ; pousser haut/bas : ligne ; gauche/droite : piste
-  Encodeur 8    longueur du pattern (1 a 64 lignes), dans tous les modes
+  Encodeur 8    longueur du pattern (1 a 256 lignes), dans tous les modes
   CHORDS        encodeur 5 gamme (liste), 6 mode HARM / SET / USER, 7 choix du mode
                 (HARM : 1-3 ... 1-3-5-7-9, Oct +1/+2/-1/-2 ; SET : Maj 1-8, Min 1-8 ;
                 USER : User 1-4), 8 position (renversement) ; Shift + pads 13-16 : root / octave.
@@ -21,6 +21,8 @@ Modes, comme sur Maschine :
   Bouton 7      (Keyboard / Chords) LINK : chaque groupe a sa tonalite (root, octave, gamme) ;
                 bouton 7 puis boutons de groupe = lier des groupes (ils partagent la tonalite) ;
                 Shift + 7 = tous les groupes / aucun ; bouton 7 = termine
+  DUPLICATE     tenu + pad + pad = copier le son (sample, synthe, reglages) ; tenu + pad, groupe, pad =
+                vers un autre groupe ; tenu + groupe + groupe = copier le groupe (sons, patterns, volume).
   GROUPES       16 groupes : A-H et A2-H2 ; Shift + groupe = ce groupe dans l'autre banque (A <-> A2),
                 les 8 boutons suivent la banque ; MIXER page 2 = A2-H2 ; MIDI IN canaux 9-16 = A2-H2.
   PATTERN       pads = 16 patterns du groupe (64 : 4 banques, < > ou encodeur 2) ; vide eteint,
@@ -50,7 +52,7 @@ Modes, comme sur Maschine :
                 enregistre, DELETE. Shift + FILE = enregistrer tout de suite. En quittant, le projet est
                 enregistre (l'ancienne version reste en project.bak.json) ; au demarrage, le
                 dernier projet est rouvert.
-  ARRANGER      le morceau : liste de scenes jouees dans l'ordre. Pads = ajouter la scene apres
+  ARRANGER      le morceau : liste de scenes jouees dans l'ordre. SELECT + pad = ajouter la scene apres
                 l'entree choisie (< > banque) ; encodeur 1 / molette = entree, 2 = scene,
                 3 = repetitions, 4 = longueur en mesures (sinon : plus long pattern x repetitions),
                 par pas de 1 ; bouton 3 (HALF) = par pas de 0,5 ; ERASE = enlever, DUPLICATE = doubler l'entree ; bouton 5 SONG (la
@@ -64,7 +66,7 @@ Modes, comme sur Maschine :
   EVENTS        piano roll de la piste choisie : notes en barres (duree), velocite = luminosite.
                 Encodeurs 1 ligne, 2 zoom (16 / 32 / 64), 3 hauteur de la vue, 4 piste ;
                 5 deplacer la note, 6 hauteur, 7 velocite, 8 duree ; FIXED VEL + molette =
-                velocite ; ERASE = effacer la note. Zoom 16 / 32 / 48 / 64 lignes.
+                velocite ; ERASE = effacer la note. Zoom 16 / 32 / 48 / 64 / 128 / 256 lignes.
                 En REC pendant la lecture, la duree d'une note = le temps d'appui sur le pad.
   PLUG-IN       enveloppe des sons du groupe : ONE-SHOT (le son va au bout) ou ADSR (le son tient
                 la duree de la note puis relache). Pad = choisir le son, SELECT + pads = plusieurs ;
@@ -141,7 +143,7 @@ from mk3_probe import Decoder, CURVES, pad_led_frame, VID, PID_MK3, PID_PLUS
 from maschine_chord_sets import MACHINE_CHORD_SET_SOURCES   # 16 Chord Sets (pilote r22yb3m, MIT)
 from mk3_screens import Screens, Preview, MK3Error, W, H, font, header
 
-ROWS, VISIBLE = 64, 11          # ROWS = longueur maximale d'un pattern
+ROWS, VISIBLE = 256, 11         # ROWS = longueur maximale d'un pattern (16 mesures, comme le XM)
 PAT_SLOTS, PAT_BANKS = 64, 4    # 64 patterns par groupe : 4 banques de 16 (mode PATTERN)
 NAME_LEN = 8                    # noms courts des patterns et des scenes
 NAME_CHARS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-'
@@ -194,11 +196,11 @@ class Sound:
         return b + b'\0' * (4 - len(b) % 4)
 
     def hit(self, sound: int, velocity: int, note: int, tag: int = -1, mode: int = 0,
-            release_ms: int = 150, gate_ms: int = 0, synth: int = 0, pan: int = 64) -> None:
+            release_ms: int = 150, gate_ms: int = 0, synth: int = 0, pan: int = 64, poly: int = 4) -> None:
         """Joue un son. tag = groupe (0-15) ; mode 0 ONE-SHOT, 1 ADSR (la note tient gate_ms,
-        ou jusqu'a /off si 0, puis relache en release_ms)."""
-        msg = (self._pad4(b'/fuzzy/proto/hit') + self._pad4(b',iiiiiiiii')
-               + struct.pack('>iiiiiiiii', sound, velocity, note, tag, mode, release_ms, gate_ms, synth, pan))
+        ou jusqu'a /off si 0, puis relache en release_ms) ; poly = polyphonie du son (1-16)."""
+        msg = (self._pad4(b'/fuzzy/proto/hit') + self._pad4(b',iiiiiiiiii')
+               + struct.pack('>iiiiiiiiii', sound, velocity, note, tag, mode, release_ms, gate_ms, synth, pan, poly))
         self._sendto(msg)
 
 
@@ -239,11 +241,16 @@ PC_LAYOUTS = {
     'QWERTY': {'notes': dict(zip('awsedftgyhujkolp;', range(17))), 'oct': 'zx', 'vel': 'cv',
                'white': 'ASDFGHJKL;', 'black': 'WE TYU OP'}}
 DEFAULT_AUDIO = {'output': '', 'maschine_audio': True, 'rate': 0, 'buffer': 96, 'input': ''}
-DEFAULT_MIDI = {'in': '', 'in_mode': 'OMNI', 'out': '', 'clock': 0, 'transport': True, 'thru': False}
+DEFAULT_MIDI = {'in': '', 'in_mode': 'OMNI', 'out': '', 'clock': 0, 'transport': True, 'thru': False,
+                'notes': 'KEYS'}     # notes recues : KEYS = son choisi, PADS = pads (C1 / note 36 = pad 1)
 CLOCK_MODES = ('OFF', 'SEND', 'RECEIVE')
 BUFFERS = (32, 64, 96, 128, 192, 256, 512)
 ENGINE_REPLY_PORT = 57391                             # le moteur renvoie son etat ici
-ENV_MODES = ('ONE-SHOT', 'ADSR')                      # enveloppe d'un son (comme Maschine)
+# Enveloppe d'un son (comme Maschine) ; AUDIO et AUDIO-SP (V5f) : le fichier est lu en entier,
+# sans la limite de 30 s. AUDIO va au bout, AUDIO-SP s'arrete au deuxieme appui.
+ENV_MODES = ('ONE-SHOT', 'ADSR', 'AUDIO', 'AUDIO-SP')
+AUDIO_MODES = ('AUDIO', 'AUDIO-SP')
+AUDIO_MAX_SECONDS = 600                               # 10 minutes par son en mode Audio
 RELEASES = (5, 10, 20, 50, 80, 120, 150, 200, 300, 500, 800, 1200, 2000, 3000)   # ms
 
 
@@ -275,6 +282,65 @@ def list_kits() -> list:
 
 
 SYNTHS = ('Kick', 'Snare', 'Closed HH', 'Open HH', 'Tone')   # synthes du moteur (1-5)
+# Effets en insert (V5b, choisis dans DAW Pulses) : 4 par groupe et 4 sur le master.
+# Chaine du moteur : 0-15 = groupes, 16 = master. MIXER > bouton 2 FX : voir / bypass.
+# V5g : chaque son a aussi sa chaine, nommee « A-05 » ici et dans le projet.
+FX_CHAINS = GROUPS + ('MASTER',) + tuple(f'{g}-{s:02d}' for g in GROUPS for s in range(1, 17))
+FX_SLOTS = 4
+_fx_names: dict = {}
+
+
+def sound_chain(group: str, snd: int) -> str:
+    return f'{group}-{snd:02d}'
+
+
+def fx_chain_index(chain: str) -> int:
+    """Numero de la chaine pour le moteur : 0-15 groupes, 16 master, 17+ les sons."""
+    if chain == 'MASTER':
+        return 16
+    if '-' in chain:
+        g, _, snd = chain.partition('-')
+        return 17 + GROUPS.index(g) * 16 + int(snd) - 1
+    return GROUPS.index(chain)
+
+
+def fx_chain_label(st, chain: str) -> str:
+    """Titre d'une chaine dans la vue FX : « Group A » ou « 05 Vocal »."""
+    if '-' in chain:
+        g, _, snd = chain.partition('-')
+        return f'{int(snd):02d} {st.sound_name(int(snd))}'[:12]
+    return f'Group {chain}'
+
+
+def fx_chain_group(chain: str) -> str:
+    return chain.partition('-')[0] if '-' in chain else chain
+
+
+def fx_name(path: str) -> str:
+    """Nom du plugin d'un fichier .fzplugin (attribut name), garde en memoire."""
+    if path not in _fx_names:
+        name = ''
+        try:
+            import xml.etree.ElementTree as ET
+            name = ET.parse(path).getroot().get('name', '')
+        except (OSError, Exception):
+            pass
+        _fx_names[path] = name or ('? ' + Path(path).stem)
+    return _fx_names[path]
+
+
+def read_fx(lst) -> list:
+    """Effets d'une chaine lus dans le projet : [{'file', 'bypass'} ou None] x 4."""
+    out = [None] * FX_SLOTS
+    for k, e in enumerate((lst or [])[:FX_SLOTS]):
+        if isinstance(e, dict) and e.get('file'):
+            out[k] = {'file': str(e['file']), 'bypass': bool(e.get('bypass', False))}
+    return out
+
+
+def fx_list(st, chain: str) -> list:
+    """Effets d'une chaine pour le projet (meme forme que DAW Pulses : {} = case vide)."""
+    return [{'file': e['file'], 'bypass': e['bypass']} if e else {} for e in st.fx[chain]]
 
 
 def default_synth(sound: int) -> int:
@@ -493,7 +559,7 @@ class State:
         self.sound = 1
         self.params = {(g, s): [100, 64, 64, 90] for g in GROUPS for s in range(1, 17)}
         # Pattern : 32 lignes x 16 pistes (une par son du groupe) ; case = (note, volume)
-        # Un pattern par groupe : 64 lignes x 16 pistes ; case = (note ou accord, volume)
+        # Un pattern par groupe : 256 lignes x 16 pistes ; case = (note ou accord, volume)
         self.grids = {g: [[None] * 16 for _ in range(ROWS)] for g in GROUPS}
         demo = self.grids['A']
         for r in (0, 8, 10):
@@ -517,6 +583,20 @@ class State:
         self.samples: dict = {}                # (groupe, son) -> fichier audio (sinon : synthese)
         self.kit_names = {g: '' for g in GROUPS}   # kit charge sur chaque groupe
         self.sent_samples: dict = {}           # ce que le moteur a deja recu
+        self.loops: dict = {}                  # (groupe, son) -> boucle {'on', 'start', 'end', 'sp'} (reglee dans DAW Pulses)
+        self.sp_latched: dict = {}             # Loop SP en marche : (groupe, son, note) -> note (un appui = marche / arret)
+        self.sound_links: dict = {}            # (groupe, son) -> [(groupe, son)] joues aussi (DAW Pulses : Link with)
+        self.sound_cuts: dict = {}             # (groupe, son) -> [(groupe, son)] coupes (DAW Pulses : Cuts)
+        self.link_held: dict = {}              # pad -> [(groupe, son, note)] sons lies tenus
+        self.reverse: set = set()              # (groupe, son) joues a l'envers (regle dans DAW Pulses)
+        self.poly: dict = {}                   # (groupe, son) -> polyphonie 1-16 (reglee dans DAW Pulses ; 4 sinon)
+        self.sent_reverse: dict = {}
+        self.sent_loops: dict = {}             # boucles deja envoyees au moteur
+        self.fx = {c: [None] * FX_SLOTS for c in FX_CHAINS}   # effets en insert (V5b, DAW Pulses)
+        self.fx_off = {c: False for c in FX_CHAINS}   # V5d : toute la chaine court-circuitee
+        self.sent_fx: dict = {}                # (chaine, effet) -> (fichier, bypass) deja envoye
+        self.sent_fx_off: dict = {}            # V5d : chaines deja envoyees
+        self.sent_muted: dict = {}             # V5i : sons coupes deja envoyes au moteur
         self.browse = None                     # PLUG-IN : liste ouverte ('kit' / 'synth' / None)
         self.kit_sel = 0
         self.synth_sel = 0
@@ -538,6 +618,9 @@ class State:
         self.scene_bank = 0
         self.scene_knobs = {0: Knob(40)}
         self.scene_names = [''] * PAT_SLOTS
+        self.scene_locked: set[int] = set()       # scenes verrouillees (cadenas) : se lancent, ne changent plus
+        self.scene_grid = False                  # SCENE GRID (bouton 7 en mode SCENE), comme DAW Pulses
+        self.grid_scene = 0                      # la derniere scene choisie dans la grille
         self.name_edit = None                    # nom en cours d'edition : ('pattern', g, i) / ('scene', i)
         self.name_pos = 0
         self.name_knobs = {4: Knob(40), 5: Knob(25), 6: Knob(40), 7: Knob(40)}   # sous l'ecran droit
@@ -549,6 +632,8 @@ class State:
         self.drag = None                         # molette 4D : appui long + rotation (deplacer / copier)
         self.last_click = None                   # molette 4D : (heure, ligne, piste) du dernier clic court
         self.clip_pattern = None                 # Shift + pad 11 / 12 en mode PATTERN
+        self.dup_src = None                      # DUPLICATE tenu : ('sound', groupe, pad) ou ('group', groupe)
+        self.erase_ask = None                    # V6d1 : ERASE + groupe : (groupe, limite) en attente du 2e appui
         self.clip_scene = None                   # Shift + pad 11 / 12 en mode SCENE
         self.file_mode = False                   # FILE : projets (enregistrer, ouvrir...)
         # ARRANGER : liste de scenes jouees dans l'ordre (mode SONG)
@@ -591,9 +676,12 @@ class State:
         self.mixer = False
         self.mixer_page = 0
         self.master = 100
+        self.swing = 0                                 # SWING : decalage d'une double-croche sur deux (0-100 %)
         self.group_vol = {g: 100 for g in GROUPS}
         self.group_pan = {g: 64 for g in GROUPS}       # stereo des groupes (0 G, 64 centre, 127 D)
         self.mix_pan = False                           # MIXER : bouton 4 = vue PAN
+        self.mix_fx = False                            # MIXER : bouton 2 = vue FX (effets en insert)
+        self.fx_sel = ('A', 0)                         # vue FX : effet choisi (bouton 1 = BYPASS)
         self.sound_vol = {(g, s): 100 for g in GROUPS for s in range(1, 17)}
         self.mix_knobs = [Knob(4) for _ in range(8)]
         # Settings (Shift + MIDI) : couleurs des groupes et des pads
@@ -631,12 +719,13 @@ class State:
         self.quit_request = False                    # Shift + bouton 8 (MASCHINE) : rendre a NI
         self.audio = dict(DEFAULT_AUDIO)             # reglages AUDIO (enregistres)
         self.midi = {**DEFAULT_MIDI, 'out_ch': {g: 0 for g in GROUPS}}
+        self.midi_pad_notes = {}                       # MIDI IN en mode PADS : notes de chaque pad tenu
         self.audio_state: dict = {}                  # etat renvoye par le moteur
         self.midi_state: dict = {}
         self.audio_pending = self.midi_pending = 0.0 # reglage a envoyer au moteur (heure du changement)
         self.engine_synced = False                   # reglages enregistres envoyes au demarrage
         self.audio_knobs = {i: Knob(40) for i in range(5)}
-        self.midi_knobs = {i: Knob(40) for i in range(7)}
+        self.midi_knobs = {i: Knob(40) for i in range(8)}
         self.midi_in_flash = self.midi_out_flash = 0.0
         self.card_types: dict[str, str] = {}         # carte son -> USB / Built-in / ... (macOS)
         self.audio_fallback = ''                     # sortie de secours si la carte choisie manque
@@ -1077,12 +1166,21 @@ def draw_mixer(st: State, half: int) -> Image.Image:
     # a sa couleur, les pads montrent le groupe)
     neutral = acc if not st.melodic() else (58, 58, 66)
     if half == 0:                                    # boutons 3 TRACKER, 4 PAN
-        header(d, f"{'PAN' if st.mix_pan else 'MIXER'}  {what}", '', neutral)
+        header(d, '' if st.mix_fx else f"{'PAN' if st.mix_pan else 'MIXER'}  {what}", '', neutral)
         keys = None if not st.melodic() else (34, 34, 40)
+        if st.mix_fx:                                # vue FX : 1 BYPASS, Shift = chaines entieres
+            shifted = 'shift' in st.held
+            softkey(d, st, 0, 'GRP OFF' if shifted else 'BYPASS', shifted and st.fx_off[st.fx_sel[0]], keys)
+        if st.mix_fx and 'shift' in st.held:
+            softkey(d, st, 1, 'MST OFF', st.fx_off['MASTER'], keys)
+        else:
+            softkey(d, st, 1, 'FX', st.mix_fx, keys)
         softkey(d, st, 2, 'TRACKER', False, keys)
         softkey(d, st, 3, 'PAN', st.mix_pan, keys)
     else:
         header(d, f'MASTER {st.master}', f'page {st.mixer_page + 1}/2   < >', neutral)
+    if st.mix_fx:
+        return draw_mixer_fx(st, half, img, d)
     chans = mixer_channels(st)[half * 4: half * 4 + 4]
     for k, (name, key) in enumerate(chans):
         x = k * 120
@@ -1120,6 +1218,83 @@ def draw_mixer(st: State, half: int) -> Image.Image:
         if tag:
             d.text((x + 86, 60), tag, font=font(14), fill=(200, 60, 60) if tag == 'M' else (240, 200, 40))
     return img
+
+
+def fx_channels(st: State) -> list:
+    """Vue FX : les 8 sons de la page en Pad mode (V5g), sinon les 8 groupes de la page."""
+    if not st.melodic():
+        return [sound_chain(st.group, s) for s in range(1 + 8 * st.mixer_page, 9 + 8 * st.mixer_page)]
+    return list(GROUPS[8 * st.mixer_page: 8 * st.mixer_page + 8])
+
+
+def draw_mixer_fx(st: State, half: int, img, d) -> Image.Image:
+    """MIXER > FX : les 4 effets de chaque groupe (gris = bypass) ; l'encodeur choisit l'effet."""
+    if half == 1:                                    # effets du master (en bas de l'ecran droit)
+        names = [fx_name(e['file']) + (' (off)' if e['bypass'] else '') for e in st.fx['MASTER'] if e]
+        off = st.fx_off['MASTER']
+        d.text((8, 248), ('MASTER FX BYPASS: ' if off else 'MASTER FX: ') + (', '.join(names) if names else '-'),
+               font=font(12), fill=(210, 90, 80) if off else (170, 170, 170))
+    for k, g in enumerate(fx_channels(st)[half * 4: half * 4 + 4]):
+        x = k * 120
+        col = hue_rgb(st.group_hue[fx_chain_group(g)])
+        # chaine coupee (bouton FX de la voie, V5d) : nom de la voie en rouge
+        chain_off = st.fx_off[g] and any(st.fx[g])
+        title = fx_chain_label(st, g) + (' OFF' if chain_off else '')
+        d.text((x + 60 - d.textlength(title, font=font(13)) / 2, 34), title, font=font(13),
+               fill=(210, 90, 80) if chain_off else 'white')
+        for slot in range(FX_SLOTS):
+            e = st.fx[g][slot]
+            y = 58 + slot * 46
+            chosen = st.fx_sel == (g, slot)
+            rounded(d, (x + 6, y, x + 114, y + 40), fill=(24, 24, 32) if e else (14, 14, 18),
+                    outline='white' if chosen else (shade(col, 0.6) if e else (50, 50, 58)), r=5)
+            if not e:
+                d.text((x + 60 - d.textlength('-', font=font(13)) / 2, y + 12), '-', font=font(13), fill=(90, 90, 98))
+                continue
+            name = fx_name(e['file'])
+            f = font(13)
+            while name and d.textlength(name, font=f) > 98:
+                name = name[:-2] + '.'
+            dim = e['bypass'] or chain_off               # chaine coupee : tout s'eteint
+            d.text((x + 12, y + 4), name, font=f, fill=(110, 110, 118) if dim else 'white')
+            d.text((x + 12, y + 22), 'BYPASS' if e['bypass'] else 'ON', font=font(11),
+                   fill=(150, 150, 158) if dim else col)
+    return img
+
+
+def fx_toggle_bypass(st: State) -> None:
+    """MIXER > FX > bouton 1 : bypass de l'effet choisi (enregistre dans le projet)."""
+    g, slot = st.fx_sel
+    e = st.fx[g][slot]
+    if not e:
+        st.toast = ('No effect here (effects are added in DAW Pulses)', time.monotonic() + 2)
+        return
+    e['bypass'] = not e['bypass']
+    sync_samples(st)
+    st.toast = (f"{fx_name(e['file'])}: {'BYPASS' if e['bypass'] else 'ON'}", time.monotonic() + 2)
+
+
+def fx_toggle_chain(st: State, chain: str) -> None:
+    """MIXER > FX > Shift + bouton 1 (groupe choisi) ou 2 (master) : toute la chaine coupee."""
+    if not any(st.fx[chain]):
+        st.toast = (f'{chain}: no effect', time.monotonic() + 2)
+        return
+    st.fx_off[chain] = not st.fx_off[chain]
+    sync_samples(st)
+    st.toast = (f"{chain} FX: {'BYPASS' if st.fx_off[chain] else 'ON'}", time.monotonic() + 2)
+
+
+def fx_move(st: State, chain: str, frm: int, to: int) -> None:
+    """V5d : l'effet change de place dans sa chaine (le moteur garde le plugin et ses reglages)."""
+    if frm == to or not 0 <= to < FX_SLOTS or not st.fx[chain][frm]:
+        return
+    chainlist = st.fx[chain]
+    chainlist.insert(to, chainlist.pop(frm))
+    SOUND.send('/fuzzy/proto/fx/move', fx_chain_index(chain), frm, to)
+    for k in range(FX_SLOTS):                        # ce que le moteur a : meme ordre, sans recharger
+        e = chainlist[k]
+        st.sent_fx[(chain, k)] = (e['file'], e['bypass']) if e else ('', False)
+    st.fx_sel = (chain, to)
 
 
 # --- SETTINGS : 4 onglets (boutons 1-4) ---------------------------------------------
@@ -1398,6 +1573,7 @@ def draw_set_midi(st: State, d, half: int, acc) -> None:
     param_box(d, 0, 'Clock', clock, acc)
     param_box(d, 1, 'Start/Stop', 'ON' if m['transport'] else 'OFF', acc)
     param_box(d, 2, 'Thru', 'ON' if m['thru'] else 'OFF', acc)
+    param_box(d, 3, 'Notes IN', 'PADS (36=1)' if m['notes'] == 'PADS' else 'KEYS', acc)
 
 
 CARD_TYPES = {'usb': 'USB', 'builtin': 'Built-in', 'bluetooth': 'Bluetooth', 'virtual': 'Virtual',
@@ -1597,7 +1773,7 @@ def cycle(options: list, current, n: int):
 
 
 def settings_knob(st: State, i: int, delta: int) -> None:
-    """Encodeurs des onglets AUDIO (1-5), MIDI (1-7) et KEYS (1-4)."""
+    """Encodeurs des onglets AUDIO (1-5), MIDI (1-8) et KEYS (1-4)."""
     if st.set_tab == 'KEYS' and i in st.pc_knobs:
         n = st.pc_knobs[i].steps(delta)
         if not n:
@@ -1659,6 +1835,9 @@ def settings_knob(st: State, i: int, delta: int) -> None:
             m['transport'] = not m['transport']
         elif i == 6:
             m['thru'] = not m['thru']
+        elif i == 7:
+            m['notes'] = 'PADS' if m['notes'] == 'KEYS' else 'KEYS'   # rien a envoyer au moteur
+            return
         st.midi_pending = time.monotonic()
 
 
@@ -1676,17 +1855,64 @@ def send_midi(st: State) -> None:
                int(m['thru']))
 
 
+def sync_mutes(st: State) -> None:
+    """V5i : Mute et Solo n'etaient regardes qu'au depart du son, donc un fichier long ne pouvait
+    plus etre coupe une fois parti. Le moteur les applique maintenant pendant la lecture : le
+    fichier continue d'avancer, on ne l'entend plus."""
+    for g in GROUPS:
+        for snd in range(1, 17):
+            off = not (st.sound_audible(g, snd) and st.audible(g))
+            if st.sent_muted.get((g, snd)) != off:
+                SOUND.send('/fuzzy/proto/sound/mute', GROUPS.index(g), snd, int(off))
+                st.sent_muted[(g, snd)] = off
+
+
 def sync_samples(st: State) -> None:
     """Envoie au moteur les samples qui ont change (fichier, ou '' = retour a la synthese)."""
     for key in set(st.samples) | set(st.sent_samples):
         path = st.samples.get(key, '')
-        if st.sent_samples.get(key, '') != path:
-            g, snd = key
-            SOUND.send('/fuzzy/proto/sample', GROUPS.index(g), snd, path, default_note(snd))
+        g, snd = key
+        # V5f : en mode Audio le fichier est lu en entier. La duree permise fait partie de ce
+        # qu'on a envoye : changer de mode recharge le son.
+        audio = st.env[(g, snd)]['mode'] in AUDIO_MODES
+        want = (path, audio)
+        if st.sent_samples.get(key) != want:
+            SOUND.send('/fuzzy/proto/sample', GROUPS.index(g), snd, path, default_note(snd),
+                       AUDIO_MAX_SECONDS if audio else 30)
+            SOUND.send('/fuzzy/proto/sample/audio', GROUPS.index(g), snd, int(audio))
             if path:
-                st.sent_samples[key] = path
+                st.sent_samples[key] = want
             else:
                 st.sent_samples.pop(key, None)
+    # A l'envers (Reverse, regle dans DAW Pulses)
+    for key in set(st.reverse) | set(st.sent_reverse):
+        on = key in st.reverse
+        if st.sent_reverse.get(key) != on:
+            SOUND.send('/fuzzy/proto/sample/reverse', GROUPS.index(key[0]), key[1], int(on))
+            st.sent_reverse[key] = on
+    # Boucles (apres les samples : le moteur garde l'ordre des messages)
+    for key in set(st.loops) | set(st.sent_loops):
+        lp = st.loops.get(key, {'on': False, 'start': 0.0, 'end': 1.0})
+        val = (bool(lp['on']), float(lp['start']), float(lp['end']))
+        if st.sent_loops.get(key) != val:
+            g, snd = key
+            SOUND.send('/fuzzy/proto/sample/loop', GROUPS.index(g), snd, int(val[0]), val[1], val[2])
+            st.sent_loops[key] = val
+    sync_mutes(st)                                     # V5i : Mute / Solo pendant la lecture
+    # Effets en insert (V5b) : fichier .fzplugin ('' = retirer), puis bypass
+    for c in FX_CHAINS:
+        if st.sent_fx_off.get(c, False) != st.fx_off[c]:   # V5d : bouton FX de la voie
+            SOUND.send('/fuzzy/proto/fx/chain', fx_chain_index(c), int(st.fx_off[c]))
+            st.sent_fx_off[c] = st.fx_off[c]
+        for k in range(FX_SLOTS):
+            e = st.fx[c][k]
+            val = (e['file'], e['bypass']) if e else ('', False)
+            sent = st.sent_fx.get((c, k), ('', False))
+            if val[0] != sent[0]:
+                SOUND.send('/fuzzy/proto/fx/set', fx_chain_index(c), k, val[0])
+            if val[0] != sent[0] or val[1] != sent[1]:
+                SOUND.send('/fuzzy/proto/fx/bypass', fx_chain_index(c), k, int(val[1]))
+            st.sent_fx[(c, k)] = val
 
 
 def load_kit(st: State, folder: Path) -> None:
@@ -1781,25 +2007,81 @@ def engine_sync(st: State, keep_output: bool) -> None:
         st.audio_action = time.monotonic()
     send_midi(st)
     st.sent_samples = {}                               # moteur (re)demarre : tout renvoyer
+    st.sent_loops = {}
+    st.sent_reverse = {}
+    st.sent_fx = {}
+    st.sent_fx_off = {}
+    st.sent_muted = {}
     sync_samples(st)
     st.engine_synced = True
     threading.Thread(target=scan_card_types, args=(st,), daemon=True).start()
 
 
-def play_note(st: State, group: str, snd: int, vel: int, note: int, gate: float = 0.0) -> None:
+def play_note(st: State, group: str, snd: int, vel: int, note: int, gate: float = 0.0,
+              chain: bool = True) -> list:
     """Joue une note : moteur interne, ou MIDI OUT si le groupe est envoye dehors (gate en s ;
-    0 = note-off envoye au relachement)."""
+    0 = note-off envoye au relachement). Puis les coupures et sons lies (DAW Pulses) : renvoie les
+    sons lies tenus [(groupe, son, note)] (fin de note au relachement)."""
     if not st.sound_audible(group, snd) or not st.audible(group):   # MUTE / SOLO (son ou groupe)
-        return
+        return []
+    held = []
+    if chain:
+        for g2, s2 in st.sound_cuts.get((group, snd), []):   # ce son coupe ses « Cuts »
+            SOUND.send('/fuzzy/proto/cut', s2, GROUPS.index(g2))
+            for k in [k for k in st.sp_latched if k[:2] == (g2, s2)]:
+                st.sp_latched.pop(k, None)
+    _play_one(st, group, snd, vel, note, gate)
+    if chain:
+        shift = note - default_note(snd)
+        for g2, s2 in st.sound_links.get((group, snd), []):  # sons lies : joues aussi
+            if (g2, s2) == (group, snd) or not st.sound_audible(g2, s2) or not st.audible(g2):
+                continue
+            n2 = max(0, min(127, default_note(s2) + shift))
+            if gate == 0 and is_loop_sp(st, g2, s2):     # son lie en Loop SP : marche / arret
+                k = (g2, s2, n2)
+                if k in st.sp_latched:
+                    release_notes(st, g2, [(s2, st.sp_latched.pop(k))])
+                else:
+                    st.sp_latched[k] = n2
+                    _play_one(st, g2, s2, vel, n2, -0.001)
+                continue
+            _play_one(st, g2, s2, vel, n2, gate)
+            if gate == 0 and st.env[(g2, s2)]['mode'] != 'ONE-SHOT':
+                held.append((g2, s2, n2))
+    return held
+
+
+def _play_one(st: State, group: str, snd: int, vel: int, note: int, gate: float) -> None:
+    """Une note sur un son (moteur ou MIDI OUT), sans sons lies."""
     ch = st.midi['out_ch'].get(group, 0) if st.midi['out'] else 0
     if ch:
         SOUND.send('/fuzzy/proto/midi/note', ch, note, vel, int(gate * 1000))
         st.midi_out_flash = time.monotonic()
     elif st.instrument(group, snd):                  # sans instrument : rien a jouer
         env = st.env[(group, snd)]
-        SOUND.hit(snd, vel, note, GROUPS.index(group), ENV_MODES.index(env['mode']),
+        # AUDIO joue comme ONE-SHOT (il va au bout), AUDIO-SP comme ADSR verrouille (gate -1)
+        held_mode = 1 if env['mode'] in ('ADSR', 'AUDIO-SP') else 0
+        SOUND.hit(snd, vel, note, GROUPS.index(group), held_mode,
                   int(env['release']), int(gate * 1000), st.synth.get((group, snd), 0),
-                  max(0, min(127, st.params[(group, snd)][1] + st.group_pan[group] - 64)))   # Pan son + groupe
+                  max(0, min(127, st.params[(group, snd)][1] + st.group_pan[group] - 64)),   # Pan son + groupe
+                  st.poly.get((group, snd), 4))                                             # polyphonie (DAW Pulses)
+
+
+def is_loop_sp(st: State, group: str, snd: int) -> bool:
+    """Son en Loop SP ou Audio SP : un appui lance, un 2e arrete."""
+    if st.env[(group, snd)]['mode'] == 'AUDIO-SP':   # V5f
+        return True
+    lp = st.loops.get((group, snd))
+    return bool(lp and lp.get('on') and lp.get('sp')) and st.env[(group, snd)]['mode'] != 'ONE-SHOT'
+
+
+def stop_sp_loops(st: State) -> None:
+    """Toutes les boucles Loop SP s'arretent."""
+    for (g, snd, _n), note in list(st.sp_latched.items()):
+        release_notes(st, g, [(snd, note)])
+        for g2, s2 in st.sound_links.get((g, snd), []):
+            SOUND.send('/fuzzy/proto/cut', s2, GROUPS.index(g2))
+    st.sp_latched.clear()
 
 
 def release_notes(st: State, group: str, notes: list) -> None:
@@ -1874,6 +2156,12 @@ def engine_listener(st: State, events: queue.Queue, running: threading.Event) ->
                              'out_count': args[5], 'bpm': args[6]}
             if st.settings and st.set_tab == 'MIDI':
                 events.put(('redraw',))
+        elif addr == '/fuzzy/proto/sound/ended' and len(args) >= 2:   # V5f : Audio SP au bout
+            g = GROUPS[args[0]] if 0 <= args[0] < len(GROUPS) else None
+            if g is not None:
+                for k in [k for k in st.sp_latched if k[:2] == (g, args[1])]:
+                    st.sp_latched.pop(k, None)
+                events.put(('redraw',))
         elif addr == '/fuzzy/proto/sample/error' and args:
             st.toast = (f'Unreadable sample: {Path(args[0]).name}', time.monotonic() + 3)
             events.put(('redraw',))
@@ -1886,6 +2174,23 @@ def engine_listener(st: State, events: queue.Queue, running: threading.Event) ->
             elif 1 <= ch <= 16:
                 group = GROUPS[ch - 1]
             else:
+                continue
+            if m['notes'] == 'PADS':                    # comme les pads de DAW Pulses : note 36 = pad 1
+                pad = note - 35
+                if 1 <= pad <= 16:
+                    (st.midi_held.add if vel > 0 else st.midi_held.discard)((group, -pad))
+                    if vel > 0:
+                        notes = sound_for(st, pad)
+                        st.midi_pad_notes[pad] = (st.group, notes)
+                        for snd, n in notes:
+                            v = out_vel(st, st.group, snd, vel)
+                            if v and st.audible(st.group):
+                                play_note(st, st.group, snd, v, n)
+                        events.put(('pad_on', pad, vel))
+                    else:
+                        g0, notes = st.midi_pad_notes.pop(pad, (st.group, []))
+                        release_notes(st, g0, notes)
+                        events.put(('pad_off', pad, 0))
                 continue
             (st.midi_held.add if vel > 0 else st.midi_held.discard)((group, note))
             if vel > 0:                                # jouer tout de suite (comme un pad)
@@ -1949,6 +2254,8 @@ def draw_left(st: State) -> Image.Image:
         return draw_plugin(st, 0)
     if st.arranger_mode:
         return draw_arranger(st, 0)
+    if st.scene_grid and (st.pattern_mode or st.scene_mode) and st.name_edit is None:
+        return draw_scene_grid(st, 0)
     if st.pattern_mode:
         return draw_patterns(st, 0)
     if st.scene_mode:
@@ -1964,7 +2271,15 @@ def draw_left(st: State) -> Image.Image:
     d = ImageDraw.Draw(img)
     info = (f'SOLO {"".join(sorted(st.solo))}  ' if st.solo else '') + \
            (f'MUTE {"".join(sorted(st.muted))}  ' if st.muted else '')
-    left_header(d, st, f'FUZZY TURTLE  {st.group}', f'{st.bpm} BPM')
+    # V6f1 : KEYBOARD / CHORDS (sans tracker a gauche) : chaque case montre la note ou l'accord du pad
+    melodic = st.melodic()
+    chords = st.right_view == 'chords'
+    if melodic:
+        title = (f'CHORDS  {st.chord_set_label()}' if chords
+                 else f'KEYBOARD  {NOTES[st.root % 12]} {st.scale()[0]}')
+        left_header(d, st, title[:34], f'Sound {st.sound:02d}')
+    else:
+        left_header(d, st, f'FUZZY TURTLE  {st.group} {st.group_names[st.group]}'.rstrip(), f'{st.bpm} BPM')
     f = font(13)
     for i in range(16):
         pad = 13 + i % 4 - 4 * (i // 4)            # pad 13 en haut a gauche, comme sur la Maschine
@@ -1975,8 +2290,30 @@ def draw_left(st: State) -> Image.Image:
                     outline=acc if pad == st.sound else (70, 70, 70), width=2)
         silent = not st.sound_audible(st.group, pad) or not st.instrument(st.group, pad)
         tag = ' M' if (st.group, pad) in st.sound_muted else ' S' if (st.group, pad) in st.sound_solo else ''
-        label = f'{pad:02d} {st.sound_name(pad)[:10 - len(tag)]}{tag}'
-        d.text((x + 55 - d.textlength(label, font=f) / 2, y + 7), label, font=f,   # centre dans la case
+        # Numero du pad petit en haut a gauche ; nom du sample centre, sur toute la case
+        d.text((x + 3, y + 1), f'{pad:02d}', font=font(9), fill=(60, 60, 60) if chosen else (120, 120, 130))
+        if melodic:                                  # V6f1 : note (Keyboard) ou accord (Chords) du pad
+            label = st.chord_label(pad) if chords else note_name(st.pad_note(pad))
+            tonic = not chords and (st.pad_note(pad) - st.root) % 12 == 0
+            empty = label in ('', '-') or not st.instrument(st.group, st.sound)
+            label = label or '-'
+            fm = font(16)
+            d.rectangle((x, y, x + 110, y + 28), fill='black', outline=(70, 70, 70), width=2)   # sans le cadre du son
+            while label and d.textlength(label, font=fm) > 100:
+                label = label[:-1]
+            if lit:                                  # tenu : la case s'allume en plein
+                d.rectangle((x, y, x + 110, y + 28), fill=acc, outline=acc, width=2)
+            elif tonic:
+                d.rectangle((x, y, x + 110, y + 28), outline=acc, width=2)
+            box = d.textbbox((0, 0), label, font=fm)  # centre dans la case, en largeur et en hauteur
+            d.text((x + 55 - (box[0] + box[2]) / 2, y + 14 - (box[1] + box[3]) / 2), label, font=fm,
+                   fill='black' if lit else (80, 80, 90) if empty else acc if tonic else 'white')
+            continue
+        label = st.sound_name(pad)
+        while label and d.textlength(label + tag, font=f) > 88:
+            label = label[:-1]
+        label += tag
+        d.text((x + 58 - d.textlength(label, font=f) / 2, y + 8), label, font=f,
                fill='black' if chosen else (110, 110, 110) if silent else 'white')
     vals = st.params[(st.group, st.sound)]
     for i, name in enumerate(PARAMS):
@@ -2112,7 +2449,7 @@ def draw_scenes(st: State, half: int) -> Image.Image:
 
             def centered(txt, ty, f):
                 d.text((x + 55 - d.textlength(txt, font=f) / 2, ty), txt, font=f, fill=ink)
-            centered(f'S{idx + 1:02d}', y + 5, font(15))
+            centered(f'S{idx + 1:02d}' + (' LOCK' if sc and idx in st.scene_locked else ''), y + 5, font(15))
             if sc and st.scene_names[idx]:
                 centered(st.scene_names[idx], y + 26, font(12))   # nom court
             elif sc:                                   # groupes dont le pattern n'est pas le 1er
@@ -2129,6 +2466,7 @@ def draw_scenes(st: State, half: int) -> Image.Image:
         return img
     state = 'switching...' if waiting else ('playing' if st.playing else 'stopped')
     header(d, f'Scene {cur + 1:02d} {st.scene_names[cur]}' if cur is not None else 'No scene', state, acc)
+    softkey(d, st, 2, 'GRID', st.scene_grid)          # 7 : SCENE GRID (facon DAW Pulses)
     softkey(d, st, 3, 'NAME', st.name_edit is not None)
     combo = st.scenes[cur] if cur is not None and st.scenes[cur] else current_combo(st)
     for k, g in enumerate(GROUPS):                     # 16 groupes : 4 lignes de 4
@@ -2493,6 +2831,8 @@ def _draw_right(st: State) -> Image.Image:
         return draw_plugin(st, 1)
     if st.arranger_mode:
         return draw_arranger(st, 1)
+    if st.scene_grid and (st.pattern_mode or st.scene_mode) and st.name_edit is None:
+        return draw_scene_grid(st, 1)
     if st.pattern_mode:
         return draw_patterns(st, 1)
     if st.scene_mode:
@@ -2654,13 +2994,14 @@ def step_row(st: State, pad: int) -> int:
 
 def sound_for(st: State, pad: int) -> list:
     """Les notes a jouer tout de suite pour un pad frappe : [(son, note), ...]."""
-    if ('shift' in st.held or st.pattern_mode or st.scene_mode or st.arranger_mode
+    if ('shift' in st.held or st.pattern_mode or st.scene_mode
+            or (st.arranger_mode and 'select' in st.held)        # ARRANGER : SELECT + pad = scene
             or ({'mute', 'solo'} & st.held)                      # MUTE / SOLO + pad : rien ne joue
             or (st.plugin_mode and 'select' in st.held)
             or st.settings and st.set_tab in ('COLORS', 'STATUS')):
         return []                          # AUDIO / MIDI : les pads jouent (tester la sortie)
     if 'select' in st.held and not (st.pattern_mode or st.scene_mode or st.file_mode
-                                    or st.arranger_mode or st.plugin_mode):
+                                    or st.plugin_mode):
         return []                          # SELECT + pad : on choisit le son, rien ne joue
     if st.step_mode:                       # sans REC : on ecoute le son ; avec REC : seulement
         if not st.recording or st.grid[step_row(st, pad)][st.sound - 1] is None:   # en ajoutant
@@ -2962,20 +3303,26 @@ def handle(st: State, ev: tuple) -> None:
             else:
                 st.set_selected ^= {pad}
             return
-        if ({'mute', 'solo'} & st.held) and not (st.pattern_mode or st.scene_mode or st.arranger_mode):
+        if ({'mute', 'solo'} & st.held) and not (st.pattern_mode or st.scene_mode):
             key = (st.group, pad)                    # MUTE / SOLO + pad : le son du pad dans le groupe
             now = time.monotonic()
             shown = (st.plugin_mode or st.mixer or st.tracker16 or kb_tracker(st)
                      or (not st.melodic() and not st.step_mode))     # l'ecran montre deja l'etat
             if 'mute' in st.held:
                 st.sound_muted ^= {key}
+                sync_mutes(st)                       # V5i : coupe aussi ce qui joue deja
                 msg = f"Sound {pad:02d} {st.sound_name(pad)} " + ('muted' if key in st.sound_muted else 'on')
             else:
                 st.sound_solo ^= {key}
+                sync_mutes(st)
                 solo = sorted(k[1] for k in st.sound_solo if k[0] == st.group)
                 msg = ('Solo: ' + ', '.join(f'{k:02d}' for k in solo)) if solo else 'Solo off'
             if not shown:
                 st.toast = (msg, now + 2)
+            return
+        if ('duplicate' in st.held and 'shift' not in st.held
+                and not (st.pattern_mode or st.scene_mode or st.arranger_mode or st.file_mode)):
+            duplicate_pad(st, pad)                   # DUPLICATE + pad (source) + pad (cible) : copier le son
             return
         if st.file_mode:                             # FILE : les pads jouent, sans rien modifier
             if st.right_view == 'chords' and not st.step_mode:
@@ -2985,8 +3332,8 @@ def handle(st: State, ev: tuple) -> None:
             elif st.right_view == 'keyboard' and not st.step_mode:
                 st.held_notes[pad] = [(st.pad_note(pad), vel)]
             return
-        if st.arranger_mode:                         # ARRANGER : pad = ajouter la scene
-            arranger_pad(st, pad)
+        if st.arranger_mode and 'select' in st.held:  # ARRANGER : SELECT + pad = ajouter la scene
+            arranger_pad(st, pad)                    # (pad seul : le son joue, comme ailleurs)
             return
         if st.plugin_mode:                           # PLUG-IN : choisir le son / la selection
             if 'select' in st.held:
@@ -2996,6 +3343,13 @@ def handle(st: State, ev: tuple) -> None:
             else:
                 st.plugin_sel.clear()
             st.sound = pad
+            return
+        grid_plain = st.scene_grid and not ({'shift', 'erase', 'duplicate', 'select'} & st.held)
+        if st.pattern_mode and grid_plain:           # SCENE GRID : le pattern entre / sort de la scene
+            grid_pattern_pad(st, pad)
+            return
+        if st.scene_mode and grid_plain:             # SCENE GRID : choisir (et lancer) la scene
+            grid_scene_pad(st, pad)
             return
         if st.pattern_mode:                          # PATTERN : pads = patterns
             pattern_pad(st, pad, vel)
@@ -3103,6 +3457,9 @@ def handle(st: State, ev: tuple) -> None:
         elif 'tap' in st.held:                       # TAP tenu + molette : volume du metronome
             st.metro_vol = max(0, min(127, st.metro_vol + 3 * ev[1]))
             st.tap_turned = True
+        elif 'swing' in st.held:                     # SWING tenu + molette : swing (0-100 %, comme l'app)
+            st.swing = max(0, min(100, st.swing + ev[1]))
+            st.toast = (f'SWING {st.swing} %', time.monotonic() + 2)
         elif 'tempo' in st.held:                     # TEMPO tenu + molette : tempo au BPM pres
             st.bpm = max(40, min(240, st.bpm + ev[1]))
             st.taps.clear()
@@ -3147,6 +3504,8 @@ def handle(st: State, ev: tuple) -> None:
             st.toast = ('Metronome ON' if st.metro else 'Metronome OFF', time.monotonic() + 1.5)
         if name == 'nav_click' and not pressed:      # molette 4D relachee
             drag_release(st)
+        if name == 'duplicate':                      # DUPLICATE appuye / relache : nouvelle copie
+            st.dup_src = None
         if not pressed:
             return
         if st.settings and not st.set_confirm and settings_button(st, name):
@@ -3159,11 +3518,21 @@ def handle(st: State, ev: tuple) -> None:
                 open_settings(st)
             st.set_tab = 'MIDI'
             return
+        if st.mixer and not st.settings and name in ('screen_1', 'screen_2'):
+            if st.mix_fx and 'shift' in st.held:     # V5d : Shift = toute la chaine
+                fx_toggle_chain(st, 'MASTER' if name == 'screen_2' else st.fx_sel[0])
+            elif name == 'screen_2':                 # 2 : FX (effets en insert, V5b)
+                st.mix_fx = not st.mix_fx
+                st.mix_pan = False
+            elif st.mix_fx:                          # 1 : BYPASS de l'effet choisi
+                fx_toggle_bypass(st)
+            return
         if st.mixer and not st.settings and name in ('screen_3', 'screen_4'):
             if name == 'screen_4':                   # 4 : PAN (stereo) / volumes
                 st.mix_pan = not st.mix_pan
+                st.mix_fx = False
             else:                                    # 3 : retour au TRACKER
-                st.mixer = st.mix_pan = st.events_mode = False
+                st.mixer = st.mix_pan = st.mix_fx = st.events_mode = False
                 if st.right_view in ('keyboard', 'chords'):
                     st.trk_left = True
                 else:
@@ -3226,6 +3595,13 @@ def handle(st: State, ev: tuple) -> None:
             else:
                 st.name_edit, st.name_pos = ('group', st.group), 0
             return
+        if st.scene_mode and not st.settings and name == 'screen_7':   # 7 : SCENE GRID (marche / arret)
+            st.scene_grid = not st.scene_grid
+            if st.scene_grid:
+                st.grid_scene = st.scene_current if st.scene_current is not None else st.scene_bank * 16
+            st.toast = ('SCENE GRID on: SCENE + pad = scene, PATTERN + pad = in / out' if st.scene_grid
+                        else 'SCENE GRID off', time.monotonic() + 3)
+            return
         if (st.pattern_mode or st.scene_mode) and not st.settings and name == 'screen_8':   # 8 : NAME
             if st.name_edit:
                 st.name_edit = None
@@ -3242,12 +3618,21 @@ def handle(st: State, ev: tuple) -> None:
             g = letter + ('2' if st.group.endswith('2') else '')    # meme banque que le groupe choisi
             if st.scene_mode and 'select' in st.held:   # SCENE : SELECT + groupe = libre / fixe
                 scene_free_toggle(st, g)
+            elif 'erase' in st.held and not (st.pattern_mode or st.scene_mode or st.arranger_mode):
+                if 'shift' in st.held:               # V6d1 : SHIFT + ERASE + groupe (2 fois) : vider le groupe
+                    erase_group(st, g)
+                else:                                # ERASE seul : trop pres de PLAY / REC, rien
+                    st.toast = ('SHIFT + ERASE + group to delete it', time.monotonic() + 2)
             elif 'shift' in st.held and not ({'mute', 'solo'} & st.held) and not st.link_edit:
                 st.group = letter if g.endswith('2') else letter + '2'   # Shift + groupe : autre banque
+            elif 'duplicate' in st.held and not (st.pattern_mode or st.arranger_mode):
+                duplicate_group(st, g)               # DUPLICATE + groupe + groupe : copier le groupe
             elif 'mute' in st.held:                    # MUTE + groupe : couper / reactiver
                 st.muted ^= {g}
+                sync_mutes(st)                       # V5i : coupe aussi ce qui joue deja
             elif 'solo' in st.held:                  # SOLO + groupe(s) : n'ecouter que ceux-la
                 st.solo ^= {g}
+                sync_mutes(st)
             elif st.link_edit:                       # LINK : lier / delier ce groupe
                 st.link_toggle(g)
             else:
@@ -3321,6 +3706,14 @@ def handle(st: State, ev: tuple) -> None:
             st.step_manual = None
             st.next_row_time = time.monotonic()
         elif name == 'stop':
+            now_s = time.monotonic()                 # STOP deux fois de suite (1,5 s) : boucles SP coupees
+            double = now_s - getattr(st, 'last_stop', 0.0) < 1.5
+            st.last_stop = 0.0 if double else now_s
+            if double and st.sp_latched:
+                stop_sp_loops(st)
+                st.toast = ('LOOP SP stopped', now_s + 2)
+            elif st.sp_latched:
+                st.toast = ('STOP: Loop SP still playing (STOP again = stop them)', now_s + 3)
             st.playing = False
             st.countin = None
             reset_playback(st)
@@ -3363,7 +3756,7 @@ def handle(st: State, ev: tuple) -> None:
         elif name == 'mixer':                        # MIXER : ouvrir / fermer le mixeur
             st.mixer = not st.mixer
             st.mixer_page = 0
-            st.mix_pan = False
+            st.mix_pan = st.mix_fx = False
             if st.mixer:                             # les encodeurs vont au mixeur
                 st.plugin_mode = st.arranger_mode = st.file_mode = False
                 st.nr_menu = False
@@ -3486,6 +3879,19 @@ def handle(st: State, ev: tuple) -> None:
                 st.arp_dir = (st.arp_dir + n) % len(ARP_DIRS)
             elif n and i == 3:
                 st.arp_oct = max(-3, min(3, st.arp_oct + n))
+            return
+        if st.mixer and st.mix_fx:                   # MIXER > FX : l'encodeur du groupe choisit son effet
+            n = st.mix_knobs[i].steps(ev[2])
+            if n and i < 8:
+                g = fx_channels(st)[i]
+                if 'shift' in st.held:               # V5d : Shift + encodeur = changer sa place
+                    if st.fx_sel[0] == g:
+                        fx_move(st, g, st.fx_sel[1], st.fx_sel[1] + (1 if n > 0 else -1))
+                    else:
+                        st.fx_sel = (g, 0)
+                    return
+                cur = st.fx_sel[1] if st.fx_sel[0] == g else (0 if n > 0 else FX_SLOTS - 1) - n
+                st.fx_sel = (g, max(0, min(FX_SLOTS - 1, cur + n)))
             return
         if st.mixer:                                 # MIXER : un encodeur par voie
             n = (st.pan_knobs if st.mix_pan else st.mix_knobs)[i].steps(ev[2])
@@ -3764,6 +4170,122 @@ def pattern_pad(st: State, pad: int, vel: int) -> None:
         select_pattern(st, g, idx)
 
 
+def copy_sound(st: State, src: tuple, dst: tuple) -> None:
+    """Copie un son (sample, boucle, sens, synthe, enveloppe, volume, reglages) ; comme DAW Pulses."""
+    if src == dst:
+        return
+    for table in (st.samples, st.loops):
+        if src in table:
+            table[dst] = json.loads(json.dumps(table[src]))
+        else:
+            table.pop(dst, None)
+    st.reverse.discard(dst)
+    if src in st.reverse:
+        st.reverse.add(dst)
+    st.poly.pop(dst, None)
+    if src in st.poly:
+        st.poly[dst] = st.poly[src]
+    eff = st.eff_synth(*src)                         # le synthe reel (celui du pad depend du pad)
+    st.synth.pop(dst, None)
+    if st.eff_synth(*dst) != eff:
+        st.synth[dst] = eff
+    st.env[dst] = dict(st.env[src])
+    st.sound_vol[dst] = st.sound_vol[src]
+    st.params[dst] = list(st.params[src])
+    for table in (st.sound_links, st.sound_cuts):   # sons lies et coupures suivent le son
+        if src in table:
+            table[dst] = list(table[src])
+        else:
+            table.pop(dst, None)
+
+
+def duplicate_pad(st: State, pad: int) -> None:
+    """DUPLICATE tenu : 1er pad = la source, pad suivant = la cible (aussi dans un autre groupe :
+    DUPLICATE + pad, groupe, pad)."""
+    now = time.monotonic()
+    src = st.dup_src
+    if not src or src[0] != 'sound':
+        st.dup_src = ('sound', st.group, pad)
+        st.toast = (f'Copy {st.group} {pad:02d} {st.sound_name(pad)} to ? (pad)', now + 3)
+        return
+    if (src[1], src[2]) == (st.group, pad):
+        return
+    copy_sound(st, (src[1], src[2]), (st.group, pad))
+    sync_samples(st)
+    st.dup_src = None
+    st.toast = (f'Sound {src[1]} {src[2]:02d} copied to {st.group} {pad:02d}', now + 2)
+
+
+def duplicate_group(st: State, g: str) -> None:
+    """DUPLICATE tenu : 1er groupe = la source, groupe suivant = la cible (16 sons, patterns,
+    volume). Avec un son en attente (DUPLICATE + pad) : le groupe s'ouvre pour choisir le pad."""
+    now = time.monotonic()
+    src = st.dup_src
+    if src and src[0] == 'sound':                    # son en attente : on va dans ce groupe
+        st.group = g
+        st.toast = (f'Copy {src[1]} {src[2]:02d} to group {g}: pad ?', now + 3)
+        return
+    if not src:
+        st.dup_src = ('group', g)
+        st.toast = (f'Copy group {g} to ? (group)', now + 3)
+        return
+    if src[1] == g:
+        return
+    snapshot(st)
+    for s in range(1, 17):
+        copy_sound(st, (src[1], s), (g, s))
+        for table in (st.sound_links, st.sound_cuts):   # vise son propre groupe : vise le nouveau
+            if (g, s) in table:
+                table[(g, s)] = [(g if x == src[1] else x, y) for x, y in table[(g, s)]]
+    st.patterns[g] = [None if p is None else json.loads(json.dumps(p)) for p in st.patterns[src[1]]]
+    st.pat_index[g] = st.pat_index[src[1]]
+    st.group_vol[g] = st.group_vol[src[1]]
+    st.kit_names[g] = st.kit_names[src[1]]
+    sync_samples(st)
+    st.dup_src = None
+    st.toast = (f'Group {src[1]} copied to {g}', now + 2)
+
+
+def erase_group(st: State, g: str) -> None:
+    """V6d1 : SHIFT + ERASE tenus + groupe, deux fois de suite (3 s) : le groupe redevient vide, comme
+    Delete Group dans DAW Pulses (16 sons, patterns, volume, nom du kit, effets, mute / solo)."""
+    now = time.monotonic()
+    ask = st.erase_ask
+    if not ask or ask[0] != g or now > ask[1]:       # 1er appui : demander confirmation
+        st.erase_ask = (g, now + 3)
+        st.toast = (f'DELETE GROUP {g}? press {g} again', now + 3)
+        return
+    st.erase_ask = None
+    for s in range(1, 17):
+        snd = (g, s)
+        for table in (st.samples, st.loops, st.poly, st.sound_links, st.sound_cuts):
+            table.pop(snd, None)
+        st.reverse.discard(snd)
+        st.sound_muted.discard(snd)
+        st.synth[snd] = 0                            # aucun instrument (comme « None »)
+        st.env[snd] = default_env(s)
+        st.sound_vol[snd] = 100
+        st.params[snd] = [100, 64, 64, 90]
+        st.fx[sound_chain(g, s)] = [None] * FX_SLOTS
+        st.fx_off[sound_chain(g, s)] = False
+    st.fx[g] = [None] * FX_SLOTS
+    st.fx_off[g] = False
+    st.patterns[g] = [None] * PAT_SLOTS
+    st.patterns[g][0] = new_pattern(16)
+    st.pat_index[g] = 0
+    st.grids[g] = st.patterns[g][0]['grid']
+    st.pat_queue.pop(g, None)
+    st.group_vol[g] = 100
+    st.kit_names[g] = ''
+    st.muted.discard(g)
+    st.solo.discard(g)
+    if g == st.group:
+        st.cursor = min(st.cursor, st.length - 1)
+    sync_samples(st)
+    sync_mutes(st)
+    st.toast = (f'Group {g} erased', now + 2)
+
+
 def pattern_function(st: State, pad: int) -> None:
     """Mode PATTERN, Shift + pad (serigraphie MK3) sur le pattern choisi du groupe : 1 / 3
     annuler, 2 / 4 refaire, 9 Clear, 11 Copy, 12 Paste, 13 / 14 demi-ton, 15 / 16 octave
@@ -3823,6 +4345,9 @@ def scene_function(st: State, pad: int) -> None:
         st.toast = ('Choose a scene first', now + 2)
         return
     label = f'S{cur + 1:02d}'
+    if pad in (9, 12) and cur in st.scene_locked:     # verrouillee : ni coller, ni effacer
+        st.toast = (f'{label} is locked', now + 2)
+        return
     if pad == 11 and st.scenes[cur]:
         st.clip_scene = (dict(st.scenes[cur]), st.scene_names[cur])
         st.toast = (f'{label} copied', now + 2)
@@ -3886,19 +4411,35 @@ def project_data(st: State) -> dict:
                          'cells': cells})
         groups[g] = {'patterns': pats, 'current': st.pat_index[g], 'off': g in st.pat_off,
                      'name': st.group_names[g],
+                     **({'fx': fx_list(st, g)} if any(st.fx[g]) else {}),
+                     **({'fx_off': True} if any(st.fx[g]) and st.fx_off[g] else {}),
                      'volume': st.group_vol[g], 'pan': st.group_pan[g], 'key': st.keys[g],
                      'kit': st.kit_names[g],
                      'sounds': {str(s): {'volume': st.sound_vol[(g, s)], 'params': st.params[(g, s)],
                                          'envelope': st.env[(g, s)],
                                          **({'sample': st.samples[(g, s)]} if (g, s) in st.samples else {}),
+                                         **({'loop': st.loops[(g, s)]} if (g, s) in st.loops else {}),
+                                         **({'reverse': True} if (g, s) in st.reverse else {}),
+                                         **({'polyphony': st.poly[(g, s)]} if st.poly.get((g, s), 4) != 4 else {}),
+                                         **({'links': [f'{x}-{y:02d}' for x, y in st.sound_links[(g, s)]]}
+                                            if st.sound_links.get((g, s)) else {}),
+                                         **({'cuts': [f'{x}-{y:02d}' for x, y in st.sound_cuts[(g, s)]]}
+                                            if st.sound_cuts.get((g, s)) else {}),
                                          **({'synth': SYNTHS[st.synth[(g, s)] - 1] if st.synth[(g, s)] else 'None'}
-                                            if (g, s) in st.synth else {})}
+                                            if (g, s) in st.synth else {}),
+                                         **({'fx': fx_list(st, sound_chain(g, s))}      # V5g
+                                            if any(st.fx[sound_chain(g, s)]) else {}),
+                                         **({'fx_off': True} if any(st.fx[sound_chain(g, s)])
+                                            and st.fx_off[sound_chain(g, s)] else {})}
                                 for s in range(1, 17)}}
-    scenes = [{'index': i, 'name': st.scene_names[i], 'groups': sc}
+    scenes = [{'index': i, 'name': st.scene_names[i], 'groups': sc,
+               **({'locked': True} if i in st.scene_locked else {})}
               for i, sc in enumerate(st.scenes) if sc]
     return {'format': 'fuzzy-proto', 'version': PROJECT_VERSION, 'name': st.project_name,
-            'bpm': st.bpm, 'master': st.master, 'linked': sorted(st.linked),
+            'bpm': st.bpm, 'swing': st.swing, 'master': st.master, 'linked': sorted(st.linked),
             'groups': groups, 'scenes': scenes,
+            **({'master_fx': fx_list(st, 'MASTER')} if any(st.fx['MASTER']) else {}),
+            **({'master_fx_off': True} if any(st.fx['MASTER']) and st.fx_off['MASTER'] else {}),
             'arrangement': st.arrangement, 'arr_loop': st.arr_loop, 'song_mode': st.arr_on}
 
 
@@ -3969,9 +4510,12 @@ def load_project(st: State, name: str) -> None:
     st.redo_stack.clear()
     reset_playback(st)
     st.bpm = int(data.get('bpm', 120))
+    st.swing = max(0, min(100, int(data.get('swing', 0))))
     st.master = int(data.get('master', st.master))
     st.linked = set(data.get('linked', [])) & set(GROUPS)
     st.project_name = data.get('name', name)
+    st.fx['MASTER'] = read_fx(data.get('master_fx'))   # effets du master (V5b)
+    st.fx_off['MASTER'] = bool(data.get('master_fx_off', False))   # V5d
     for g in GROUPS:
         gd = data.get('groups', {}).get(g, {})
         st.patterns[g] = [None] * PAT_SLOTS
@@ -3994,10 +4538,17 @@ def load_project(st: State, name: str) -> None:
         st.group_vol[g] = gd.get('volume', 100)
         st.group_pan[g] = gd.get('pan', 64)
         st.group_names[g] = gd.get('name', '')
+        if isinstance(gd.get('hue'), int) and 1 <= gd['hue'] <= 16:   # couleur choisie dans DAW Pulses
+            st.group_hue[g] = gd['hue']
         st.kit_names[g] = gd.get('kit', '')
+        st.fx[g] = read_fx(gd.get('fx'))               # effets en insert (V5b)
+        st.fx_off[g] = bool(gd.get('fx_off', False))   # V5d : chaine court-circuitee
         for snd in range(1, 17):
             st.samples.pop((g, snd), None)
             st.synth.pop((g, snd), None)
+            st.loops.pop((g, snd), None)
+            st.reverse.discard((g, snd))
+            st.poly.pop((g, snd), None)
         if gd.get('key'):
             st.keys[g].update(gd['key'])
         for s, sd in gd.get('sounds', {}).items():
@@ -4008,15 +4559,39 @@ def load_project(st: State, name: str) -> None:
                                    'release': int(e.get('release', 150))}
             if sd.get('sample'):
                 st.samples[(g, int(s))] = sd['sample']
+            if sd.get('reverse'):                         # a l'envers (DAW Pulses)
+                st.reverse.add((g, int(s)))
+            for key, table in (('links', st.sound_links), ('cuts', st.sound_cuts)):   # DAW Pulses
+                lst = []
+                for v in sd.get(key) or []:
+                    gx, _, sx = str(v).partition('-')
+                    if gx in GROUPS and sx.isdigit() and 1 <= int(sx) <= 16:
+                        lst.append((gx, int(sx)))
+                if lst:
+                    table[(g, int(s))] = lst
+                else:
+                    table.pop((g, int(s)), None)
+            if sd.get('polyphony'):                       # polyphonie (DAW Pulses)
+                st.poly[(g, int(s))] = max(1, min(16, int(sd['polyphony'])))
+            if isinstance(sd.get('loop'), dict):         # boucle reglee dans DAW Pulses
+                st.loops[(g, int(s))] = {'on': bool(sd['loop'].get('on')),
+                                         'start': float(sd['loop'].get('start', 0)),
+                                         'end': float(sd['loop'].get('end', 1)),
+                                         **({'sp': True} if sd['loop'].get('sp') else {})}
+            st.fx[sound_chain(g, int(s))] = read_fx(sd.get('fx'))        # effets du son (V5g)
+            st.fx_off[sound_chain(g, int(s))] = bool(sd.get('fx_off', False))
             if sd.get('synth') in SYNTHS:
                 st.synth[(g, int(s))] = SYNTHS.index(sd['synth']) + 1
             elif sd.get('synth') == 'None':
                 st.synth[(g, int(s))] = 0
     st.scenes = [None] * PAT_SLOTS
     st.scene_names = [''] * PAT_SLOTS
+    st.scene_locked = set()
     for sd in data.get('scenes', []):
         st.scenes[sd['index']] = dict(sd.get('groups', {}))
         st.scene_names[sd['index']] = sd.get('name', '')
+        if sd.get('locked'):
+            st.scene_locked.add(sd['index'])
     st.scene_current = None
     st.arrangement = [{'scene': int(e['scene']), 'repeats': float(e.get('repeats', 1)),
                        **({'bars': float(e['bars'])} if e.get('bars') else {})}
@@ -4045,6 +4620,7 @@ def new_project(st: State) -> None:
     st.pat_off.clear()
     st.scenes = [None] * PAT_SLOTS
     st.scene_names = [''] * PAT_SLOTS
+    st.scene_locked = set()
     st.scene_current = None
     st.arrangement, st.arr_on, st.arr_sel = [], False, 0
     existing = set(list_projects())
@@ -4370,7 +4946,7 @@ def draw_arranger(st: State, half: int) -> Image.Image:
     else:
         d.text((12, 34), 'SONG mode ON: PLAY follows the song' if st.arr_on
                else 'SONG mode OFF: scenes are played by hand', font=font(14), fill='white')
-    lines = ['Pads: add a scene after the selected entry',
+    lines = ['SELECT + pad: add a scene after the selected entry',
              '(< > : scene bank).  ERASE: remove the entry.',
              'DUPLICATE: double the entry.',
              'SONG: on / off.  GO: play from the selected entry.',
@@ -4456,6 +5032,7 @@ def plugin_knob(st: State, i: int, delta: int) -> None:
         mode = ENV_MODES[(ENV_MODES.index(first['mode']) + n) % len(ENV_MODES)]
         for s in targets:
             st.env[(st.group, s)]['mode'] = mode
+        sync_samples(st)                             # V5f : AUDIO recharge le son en entier
     else:
         k = min(range(len(RELEASES)), key=lambda j: abs(RELEASES[j] - first['release']))
         rel = RELEASES[max(0, min(len(RELEASES) - 1, k + n))]
@@ -4539,6 +5116,7 @@ def draw_plugin(st: State, half: int) -> Image.Image:
                font=font(12), fill=(170, 170, 170))
     lines = ['ONE-SHOT: plays to its end. ADSR: holds the note,',
              'then fades out with the release.',
+             'AUDIO: long file played whole. AUDIO-SP: press = on / off.',
              'SELECT + pads: several sounds at once.',
              'KIT: 16 samples on the pads.  SYNTH: a synth sound.']
     for k, line in enumerate(lines):
@@ -4547,7 +5125,7 @@ def draw_plugin(st: State, half: int) -> Image.Image:
 
 
 # --- EVENTS : vue piano roll de la piste choisie ---------------------------------------
-PR_ZOOMS = (16, 32, 48, 64)                           # lignes visibles
+PR_ZOOMS = (16, 32, 48, 64, 128, 256)                 # lignes visibles
 PR_ROWS = 18                                          # hauteurs visibles (demi-tons)
 
 
@@ -4705,6 +5283,98 @@ def launch_scene(st: State, idx: int) -> None:
     st.scene_current = idx
 
 
+def grid_scene_pad(st: State, pad: int) -> None:
+    """SCENE GRID, mode SCENE : le pad choisit la scene (pleine : elle se lance aussi)."""
+    idx = st.scene_bank * 16 + pad - 1
+    st.grid_scene = idx
+    if st.scenes[idx]:
+        launch_scene(st, idx)
+    else:
+        st.toast = (f'S{idx + 1:02d} empty: PATTERN + pad to fill it', time.monotonic() + 2)
+
+
+def grid_pattern_pad(st: State, pad: int) -> None:
+    """SCENE GRID, mode PATTERN : le pattern du groupe choisi entre dans la derniere scene choisie
+    (il remplace l'ancien de ce groupe : un seul par groupe et par scene) ou en sort s'il y est."""
+    g, idx, si = st.group, st.pat_bank * 16 + pad - 1, st.grid_scene
+    now = time.monotonic()
+    if st.scenes[si] and si in st.scene_locked:      # verrouillee : essai en live, la scene ne change pas
+        if st.patterns[g][idx] is None:
+            st.toast = (f'Pattern {idx + 1} is empty', now + 2)
+            return
+        on = st.pat_index[g] == idx and g not in st.pat_off and g not in st.pat_queue
+        set_off(st, g) if on else select_pattern(st, g, idx)
+        st.toast = (f"LIVE {g} {'off' if on else idx + 1} (S{si + 1:02d} locked)", now + 2)
+        return
+    if st.patterns[g][idx] is None:                  # pad vide : un nouveau pattern vide
+        st.patterns[g][idx] = new_pattern(pattern_length(st, g))
+    sc = st.scenes[si] if st.scenes[si] else {x: OFF for x in GROUPS}   # scene vide : tout se tait
+    out = sc.get(g) == idx
+    sc[g] = OFF if out else idx
+    st.scenes[si] = sc
+    if st.scene_current == si:                       # la scene qui joue : on l'entend tout de suite
+        set_off(st, g) if out else select_pattern(st, g, idx)
+    name = st.patterns[g][idx].get('name') or f'Pattern {idx + 1}'
+    st.toast = (f"S{si + 1:02d} {g} {'out' if out else 'in'}: {name}", now + 2)
+
+
+def draw_scene_grid(st: State, half: int) -> Image.Image:
+    """SCENE GRID sur les 2 ecrans : en haut 8 scenes de la banque par ecran (la choisie vive),
+    au milieu 4 groupes par ecran avec leurs patterns (dans la scene : couleur ; sinon gris),
+    en bas les groupes et leur nom."""
+    acc = group_rgb(st)
+    img = Image.new('RGB', (W, H), (10, 10, 14))
+    d = ImageDraw.Draw(img)
+    si = st.grid_scene
+    sc = st.scenes[si]
+    if half == 0:
+        header(d, f"SCENE GRID  S{si + 1:02d} {st.scene_names[si] if sc else '(empty)'}",
+               'PATTERN + pad: in / out', acc)
+    else:
+        header(d, f'Bank {st.scene_bank + 1}/{PAT_BANKS}', 'SCENE + pad: scene   7: GRID off', acc)
+    for k in range(8):                               # scenes de la banque : 8 par ecran
+        idx = st.scene_bank * 16 + half * 8 + k
+        x, y = 4 + k * 59, 30
+        if idx == si:
+            rounded(d, (x, y, x + 55, y + 20), fill=acc, r=4)
+        elif st.scenes[idx]:
+            rounded(d, (x, y, x + 55, y + 20), fill=shade(acc, 0.3), r=4)
+        else:
+            rounded(d, (x, y, x + 55, y + 20), outline=(50, 50, 60), r=4)
+        ink = 'black' if idx == si else ('white' if st.scenes[idx] else (90, 90, 100))
+        txt = ('>' if idx == st.scene_current else '') + f'S{idx + 1}' + ('*' if idx in st.scene_locked else '')
+        d.text((x + 28 - d.textlength(txt, font=font(12)) / 2, y + 3), txt, font=font(12), fill=ink)
+    bank = GROUPS[8:] if st.group.endswith('2') else GROUPS[:8]
+    for c in range(4):                               # 4 groupes par ecran
+        g = bank[half * 4 + c]
+        color = hue_rgb(st.group_hue[g])
+        x = 4 + c * 119
+        pats = [i for i in range(PAT_SLOTS) if st.patterns[g][i]]
+        member = sc.get(g) if sc else None
+        first = 0
+        if member in pats and pats.index(member) >= 8:   # le pattern de la scene reste visible
+            first = pats.index(member) - 7
+        for row, i in enumerate(pats[first:first + 8]):
+            y = 56 + row * 21
+            on = member == i
+            rounded(d, (x, y, x + 113, y + 18), fill=color if on else (40, 40, 48), r=4)
+            name = st.patterns[g][i].get('name') or f'Pattern {i + 1}'
+            d.text((x + 5, y + 2), name[:14], font=font(12), fill='black' if on else (150, 150, 160))
+        if sc and member is None:                    # libre dans cette scene : cadre pointille
+            for yy in range(56, 222, 8):
+                d.line((x, yy, x, yy + 3), fill=color)
+                d.line((x + 113, yy, x + 113, yy + 3), fill=color)
+        if len(pats) > first + 8:
+            d.text((x + 100, 222), '..', font=font(12), fill=(150, 150, 160))
+        chosen = g == st.group                       # en bas : le groupe et son nom
+        rounded(d, (x, 236, x + 113, 268), fill=color if chosen else (30, 30, 36), r=4)
+        d.text((x + 5, 238), g, font=font(13), fill='black' if chosen else color)
+        d.text((x + 5, 253), (st.group_names.get(g) or '')[:12], font=font(11),
+               fill='black' if chosen else (210, 210, 216))
+    toast_box(st, d, acc)
+    return img
+
+
 def scene_free_toggle(st: State, g: str) -> None:
     """Shift + groupe (mode SCENE) : dans la scene en cours, ce groupe devient libre (il garde
     son pattern quand on lance la scene) ou redevient fixe (pattern qu'il joue maintenant)."""
@@ -4721,6 +5391,9 @@ def scene_pad(st: State, pad: int) -> None:
     idx = st.scene_bank * 16 + pad - 1
     if 'shift' in st.held:                           # Shift + pad : serigraphie, scene choisie
         scene_function(st, pad)
+        return
+    if idx in st.scene_locked and st.scenes[idx] and ({'erase', 'duplicate', 'select'} & st.held):
+        st.toast = (f'S{idx + 1:02d} is locked', time.monotonic() + 2)   # verrouillee : se lance seulement
         return
     if 'erase' in st.held:
         st.scenes[idx] = None
@@ -4755,6 +5428,8 @@ def name_target(st: State):
         if pat is None:
             return None
         return pat.get('name', ''), lambda v: pat.__setitem__('name', v)
+    if t[1] in st.scene_locked:                      # verrouillee : nom fixe
+        return None
     return st.scene_names[t[1]], lambda v: st.scene_names.__setitem__(t[1], v)
 
 
@@ -4901,13 +5576,16 @@ def tick(st: State) -> bool:
             dur = 60 / st.bpm / 4
             at = st.next_row_time                           # heure prevue de cette ligne
             nxt = (row + 1) % pattern_length(st, g)
+            swing = st.swing / 100 * 0.5 * dur              # SWING : les lignes impaires un peu plus tard
+            here = swing if st.playhead % 2 == 1 else 0
+            later = swing if (st.playhead + 1) % 2 == 1 else 0
             for t in range(16):                             # toutes les pistes
                 cell = st.grids[g][row][t]
                 if cell and cell_off(cell) >= 0:            # a l'heure ou en retard
-                    schedule_cell(st, g, t, cell, at + cell_off(cell) / TIMING * dur, now)
+                    schedule_cell(st, g, t, cell, at + cell_off(cell) / TIMING * dur + here, now)
                 early = st.grids[g][nxt][t]                 # ligne suivante, en avance
                 if early and cell_off(early) < 0:
-                    schedule_cell(st, g, t, early, at + (1 + cell_off(early) / TIMING) * dur, now)
+                    schedule_cell(st, g, t, early, at + (1 + cell_off(early) / TIMING) * dur + later, now)
         if st.metro and st.playhead % 4 == 0:              # TAP : un coup par temps, accent sur la mesure
             click(st, st.playhead % 16 == 0)
         st.playhead += 1
@@ -4921,7 +5599,7 @@ def tick(st: State) -> bool:
 # Retro-eclairage des boutons (rapport 0x80, 63 octets) - emplacements et
 # niveaux repris du pilote r22yb3m (MIT). Boutons mono : 4 = doux, 7 = vif.
 # Groupes A-H : couleurs de la palette NI, (douce, vive) pour chaque groupe.
-BUTTON_SLOTS = {'fixed_vel': 45, 'plug_in': 1, 'events': 52, 'arranger': 2, 'file': 8, 'select': 55, 'restart': 37, 'pattern': 51, 'scene': 50, 'duplicate': 54, 'erase': 38, 'tempo': 23, 'play': 41, 'rec': 42, 'stop': 43, 'shift': 44, 'pad_mode': 46, 'keyboard': 47,
+BUTTON_SLOTS = {'swing': 21, 'fixed_vel': 45, 'plug_in': 1, 'events': 52, 'arranger': 2, 'file': 8, 'select': 55, 'restart': 37, 'pattern': 51, 'scene': 50, 'duplicate': 54, 'erase': 38, 'tempo': 23, 'play': 41, 'rec': 42, 'stop': 43, 'shift': 44, 'pad_mode': 46, 'keyboard': 47,
                 'chords': 48, 'step': 49, 'nav_prev': 6, 'nav_next': 7,
                 'mute': 57, 'solo': 56,
                 'mixer': 3, 'volume': 20,  # MIXER / VOLUME : emplacements supposes (21 = SWING)
@@ -4950,6 +5628,27 @@ HUE_RGB = [(230, 30, 60), (235, 35, 25), (252, 95, 0), (250, 150, 30), (245, 180
            (60, 60, 235), (85, 55, 240), (105, 55, 240), (230, 40, 225), (240, 60, 150),
            (240, 20, 70)]
 SETTINGS_FILE = Path(__file__).with_name('fuzzy_settings.json')
+
+
+def load_hardware() -> dict:
+    """Settings > Hardware de DAW Pulses (fichier partage) : courbe des pads, velocite
+    minimale, luminosite des boutons (0 faible, 1 normale, 2 forte, 3 maximale)."""
+    home = os.path.expanduser('~' + os.environ['SUDO_USER']) if os.environ.get('SUDO_USER') else os.path.expanduser('~')
+    hw = {'curve': 0.5, 'min_velocity': 1, 'brightness': 1}
+    try:
+        data = json.loads(Path(home, '.config', 'fuzzy-turtle', 'hardware.json').read_text())
+        hw['curve'] = min(3.0, max(0.2, float(data.get('curve', 0.5))))
+        hw['min_velocity'] = min(127, max(1, int(data.get('min_velocity', 1))))
+        hw['brightness'] = min(3, max(0, int(data.get('brightness', 1))))
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return hw
+
+
+HARDWARE = load_hardware()
+# niveaux (doux, vif, ecran repos, ecran actif) ; normale = valeurs ci-dessus
+BTN_DIM, BTN_BRIGHT, SCREEN_IDLE, SCREEN_ACTIVE = ((2, 5, 6, 25), (BTN_DIM, BTN_BRIGHT, SCREEN_IDLE, SCREEN_ACTIVE),
+                                                   (8, 24, 24, 90), (16, 64, 40, 127))[HARDWARE['brightness']]
 # Vitesses (notes par temps) ; T = triolet
 NR_RATES = [('1/4', 1), ('1/4T', 1.5), ('1/8', 2), ('1/8T', 3), ('1/16', 4), ('1/16T', 6),
             ('1/32', 8), ('1/32T', 12)]
@@ -4959,7 +5658,7 @@ ARP_DIRS = ['Up', 'Down', 'Up&Down', 'Down&Up', 'Random']
 def available_buttons(st: State) -> set:
     """Boutons qui ont une fonction dans le mode en cours (les autres restent eteints)."""
     on = {'play', 'rec', 'stop', 'shift', 'pad_mode', 'keyboard', 'chords', 'step', 'mixer',
-          'volume', 'tempo', 'mute', 'solo', 'follow', 'note_repeat'}
+          'volume', 'swing', 'tempo', 'mute', 'solo', 'follow', 'note_repeat'}
     on.add('restart')                                  # RESTART : toujours possible
     on.add('tap')                                      # TAP : metronome
     on.add('file')                                     # FILE : projets ; Shift + FILE : enregistrer
@@ -4992,7 +5691,7 @@ def available_buttons(st: State) -> set:
                      'duplicate'}
     if st.pattern_mode or st.scene_mode:
         return on | {'nav_prev', 'nav_next', 'duplicate', 'erase', 'screen_8'} \
-            | ({'screen_7'} if st.pattern_mode else set()) \
+            | ({'screen_7'} if (st.pattern_mode or st.scene_mode) else set()) \
             | ({'select'} if st.scene_mode else set())     # 8 : NAME ; SELECT + groupe : FREE
     on.add('duplicate')                                # Shift + DUPLICATE : DOUBLE (pattern x 2)
     if kb_tracker(st):
@@ -5001,7 +5700,9 @@ def available_buttons(st: State) -> set:
     if st.step_mode or st.mixer:
         on |= {'nav_prev', 'nav_next'}                 # < > : pages STEP ou pages du mixeur
     if st.mixer:
-        on |= {'screen_3', 'screen_4'}                 # 3 TRACKER, 4 PAN
+        on |= {'screen_2', 'screen_3', 'screen_4'}     # 2 FX, 3 TRACKER, 4 PAN
+        if st.mix_fx:
+            on.add('screen_1')                         # 1 BYPASS
     if not st.mixer:
         on.add('screen_3')                             # TRACKER
         if st.right_view == 'keyboard' and not st.tracker16:
@@ -5021,7 +5722,7 @@ def button_frame(st: State) -> bytes:
     active = {'play': st.playing, 'rec': st.recording, 'stop': not st.playing,
               'shift': 'shift' in st.held, 'keyboard': st.right_view == 'keyboard',
               'pad_mode': not st.melodic(), 'chords': st.right_view == 'chords',
-              'step': st.step_mode, 'tempo': False, 'nav_prev': False, 'nav_next': False,
+              'step': st.step_mode, 'tempo': False, 'swing': st.swing > 0, 'nav_prev': False, 'nav_next': False,
               'pattern': st.pattern_mode, 'scene': st.scene_mode, 'select': False, 'file': st.file_mode,
               'arranger': st.arranger_mode or st.arr_on, 'plug_in': st.plugin_mode, 'events': st.events_mode, 'fixed_vel': False, 'restart': False, 'duplicate': False, 'erase': False,
               'mute': bool(st.muted), 'solo': bool(st.solo),
@@ -5029,11 +5730,12 @@ def button_frame(st: State) -> bytes:
               'screen_3': (st.set_tab in ('COLORS', 'KEYS')) if st.settings else
                           (not st.mixer and (st.tracker16 or kb_tracker(st))),
               'screen_8': (st.name_edit is not None) if (st.pattern_mode or st.scene_mode)
-                          else (st.user_edit and not st.settings), 'screen_7': st.link_edit,
+                          else (st.user_edit and not st.settings),
+              'screen_7': st.scene_grid if st.scene_mode else st.link_edit,
               'settings': st.settings, 'follow': st.follow,
               'midi_channel': st.settings and st.set_tab == 'MIDI',
               'screen_1': st.settings and st.set_tab == SET_TABS[0],
-              'screen_2': st.settings and st.set_tab == SET_TABS[1],
+              'screen_2': (st.set_tab == SET_TABS[1]) if st.settings else (st.mixer and st.mix_fx),
               'screen_4': (st.set_tab == SET_TABS[3]) if st.settings else (st.mixer and st.mix_pan),
               'note_repeat': st.nr_active, 'lock': st.nr_lock,
               'tap': st.metro or st.countin is not None,
@@ -5096,6 +5798,14 @@ def led_frame(st: State) -> bytes:
             idx = st.scene_bank * 16 + p - 1
             colors[p] = bright if idx == sel else (dim if st.scenes[idx] else 0)
         return pad_led_frame(colors)
+    if st.scene_grid and st.scene_mode:                # SCENE GRID : la scene choisie vive
+        return pad_led_frame({p: bright if st.scene_bank * 16 + p - 1 == st.grid_scene
+                              else dim if st.scenes[st.scene_bank * 16 + p - 1] else 0 for p in range(1, 17)})
+    if st.scene_grid and st.pattern_mode:              # SCENE GRID : dans la scene = vif
+        gsc = st.scenes[st.grid_scene] or {}
+        return pad_led_frame({p: bright if gsc.get(st.group) == st.pat_bank * 16 + p - 1
+                              else dim if st.patterns[st.group][st.pat_bank * 16 + p - 1] else 0
+                              for p in range(1, 17)})
     if st.scene_mode:                                  # SCENE : vide eteint, pleine douce,
         colors = {}                                    # en cours vive (clignote en attente)
         blink = int(now * 4) % 2 == 0
@@ -5159,7 +5869,10 @@ def led_frame(st: State) -> bytes:
             else:
                 colors[p] = 0
         return pad_led_frame(colors)
-    return pad_led_frame({p: (pad_pair(st, p)[0] if p == st.sound else 0)     # son vide : eteint
+    blink = int(now * 3) % 2 == 0                      # Loop SP en marche : le pad clignote
+    return pad_led_frame({p: (pad_pair(st, p)[1] if blink else pad_pair(st, p)[0])
+                          if any(k[0] == st.group and k[1] == p for k in st.sp_latched) else
+                          (pad_pair(st, p)[0] if p == st.sound else 0)     # son vide : eteint
                           if not st.instrument(st.group, p) and p not in st.down
                           else pad_pair(st, p)[1] if (p in st.down or st.flash.get(p, 0) > now
                                                    or p == st.sound or (st.group, p) in st.sound_solo)
@@ -5289,7 +6002,8 @@ def palette_mode(dev, screens, dec) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description='Fuzzy Turtle - mini DAW Pulses sur Maschine MK3')
     ap.add_argument('--preview', action='store_true', help='sans Maschine : enregistrer des PNG')
-    ap.add_argument('--curve', choices=CURVES, default='soft')
+    ap.add_argument('--curve', choices=CURVES, default=None,
+                    help='courbe des pads (sinon : Settings > Hardware de DAW Pulses, ou soft)')
     ap.add_argument('--no-sound', action='store_true',
                     help='ne pas demarrer le moteur audio (fuzzy_pad_sound)')
     ap.add_argument('--output', metavar='NOM',
@@ -5351,7 +6065,7 @@ def main() -> int:
         if 'dev' in locals():
             dev.close()
         return 1
-    dec = Decoder(CURVES[a.curve])
+    dec = Decoder(CURVES[a.curve] if a.curve else HARDWARE['curve'])
     if a.palette:
         return palette_mode(dev, screens, dec)
     if a.led_scan:
@@ -5375,10 +6089,28 @@ def main() -> int:
                 print(f'[maschine] pad {ev[1]} : relachement perdu, note arretee '
                       f'(plus grand ecart normal entre deux pressions : {dec.max_gap * 1000:.0f} ms)')
                 evs.append(ev)
+            if HARDWARE['min_velocity'] > 1:            # Settings > Hardware : velocite minimale
+                evs = [(e[0], e[1], max(e[2], HARDWARE['min_velocity'])) + tuple(e[3:]) if e[0] == 'pad_on' else e
+                       for e in evs]
             for ev in evs:
                 if ev[0] == 'pad_on':
                     # Lecture simple de l'etat, sans attendre le verrou (pris pendant le dessin)
                     notes = sound_for(st, ev[1])
+                    sp = [(snd, n) for snd, n in notes if is_loop_sp(st, st.group, snd)]
+                    if sp and len(notes) == 1 and not st.arp:   # Loop SP : un appui = marche / arret
+                        snd, note = sp[0]
+                        key = (st.group, snd, note)          # clavier : chaque note a sa boucle
+                        if key in st.sp_latched:
+                            release_notes(st, st.group, [(snd, st.sp_latched.pop(key))])
+                            for g2, s2 in st.sound_links.get((st.group, snd), []):   # ses sons lies s'arretent
+                                SOUND.send('/fuzzy/proto/cut', s2, GROUPS.index(g2))
+                        else:
+                            v = out_vel(st, st.group, snd, ev[2])
+                            if v:
+                                st.sp_latched[key] = note
+                                play_note(st, st.group, snd, v, note, -0.001)   # -1 ms : Loop SP
+                        events.put(ev)
+                        continue
                     old = st.held_play.get(ev[1])
                     if old and not st.arp:           # frappe sans relachement recu : on libere d'abord
                         release_notes(st, old[3], old[2])
@@ -5392,14 +6124,19 @@ def main() -> int:
                         notes = []
                     elif st.nr_active and notes:
                         st.nr_next = time.monotonic() + nr_interval(st)
+                    linked = []
                     for snd, note in notes:
                         v = out_vel(st, st.group, snd, ev[2])
                         if v:
-                            play_note(st, st.group, snd, v, note)   # moteur, ou MIDI OUT
+                            linked += play_note(st, st.group, snd, v, note)   # moteur, ou MIDI OUT
+                    if linked:
+                        st.link_held[ev[1]] = linked
                 elif ev[0] == 'pad_off':
                     held = st.held_play.pop(ev[1], None)
                     if held and not st.arp:
                         release_notes(st, held[3], held[2])
+                    for g2, s2, n2 in st.link_held.pop(ev[1], []):   # sons lies tenus
+                        release_notes(st, g2, [(s2, n2)])
                     if not dec.down and not st.held_play and not st.midi_held:
                         # plus aucun pad tenu : filet de securite, aucune note jouee en
                         # direct ne doit rester tenue (fins de note perdues quand on joue vite)

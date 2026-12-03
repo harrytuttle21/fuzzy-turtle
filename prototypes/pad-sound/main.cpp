@@ -53,6 +53,7 @@ std::atomic<bool> gRunning { true };
 // Evenement "pad frappe", transmis du lecteur HID au moteur audio sans verrou.
 constexpr int kPanic = -1;   // evenement special : couper toutes les voix
 constexpr int kLiveOff = -2; // evenement special : fin de toutes les notes jouees en direct (tenues)
+constexpr int kStopNotes = -3; // 03/12 : Stop : les notes du pattern qui ont une duree s'arretent
 
 struct PadEvent
 {
@@ -880,6 +881,14 @@ public:
                 rack.releaseUnheld();
                 continue;
             }
+            if (e.pad == kStopNotes)
+            {   // Stop : notes du pattern (duree programmee) coupees en 10 ms ; pads tenus, Loop SP et
+                // One-shot sans duree (batterie) continuent
+                for (auto& v : voices)
+                    if (v.active && v.gate > 0 && ! v.latched) v.release (sampleRate);
+                rack.stopScheduled();
+                continue;
+            }
             if (e.pad == kPanic)
             {
                 for (auto& v : voices)
@@ -1121,6 +1130,18 @@ public:
         }
         if (twoPass)
         {
+            // V6g : chaque piste qui sonne passe par son bus (avec ou sans effets) : on y mesure
+            // son vumetre, apres son volume et ses effets, avant de l'ajouter au master
+            std::array<bool, kMultiTracks> useBus = fxMulti;
+            for (int r = 0; r < readCount; ++r)
+            {
+                const int t = reads[(size_t) r].track;
+                if (! useBus[(size_t) t])
+                {
+                    useBus[(size_t) t] = true;
+                    multiBus[(size_t) t].clear (0, numSamples);
+                }
+            }
             for (int r = 0; r < readCount; ++r)          // V6b : le son des blocs du Multi
             {
                 const ClipRead& c = reads[(size_t) r];
@@ -1128,8 +1149,8 @@ public:
                 const double last = std::min ((double) data.getNumSamples() - 2, c.last);   // V6e : fin gardee
                 const float* d0 = data.getReadPointer (0);
                 const float* d1 = data.getReadPointer (data.getNumChannels() > 1 ? 1 : 0);
-                float* dl = fxMulti[(size_t) c.track] ? multiBus[(size_t) c.track].getWritePointer (0) : masterL;
-                float* dr = fxMulti[(size_t) c.track] ? multiBus[(size_t) c.track].getWritePointer (1) : masterR;
+                float* dl = multiBus[(size_t) c.track].getWritePointer (0);   // V6g : toujours le bus de la piste
+                float* dr = multiBus[(size_t) c.track].getWritePointer (1);
                 double pos = c.pos;                      // avant le point d'entree tant que le bloc n'a pas commence
                 for (int i = 0; i < numSamples; ++i, pos += c.step)
                 {
@@ -1192,17 +1213,21 @@ public:
             }
             for (int t = 0; t < kMultiTracks; ++t)       // V6b : effets de chaque piste du Multi
             {
-                if (! fxMulti[(size_t) t]) continue;
+                if (! useBus[(size_t) t]) continue;
                 float* ml = multiBus[(size_t) t].getWritePointer (0);
                 float* mr = multiBus[(size_t) t].getWritePointer (1);
-                rack.processChain (PluginRack::multiChain (t), ml, mr, numSamples);
+                if (fxMulti[(size_t) t])
+                    rack.processChain (PluginRack::multiChain (t), ml, mr, numSamples);
+                float peak = 0;
                 for (int i = 0; i < numSamples; ++i)
                 {
                     if (! std::isfinite (ml[i])) ml[i] = 0;   // un effet qui deraille ne casse pas tout
                     if (! std::isfinite (mr[i])) mr[i] = 0;
                     masterL[i] += ml[i];
                     masterR[i] += mr[i];
+                    peak = std::max (peak, std::max (std::abs (ml[i]), std::abs (mr[i])));
                 }
+                raiseMeter (multiMeters[(size_t) t], peak);   // V6g : vumetre de la piste
             }
             if (masterFx)
                 rack.processChain (PluginRack::kMasterChain, masterL, masterR, numSamples);
@@ -1243,6 +1268,7 @@ public:
 
     // Vumetres des sons (vue Sounds) : 16 groupes x 16 sons
     std::array<std::atomic<float>, 256> soundMeters {};
+    std::array<std::atomic<float>, kMultiTracks> multiMeters {};   // V6g : pistes du Multi
 
     // Vumetres : groupes A-H, A2-H2 puis master. Lus (et remis a zero) par le fil principal.
     std::array<std::atomic<float>, 17> meters {};
@@ -1599,6 +1625,11 @@ private:
             midi.setTransport (num (0) != 0, m.size() > 1 && m[1].isFloat32() ? m[1].getFloat32() : 120.0);
             return;
         }
+        if (address == "/fuzzy/proto/stop_notes")      // 03/12 : Stop du transport
+        {
+            queue.push ({ kStopNotes, 0, -1, juce::Time::getHighResolutionTicks() });
+            return;
+        }
         if (address == "/fuzzy/proto/off_live")        // plus aucun pad tenu
         {
             queue.push ({ kLiveOff, 0, -1, juce::Time::getHighResolutionTicks() });
@@ -1806,7 +1837,7 @@ int main (int argc, char* argv[])
         reader = std::thread (readPads, dev, std::ref (queue));
     int seen = 0, loops = 0, rescans = 0;
     double pluginRate = 0;
-    bool metersWereOn = false, soundMetersWereOn = false;
+    bool metersWereOn = false, soundMetersWereOn = false, multiMetersWereOn = false;
     while (gRunning.load())
     {
         // Mode OSC : l'appli (ou mk3_live.py) qui nous a lance a disparu (plantage) : on s'arrete,
@@ -2091,6 +2122,18 @@ int main (int argc, char* argv[])
             if (anySound || soundMetersWereOn)
                 sendUi (ms);
             soundMetersWereOn = anySound;
+            // V6g : les 16 pistes du Multi : /fuzzy/proto/multimeters
+            juce::OSCMessage mm ("/fuzzy/proto/multimeters");
+            bool anyMulti = false;
+            for (auto& m : engine.multiMeters)
+            {
+                const float v = m.exchange (0.0f);
+                anyMulti |= v > 0.0005f;
+                mm.addFloat32 (v);
+            }
+            if (anyMulti || multiMetersWereOn)
+                sendUi (mm);
+            multiMetersWereOn = anyMulti;
         }
 
         // Etat pour l'interface, deux fois par seconde

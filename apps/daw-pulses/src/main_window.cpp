@@ -445,6 +445,9 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     dbl->setShortcut (QKeySequence ("Ctrl+D"));
     auto* genAction = editMenu->addAction (tr ("Generate Notes..."), this, [this] { openGenerate(); });
     genAction->setShortcut (QKeySequence ("Ctrl+G"));
+    editMenu->addSeparator();                        // 03/12 : Quantize (Cmd+U est deja pris par la vue Sound)
+    editMenu->addAction (tr ("Quantize"), this, [this] { quantize (1.0); })->setShortcut (QKeySequence ("Ctrl+J"));
+    editMenu->addAction (tr ("Quantize 50 %"), this, [this] { quantize (0.5); })->setShortcut (QKeySequence ("Ctrl+Shift+J"));
 
     // Menu View : panneaux a montrer / cacher, vues (Default, Live, Mix, et les siennes)
     auto* viewMenu = menuBar()->addMenu (tr ("&View"));
@@ -522,6 +525,9 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
 
     // Menu Settings bien visible, une entree par page
     auto* settingsMenu = menuBar()->addMenu (tr ("&Settings"));
+    // Help en dernier, a sa place habituelle (il etait range juste apres File, on ne le trouvait pas)
+    menuBar()->removeAction (aboutMenu->menuAction());
+    menuBar()->addAction (aboutMenu->menuAction());
     settingsMenu->addAction (tr ("General..."), this, [this] { openSettings (-1); })->setMenuRole (QAction::NoRole);
     const QStringList pages { tr ("Audio..."), tr ("MIDI..."), tr ("Colors..."), tr ("Keys..."), tr ("Hardware..."), tr ("Plugins...") };
     for (int i = 0; i < pages.size(); ++i)
@@ -834,7 +840,12 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     connect (transport, &Transport::playingChanged, this, [this] (bool on)
     {
         if (! on)
+        {
             state.audition = -1;                     // fin de l'ecoute : tous les groupes rejouent
+            engine->stopNotes();                     // 03/12 : les notes longues du pattern s'arretent aussi
+            if (keyboardView)
+                keyboardView->clearFlashes();        // et le clavier de l'ecran s'eteint
+        }
         QTimer::singleShot (0, this, [this]          // Play / Stop des listes
         {
             if (patternManagerRefresh)
@@ -1196,6 +1207,48 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
             }
             return;
         }
+        // V6g : decompte avant REC : 4 3 2 1 en grand
+        if (countInBeat >= 0)
+        {
+            right.fill (fc::kBlack);
+            right.fillRect (0, 0, 480, 26, rgb (acc));
+            right.text (8, 5, "COUNT-IN", fc::kBlack);
+            const std::string n = std::to_string (std::max (1, 5 - countInBeat));
+            right.text (240 - fc::Canvas::textWidth (n, 8) / 2, 60, n, fc::kWhite, 8);
+            right.text (240 - fc::Canvas::textWidth ("REC", 2) / 2, 210, "REC", fc::Rgb { 230, 60, 60 }, 2);
+            return;
+        }
+        // V6g : onglet Multi a l'ecran : les volumes des 8 pistes que reglent les encodeurs
+        if (multiShown())
+        {
+            const int first = maschineShift ? 8 : 0;
+            right.fill (fc::kBlack);
+            right.fillRect (0, 0, 480, 26, rgb (acc));
+            right.text (8, 5, QString ("MULTI  tracks %1-%2  (Shift: %3-%4)").arg (first + 1).arg (first + 8)
+                                  .arg (first == 0 ? 9 : 1).arg (first == 0 ? 16 : 8).toStdString(), fc::kBlack);
+            for (int k = 0; k < 8; ++k)
+            {
+                const int t = first + k;
+                const int y = 32 + k * 30;
+                if (t >= state.multi.size())
+                {
+                    right.text (8, y + 6, QString ("%1  -").arg (t + 1, 2).toStdString(), fc::Rgb { 70, 70, 80 });
+                    continue;
+                }
+                const session::MultiTrack& tr = state.multi[t];
+                const bool hot = t == multiKnobTrack;
+                if (hot)
+                    right.fillRect (0, y, 480, 28, fc::Rgb { 44, 44, 56 });
+                right.text (8, y + 6, QString ("%1 %2").arg (t + 1, 2).arg (tr.name.left (12)).toStdString(),
+                            tr.mute ? fc::Rgb { 96, 136, 210 } : fc::kWhite);
+                const int bx = 150, bw = 180;
+                right.fillRect (bx, y + 10, bw, 8, fc::Rgb { 40, 40, 48 });
+                right.fillRect (bx, y + 10, bw * tr.volume / 127, 8, hot ? rgb (acc) : fc::Rgb { 150, 150, 165 });
+                right.fillRect (bx + bw * 100 / 127, y + 6, 1, 16, fc::Rgb { 120, 120, 130 });   // repere 100
+                right.text (bx + bw + 10, y + 6, MultiView::volumeText (tr.volume).toStdString(), hot ? rgb (acc) : fc::kWhite);
+            }
+            return;
+        }
         // Ecran droit : transport
         right.fill (fc::kBlack);
         right.fillRect (0, 0, 480, 26, rgb (acc));
@@ -1243,6 +1296,92 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     refreshEngine();
 }
 
+bool MainWindow::multiShown() const
+{
+    // isVisible : son onglet est le courant et son panneau est montre (un onglet cache = invisible)
+    return multiView && multiView->isVisible() && multiView->width() > 0;
+}
+
+void MainWindow::multiKnob (int index, int delta)
+{
+    // V6g : onglet Multi a l'ecran : encodeurs 1-8 = volume des pistes 1-8 (Shift : 9-16)
+    const int t = index + (maschineShift ? 8 : 0);
+    if (t < 0 || t >= state.multi.size())
+    {
+        toast (QString ("MULTI : no track %1").arg (t + 1));
+        return;
+    }
+    session::MultiTrack& tr = state.multi[t];
+    const int v = std::clamp (tr.volume + delta, 0, 127);
+    multiKnobTrack = t;
+    if (v != tr.volume)
+    {
+        tr.volume = v;
+        syncMultiTimeline();
+        multiView->update();
+    }
+    toast (QString ("%1 : %2").arg (tr.name, MultiView::volumeText (tr.volume)));
+    statusBar()->showMessage (tr.name + " : volume " + MultiView::volumeText (tr.volume), 2000);
+    if (maschine)
+        maschine->updateScreens();
+}
+
+void MainWindow::startCountIn()
+{
+    // V6g : decompte du metronome : 4 temps (le 1er accentue), puis l'enregistrement et la lecture
+    // demarrent ensemble. Pendant la lecture, REC arme directement (pas de decompte).
+    if (transport->playing())
+    {
+        recButton->setChecked (true);
+        return;
+    }
+    if (countInBeat >= 0)
+        return;                                       // deja en cours
+    {
+        const QSignalBlocker b (recButton);           // REC arme sans relancer le decompte
+        recButton->setChecked (true);
+    }
+    recArmed = true;
+    for (auto& t : takeSaved)
+        t = false;
+    countInBeat = 0;
+    countInTimer.setTimerType (Qt::PreciseTimer);
+    countInTimer.setInterval ((int) std::lround (60000.0 / std::max (20.0, transport->bpm())));
+    auto beat = [this]
+    {
+        if (countInBeat >= 4)
+        {
+            countInTimer.stop();
+            countInBeat = -1;
+            transport->play();                        // fin du 4e temps : REC + lecture
+            refreshMaschine();
+            return;
+        }
+        engine->click (countInBeat == 0, std::max (60, transport->metronomeVolume()));
+        const int shown = 4 - countInBeat;
+        statusBar()->showMessage (tr ("Count-in %1...").arg (shown), 1500);
+        toast (QString ("COUNT-IN %1").arg (shown));
+        ++countInBeat;
+        refreshMaschine();
+    };
+    countInTimer.disconnect();
+    connect (&countInTimer, &QTimer::timeout, this, beat);
+    beat();                                           // 1er temps tout de suite
+    countInTimer.start();
+}
+
+bool MainWindow::cancelCountIn()
+{
+    if (countInBeat < 0)
+        return false;
+    countInTimer.stop();
+    countInBeat = -1;
+    statusBar()->showMessage (tr ("Count-in cancelled"), 1500);
+    toast ("COUNT-IN CANCELLED");
+    refreshMaschine();
+    return true;
+}
+
 void MainWindow::paintKeyboardScreen (fc::Canvas& left, const QColor& acc) const
 {
     // V6f1 : ecran gauche de la Maschine en mode KEYBOARD (notes) ou CHORDS (accords)
@@ -1281,14 +1420,14 @@ void MainWindow::paintKeyboardScreen (fc::Canvas& left, const QColor& acc) const
         left.frameRect (x, y, 110, 50, tonic && ! lit ? rgb (acc) : rgb (acc.darker (150)));
         if (tonic && ! lit)                          // tonique : cadre double, comme les pads vifs
             left.frameRect (x + 1, y + 1, 108, 48, rgb (acc));
-        left.text (x + 3, y + 2, QString ("%1").arg (p, 2, 10, QChar ('0')).toStdString(),
+        left.text (x + 3, y + 2, QString ("%1").arg (p, 2, 10, QChar ('0')).toStdString(),   // numero du pad, petit
                    lit ? fc::Rgb { 40, 40, 40 } : fc::Rgb { 100, 100, 110 });
         if (label.isEmpty())
             label = "-";
         const std::string t = label.left (13).toStdString();
         const int scale = fc::Canvas::textWidth (t, 2) <= 104 ? 2 : 1;   // gros si ca tient
         const fc::Rgb ink = lit ? fc::kBlack : empty ? fc::Rgb { 80, 80, 90 } : tonic ? rgb (acc.lighter (130)) : fc::kWhite;
-        left.text (x + (110 - fc::Canvas::textWidth (t, scale)) / 2, y + (scale == 2 ? 17 : 21), t, ink, scale);
+        left.text (x + (110 - fc::Canvas::textWidth (t, scale)) / 2, y + (50 - 16 * scale) / 2, t, ink, scale);   // centre dans la case
     }
 }
 
@@ -1769,14 +1908,29 @@ QWidget* MainWindow::buildTransportBar()
     playButton = new QPushButton (QStringLiteral ("▶"));                    // lecture / pause
     playButton->setCheckable (true);
     playButton->setToolTip (tr ("Play / pause (space bar, Maschine: PLAY)"));
-    connect (playButton, &QPushButton::clicked, this, [this] (bool on) { on ? transport->play() : transport->pause(); });
+    connect (playButton, &QPushButton::clicked, this, [this] (bool on)
+    {
+        if (cancelCountIn())                          // V6g : PLAY pendant le decompte : on l'annule
+        {
+            playButton->setChecked (false);
+            return;
+        }
+        on ? transport->play() : transport->pause();
+    });
     auto* stop = new QPushButton (QStringLiteral ("■"));                     // arret
     stop->setToolTip (tr ("Stop and back to the beginning (Maschine: STOP)"));
-    connect (stop, &QPushButton::clicked, this, [this] { stopPressed(); });
+    connect (stop, &QPushButton::clicked, this, [this] { if (! cancelCountIn()) stopPressed(); });
     recButton = new QPushButton (QStringLiteral ("●"));                      // enregistrement
     recButton->setCheckable (true);
     recButton->setObjectName ("rec");
     recButton->setToolTip (tr ("Record (arms recording, used by the sequencer coming next)"));
+    connect (recButton, &QPushButton::clicked, this, [this] (bool on)   // V6g : clic sur REC, case Count-in cochee
+    {
+        if (on && countInBox && countInBox->isChecked() && ! transport->playing())
+            startCountIn();
+        else if (! on)
+            cancelCountIn();
+    });
     connect (recButton, &QPushButton::toggled, this, [this] (bool on)
     {
         recArmed = on;
@@ -1791,6 +1945,13 @@ QWidget* MainWindow::buildTransportBar()
     }
     for (auto* b : { restart, playButton, stop, recButton })
         row->addWidget (b);
+    countInBox = new QCheckBox (tr ("Count-in"));    // V6g : decompte de 4 temps avant d'enregistrer
+    countInBox->setFocusPolicy (Qt::NoFocus);
+    countInBox->setChecked (QSettings().value ("countIn", false).toBool());
+    countInBox->setToolTip (tr ("REC while stopped: 4 metronome beats (4 3 2 1), then recording and playback start together. "
+                                "Maschine: hold REC + press TAP. PLAY or STOP cancels."));
+    connect (countInBox, &QCheckBox::toggled, this, [] (bool on) { QSettings().setValue ("countIn", on); });
+    row->addWidget (countInBox);
     row->addSpacing (8);
 
     bpmBox = new QSpinBox;
@@ -2751,9 +2912,17 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
             toast ("DUPLICATE: source, then target");
         return;
     }
+    if (name == "rec")                               // V6g : tenu, pour REC + TAP (decompte)
+        maschine->setProperty ("recHeld", down);
     if (name == "tap")
     {
         maschine->setProperty ("tapHeld", down);
+        if (down && maschine->property ("recHeld").toBool())   // V6g : REC tenu + TAP : decompte 4 3 2 1
+        {
+            tapTurned = true;                         // le relache de TAP ne touche pas au metronome
+            startCountIn();
+            return;
+        }
         if (down)
             tapTurned = false;
         else if (! tapTurned)                         // TAP seul : metronome marche / arret
@@ -2777,13 +2946,29 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     if (false)
         ;
     else if (name == "play")
-        transport->playing() ? transport->pause() : transport->play();
+    {
+        if (! cancelCountIn())                        // V6g : PLAY pendant le decompte : annule
+            transport->playing() ? transport->pause() : transport->play();
+    }
     else if (name == "restart")
         restartPressed();
     else if (name == "rec")
-        recButton->toggle();
+    {
+        if (countInBeat >= 0)                         // REC pendant le decompte : on l'arrete, REC desarme
+        {
+            cancelCountIn();
+            recButton->setChecked (false);
+        }
+        else if (! recButton->isChecked() && countInBox && countInBox->isChecked() && ! transport->playing())
+            startCountIn();                           // V6g : case Count-in cochee : decompte
+        else
+            recButton->toggle();
+    }
     else if (name == "stop")
-        stopPressed();                               // Song : pause
+    {
+        if (! cancelCountIn())                        // V6g : STOP pendant le decompte : annule
+            stopPressed();                           // Song : pause
+    }
     else if (name.startsWith ("group_") && name.size() == 7)
     {
         const int i = name.at (6).toLatin1() - 'a';                // A-H ; Shift = A2-H2
@@ -2910,9 +3095,10 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
                 lastArea = Area::Pads;
                 break;
             }
-            if (w == patternView || w == pianoRoll)
+            if (w == patternView || w == pianoRoll || w == tracker || w == rollTracker || w == stepView)
             {
                 lastArea = Area::Pattern;
+                lastNoteViewRoll = w == pianoRoll;   // 03/12 : Quantize vise la vue cliquee
                 break;
             }
             if (w == songView || w == songSceneList)
@@ -3056,7 +3242,8 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
     }
     if (e->key() == Qt::Key_Space)
     {
-        transport->playing() ? transport->pause() : transport->play();
+        if (! cancelCountIn())                        // V6g : pendant le decompte, espace l'annule
+            transport->playing() ? transport->pause() : transport->play();
         return true;
     }
     if (activeTracker() && trackerKey (e))
@@ -4309,6 +4496,15 @@ QWidget* MainWindow::buildPianoRoll()
     connect (pianoRoll, &PianoRollView::aboutToEdit, this, [this] { remember (state.group); });
     connect (pianoRoll, &PianoRollView::edited, this, [this] { patternView->update(); });
     connect (pianoRoll, &PianoRollView::keyPressed, this, [this] (int pitch) { rollKeyHeld = true; playNote (pitch, state.velocity, true); });
+    connect (pianoRoll, &PianoRollView::menuRequested, this, [this] (const QPoint& at)   // 03/12 : clic droit
+    {
+        lastNoteViewRoll = true;
+        QMenu menu (this);
+        const bool sel = ! pianoRoll->selection().isEmpty();
+        menu.addAction (sel ? tr ("Quantize selection") : tr ("Quantize track"), this, [this] { quantizeNotes (1.0, true); });
+        menu.addAction (sel ? tr ("Quantize selection 50 %") : tr ("Quantize track 50 %"), this, [this] { quantizeNotes (0.5, true); });
+        menu.exec (at);
+    });
     connect (pianoRoll, &PianoRollView::keyReleased, this, [this] (int pitch) { playNote (pitch, 0, false); rollKeyHeld = false; liveCheck(); });
     // Barres de defilement et zoom (H = temps, V = hauteur des notes)
     auto* hBar = new QScrollBar (Qt::Horizontal);
@@ -4936,11 +5132,20 @@ void MainWindow::patternMenu (int row, int track, const QPoint& at)
             break;
     }
     menu.addSeparator();
+    // 03/12 : Quantize (la selection, sinon toute cette piste)
+    auto* quant = menu.addAction (tr ("Quantize"));
+    auto* quant50 = menu.addAction (tr ("Quantize 50 %"));
+    menu.addSeparator();
     auto* options = menu.addAction (tr ("Note Options..."));
     options->setEnabled (full);
     QAction* chosen = menu.exec (at);
     if (! chosen)
         return;
+    if (chosen == quant || chosen == quant50)
+    {
+        quantizeNotes (chosen == quant ? 1.0 : 0.5, false, track);
+        return;
+    }
     if (chosen == cut || chosen == copy)
         copySelection (chosen == cut);
     else if (chosen == pasteAction)
@@ -4959,6 +5164,83 @@ void MainWindow::patternMenu (int row, int track, const QPoint& at)
         fillFrame (chosen->data().toInt());
     else if (chosen == options)
         noteOptions (row, track);
+}
+
+int MainWindow::quantizeNotes (double amount, bool roll, int track)
+{
+    // Le decalage fin d'une note (en 1/24 de ligne, de -12 a +12) est ramene vers sa ligne :
+    // a 0 (100 %), ou a moitie (50 %). Un accord bouge d'un bloc (une case).
+    const int g = state.group;
+    const seq::Pattern p = sequencer.pattern (g);
+    QList<QPoint> cells;                              // x = piste, y = ligne
+    QString scope;
+    if (roll)
+    {
+        const int t = state.sound - 1;
+        QSet<int> rows;
+        for (const QPoint& n : pianoRoll->selection())   // x = ligne, y = note
+            rows.insert (n.x());
+        scope = rows.isEmpty() ? QString ("track %1").arg (state.sound.load(), 2, 10, QChar ('0'))
+                               : QString ("%1 selected").arg (rows.size());
+        for (int r = 0; r < p.length; ++r)
+            if (rows.isEmpty() || rows.contains (r))
+                cells << QPoint (t, r);
+    }
+    else
+    {
+        cells = patternView->selection();
+        if (cells.isEmpty())
+        {
+            const int t = track >= 0 ? track : patternView->selectedTrack();
+            scope = QString ("track %1").arg (t + 1, 2, 10, QChar ('0'));
+            for (int r = 0; r < p.length; ++r)
+                cells << QPoint (t, r);
+        }
+        else
+            scope = QString ("%1 selected").arg (cells.size());
+    }
+    int moved = 0;
+    bool remembered = false;
+    for (const QPoint& c : cells)
+    {
+        if (c.y() < 0 || c.y() >= p.length || c.x() < 0 || c.x() >= seq::kTracks)
+            continue;
+        seq::Cell cell = p.rows[(size_t) c.y()][(size_t) c.x()];
+        if (cell.empty() || cell.offset == 0)
+            continue;
+        if (! remembered)                             // Cmd+Z : avant la premiere note deplacee
+        {
+            remember (g);
+            remembered = true;
+        }
+        cell.offset = amount >= 1.0 ? 0 : (int) (cell.offset * (1.0 - amount));
+        sequencer.setCell (g, c.y(), c.x(), cell);
+        ++moved;
+    }
+    const QString pct = amount >= 1.0 ? "QUANTIZE" : "QUANTIZE 50%";
+    toast (moved > 0 ? QString ("%1 : %2 note(s), %3").arg (pct).arg (moved).arg (scope)
+                     : QString ("%1 : already on the grid (%2)").arg (pct, scope));
+    statusBar()->showMessage (moved > 0 ? tr ("Quantize %1 %: %2 note(s) moved (%3)").arg (amount >= 1.0 ? 100 : 50).arg (moved).arg (scope)
+                                        : tr ("Quantize: notes already on the grid (%1)").arg (scope), 3000);
+    if (moved > 0)
+    {
+        patternView->update();
+        pianoRoll->update();
+        if (tracker)
+            tracker->update();
+        if (rollTracker)
+            rollTracker->update();
+        if (stepView)
+            stepView->update();
+    }
+    return moved;
+}
+
+void MainWindow::quantize (double amount)
+{
+    // Le Piano Roll s'il est a l'ecran et que c'est la derniere vue de notes cliquee (ou la seule visible)
+    const bool roll = rollShown() && (lastNoteViewRoll || ! (patternShown() || trackerShown()));
+    quantizeNotes (amount, roll);
 }
 
 void MainWindow::fillFrame (int every)
@@ -5002,6 +5284,11 @@ void MainWindow::shiftPad (int pad)
     const bool twice = pad == lastShiftPad && now - lastShiftPadMs < 500;
     lastShiftPad = pad;
     lastShiftPadMs = now;
+    if (pad == 5 || pad == 6)                         // 03/12 : Quantize 100 % / 50 % : la selection de la
+    {                                                 // vue de notes a l'ecran, sinon toute la piste
+        quantize (pad == 5 ? 1.0 : 0.5);
+        return;
+    }
     if (pad == 1 || pad == 3 || pad == 2 || pad == 4)
     {
         undo (pad == 2 || pad == 4);
@@ -5063,20 +5350,8 @@ void MainWindow::shiftPad (int pad)
     const QString scope = twice ? " (track)" : "";
     switch (pad)
     {
-        case 5: case 6:                               // Quantize : timing fin a 0 (ou a moitie)
-        {
-            remember (state.group);
-            for (const QPoint& c : targets)
-            {
-                seq::Cell cell = p.rows[(size_t) c.y()][(size_t) c.x()];
-                if (cell.empty())
-                    continue;
-                cell.offset = pad == 5 ? 0 : cell.offset / 2;
-                sequencer.setCell (state.group, c.y(), c.x(), cell);
-            }
-            toast ((pad == 5 ? "QUANTIZE" : "QUANTIZE 50%") + scope);
-            break;
-        }
+        case 5: case 6:                               // Quantize (03/12 : comme le menu Edit, dans la vue a l'ecran)
+            break;                                    // (traite plus haut)
         case 7: case 8:
             moveCells (targets, pad == 7 ? -1 : 1, 0, false);
             toast ((pad == 7 ? "NUDGE <" : "NUDGE >") + scope);
@@ -5351,6 +5626,11 @@ void MainWindow::soundKnob (int index, int delta)
     if (arrangerMode && index >= 0 && index < 4)     // vue Song : entree, scene, repetitions, longueur
     {
         arrangerKnob (index, delta);
+        return;
+    }
+    if (! arrangerMode && index >= 0 && index < 8 && multiShown())   // V6g : Multi a l'ecran : volumes des pistes
+    {
+        multiKnob (index, delta);
         return;
     }
     const int g = state.group, snd = state.sound;

@@ -9,6 +9,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QDateTime>
 #include <QResizeEvent>
 #include <QWheelEvent>
 
@@ -47,6 +48,25 @@ MultiView::MultiView (session::State& state, QWidget* parent) : QWidget (parent)
     {
         scrollY = v;
         update();
+    });
+    // V6g : vumetres : ils redescendent doucement (et la crete tenue s'efface)
+    meterTimer.setInterval (50);
+    connect (&meterTimer, &QTimer::timeout, this, [this]
+    {
+        bool any = false;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        for (int t = 0; t < 16; ++t)
+        {
+            meterLevel[(size_t) t] *= 0.75f;
+            if (meterLevel[(size_t) t] < 0.001f)
+                meterLevel[(size_t) t] = 0;
+            if (now > holdUntil[(size_t) t])
+                meterHold[(size_t) t] = std::max (0.0f, meterHold[(size_t) t] * 0.9f - 0.001f);
+            any |= meterLevel[(size_t) t] > 0 || meterHold[(size_t) t] > 0;
+        }
+        update (QRect (0, 0, (int) kHeader, height()));      // seulement les en-tetes
+        if (! any)
+            meterTimer.stop();
     });
     // V6f : barre horizontale, sous les pistes : le temps, en centiemes de seconde
     hbar = new QScrollBar (Qt::Horizontal, this);
@@ -276,6 +296,77 @@ bool MultiView::clipAt (const QPointF& p, int& track, int& index) const
     return false;
 }
 
+// V6g : volume et vumetre ------------------------------------------------------------
+QString MultiView::volumeText (int volume)
+{
+    if (volume <= 0)
+        return QStringLiteral ("0 (-inf dB)");
+    const double db = 20.0 * std::log10 (volume / 100.0);
+    return QString ("%1 (%2%3 dB)").arg (volume).arg (db > 0.05 ? "+" : "").arg (db, 0, 'f', 1);
+}
+
+void MultiView::setMeters (const std::vector<float>& peaks)
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (int t = 0; t < 16 && t < (int) peaks.size(); ++t)
+    {
+        const float v = std::clamp (peaks[(size_t) t], 0.0f, 4.0f);
+        meterLevel[(size_t) t] = std::max (meterLevel[(size_t) t], v);
+        if (v >= meterHold[(size_t) t])
+        {
+            meterHold[(size_t) t] = v;
+            holdUntil[(size_t) t] = now + 800;         // crete tenue un court instant
+        }
+    }
+    if (! meterTimer.isActive())
+        meterTimer.start();
+    update (QRect (0, 0, (int) kHeader, height()));
+}
+
+QRectF MultiView::faderRect (int track) const
+{
+    // Sous la ligne M S R FX ; cache si la piste est trop basse pour lui (Zoom V petit)
+    const QRectF h = headerRect (track);
+    const double y = buttonRect (track, 0).bottom() + 5;
+    if (y + 8 > h.bottom() - 3)
+        return {};
+    return { h.left() + 10, y, h.width() - 10 - 20, 8 };
+}
+
+QRectF MultiView::meterRect (int track) const
+{
+    const QRectF h = headerRect (track);
+    return { h.right() - 9, h.top() + 4, 4, std::max (4.0, h.height() - 8) };
+}
+
+void MultiView::setVolumeAt (int track, double x)
+{
+    const QRectF r = faderRect (track);
+    if (r.isEmpty() || track < 0 || track >= trackCount())
+        return;
+    const int v = std::clamp ((int) std::lround ((x - r.left()) / r.width() * 127.0), 0, 127);
+    if (v == st.multi[track].volume)
+        return;
+    st.multi[track].volume = v;
+    update (headerRect (track).toAlignedRect());
+    emit trackVolumeChanged (track, false);
+}
+
+void MultiView::mouseDoubleClickEvent (QMouseEvent* e)
+{
+    const int t = trackAt (e->position().y());
+    if (t >= 0 && ! faderRect (t).isEmpty() && faderRect (t).adjusted (-4, -5, 4, 5).contains (e->position()))
+    {
+        st.multi[t].volume = 100;                            // double-clic : volume normal
+        volumeTrack = -1;
+        update();
+        emit trackVolumeChanged (t, true);
+        emit changed();
+        return;
+    }
+    mousePressEvent (e);
+}
+
 // V6e : un bord de bloc sous la souris ? (seulement si le bloc est assez large pour garder un milieu)
 int MultiView::trimEdgeAt (const QPointF& p, int& track, int& index) const
 {
@@ -500,6 +591,37 @@ void MultiView::paintEvent (QPaintEvent*)
             g.drawText (b, Qt::AlignCenter, k == 0 ? "M" : k == 1 ? "S" : k == 2 ? "R"
                                           : fxCount > 0 ? QString ("FX %1").arg (fxCount) : QString ("FX"));
         }
+        if (const QRectF fr = faderRect (t); ! fr.isEmpty())   // V6g : fader de volume (100 = trait)
+        {
+            const double x100 = fr.left() + fr.width() * 100.0 / 127.0;
+            const double xv = fr.left() + fr.width() * tr.volume / 127.0;
+            g.setPen (Qt::NoPen);
+            g.setBrush (QColor (40, 40, 48));
+            g.drawRoundedRect (QRectF (fr.left(), fr.center().y() - 2, fr.width(), 4), 2, 2);
+            g.setBrush (silent ? QColor (80, 80, 90) : QColor (96, 136, 210));
+            g.drawRoundedRect (QRectF (fr.left(), fr.center().y() - 2, xv - fr.left(), 4), 2, 2);
+            g.setPen (QColor (110, 110, 120));
+            g.drawLine (QPointF (x100, fr.top()), QPointF (x100, fr.top() + 2));
+            g.setPen (QColor (20, 20, 25));
+            g.setBrush (t == volumeTrack ? QColor (255, 255, 255) : QColor (215, 218, 226));
+            g.drawRoundedRect (QRectF (xv - 4, fr.top(), 8, fr.height()), 2, 2);
+        }
+        if (t < 16)                                          // V6g : vumetre (echelle en dB, -60 a 0)
+        {
+            const QRectF mr = meterRect (t);
+            g.fillRect (mr, QColor (28, 28, 34));
+            auto frac = [] (float v) { return v <= 0.001f ? 0.0 : std::clamp ((20.0 * std::log10 (v) + 60.0) / 60.0, 0.0, 1.0); };
+            const double lv = frac (meterLevel[(size_t) t]);
+            if (lv > 0)
+            {
+                const double db = 20.0 * std::log10 (std::max (1e-6f, meterLevel[(size_t) t]));
+                const QColor c = db > -3 ? QColor (230, 70, 60) : db > -12 ? QColor (230, 200, 60) : QColor (80, 200, 110);
+                g.fillRect (QRectF (mr.left(), mr.bottom() - lv * mr.height(), mr.width(), lv * mr.height()), c);
+            }
+            const double hv = frac (meterHold[(size_t) t]);
+            if (hv > 0)
+                g.fillRect (QRectF (mr.left(), mr.bottom() - hv * mr.height(), mr.width(), 1.5), QColor (240, 240, 245));
+        }
         if (t == resizeTrack)                                // on regle la hauteur de cette piste
         {
             g.setPen (QPen (QColor (240, 170, 60), 2));
@@ -555,6 +677,13 @@ void MultiView::mousePressEvent (QMouseEvent* e)
         return;
     }
     const int t = trackAt (e->position().y());
+    if (t >= 0 && e->button() == Qt::LeftButton && ! faderRect (t).isEmpty()
+        && faderRect (t).adjusted (-4, -5, 4, 5).contains (e->position()))
+    {   // V6g : fader de volume
+        volumeTrack = t;
+        setVolumeAt (t, e->position().x());
+        return;
+    }
     if (t >= 0 && e->position().x() < kHeader)               // en-tete de piste
     {
         if (e->button() == Qt::RightButton)                  // V6a1 : retirer, renommer... par le menu
@@ -646,6 +775,11 @@ void MultiView::mouseMoveEvent (QMouseEvent* e)
                    : fadeHandleAt (e->position(), t, i) >= 0 || trimEdgeAt (e->position(), t, i) >= 0
                      ? Qt::SizeHorCursor : Qt::ArrowCursor);
     }
+    if (volumeTrack >= 0)                                    // V6g : fader tire
+    {
+        setVolumeAt (volumeTrack, e->position().x());
+        return;
+    }
     if (fadeTrack >= 0)                                      // V6f : fondu en cours de reglage
     {
         const Clip& c = st.multi[fadeTrack].clips[fadeClip];
@@ -698,6 +832,14 @@ void MultiView::mouseMoveEvent (QMouseEvent* e)
 
 void MultiView::mouseReleaseEvent (QMouseEvent*)
 {
+    if (volumeTrack >= 0)                                    // V6g : fader relache
+    {
+        const int t = volumeTrack;
+        volumeTrack = -1;
+        emit trackVolumeChanged (t, true);
+        emit changed();
+        return;
+    }
     if (fadeTrack >= 0)                                      // V6f : fin du reglage d'un fondu
     {
         const int t = fadeTrack, i = fadeClip;
@@ -754,6 +896,22 @@ void MultiView::wheelEvent (QWheelEvent* e)
     const double steps = (d.y() != 0 ? d.y() : d.x()) / 120.0;
     if (steps == 0)
         return;
+    if (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier))
+    {   // V6g : Cmd + molette sur un fader : volume, cran par cran
+        const int t = trackAt (e->position().y());
+        if (t >= 0 && ! faderRect (t).isEmpty() && faderRect (t).adjusted (-4, -6, 4, 6).contains (e->position()))
+        {
+            const int v = std::clamp (st.multi[t].volume + (steps > 0 ? 1 : -1) * std::max (1, (int) std::abs (steps)), 0, 127);
+            if (v != st.multi[t].volume)
+            {
+                st.multi[t].volume = v;
+                update (headerRect (t).toAlignedRect());
+                emit trackVolumeChanged (t, true);
+                emit changed();
+            }
+            return;
+        }
+    }
     if (e->modifiers() & Qt::ShiftModifier)
     {   // V6e : Shift + molette = monter / descendre dans les pistes
         scrollY -= steps * 40.0;

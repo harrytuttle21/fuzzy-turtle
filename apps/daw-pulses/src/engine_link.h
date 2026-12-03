@@ -61,6 +61,7 @@ public:
     void offLive() const;                            // plus rien de tenu : le moteur relache les notes jouees en direct
     void click (bool accent, int volume) const;   // metronome
     void panic() const;
+    void stopNotes() const;                          // 03/12 : Stop : les notes du pattern (avec duree) s'arretent
     // Sample d'un son (WAV, AIFF, FLAC, Ogg, MP3... lu directement) ; "" = retour au son de synthese
     void setSample (int group, int sound, const QString& path, int rootNote, int maxSeconds = 30) const;
     void setAudioMode (int group, int sound, bool on) const;   // V5f : lecture du fichier entier
@@ -102,6 +103,7 @@ signals:
     void stateChanged();                          // nouvel etat audio recu
     void meters (const std::array<float, 17>& peaks);   // vumetres : groupes 0-15 + master
     void soundMeters (const std::vector<float>& peaks); // vumetres des 256 sons (groupe x 16 + son - 1)
+    void multiMeters (const std::vector<float>& peaks); // V6g : vumetres des 16 pistes du Multi
     void stopped (const QString& why);
     void sampleError (const QString& path);       // fichier illisible
     void samplePeaks (int group, int sound, double seconds, const QList<float>& peaks);   // 0-1
