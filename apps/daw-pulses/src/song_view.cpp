@@ -326,7 +326,7 @@ void SongView::paintEvent (QPaintEvent*)
         p.drawText (nameBox.adjusted (5, 0, -2, 0), Qt::AlignVCenter | Qt::AlignLeft,
                     p.fontMetrics().elidedText (groupTitle (state, g), Qt::ElideRight, (int) nameBox.width() - 8));
         p.setFont (f);
-        for (const bool solo : { false, true })      // M rouge = muet, S jaune = solo (norme de l'app)
+        for (const bool solo : { false, true })      // M bleu = muet, S jaune = solo (norme de l'app)
         {
             const bool on = solo ? state.groupSolo[(size_t) g].load() : state.groupMute[(size_t) g].load();
             const QRectF b = muteBox ((int) k, solo);

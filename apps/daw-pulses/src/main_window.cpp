@@ -624,7 +624,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
             return action;
         };
         const QString num = many ? tr ("%1 pads").arg (targets.size()) : QString ("%1").arg (pad, 2, 10, QChar ('0'));
-        auto* mute = item ("Mute " + num, "#e05050", state.soundMute[i]);
+        auto* mute = item ("Mute " + num, "#6088d2", state.soundMute[i]);   // V6d1 : muet = bleu
         auto* solo = item ("Solo " + num, "#e8c040", state.soundSolo[i]);
         menu.addSeparator();
         // Lecture du son : One-shot / Gate / Loop (la boucle demande un sample)
@@ -1371,7 +1371,7 @@ QWidget* MainWindow::buildGroupBlock()
         b->installEventFilter (this);                // glisser le groupe (copier / deplacer)
         b->setProperty ("groupIndex", i);
         connect (b, &QPushButton::clicked, this, [this, i] { selectGroup (i + (state.group >= 8 ? 8 : 0)); });
-        b->setContextMenuPolicy (Qt::CustomContextMenu);   // clic droit : Mute (rouge), Solo (jaune)
+        b->setContextMenuPolicy (Qt::CustomContextMenu);   // clic droit : Mute (bleu), Solo (jaune)
         connect (b, &QPushButton::customContextMenuRequested, this, [this, i, b] (const QPoint& p)
         {
             groupContextMenu (i + (state.group >= 8 ? 8 : 0), b->mapToGlobal (p));
@@ -2156,7 +2156,7 @@ void MainWindow::applyTheme()
         QPushButton#unmute, QPushButton#unsolo { font-size: 11px; font-weight: bold; padding: 2px 8px; min-width: 30px; }
         QPushButton#pluginSmall { font-size: 11px; font-weight: bold; padding: 2px 8px; min-width: 30px; }
         QPushButton#pluginSmall:disabled, QPushButton#pluginBtn:disabled { background: #17171c; color: #55555e; }
-        QPushButton#unmute:enabled { background: #e05050; color: #111; border-color: #e05050; }
+        QPushButton#unmute:enabled { background: #2a4c8c; color: #e8eef8; border-color: #2a4c8c; }
         QPushButton#unsolo:enabled { background: #e8c040; color: #111; border-color: #e8c040; }
         QPushButton#unmute:disabled, QPushButton#unsolo:disabled { background: #17171c; color: #55555e; }
         QMenu { background: #1c1c22; border: 1px solid #34343e; padding: 4px; }
@@ -2627,6 +2627,8 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         toast ("ALL SOUNDS OFF");
         return;
     }
+    if (name == "erase")                             // V6d1 : tenu, pour SHIFT + ERASE + groupe
+        eraseHeld = down;
     if (name == "arranger")                          // ARRANGER : vue Song (2e appui : retour)
     {
         if (down)
@@ -2717,6 +2719,24 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
             {
                 transferGroup (dupGroup, g, Transfer::Copy);
                 dupGroup = -1;
+            }
+        }
+        else if (eraseHeld && ! arrangerMode)         // V6d1 : SHIFT + ERASE + groupe, deux fois : vider le groupe
+        {
+            const int g = i + (state.group >= 8 ? 8 : 0);   // Shift ne change pas de banque ici
+            const qint64 now = QDateTime::currentMSecsSinceEpoch();
+            if (! shift)                              // ERASE seul : trop pres de PLAY / REC, on ne fait rien
+                toast ("SHIFT + ERASE + GROUP TO DELETE IT");
+            else if (eraseAskGroup != g || now > eraseAskUntil)
+            {
+                eraseAskGroup = g;
+                eraseAskUntil = now + 3000;
+                toast (QString ("DELETE GROUP %1? PRESS %1 AGAIN").arg (groupName (g)));
+            }
+            else
+            {
+                eraseAskGroup = -1;
+                deleteGroups ({ g }, false);        // la confirmation, c'est le 2e appui
             }
         }
         else if (muteHeld || soloHeld)                    // MUTE / SOLO + groupe
@@ -3882,8 +3902,8 @@ QWidget* MainWindow::muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bo
         b->setFocusPolicy (Qt::NoFocus);
         b->setEnabled (false);
     }
-    unmute->setToolTip (groups ? tr ("A/M: turn every muted group back on (red = something is muted)")
-                               : tr ("A/M: turn every muted sound of this group back on (red = something is muted)"));
+    unmute->setToolTip (groups ? tr ("A/M: turn every muted group back on (blue = something is muted)")
+                               : tr ("A/M: turn every muted sound of this group back on (blue = something is muted)"));
     unsolo->setToolTip (groups ? tr ("A/S: clear the solo of every group (yellow = something is solo)")
                                : tr ("A/S: clear the solo of every sound of this group (yellow = something is solo)"));
     connect (unmute, &QPushButton::clicked, this, [this, groups]
@@ -6103,6 +6123,57 @@ void MainWindow::copyGroups (const QList<int>& list, bool cut, bool withFx)
     for (int g : list)
         names << groupName (g);
     toast (QString ("%1%2 GROUP %3").arg (cut ? "CUT" : "COPY").arg (withFx ? " + FX" : "").arg (names.join (" ")));
+}
+
+bool MainWindow::deleteGroups (const QList<int>& list, bool ask)
+{
+    // V6d1 : le groupe redevient vide : 16 sons, tous les patterns, volume, nom, effets du groupe et de ses sons
+    std::vector<int> groups;
+    for (int g : list)
+        if (g >= 0 && g < kGroups)
+            groups.push_back (g);
+    std::sort (groups.begin(), groups.end());
+    groups.erase (std::unique (groups.begin(), groups.end()), groups.end());
+    if (groups.empty())
+        return false;
+    QStringList names;
+    for (int g : groups)
+        names << groupName (g);
+    if (ask)
+    {
+        QMessageBox box (QMessageBox::Question, tr ("Delete Group"),
+                         tr ("Delete %1 %2?\nThe 16 sounds, all the patterns, the volume, the name and the effects are removed.\n"
+                             "Undo brings back the sounds and the patterns, not the effects.")
+                             .arg (groups.size() > 1 ? tr ("groups") : tr ("group")).arg (names.join (", ")),
+                         QMessageBox::Yes | QMessageBox::Cancel, this);
+        box.setDefaultButton (QMessageBox::Cancel);
+        if (box.exec() != QMessageBox::Yes)
+            return false;
+    }
+    rememberSounds ({}, groups, groups.size() > 1 ? "Delete groups" : "Delete group");
+    const FxChainCopy none { true, {}, {}, false };
+    for (int g : groups)
+    {
+        for (int p = 1; p <= 16; ++p)
+        {
+            emptySound (g, p);
+            putChain (session::State::soundFxChain (g, p), none, false);
+        }
+        putChain (g, none, false);
+        sequencer.clearGroupPatterns (g, sequencer.patternLength (g));
+        state.groupVolume[(size_t) g] = 100;
+        state.groupLabel[(size_t) g].clear();
+        state.groupMute[(size_t) g] = false;
+        state.groupSolo[(size_t) g] = false;
+    }
+    groupChosen.clear();
+    syncFx();
+    updateMixers();
+    syncSamples();
+    refreshAll();
+    refreshMuteSolo();
+    toast (QString ("DELETED GROUP %1").arg (names.join (" ")));
+    return true;
 }
 
 void MainWindow::pasteGroups (int target)
@@ -8672,7 +8743,7 @@ void MainWindow::groupContextMenu (int g, const QPoint& at)
                                         + (solo ? "Solo " : "Mute ") + (several ? QString ("%1 groups").arg (count) : groupName (g)));
         button->setFlat (true);
         button->setStyleSheet (QString ("QPushButton { color: %1; text-align: left; padding: 5px 14px; border: none; font-weight: bold; }"
-                                        "QPushButton:hover { background: #2c2c36; }").arg (solo ? "#e8c040" : "#e05050"));
+                                        "QPushButton:hover { background: #2c2c36; }").arg (solo ? "#e8c040" : "#6088d2"));
         auto* action = new QWidgetAction (&menu);
         action->setDefaultWidget (button);
         menu.addAction (action);
@@ -8695,6 +8766,8 @@ void MainWindow::groupContextMenu (int g, const QPoint& at)
     auto* pasteGroup = menu.addAction (groupClips.empty() ? tr ("Paste Group")
                                        : groupClips.size() > 1 ? tr ("Paste %1 groups here").arg (groupClips.size()) : tr ("Paste Group %1 here").arg (clipNames.join (" ")));
     pasteGroup->setEnabled (! groupClips.empty() && ! (groupClips.size() == 1 && groupClips[0] == g));
+    // V6d1 : vider le groupe (avec confirmation)
+    auto* deleteGroup = menu.addAction (several ? tr ("Delete %1 groups...").arg (count) : tr ("Delete Group %1...").arg (groupName (g)));
     menu.addSeparator();
     auto* renameAction = menu.addAction (tr ("Rename Group %1...").arg (groupName (g)));
     auto* exportAction = menu.addAction (tr ("Export Group %1...").arg (groupName (g)));
@@ -8709,8 +8782,10 @@ void MainWindow::groupContextMenu (int g, const QPoint& at)
             (solo ? state.groupSolo : state.groupMute)[(size_t) t] = on;
         refreshMuteSolo();
     }
-    else if (picked == copyGroup || picked == cutGroup)
+    else if (picked == copyGroup || picked == cutGroup || picked == copyGroupFx)   // V6d1 : « with FX » oublie
         copyGroups (targets, picked == cutGroup, picked == copyGroupFx);
+    else if (picked == deleteGroup)
+        deleteGroups (targets, true);
     else if (picked == pasteGroup)
         pasteGroups (g);
     else if (picked == renameAction)
@@ -8868,7 +8943,7 @@ QWidget* MainWindow::buildGroupColumn()
         {
             const Row& r = (*rows)[(size_t) g];
             const bool mute = state.groupMute[(size_t) g], solo = state.groupSolo[(size_t) g];
-            r.m->setStyleSheet (mute ? "QPushButton { padding: 0; font-size: 10px; background: #e05050; color: #111; font-weight: bold; border: none; }"
+            r.m->setStyleSheet (mute ? "QPushButton { padding: 0; font-size: 10px; background: #2a4c8c; color: #e8eef8; font-weight: bold; border: none; }"
                                      : "QPushButton { padding: 0; font-size: 10px; background: #17171c; color: #8a8a94; border: 1px solid #3a3a44; }");
             r.s->setStyleSheet (solo ? "QPushButton { padding: 0; font-size: 10px; background: #e8c040; color: #111; font-weight: bold; border: none; }"
                                      : "QPushButton { padding: 0; font-size: 10px; background: #17171c; color: #8a8a94; border: 1px solid #3a3a44; }");

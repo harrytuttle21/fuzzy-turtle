@@ -68,8 +68,34 @@ int MultiView::resizeBandAt (const QPointF& p) const
 
 void MultiView::setZoom (double pixelsPerSecond)
 {
-    pxPerSecond = std::clamp (pixelsPerSecond, 4.0, 400.0);
+    const double z = std::clamp (pixelsPerSecond, 4.0, 400.0);
+    if (z == pxPerSecond)
+        return;
+    pxPerSecond = z;
     update();
+    emit zoomChanged();
+}
+
+void MultiView::setAllTrackHeights (int height)
+{
+    height = std::clamp (height, kMinHeight, kMaxHeight);
+    bool moved = false;
+    for (auto& tr : st.multi)
+        if (tr.height != height)
+        {
+            tr.height = height;
+            moved = true;
+        }
+    if (! moved)
+        return;
+    update();
+    emit changed();
+    emit zoomChanged();
+}
+
+int MultiView::commonTrackHeight() const
+{
+    return st.multi.empty() ? (int) kTrackH : (int) trackHeight (0);
 }
 
 double MultiView::trackHeight (int track) const

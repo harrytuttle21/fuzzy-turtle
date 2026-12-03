@@ -114,13 +114,13 @@ void TrackerView::paintEvent (QPaintEvent*)
     for (const QPoint& c : cursor.selection())
         chosen.insert (c.y() * seq::kTracks + c.x());
 
-    // En-tete : numero et nom du son ; Mute en rouge, Solo en jaune, inaudible en gris
+    // En-tete : numero et nom du son ; Mute en bleu, Solo en jaune, inaudible en gris
     g.fillRect (QRect (0, 0, width(), hh), QColor (24, 24, 30));
     for (int t = firstTrack; t < lastTrack; ++t)
     {
         const int x = nw + (t - firstTrack) * tw;
         const char tag = state.soundTag (state.group, t + 1);
-        QColor c = tag == 'M' ? QColor (224, 80, 80) : tag == 'S' ? QColor (232, 192, 64)
+        QColor c = tag == 'M' ? QColor (96, 136, 210) : tag == 'S' ? QColor (232, 192, 64)
                  : tag == 'm' ? QColor (100, 100, 110) : color;
         if (t + 1 == state.sound)
             g.fillRect (QRect (x + 1, 1, tw - 2, hh - 2), color.darker (300));

@@ -42,7 +42,7 @@
                 }
             ],
             "name": "DRUMS",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -1344,7 +1344,7 @@
                     "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/A-09.fzplugin"
                 }
             },
-            "volume": 74
+            "volume": 100
         },
         "A2": {
             "current": 0,
@@ -1790,7 +1790,7 @@
                 "9": {
                 }
             },
-            "volume": 100
+            "volume": 124
         },
         "C2": {
             "current": 0,
@@ -2023,455 +2023,18 @@
         },
         "E": {
             "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
+            "fx": [
                 {
-                    "cells": [
-                        [
-                            0,
-                            3,
-                            60,
-                            98,
-                            1,
-                            -1
-                        ],
-                        [
-                            2,
-                            3,
-                            60,
-                            43,
-                            1,
-                            3
-                        ],
-                        [
-                            4,
-                            0,
-                            60,
-                            89,
-                            1,
-                            4
-                        ],
-                        [
-                            4,
-                            2,
-                            60,
-                            31,
-                            1,
-                            6
-                        ],
-                        [
-                            6,
-                            3,
-                            60,
-                            64,
-                            1,
-                            3
-                        ],
-                        [
-                            7,
-                            0,
-                            60,
-                            87,
-                            1,
-                            7
-                        ],
-                        [
-                            8,
-                            2,
-                            60,
-                            31,
-                            1,
-                            -7
-                        ],
-                        [
-                            10,
-                            0,
-                            60,
-                            61,
-                            1,
-                            -6
-                        ],
-                        [
-                            10,
-                            3,
-                            60,
-                            63,
-                            1,
-                            -2
-                        ],
-                        [
-                            11,
-                            2,
-                            60,
-                            31,
-                            1,
-                            -4
-                        ],
-                        [
-                            12,
-                            0,
-                            60,
-                            81,
-                            1,
-                            -3
-                        ],
-                        [
-                            12,
-                            3,
-                            60,
-                            70,
-                            1,
-                            -3
-                        ],
-                        [
-                            14,
-                            2,
-                            60,
-                            32,
-                            1,
-                            -4
-                        ]
-                    ],
-                    "index": 0,
-                    "length": 16,
-                    "name": ""
+                    "bypass": false,
+                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-E-1.fzplugin"
                 },
                 {
-                    "cells": [
-                    ],
-                    "index": 1,
-                    "length": 16,
-                    "name": ""
+                },
+                {
+                },
+                {
                 }
             ],
-            "sounds": {
-                "1": {
-                    "envelope": {
-                        "mode": "ADSR",
-                        "release": 150
-                    },
-                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/E-01.fzplugin",
-                    "synth": "Tone"
-                },
-                "10": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/rimshot.aif"
-                },
-                "11": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/claves.aif"
-                },
-                "12": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/maracas.aif"
-                },
-                "13": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/hightom.aif"
-                },
-                "14": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/tom1.aif"
-                },
-                "15": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/conga1.aif"
-                },
-                "16": {
-                    "synth": "None"
-                },
-                "2": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/snare.aif"
-                },
-                "3": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/cl_hihat.aif"
-                },
-                "4": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/open_hh.aif"
-                },
-                "5": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/kick2.aif"
-                },
-                "6": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/handclap.aif"
-                },
-                "7": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/cowbell.aif"
-                },
-                "8": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM KITS/standard 808 drumkit/crashcym.aif"
-                },
-                "9": {
-                    "synth": "None"
-                }
-            },
-            "volume": 100
-        },
-        "E2": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                },
-                "10": {
-                },
-                "11": {
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                },
-                "3": {
-                },
-                "4": {
-                },
-                "5": {
-                },
-                "6": {
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 100
-        },
-        "F": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                },
-                "10": {
-                    "synth": "None"
-                },
-                "11": {
-                    "synth": "None"
-                },
-                "12": {
-                    "synth": "None"
-                },
-                "13": {
-                    "synth": "None"
-                },
-                "14": {
-                    "synth": "None"
-                },
-                "15": {
-                    "synth": "None"
-                },
-                "16": {
-                    "synth": "None"
-                },
-                "2": {
-                },
-                "3": {
-                    "synth": "None"
-                },
-                "4": {
-                    "synth": "None"
-                },
-                "5": {
-                    "synth": "None"
-                },
-                "6": {
-                    "synth": "None"
-                },
-                "7": {
-                    "synth": "None"
-                },
-                "8": {
-                    "synth": "None"
-                },
-                "9": {
-                    "synth": "None"
-                }
-            },
-            "volume": 100
-        },
-        "F2": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                },
-                "10": {
-                },
-                "11": {
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                },
-                "3": {
-                },
-                "4": {
-                },
-                "5": {
-                },
-                "6": {
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 100
-        },
-        "G": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                    "envelope": {
-                        "mode": "ADSR",
-                        "release": 150
-                    },
-                    "loop": {
-                        "end": 1,
-                        "on": true,
-                        "sp": true,
-                        "start": 0
-                    },
-                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-steelyvibe-what-the-hell-happened.wav"
-                },
-                "10": {
-                },
-                "11": {
-                    "params": [
-                        91,
-                        64,
-                        64,
-                        90
-                    ],
-                    "volume": 91
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                    "params": [
-                        97,
-                        64,
-                        64,
-                        90
-                    ],
-                    "volume": 97
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                    "envelope": {
-                        "mode": "AUDIO",
-                        "release": 150
-                    },
-                    "polyphony": 2,
-                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-steelyvibe-what-the-hell-happened-part-2.wav"
-                },
-                "3": {
-                    "envelope": {
-                        "mode": "AUDIO",
-                        "release": 150
-                    },
-                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-pallaso-before-you-hate-me.wav"
-                },
-                "4": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/Acapella/80-mikematta-acapella-80-bpm-key-f-ethereal.wav"
-                },
-                "5": {
-                    "synth": "Kick"
-                },
-                "6": {
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 100
-        },
-        "G2": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                },
-                "10": {
-                },
-                "11": {
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                },
-                "3": {
-                },
-                "4": {
-                },
-                "5": {
-                },
-                "6": {
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 100
-        },
-        "H": {
-            "current": 0,
             "name": "SYNTH",
             "off": true,
             "pan": 64,
@@ -2501,7 +2064,7 @@
                     "fx": [
                         {
                             "bypass": false,
-                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-H-01-1.fzplugin"
+                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-E-01-1.fzplugin"
                         },
                         {
                         },
@@ -2510,15 +2073,8 @@
                         {
                         }
                     ],
-                    "params": [
-                        103,
-                        64,
-                        64,
-                        90
-                    ],
-                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/H-01.fzplugin",
-                    "synth": "Tone",
-                    "volume": 103
+                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/E-01.fzplugin",
+                    "synth": "Tone"
                 },
                 "10": {
                     "envelope": {
@@ -2616,6 +2172,596 @@
             },
             "volume": 105
         },
+        "E2": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                },
+                "10": {
+                },
+                "11": {
+                },
+                "12": {
+                },
+                "13": {
+                },
+                "14": {
+                },
+                "15": {
+                },
+                "16": {
+                },
+                "2": {
+                },
+                "3": {
+                },
+                "4": {
+                },
+                "5": {
+                },
+                "6": {
+                },
+                "7": {
+                },
+                "8": {
+                },
+                "9": {
+                }
+            },
+            "volume": 100
+        },
+        "F": {
+            "current": 0,
+            "name": "SYNTH2",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+                {
+                    "cells": [
+                        [
+                            0,
+                            0,
+                            60,
+                            103,
+                            1,
+                            -2
+                        ]
+                    ],
+                    "index": 0,
+                    "length": 64,
+                    "name": ""
+                }
+            ],
+            "sounds": {
+                "1": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "fx": [
+                        {
+                            "bypass": false,
+                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-F-01-1.fzplugin"
+                        },
+                        {
+                        },
+                        {
+                        },
+                        {
+                        }
+                    ],
+                    "params": [
+                        103,
+                        64,
+                        64,
+                        90
+                    ],
+                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/F-01.fzplugin",
+                    "synth": "Tone",
+                    "volume": 103
+                },
+                "10": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "11": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "12": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "13": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "14": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "15": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "16": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "2": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "fx": [
+                        {
+                            "bypass": false,
+                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-F-02-1.fzplugin"
+                        },
+                        {
+                        },
+                        {
+                        },
+                        {
+                        }
+                    ],
+                    "params": [
+                        103,
+                        64,
+                        64,
+                        90
+                    ],
+                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/F-02.fzplugin",
+                    "synth": "Tone",
+                    "volume": 103
+                },
+                "3": {
+                    "synth": "None"
+                },
+                "4": {
+                    "synth": "None"
+                },
+                "5": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "6": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "7": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "8": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "9": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                }
+            },
+            "volume": 97
+        },
+        "F2": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                },
+                "10": {
+                },
+                "11": {
+                },
+                "12": {
+                },
+                "13": {
+                },
+                "14": {
+                },
+                "15": {
+                },
+                "16": {
+                },
+                "2": {
+                },
+                "3": {
+                },
+                "4": {
+                },
+                "5": {
+                },
+                "6": {
+                },
+                "7": {
+                },
+                "8": {
+                },
+                "9": {
+                }
+            },
+            "volume": 100
+        },
+        "G": {
+            "current": 0,
+            "name": "SYNTH",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+                {
+                    "cells": [
+                        [
+                            0,
+                            0,
+                            60,
+                            103,
+                            1,
+                            -2
+                        ]
+                    ],
+                    "index": 0,
+                    "length": 64,
+                    "name": ""
+                }
+            ],
+            "sounds": {
+                "1": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "loop": {
+                        "end": 1,
+                        "on": false,
+                        "start": 0
+                    },
+                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/G-01.fzplugin",
+                    "synth": "Tone"
+                },
+                "10": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "11": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "params": [
+                        100,
+                        64,
+                        64,
+                        90
+                    ],
+                    "synth": "None",
+                    "volume": 100
+                },
+                "12": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "13": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "14": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "params": [
+                        100,
+                        64,
+                        64,
+                        90
+                    ],
+                    "synth": "None",
+                    "volume": 100
+                },
+                "15": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "16": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "2": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "3": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "4": {
+                    "synth": "None"
+                },
+                "5": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "6": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "7": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "8": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "9": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "synth": "None"
+                }
+            },
+            "volume": 105
+        },
+        "G2": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+            ],
+            "sounds": {
+                "1": {
+                },
+                "10": {
+                },
+                "11": {
+                },
+                "12": {
+                },
+                "13": {
+                },
+                "14": {
+                },
+                "15": {
+                },
+                "16": {
+                },
+                "2": {
+                },
+                "3": {
+                },
+                "4": {
+                },
+                "5": {
+                },
+                "6": {
+                },
+                "7": {
+                },
+                "8": {
+                },
+                "9": {
+                }
+            },
+            "volume": 100
+        },
+        "H": {
+            "current": 0,
+            "name": "",
+            "off": true,
+            "pan": 64,
+            "patterns": [
+                {
+                    "cells": [
+                    ],
+                    "index": 0,
+                    "length": 64,
+                    "name": ""
+                }
+            ],
+            "sounds": {
+                "1": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "fx": [
+                        {
+                            "bypass": false,
+                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-H-01-1.fzplugin"
+                        },
+                        {
+                        },
+                        {
+                        },
+                        {
+                        }
+                    ],
+                    "params": [
+                        100,
+                        64,
+                        64,
+                        90
+                    ],
+                    "synth": "None",
+                    "volume": 100
+                },
+                "10": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "11": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "12": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "13": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "14": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "15": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "16": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "2": {
+                    "synth": "None"
+                },
+                "3": {
+                    "synth": "None"
+                },
+                "4": {
+                    "synth": "None"
+                },
+                "5": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "6": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "7": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "8": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "synth": "None"
+                },
+                "9": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "synth": "None"
+                }
+            },
+            "volume": 100
+        },
         "H2": {
             "current": 0,
             "name": "",
@@ -2699,16 +2845,6 @@
             "height": 56,
             "mute": false,
             "name": "mon son 2",
-            "solo": false,
-            "volume": 100
-        },
-        {
-            "armed": false,
-            "clips": [
-            ],
-            "height": 56,
-            "mute": false,
-            "name": "Audio 3",
             "solo": false,
             "volume": 100
         }

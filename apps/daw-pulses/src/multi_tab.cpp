@@ -18,8 +18,12 @@
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
+#include <QSignalBlocker>
+#include <QSlider>
 #include <QStatusBar>
 #include <QVBoxLayout>
+
+#include <cmath>
 
 // MainWindow a deja un type Clip a lui : on nomme donc les notres en entier.
 QWidget* MainWindow::buildMulti()
@@ -37,32 +41,62 @@ QWidget* MainWindow::buildMulti()
     auto* snap = new QCheckBox (tr ("Snap to bar"));
     snap->setChecked (true);
     snap->setFocusPolicy (Qt::NoFocus);
-    auto* zoomOut = new QPushButton ("−");
-    auto* zoomIn = new QPushButton ("+");
     auto* hint = new QLabel (tr ("Drop an audio file · drag a block to move it · Delete removes it "
                                  "· Cmd + wheel zooms · wheel scrolls"));
     hint->setStyleSheet ("color:#8a8a96");
-    for (auto* b : { zoomOut, zoomIn })
-    {
-        b->setFixedWidth (26);
-        b->setFocusPolicy (Qt::NoFocus);
-    }
+    hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);   // peut retrecir
     head->addWidget (addTrack);
     head->addWidget (snap);
-    head->addSpacing (8);
-    head->addWidget (zoomOut);
-    head->addWidget (zoomIn);
-    head->addSpacing (10);
-    head->addWidget (hint, 1);
+    head->addStretch();
     col->addLayout (head);
 
     multiView = new MultiView (state);
     col->addWidget (multiView, 1);
 
+    // V6d1 : en bas, l'aide puis Zoom H / V (un curseur chacun, comme dans Songs et le Piano Roll)
+    auto* foot = new QHBoxLayout;
+    foot->setContentsMargins (6, 0, 6, 4);
+    auto* zoomLabel = new QLabel (tr ("Zoom  H"));
+    zoomLabel->setObjectName ("hint");
+    auto* vLabel = new QLabel (tr ("V"));
+    vLabel->setObjectName ("hint");
+    auto* zoomH = new QSlider (Qt::Horizontal);
+    auto* zoomV = new QSlider (Qt::Horizontal);
+    // H : le curseur suit le logarithme du zoom (4 a 400 pixels par seconde), sinon tout se joue a gauche
+    constexpr double kZoomMin = 4.0, kZoomMax = 400.0;
+    zoomH->setRange (0, 1000);
+    zoomV->setRange (MultiView::kMinHeight, MultiView::kMaxHeight);
+    for (auto* z : { zoomH, zoomV })
+    {
+        z->setFixedWidth (110);
+        z->setFocusPolicy (Qt::NoFocus);
+    }
+    zoomH->setToolTip (tr ("Horizontal zoom: time (Cmd + wheel)"));
+    zoomV->setToolTip (tr ("Vertical zoom: height of every track (drag the bottom of a track header to change only that one)"));
+    foot->addWidget (hint, 1);
+    foot->addWidget (zoomLabel);
+    foot->addWidget (zoomH);
+    foot->addSpacing (8);
+    foot->addWidget (vLabel);
+    foot->addWidget (zoomV);
+    col->addLayout (foot);
+
+    auto toSlider = [=] (double z) { return (int) std::lround (1000.0 * std::log (z / kZoomMin) / std::log (kZoomMax / kZoomMin)); };
+    auto fromSlider = [=] (int v) { return kZoomMin * std::pow (kZoomMax / kZoomMin, v / 1000.0); };
+    auto syncZooms = [this, zoomH, zoomV, toSlider]
+    {
+        const QSignalBlocker b1 (zoomH), b2 (zoomV);
+        zoomH->setValue (toSlider (multiView->zoom()));
+        zoomV->setValue (multiView->commonTrackHeight());
+    };
+    syncZooms();
+    connect (multiView, &MultiView::zoomChanged, this, syncZooms);
+    connect (multiView, &MultiView::changed, this, syncZooms);        // hauteur d'une piste tiree a la main
+    connect (zoomH, &QSlider::valueChanged, this, [this, fromSlider] (int v) { multiView->setZoom (fromSlider (v)); });
+    connect (zoomV, &QSlider::valueChanged, this, [this] (int v) { multiView->setAllTrackHeights (v); });
+
     connect (addTrack, &QPushButton::clicked, this, [this] { addMultiTrack(); });
     connect (snap, &QCheckBox::toggled, this, [this] (bool on) { multiView->snapToBar = on; });
-    connect (zoomOut, &QPushButton::clicked, this, [this] { multiView->setZoom (multiView->zoom() / 1.4); });
-    connect (zoomIn, &QPushButton::clicked, this, [this] { multiView->setZoom (multiView->zoom() * 1.4); });
     connectMulti();
     return panel;
 }
@@ -250,6 +284,8 @@ void MainWindow::addMultiTrack()
 {
     session::MultiTrack t;
     t.name = tr ("Audio %1").arg (state.multi.size() + 1);
+    if (! state.multi.isEmpty())                     // V6d1 : meme hauteur que les autres (Zoom V)
+        t.height = state.multi.back().height;
     state.multi.append (t);
     syncMultiTimeline();
     multiView->update();

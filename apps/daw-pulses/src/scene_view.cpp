@@ -129,9 +129,9 @@ void SceneView::paintEvent (QPaintEvent*)
             const bool on = solo ? anySolo : anyMute;
             const QRectF b = solo ? allSoloBox() : allMuteBox();
             p.setPen (on ? Qt::NoPen : QPen (QColor (70, 70, 80)));
-            p.setBrush (on ? (solo ? QColor (232, 192, 64) : QColor (224, 80, 80)) : QColor (22, 22, 27));
+            p.setBrush (on ? (solo ? QColor (232, 192, 64) : QColor (42, 76, 140)) : QColor (22, 22, 27));   // V6d1 : A/M bleu
             p.drawRoundedRect (b, 3, 3);
-            p.setPen (on ? QColor (15, 15, 18) : QColor (110, 110, 120));
+            p.setPen (on ? (solo ? QColor (15, 15, 18) : QColor (232, 238, 248)) : QColor (110, 110, 120));
             p.drawText (b, Qt::AlignCenter, solo ? "A/S" : "A/M");
         }
         if (visibleGroups() < kGroups)               // pas la place pour 16 : triangles haut / bas
@@ -168,7 +168,7 @@ void SceneView::paintEvent (QPaintEvent*)
         p.drawText (tr, Qt::AlignVCenter | (rotated ? Qt::AlignLeft : Qt::AlignHCenter),
                     p.fontMetrics().elidedText (session::groupTitle (state, g)
                         + (rotated ? "" : state.groupMute[(size_t) g] ? " M" : state.groupSolo[(size_t) g] ? " S" : ""), Qt::ElideRight, (int) tr.width() - 2));
-        if (rotated)                                 // M (rouge = muet) et S (jaune = solo)
+        if (rotated)                                 // M (bleu = muet) et S (jaune = solo)
             for (const bool solo : { false, true })
             {
                 const bool on = solo ? state.groupSolo[(size_t) g].load() : state.groupMute[(size_t) g].load();

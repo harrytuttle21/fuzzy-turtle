@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<FUZZYPLUGIN name="AUReverb2">
+  <PLUGIN name="AUReverb2" format="AudioUnit" category="Effect" manufacturer="Apple"
+          version="1.6.0" file="AudioUnit:Effects/aufx,rvb2,appl" uniqueId="72737426"
+          isInstrument="0" fileTime="0" infoUpdateTime="1a2297e685b" numInputs="2"
+          numOutputs="2" isShell="0" hasARAExtension="0" uid="72737426"/>
+  <STATE>207.hAGaoMGcv.i0AHv.DTfAGfPBJr.CT4VXsUFWsEla0YVXiQWcxUlbTQVXzEFUzkGbkc0b0IFc4AWYWYWYxMWZu4FVU4FcoQGakQlDgAGbr8DDDA..............G.....vO........A7Cf......f.7LfDuA...LPOLwby....D7Cf......PA+........XvO.B..RDVclgmDxYmXx.A.HTgFmvRL4DjROY4lfB.......DP..........z....................fn</STATE>
+</FUZZYPLUGIN>
