@@ -823,12 +823,6 @@
         {
             "armed": false,
             "clips": [
-                {
-                    "fadeIn": 23.052246594274713,
-                    "fadeOut": 15.9492945434206,
-                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-benitolayton-freestyle-acapella.wav",
-                    "start": 0
-                }
             ],
             "height": 185,
             "mute": false,
@@ -839,10 +833,6 @@
         {
             "armed": false,
             "clips": [
-                {
-                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-grotesk-life-aint-always-what-you-think-it-should-be.wav",
-                    "start": 0
-                }
             ],
             "height": 56,
             "mute": false,

@@ -5,9 +5,22 @@
         "A": {
             "current": 0,
             "name": "SAMPLE",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
+                {
+                    "cells": [
+                        [
+                            0,
+                            4,
+                            48,
+                            100
+                        ]
+                    ],
+                    "index": 0,
+                    "length": 32,
+                    "name": ""
+                }
             ],
             "sounds": {
                 "1": {
@@ -823,19 +836,27 @@
         {
             "armed": false,
             "clips": [
+                {
+                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-grotesk-life-aint-always-what-you-think-it-should-be.wav",
+                    "start": 0
+                }
             ],
-            "height": 185,
-            "mute": false,
+            "height": 98,
+            "mute": true,
             "name": "Audio 1",
-            "solo": true,
+            "solo": false,
             "volume": 100
         },
         {
             "armed": false,
             "clips": [
+                {
+                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-benitolayton-freestyle-acapella.wav",
+                    "start": 0
+                }
             ],
             "height": 56,
-            "mute": false,
+            "mute": true,
             "name": "Audio 2",
             "solo": false,
             "volume": 100
