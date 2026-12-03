@@ -191,15 +191,41 @@ struct State
     std::array<QString, kGroups> groupLabel {};   // nom du groupe (8 lettres max, comme la Maschine)
     std::array<std::atomic<bool>, kGroups * 16> soundMute {}, soundSolo {};   // groupe * 16 + son - 1
 
+    // V6i : « Solo affects all » (projet) : un solo n'importe ou (groupe, son, piste du Multi)
+    // fait taire tout ce qui n'est pas en solo. multiSolo : une piste du Multi est en solo (tenu a
+    // jour par l'interface, lu par l'horloge).
+    std::atomic<bool> soloAll { false };
+    std::atomic<bool> multiSolo { false };
+    bool groupHasSoundSolo (int g) const
+    {
+        for (int s = 0; s < 16; ++s)
+            if (soundSolo[(size_t) (g * 16 + s)])
+                return true;
+        return false;
+    }
+    bool anyPadSolo() const
+    {
+        for (const auto& s : groupSolo) if (s) return true;
+        for (const auto& s : soundSolo) if (s) return true;
+        return false;
+    }
     bool groupAudible (int g) const
     {
         if (groupMute[(size_t) g])
             return false;
+        if (soloAll)                                 // V6i : solo commun
+        {
+            if (multiSolo || anyPadSolo())
+                return groupSolo[(size_t) g] || groupHasSoundSolo (g);
+            return true;
+        }
         for (const auto& s : groupSolo)
             if (s)
                 return groupSolo[(size_t) g];
         return true;
     }
+    // V6i : les pistes du Multi se taisent toutes (solo commun, solo cote pads, aucun dans le Multi)
+    bool multiSilencedByPads() const { return soloAll && ! multiSolo && anyPadSolo(); }
     bool soundAudible (int g, int sound) const       // son 1-16
     {
         const size_t i = (size_t) (g * 16 + sound - 1);

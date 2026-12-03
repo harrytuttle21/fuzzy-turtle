@@ -403,6 +403,13 @@ private:
     void multiKnob (int index, int delta);           // encodeur 0-7 (+8 avec Shift)
     int multiKnobTrack = -1;                         // derniere piste tournee (surlignee sur l'ecran droit)
     class QCheckBox* countInBox = nullptr;           // « Count-in » a cote de REC
+    // V6i : solo commun (case dans l'onglet Multi, gardee dans le projet) et temoin SOLO du transport
+    class QCheckBox* soloAllBox = nullptr;
+    QPushButton* soloLamp = nullptr;
+    QString soloSignature;                           // ce qui etait en solo au dernier rafraichissement
+    QString soloSignatureNow() const;
+    void refreshSoloLamp();
+    void clearAllSolos();
     QTimer countInTimer;
     int countInBeat = -1;                            // -1 : pas de decompte ; 0-3 : temps deja battus
     void startCountIn();                             // 4 temps de metronome, puis REC + lecture

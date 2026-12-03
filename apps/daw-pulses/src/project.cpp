@@ -349,6 +349,8 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
         d["song_mode"] = sequencer.songMode();
     if (state.swing.load() != 0 || d.contains ("swing"))
         d["swing"] = state.swing.load();             // meme cle que le pilote
+    if (state.soloAll.load() || d.contains ("solo_all"))
+        d["solo_all"] = state.soloAll.load();        // V6i : solo commun pads / Multi
     // Toutes les songs (versions) : cle de l'app (le pilote joue « arrangement » = la song choisie)
     const auto songs = sequencer.allSongs();
     if (songs.size() > 1 || d.contains ("songs"))
@@ -543,6 +545,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
     sequencer.setSongLoop (data["arr_loop"].toBool (true));
     sequencer.setSongMode (data["song_mode"].toBool (false));
     state.swing = std::clamp (data["swing"].toInt (0), 0, 100);
+    state.soloAll = data["solo_all"].toBool (false);   // V6i
     sequencer.setSongLoopRange (data["song_loop_from"].toInt (-1), data["song_loop_to"].toInt (-1));
     // Plusieurs songs : la choisie vient d'« arrangement » (peut-etre modifiee par la Maschine)
     if (data.contains ("songs"))

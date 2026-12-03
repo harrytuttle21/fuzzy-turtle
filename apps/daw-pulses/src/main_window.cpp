@@ -1226,6 +1226,11 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
             right.fillRect (0, 0, 480, 26, rgb (acc));
             right.text (8, 5, QString ("MULTI  tracks %1-%2  (Shift: %3-%4)").arg (first + 1).arg (first + 8)
                                   .arg (first == 0 ? 9 : 1).arg (first == 0 ? 16 : 8).toStdString(), fc::kBlack);
+            if (state.anyPadSolo() || state.multiSolo)   // V6i : temoin SOLO
+            {
+                right.fillRect (276, 3, 44, 20, fc::kBlack);
+                right.text (282, 5, "SOLO", fc::Rgb { 232, 192, 64 });
+            }
             // V6h : mode Song : la scene qui joue (a l'arret : celle du curseur), a droite du titre
             if (const std::vector<seq::SongEntry> song = sequencer.song(); sequencer.songMode() && ! song.empty())
             {
@@ -1269,6 +1274,11 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         right.fill (fc::kBlack);
         right.fillRect (0, 0, 480, 26, rgb (acc));
         right.text (8, 5, "TRANSPORT", fc::kBlack);
+        if (state.anyPadSolo() || state.multiSolo)       // V6i : temoin SOLO
+        {
+            right.fillRect (422, 3, 44, 20, fc::kBlack);
+            right.text (428, 5, "SOLO", fc::Rgb { 232, 192, 64 });
+        }
         right.text (8, 50, QString ("%1 BPM").arg (transport->bpm(), 0, 'f', 0).toStdString(), fc::kWhite, 3);
         right.text (8, 120, transport->playing() ? "PLAY" : "STOP", transport->playing() ? rgb (acc) : fc::kWhite, 2);
         for (int i = 0; i < 4; ++i)
@@ -1968,6 +1978,23 @@ QWidget* MainWindow::buildTransportBar()
                                 "Maschine: hold REC + press TAP. PLAY or STOP cancels."));
     connect (countInBox, &QCheckBox::toggled, this, [] (bool on) { QSettings().setValue ("countIn", on); });
     row->addWidget (countInBox);
+    // V6i : temoin SOLO : jaune des qu'un solo existe (pads ou Multi) ; un clic les eteint tous
+    soloLamp = new QPushButton (tr ("SOLO"));
+    soloLamp->setObjectName ("soloLamp");
+    soloLamp->setFocusPolicy (Qt::NoFocus);
+    soloLamp->setFixedHeight (30);
+    connect (soloLamp, &QPushButton::clicked, this, [this] { clearAllSolos(); });
+    row->addWidget (soloLamp);
+    {   // un solo change de partout (souris, Maschine, menus) : on le voit ici en moins de 0,2 s
+        auto* watch = new QTimer (this);
+        watch->setInterval (150);
+        connect (watch, &QTimer::timeout, this, [this]
+        {
+            if (soloSignatureNow() != soloSignature)
+                refreshMuteSolo();
+        });
+        watch->start();
+    }
     row->addSpacing (8);
 
     bpmBox = new QSpinBox;
@@ -4163,6 +4190,18 @@ void MainWindow::toggleSound (int group, int sound, bool solo)
 
 void MainWindow::refreshMuteSolo()
 {
+    // V6i : solo commun : une piste du Multi en solo compte pour les pads, et l'inverse
+    state.multiSolo = std::any_of (state.multi.cbegin(), state.multi.cend(), [] (const session::MultiTrack& t) { return t.solo; });
+    soloSignature = soloSignatureNow();
+    if (soloAllBox && soloAllBox->isChecked() != state.soloAll.load())
+    {
+        const QSignalBlocker block (soloAllBox);
+        soloAllBox->setChecked (state.soloAll);
+    }
+    syncMultiTimeline();                             // les pistes du Multi (muettes ou non)
+    if (multiView)
+        multiView->update();
+    refreshSoloLamp();
     syncMutes();                                     // V5i : le moteur coupe aussi ce qui joue deja
     if (sceneView)
         sceneView->update();
@@ -4214,6 +4253,42 @@ void MainWindow::refreshMuteSolo()
                                                           "QPushButton:checked { color: #111; background: %1; }").arg (css (c), frame));
     }
     refreshMaschine();
+}
+
+// V6i : temoin SOLO --------------------------------------------------------------------
+QString MainWindow::soloSignatureNow() const
+{
+    QString sig = state.soloAll ? "A" : "-";
+    for (int i = 0; i < kGroups; ++i)
+        sig += state.groupSolo[(size_t) i] ? '1' : '0';
+    for (int i = 0; i < kGroups * 16; ++i)
+        sig += state.soundSolo[(size_t) i] ? '1' : '0';
+    for (const session::MultiTrack& t : state.multi)
+        sig += t.solo ? '1' : '0';
+    return sig;
+}
+
+void MainWindow::refreshSoloLamp()
+{
+    if (! soloLamp)
+        return;
+    const bool pads = state.anyPadSolo(), multi = state.multiSolo;
+    const QString where = pads && multi ? tr ("SOLO Pads + Multi") : pads ? tr ("SOLO Pads") : multi ? tr ("SOLO Multi") : tr ("SOLO");
+    soloLamp->setText (where);
+    soloLamp->setEnabled (pads || multi);
+    soloLamp->setStyleSheet (pads || multi ? "QPushButton#soloLamp { background: #e8c040; color: #111; font-weight: bold; padding: 0 8px; }"
+                                           : "QPushButton#soloLamp { color: #55555e; padding: 0 8px; }");
+    soloLamp->setToolTip (pads || multi ? tr ("Something is solo (%1). Click to clear every solo, pads and Multi.").arg (where.mid (5))
+                                        : tr ("Lights up when a group, a sound or a Multi track is solo"));
+}
+
+void MainWindow::clearAllSolos()
+{
+    for (auto& s : state.groupSolo) s = false;
+    for (auto& s : state.soundSolo) s = false;
+    for (session::MultiTrack& t : state.multi) t.solo = false;
+    refreshMuteSolo();
+    statusBar()->showMessage (tr ("Every solo cleared (pads and Multi)"), 2500);
 }
 
 QWidget* MainWindow::muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bool groups, bool vertical,

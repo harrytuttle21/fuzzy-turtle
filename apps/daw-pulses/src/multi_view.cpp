@@ -574,7 +574,8 @@ void MultiView::paintEvent (QPaintEvent*)
         g.drawLine (h.topRight(), h.bottomRight());
         g.drawLine (h.bottomLeft(), h.bottomRight());
         const bool silent = tr.mute || (! tr.solo && std::any_of (st.multi.begin(), st.multi.end(),
-                                                                 [] (const MultiTrack& o) { return o.solo; }));
+                                                                 [] (const MultiTrack& o) { return o.solo; }))
+                           || st.multiSilencedByPads();          // V6i : solo commun, un solo cote pads
         g.setPen (silent ? QColor (105, 105, 115) : QColor (225, 228, 235));
         g.drawText (h.adjusted (8, 4, -8, 0), Qt::AlignTop | Qt::AlignLeft,
                     g.fontMetrics().elidedText (tr.name, Qt::ElideRight, (int) h.width() - 16));
