@@ -507,6 +507,25 @@ private:
     void arrangerKnob (int index, int delta);
     void patternsChanged();                          // pattern / scene change : les vues suivent
     void exportGroup();                              // File > Export Group (.fzgroup)
+    // V6j : File > Export Audio : le morceau joue en temps reel, le moteur l'ecrit en WAV
+    struct ExportRun
+    {
+        int phase = 0;                               // 0 rien, 1 attend le moteur, 2 lecture, 3 queue, 4 fermeture
+        bool cancelled = false;
+        QString folder;
+        double songSeconds = 0;                      // duree du morceau exporte (sans la queue)
+        int tailMs = 2000, bits = 24, startRow = 0;
+        bool metro = true, songMode = false, songLoop = true, follow = true;
+        std::chrono::steady_clock::time_point started;
+        class QProgressDialog* dialog = nullptr;
+        QTimer* ticker = nullptr;
+    } exportRun;
+    void exportAudio();                              // la fenetre de reglages, puis le depart
+    void startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits);
+    void cancelExport();
+    void finishExport (bool ok, double peak, int dropped, double seconds, const QStringList& files);
+    double exportProgress() const;                   // 0-1
+    void connectExport();
     void importGroup();                              // File > Import Group : remplace le groupe choisi
     void renameGroup (int g);
     void groupContextMenu (int g, const QPoint& at);   // clic droit sur un groupe (bloc ou colonne)                        // nom du groupe (la lettre reste)
@@ -612,6 +631,9 @@ private:
     void refreshMuteSolo();                          // pads, pattern, mixeur, groupes, Maschine
     QPushButton* padsUnmute = nullptr;               // « Unmute all » / « Unsolo all »
     QPushButton* padsUnsolo = nullptr;
+    QPushButton* multiUnmute = nullptr;              // V6i1 : A/M et A/S des pistes du Multi
+    QPushButton* multiUnsolo = nullptr;
+    void clearMultiMuteSolo (bool solo);             // V6i1 : toutes les pistes du Multi (mute ou solo)
     QPushButton* mixUnmute = nullptr;
     QPushButton* mixUnsolo = nullptr;
     QWidget* muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bool groups, bool vertical = false,

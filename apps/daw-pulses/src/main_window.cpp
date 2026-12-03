@@ -373,6 +373,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     fileMenu->addAction (tr ("Save With Samples..."), this, [this] { saveProjectAs (true); });
     fileMenu->addSeparator();
     fileMenu->addAction (tr ("Export Group..."), this, [this] { exportGroup(); });   // un groupe entier dans un fichier
+    fileMenu->addAction (tr ("Export Audio..."), this, [this] { exportAudio(); });   // V6j : le morceau en WAV
     fileMenu->addAction (tr ("Import Group..."), this, [this] { importGroup(); });
     fileMenu->addSeparator();
     fileMenu->addSeparator();
@@ -842,7 +843,8 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         if (! on)
         {
             state.audition = -1;                     // fin de l'ecoute : tous les groupes rejouent
-            engine->stopNotes();                     // 03/12 : les notes longues du pattern s'arretent aussi
+            if (! ((exportRun.phase == 2 || exportRun.phase == 3) && transport->reachedSongEnd()))   // V6j : export : la queue sonne
+                engine->stopNotes();                 // 03/12 : les notes longues du pattern s'arretent aussi
             if (keyboardView)
                 keyboardView->clearFlashes();        // et le clavier de l'ecran s'eteint
         }
@@ -1205,6 +1207,19 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
                                       .arg (e.scene + 1).arg (name).arg (len).toStdString(),
                             i == playEntry ? rgb (acc) : fc::kWhite);
             }
+            return;
+        }
+        // V6j : export en cours : pourcentage en grand, STOP annule
+        if (exportRun.phase > 0)
+        {
+            right.fill (fc::kBlack);
+            right.fillRect (0, 0, 480, 26, rgb (acc));
+            right.text (8, 5, "EXPORT AUDIO", fc::kBlack);
+            const std::string n = std::to_string ((int) std::lround (exportProgress() * 100)) + " %";
+            right.text (240 - fc::Canvas::textWidth (n, 6) / 2, 70, n, fc::kWhite, 6);
+            right.fillRect (40, 150, 400, 10, fc::Rgb { 40, 40, 48 });
+            right.fillRect (40, 150, (int) (400 * exportProgress()), 10, rgb (acc));
+            right.text (240 - fc::Canvas::textWidth ("STOP = CANCEL", 2) / 2, 210, "STOP = CANCEL", fc::Rgb { 230, 60, 60 }, 2);
             return;
         }
         // V6g : decompte avant REC : 4 3 2 1 en grand
@@ -2903,6 +2918,14 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
             toast (QString ("SWING %1 % (turn the jog wheel)").arg (state.swing.load()));
         return;
     }
+    // V6i1 : onglet Multi a l'ecran : Shift + SOLO = A/S des pistes, MUTE tenu + SOLO = A/M
+    if (name == "solo" && down && multiShown() && (maschine->property ("shiftHeld").toBool() || muteHeld))
+    {
+        const bool solo = ! muteHeld;
+        clearMultiMuteSolo (solo);
+        toast (solo ? "MULTI : ALL SOLO OFF" : "MULTI : ALL UNMUTED");
+        return;
+    }
     if (name == "mute" && down && maschine->property ("shiftHeld").toBool())   // Shift + MUTE : panique
     {
         releaseAllKeys();
@@ -4202,6 +4225,11 @@ void MainWindow::refreshMuteSolo()
     if (multiView)
         multiView->update();
     refreshSoloLamp();
+    if (multiUnmute)                                 // V6i1 : A/M et A/S du Multi
+    {
+        multiUnmute->setEnabled (std::any_of (state.multi.cbegin(), state.multi.cend(), [] (const session::MultiTrack& t) { return t.mute; }));
+        multiUnsolo->setEnabled (state.multiSolo);
+    }
     syncMutes();                                     // V5i : le moteur coupe aussi ce qui joue deja
     if (sceneView)
         sceneView->update();

@@ -62,6 +62,7 @@ void Transport::play()
 {
     if (isPlaying)
         return;
+    reachedEnd = false;                          // V6j
     if (clock.joinable())
         clock.join();
     quit = false;
@@ -203,8 +204,12 @@ void Transport::run()
         }
         else
             prevSongRow = -2;
-        if (sequencer.takeSongEnd())                 // fin du morceau (sans boucle) : STOP
+        const int stopAt = stopSongRow.load();       // V6j : export : fin demandee a cette ligne
+        const bool stopHere = stopAt >= 0 && sequencer.lastSongRow() >= stopAt;
+        if (sequencer.takeSongEnd() || stopHere)     // fin du morceau (sans boucle) : STOP
         {
+            reachedEnd = true;                       // V6j
+            engine.stopClips();                      // V6j : le Multi s'arrete avec le morceau
             isPlaying = false;
             quit = true;
             rowIndex = 0;

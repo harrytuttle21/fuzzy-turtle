@@ -1319,8 +1319,7 @@
                         },
                         {
                         }
-                    ],
-                    "synth": "None"
+                    ]
                 },
                 "6": {
                 },
@@ -1750,23 +1749,29 @@
                 "1": {
                 },
                 "10": {
+                    "synth": "None"
                 },
                 "11": {
+                    "synth": "None"
                 },
                 "12": {
+                    "synth": "None"
                 },
                 "13": {
                     "envelope": {
                         "mode": "ONE-SHOT",
                         "release": 150
                     },
-                    "synth": "Kick"
+                    "synth": "None"
                 },
                 "14": {
+                    "synth": "None"
                 },
                 "15": {
+                    "synth": "None"
                 },
                 "16": {
+                    "synth": "None"
                 },
                 "2": {
                 },
@@ -1775,19 +1780,23 @@
                 "4": {
                 },
                 "5": {
+                    "synth": "None"
                 },
                 "6": {
                     "envelope": {
                         "mode": "ONE-SHOT",
                         "release": 150
                     },
-                    "synth": "Snare"
+                    "synth": "None"
                 },
                 "7": {
+                    "synth": "None"
                 },
                 "8": {
+                    "synth": "None"
                 },
                 "9": {
+                    "synth": "None"
                 }
             },
             "volume": 124

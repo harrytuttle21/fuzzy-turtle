@@ -81,6 +81,21 @@ QWidget* MainWindow::buildMulti()
                                      : tr ("Pads and Multi tracks have their own solos"), 2500);
     });
     head->addWidget (soloAllBox);
+    // V6i1 : A/M et A/S des pistes du Multi (comme ceux des pads, des groupes et du Mixer)
+    multiUnmute = new QPushButton (tr ("A/M"));
+    multiUnsolo = new QPushButton (tr ("A/S"));
+    multiUnmute->setObjectName ("unmute");
+    multiUnsolo->setObjectName ("unsolo");
+    multiUnmute->setToolTip (tr ("A/M: turn every muted Multi track back on (blue = something is muted). Maschine: hold MUTE + SOLO"));
+    multiUnsolo->setToolTip (tr ("A/S: clear the solo of every Multi track (yellow = something is solo). Maschine: Shift + SOLO"));
+    for (auto* b : { multiUnmute, multiUnsolo })
+    {
+        b->setFocusPolicy (Qt::NoFocus);
+        b->setEnabled (false);
+        head->addWidget (b);
+    }
+    connect (multiUnmute, &QPushButton::clicked, this, [this] { clearMultiMuteSolo (false); });
+    connect (multiUnsolo, &QPushButton::clicked, this, [this] { clearMultiMuteSolo (true); });
     head->addStretch();
     col->addLayout (head);
 
@@ -132,6 +147,7 @@ QWidget* MainWindow::buildMulti()
     connect (addTrack, &QPushButton::clicked, this, [this] { addMultiTrack(); });
     connect (snap, &QCheckBox::toggled, this, [this] (bool on) { multiView->snapToBar = on; });
     connectMulti();
+    connectExport();                                 // V6j
     return panel;
 }
 
@@ -551,4 +567,13 @@ void MainWindow::syncMultiTimeline()
             engine->setClipSpot (t, k, -1, 0);               // places liberees
         sentSpots[(size_t) t] = index;
     }
+}
+
+// V6i1 : A/M (solo = false) ou A/S (solo = true) de toutes les pistes du Multi
+void MainWindow::clearMultiMuteSolo (bool solo)
+{
+    for (session::MultiTrack& t : state.multi)
+        (solo ? t.solo : t.mute) = false;
+    refreshMuteSolo();                               // moteur, vue, temoin SOLO, boutons
+    statusBar()->showMessage (solo ? tr ("Multi: every solo cleared") : tr ("Multi: every track unmuted"), 2500);
 }

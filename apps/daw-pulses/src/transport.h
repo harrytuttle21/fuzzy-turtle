@@ -48,6 +48,10 @@ public:
     // V6h : en mode Song, la timeline Multi suit le morceau (retour de boucle, saut de bloc) ;
     // « Free run » (false) : elle continue tout droit, comme avant.
     void setMultiFollowsSong (bool on) { multiFollow = on; }
+    // V6j : export : la lecture s'arrete toute seule a cette ligne du morceau (-1 : jamais) ;
+    // reachedSongEnd : elle s'est arretee seule (fin du morceau ou cette ligne), pas par STOP
+    void setStopAtSongRow (int row) { stopSongRow = row; reachedEnd = false; }
+    bool reachedSongEnd() const { return reachedEnd; }
     bool multiFollowsSong() const { return multiFollow; }
 
 signals:
@@ -73,5 +77,7 @@ private:
     std::atomic<double> multiBase { 0 };         // V6b : position de la timeline au dernier depart
     std::atomic<long long> multiStartNs { 0 };   // heure de ce depart (steady_clock)
     std::atomic<bool> multiFollow { true };      // V6h
+    std::atomic<int> stopSongRow { -1 };         // V6j
+    std::atomic<bool> reachedEnd { false };
     std::atomic<long long> currentRowStartNs { 0 };   // heure de la ligne en cours (steady_clock)
 };
