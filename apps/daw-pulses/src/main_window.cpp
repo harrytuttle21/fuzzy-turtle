@@ -4755,13 +4755,18 @@ QWidget* MainWindow::buildPianoRoll()
     head->addWidget (rollEditButton);
     head->addWidget (rollSelectButton);
     head->addWidget (gen);
-    // V6q : Snap : decoche, les notes glissees bougent hors de la grille (1/24 de ligne) ; Cmd tenu = pareil
-    auto* rollSnap = new QCheckBox (tr ("Snap"));
+    // V6q : Snap : eteint, les notes glissees bougent hors de la grille (1/24 de ligne) ; Cmd tenu = pareil
+    // V6q1 : un bouton (bleu clair quand actif) au lieu d'une case, plus visible
+    auto* rollSnap = new QPushButton (tr ("Snap"));
+    rollSnap->setObjectName ("snap");
+    rollSnap->setCheckable (true);
     rollSnap->setFocusPolicy (Qt::NoFocus);
+    rollSnap->setStyleSheet ("QPushButton#snap:checked { background: #8cc8ff; color: #0b1724; font-weight: bold;"
+                             " border: 1px solid #b8ddff; border-radius: 4px; }");
     rollSnap->setChecked (QSettings().value ("rollSnap", true).toBool());
-    rollSnap->setToolTip (tr ("Checked: dragged notes land on the grid. Unchecked (or hold Cmd while dragging): fine moves, 1/24 of a step."));
-    connect (rollSnap, &QCheckBox::toggled, this, [this] (bool on) { pianoRoll->setSnap (on); QSettings().setValue ("rollSnap", on); });
-    head->addWidget (rollSnap);
+    rollSnap->setToolTip (tr ("Snap on: dragged notes land on the grid. Snap off (or hold Cmd while dragging): fine moves, 1/24 of a step."));
+    connect (rollSnap, &QPushButton::toggled, this, [this] (bool on) { pianoRoll->setSnap (on); QSettings().setValue ("rollSnap", on); });
+    rollSnapButton = rollSnap;                       // place dans la barre plus bas (barre commune)
     QList<QPushButton*> transposes;
     for (const int step : { -1, 1, -12, 12 })        // transposition : selection, sinon la derniere note
     {
@@ -4941,6 +4946,32 @@ QWidget* MainWindow::buildPianoRoll()
     for (auto* b : modes->buttons())
         head->addWidget (b);
     head->addSpacing (8);
+    // V6q1 : les boutons propres a l'affichage juste apres Roll / Steps / Track (plus a gauche) :
+    // Roll = Edit, Select, Snap ; Track = Edit, Step. Une boite de largeur fixe : Length et les
+    // boutons suivants ne bougent pas quand on change d'affichage.
+    auto* modeBox = new QWidget;
+    modeBox->setObjectName ("modeBox");
+    modeBox->setStyleSheet ("QWidget#modeBox { background: transparent; }");   // pas de fond sombre derriere les boutons
+    auto* modeRow = new QHBoxLayout (modeBox);
+    modeRow->setContentsMargins (0, 0, 0, 0);
+    modeRow->setSpacing (head->spacing() >= 0 ? head->spacing() : 6);
+    for (auto* w : std::initializer_list<QWidget*> { rollEditButton, rollSelectButton, rollSnapButton, trackEdit, stepLabel, trackStep })
+        modeRow->addWidget (w);
+    modeRow->addStretch();
+    {
+        auto widthOf = [modeRow] (std::initializer_list<QWidget*> list)
+        {
+            int w = 0;
+            for (auto* x : list)
+                w += x->sizeHint().width() + modeRow->spacing();
+            return w;
+        };
+        rollSnapButton->setFixedWidth (std::max (70, rollSnapButton->sizeHint().width()));
+        modeBox->setFixedWidth (std::max (widthOf ({ rollEditButton, rollSelectButton, rollSnapButton }),
+                                          widthOf ({ trackEdit, stepLabel, trackStep })));
+    }
+    head->addWidget (modeBox);
+    head->addSpacing (8);
     head->addWidget (lenLabel);
     head->addWidget (rollLength);
     head->addWidget (twice);
@@ -4950,11 +4981,11 @@ QWidget* MainWindow::buildPianoRoll()
     for (auto* t : transposes)
         head->addWidget (t);
     head->addSpacing (8);
-    const QList<QWidget*> rollOnly { rollEditButton, rollSelectButton, zoomBox };
+    const QList<QWidget*> rollOnly { rollEditButton, rollSelectButton, rollSnapButton, zoomBox };
     const QList<QWidget*> trackOnly { trackEdit, stepLabel, trackStep };
-    for (auto* w : rollOnly + trackOnly)
-        head->addWidget (w);
+    head->addWidget (zoomBox);
     head->addWidget (hint, 1);
+    head->addStretch (1);                            // V6q1 : aide cachee (ligne d'aide) : la place libre va a droite
     hint->setAlignment (Qt::AlignRight | Qt::AlignVCenter);
     hint->setMinimumWidth (0);                       // l'aide cede la place, pas les boutons
     hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);

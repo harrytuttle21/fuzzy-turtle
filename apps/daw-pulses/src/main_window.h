@@ -652,6 +652,7 @@ private:
     // V6q : notes copiees dans le Piano Roll (ligne depuis la 1re, note, et la case : duree, force, decalage)
     struct RollNote { int row, pitch; seq::Cell cell; };
     std::vector<RollNote> rollClipboard;
+    QPushButton* rollSnapButton = nullptr;           // V6q1 : bouton Snap du Piano Roll
     bool rollClipLast = false;                       // la derniere copie vient du Piano Roll
     bool copyRollNotes (bool cut);
     void pasteRollNotes();
