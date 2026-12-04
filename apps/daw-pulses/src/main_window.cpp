@@ -1965,7 +1965,7 @@ QWidget* MainWindow::buildTransportBar()
     bar->setObjectName ("transport");
     auto* rows = new QHBoxLayout (bar);              // une seule ligne (barre du haut)
     rows->setContentsMargins (8, 2, 8, 2);
-    rows->setSpacing (4);
+    rows->setSpacing (14);                           // V6o1 : un peu d'air entre les sections
     auto* top = new QHBoxLayout;
     auto* row = new QHBoxLayout;
     top->setSpacing (8);
@@ -2014,6 +2014,7 @@ QWidget* MainWindow::buildTransportBar()
     }
     for (auto* b : { restart, playButton, stop, recButton })
         row->addWidget (b);
+    row->addSpacing (14);                            // V6o1 : un peu d'air entre les sections
     countInBox = new QCheckBox (tr ("Count-in"));    // V6g : decompte de 4 temps avant d'enregistrer
     countInBox->setFocusPolicy (Qt::NoFocus);
     countInBox->setChecked (QSettings().value ("countIn", false).toBool());
@@ -2021,13 +2022,17 @@ QWidget* MainWindow::buildTransportBar()
                                 "Maschine: hold REC + press TAP. PLAY or STOP cancels."));
     connect (countInBox, &QCheckBox::toggled, this, [] (bool on) { QSettings().setValue ("countIn", on); });
     row->addWidget (countInBox);
+    row->addSpacing (14);
     // V6o : Note Repeat : clic = marche / arret ; la fleche : vitesse, mode, sens, octaves, Lock
     repeatButton = new QToolButton;
     repeatButton->setObjectName ("repeat");
     repeatButton->setCheckable (true);
     repeatButton->setFocusPolicy (Qt::NoFocus);
     repeatButton->setPopupMode (QToolButton::MenuButtonPopup);
-    repeatButton->setFixedHeight (30);
+    repeatButton->setFixedSize (132, 30);           // V6o1 : largeur fixe (le texte change)
+    repeatButton->setStyleSheet ("QToolButton#repeat { padding-left: 8px; }"
+                                 "QToolButton#repeat:checked { background: #8cc8ff; color: #0b1724; font-weight: bold;"
+                                 " border: 1px solid #b8ddff; border-radius: 4px; }");   // allume : bleu clair
     repeatButton->setToolTip (tr ("Note Repeat / Arpeggiator: held pads repeat at the chosen rate (Maschine: NOTE REPEAT, LOCK)"));
     connect (repeatButton, &QToolButton::clicked, this, [this] (bool on) { setNoteRepeat (on); });
     {
@@ -2072,6 +2077,7 @@ QWidget* MainWindow::buildTransportBar()
     }
     refreshRepeatButton();
     row->addWidget (repeatButton);
+    row->addSpacing (14);
     // V6i : temoin SOLO : jaune des qu'un solo existe (pads ou Multi) ; un clic les eteint tous
     soloLamp = new QPushButton (tr ("SOLO"));
     soloLamp->setObjectName ("soloLamp");
@@ -2089,7 +2095,7 @@ QWidget* MainWindow::buildTransportBar()
         });
         watch->start();
     }
-    row->addSpacing (8);
+    row->addSpacing (18);
 
     bpmBox = new QSpinBox;
     bpmBox->setRange (30, 300);
@@ -2107,6 +2113,7 @@ QWidget* MainWindow::buildTransportBar()
     beatLabel = new QLabel (QStringLiteral ("○ ○ ○ ○"));
     beatLabel->setObjectName ("beats");
     row->addWidget (bpmBox);
+    row->addSpacing (6);
     swingBox = new QSpinBox;                         // SWING : une double-croche sur deux plus tard
     swingBox->setRange (0, 100);
     swingBox->setPrefix (tr ("Swing "));
@@ -2158,7 +2165,7 @@ QWidget* MainWindow::buildTransportBar()
     metroBox->setSizePolicy (QSizePolicy::Maximum, QSizePolicy::Preferred);
     beatLabel->setSizePolicy (QSizePolicy::Maximum, QSizePolicy::Preferred);
     top->addWidget (metroBox);
-    top->addSpacing (6);
+    top->addSpacing (14);                            // V6o1
     songTransportButton = new QPushButton (tr ("PLAY SONG"));   // la lecture suit le morceau (vue Song)
     songTransportButton->setCheckable (true);
     songTransportButton->setObjectName ("keys");
