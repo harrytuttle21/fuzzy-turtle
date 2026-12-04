@@ -39,6 +39,9 @@ public:
     // Position de lecture en lignes, avec la fraction (pour l'enregistrement). Sure depuis
     // n'importe quelle tache.
     double position() const;
+    // V6o : derniere ligne dont les notes sont parties (le Note Repeat n'enregistre qu'apres elle,
+    // sinon la note enregistree serait jouee une 2e fois par le pattern)
+    int rowDone() const { return doneRow; }
     double rowSeconds() const { return 60.0 / tempo / 4.0; }
 
     // V6b : position de la timeline Multi, en secondes. Elle avance tout droit et ne reboucle
@@ -74,6 +77,7 @@ private:
     std::atomic<int> rowIndex { 0 };             // prochaine ligne a jouer
     std::atomic<int> jumpRow { -1 };             // saut demande (lecture en cours)
     std::atomic<int> currentRow { 0 };           // ligne en cours
+    std::atomic<int> doneRow { -1 };             // V6o
     std::atomic<double> multiBase { 0 };         // V6b : position de la timeline au dernier depart
     std::atomic<long long> multiStartNs { 0 };   // heure de ce depart (steady_clock)
     std::atomic<bool> multiFollow { true };      // V6h

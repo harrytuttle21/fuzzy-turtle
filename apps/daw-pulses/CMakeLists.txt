@@ -34,7 +34,7 @@ qt_add_executable(fuzzy-daw-pulses MACOSX_BUNDLE
     src/osc.cpp src/osc.h
     src/system_stats.cpp src/system_stats.h
     src/mixer_view.cpp src/mixer_view.h src/mixer_fx.cpp
-    src/multi_view.cpp src/multi_view.h src/multi_tab.cpp src/export_audio.cpp
+    src/multi_view.cpp src/multi_view.h src/multi_tab.cpp src/export_audio.cpp src/note_repeat.cpp src/note_repeat.h
     src/sequencer.cpp src/sequencer.h
     src/pattern_view.cpp src/pattern_view.h
     src/tracker_view.cpp src/tracker_view.h

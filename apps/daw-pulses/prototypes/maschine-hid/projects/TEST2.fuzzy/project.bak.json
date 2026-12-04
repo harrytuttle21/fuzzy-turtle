@@ -5,7 +5,7 @@
             "scene": 0
         },
         {
-            "bars": 4,
+            "bars": 2,
             "repeats": 1,
             "scene": 3
         },
@@ -24,7 +24,7 @@
             "scene": 6
         }
     ],
-    "bpm": 75,
+    "bpm": 80,
     "format": "fuzzy-proto",
     "groups": {
         "A": {
@@ -42,7 +42,7 @@
                 }
             ],
             "name": "DRUMS",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -1343,7 +1343,7 @@
                     "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/A-09.fzplugin"
                 }
             },
-            "volume": 100
+            "volume": 91
         },
         "A2": {
             "current": 0,
@@ -1391,7 +1391,7 @@
         "B": {
             "current": 0,
             "name": "MELODIE",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -1638,7 +1638,7 @@
             ],
             "fx_off": true,
             "name": "CHORD",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -1799,7 +1799,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 124
+            "volume": 89
         },
         "C2": {
             "current": 0,
@@ -1847,7 +1847,7 @@
         "D": {
             "current": 0,
             "name": "VOICE",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -2823,16 +2823,10 @@
         {
             "armed": false,
             "clips": [
-                {
-                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-hemanifezt-no-more-pain.wav",
-                    "in": 0,
-                    "keep": 169.60000000000002,
-                    "start": 0
-                }
             ],
-            "height": 97,
+            "height": 56,
             "mute": false,
-            "name": "Drums",
+            "name": "Audio 1",
             "solo": false,
             "volume": 100
         },
@@ -2840,17 +2834,15 @@
             "armed": false,
             "clips": [
                 {
-                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-metaled-cant-get-right.wav",
-                    "in": 0,
-                    "keep": 169.60000000000002,
-                    "start": 0
+                    "file": "/Volumes/Nvme4TO/Samples1/Mes_samples/the grass root _ midnight basse.wav",
+                    "start": 5.878459167480468
                 }
             ],
-            "height": 97,
+            "height": 56,
             "mute": false,
-            "name": "mon son 2",
+            "name": "Audio 2",
             "solo": false,
-            "volume": 100
+            "volume": 72
         }
     ],
     "name": "TEST2",
@@ -3033,6 +3025,8 @@
         }
     ],
     "solo_all": true,
+    "song_loop_from": 3,
+    "song_loop_to": 3,
     "song_mode": true,
     "version": 1
 }

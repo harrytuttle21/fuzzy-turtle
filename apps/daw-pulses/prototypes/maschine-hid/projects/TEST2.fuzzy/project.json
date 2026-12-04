@@ -5,7 +5,7 @@
             "scene": 0
         },
         {
-            "bars": 4,
+            "bars": 2,
             "repeats": 1,
             "scene": 3
         },
@@ -1343,7 +1343,7 @@
                     "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/A-09.fzplugin"
                 }
             },
-            "volume": 100
+            "volume": 91
         },
         "A2": {
             "current": 0,
@@ -1626,7 +1626,7 @@
             "current": 0,
             "fx": [
                 {
-                    "bypass": false,
+                    "bypass": true,
                     "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-C-1.fzplugin"
                 },
                 {
@@ -1638,7 +1638,7 @@
             ],
             "fx_off": true,
             "name": "CHORD",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -1799,7 +1799,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 124
+            "volume": 100
         },
         "C2": {
             "current": 0,
@@ -2179,7 +2179,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 105
+            "volume": 107
         },
         "E2": {
             "current": 0,
@@ -2833,22 +2833,16 @@
         {
             "armed": false,
             "clips": [
+                {
+                    "file": "/Volumes/Nvme4TO/Samples1/Mes_samples/the grass root _ midnight basse.wav",
+                    "start": 5.878459167480468
+                }
             ],
             "height": 56,
             "mute": false,
             "name": "Audio 2",
             "solo": false,
             "volume": 72
-        },
-        {
-            "armed": false,
-            "clips": [
-            ],
-            "height": 56,
-            "mute": false,
-            "name": "Audio 3",
-            "solo": false,
-            "volume": 100
         }
     ],
     "name": "TEST2",

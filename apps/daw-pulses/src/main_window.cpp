@@ -1,5 +1,8 @@
 // Fuzzy John DAW Pulses — fenetre principale (squelette Qt). Licence : GPLv3.
 #include "main_window.h"
+#include "note_repeat.h"
+
+#include <QToolButton>
 
 #include "engine_link.h"
 #include "maschine_link.h"
@@ -131,6 +134,26 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
             customGroupColors()[(size_t) g] = QColor (c);
     engine = new EngineLink (this);
     transport = new Transport (*engine, sequencer, state, this);
+    noteRepeat = std::make_unique<NoteRepeat> (*transport, state, *engine);   // V6o
+    {
+        QSettings s;
+        noteRepeat->rate = std::clamp (s.value ("noteRepeat/rate", 4).toInt(), 0, NoteRepeat::kRates - 1);
+        noteRepeat->mode = std::clamp (s.value ("noteRepeat/mode", 0).toInt(), 0, 1);
+        noteRepeat->dir = std::clamp (s.value ("noteRepeat/dir", 0).toInt(), 0, NoteRepeat::kDirs - 1);
+        noteRepeat->octaves = std::clamp (s.value ("noteRepeat/octaves", 0).toInt(), -3, 3);
+    }
+    // REC en lecture : les notes jouees par le Note Repeat s'enregistrent (fil du Note Repeat)
+    noteRepeat->played = [this] (const NoteRepeat::Source& s, double gateRows, bool merge)
+    {
+        if (! recArmed || ! transport->playing() || s.group != state.group)
+            return;
+        std::lock_guard<std::mutex> lk (recLock);
+        if (! takeSaved[(size_t) s.group].exchange (true))
+            remember (s.group);
+        const auto w = sequencer.record (s.group, s.sound - 1, s.note, s.velocity, transport->position(), merge);
+        sequencer.setLength (w, gateRows);
+        QMetaObject::invokeMethod (this, [this] { patternView->update(); }, Qt::QueuedConnection);
+    };
     transport->setBpm (settings.value ("bpm", 120).toDouble());
     transport->setMetronome (settings.value ("metronome", true).toBool());
     transport->setMetronomeVolume (settings.value ("metronomeVolume", 90).toInt());
@@ -1081,7 +1104,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         l.setButton ("tempo", fc::Shade::Dim);
         l.setButton ("shift", fc::Shade::Dim);
     });
-    maschine->setScreenPainter ([this] (fc::Canvas& left, fc::Canvas& right)
+    mainScreenPainter = [this] (fc::Canvas& left, fc::Canvas& right)
     {
         const QColor acc = groupColor (state.group);
         // V6f1 : modes KEYBOARD et CHORDS : l'ecran gauche montre la note ou l'accord de chaque pad,
@@ -1322,6 +1345,11 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
                              : QString ("Sound %1 : %2").arg (state.sound.load(), 2, 10, QChar ('0'))
                                    .arg (QStringList { "ONE-SHOT", "GATE", "LOOP", "LOOP SP" }.value (state.mode (state.group, state.sound), "GATE"));
         right.text (8, 244, bottom.toStdString(), showToast ? rgb (acc) : fc::Rgb { 140, 140, 140 }, showToast ? 2 : 1);
+    };
+    maschine->setScreenPainter ([this] (fc::Canvas& left, fc::Canvas& right)   // V6o : + Note Repeat
+    {
+        mainScreenPainter (left, right);
+        paintNoteRepeat (left, right);
     });
     if (opts.maschine)
         maschine->open();
@@ -1993,6 +2021,57 @@ QWidget* MainWindow::buildTransportBar()
                                 "Maschine: hold REC + press TAP. PLAY or STOP cancels."));
     connect (countInBox, &QCheckBox::toggled, this, [] (bool on) { QSettings().setValue ("countIn", on); });
     row->addWidget (countInBox);
+    // V6o : Note Repeat : clic = marche / arret ; la fleche : vitesse, mode, sens, octaves, Lock
+    repeatButton = new QToolButton;
+    repeatButton->setObjectName ("repeat");
+    repeatButton->setCheckable (true);
+    repeatButton->setFocusPolicy (Qt::NoFocus);
+    repeatButton->setPopupMode (QToolButton::MenuButtonPopup);
+    repeatButton->setFixedHeight (30);
+    repeatButton->setToolTip (tr ("Note Repeat / Arpeggiator: held pads repeat at the chosen rate (Maschine: NOTE REPEAT, LOCK)"));
+    connect (repeatButton, &QToolButton::clicked, this, [this] (bool on) { setNoteRepeat (on); });
+    {
+        auto* m = new QMenu (repeatButton);
+        connect (m, &QMenu::aboutToShow, this, [this, m]
+        {
+            m->clear();
+            auto* rates = m->addMenu (tr ("Rate"));
+            for (int r = 0; r < NoteRepeat::kRates; ++r)
+            {
+                auto* a = rates->addAction (NoteRepeat::rateName (r), this, [this, r] { noteRepeat->rate = r; saveRepeatSettings(); });
+                a->setCheckable (true);
+                a->setChecked (noteRepeat->rate == r);
+            }
+            auto* modes = m->addMenu (tr ("Mode"));
+            for (int k = 0; k < 2; ++k)
+            {
+                auto* a = modes->addAction (k ? tr ("Arpeggiator") : tr ("Repeat"), this, [this, k] { noteRepeat->mode = k; saveRepeatSettings(); });
+                a->setCheckable (true);
+                a->setChecked (noteRepeat->mode == k);
+            }
+            auto* dirs = m->addMenu (tr ("Direction (Arp)"));
+            for (int d = 0; d < NoteRepeat::kDirs; ++d)
+            {
+                auto* a = dirs->addAction (NoteRepeat::dirName (d), this, [this, d] { noteRepeat->dir = d; saveRepeatSettings(); });
+                a->setCheckable (true);
+                a->setChecked (noteRepeat->dir == d);
+            }
+            auto* octs = m->addMenu (tr ("Octaves (Arp)"));
+            for (int o = -3; o <= 3; ++o)
+            {
+                auto* a = octs->addAction (o == 0 ? QString ("0") : QString::asprintf ("%+d", o), this, [this, o] { noteRepeat->octaves = o; saveRepeatSettings(); });
+                a->setCheckable (true);
+                a->setChecked (noteRepeat->octaves == o);
+            }
+            m->addSeparator();
+            auto* lk = m->addAction (tr ("Lock (keep running)"), this, [this] { noteRepeatLock(); });
+            lk->setCheckable (true);
+            lk->setChecked (noteRepeat->lock);
+        });
+        repeatButton->setMenu (m);
+    }
+    refreshRepeatButton();
+    row->addWidget (repeatButton);
     // V6i : temoin SOLO : jaune des qu'un solo existe (pads ou Multi) ; un clic les eteint tous
     soloLamp = new QPushButton (tr ("SOLO"));
     soloLamp->setObjectName ("soloLamp");
@@ -2537,6 +2616,20 @@ void MainWindow::playPad (int pad, int velocity, bool down)
             const int note = chords ? padChordKey (pad) : padNote (pad);
             if (note < 1)                            // pad sans accord (Chord Set : pads 13-16)
                 return;
+            if (noteRepeat->on)                      // V6o : Note Repeat : la note (ou l'accord) se repete
+            {
+                padRepeat[(size_t) pad] = true;
+                const int snd = state.sound;
+                QMetaObject::invokeMethod (this, [this, pad, note, velocity, chords, g, snd]
+                {
+                    std::vector<NoteRepeat::Source> src;
+                    for (int n : chords ? music::chordFor (note, keySettings) : QList<int> { note })
+                        src.push_back ({ g, snd, n, velocity });
+                    if (padRepeat[(size_t) pad])         // pas deja relache
+                        noteRepeat->press (pad, src);
+                }, Qt::QueuedConnection);
+                return;
+            }
             padKey[(size_t) pad] = note;
             QMetaObject::invokeMethod (this, [this, note, velocity, chords]
             {
@@ -2549,6 +2642,12 @@ void MainWindow::playPad (int pad, int velocity, bool down)
         if (muteHeld || soloHeld)                   // MUTE / SOLO + pad : couper / solo ce son
         {
             toggleSound (g, pad, soloHeld);
+            return;
+        }
+        if (noteRepeat->on && ! state.latchedMode (g, pad))   // V6o : Note Repeat : le pad se repete
+        {
+            padRepeat[(size_t) pad] = true;
+            noteRepeat->press (pad, { { g, pad, defaultNote (pad), velocity } });
             return;
         }
         const int v = state.outVelocity (g, pad, velocity);   // volume du son, du groupe et master
@@ -2599,6 +2698,12 @@ void MainWindow::playPad (int pad, int velocity, bool down)
     {
         if (padSelectOnly[(size_t) pad].exchange (false))   // V6f1 : fin d'un SELECT + pad : rien a arreter
             return;
+        if (padRepeat[(size_t) pad].exchange (false))   // V6o : fin d'un pad du Note Repeat
+        {
+            QMetaObject::invokeMethod (this, [this, pad] { noteRepeat->release (pad); liveCheck(); }, Qt::QueuedConnection);
+            noteRepeat->release (pad);
+            return;
+        }
         if (padKey[(size_t) pad] > 0)                 // mode KEYBOARD : fin de la note de ce pad
         {
             const int note = padKey[(size_t) pad].exchange (0);
@@ -2934,6 +3039,16 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
             l = false;
         refreshSpLoops();
         toast ("ALL SOUNDS OFF");
+        return;
+    }
+    if (name == "note_repeat" && down)               // V6o : Note Repeat / Arp (menu sur l'ecran gauche)
+    {
+        QMetaObject::invokeMethod (this, [this] { noteRepeatButton(); }, Qt::QueuedConnection);
+        return;
+    }
+    if (name == "lock" && down)                      // V6o : LOCK : il reste en marche, le menu se ferme
+    {
+        QMetaObject::invokeMethod (this, [this] { noteRepeatLock(); }, Qt::QueuedConnection);
         return;
     }
     if (name == "erase")                             // V6d1 : tenu, pour SHIFT + ERASE + groupe
@@ -5774,6 +5889,11 @@ void MainWindow::soundKnob (int index, int delta)
     // 5 ligne du curseur, 6 note de la case, 7 velocite de la case, 8 longueur du pattern
     // (Shift + 5 : gamme, Shift + 6 : tonique, pour le clavier)
     index -= 1;                                      // la bibliotheque numerote les encodeurs de 1 a 8
+    if (noteRepeat->menu && index >= 0 && index < 4)   // V6o : menu Note Repeat : vitesse, mode, sens, octaves
+    {
+        nrKnob (index, delta);
+        return;
+    }
     if (arrangerMode && index >= 0 && index < 4)     // vue Song : entree, scene, repetitions, longueur
     {
         arrangerKnob (index, delta);
@@ -11085,4 +11205,136 @@ void MainWindow::openPluginWindow (int g, int pad, bool askIfRisky)
         statusBar()->showMessage (tr ("%1: in fullscreen its window stays behind — use a maximized window instead "
                                       "(double-click the title bar).").arg (name), 8000);
     engine->editPlugin (g, pad);
+}
+
+// V6o : Note Repeat / arpegiateur ---------------------------------------------------------
+void MainWindow::setNoteRepeat (bool on)
+{
+    noteRepeat->on = on;
+    if (! on)
+    {
+        noteRepeat->menu = false;
+        noteRepeat->lock = false;
+        noteRepeat->releaseAll();
+    }
+    refreshRepeatButton();
+    toast (on ? QString ("%1 %2").arg (noteRepeat->mode ? "ARP" : "REPEAT", NoteRepeat::rateName (noteRepeat->rate)) : QString ("NOTE REPEAT OFF"));
+    if (maschine)
+        maschine->updateScreens();
+}
+
+// Comme le pilote : 1er appui = marche + menu ; menu ouvert sans LOCK = arret ; avec LOCK :
+// le menu se ferme (il continue) ; menu ferme (LOCK) : il se rouvre
+void MainWindow::noteRepeatButton()
+{
+    if (! noteRepeat->on)
+    {
+        noteRepeat->menu = true;
+        setNoteRepeat (true);
+        return;
+    }
+    if (! noteRepeat->menu)
+        noteRepeat->menu = true;
+    else if (noteRepeat->lock)
+        noteRepeat->menu = false;
+    else
+    {
+        setNoteRepeat (false);
+        return;
+    }
+    refreshRepeatButton();
+    if (maschine)
+        maschine->updateScreens();
+}
+
+void MainWindow::noteRepeatLock()
+{
+    noteRepeat->lock = ! noteRepeat->lock;
+    if (noteRepeat->lock && noteRepeat->on)
+        noteRepeat->menu = false;                    // on peut aller dans les autres ecrans
+    else if (! noteRepeat->lock && ! noteRepeat->menu && noteRepeat->on)
+    {
+        setNoteRepeat (false);                       // deverrouille, menu ferme : arret
+        return;
+    }
+    toast (noteRepeat->lock ? "NOTE REPEAT LOCK" : "NOTE REPEAT UNLOCK");
+    refreshRepeatButton();
+    if (maschine)
+        maschine->updateScreens();
+}
+
+void MainWindow::nrKnob (int index, int delta)
+{
+    int& acc = nrKnobAcc[(size_t) index];
+    acc += delta;
+    const int n = acc / 8;
+    acc %= 8;
+    if (! n)
+        return;
+    if (index == 0)
+        noteRepeat->rate = ((noteRepeat->rate + n) % NoteRepeat::kRates + NoteRepeat::kRates) % NoteRepeat::kRates;
+    else if (index == 1)
+        noteRepeat->mode = noteRepeat->mode ? 0 : 1;
+    else if (index == 2)
+        noteRepeat->dir = ((noteRepeat->dir + n) % NoteRepeat::kDirs + NoteRepeat::kDirs) % NoteRepeat::kDirs;
+    else
+        noteRepeat->octaves = std::clamp (noteRepeat->octaves + n, -3, 3);
+    saveRepeatSettings();
+}
+
+void MainWindow::saveRepeatSettings()
+{
+    QSettings s;
+    s.setValue ("noteRepeat/rate", noteRepeat->rate.load());
+    s.setValue ("noteRepeat/mode", noteRepeat->mode.load());
+    s.setValue ("noteRepeat/dir", noteRepeat->dir.load());
+    s.setValue ("noteRepeat/octaves", noteRepeat->octaves.load());
+    refreshRepeatButton();
+    if (maschine)
+        maschine->updateScreens();
+}
+
+void MainWindow::refreshRepeatButton()
+{
+    if (! repeatButton)
+        return;
+    const QSignalBlocker block (repeatButton);
+    repeatButton->setChecked (noteRepeat->on);
+    repeatButton->setText (QString ("%1 %2%3").arg (noteRepeat->mode ? tr ("Arp") : tr ("Repeat"),
+                                                    NoteRepeat::rateName (noteRepeat->rate),
+                                                    noteRepeat->lock ? " L" : ""));
+}
+
+// Ecran gauche : le menu (comme le pilote) ; ecran droit : un bandeau en bas a droite
+void MainWindow::paintNoteRepeat (fc::Canvas& left, fc::Canvas& right) const
+{
+    if (! noteRepeat->on)
+        return;
+    const QColor acc = groupColor (state.group);
+    const bool arp = noteRepeat->mode == 1;
+    if (noteRepeat->menu)
+    {
+        left.fill (fc::kBlack);
+        left.fillRect (0, 0, 480, 26, rgb (acc));
+        left.text (8, 5, arp ? "ARPEGGIATOR" : "NOTE REPEAT", fc::kBlack);
+        if (noteRepeat->lock)
+            left.text (480 - 8 - fc::Canvas::textWidth ("LOCK"), 5, "LOCK", fc::kBlack);
+        const std::string vals[4] = {
+            NoteRepeat::rateName (noteRepeat->rate), arp ? "ARP" : "REPEAT",
+            arp ? NoteRepeat::dirName (noteRepeat->dir) : "-",
+            arp ? (noteRepeat->octaves ? QString::asprintf ("Oct %+d", noteRepeat->octaves.load()).toStdString() : std::string ("Oct 0")) : "-" };
+        const char* names[4] = { "Rate", "Mode", "Direction", "Octaves" };
+        for (int k = 0; k < 4; ++k)
+        {
+            const int x = 8 + k * 118;
+            left.text (x, 44, names[k], fc::Rgb { 150, 150, 160 });
+            left.text (x, 70, vals[k], fc::kWhite, 2);
+        }
+        left.text (8, 230, noteRepeat->lock ? "LOCK on: NOTE REPEAT = hide menu, it keeps running"
+                                            : "NOTE REPEAT again = stop    LOCK = keep running", fc::Rgb { 150, 150, 160 });
+    }
+    const std::string badge = std::string (arp ? "ARP " : "REPEAT ") + NoteRepeat::rateName (noteRepeat->rate) + (noteRepeat->lock ? " L" : "");
+    const int w = fc::Canvas::textWidth (badge) + 16;
+    right.fillRect (478 - w, 246, w, 22, rgb (acc));
+    right.text (478 - w + 8, 249, badge, fc::kBlack);
 }
