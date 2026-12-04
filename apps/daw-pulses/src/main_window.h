@@ -287,6 +287,7 @@ private:
         bool reverse = false;
         int poly = 4;
         std::array<std::uint64_t, 4> links {}, cuts {};   // sons lies et coupures (suivent le son)
+        QString label;                               // V6r : nom donne au son (suit le son)
     };
     void remapSoundRefs (int from, int to, bool swap);   // deplacer / echanger : les liens des autres suivent
     SoundCopy takeSound (int group, int pad) const;
@@ -730,7 +731,9 @@ private:
     void setPadSample (int group, int sound, const QString& path, bool undoable = true);
     void syncSamples (bool all = false);
     void loadSampleDialog (int pad);
-    QString padName (int group, int sound) const;    // nom du fichier, sinon nom du son
+    QString padName (int group, int sound) const;
+    static constexpr int kSoundLabelMax = 16;        // V6r
+    void renameSound (int group, int pad);           // V6r : « Rename Sound... »    // nom du fichier, sinon nom du son
     void recordEnd (RecNote& slot);
 
     int beatShown = -1;

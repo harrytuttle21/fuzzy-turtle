@@ -277,6 +277,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 sd["sample"] = path;
             else
                 sd.remove ("sample");
+            if (! state.soundLabel[i].isEmpty())     // V6r : nom donne au son
+                sd["name"] = state.soundLabel[i];
+            else
+                sd.remove ("name");
             // Lecture : enveloppe du prototype (ONE-SHOT / ADSR) + boucle (cle « loop »)
             const int mode = state.playMode[i];
             if (sd.contains ("envelope") || mode != session::State::defaultMode (s) || state.releaseMs[i] != 150)
@@ -470,6 +474,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             const size_t i = (size_t) (g * 16 + s - 1);
             const QJsonObject sd = sounds[QString::number (s)].toObject();
             state.samples[i] = sd["sample"].toString();
+            state.soundLabel[i] = sd["name"].toString().simplified().left (16);   // V6r
             static const QStringList synthNames { "Kick", "Snare", "Closed HH", "Open HH", "Tone" };
             const QString syn = sd["synth"].toString();
             state.synth[i] = syn == "None" ? 0 : synthNames.contains (syn) ? (int) synthNames.indexOf (syn) + 1 : -1;
