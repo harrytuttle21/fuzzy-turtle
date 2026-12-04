@@ -358,6 +358,11 @@ void MainWindow::finishExport (bool ok, double peak, int dropped, double seconds
     for (const QString& f : files)
         if (f.startsWith ("error: "))
             error = f.mid (7);
+    if (! ok || ! error.isEmpty())                   // V6j1 : annule ou rate : pas de dossier vide qui reste
+    {
+        QDir().rmdir (run.folder);                   // seulement s'il est vide
+        QDir().rmdir (QFileInfo (run.folder).absolutePath());   // et « Exports » s'il ne contient rien d'autre
+    }
     if (! error.isEmpty())
     {
         QMessageBox::warning (this, tr ("Export Audio"), tr ("The export failed: %1").arg (error));
