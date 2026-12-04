@@ -151,7 +151,9 @@ private:
     std::array<int, session::State::kMultiFxTracks> sentSpots {};   // places deja remplies, par piste
     QWidget* buildMulti();
     void connectMulti();
-    void addMultiTrack();
+    void addMultiTrack (bool remember = true);        // V6m : remember = Cmd+Z possible
+    void rememberMulti (const QString& label);       // V6m : photo du Multi avant un changement
+
     void addClip (int track, const QString& file, double start);
     void removeMultiTrack (int track);
     void copyClip (int track, int index, bool cut);
@@ -599,9 +601,17 @@ private:
         struct ClipPlace { int track = -1, index = -1; QString file; double start = 0, fileIn = 0, keep = 0, fadeIn = 0, fadeOut = 0; };
         ClipPlace clip;
         int trackFrom = -1, trackTo = -1;            // V6l : piste du Multi deplacee de from a to
+        // V6m : tout le Multi (pistes, blocs, et effets des 16 premieres pistes) avant un ajout de piste
+        // ou un depot de fichiers : l'annulation remet cette photo
+        bool hasMulti = false;
+        QVector<session::MultiTrack> multi;
+        std::vector<std::array<QString, session::State::kFxSlots>> multiFxPath;
+        std::vector<std::array<bool, session::State::kFxSlots>> multiFxBypass;
+        std::vector<bool> multiFxOff;
         QString label;
     };
     void rememberClip (int track, int index, const QString& label);   // V6e : avant de rogner un bloc
+    void restoreMulti (const UndoStep& step);        // V6m : remet une photo du Multi
     void rememberPatterns (int group, const QString& label);   // tous les patterns du groupe + les scenes
     void openPatternManager();                       // Pattern > List : la liste du groupe
     void openSceneList();                            // Scenes > List : les scenes et leurs patterns

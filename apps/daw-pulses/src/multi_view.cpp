@@ -1081,6 +1081,7 @@ void MultiView::dropEvent (QDropEvent* e)
         update();
         return;
     }
+    emit dropStarting();                                     // V6m : une annulation pour tout le depot
     for (const QUrl& u : e->mimeData()->urls())              // Option : l'un apres l'autre sur la piste
     {
         const QString path = u.toLocalFile();
