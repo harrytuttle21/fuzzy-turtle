@@ -362,6 +362,14 @@ private:
     QSpinBox* arpCount = nullptr;
     QSpinBox* arpSwing = nullptr;
     QPushButton* arpHoldButton = nullptr;
+    // V6p2 : onglet Repeat : tous les reglages du Note Repeat et de l'arpege
+    QPushButton* rptRepeatButton = nullptr;
+    QPushButton* rptArpButton = nullptr;
+    QComboBox* rptRate = nullptr;
+    QComboBox* rptDir = nullptr;
+    QSpinBox* rptOct = nullptr;
+    QPushButton* rptLock = nullptr;
+    QWidget* arpRow = nullptr;                       // 2e ligne (reglages de l'arpege), grisee en mode Repeat
     void syncArp();                                  // tous les motifs vers l'arpege (projet ouvert / nouveau)
     void arpChanged (int group);                     // un motif a change (vue Arp, Maschine)
     void refreshArpPanel();

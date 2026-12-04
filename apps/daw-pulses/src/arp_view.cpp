@@ -205,6 +205,8 @@ void ArpView::paintEvent (QPaintEvent*)
             }
         }
     }
+    if (! isEnabled())                               // V6p2 : mode Repeat : grise, le motif reste visible
+        g.fillRect (rect(), QColor (18, 18, 22, 150));
     // numeros des pas, en haut des colonnes « On »
     g.setPen (QColor (110, 110, 120));
     for (int st = 0; st < 16; ++st)
