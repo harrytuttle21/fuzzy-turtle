@@ -1826,6 +1826,7 @@ QWidget* MainWindow::buildLeftPanel()
     }
     tools->addSpacing (10);
     tools->addWidget (hint, 1);
+    tools->addStretch (1);                        // V6q2 : l'aide est cachee (ligne d'aide) : la place libre va a droite
     head->addWidget (patternTools);
     patternTools->setObjectName ("patternTools");
 
@@ -1972,7 +1973,7 @@ QWidget* MainWindow::buildTransportBar()
     bar->setObjectName ("transport");
     auto* rows = new QHBoxLayout (bar);              // une seule ligne (barre du haut)
     rows->setContentsMargins (8, 2, 8, 2);
-    rows->setSpacing (14);                           // V6o1 : un peu d'air entre les sections
+    rows->setSpacing (8);                            // V6q2 : 14 -> 8 (la fenetre doit tenir sur l'ecran)
     auto* top = new QHBoxLayout;
     auto* row = new QHBoxLayout;
     top->setSpacing (8);
@@ -2021,7 +2022,7 @@ QWidget* MainWindow::buildTransportBar()
     }
     for (auto* b : { restart, playButton, stop, recButton })
         row->addWidget (b);
-    row->addSpacing (14);                            // V6o1 : un peu d'air entre les sections
+    row->addSpacing (8);                            // V6o1 : un peu d'air entre les sections
     countInBox = new QCheckBox (tr ("Count-in"));    // V6g : decompte de 4 temps avant d'enregistrer
     countInBox->setFocusPolicy (Qt::NoFocus);
     countInBox->setChecked (QSettings().value ("countIn", false).toBool());
@@ -2029,14 +2030,16 @@ QWidget* MainWindow::buildTransportBar()
                                 "Maschine: hold REC + press TAP. PLAY or STOP cancels."));
     connect (countInBox, &QCheckBox::toggled, this, [] (bool on) { QSettings().setValue ("countIn", on); });
     row->addWidget (countInBox);
-    row->addSpacing (14);
+    row->addSpacing (8);
     // V6o : Note Repeat : clic = marche / arret ; la fleche : vitesse, mode, sens, octaves, Lock
     repeatButton = new QToolButton;
     repeatButton->setObjectName ("repeat");
     repeatButton->setCheckable (true);
     repeatButton->setFocusPolicy (Qt::NoFocus);
     repeatButton->setPopupMode (QToolButton::MenuButtonPopup);
-    repeatButton->setFixedSize (132, 30);           // V6o1 : largeur fixe (le texte change)
+    // V6q2 : largeur fixe, juste celle du texte le plus long (« Repeat 1/32T », « Arp 1/32T L ») + la fleche du menu
+    repeatButton->setFixedSize (std::max (repeatButton->fontMetrics().horizontalAdvance ("Repeat 1/32T"),
+                                          repeatButton->fontMetrics().horizontalAdvance ("Arp 1/32T L")) + 40, 30);
     repeatButton->setStyleSheet ("QToolButton#repeat { padding-left: 8px; }"
                                  "QToolButton#repeat:checked { background: #8cc8ff; color: #0b1724; font-weight: bold;"
                                  " border: 1px solid #b8ddff; border-radius: 4px; }");   // allume : bleu clair
@@ -2084,7 +2087,7 @@ QWidget* MainWindow::buildTransportBar()
     }
     refreshRepeatButton();
     row->addWidget (repeatButton);
-    row->addSpacing (14);
+    row->addSpacing (8);
     // V6i : temoin SOLO : jaune des qu'un solo existe (pads ou Multi) ; un clic les eteint tous
     soloLamp = new QPushButton (tr ("SOLO"));
     soloLamp->setObjectName ("soloLamp");
@@ -2102,7 +2105,7 @@ QWidget* MainWindow::buildTransportBar()
         });
         watch->start();
     }
-    row->addSpacing (18);
+    row->addSpacing (10);
 
     bpmBox = new QSpinBox;
     bpmBox->setRange (30, 300);
@@ -2172,7 +2175,7 @@ QWidget* MainWindow::buildTransportBar()
     metroBox->setSizePolicy (QSizePolicy::Maximum, QSizePolicy::Preferred);
     beatLabel->setSizePolicy (QSizePolicy::Maximum, QSizePolicy::Preferred);
     top->addWidget (metroBox);
-    top->addSpacing (14);                            // V6o1
+    top->addSpacing (8);                            // V6o1
     songTransportButton = new QPushButton (tr ("PLAY SONG"));   // la lecture suit le morceau (vue Song)
     songTransportButton->setCheckable (true);
     songTransportButton->setObjectName ("keys");
@@ -2182,9 +2185,9 @@ QWidget* MainWindow::buildTransportBar()
     connect (songTransportButton, &QPushButton::clicked, this, [this] (bool on) { setSongMode (on); });
     top->addWidget (songTransportButton);
     rows->addLayout (row);
-    rows->addSpacing (14);
+    rows->addSpacing (8);
     rows->addLayout (top);
-    rows->addSpacing (14);
+    rows->addSpacing (8);
     // Compteur : mesure.temps et temps ecoule ; en Song : temps dans le morceau / duree, bloc
     counterLabel = new QLabel;
     counterLabel->setTextFormat (Qt::RichText);
@@ -2877,7 +2880,7 @@ void MainWindow::refreshAll()
     refreshPluginButtons();                          // V6a3 : actif seulement si le son a un plugin
     if (rollTitle)                                   // Piano Roll : le son choisi
         {
-            const QString full = tr ("SOUND %1 — %2").arg (state.sound.load(), 2, 10, QChar ('0')).arg (padName (state.group, state.sound));
+            const QString full = tr ("SND %1 — %2").arg (state.sound.load(), 2, 10, QChar ('0')).arg (padName (state.group, state.sound));   // V6q2 : SND
             rollTitle->setText (rollTitle->fontMetrics().elidedText (full, Qt::ElideRight, rollTitle->width() - 4));
             rollTitle->setToolTip (full);
         }
@@ -4727,7 +4730,7 @@ QWidget* MainWindow::buildPianoRoll()
     auto* head = new QHBoxLayout;
     rollTitle = new QLabel;
     rollTitle->setObjectName ("section");
-    rollTitle->setFixedWidth (180);                  // largeur fixe : la barre ne bouge plus (nom raccourci)
+    rollTitle->setFixedWidth (150);                  // V6q2 : « SND » au lieu de « SOUND »                  // largeur fixe : la barre ne bouge plus (nom raccourci)
     auto* hint = new QLabel (tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 bottom bars = velocity")
                                  .arg (PatternView::copyKey()));
     hint->setObjectName ("hint");
@@ -4821,7 +4824,8 @@ QWidget* MainWindow::buildPianoRoll()
     zoomV->setRange (3, 30);
     for (auto* z : { zoomH, zoomV })
     {
-        z->setFixedWidth (110);
+        z->setMinimumWidth (40);                     // V6q2 : 40 a 90, se reduit si la fenetre est etroite
+        z->setMaximumWidth (90);
         z->setFocusPolicy (Qt::NoFocus);
     }
     zoomH->setToolTip (tr ("Horizontal zoom: time (Cmd + wheel)"));
@@ -4839,7 +4843,7 @@ QWidget* MainWindow::buildPianoRoll()
     zoomRow->addSpacing (8);
     zoomRow->addWidget (vLabel);
     zoomRow->addWidget (zoomV);
-    zoomBox->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Preferred);
+    zoomBox->setSizePolicy (QSizePolicy::Preferred, QSizePolicy::Preferred);   // V6q2 : peut se reduire
     head->insertWidget (2, zoomBox);
     auto syncBars = [this, hBar, vBar, zoomH, zoomV]
     {
@@ -4902,6 +4906,7 @@ QWidget* MainWindow::buildPianoRoll()
     lenLabel->setObjectName ("hint");
     rollLength = new QSpinBox;
     rollLength->setRange (1, seq::kMaxRows);
+    rollLength->setFixedWidth (72);                  // V6q2 : 82 -> 72 (3 chiffres + fleches)
     rollLength->setFocusPolicy (Qt::ClickFocus);
     rollLength->setToolTip (tr ("Pattern length in lines (4 lines = 1 beat)"));
     rollLength->setValue (sequencer.patternLength (state.group));
@@ -4949,26 +4954,24 @@ QWidget* MainWindow::buildPianoRoll()
     // V6q1 : les boutons propres a l'affichage juste apres Roll / Steps / Track (plus a gauche) :
     // Roll = Edit, Select, Snap ; Track = Edit, Step. Une boite de largeur fixe : Length et les
     // boutons suivants ne bougent pas quand on change d'affichage.
-    auto* modeBox = new QWidget;
+    // V6q2 : une pile (une page par affichage) : sa largeur = la plus large des pages, calculee par Qt
+    // avec la vraie police du Mac (la largeur fixe calculee trop tot coupait « Select »)
+    auto* modeBox = new QStackedWidget;
     modeBox->setObjectName ("modeBox");
-    modeBox->setStyleSheet ("QWidget#modeBox { background: transparent; }");   // pas de fond sombre derriere les boutons
-    auto* modeRow = new QHBoxLayout (modeBox);
-    modeRow->setContentsMargins (0, 0, 0, 0);
-    modeRow->setSpacing (head->spacing() >= 0 ? head->spacing() : 6);
-    for (auto* w : std::initializer_list<QWidget*> { rollEditButton, rollSelectButton, rollSnapButton, trackEdit, stepLabel, trackStep })
-        modeRow->addWidget (w);
-    modeRow->addStretch();
+    modeBox->setStyleSheet ("QStackedWidget#modeBox, QStackedWidget#modeBox > QWidget { background: transparent; }");
+    modeBox->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Preferred);
+    for (const auto& list : { std::vector<QWidget*> { rollEditButton, rollSelectButton, rollSnapButton },
+                              std::vector<QWidget*> {},
+                              std::vector<QWidget*> { trackEdit, stepLabel, trackStep } })
     {
-        auto widthOf = [modeRow] (std::initializer_list<QWidget*> list)
-        {
-            int w = 0;
-            for (auto* x : list)
-                w += x->sizeHint().width() + modeRow->spacing();
-            return w;
-        };
-        rollSnapButton->setFixedWidth (std::max (70, rollSnapButton->sizeHint().width()));
-        modeBox->setFixedWidth (std::max (widthOf ({ rollEditButton, rollSelectButton, rollSnapButton }),
-                                          widthOf ({ trackEdit, stepLabel, trackStep })));
+        auto* page = new QWidget;
+        auto* pageRow = new QHBoxLayout (page);
+        pageRow->setContentsMargins (0, 0, 0, 0);
+        pageRow->setSpacing (6);
+        for (auto* w : list)
+            pageRow->addWidget (w);
+        pageRow->addStretch();
+        modeBox->addWidget (page);
     }
     head->addWidget (modeBox);
     head->addSpacing (8);
@@ -4981,8 +4984,8 @@ QWidget* MainWindow::buildPianoRoll()
     for (auto* t : transposes)
         head->addWidget (t);
     head->addSpacing (8);
-    const QList<QWidget*> rollOnly { rollEditButton, rollSelectButton, rollSnapButton, zoomBox };
-    const QList<QWidget*> trackOnly { trackEdit, stepLabel, trackStep };
+    const QList<QWidget*> rollOnly { zoomBox };       // V6q2 : Edit / Select / Snap et Edit / Step : la pile modeBox
+    const QList<QWidget*> trackOnly {};
     head->addWidget (zoomBox);
     head->addWidget (hint, 1);
     head->addStretch (1);                            // V6q1 : aide cachee (ligne d'aide) : la place libre va a droite
@@ -4991,14 +4994,15 @@ QWidget* MainWindow::buildPianoRoll()
     hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
     // Roll / Steps / Track et les boutons communs : la meme taille dans les 3 affichages
     for (auto* b : modes->buttons())
-        b->setFixedWidth (78);
+        b->setFixedWidth (70);                       // V6q2 : 78 -> 70, de la marge au bout de la barre
     for (QWidget* w : std::initializer_list<QWidget*> { twice, gen, clear })
         w->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Fixed);
     for (auto* t : transposes)
         t->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Fixed);
-    auto showMode = [this, rollOnly, trackOnly, hint] (int id)
+    auto showMode = [this, rollOnly, trackOnly, hint, modeBox] (int id)
     {
         rollStack->setCurrentIndex (id);
+        modeBox->setCurrentIndex (id);
         for (auto* w : rollOnly)
             w->setVisible (id == 0);
         for (auto* w : trackOnly)
@@ -5909,7 +5913,7 @@ void MainWindow::refreshSoundPanel()
         return;
     const int g = state.group, snd = state.sound;
     const size_t i = (size_t) state.index (g, snd);
-    soundUi.title->setText (tr ("SOUND %1 — %2   (group %3)").arg (snd, 2, 10, QChar ('0')).arg (padName (g, snd), groupTitle (state, g)));
+    soundUi.title->setText (tr ("SND %1 — %2   (group %3)").arg (snd, 2, 10, QChar ('0')).arg (padName (g, snd), groupTitle (state, g)));
     {
         const QSignalBlocker b (soundUi.synth);
         const int syn = state.synth[i];
@@ -7185,6 +7189,7 @@ QWidget* MainWindow::buildTracker()
     hint->setMinimumWidth (0);
     hint->setAlignment (Qt::AlignRight | Qt::AlignVCenter);
     head->addWidget (hint, 1);
+    head->addStretch (1);                         // V6q2 : l'aide est cachee (ligne d'aide) : la place libre va a droite
     col->addLayout (head);
     tracker = new TrackerView (sequencer, state, *patternView);
     connect (tracker, &TrackerView::cursorAt, this, &MainWindow::playFromPatternRow);
@@ -7565,6 +7570,7 @@ QWidget* MainWindow::buildScenes()
     hint->setMinimumWidth (0);
     hint->setAlignment (Qt::AlignRight | Qt::AlignVCenter);
     head->addWidget (hint, 1);
+    head->addStretch (1);                         // V6q2 : l'aide est cachee (ligne d'aide) : la place libre va a droite
     col->addLayout (head);
     sceneLockBtn = lockBtn;
     sceneView = new SceneView (sequencer, state);
@@ -9876,8 +9882,15 @@ void MainWindow::refreshCounter (int row)
     const QString model = songText ? QString ("001.1  0:00.0  SONG WWWWWWWWWWWW 00:00 / 00:00 - Block 00/00 - SCENE 00 WWWWWWWWWWWWWWWW")
                                    : QString ("001.1  0:00.0  SCENE 00 WWWWWWWWWWWWWWWW");
     const int w = counterLabel->fontMetrics().horizontalAdvance (model) + 26;
-    if (counterLabel->width() != w)
-        counterLabel->setFixedWidth (w);
+    // V6q2 : plus de largeur fixe : le compteur prend cette largeur s'il y a la place, mais peut se
+    // reduire jusqu'a « 001.1  0:00.0 » (la fin du texte est alors cachee) : la fenetre tient sur l'ecran
+    const int least = counterLabel->fontMetrics().horizontalAdvance ("001.1  0:00.0") + 48;   // + marges et gras
+    if (counterLabel->maximumWidth() != w || counterLabel->minimumWidth() != least)
+    {
+        counterLabel->setMinimumWidth (least);
+        counterLabel->setMaximumWidth (w);
+        counterLabel->setSizePolicy (QSizePolicy::Preferred, QSizePolicy::Preferred);
+    }
     counterLabel->setToolTip (tip.isEmpty() ? tr ("Playback position (bar.beat) and time; in Song mode: time in the song / length and block") : tip);
 }
 
