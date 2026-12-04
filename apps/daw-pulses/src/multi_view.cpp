@@ -532,7 +532,7 @@ void MultiView::paintEvent (QPaintEvent*)
     {
         g.setPen (QColor (120, 120, 132));
         g.drawText (rect(), Qt::AlignCenter,
-                    tr ("No track yet — press « + Track », then drop an audio file on it"));
+                    tr ("No track yet — drop audio files here (one track per file), or press « + Track »"));
         return;
     }
 
@@ -640,6 +640,16 @@ void MultiView::paintEvent (QPaintEvent*)
     }
     g.restore();
 
+    if (moveTrack >= 0 && moving && moveTo >= 0)             // V6l : ou la piste deplacee va arriver
+    {
+        g.save();
+        g.setClipRect (QRectF (0, kTop, (double) width(), laneBottom() - kTop));
+        const double top = trackTop (moveTrack);
+        g.fillRect (QRectF (0, top, (double) width(), trackHeight (moveTrack)), QColor (245, 160, 60, 40));
+        const double y = moveTo > moveTrack ? trackTop (moveTo) + trackHeight (moveTo) : trackTop (moveTo);
+        g.fillRect (QRectF (0, y - 2, (double) width(), 4), QColor (245, 160, 60));
+        g.restore();
+    }
     drawSceneBand (g);                                       // V6h
 
     // Regle : les mesures, et les secondes en petit
@@ -726,6 +736,13 @@ void MultiView::mousePressEvent (QMouseEvent* e)
                 update();
                 return;
             }
+        if (e->button() == Qt::LeftButton)                   // V6l : ailleurs dans l'en-tete : on peut la deplacer
+        {
+            moveTrack = t;
+            moveTo = t;
+            moving = false;
+            movePress = e->position();
+        }
         return;
     }
     int ct = -1, ci = -1;
@@ -789,12 +806,32 @@ void MultiView::mousePressEvent (QMouseEvent* e)
 
 void MultiView::mouseMoveEvent (QMouseEvent* e)
 {
+    if (moveTrack >= 0)                                      // V6l : piste qu'on deplace
+    {
+        if (! moving && std::abs (e->position().y() - movePress.y()) > 4)
+            moving = true;
+        if (moving)
+        {
+            moveTo = moveTargetAt (e->position().y());
+            setCursor (Qt::ClosedHandCursor);
+            update();
+        }
+        return;
+    }
     if (resizeTrack < 0 && dragTrack < 0 && trimTrack < 0 && fadeTrack < 0)   // survol : montrer qu'on peut tirer
     {
         int t = -1, i = -1;
+        // V6l : main ouverte sur l'en-tete (hors boutons et fader) : la piste peut se deplacer
+        bool grab = false;
+        if (const int ht = trackAt (e->position().y()); ht >= 0 && e->position().x() < kHeader)
+        {
+            grab = ! faderRect (ht).adjusted (-4, -5, 4, 5).contains (e->position());
+            for (int k = 0; k < 4 && grab; ++k)
+                grab = ! buttonRect (ht, k).contains (e->position());
+        }
         setCursor (resizeBandAt (e->position()) >= 0 ? Qt::SizeVerCursor
                    : fadeHandleAt (e->position(), t, i) >= 0 || trimEdgeAt (e->position(), t, i) >= 0
-                     ? Qt::SizeHorCursor : Qt::ArrowCursor);
+                     ? Qt::SizeHorCursor : grab ? Qt::OpenHandCursor : Qt::ArrowCursor);
     }
     if (volumeTrack >= 0)                                    // V6g : fader tire
     {
@@ -851,8 +888,32 @@ void MultiView::mouseMoveEvent (QMouseEvent* e)
     update();
 }
 
+int MultiView::moveTargetAt (double y) const
+{
+    const int n = trackCount();
+    if (n == 0) return -1;
+    if (y < kTop) return 0;
+    const int t = trackAt (y);
+    return t >= 0 ? t : n - 1;                               // sous la derniere : a la fin
+}
+
 void MultiView::mouseReleaseEvent (QMouseEvent*)
 {
+    if (moveTrack >= 0)                                      // V6l : piste lachee a sa nouvelle place
+    {
+        const int from = moveTrack, to = moveTo;
+        const bool wasMoving = moving;
+        moveTrack = moveTo = -1;
+        moving = false;
+        setCursor (Qt::ArrowCursor);
+        update();
+        if (wasMoving && to >= 0 && to != from)
+        {
+            emit trackMoved (from, to);
+            emit changed();
+        }
+        return;
+    }
     if (volumeTrack >= 0)                                    // V6g : fader relache
     {
         const int t = volumeTrack;
@@ -973,7 +1034,7 @@ static bool isAudioFile (const QString& path)
 
 void MultiView::dragEnterEvent (QDragEnterEvent* e)
 {
-    if (! e->mimeData()->hasUrls() || trackCount() == 0)
+    if (! e->mimeData()->hasUrls())                  // V6k : aussi dans un Multi sans piste
         return;
     for (const QUrl& u : e->mimeData()->urls())
         if (isAudioFile (u.toLocalFile()))
@@ -987,8 +1048,11 @@ void MultiView::dragMoveEvent (QDragMoveEvent* e)
 {
     dropTrack = trackAt (e->position().y());
     dropTime = timeAt (e->position().x());
-    if (dropTrack >= 0 && e->position().x() >= kHeader)
+    // V6k : sur une piste, ou plus bas (de nouvelles pistes seront creees) ; pas sur la regle
+    if (e->position().x() >= kHeader && e->position().y() >= kTop && e->position().y() < laneBottom())
         e->acceptProposedAction();
+    else
+        e->ignore();
     update();
 }
 
@@ -996,13 +1060,28 @@ void MultiView::dropEvent (QDropEvent* e)
 {
     const int t = trackAt (e->position().y());
     dropTrack = -1;
-    if (t < 0)
+    if (e->position().x() < kHeader || e->position().y() < kTop || e->position().y() >= laneBottom())
     {
         update();
         return;
     }
     double at = snapped (timeAt (e->position().x()));
-    for (const QUrl& u : e->mimeData()->urls())              // plusieurs fichiers : l'un apres l'autre
+    // V6k : par defaut, un fichier par piste, tous au meme endroit (pistes creees si besoin) ;
+    // Option (Alt) sur une piste : comme avant, les fichiers l'un apres l'autre sur cette piste
+    if (! (e->modifiers() & Qt::AltModifier) || t < 0)
+    {
+        QStringList files;
+        for (const QUrl& u : e->mimeData()->urls())
+            if (isAudioFile (u.toLocalFile()))
+                files << u.toLocalFile();
+        if (! files.isEmpty())
+            emit filesDropped (t, files, at);
+        e->acceptProposedAction();
+        emit changed();
+        update();
+        return;
+    }
+    for (const QUrl& u : e->mimeData()->urls())              // Option : l'un apres l'autre sur la piste
     {
         const QString path = u.toLocalFile();
         if (! isAudioFile (path))

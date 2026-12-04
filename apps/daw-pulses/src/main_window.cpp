@@ -3488,7 +3488,13 @@ void MainWindow::newProject()
     }
     state.resetSounds();
     state.clearFx();                                 // nouveau projet : sans effets (V5b)
+    state.multi.clear();                             // V6j1 : nouveau projet : pas de pistes dans le Multi
+    state.soloAll = false;                           // V6j1 : ni « Solo affects all »
     syncSamples();
+    syncClips (true);                                // V6j1 : le moteur libere les blocs de l'ancien projet
+    if (multiView)
+        multiView->update();
+    refreshMuteSolo();
     state.masterVolume = 100;
     bpmBox->setValue (QSettings().value ("general/newBpm", 120).toInt());   // Settings > General
     if (const int len = QSettings().value ("general/newLength", 16).toInt(); len != sequencer.patternLength (0))
@@ -3889,6 +3895,8 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
     UndoStep now;
     now.label = like.label;
     now.group = like.group;
+    now.trackFrom = like.trackTo;                    // V6l : l'inverse du deplacement
+    now.trackTo = like.trackFrom;
     if (like.group >= 0)
         now.pattern = sequencer.patternAt (like.group, like.patternIndex);
     for (const auto& gs : like.groups)
@@ -4023,6 +4031,12 @@ void MainWindow::undo (bool redoIt)
             songView->update();
         if (songsRefresh)
             songsRefresh();
+    }
+    if (step.trackFrom >= 0)                          // V6l : piste du Multi deplacee : on la remet
+    {
+        moveMultiTrack (step.trackTo, step.trackFrom, false);
+        statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
+        return;
     }
     if (step.clip.track >= 0)                         // V6e : rognage d'un bloc du Multi
     {

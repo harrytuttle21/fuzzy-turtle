@@ -200,6 +200,50 @@ void MainWindow::connectMulti()
         return path.isEmpty() ? QString() : plugins::nameOf (path);
     };
 
+    // V6k : un fichier par piste. Piste libre = aucun bloc a partir de l'endroit du depot (les blocs
+    // d'avant sont permis) : rien ne peut se chevaucher, quelle que soit la duree du fichier.
+    connect (multiView, &MultiView::filesDropped, this, [this] (int track, const QStringList& files, double start)
+    {
+        constexpr int kMaxTracks = session::State::kMultiFxTracks;   // le moteur lit 16 pistes
+        const auto freeFrom = [this, start] (int t)
+        {
+            for (const session::Clip& c : state.multi[t].clips)
+                if (c.start + c.shown() > start + 1e-6)
+                    return false;
+            return true;
+        };
+        QSet<int> taken;
+        int next = track >= 0 ? track : (int) state.multi.size();
+        int placed = 0, created = 0, refused = 0;
+        for (const QString& f : files)
+        {
+            int t = -1;
+            for (int k = std::max (0, next); k < state.multi.size() && t < 0; ++k)
+                if (! taken.contains (k) && freeFrom (k))
+                    t = k;
+            if (t < 0)
+            {
+                if (state.multi.size() >= kMaxTracks)
+                {
+                    ++refused;
+                    continue;
+                }
+                addMultiTrack();
+                t = state.multi.size() - 1;
+                state.multi[t].name = QFileInfo (f).completeBaseName();
+                ++created;
+            }
+            taken.insert (t);
+            next = t + 1;
+            addClip (t, f, start);
+            ++placed;
+        }
+        if (refused > 0)
+            QMessageBox::information (this, tr ("Multi"), tr ("%n file(s) not placed: the Multi plays 16 tracks at most.", "", refused));
+        statusBar()->showMessage (tr ("%n file(s) placed", "", placed)
+                                  + (created > 0 ? tr (", %n new track(s)", "", created) : QString()), 4000);
+        multiView->update();
+    });
     connect (multiView, &MultiView::clipDropped, this, [this] (int track, const QString& file, double start)
     {
         addClip (track, file, start);
@@ -291,6 +335,12 @@ void MainWindow::connectMulti()
             emit multiView->trackVolumeChanged (track, true);
             multiView->update();
         });
+        menu.addSeparator();                         // V6l : aussi en glissant l'en-tete
+        auto* up = menu.addAction (tr ("Move Up"), this, [this, track] { moveMultiTrack (track, track - 1); });
+        up->setEnabled (track > 0);
+        auto* down = menu.addAction (tr ("Move Down"), this, [this, track] { moveMultiTrack (track, track + 1); });
+        down->setEnabled (track + 1 < state.multi.size());
+        menu.addSeparator();
         menu.addAction (tr ("Add Track"), this, [this] { addMultiTrack(); });
         menu.addSeparator();
         menu.addAction (tr ("Remove Track"), this, [this, track] { removeMultiTrack (track); });
@@ -334,7 +384,8 @@ void MainWindow::connectMulti()
                                ? tr ("empty") : plugins::nameOf (state.fxPath[(size_t) chain][(size_t) k]);
             menu.addAction (tr ("%1. %2").arg (k + 1).arg (name), this, [this, chain, k, where]
             {
-                if (state.fxPath[(size_t) chain][(size_t) k].isEmpty())
+                // V6l : case vide : la liste des plugins, ou le menu (Add Effect / Paste) si un effet est copie
+                if (state.fxPath[(size_t) chain][(size_t) k].isEmpty() && fxClipFile.isEmpty())
                     chooseFx (chain, k);
                 else
                     fxMenu (chain, k, where);
@@ -342,6 +393,7 @@ void MainWindow::connectMulti()
         }
         menu.exec (where);
     });
+    connect (multiView, &MultiView::trackMoved, this, [this] (int from, int to) { moveMultiTrack (from, to); });   // V6l
     connect (multiView, &MultiView::trackMuteSoloChanged, this, [this] { refreshMuteSolo(); });   // V6i : temoin, solo commun
     // V6g : fader de volume d'une piste, et vumetres envoyes par le moteur
     connect (multiView, &MultiView::trackVolumeChanged, this, [this] (int track, bool)
@@ -425,6 +477,86 @@ void MainWindow::removeMultiTrack (int track)
     state.multi.remove (track);
     syncMultiTimeline();
     multiView->update();
+}
+
+// V6l : une piste change de place. Ses blocs, son nom, son volume, M S R, sa hauteur et ses effets
+// la suivent. Les effets des pistes sont ranges par position (chaine multiFxChain (t)) : on
+// ecrit d'abord leurs reglages dans leurs fichiers, puis on deplace les cases, et le moteur les
+// recharge a leur nouvelle place.
+bool MainWindow::moveMultiTrack (int from, int to, bool remember)
+{
+    const int n = state.multi.size();
+    if (from < 0 || from >= n || to < 0 || to >= n || from == to)
+        return false;
+    constexpr int kFx = session::State::kMultiFxTracks;
+    const auto hasFx = [this] (int t)
+    {
+        if (t >= kFx) return false;
+        for (const QString& p : state.fxPath[(size_t) session::State::multiFxChain (t)])
+            if (! p.isEmpty()) return true;
+        return false;
+    };
+    const int lo = std::min (from, to), hi = std::max (from, to);
+    for (int t = lo; t <= hi; ++t)                   // une piste avec effets ne peut pas passer apres la 16e
+    {
+        const int after = t == from ? to : (from < to ? t - 1 : t + 1);
+        if (after >= kFx && hasFx (t))
+        {
+            QMessageBox::information (this, tr ("Move Track"),
+                                      tr ("%1 has effects: only the first %2 tracks can have effects.").arg (state.multi[t].name).arg (kFx));
+            return false;
+        }
+    }
+    std::vector<int> chains;
+    for (int t = lo; t <= std::min (hi, kFx - 1); ++t)
+        chains.push_back (session::State::multiFxChain (t));
+    refreshFxFiles (chains);                         // les reglages du moment, dans les fichiers
+    struct Fx { std::array<QString, session::State::kFxSlots> path; std::array<bool, session::State::kFxSlots> bypass; bool off; };
+    std::vector<Fx> fx;
+    for (int t = 0; t < n; ++t)
+    {
+        Fx f {};
+        if (t < kFx)
+        {
+            const int c = session::State::multiFxChain (t);
+            f = { state.fxPath[(size_t) c], state.fxBypass[(size_t) c], state.fxChainOff[(size_t) c] };
+        }
+        fx.push_back (f);
+    }
+    const Fx held = fx[(size_t) from];
+    fx.erase (fx.begin() + from);
+    fx.insert (fx.begin() + to, held);
+    for (int t = 0; t < std::min (n, kFx); ++t)
+    {
+        const int c = session::State::multiFxChain (t);
+        state.fxPath[(size_t) c] = fx[(size_t) t].path;
+        state.fxBypass[(size_t) c] = fx[(size_t) t].bypass;
+        state.fxChainOff[(size_t) c] = fx[(size_t) t].off;
+    }
+    const QString name = state.multi[from].name;
+    state.multi.move (from, to);
+    if (multiKnobTrack == from)                      // la piste tournee sur la Maschine la suit
+        multiKnobTrack = to;
+    if (remember)
+    {
+        UndoStep step;
+        step.trackFrom = from;
+        step.trackTo = to;
+        step.label = tr ("move %1").arg (name);
+        std::lock_guard<std::mutex> lk (undoLock);
+        undoStack.push_back (step);
+        if (undoStack.size() > 100)
+            undoStack.erase (undoStack.begin());
+        redoStack.clear();
+    }
+    syncFx();
+    syncMultiTimeline();
+    updateMixers();
+    multiView->update();
+    statusBar()->showMessage (tr ("%1 moved to position %2").arg (name).arg (to + 1), 2500);
+    if (maschine)
+        maschine->updateScreens();
+    return true;
 }
 
 void MainWindow::copyClip (int track, int index, bool cut)

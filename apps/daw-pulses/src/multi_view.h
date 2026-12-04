@@ -63,6 +63,9 @@ public:
 
 signals:
     void clipDropped (int track, const QString& file, double startSeconds);
+    // V6k : fichiers deposes, un par piste (track = piste sous la souris, -1 = sous la derniere
+    // piste ou Multi vide : nouvelles pistes)
+    void filesDropped (int track, const QStringList& files, double startSeconds);
     void clipRemoved (int track, int index);
     void clipMoved (int track, int index, int newTrack, double startSeconds);
     // V6e : bloc rogne par un bord (debut sur la ligne de temps, entree dans le fichier, duree gardee)
@@ -71,6 +74,7 @@ signals:
     void trackVolumeChanged (int track, bool done);         // V6g : fader tire (done : relache)
     void trackMuteSoloChanged();
     void trackMenuRequested (int track, const QPoint& global);   // clic droit sur l'en-tete
+    void trackMoved (int from, int to);                     // V6l : en-tete glisse a une autre place
     void clipMenuRequested (int track, int index, const QPoint& global);
     void trackFxRequested (int track, const QPoint& global);     // bouton FX de la piste
     void changed();                                         // le projet a bougé
@@ -120,6 +124,12 @@ private:
     void clipFades (int track, int index, double& fadeIn, double& fadeOut) const;   // tels qu'affiches
     double laneBottom() const { return height() - kHBar; }  // V6f : la barre horizontale est en dessous
     int trackAt (double y) const;
+    // V6l : glisser l'en-tete d'une piste pour la deplacer
+    int moveTrack = -1;                                     // piste attrapee (-1 : aucune)
+    int moveTo = -1;                                        // place d'arrivee (index final)
+    bool moving = false;                                    // la souris a assez bouge
+    QPointF movePress;
+    int moveTargetAt (double y) const;
     double timeAt (double x) const { return std::max (0.0, (x - kHeader) / pxPerSecond + scrollSeconds); }
     double xOf (double seconds) const { return kHeader + (seconds - scrollSeconds) * pxPerSecond; }
     double secondsOf (double x) const { return scrollSeconds + (x - kHeader) / pxPerSecond; }

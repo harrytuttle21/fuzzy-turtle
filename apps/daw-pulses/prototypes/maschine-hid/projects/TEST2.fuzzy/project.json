@@ -24,7 +24,7 @@
             "scene": 6
         }
     ],
-    "bpm": 75,
+    "bpm": 80,
     "format": "fuzzy-proto",
     "groups": {
         "A": {
@@ -42,7 +42,7 @@
                 }
             ],
             "name": "DRUMS",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -1391,7 +1391,7 @@
         "B": {
             "current": 0,
             "name": "MELODIE",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -1847,7 +1847,7 @@
         "D": {
             "current": 0,
             "name": "VOICE",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -2823,32 +2823,30 @@
         {
             "armed": false,
             "clips": [
-                {
-                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-hemanifezt-no-more-pain.wav",
-                    "in": 0,
-                    "keep": 169.60000000000002,
-                    "start": 0
-                }
             ],
-            "height": 97,
+            "height": 56,
             "mute": false,
-            "name": "Drums",
+            "name": "Audio 1",
             "solo": false,
             "volume": 100
         },
         {
             "armed": false,
             "clips": [
-                {
-                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-metaled-cant-get-right.wav",
-                    "in": 0,
-                    "keep": 169.60000000000002,
-                    "start": 0
-                }
             ],
-            "height": 97,
+            "height": 56,
             "mute": false,
-            "name": "mon son 2",
+            "name": "Audio 2",
+            "solo": false,
+            "volume": 72
+        },
+        {
+            "armed": false,
+            "clips": [
+            ],
+            "height": 56,
+            "mute": false,
+            "name": "Audio 3",
             "solo": false,
             "volume": 100
         }
@@ -3033,6 +3031,8 @@
         }
     ],
     "solo_all": true,
+    "song_loop_from": 3,
+    "song_loop_to": 3,
     "song_mode": true,
     "version": 1
 }

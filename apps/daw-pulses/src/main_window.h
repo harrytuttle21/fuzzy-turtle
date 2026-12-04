@@ -507,6 +507,8 @@ private:
     void arrangerKnob (int index, int delta);
     void patternsChanged();                          // pattern / scene change : les vues suivent
     void exportGroup();                              // File > Export Group (.fzgroup)
+    // V6l : deplacer une piste du Multi (blocs, reglages et effets suivent) ; remember = pour Cmd+Z
+    bool moveMultiTrack (int from, int to, bool remember = true);
     // V6j : File > Export Audio : le morceau joue en temps reel, le moteur l'ecrit en WAV
     struct ExportRun
     {
@@ -596,6 +598,7 @@ private:
         // V6e : un bloc du Multi (rognage) : piste, place, fichier (pour verifier), debut, entree, duree
         struct ClipPlace { int track = -1, index = -1; QString file; double start = 0, fileIn = 0, keep = 0, fadeIn = 0, fadeOut = 0; };
         ClipPlace clip;
+        int trackFrom = -1, trackTo = -1;            // V6l : piste du Multi deplacee de from a to
         QString label;
     };
     void rememberClip (int track, int index, const QString& label);   // V6e : avant de rogner un bloc
