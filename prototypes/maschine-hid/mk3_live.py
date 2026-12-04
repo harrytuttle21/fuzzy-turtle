@@ -589,6 +589,7 @@ class State:
         self.sound_cuts: dict = {}             # (groupe, son) -> [(groupe, son)] coupes (DAW Pulses : Cuts)
         self.link_held: dict = {}              # pad -> [(groupe, son, note)] sons lies tenus
         self.reverse: set = set()              # (groupe, son) joues a l'envers (regle dans DAW Pulses)
+        self.sound_names: dict = {}            # V6r : (groupe, son) -> nom donne dans DAW Pulses (16 lettres)
         self.poly: dict = {}                   # (groupe, son) -> polyphonie 1-16 (reglee dans DAW Pulses ; 4 sinon)
         self.sent_reverse: dict = {}
         self.sent_loops: dict = {}             # boucles deja envoyees au moteur
@@ -927,6 +928,8 @@ class State:
 
     def sound_name(self, s: int, group: str | None = None) -> str:
         g = group or self.group
+        if self.sound_names.get((g, s)):              # V6r : nom donne au son (DAW Pulses)
+            return self.sound_names[(g, s)]
         path = self.samples.get((g, s))
         if path:                                     # sample d'un kit
             return sample_label(path)
@@ -4220,6 +4223,10 @@ def copy_sound(st: State, src: tuple, dst: tuple) -> None:
             table[dst] = list(table[src])
         else:
             table.pop(dst, None)
+    if st.sound_names.get(src):                      # V6r : le nom suit le son
+        st.sound_names[dst] = st.sound_names[src]
+    else:
+        st.sound_names.pop(dst, None)
 
 
 def duplicate_pad(st: State, pad: int) -> None:
@@ -4281,7 +4288,7 @@ def erase_group(st: State, g: str) -> None:
     st.erase_ask = None
     for s in range(1, 17):
         snd = (g, s)
-        for table in (st.samples, st.loops, st.poly, st.sound_links, st.sound_cuts):
+        for table in (st.samples, st.loops, st.poly, st.sound_links, st.sound_cuts, st.sound_names):
             table.pop(snd, None)
         st.reverse.discard(snd)
         st.sound_muted.discard(snd)
@@ -4441,6 +4448,7 @@ def project_data(st: State) -> dict:
                      'sounds': {str(s): {'volume': st.sound_vol[(g, s)], 'params': st.params[(g, s)],
                                          'envelope': st.env[(g, s)],
                                          **({'sample': st.samples[(g, s)]} if (g, s) in st.samples else {}),
+                                         **({'name': st.sound_names[(g, s)]} if st.sound_names.get((g, s)) else {}),
                                          **({'loop': st.loops[(g, s)]} if (g, s) in st.loops else {}),
                                          **({'reverse': True} if (g, s) in st.reverse else {}),
                                          **({'polyphony': st.poly[(g, s)]} if st.poly.get((g, s), 4) != 4 else {}),
@@ -4572,6 +4580,7 @@ def load_project(st: State, name: str) -> None:
             st.loops.pop((g, snd), None)
             st.reverse.discard((g, snd))
             st.poly.pop((g, snd), None)
+            st.sound_names.pop((g, snd), None)          # V6r
         if gd.get('key'):
             st.keys[g].update(gd['key'])
         for s, sd in gd.get('sounds', {}).items():
@@ -4582,6 +4591,8 @@ def load_project(st: State, name: str) -> None:
                                    'release': int(e.get('release', 150))}
             if sd.get('sample'):
                 st.samples[(g, int(s))] = sd['sample']
+            if isinstance(sd.get('name'), str) and sd['name'].strip():   # V6r : nom donne dans DAW Pulses
+                st.sound_names[(g, int(s))] = ' '.join(sd['name'].split())[:16]
             if sd.get('reverse'):                         # a l'envers (DAW Pulses)
                 st.reverse.add((g, int(s)))
             for key, table in (('links', st.sound_links), ('cuts', st.sound_cuts)):   # DAW Pulses

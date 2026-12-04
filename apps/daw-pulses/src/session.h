@@ -274,6 +274,7 @@ struct State
 
     // Sample de chaque son (chemin du fichier ; vide = son de synthese). Interface seulement.
     std::array<QString, kGroups * 16> samples;
+    std::array<QString, kGroups * 16> soundLabel;    // V6r : nom donne au son (vide = nom automatique), 16 lettres max
 
     // Comment joue chaque son : One-shot (va au bout), Gate (s'arrete au relachement),
     // Loop (boucle de loopStart a loopEnd, fractions du fichier, tant que la note tient)
@@ -342,6 +343,7 @@ struct State
     }
     void resetSoundSettings (size_t i)
     {
+        soundLabel[i].clear();                       // V6r : pad vide / son par defaut : nom automatique
         soundVolume[i] = 100;
         soundPan[i] = 64;
         soundPitch[i] = 64;

@@ -724,6 +724,10 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         maskMenu (tr ("Link with (plays too)"), false);
         maskMenu (tr ("Cuts (stops)"), true);
         menu.addSeparator();
+        // V6r : renommer le son (16 lettres ; vide = nom automatique)
+        auto* renameAction = menu.addAction (tr ("Rename Sound..."));
+        renameAction->setEnabled (! many);
+        connect (renameAction, &QAction::triggered, this, [this, g, pad] { renameSound (g, pad); });
         auto* editLoopAction = menu.addAction (tr ("Edit Loop..."));
         editLoopAction->setEnabled (! state.samples[i].isEmpty() && ! many);
         menu.addSeparator();
@@ -824,6 +828,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
                 const size_t k = (size_t) state.index (g, p);
                 state.synth[k] = chosen == emptyPad ? 0 : -1;   // 0 = aucun instrument (« None » du pilote)
                 state.samples[k].clear();
+                state.soundLabel[k].clear();             // V6r : nom automatique
             }
             syncSamples();
             refreshAll();
@@ -3291,6 +3296,11 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
 
 bool MainWindow::eventFilter (QObject* watched, QEvent* event)
 {
+    if (watched == soundUi.title && event->type() == QEvent::MouseButtonDblClick)   // V6r : renommer le son
+    {
+        QMetaObject::invokeMethod (this, [this] { renameSound (state.group, state.sound); }, Qt::QueuedConnection);
+        return true;
+    }
     if (auto* bar = qobject_cast<QTabBar*> (watched); bar && bar->property ("dockTabs").toBool())
         if (tabDrag (bar, event))
             return true;
@@ -4586,6 +4596,9 @@ void MainWindow::refreshPluginButtons()
 
 QString MainWindow::padName (int group, int sound) const
 {
+    const QString& label = state.soundLabel[(size_t) (group * 16 + sound - 1)];
+    if (! label.isEmpty())                            // V6r : nom donne au son
+        return label;
     const QString& path = state.samples[(size_t) (group * 16 + sound - 1)];
     if (plugins::isPluginSound (path))                // plugin VST3 / AU
     {
@@ -5771,6 +5784,8 @@ QWidget* MainWindow::buildSoundTab()
     auto* head = new QHBoxLayout;
     soundUi.title = new QLabel;
     soundUi.title->setObjectName ("section");
+    soundUi.title->setToolTip (tr ("Double-click: rename the sound"));   // V6r
+    soundUi.title->installEventFilter (this);
     auto* preview = button (tr ("Hold to preview"), tr ("Plays the chosen sound while the button is held"));
     connect (preview, &QPushButton::pressed, this, [this] { playPad (state.sound, 110, true); pads->flash (state.sound, true); });
     connect (preview, &QPushButton::released, this, [this] { playPad (state.sound, 0, false); pads->flash (state.sound, false); });
@@ -6439,6 +6454,7 @@ MainWindow::SoundCopy MainWindow::takeSound (int g, int p) const
         s.links[w] = state.linkMask[i][w];
         s.cuts[w] = state.cutMask[i][w];
     }
+    s.label = state.soundLabel[i];                   // V6r
     return s;
 }
 
@@ -6464,6 +6480,7 @@ void MainWindow::putSound (int g, int p, const SoundCopy& s)
         state.linkMask[i][w] = s.links[w];
         state.cutMask[i][w] = s.cuts[w];
     }
+    state.soundLabel[i] = s.label;                   // V6r
 }
 
 void MainWindow::remapSoundRefs (int from, int to, bool swap)
@@ -7792,6 +7809,46 @@ void MainWindow::renameGroup (int g)
         sceneGrid->update();
     maschine->updateScreens();
     toast (QString ("GROUP %1").arg (groupTitle (state, g)));
+}
+
+// V6r : renommer un son. 16 lettres (celles de l'ecran de la Maschine) ; vide = nom automatique
+// (fichier du sample, synthe...). Le nom reste quand on charge un autre sample ; il suit le son
+// (copie, deplacement) ; « Empty Pad » / « Default Sound » le retirent. Cmd+Z l'annule.
+void MainWindow::renameSound (int g, int p)
+{
+    const size_t i = (size_t) state.index (g, p);
+    QInputDialog dialog (this);
+    dialog.setWindowTitle (tr ("Sound name"));
+    dialog.setLabelText (tr ("Name of sound %1 %2 (%3 characters max; empty = automatic name: %4):")
+                             .arg (groupName (g)).arg (p, 2, 10, QChar ('0')).arg (kSoundLabelMax)
+                             .arg ([&] { const QString keep = state.soundLabel[i]; state.soundLabel[i].clear();
+                                         const QString autoName = padName (g, p); state.soundLabel[i] = keep; return autoName; }()));
+    dialog.setTextValue (state.soundLabel[i].isEmpty() ? padName (g, p) : state.soundLabel[i]);
+    if (auto* edit = dialog.findChild<QLineEdit*>())
+        edit->setMaxLength (kSoundLabelMax);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    QString clean;
+    for (const QChar c : dialog.textValue())         // lettres lisibles sur l'ecran de la Maschine
+        clean += c.unicode() >= 32 && c.unicode() < 127 ? c : QChar ('?');
+    clean = clean.simplified().left (kSoundLabelMax).trimmed();
+    {
+        const QString keep = state.soundLabel[i];    // le nom automatique tel quel : pas de nom donne
+        state.soundLabel[i].clear();
+        if (clean == padName (g, p))
+            clean.clear();
+        state.soundLabel[i] = keep;
+    }
+    if (clean == state.soundLabel[i])
+        return;
+    rememberSounds ({ { g, p } }, {}, tr ("Rename sound"));
+    state.soundLabel[i] = clean;
+    projectModified = true;
+    updateTitle();
+    refreshAll();
+    refreshMuteSolo();
+    maschine->updateScreens();
+    toast (QString ("SND %1 %2").arg (p, 2, 10, QChar ('0')).arg (padName (g, p).toUpper()));
 }
 
 void MainWindow::exportGroup()
