@@ -22,6 +22,7 @@
 #include "generate_dialog.h"
 #include "midi_import.h"
 #include "keyboard_view.h"
+#include "arp_view.h"
 #include "music_tables.h"
 #include "note_dialog.h"
 #include "scale_menu.h"
@@ -141,6 +142,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         noteRepeat->mode = std::clamp (s.value ("noteRepeat/mode", 0).toInt(), 0, 1);
         noteRepeat->dir = std::clamp (s.value ("noteRepeat/dir", 0).toInt(), 0, NoteRepeat::kDirs - 1);
         noteRepeat->octaves = std::clamp (s.value ("noteRepeat/octaves", 0).toInt(), -3, 3);
+        noteRepeat->setHold (s.value ("noteRepeat/hold", false).toBool());   // V6p
     }
     // REC en lecture : les notes jouees par le Note Repeat s'enregistrent (fil du Note Repeat)
     noteRepeat->played = [this] (const NoteRepeat::Source& s, double gateRows, bool merge)
@@ -245,7 +247,8 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     groupsDock = makeDock (tr ("Groups (Maschine layout)"), "groupsDock", buildGroupBlock());
     keysTabDock = makeDock (tr ("Keyboard"), "keyboardTabDock", buildKeyboardTab());
     soundDock = makeDock (tr ("Sound"), "soundDock", buildSoundTab());
-    for (auto* d : { keysTabDock, soundDock })
+    arpDock = makeDock (tr ("Arp"), "arpDock", buildArpTab());   // V6p : mini sequenceur de l'arpege
+    for (auto* d : { keysTabDock, soundDock, arpDock })
     {
         auto* area = new QScrollArea;
         area->setFrameShape (QFrame::NoFrame);
@@ -356,6 +359,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     addDockWidget (Qt::BottomDockWidgetArea, padsDock);
     splitDockWidget (keysTabDock, padsDock, Qt::Horizontal);
     tabifyDockWidget (keysTabDock, soundDock);       // Keyboard et Sound en onglets (apres les pads)
+    tabifyDockWidget (soundDock, arpDock);           // V6p : puis Arp
     keysTabDock->raise();
 
     addDockWidget (Qt::RightDockWidgetArea, statusDock);
@@ -1054,7 +1058,18 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
                                   : sequencer.hasPattern (g, i) ? fc::Shade::Dim : fc::Shade::Off);
             }
         }
-        for (int p = 1; p <= 16 && ! gridPads; ++p)   // son coupe : eteint ; solo : vif
+        const bool stepPads = noteRepeat->menu && nrStepsPage && ! gridPads;   // V6p : page STEPS : les pas
+        if (stepPads)
+        {
+            const session::ArpPattern& ap = state.arp[(size_t) g];
+            const int playing = noteRepeat->shownGroup == g ? noteRepeat->shownStep.load() : -1;
+            for (int p = 1; p <= 16; ++p)
+            {
+                const bool inside = p <= ap.count, on = inside && ap.steps[(size_t) (p - 1)].on;
+                l.setPad (p, hue, p - 1 == playing || p - 1 == nrStep ? fc::Shade::Bright : on ? fc::Shade::Dim : fc::Shade::Off);
+            }
+        }
+        for (int p = 1; p <= 16 && ! gridPads && ! stepPads; ++p)   // son coupe : eteint ; solo : vif
         {
             const char tag = state.soundTag (g, p);
             if (padChords)                            // mode CHORDS : pads avec accord doux, le 1er vif
@@ -2557,6 +2572,15 @@ void MainWindow::playPad (int pad, int velocity, bool down)
 {
     if (pad < 1 || pad > 16)
         return;
+    // V6p : page STEPS du menu Note Repeat : les pads choisissent / allument les pas (le relachement
+    // d'un pad frappe avant d'ouvrir la page reste un relachement de note)
+    static std::array<bool, 17> stepPadDown {};
+    if ((down && noteRepeat->menu && nrStepsPage) || (! down && stepPadDown[(size_t) pad]))
+    {
+        stepPadDown[(size_t) pad] = down;
+        QMetaObject::invokeMethod (this, [this, pad, down] { nrStepPad (pad, down); }, Qt::QueuedConnection);
+        return;
+    }
     padHeld[(size_t) pad] = down;
     if (down)
     {
@@ -2874,6 +2898,7 @@ void MainWindow::setOctave (int octave)
 
 void MainWindow::refreshAll()
 {
+    refreshArpPanel();                               // V6p : le motif du groupe choisi
     if (patternBar)
         patternBar->refresh();                       // patterns / scenes du groupe
     refreshSoundPanel();
@@ -3066,6 +3091,11 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     if (name == "lock" && down)                      // V6o : LOCK : il reste en marche, le menu se ferme
     {
         QMetaObject::invokeMethod (this, [this] { noteRepeatLock(); }, Qt::QueuedConnection);
+        return;
+    }
+    if (down && noteRepeat->menu && (name == "screen_3" || name == "screen_4"))   // V6p : HOLD, STEPS
+    {
+        QMetaObject::invokeMethod (this, [this, name] { nrScreenButton (name); }, Qt::QueuedConnection);
         return;
     }
     if (name == "erase")                             // V6d1 : tenu, pour SHIFT + ERASE + groupe
@@ -3586,6 +3616,8 @@ void MainWindow::projectChanged()
     }
     patternView->update();
     refreshGroups();
+    syncArp();                                       // V6p : les motifs d'arpege du projet
+    refreshArpPanel();
     refreshMaschine();
     projectModified = false;
     updateTitle();
@@ -3621,6 +3653,7 @@ void MainWindow::newProject()
     state.resetSounds();
     state.clearFx();                                 // nouveau projet : sans effets (V5b)
     state.multi.clear();                             // V6j1 : nouveau projet : pas de pistes dans le Multi
+    state.arp = {};                                  // V6p : motifs d'arpege par defaut
     state.soloAll = false;                           // V6j1 : ni « Solo affects all »
     syncSamples();
     syncClips (true);                                // V6j1 : le moteur libere les blocs de l'ancien projet
@@ -5959,6 +5992,11 @@ void MainWindow::soundKnob (int index, int delta)
     // 5 ligne du curseur, 6 note de la case, 7 velocite de la case, 8 longueur du pattern
     // (Shift + 5 : gamme, Shift + 6 : tonique, pour le clavier)
     index -= 1;                                      // la bibliotheque numerote les encodeurs de 1 a 8
+    if (noteRepeat->menu && nrStepsPage && index >= 0 && index < 8)   // V6p : page STEPS : le pas choisi
+    {
+        nrStepsKnob (index, delta);
+        return;
+    }
     if (noteRepeat->menu && index >= 0 && index < 4)   // V6o : menu Note Repeat : vitesse, mode, sens, octaves
     {
         nrKnob (index, delta);
@@ -11360,6 +11398,7 @@ void MainWindow::setNoteRepeat (bool on)
     noteRepeat->on = on;
     if (! on)
     {
+        nrStepsPage = false;                         // V6p
         noteRepeat->menu = false;
         noteRepeat->lock = false;
         noteRepeat->releaseAll();
@@ -11450,6 +11489,7 @@ void MainWindow::refreshRepeatButton()
     repeatButton->setText (QString ("%1 %2%3").arg (noteRepeat->mode ? tr ("Arp") : tr ("Repeat"),
                                                     NoteRepeat::rateName (noteRepeat->rate),
                                                     noteRepeat->lock ? " L" : ""));
+    refreshArpPanel();                               // V6p : etat de l'arpege dans la vue Arp
 }
 
 // Ecran gauche : le menu (comme le pilote) ; ecran droit : un bandeau en bas a droite
@@ -11459,13 +11499,20 @@ void MainWindow::paintNoteRepeat (fc::Canvas& left, fc::Canvas& right) const
         return;
     const QColor acc = groupColor (state.group);
     const bool arp = noteRepeat->mode == 1;
-    if (noteRepeat->menu)
+    if (noteRepeat->menu && nrStepsPage)             // V6p : page STEPS
+        paintArpSteps (left);
+    else if (noteRepeat->menu)
     {
         left.fill (fc::kBlack);
         left.fillRect (0, 0, 480, 26, rgb (acc));
         left.text (8, 5, arp ? "ARPEGGIATOR" : "NOTE REPEAT", fc::kBlack);
-        if (noteRepeat->lock)
-            left.text (480 - 8 - fc::Canvas::textWidth ("LOCK"), 5, "LOCK", fc::kBlack);
+        if (noteRepeat->lock)                        // V6p : LOCK a cote du titre (boutons 3 et 4 a droite)
+            left.text (8 + fc::Canvas::textWidth (arp ? "ARPEGGIATOR" : "NOTE REPEAT") + 16, 5, "LOCK", fc::kBlack);
+        // V6p : boutons au-dessus de l'ecran : 3 HOLD, 4 STEPS
+        if (noteRepeat->hold)
+            left.fillRect (240, 0, 120, 26, fc::kWhite);
+        left.text (248, 5, "HOLD", fc::kBlack);
+        left.text (368, 5, "STEPS >", fc::kBlack);
         const std::string vals[4] = {
             NoteRepeat::rateName (noteRepeat->rate), arp ? "ARP" : "REPEAT",
             arp ? NoteRepeat::dirName (noteRepeat->dir) : "-",
@@ -11479,6 +11526,9 @@ void MainWindow::paintNoteRepeat (fc::Canvas& left, fc::Canvas& right) const
         }
         left.text (8, 230, noteRepeat->lock ? "LOCK on: NOTE REPEAT = hide menu, it keeps running"
                                             : "NOTE REPEAT again = stop    LOCK = keep running", fc::Rgb { 150, 150, 160 });
+        left.text (8, 248, arp ? (noteRepeat->hold ? "HOLD on: notes keep playing after release"
+                                                   : "HOLD = notes keep playing   STEPS = edit the steps")
+                               : "Mode ARP: HOLD and STEPS (the arpeggio pattern)", fc::Rgb { 150, 150, 160 });
     }
     const std::string badge = std::string (arp ? "ARP " : "REPEAT ") + NoteRepeat::rateName (noteRepeat->rate) + (noteRepeat->lock ? " L" : "");
     const int w = fc::Canvas::textWidth (badge) + 16;
@@ -11566,4 +11616,287 @@ void MainWindow::pasteRollNotes()
     toast (QString ("PASTE %1 NOTE(S) > %2 %3").arg (pasted.size()).arg (groupName (g)).arg (state.sound.load(), 2, 10, QChar ('0')));
     statusBar()->showMessage (lost > 0 ? tr ("%n note(s) pasted, %1 left out (end of the pattern)", "", (int) pasted.size()).arg (lost)
                                        : tr ("%n note(s) pasted", "", (int) pasted.size()), 3000);
+}
+
+// V6p : arpege, mini sequenceur --------------------------------------------------------------
+QWidget* MainWindow::buildArpTab()
+{
+    auto* panel = new QFrame;
+    panel->setObjectName ("panel");
+    auto* col = new QVBoxLayout (panel);
+    auto* head = new QHBoxLayout;
+    arpTitle = new QLabel;
+    arpTitle->setObjectName ("section");
+    auto* countLabel = new QLabel (tr ("Steps"));
+    countLabel->setObjectName ("hint");
+    arpCount = new QSpinBox;
+    arpCount->setRange (1, 16);
+    arpCount->setFocusPolicy (Qt::ClickFocus);
+    arpCount->setToolTip (tr ("Number of steps played (1 to 16), whatever the number of held notes"));
+    auto* swingLabel = new QLabel (tr ("Swing"));
+    swingLabel->setObjectName ("hint");
+    arpSwing = new QSpinBox;
+    arpSwing->setRange (0, 100);
+    arpSwing->setSingleStep (5);
+    arpSwing->setSuffix (" %");
+    arpSwing->setFocusPolicy (Qt::ClickFocus);
+    arpSwing->setToolTip (tr ("Swing of the arpeggio: even steps (2, 4...) come later, up to half a step"));
+    arpHoldButton = new QPushButton (tr ("Hold"));
+    arpHoldButton->setObjectName ("arpHold");
+    arpHoldButton->setCheckable (true);
+    arpHoldButton->setFocusPolicy (Qt::NoFocus);
+    arpHoldButton->setStyleSheet ("QPushButton#arpHold:checked { background: #8cc8ff; color: #0b1724; font-weight: bold;"
+                                  " border: 1px solid #b8ddff; border-radius: 4px; }");
+    arpHoldButton->setToolTip (tr ("Hold: the arpeggio keeps playing after you release the pads, until the next chord (Maschine: menu NOTE REPEAT, button 3)"));
+    auto* reset = new QPushButton (tr ("Reset"));
+    reset->setFocusPolicy (Qt::NoFocus);
+    reset->setToolTip (tr ("Back to 16 plain steps for this group"));
+    arpStateLabel = new QLabel;
+    arpStateLabel->setObjectName ("hint");
+    auto* hint = new QLabel (tr ("click On = step on / off (drag = several) · drag the bars = velocity, transpose, chance · "
+                                 "click Length / Ratchet = next value · double-click or Option + click = default · wheel = fine"));
+    hint->setObjectName ("hint");
+    registerHint (hint, "ARP");
+    hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+    hint->setMinimumWidth (0);
+    head->addWidget (arpTitle);
+    head->addSpacing (10);
+    head->addWidget (countLabel);
+    head->addWidget (arpCount);
+    head->addSpacing (8);
+    head->addWidget (swingLabel);
+    head->addWidget (arpSwing);
+    head->addSpacing (8);
+    head->addWidget (arpHoldButton);
+    head->addWidget (reset);
+    head->addSpacing (12);
+    head->addWidget (arpStateLabel);
+    head->addWidget (hint, 1);
+    head->addStretch (1);
+    col->addLayout (head);
+    arpView = new ArpView (state);
+    arpView->playingStep = [this]
+    {
+        return noteRepeat->on && noteRepeat->mode == 1 && noteRepeat->shownGroup == state.group ? noteRepeat->shownStep.load() : -1;
+    };
+    col->addWidget (arpView, 1);
+    connect (arpView, &ArpView::edited, this, [this] (int g) { arpChanged (g); });
+    connect (arpCount, &QSpinBox::valueChanged, this, [this] (int v)
+    {
+        state.arp[(size_t) state.group.load()].count = v;
+        arpChanged (state.group);
+    });
+    connect (arpSwing, &QSpinBox::valueChanged, this, [this] (int v)
+    {
+        state.arp[(size_t) state.group.load()].swing = v;
+        arpChanged (state.group);
+    });
+    connect (arpCount, &QSpinBox::editingFinished, arpCount, [this] { arpCount->clearFocus(); });
+    connect (arpSwing, &QSpinBox::editingFinished, arpSwing, [this] { arpSwing->clearFocus(); });
+    connect (arpHoldButton, &QPushButton::clicked, this, [this] (bool on) { setArpHold (on); });
+    connect (reset, &QPushButton::clicked, this, [this]
+    {
+        state.arp[(size_t) state.group.load()] = {};
+        arpChanged (state.group);
+    });
+    // Maschine, page STEPS : le pas en cours allume son pad
+    auto* lightTimer = new QTimer (panel);
+    lightTimer->setInterval (40);
+    connect (lightTimer, &QTimer::timeout, this, [this]
+    {
+        static int last = -2;
+        const int now = noteRepeat->shownStep;
+        if (now != last && maschine && noteRepeat->menu && nrStepsPage)
+        {
+            maschine->updateLights();
+            maschine->updateScreens();
+        }
+        last = now;
+    });
+    lightTimer->start();
+    return panel;
+}
+
+void MainWindow::syncArp()
+{
+    for (int g = 0; g < session::kGroups; ++g)
+        noteRepeat->setPattern (g, state.arp[(size_t) g]);
+}
+
+void MainWindow::arpChanged (int g)
+{
+    if (g < 0 || g >= session::kGroups)
+        return;
+    noteRepeat->setPattern (g, state.arp[(size_t) g]);
+    projectModified = true;
+    updateTitle();
+    refreshArpPanel();
+    if (maschine)
+    {
+        maschine->updateLights();
+        maschine->updateScreens();
+    }
+}
+
+void MainWindow::refreshArpPanel()
+{
+    if (! arpView || ! arpTitle)
+        return;
+    const int g = std::clamp (state.group.load(), 0, session::kGroups - 1);
+    const session::ArpPattern& p = state.arp[(size_t) g];
+    arpTitle->setText (tr ("ARP — GROUP %1").arg (groupTitle (state, g)));
+    arpTitle->setStyleSheet (QString ("color: %1;").arg (groupColor (g).name()));
+    {
+        const QSignalBlocker b1 (arpCount), b2 (arpSwing), b3 (arpHoldButton);
+        arpCount->setValue (p.count);
+        arpSwing->setValue (p.swing);
+        arpHoldButton->setChecked (noteRepeat->hold);
+    }
+    arpStateLabel->setText (! noteRepeat->on ? tr ("Off — turn on Repeat, mode Arpeggiator")
+                            : noteRepeat->mode == 0 ? tr ("Repeat mode — choose Arpeggiator in the Repeat menu")
+                            : QString ("ARP %1 · %2 · Oct %3").arg (NoteRepeat::rateName (noteRepeat->rate),
+                                                                         NoteRepeat::dirName (noteRepeat->dir))
+                                  .arg (noteRepeat->octaves.load()));
+    arpView->update();
+}
+
+void MainWindow::setArpHold (bool on)
+{
+    noteRepeat->setHold (on);
+    QSettings().setValue ("noteRepeat/hold", on);
+    toast (on ? "ARP HOLD ON" : "ARP HOLD OFF");
+    refreshArpPanel();
+    if (maschine)
+        maschine->updateScreens();
+}
+
+bool MainWindow::nrScreenButton (const QString& name)
+{
+    if (name == "screen_3")                          // HOLD
+    {
+        setArpHold (! noteRepeat->hold);
+        return true;
+    }
+    if (name == "screen_4")                          // STEPS / retour au menu
+    {
+        nrStepsPage = ! nrStepsPage;
+        nrStepHeld = -1;
+        toast (nrStepsPage ? QString ("ARP STEPS %1").arg (groupName (state.group)) : QString ("ARP MENU"));
+        if (maschine)
+        {
+            maschine->updateLights();
+            maschine->updateScreens();
+        }
+        return true;
+    }
+    return false;
+}
+
+void MainWindow::nrStepPad (int pad, bool down)
+{
+    const int g = state.group;
+    if (down)
+    {
+        nrStep = pad - 1;                            // le pas choisi (les encodeurs le reglent)
+        nrStepHeld = pad;
+        nrStepTurned = false;
+        if (maschine)
+        {
+            maschine->updateLights();
+            maschine->updateScreens();
+        }
+        return;
+    }
+    if (nrStepHeld == pad)
+    {
+        if (! nrStepTurned)                          // appui court : pas allume / eteint
+        {
+            session::ArpStep& s = state.arp[(size_t) g].steps[(size_t) (pad - 1)];
+            s.on = ! s.on;
+            arpChanged (g);
+        }
+        nrStepHeld = -1;
+    }
+}
+
+void MainWindow::nrStepsKnob (int index, int delta)
+{
+    int& acc = nrStepAcc[(size_t) index];
+    acc += delta;
+    const int n = acc / 8;
+    acc %= 8;
+    if (! n)
+        return;
+    const int g = state.group;
+    session::ArpPattern& p = state.arp[(size_t) g];
+    session::ArpStep& s = p.steps[(size_t) std::clamp (nrStep, 0, 15)];
+    switch (index)                                   // 1 force, 2 duree, 3 transpo, 4 ratchet, 5 chance, 7 pas, 8 swing
+    {
+        case 0: ArpView::setValue (s, ArpView::Velocity, s.velocity + 5 * n); break;
+        case 1: ArpView::setValue (s, ArpView::Length, s.length + n); break;
+        case 2: ArpView::setValue (s, ArpView::Transpose, s.transpose + n); break;
+        case 3: ArpView::setValue (s, ArpView::Ratchet, s.ratchet + n); break;
+        case 4: ArpView::setValue (s, ArpView::Chance, s.chance + 5 * n); break;
+        case 6: p.count = std::clamp (p.count + n, 1, 16); break;
+        case 7: p.swing = std::clamp (p.swing + 5 * n, 0, 100); break;
+        default: return;
+    }
+    if (nrStepHeld >= 0 && index <= 4)
+        nrStepTurned = true;                         // pad tenu + encodeur : on regle, on n'inverse pas
+    arpChanged (g);
+}
+
+// Ecran gauche, page STEPS : une colonne par pas (barre = force), le pas choisi en detail
+void MainWindow::paintArpSteps (fc::Canvas& left) const
+{
+    const int g = state.group;
+    const QColor acc = groupColor (g);
+    const session::ArpPattern& p = state.arp[(size_t) g];
+    left.fill (fc::kBlack);
+    left.fillRect (0, 0, 480, 26, rgb (acc));
+    const std::string title = QString ("ARP STEPS %1").arg (groupName (g)).toStdString();
+    left.text (8, 5, title, fc::kBlack);
+    if (noteRepeat->lock)
+        left.text (8 + fc::Canvas::textWidth (title) + 16, 5, "LOCK", fc::kBlack);
+    if (noteRepeat->hold)
+        left.fillRect (240, 0, 120, 26, fc::kWhite);
+    left.text (248, 5, "HOLD", fc::kBlack);
+    left.text (368, 5, "< MENU", fc::kBlack);
+    const int playing = noteRepeat->shownGroup == g ? noteRepeat->shownStep.load() : -1;
+    const fc::Rgb on = rgb (acc), off { 70, 70, 80 }, out { 35, 35, 40 };
+    for (int k = 0; k < 16; ++k)
+    {
+        const session::ArpStep& s = p.steps[(size_t) k];
+        const int x = k * 30 + 2, top = 34, h = 104;
+        const bool inside = k < p.count;
+        left.fillRect (x, top, 26, h, fc::Rgb { 22, 22, 26 });
+        const int bh = std::max (3, h * s.velocity / 200);
+        left.fillRect (x + 3, top + h - bh, 20, bh, ! inside ? out : s.on ? on : off);
+        if (s.ratchet > 1)                            // ratchet : petits traits
+            for (int r = 1; r < s.ratchet; ++r)
+                left.fillRect (x + 3, top + h - bh + r * 5, 20, 1, fc::kBlack);
+        if (k == nrStep)                              // pas choisi : cadre blanc
+        {
+            left.fillRect (x, top - 3, 26, 2, fc::kWhite);
+            left.fillRect (x, top + h + 1, 26, 2, fc::kWhite);
+        }
+        if (k == playing)
+            left.fillRect (x, top + h + 6, 26, 4, fc::kWhite);
+        const std::string num = std::to_string (k + 1);
+        left.text (x + 13 - fc::Canvas::textWidth (num) / 2, top + h + 14, num, inside ? fc::Rgb { 170, 170, 180 } : out);
+    }
+    const session::ArpStep& s = p.steps[(size_t) std::clamp (nrStep, 0, 15)];
+    const std::string head = QString ("STEP %1  %2").arg (nrStep + 1).arg (s.on ? "ON" : "OFF  (tap the pad: on)").toStdString();
+    left.text (8, 172, head, fc::kWhite);
+    const char* names[5] { "Veloc", "Length", "Transp", "Ratch", "Chance" };
+    for (int k = 0; k < 5; ++k)
+    {
+        const int lane = k == 0 ? ArpView::Velocity : k == 1 ? ArpView::Length : k == 2 ? ArpView::Transpose
+                       : k == 3 ? ArpView::Ratchet : ArpView::Chance;
+        const int x = 8 + k * 94;
+        left.text (x, 194, names[k], fc::Rgb { 150, 150, 160 });
+        left.text (x, 210, ArpView::valueText (s, lane).toStdString(), fc::kWhite);
+    }
+    left.text (8, 236, QString ("Knob 7 Steps %1   Knob 8 Swing %2%").arg (p.count).arg (p.swing).toStdString(), fc::Rgb { 150, 150, 160 });
+    left.text (8, 254, "pad = step on/off   hold pad + knobs 1-5 = set it", fc::Rgb { 120, 120, 130 });
 }

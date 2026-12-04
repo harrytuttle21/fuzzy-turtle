@@ -50,6 +50,7 @@ qt_add_executable(fuzzy-daw-pulses MACOSX_BUNDLE
     src/generate_dialog.cpp src/generate_dialog.h
     src/midi_import.cpp src/midi_import.h
     src/keyboard_view.cpp src/keyboard_view.h src/music_tables.h
+    src/arp_view.cpp src/arp_view.h
     src/note_dialog.cpp src/note_dialog.h
     src/scale_menu.cpp src/scale_menu.h
     src/settings_dialog.cpp src/settings_dialog.h
