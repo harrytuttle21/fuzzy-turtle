@@ -25,6 +25,7 @@
 #include <QFormLayout>
 #include <QLabel>
 #include <QMessageBox>
+#include <QPointer>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QRadioButton>
@@ -232,9 +233,14 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
         const double total = exportRun.songSeconds + exportRun.tailMs / 1000.0;
         if (exportRun.phase >= 2)
         {
-            exportRun.dialog->setValue ((int) (exportProgress() * 1000));
-            exportRun.dialog->setLabelText (exportRun.phase == 3 ? tr ("Letting the tail ring out... %1 / %2").arg (clock (exportProgress() * total), clock (total))
-                                                                 : tr ("Exporting in real time... %1 / %2").arg (clock (exportProgress() * total), clock (total)));
+            // V6m : le texte d'abord, la valeur ensuite : setValue d'une fenetre modale traite les
+            // evenements en attente, et la fin de l'export peut fermer la fenetre a ce moment-la
+            QPointer<QProgressDialog> d = exportRun.dialog;
+            d->setLabelText (exportRun.phase == 3 ? tr ("Letting the tail ring out... %1 / %2").arg (clock (exportProgress() * total), clock (total))
+                                                  : tr ("Exporting in real time... %1 / %2").arg (clock (exportProgress() * total), clock (total)));
+            d->setValue ((int) (exportProgress() * 1000));
+            if (! d || exportRun.phase == 0)
+                return;
         }
         if (maschine)
             maschine->updateScreens();

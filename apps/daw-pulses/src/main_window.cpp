@@ -3897,6 +3897,18 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
     now.group = like.group;
     now.trackFrom = like.trackTo;                    // V6l : l'inverse du deplacement
     now.trackTo = like.trackFrom;
+    if (like.hasMulti)                               // V6m : le Multi tel qu'il est maintenant
+    {
+        now.hasMulti = true;
+        now.multi = state.multi;
+        for (int t = 0; t < session::State::kMultiFxTracks; ++t)
+        {
+            const int c = session::State::multiFxChain (t);
+            now.multiFxPath.push_back (state.fxPath[(size_t) c]);
+            now.multiFxBypass.push_back (state.fxBypass[(size_t) c]);
+            now.multiFxOff.push_back (state.fxChainOff[(size_t) c]);
+        }
+    }
     if (like.group >= 0)
         now.pattern = sequencer.patternAt (like.group, like.patternIndex);
     for (const auto& gs : like.groups)
@@ -4031,6 +4043,12 @@ void MainWindow::undo (bool redoIt)
             songView->update();
         if (songsRefresh)
             songsRefresh();
+    }
+    if (step.hasMulti)                                // V6m : ajout de piste, depot de fichiers
+    {
+        restoreMulti (step);
+        statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
+        return;
     }
     if (step.trackFrom >= 0)                          // V6l : piste du Multi deplacee : on la remet
     {

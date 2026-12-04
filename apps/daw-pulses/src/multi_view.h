@@ -66,6 +66,7 @@ signals:
     // V6k : fichiers deposes, un par piste (track = piste sous la souris, -1 = sous la derniere
     // piste ou Multi vide : nouvelles pistes)
     void filesDropped (int track, const QStringList& files, double startSeconds);
+    void dropStarting();                                    // V6m : depot avec Option (pour Cmd+Z)
     void clipRemoved (int track, int index);
     void clipMoved (int track, int index, int newTrack, double startSeconds);
     // V6e : bloc rogne par un bord (debut sur la ligne de temps, entree dans le fichier, duree gardee)
