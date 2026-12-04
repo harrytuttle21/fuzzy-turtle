@@ -425,7 +425,7 @@ void KeyboardView::paintEvent (QPaintEvent*)
     static const char* roots[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     const QString chordText = music::chordLabel (keys);
     g.drawText (QRectF (width() * 0.45, 0, width() * 0.55 - 10, kTop - 4), Qt::AlignVCenter | Qt::AlignRight,
-                QString ("%1 %2   |   %3   |   Sound %4")
+                QString ("%1 %2   |   %3   |   SND %4")
                     .arg (roots[keys.root]).arg (music::scaleLabel (keys.scale)).arg (chordText)
                     .arg (state.sound.load(), 2, 10, QChar ('0')));
 
