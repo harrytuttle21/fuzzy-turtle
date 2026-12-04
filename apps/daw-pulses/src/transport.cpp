@@ -63,6 +63,7 @@ void Transport::play()
     if (isPlaying)
         return;
     reachedEnd = false;                          // V6j
+    doneRow = -1;                                // V6o
     if (clock.joinable())
         clock.join();
     quit = false;
@@ -187,6 +188,7 @@ void Transport::run()
         if (metro && r % 4 == 0)
             engine.click (r % 16 == 0, metroVolume);           // un coup par temps, accent sur la mesure
         const std::vector<seq::Hit> hits = sequencer.hitsForRow (r, rowSec * 1000.0);
+        doneRow = r;                                 // V6o : les notes de cette ligne sont prises
         // V6h : le morceau a saute (retour de boucle, bloc choisi, depart) : la timeline Multi
         // repart au meme endroit, a l'heure de cette ligne. Sans saut, on la laisse avancer seule.
         if (const int sr = sequencer.lastSongRow(); sr >= 0 && multiFollow)

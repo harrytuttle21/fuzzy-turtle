@@ -374,6 +374,19 @@ private:
     bool rollKeyHeld = false;                        // clavier du Piano Roll tenu
     void liveCheck();                                // plus rien de tenu : filet de securite du moteur
     std::array<std::atomic<int>, 17> padKey {};      // note jouee par chaque pad en mode KEYBOARD
+    // V6o : Note Repeat / arpegiateur
+    std::unique_ptr<class NoteRepeat> noteRepeat;
+    std::array<std::atomic<bool>, 17> padRepeat {};  // ce pad est tenu par le Note Repeat
+    class QToolButton* repeatButton = nullptr;
+    std::array<int, 4> nrKnobAcc {};
+    void setNoteRepeat (bool on);                    // marche / arret (ecran, Maschine)
+    void noteRepeatButton();                         // Maschine : NOTE REPEAT
+    void noteRepeatLock();                           // Maschine : LOCK
+    void nrKnob (int index, int delta);              // encodeurs 1-4 du menu
+    void refreshRepeatButton();
+    void saveRepeatSettings();
+    void paintNoteRepeat (fuzzy::control::Canvas& left, fuzzy::control::Canvas& right) const;
+    std::function<void (fuzzy::control::Canvas&, fuzzy::control::Canvas&)> mainScreenPainter;
     std::array<std::atomic<bool>, 17> padSelectOnly {};   // V6f1 : SELECT + pad (Keyboard / Chords) : ni note ni fin de note
     int padNote (int pad) const;                     // note d'un pad en mode KEYBOARD
     void setPadKeyboard (bool on);

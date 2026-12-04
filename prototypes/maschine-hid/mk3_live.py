@@ -735,6 +735,7 @@ class State:
         self.known_cards: tuple = ()
         self.held_play: dict = {}                    # pad -> (frappe, velo, notes, groupe)
         self.nr_next = 0.0
+        self.nr_last_tick = None                     # V6o : derniere note de la grille (en lecture)
         self.arp_index = 0
         self.tracker16 = False                         # vue 16 pistes (bouton 6)
         self.length = 32                               # longueur du pattern (lignes), encodeur 8
@@ -4026,9 +4027,21 @@ def repeat_tick(st: State) -> None:
     if not st.nr_active or not st.held_play:
         return
     now = time.monotonic()
-    if now < st.nr_next:
-        return
-    st.nr_next = now + nr_interval(st)
+    if st.playing:                                   # V6o : en lecture, sur la grille de la mesure (comme l'appli)
+        dur = 60 / st.bpm / 4
+        pos = st.playhead - 1 + (now - (st.next_row_time - dur)) / dur   # position en lignes
+        step = 4 / NR_RATES[st.nr_rate][1]           # intervalle en lignes (1/16 = 1)
+        t = int((pos / step) // 1 + (1 if (pos / step) % 1 > 1 - 1e-6 else 0))
+        # une seule note par point de grille, et seulement quand sa ligne est passee par l'horloge
+        # (sinon, en REC, la note enregistree serait jouee une 2e fois par le pattern)
+        if t == st.nr_last_tick or pos - t * step >= step * 0.5 or int(t * step + 1e-6) > st.playhead - 1:
+            return
+        st.nr_last_tick = t
+    else:
+        if now < st.nr_next:
+            return
+        st.nr_next = now + nr_interval(st)
+        st.nr_last_tick = None
     try:
         held = [(h[0], h[1], h[2]) for h in list(st.held_play.values())]
     except RuntimeError:                             # pad frappe pendant la lecture : au prochain tour
@@ -4049,7 +4062,9 @@ def repeat_tick(st: State) -> None:
         if st.recording and st.playing:              # REC : les notes generees s'enregistrent
             record(st, snd, n, vel)
         return
-    for _, vel, lst in held:
+    for t0, vel, lst in held:
+        if st.playing and now - t0 < nr_interval(st) * 0.5:
+            continue                                 # V6o : frappe a l'instant : il vient de sonner
         by_sound: dict[int, list] = {}
         for snd, n in lst:
             v = out_vel(st, st.group, snd, vel)
