@@ -306,13 +306,18 @@ private:
     int soundClipGroup = -1;                         // groupe d'origine (« Cut » : sons a vider au collage)
     bool soundClipCut = false;
     bool soundClipFx = false;        // V6d : le presse-papiers des sons emporte leurs effets
+    // V6q : « with Notes » : les notes de chaque son (pattern en cours du groupe), ligne par ligne
+    bool soundClipNotes = false;
+    std::vector<std::vector<seq::Cell>> soundClipCells;   // une liste de cases par son copie
+    SoundCopy retuned (SoundCopy s, int fromPad, int toPad) const;   // V6q : meme hauteur sur un autre pad
+    static int noteShift (int fromPad, int toPad) { return session::defaultNote (toPad) - session::defaultNote (fromPad); }
     std::vector<int> groupClips;                     // « Copy Group » : un ou plusieurs groupes
     bool groupClipCut = false;
     bool groupClipFx = false;        // V6d : idem pour les groupes (leurs effets et ceux de leurs sons)
     QSet<int> groupChosen;                           // groupes choisis (Shift / Cmd + clic)
     int groupAnchor = -1;
     QList<int> groupTargets (int g) const;           // groupes choisis si g en fait partie, sinon g
-    void copySounds (const QList<int>& pads, bool cut, bool withFx = false);
+    void copySounds (const QList<int>& pads, bool cut, bool withFx = false, bool withNotes = false);
     void pasteSounds (int pad);
     void copyGroups (const QList<int>& groups, bool cut, bool withFx = false);
     void pasteGroups (int group);
@@ -644,6 +649,12 @@ private:
     // Copier / coller : notes relatives a la premiere ligne copiee
     struct Clip { int row, track; seq::Cell cell; };
     std::vector<Clip> clipboard;
+    // V6q : notes copiees dans le Piano Roll (ligne depuis la 1re, note, et la case : duree, force, decalage)
+    struct RollNote { int row, pitch; seq::Cell cell; };
+    std::vector<RollNote> rollClipboard;
+    bool rollClipLast = false;                       // la derniere copie vient du Piano Roll
+    bool copyRollNotes (bool cut);
+    void pasteRollNotes();
     void copySelection (bool cut, bool withFx = false);   // V6d : withFx = les effets suivent
     void paste();
     void selectAll();

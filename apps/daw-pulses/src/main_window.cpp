@@ -735,6 +735,11 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         // V6d : le son part avec ses effets (leurs reglages du moment, et chacun son fichier)
         auto* copySoundFx = menu.addAction (many ? tr ("Copy %1 Sounds with FX").arg (targets.size())
                                                  : tr ("Copy Sound with FX"));
+        // V6q : le son et ses notes (pattern en cours) ; Paste les pose dans le pattern en cours d'arrivee
+        auto* copySoundNotes = menu.addAction (many ? tr ("Copy %1 Sounds with Notes").arg (targets.size())
+                                                    : tr ("Copy Sound with Notes"));
+        auto* cutSoundNotes = menu.addAction (many ? tr ("Cut %1 Sounds with Notes (move)").arg (targets.size())
+                                                   : tr ("Cut Sound with Notes (move)"));
         const int clipFirst = soundClips.empty() ? 0 : soundClips.front().first;
         auto* pasteSound = menu.addAction (soundClips.empty() ? tr ("Paste Sound")
                                            : soundClips.size() > 1 ? tr ("Paste %1 Sounds (from pad %2)").arg (soundClips.size()).arg (pad, 2, 10, QChar ('0'))
@@ -776,6 +781,8 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
             copySounds (targets, chosen == cutSound);
         else if (chosen == copySoundFx)
             copySounds (targets, false, true);
+        else if (chosen == copySoundNotes || chosen == cutSoundNotes)   // V6q
+            copySounds (targets, chosen == cutSoundNotes, false, true);
         else if (chosen == pasteSound)
             pasteSounds (pad);
         else if (modeActions.contains (chosen))
@@ -4235,6 +4242,10 @@ void MainWindow::showPatternState()
 
 void MainWindow::copySelection (bool cut, bool withFx)
 {
+    // V6q : Piano Roll clique en dernier : ses notes choisies (vers un autre son ou un autre groupe)
+    if (lastArea == Area::Pattern && lastNoteViewRoll && pianoRoll && pianoRoll->isVisible() && copyRollNotes (cut))
+        return;
+    rollClipLast = false;
     if (lastArea == Area::Song && songView && ! songView->visibleRegion().isEmpty())
     {
         songCopyBlocks (cut);
@@ -4279,6 +4290,13 @@ void MainWindow::copySelection (bool cut, bool withFx)
 
 void MainWindow::paste()
 {
+    // V6q : la derniere copie vient du Piano Roll : les notes vont au son choisi, au curseur du Piano Roll
+    // (meme si on vient de cliquer un pad pour choisir le son d'arrivee)
+    if (rollClipLast && ! rollClipboard.empty() && pianoRoll && pianoRoll->isVisible() && lastArea != Area::Song)
+    {
+        pasteRollNotes();
+        return;
+    }
     if (lastArea == Area::Song && songView && ! songView->visibleRegion().isEmpty())
     {
         songPasteBlocks();
@@ -4578,6 +4596,8 @@ QString MainWindow::padName (int group, int sound) const
         return tr ("(empty)");                        // son vide
     if (state.synth[(size_t) state.index (group, sound)] >= 1 && syn <= 4)
         return synths[syn];                          // synthe choisi
+    if (syn == 5)                                    // V6q : synthe Tone : sa note reelle, sur n'importe quel pad
+        return "Note " + session::noteName (state.pitched (group, sound, defaultNote (sound)));
     return soundName (sound);
 }
 
@@ -4735,6 +4755,13 @@ QWidget* MainWindow::buildPianoRoll()
     head->addWidget (rollEditButton);
     head->addWidget (rollSelectButton);
     head->addWidget (gen);
+    // V6q : Snap : decoche, les notes glissees bougent hors de la grille (1/24 de ligne) ; Cmd tenu = pareil
+    auto* rollSnap = new QCheckBox (tr ("Snap"));
+    rollSnap->setFocusPolicy (Qt::NoFocus);
+    rollSnap->setChecked (QSettings().value ("rollSnap", true).toBool());
+    rollSnap->setToolTip (tr ("Checked: dragged notes land on the grid. Unchecked (or hold Cmd while dragging): fine moves, 1/24 of a step."));
+    connect (rollSnap, &QCheckBox::toggled, this, [this] (bool on) { pianoRoll->setSnap (on); QSettings().setValue ("rollSnap", on); });
+    head->addWidget (rollSnap);
     QList<QPushButton*> transposes;
     for (const int step : { -1, 1, -12, 12 })        // transposition : selection, sinon la derniere note
     {
@@ -4747,6 +4774,7 @@ QWidget* MainWindow::buildPianoRoll()
     }
     col->addLayout (head);
     pianoRoll = new PianoRollView (sequencer, state);
+    pianoRoll->setSnap (QSettings().value ("rollSnap", true).toBool());   // V6q
     connect (pianoRoll, &PianoRollView::cursorAt, this, &MainWindow::playFromPatternRow);
     {
         QSettings s;
@@ -6420,7 +6448,7 @@ void MainWindow::transferSound (int fg, int fp, int tg, int tp, Transfer how)
         return;
     rememberSounds ({ { fg, fp }, { tg, tp } }, {}, how == Transfer::Copy ? "Copy sound" : how == Transfer::Move ? "Move sound" : "Swap sounds");
     refreshPluginFiles ({ { fg, fp }, { tg, tp } });  // V6c : les reglages des plugins suivent
-    const SoundCopy from = takeSound (fg, fp), to = takeSound (tg, tp);
+    const SoundCopy from = retuned (takeSound (fg, fp), fp, tp), to = retuned (takeSound (tg, tp), tp, fp);   // V6q : meme hauteur
     putSound (tg, tp, how == Transfer::Copy ? withOwnPlugin (from) : from);
     if (how == Transfer::Move)
         emptySound (fg, fp);
@@ -6701,9 +6729,23 @@ void MainWindow::useMelodicSound()
 
 // ------------------------------------------------------------ copier / coller : sons et groupes
 
-void MainWindow::copySounds (const QList<int>& list, bool cut, bool withFx)
+void MainWindow::copySounds (const QList<int>& list, bool cut, bool withFx, bool withNotes)
 {
     soundClips.clear();
+    rollClipLast = false;                            // V6q : la derniere copie est un son
+    soundClipCells.clear();                          // V6q : les notes du pattern en cours, si demande
+    soundClipNotes = withNotes;
+    if (withNotes)
+    {
+        const seq::Pattern pat = sequencer.pattern (state.group);
+        for (int p : list)
+        {
+            std::vector<seq::Cell> cells;
+            for (int r = 0; r < pat.length; ++r)
+                cells.push_back (pat.rows[(size_t) r][(size_t) (p - 1)]);
+            soundClipCells.push_back (cells);
+        }
+    }
     QStringList names;
     {
         std::vector<std::pair<int, int>> pads;       // V6c : etat des plugins ecrit avant la copie
@@ -6729,7 +6771,7 @@ void MainWindow::copySounds (const QList<int>& list, bool cut, bool withFx)
     }
     soundClipGroup = state.group;
     soundClipCut = cut;
-    toast (QString ("%1%2 %3 %4").arg (cut ? "CUT" : "COPY").arg (withFx ? " + FX" : "")
+    toast (QString ("%1%2 %3 %4").arg (cut ? "CUT" : "COPY").arg (withFx ? " + FX" : withNotes ? " + NOTES" : "")
                .arg (groupName (state.group)).arg (names.join (" ")));
 }
 
@@ -6744,12 +6786,17 @@ void MainWindow::pasteSounds (int pad)
     const int g = state.group, first = soundClips.front().first;
     std::vector<std::pair<int, SoundCopy>> place;
     QStringList replaced;
-    for (const auto& [p, s] : soundClips)
+    std::vector<std::pair<int, int>> moves;          // V6q : pad d'origine -> pad d'arrivee (hauteur, notes)
+    std::vector<size_t> clipIndex;
+    for (size_t ci = 0; ci < soundClips.size(); ++ci)
     {
+        const auto& [p, s] = soundClips[ci];
         const int to = pad + p - first;
         if (to < 1 || to > 16 || (g == soundClipGroup && to == p && ! soundClipCut))
             continue;
-        place.push_back ({ to, s });
+        place.push_back ({ to, retuned (s, p, to) });    // meme hauteur sur le pad d'arrivee
+        moves.push_back ({ p, to });
+        clipIndex.push_back (ci);
         if (! soundIsEmpty (g, to))
             replaced << QString ("%1 %2").arg (to, 2, 10, QChar ('0')).arg (padName (g, to));
     }
@@ -6766,7 +6813,14 @@ void MainWindow::pasteSounds (int pad)
     if (how == Transfer::Move)
         for (const auto& [p, s] : soundClips)
             touched.push_back ({ soundClipGroup, p });
-    rememberSounds (touched, {}, "Paste sound");
+    std::vector<int> undoGroups;                     // V6q : avec les notes, les patterns aussi (un seul Cmd+Z)
+    if (soundClipNotes)
+    {
+        undoGroups.push_back (g);
+        if (how == Transfer::Move && soundClipGroup != g)
+            undoGroups.push_back (soundClipGroup);
+    }
+    rememberSounds (touched, undoGroups, soundClipNotes ? "Paste sound with notes" : "Paste sound");
     if (how == Transfer::Move)                       // d'abord vider l'origine (les pads peuvent se chevaucher)
         for (const auto& [p, s] : soundClips)
         {
@@ -6780,6 +6834,45 @@ void MainWindow::pasteSounds (int pad)
         if (s.fx.valid)                              // V6d : la chaine d'effets suit le son
             putChain (session::State::soundFxChain (g, to), s.fx, how == Transfer::Copy);
     }
+    // V6q : les notes suivent (pattern en cours -> pattern en cours du groupe d'arrivee), decalees
+    // de l'ecart entre les notes des deux pads : elles sonnent a la meme hauteur
+    int lost = 0;
+    if (soundClipNotes && soundClipCells.size() == soundClips.size())
+    {
+        if (how == Transfer::Move)                   // d'abord vider les notes du depart
+            for (const auto& [p, s] : soundClips)
+                for (int r = 0; r < sequencer.patternLength (soundClipGroup); ++r)
+                    sequencer.setCell (soundClipGroup, r, p - 1, {});
+        const int len = sequencer.patternLength (g);
+        for (size_t k = 0; k < moves.size(); ++k)
+        {
+            const auto& [p, to] = moves[k];
+            const auto& cells = soundClipCells[clipIndex[k]];
+            const int shift = noteShift (p, to);
+            for (int r = 0; r < len; ++r)
+                sequencer.setCell (g, r, to - 1, {});
+            for (int r = 0; r < (int) cells.size(); ++r)
+            {
+                seq::Cell c = cells[(size_t) r];
+                if (c.empty())
+                    continue;
+                if (r >= len)
+                {
+                    ++lost;
+                    continue;
+                }
+                c.note = std::clamp (c.note + shift, 0, 127);
+                for (int& e : c.extra)
+                    if (e >= 0)
+                        e = std::clamp (e + shift, 0, 127);
+                sequencer.setCell (g, r, to - 1, c);
+            }
+        }
+        if (patternView)
+            patternView->update();
+        if (pianoRoll)
+            pianoRoll->update();
+    }
     if (how == Transfer::Move)
         soundClips.clear();
     syncSamples();
@@ -6789,7 +6882,10 @@ void MainWindow::pasteSounds (int pad)
         updateMixers();
     }
     refreshAll();
-    toast (QString ("PASTE %1 sound(s) > %2 %3").arg (place.size()).arg (groupName (g)).arg (pad, 2, 10, QChar ('0')));
+    toast (QString ("PASTE %1 sound(s)%2 > %3 %4").arg (place.size()).arg (soundClipNotes ? " + NOTES" : "")
+               .arg (groupName (g)).arg (pad, 2, 10, QChar ('0')));
+    if (lost > 0)
+        statusBar()->showMessage (tr ("%n note(s) not pasted: the pattern of group %1 is shorter", "", lost).arg (groupName (g)), 6000);
 }
 
 QList<int> MainWindow::groupTargets (int g) const
@@ -11344,4 +11440,86 @@ void MainWindow::paintNoteRepeat (fc::Canvas& left, fc::Canvas& right) const
     const int w = fc::Canvas::textWidth (badge) + 16;
     right.fillRect (478 - w, 246, w, 22, rgb (acc));
     right.text (478 - w + 8, 249, badge, fc::kBlack);
+}
+
+// V6q : le pad d'arrivee joue sa propre note par defaut (pads 1-4 : C4 ; 5-16 : la gamme depuis C3).
+// Un sample (ou un pad de kit) est charge a la hauteur de son pad : il la garde tout seul. Un synthe,
+// un instrument joue en notes ou un plugin joue la note telle quelle : on corrige son Pitch.
+MainWindow::SoundCopy MainWindow::retuned (SoundCopy s, int fromPad, int toPad) const
+{
+    if (fromPad == toPad)
+        return s;
+    const bool sample = ! s.sample.isEmpty() && ! plugins::isPluginSound (s.sample)
+                        && (! session::isInstrumentPath (s.sample) || s.sample.contains ("#key="));
+    if (! sample)
+        s.pitch = std::clamp (s.pitch - noteShift (fromPad, toPad), 64 - 24, 64 + 24);
+    return s;
+}
+
+// V6q : copier / coller des notes du Piano Roll ----------------------------------------------
+bool MainWindow::copyRollNotes (bool cut)
+{
+    const QList<QPoint> sel = pianoRoll->selection();   // x = ligne, y = note
+    if (sel.isEmpty())
+        return false;
+    const seq::Pattern p = sequencer.pattern (state.group);
+    const int t = state.sound - 1;
+    int first = seq::kMaxRows;
+    for (const QPoint& n : sel)
+        first = std::min (first, n.x());
+    rollClipboard.clear();
+    for (const QPoint& n : sel)
+    {
+        const seq::Cell& c = p.rows[(size_t) n.x()][(size_t) t];
+        if (! c.empty())
+            rollClipboard.push_back ({ n.x() - first, n.y(), c });
+    }
+    if (rollClipboard.empty())
+        return false;
+    rollClipLast = true;
+    if (cut)
+    {
+        remember (state.group);
+        pianoRoll->deleteSelection();
+    }
+    statusBar()->showMessage (tr ("%n note(s) %1 — choose a sound (or a group), then Paste at the Piano Roll cursor", "",
+                                  (int) rollClipboard.size()).arg (cut ? tr ("cut") : tr ("copied")), 4000);
+    toast (QString ("%1 %2 NOTE(S)").arg (cut ? "CUT" : "COPY").arg (rollClipboard.size()));
+    return true;
+}
+
+void MainWindow::pasteRollNotes()
+{
+    // Chaque note a sa place depuis le curseur du Piano Roll, dans la piste du son choisi ; une case
+    // deja occupee devient un accord (comme quand on pose une note a la souris)
+    const int g = state.group, t = state.sound - 1;
+    const int base = pianoRoll->cursor(), length = sequencer.patternLength (g);
+    remember (g);
+    seq::Pattern pat = sequencer.pattern (g);
+    QList<QPoint> pasted;
+    int lost = 0;
+    for (const RollNote& n : rollClipboard)
+    {
+        const int row = base + n.row;
+        if (row >= length)
+        {
+            ++lost;
+            continue;
+        }
+        seq::Cell& c = pat.rows[(size_t) row][(size_t) t];
+        QList<int> notes = PianoRollView::notesOf (c);
+        if (c.empty())
+            c = { n.pitch, n.cell.velocity, n.cell.length, n.cell.offset };
+        if (! notes.contains (n.pitch) && notes.size() <= seq::kChordExtra)
+            notes << n.pitch;
+        c = PianoRollView::withNotes (c, notes);
+        sequencer.setCell (g, row, t, c);
+        pasted << QPoint (row, n.pitch);
+    }
+    pianoRoll->setSelection (pasted);
+    if (patternView)
+        patternView->update();
+    toast (QString ("PASTE %1 NOTE(S) > %2 %3").arg (pasted.size()).arg (groupName (g)).arg (state.sound.load(), 2, 10, QChar ('0')));
+    statusBar()->showMessage (lost > 0 ? tr ("%n note(s) pasted, %1 left out (end of the pattern)", "", (int) pasted.size()).arg (lost)
+                                       : tr ("%n note(s) pasted", "", (int) pasted.size()), 3000);
 }

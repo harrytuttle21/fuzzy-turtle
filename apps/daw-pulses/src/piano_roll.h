@@ -51,6 +51,11 @@ public:
     int deleteSelection();                           // renvoie le nombre de notes effacees
     int transpose (int semitones);                   // selection, sinon la derniere note touchee
     static QList<int> notesOf (const seq::Cell& c);
+    // V6q : Snap (case de la barre) ; decoche, ou Cmd tenu : les notes bougent par 1/24 de ligne
+    void setSnap (bool on) { snapOn = on; }
+    bool snap() const { return snapOn; }
+    int cursor() const { return cursorRow; }
+    void setSelection (const QList<QPoint>& notes);  // x = ligne, y = note
     static seq::Cell withNotes (seq::Cell base, const QList<int>& notes);
 
 signals:
@@ -80,6 +85,12 @@ private:
     int laneH() const { return height() > 220 ? 56 : 0; }   // barres de velocite en bas
     int notesBottom() const { return height() - laneH(); }
     void setVelocityAt (const QPointF& p);           // barres de velocite : la note sous la souris
+    int laneRowAt (double x) const;                  // V6q : la barre dessinee sous la souris (-1 : aucune)
+    int laneRow = -1;                                // V6q : la barre attrapee (gardee jusqu'au relachement)
+    bool snapOn = true;                              // V6q
+    bool freeMove = false;                           // V6q : deplacement hors grille en cours
+    int moveTicks = 0;                               // V6q : decalage en 1/24 de ligne (deplacement libre)
+    static void freePlace (int row, int offset, int ticks, int& newRow, int& newOffset);
     bool laneDrag = false;                           // reglage de velocite en cours
     bool pendingNote = false;                        // Edit + Select : clic = note, glisser = cadre
     int rowPx = 12;                                  // hauteur d'une note (zoom vertical)
@@ -96,7 +107,7 @@ private:
     void removeNote (int row, int pitch);
     static int key (int row, int pitch) { return row * 128 + pitch; }
     QRectF noteBox (int row, const seq::Cell& c, int pitch) const;
-    bool moveNotes (const QList<int>& keys, int dr, int dp, bool copy);   // deplace / copie des notes
+    bool moveNotes (const QList<int>& keys, int dr, int dp, bool copy, bool free = false, int ticks = 0);   // deplace / copie des notes
 
     seq::Sequencer& sequencer;
     const session::State& state;
