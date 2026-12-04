@@ -1626,7 +1626,7 @@
             "current": 0,
             "fx": [
                 {
-                    "bypass": false,
+                    "bypass": true,
                     "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST2.fuzzy/plugins/FX-C-1.fzplugin"
                 },
                 {
@@ -1799,7 +1799,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 89
+            "volume": 100
         },
         "C2": {
             "current": 0,
@@ -2179,7 +2179,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 105
+            "volume": 107
         },
         "E2": {
             "current": 0,

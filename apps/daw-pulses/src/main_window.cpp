@@ -98,6 +98,7 @@
 #include <QHeaderView>
 #include <QDialogButtonBox>
 #include <QStackedWidget>
+#include <QGraphicsOpacityEffect>
 #include <QStatusBar>
 #include <QVBoxLayout>
 
@@ -247,7 +248,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     groupsDock = makeDock (tr ("Groups (Maschine layout)"), "groupsDock", buildGroupBlock());
     keysTabDock = makeDock (tr ("Keyboard"), "keyboardTabDock", buildKeyboardTab());
     soundDock = makeDock (tr ("Sound"), "soundDock", buildSoundTab());
-    arpDock = makeDock (tr ("Arp"), "arpDock", buildArpTab());   // V6p : mini sequenceur de l'arpege
+    arpDock = makeDock (tr ("Repeat"), "arpDock", buildArpTab());   // V6p2 : onglet Repeat (tous les reglages + pas de l'arpege)
     for (auto* d : { keysTabDock, soundDock, arpDock })
     {
         auto* area = new QScrollArea;
@@ -359,7 +360,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     addDockWidget (Qt::BottomDockWidgetArea, padsDock);
     splitDockWidget (keysTabDock, padsDock, Qt::Horizontal);
     tabifyDockWidget (keysTabDock, soundDock);       // Keyboard et Sound en onglets (apres les pads)
-    tabifyDockWidget (soundDock, arpDock);           // V6p : puis Arp
+    tabifyDockWidget (soundDock, arpDock);           // V6p : puis Repeat
     keysTabDock->raise();
 
     addDockWidget (Qt::RightDockWidgetArea, statusDock);
@@ -2046,7 +2047,7 @@ QWidget* MainWindow::buildTransportBar()
     connect (countInBox, &QCheckBox::toggled, this, [] (bool on) { QSettings().setValue ("countIn", on); });
     row->addWidget (countInBox);
     row->addSpacing (8);
-    // V6o : Note Repeat : clic = marche / arret ; la fleche : vitesse, mode, sens, octaves, Lock
+    // V6o : Note Repeat : clic = marche / arret ; la fleche (V6p2) : Repeat / Arpeggiator, onglet Repeat
     repeatButton = new QToolButton;
     repeatButton->setObjectName ("repeat");
     repeatButton->setCheckable (true);
@@ -2065,38 +2066,19 @@ QWidget* MainWindow::buildTransportBar()
         connect (m, &QMenu::aboutToShow, this, [this, m]
         {
             m->clear();
-            auto* rates = m->addMenu (tr ("Rate"));
-            for (int r = 0; r < NoteRepeat::kRates; ++r)
-            {
-                auto* a = rates->addAction (NoteRepeat::rateName (r), this, [this, r] { noteRepeat->rate = r; saveRepeatSettings(); });
-                a->setCheckable (true);
-                a->setChecked (noteRepeat->rate == r);
-            }
-            auto* modes = m->addMenu (tr ("Mode"));
+            // V6p2 : le menu choisit seulement le mode ; tous les reglages sont dans l'onglet Repeat
             for (int k = 0; k < 2; ++k)
             {
-                auto* a = modes->addAction (k ? tr ("Arpeggiator") : tr ("Repeat"), this, [this, k] { noteRepeat->mode = k; saveRepeatSettings(); });
+                auto* a = m->addAction (k ? tr ("Arpeggiator") : tr ("Repeat"), this, [this, k] { noteRepeat->mode = k; saveRepeatSettings(); });
                 a->setCheckable (true);
                 a->setChecked (noteRepeat->mode == k);
             }
-            auto* dirs = m->addMenu (tr ("Direction (Arp)"));
-            for (int d = 0; d < NoteRepeat::kDirs; ++d)
-            {
-                auto* a = dirs->addAction (NoteRepeat::dirName (d), this, [this, d] { noteRepeat->dir = d; saveRepeatSettings(); });
-                a->setCheckable (true);
-                a->setChecked (noteRepeat->dir == d);
-            }
-            auto* octs = m->addMenu (tr ("Octaves (Arp)"));
-            for (int o = -3; o <= 3; ++o)
-            {
-                auto* a = octs->addAction (o == 0 ? QString ("0") : QString::asprintf ("%+d", o), this, [this, o] { noteRepeat->octaves = o; saveRepeatSettings(); });
-                a->setCheckable (true);
-                a->setChecked (noteRepeat->octaves == o);
-            }
             m->addSeparator();
-            auto* lk = m->addAction (tr ("Lock (keep running)"), this, [this] { noteRepeatLock(); });
-            lk->setCheckable (true);
-            lk->setChecked (noteRepeat->lock);
+            m->addAction (tr ("Open Repeat tab"), this, [this]
+            {
+                arpDock->show();
+                arpDock->raise();
+            });
         });
         repeatButton->setMenu (m);
     }
@@ -11621,20 +11603,79 @@ void MainWindow::pasteRollNotes()
 // V6p : arpege, mini sequenceur --------------------------------------------------------------
 QWidget* MainWindow::buildArpTab()
 {
+    // V6p2 : onglet Repeat. 1re ligne : le mode et ce qui sert aux deux (vitesse, Lock) ;
+    // 2e ligne : l'arpege (sens, octaves, pas, swing, Hold, Reset), grisee en mode Repeat ;
+    // dessous, les 16 pas du motif du groupe choisi
     auto* panel = new QFrame;
     panel->setObjectName ("panel");
     auto* col = new QVBoxLayout (panel);
+    auto label = [] (const QString& t)
+    {
+        auto* l = new QLabel (t);
+        l->setObjectName ("hint");
+        return l;
+    };
     auto* head = new QHBoxLayout;
     arpTitle = new QLabel;
     arpTitle->setObjectName ("section");
-    auto* countLabel = new QLabel (tr ("Steps"));
-    countLabel->setObjectName ("hint");
+    rptRepeatButton = new QPushButton (tr ("Repeat"));
+    rptArpButton = new QPushButton (tr ("Arp"));
+    for (auto* b : { rptRepeatButton, rptArpButton })
+    {
+        b->setCheckable (true);
+        b->setFocusPolicy (Qt::NoFocus);
+        b->setObjectName ("keys");                   // orange quand choisi
+    }
+    rptRepeatButton->setToolTip (tr ("Repeat: each held pad repeats at the rate"));
+    rptArpButton->setToolTip (tr ("Arpeggiator: the held notes play one by one, through the steps below"));
+    rptRate = new QComboBox;
+    for (int r = 0; r < NoteRepeat::kRates; ++r)
+        rptRate->addItem (NoteRepeat::rateName (r));
+    rptRate->setFocusPolicy (Qt::NoFocus);
+    rptRate->setToolTip (tr ("Rate (Maschine: knob 1 of the NOTE REPEAT menu)"));
+    rptLock = new QPushButton (tr ("Lock"));
+    rptLock->setCheckable (true);
+    rptLock->setFocusPolicy (Qt::NoFocus);
+    rptLock->setObjectName ("keys");
+    rptLock->setToolTip (tr ("Lock: keeps running when the Maschine menu is closed (Maschine: LOCK)"));
+    arpStateLabel = new QLabel;
+    arpStateLabel->setObjectName ("hint");
+    auto* hint = new QLabel (tr ("click On = step on / off (drag = several) · drag the bars = velocity, transpose, chance · "
+                                 "click Length / Ratchet = next value · double-click or Option + click = default · wheel = fine"));
+    hint->setObjectName ("hint");
+    registerHint (hint, "REPEAT");
+    hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+    hint->setMinimumWidth (0);
+    head->addWidget (arpTitle);
+    head->addSpacing (10);
+    head->addWidget (rptRepeatButton);
+    head->addWidget (rptArpButton);
+    head->addSpacing (10);
+    head->addWidget (label (tr ("Rate")));
+    head->addWidget (rptRate);
+    head->addSpacing (8);
+    head->addWidget (rptLock);
+    head->addSpacing (12);
+    head->addWidget (arpStateLabel);
+    head->addWidget (hint, 1);
+    head->addStretch (1);
+    col->addLayout (head);
+
+    arpRow = new QWidget;
+    auto* row2 = new QHBoxLayout (arpRow);
+    row2->setContentsMargins (0, 0, 0, 0);
+    rptDir = new QComboBox;
+    for (int d = 0; d < NoteRepeat::kDirs; ++d)
+        rptDir->addItem (NoteRepeat::dirName (d));
+    rptDir->setFocusPolicy (Qt::NoFocus);
+    rptOct = new QSpinBox;
+    rptOct->setRange (-3, 3);
+    rptOct->setFocusPolicy (Qt::ClickFocus);
+    rptOct->setToolTip (tr ("Octaves added to the arpeggio (- = downwards)"));
     arpCount = new QSpinBox;
     arpCount->setRange (1, 16);
     arpCount->setFocusPolicy (Qt::ClickFocus);
     arpCount->setToolTip (tr ("Number of steps played (1 to 16), whatever the number of held notes"));
-    auto* swingLabel = new QLabel (tr ("Swing"));
-    swingLabel->setObjectName ("hint");
     arpSwing = new QSpinBox;
     arpSwing->setRange (0, 100);
     arpSwing->setSingleStep (5);
@@ -11648,38 +11689,47 @@ QWidget* MainWindow::buildArpTab()
     arpHoldButton->setStyleSheet ("QPushButton#arpHold:checked { background: #8cc8ff; color: #0b1724; font-weight: bold;"
                                   " border: 1px solid #b8ddff; border-radius: 4px; }");
     arpHoldButton->setToolTip (tr ("Hold: the arpeggio keeps playing after you release the pads, until the next chord (Maschine: menu NOTE REPEAT, button 3)"));
-    auto* reset = new QPushButton (tr ("Reset"));
+    auto* reset = new QPushButton (tr ("Reset steps"));
     reset->setFocusPolicy (Qt::NoFocus);
     reset->setToolTip (tr ("Back to 16 plain steps for this group"));
-    arpStateLabel = new QLabel;
-    arpStateLabel->setObjectName ("hint");
-    auto* hint = new QLabel (tr ("click On = step on / off (drag = several) · drag the bars = velocity, transpose, chance · "
-                                 "click Length / Ratchet = next value · double-click or Option + click = default · wheel = fine"));
-    hint->setObjectName ("hint");
-    registerHint (hint, "ARP");
-    hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
-    hint->setMinimumWidth (0);
-    head->addWidget (arpTitle);
-    head->addSpacing (10);
-    head->addWidget (countLabel);
-    head->addWidget (arpCount);
-    head->addSpacing (8);
-    head->addWidget (swingLabel);
-    head->addWidget (arpSwing);
-    head->addSpacing (8);
-    head->addWidget (arpHoldButton);
-    head->addWidget (reset);
-    head->addSpacing (12);
-    head->addWidget (arpStateLabel);
-    head->addWidget (hint, 1);
-    head->addStretch (1);
-    col->addLayout (head);
+    row2->addWidget (label (tr ("Direction")));
+    row2->addWidget (rptDir);
+    row2->addSpacing (8);
+    row2->addWidget (label (tr ("Octaves")));
+    row2->addWidget (rptOct);
+    row2->addSpacing (8);
+    row2->addWidget (label (tr ("Steps")));
+    row2->addWidget (arpCount);
+    row2->addSpacing (8);
+    row2->addWidget (label (tr ("Swing")));
+    row2->addWidget (arpSwing);
+    row2->addSpacing (8);
+    row2->addWidget (arpHoldButton);
+    row2->addWidget (reset);
+    row2->addSpacing (12);
+    auto* arpOnly = label (tr ("Arp mode only"));
+    arpOnly->setObjectName ("arpOnly");
+    row2->addWidget (arpOnly);
+    row2->addStretch (1);
+    col->addWidget (arpRow);
     arpView = new ArpView (state);
     arpView->playingStep = [this]
     {
         return noteRepeat->on && noteRepeat->mode == 1 && noteRepeat->shownGroup == state.group ? noteRepeat->shownStep.load() : -1;
     };
     col->addWidget (arpView, 1);
+
+    auto setMode = [this] (int k)
+    {
+        noteRepeat->mode = k;
+        saveRepeatSettings();                        // bouton du transport, Maschine, cet onglet
+    };
+    connect (rptRepeatButton, &QPushButton::clicked, this, [setMode] { setMode (0); });
+    connect (rptArpButton, &QPushButton::clicked, this, [setMode] { setMode (1); });
+    connect (rptRate, &QComboBox::currentIndexChanged, this, [this] (int r) { noteRepeat->rate = r; saveRepeatSettings(); });
+    connect (rptDir, &QComboBox::currentIndexChanged, this, [this] (int d) { noteRepeat->dir = d; saveRepeatSettings(); });
+    connect (rptOct, &QSpinBox::valueChanged, this, [this] (int o) { noteRepeat->octaves = o; saveRepeatSettings(); });
+    connect (rptLock, &QPushButton::clicked, this, [this] { noteRepeatLock(); });
     connect (arpView, &ArpView::edited, this, [this] (int g) { arpChanged (g); });
     connect (arpCount, &QSpinBox::valueChanged, this, [this] (int v)
     {
@@ -11691,8 +11741,8 @@ QWidget* MainWindow::buildArpTab()
         state.arp[(size_t) state.group.load()].swing = v;
         arpChanged (state.group);
     });
-    connect (arpCount, &QSpinBox::editingFinished, arpCount, [this] { arpCount->clearFocus(); });
-    connect (arpSwing, &QSpinBox::editingFinished, arpSwing, [this] { arpSwing->clearFocus(); });
+    for (auto* sb : { arpCount, arpSwing, rptOct })
+        connect (sb, &QSpinBox::editingFinished, sb, [sb] { sb->clearFocus(); });
     connect (arpHoldButton, &QPushButton::clicked, this, [this] (bool on) { setArpHold (on); });
     connect (reset, &QPushButton::clicked, this, [this]
     {
@@ -11744,19 +11794,44 @@ void MainWindow::refreshArpPanel()
         return;
     const int g = std::clamp (state.group.load(), 0, session::kGroups - 1);
     const session::ArpPattern& p = state.arp[(size_t) g];
-    arpTitle->setText (tr ("ARP — GROUP %1").arg (groupTitle (state, g)));
+    const bool arp = noteRepeat->mode == 1;
+    arpTitle->setText (tr ("REPEAT — GROUP %1").arg (groupTitle (state, g)));
     arpTitle->setStyleSheet (QString ("color: %1;").arg (groupColor (g).name()));
     {
-        const QSignalBlocker b1 (arpCount), b2 (arpSwing), b3 (arpHoldButton);
+        const QSignalBlocker b1 (arpCount), b2 (arpSwing), b3 (arpHoldButton), b4 (rptRate), b5 (rptDir), b6 (rptOct),
+                             b7 (rptLock), b8 (rptRepeatButton), b9 (rptArpButton);
         arpCount->setValue (p.count);
         arpSwing->setValue (p.swing);
         arpHoldButton->setChecked (noteRepeat->hold);
+        rptRate->setCurrentIndex (noteRepeat->rate);
+        rptDir->setCurrentIndex (noteRepeat->dir);
+        rptOct->setValue (noteRepeat->octaves);
+        rptLock->setChecked (noteRepeat->lock);
+        rptRepeatButton->setChecked (! arp);
+        rptArpButton->setChecked (arp);
     }
-    arpStateLabel->setText (! noteRepeat->on ? tr ("Off — turn on Repeat, mode Arpeggiator")
-                            : noteRepeat->mode == 0 ? tr ("Repeat mode — choose Arpeggiator in the Repeat menu")
-                            : QString ("ARP %1 · %2 · Oct %3").arg (NoteRepeat::rateName (noteRepeat->rate),
+    // mode Repeat : les reglages de l'arpege et la grille des pas sont grises (on voit le motif)
+    for (auto* w : arpRow->findChildren<QWidget*> (Qt::FindDirectChildrenOnly))
+        if (w->objectName() != "arpOnly")
+        {
+            w->setEnabled (arp);
+            // le style de l'app ne change pas la couleur d'un champ desactive : on l'estompe
+            auto* fx = qobject_cast<QGraphicsOpacityEffect*> (w->graphicsEffect());
+            if (! fx)
+            {
+                fx = new QGraphicsOpacityEffect (w);
+                w->setGraphicsEffect (fx);
+            }
+            fx->setOpacity (arp ? 1.0 : 0.35);
+        }
+    if (auto* only = arpRow->findChild<QLabel*> ("arpOnly"))
+        only->setVisible (! arp);
+    arpView->setEnabled (arp);
+    arpStateLabel->setText (! noteRepeat->on ? tr ("Off — turn it on with the Repeat button (transport)")
+                            : arp ? QString ("ARP %1 · %2 · Oct %3").arg (NoteRepeat::rateName (noteRepeat->rate),
                                                                          NoteRepeat::dirName (noteRepeat->dir))
-                                  .arg (noteRepeat->octaves.load()));
+                                        .arg (noteRepeat->octaves.load())
+                                  : QString ("REPEAT %1").arg (NoteRepeat::rateName (noteRepeat->rate)));
     arpView->update();
 }
 
