@@ -28,6 +28,8 @@
 #include <optional>
 
 class EngineLink;
+class ArpView;
+class QSpinBox;
 class MaschineLink;
 namespace fuzzy::control { class Canvas; }          // V6f1 : ecran de la Maschine
 class MixerView;
@@ -351,6 +353,29 @@ private:
     int currentView() const;                         // 0 Mixer, 1 Pattern, 2 Piano Roll, 3 Keyboard
     void toggleView (int index, const QString& name);
     QWidget* buildKeyboardTab();
+    // V6p : arpege, mini sequenceur (motif par groupe, dans le projet)
+    QWidget* buildArpTab();
+    QDockWidget* arpDock = nullptr;
+    ArpView* arpView = nullptr;
+    QLabel* arpTitle = nullptr;
+    QLabel* arpStateLabel = nullptr;
+    QSpinBox* arpCount = nullptr;
+    QSpinBox* arpSwing = nullptr;
+    QPushButton* arpHoldButton = nullptr;
+    void syncArp();                                  // tous les motifs vers l'arpege (projet ouvert / nouveau)
+    void arpChanged (int group);                     // un motif a change (vue Arp, Maschine)
+    void refreshArpPanel();
+    void setArpHold (bool on);
+    // V6p : page STEPS du menu Note Repeat sur la Maschine (16 pads = 16 pas)
+    bool nrStepsPage = false;
+    int nrStep = 0;                                  // pas choisi (0-15)
+    int nrStepHeld = -1;                             // pad tenu (pas), -1 aucun
+    bool nrStepTurned = false;                       // un encodeur a tourne pendant qu'il etait tenu
+    std::array<int, 8> nrStepAcc {};
+    void nrStepsKnob (int index, int delta);
+    void nrStepPad (int pad, bool down);
+    bool nrScreenButton (const QString& name);
+    void paintArpSteps (fuzzy::control::Canvas& left) const;
     // Onglet Sound : reglages du son choisi (source, lecture, volume, pan, pitch, cutoff)
     QDockWidget* soundDock = nullptr;
     QWidget* buildSoundTab();

@@ -145,6 +145,26 @@ struct MultiTrack
     QVector<Clip> clips;
 };
 
+// V6p : un pas de l'arpege (mini sequenceur), et le motif d'un groupe
+struct ArpStep
+{
+    bool on = true;                                  // pas joue (sinon : silence)
+    int velocity = 100;                              // % de la force de frappe (10 a 200)
+    int length = 1;                                  // 0 courte, 1 normale, 2 liee (jusqu'au pas suivant joue)
+    int transpose = 0;                               // demi-tons (-24 a +24)
+    int ratchet = 1;                                 // notes rapides sur le pas (1 a 4)
+    int chance = 100;                                // % de chances de jouer
+    bool operator== (const ArpStep&) const = default;
+};
+
+struct ArpPattern
+{
+    std::array<ArpStep, 16> steps {};
+    int count = 16;                                  // nombre de pas joues (1 a 16)
+    int swing = 0;                                   // % : les pas pairs (2, 4...) en retard, jusqu'a 1/2 pas
+    bool operator== (const ArpPattern&) const = default;
+};
+
 struct State
 {
     std::atomic<int> group { 0 };     // 0-15
@@ -189,6 +209,7 @@ struct State
     // existe, s'il en fait partie ; un son pareil, mais le solo d'un son vaut dans son groupe.
     std::array<std::atomic<bool>, kGroups> groupMute {}, groupSolo {};
     std::array<QString, kGroups> groupLabel {};   // nom du groupe (8 lettres max, comme la Maschine)
+    std::array<ArpPattern, kGroups> arp {};       // V6p : motif d'arpege de chaque groupe (projet)
     std::array<std::atomic<bool>, kGroups * 16> soundMute {}, soundSolo {};   // groupe * 16 + son - 1
 
     // V6i : « Solo affects all » (projet) : un solo n'importe ou (groupe, son, piste du Multi)

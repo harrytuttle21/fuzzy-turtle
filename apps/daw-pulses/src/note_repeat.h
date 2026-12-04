@@ -3,8 +3,10 @@
 // Tant que Note Repeat est en marche, les pads tenus se rejouent a la vitesse choisie (REPEAT),
 // ou les notes tenues sont jouees une par une (ARP : sens, octaves). En lecture, les notes
 // tombent sur la grille de la mesure ; a l'arret, elles partent du premier pad frappe, au tempo.
-// L'arpege passe par 16 pas (ArpStep) : tous allumes pour l'instant ; leur edition (mini
-// sequenceur) viendra ensuite. Le calcul tourne dans son propre fil, comme l'horloge.
+// L'arpege suit le motif (session::ArpPattern) du groupe des pads tenus : pas allumes / eteints,
+// force, duree, transposition, ratchet, chance, nombre de pas et swing (V6p). HOLD : les notes
+// continuent apres avoir lache les pads, jusqu'au prochain accord. Le calcul tourne dans son
+// propre fil, comme l'horloge.
 #pragma once
 
 #include "session.h"
@@ -23,15 +25,8 @@
 class EngineLink;
 class Transport;
 
-struct ArpStep
-{
-    bool on = true;                                  // pas joue (sinon : silence)
-    int velocity = 100;                              // % de la force de frappe
-    int gate = 80;                                   // % de l'intervalle
-    int transpose = 0;                               // demi-tons
-    int ratchet = 1;                                 // notes rapides sur le pas (1 a 4)
-    int chance = 100;                                // % de chances de jouer
-};
+using session::ArpStep;
+using session::ArpPattern;
 
 class NoteRepeat
 {
@@ -53,8 +48,13 @@ public:
     std::atomic<int> mode { 0 };                     // 0 REPEAT, 1 ARP
     std::atomic<int> dir { 0 };                      // Up
     std::atomic<int> octaves { 0 };                  // -3 a +3
+    std::atomic<bool> hold { false };                // V6p : ARP : les notes restent apres le relachement
+    std::atomic<int> shownStep { -1 };               // V6p : dernier pas joue (affichage), -1 = aucun
+    std::atomic<int> shownGroup { -1 };              // V6p : groupe du motif en cours
 
-    void setSteps (const std::array<ArpStep, 16>& s, int count);
+    static constexpr int kMinRatchetMs = 25;         // V6p : notes de ratchet au moins a 25 ms d'ecart
+    void setPattern (int group, const ArpPattern& p); // V6p : motif d'un groupe (copie pour le fil)
+    void setHold (bool on);                          // eteint : les notes gardees s'arretent
     void press (int key, const std::vector<Source>& notes);   // key : pad 1-16 (ou autre cle unique)
     bool release (int key);                          // true : cette cle etait tenue ici
     void releaseAll();
@@ -65,8 +65,9 @@ public:
 
 private:
     using Clock = std::chrono::steady_clock;
-    struct Held { std::vector<Source> notes; Clock::time_point pressed; };
+    struct Held { std::vector<Source> notes; Clock::time_point pressed; bool down = true; };
     struct Pending { Clock::time_point when; Source source; int gateMs; };
+    void playOrLater (const Source& s, int gateMs, double rowSec, double delayMs, Clock::time_point now);
 
     void run();
     void tick (double rowSec, double interval);      // une note de la grille (fil du Note Repeat)
@@ -79,8 +80,8 @@ private:
     std::condition_variable wake;
     std::map<int, Held> held;
     std::vector<Pending> pending;                    // notes rapides (ratchet)
-    std::array<ArpStep, 16> steps {};
-    int stepCount = 16;
+    std::array<ArpPattern, session::kGroups> patterns {};
+    int arpGroup = 0;                                // groupe du dernier pad frappe (son motif)
     bool anchorSet = false;
     bool anchorPlaying = false;
     Clock::time_point anchor;

@@ -183,6 +183,37 @@ void readMulti (const QJsonObject& d, session::State& state)
 }
 
 // Le fichier complet, avec l'etat actuel de l'app par-dessus ce qui a ete lu
+// V6p : motif d'arpege d'un groupe : { count, swing, steps : [[on, force %, duree, transpo, ratchet, chance] x 16] }
+QJsonObject arpToJson (const session::ArpPattern& p)
+{
+    QJsonArray steps;
+    for (const session::ArpStep& s : p.steps)
+        steps.append (QJsonArray { s.on ? 1 : 0, s.velocity, s.length, s.transpose, s.ratchet, s.chance });
+    return QJsonObject { { "count", p.count }, { "swing", p.swing }, { "steps", steps } };
+}
+
+session::ArpPattern arpFromJson (const QJsonObject& o)
+{
+    session::ArpPattern p;
+    if (o.isEmpty())
+        return p;
+    p.count = std::clamp (o["count"].toInt (16), 1, 16);
+    p.swing = std::clamp (o["swing"].toInt (0), 0, 100);
+    const QJsonArray steps = o["steps"].toArray();
+    for (int k = 0; k < 16 && k < steps.size(); ++k)
+    {
+        const QJsonArray a = steps[k].toArray();
+        session::ArpStep& s = p.steps[(size_t) k];
+        s.on = a.size() > 0 ? a[0].toInt (1) != 0 : true;
+        s.velocity = std::clamp (a.size() > 1 ? a[1].toInt (100) : 100, 10, 200);
+        s.length = std::clamp (a.size() > 2 ? a[2].toInt (1) : 1, 0, 2);
+        s.transpose = std::clamp (a.size() > 3 ? a[3].toInt (0) : 0, -24, 24);
+        s.ratchet = std::clamp (a.size() > 4 ? a[4].toInt (1) : 1, 1, 4);
+        s.chance = std::clamp (a.size() > 5 ? a[5].toInt (100) : 100, 0, 100);
+    }
+    return p;
+}
+
 QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& sequencer,
                    const session::State& state, int bpm)
 {
@@ -209,6 +240,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             gd["pan"] = 64;
         if (! gd.contains ("name"))
             gd["name"] = "";
+        if (state.arp[(size_t) g] == session::ArpPattern {})   // V6p : motif d'arpege (s'il a change)
+            gd.remove ("arp");
+        else
+            gd["arp"] = arpToJson (state.arp[(size_t) g]);
 
         // Tous les patterns du groupe (emplacement, nom, longueur, notes)
         QJsonArray patterns;
@@ -427,6 +462,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
         state.groupPan[(size_t) g] = std::clamp (gd["pan"].toInt (64), 0, 127);
         state.groupLabel[(size_t) g] = gd["name"].toString().trimmed().left (8).toUpper();
+        state.arp[(size_t) g] = arpFromJson (gd["arp"].toObject());   // V6p
         readFx (gd, "fx", state, g);                   // effets du groupe (V5b)
         const QJsonObject sounds = gd["sounds"].toObject();
         for (int s = 1; s <= 16; ++s)
