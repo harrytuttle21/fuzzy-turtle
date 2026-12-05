@@ -183,20 +183,28 @@ void readMulti (const QJsonObject& d, session::State& state)
 }
 
 // Le fichier complet, avec l'etat actuel de l'app par-dessus ce qui a ete lu
-// V6p : motif d'arpege d'un groupe : { count, swing, steps : [[on, force %, duree, transpo, ratchet, chance] x 16] }
-QJsonObject arpToJson (const session::ArpPattern& p)
+// V6s : arpege d'un son : { on, rate, dir, octaves, count, swing,
+//        steps : [[on, force %, duree, transpo, ratchet, chance] x 16] }
+QJsonObject arpToJson (const session::SoundArp& a)
 {
+    const session::ArpPattern& p = a.pattern;
     QJsonArray steps;
     for (const session::ArpStep& s : p.steps)
         steps.append (QJsonArray { s.on ? 1 : 0, s.velocity, s.length, s.transpose, s.ratchet, s.chance });
-    return QJsonObject { { "count", p.count }, { "swing", p.swing }, { "steps", steps } };
+    return QJsonObject { { "on", a.on }, { "rate", a.rate }, { "dir", a.dir }, { "octaves", a.octaves },
+                         { "count", p.count }, { "swing", p.swing }, { "steps", steps } };
 }
 
-session::ArpPattern arpFromJson (const QJsonObject& o)
+session::SoundArp arpFromJson (const QJsonObject& o)
 {
-    session::ArpPattern p;
+    session::SoundArp a;
     if (o.isEmpty())
-        return p;
+        return a;
+    a.on = o["on"].toBool (false);
+    a.rate = std::clamp (o["rate"].toInt (4), 0, 7);
+    a.dir = std::clamp (o["dir"].toInt (0), 0, 4);
+    a.octaves = std::clamp (o["octaves"].toInt (0), -3, 3);
+    session::ArpPattern& p = a.pattern;
     p.count = std::clamp (o["count"].toInt (16), 1, 16);
     p.swing = std::clamp (o["swing"].toInt (0), 0, 100);
     const QJsonArray steps = o["steps"].toArray();
@@ -211,7 +219,7 @@ session::ArpPattern arpFromJson (const QJsonObject& o)
         s.ratchet = std::clamp (a.size() > 4 ? a[4].toInt (1) : 1, 1, 4);
         s.chance = std::clamp (a.size() > 5 ? a[5].toInt (100) : 100, 0, 100);
     }
-    return p;
+    return a;
 }
 
 QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& sequencer,
@@ -240,10 +248,7 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             gd["pan"] = 64;
         if (! gd.contains ("name"))
             gd["name"] = "";
-        if (state.arp[(size_t) g] == session::ArpPattern {})   // V6p : motif d'arpege (s'il a change)
-            gd.remove ("arp");
-        else
-            gd["arp"] = arpToJson (state.arp[(size_t) g]);
+        gd.remove ("arp");                           // V6s : l'arpege est maintenant par son (essais V6p)
 
         // Tous les patterns du groupe (emplacement, nom, longueur, notes)
         QJsonArray patterns;
@@ -281,6 +286,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 sd["name"] = state.soundLabel[i];
             else
                 sd.remove ("name");
+            if (state.soundArp[i] == session::SoundArp {})   // V6s : arpege du son (s'il a change)
+                sd.remove ("arp");
+            else
+                sd["arp"] = arpToJson (state.soundArp[i]);
             // Lecture : enveloppe du prototype (ONE-SHOT / ADSR) + boucle (cle « loop »)
             const int mode = state.playMode[i];
             if (sd.contains ("envelope") || mode != session::State::defaultMode (s) || state.releaseMs[i] != 150)
@@ -466,7 +475,6 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
         state.groupPan[(size_t) g] = std::clamp (gd["pan"].toInt (64), 0, 127);
         state.groupLabel[(size_t) g] = gd["name"].toString().trimmed().left (8).toUpper();
-        state.arp[(size_t) g] = arpFromJson (gd["arp"].toObject());   // V6p
         readFx (gd, "fx", state, g);                   // effets du groupe (V5b)
         const QJsonObject sounds = gd["sounds"].toObject();
         for (int s = 1; s <= 16; ++s)
@@ -475,6 +483,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             const QJsonObject sd = sounds[QString::number (s)].toObject();
             state.samples[i] = sd["sample"].toString();
             state.soundLabel[i] = sd["name"].toString().simplified().left (16);   // V6r
+            state.soundArp[i] = arpFromJson (sd["arp"].toObject());   // V6s
             static const QStringList synthNames { "Kick", "Snare", "Closed HH", "Open HH", "Tone" };
             const QString syn = sd["synth"].toString();
             state.synth[i] = syn == "None" ? 0 : synthNames.contains (syn) ? (int) synthNames.indexOf (syn) + 1 : -1;

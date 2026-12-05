@@ -18,6 +18,7 @@
 #include <QJsonObject>
 #include <QMainWindow>
 #include <QSet>
+#include <QElapsedTimer>
 #include <functional>
 #include <QTimer>
 
@@ -288,6 +289,7 @@ private:
         int poly = 4;
         std::array<std::uint64_t, 4> links {}, cuts {};   // sons lies et coupures (suivent le son)
         QString label;                               // V6r : nom donne au son (suit le son)
+        session::SoundArp arp;                       // V6s : arpege du son (suit le son)
     };
     void remapSoundRefs (int from, int to, bool swap);   // deplacer / echanger : les liens des autres suivent
     SoundCopy takeSound (int group, int pad) const;
@@ -363,20 +365,29 @@ private:
     QSpinBox* arpCount = nullptr;
     QSpinBox* arpSwing = nullptr;
     QPushButton* arpHoldButton = nullptr;
-    // V6p2 : onglet Repeat : tous les reglages du Note Repeat et de l'arpege
-    QPushButton* rptRepeatButton = nullptr;
-    QPushButton* rptArpButton = nullptr;
-    QComboBox* rptRate = nullptr;
+    // V6p2 / V6s : onglet Repeat : en haut le REPEAT (global), en dessous l'Arp du son choisi
+    QComboBox* rptRate = nullptr;                    // vitesse du REPEAT
+    QPushButton* rptLock = nullptr;
+    QLabel* arpSoundTitle = nullptr;                 // « ARP — SND 05 Lead »
+    QPushButton* arpOnButton = nullptr;              // Arp du son choisi : allume / eteint
+    QComboBox* arpRate = nullptr;
     QComboBox* rptDir = nullptr;
     QSpinBox* rptOct = nullptr;
-    QPushButton* rptLock = nullptr;
-    QWidget* arpRow = nullptr;                       // 2e ligne (reglages de l'arpege), grisee en mode Repeat
-    void syncArp();                                  // tous les motifs vers l'arpege (projet ouvert / nouveau)
-    void arpChanged (int group);                     // un motif a change (vue Arp, Maschine)
+    QWidget* arpRow = nullptr;                       // reglages de l'Arp du son, grises quand il est eteint
+    int currentSoundIndex() const { return state.index (state.group, state.sound); }
+    void setSoundArp (int soundIndex, bool on);      // allumer / eteindre l'Arp d'un son (menu du pad, onglet, Maschine)
+    void rememberArp (int soundIndex);               // un pas d'annulation par geste (glisser, tour d'encodeur)
+    int arpUndoSound = -1;
+    QElapsedTimer arpUndoClock;
+    QSet<int> arpKeys;                               // touches (clavier, pads en mode clavier) jouees par un Arp
+    static constexpr int kArpKeyBase = 1000;         // cles des touches pour le Note Repeat (pads : 1-16)
+    void arpMenuButton();                            // Shift + NOTE REPEAT : page ARP (sans allumer le REPEAT)
+    void syncArp();                                  // tous les Arps vers le Note Repeat (projet ouvert / nouveau)
+    void arpChanged (int soundIndex);                // l'Arp d'un son a change (onglet, Maschine)
     void refreshArpPanel();
     void setArpHold (bool on);
     // V6p : page STEPS du menu Note Repeat sur la Maschine (16 pads = 16 pas)
-    bool nrStepsPage = false;
+    int nrPage = 0;                                  // V6s : menu NOTE REPEAT : 0 REPEAT, 1 ARP (son choisi), 2 STEPS
     int nrStep = 0;                                  // pas choisi (0-15)
     int nrStepHeld = -1;                             // pad tenu (pas), -1 aucun
     bool nrStepTurned = false;                       // un encodeur a tourne pendant qu'il etait tenu
@@ -385,6 +396,8 @@ private:
     void nrStepPad (int pad, bool down);
     bool nrScreenButton (const QString& name);
     void paintArpSteps (fuzzy::control::Canvas& left) const;
+    void paintArpPage (fuzzy::control::Canvas& left) const;   // V6s : page ARP du son choisi
+    std::array<int, 8> nrArpAcc {};
     // Onglet Sound : reglages du son choisi (source, lecture, volume, pan, pitch, cutoff)
     QDockWidget* soundDock = nullptr;
     QWidget* buildSoundTab();

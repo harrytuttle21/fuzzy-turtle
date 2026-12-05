@@ -32,6 +32,11 @@ ArpView::ArpView (session::State& s, QWidget* parent)
     poll.start();
 }
 
+int ArpView::soundIndex() const
+{
+    return state.index (std::clamp (state.group.load(), 0, session::kGroups - 1), std::clamp (state.sound.load(), 1, 16));
+}
+
 const char* ArpView::laneName (int lane)
 {
     static const char* names[kLanes] { "On", "Velocity", "Length", "Transpose", "Ratchet", "Chance" };
@@ -148,7 +153,7 @@ void ArpView::paintEvent (QPaintEvent*)
     g.setRenderHint (QPainter::Antialiasing, false);
     g.fillRect (rect(), QColor (18, 18, 22));
     const int grp = std::clamp (state.group.load(), 0, session::kGroups - 1);
-    const session::ArpPattern& pat = state.arp[(size_t) grp];
+    const session::ArpPattern& pat = state.soundArp[(size_t) soundIndex()].pattern;   // V6s : le son choisi
     const QColor acc = session::groupColor (grp);
     QFont small = font();
     small.setPixelSize (11);
@@ -224,9 +229,11 @@ void ArpView::applyAt (const QPointF& p, bool first)
         return;
     if (! first && st == lastStep && (dragLane == On || dragLane == Length || dragLane == Ratchet))
         return;
-    const int grp = std::clamp (state.group.load(), 0, session::kGroups - 1);
-    session::ArpStep& s = state.arp[(size_t) grp].steps[(size_t) st];
+    const int si = soundIndex();
+    session::ArpStep& s = state.soundArp[(size_t) si].pattern.steps[(size_t) st];
     const session::ArpStep before = s;
+    if (first)
+        emit aboutToEdit (si);                       // V6s : un pas d'annulation par geste
     if (dragLane == On)
     {
         if (first)
@@ -250,7 +257,7 @@ void ArpView::applyAt (const QPointF& p, bool first)
     if (! (s == before))
     {
         update();
-        emit edited (grp);
+        emit edited (si);
     }
 }
 
@@ -265,10 +272,11 @@ void ArpView::mousePressEvent (QMouseEvent* e)
         const int st = stepAt (e->position().x());
         if (st >= 0 && dragLane >= 0)
         {
-            const int grp = std::clamp (state.group.load(), 0, session::kGroups - 1);
-            setValue (state.arp[(size_t) grp].steps[(size_t) st], dragLane, defaultValue (dragLane));
+            const int si = soundIndex();
+            emit aboutToEdit (si);
+            setValue (state.soundArp[(size_t) si].pattern.steps[(size_t) st], dragLane, defaultValue (dragLane));
             update();
-            emit edited (grp);
+            emit edited (si);
         }
         dragLane = -1;
         return;
@@ -301,10 +309,11 @@ void ArpView::mouseDoubleClickEvent (QMouseEvent* e)
         dragLane = -1;
         return;
     }
-    const int grp = std::clamp (state.group.load(), 0, session::kGroups - 1);
-    setValue (state.arp[(size_t) grp].steps[(size_t) st], lane, defaultValue (lane));
+    const int si = soundIndex();
+    emit aboutToEdit (si);
+    setValue (state.soundArp[(size_t) si].pattern.steps[(size_t) st], lane, defaultValue (lane));
     update();
-    emit edited (grp);
+    emit edited (si);
 }
 
 void ArpView::wheelEvent (QWheelEvent* e)
@@ -313,11 +322,12 @@ void ArpView::wheelEvent (QWheelEvent* e)
     const int d = e->angleDelta().y() > 0 ? 1 : e->angleDelta().y() < 0 ? -1 : 0;
     if (lane < 0 || st < 0 || d == 0)
         return;
-    const int grp = std::clamp (state.group.load(), 0, session::kGroups - 1);
-    session::ArpStep& s = state.arp[(size_t) grp].steps[(size_t) st];
+    const int si = soundIndex();
+    emit aboutToEdit (si);                           // molette : regroupee en un pas d'annulation (fenetre)
+    session::ArpStep& s = state.soundArp[(size_t) si].pattern.steps[(size_t) st];
     const int stepSize = lane == Velocity || lane == Chance ? 5 : 1;
     setValue (s, lane, value (s, lane) + d * stepSize);
     update();
-    emit edited (grp);
+    emit edited (si);
     e->accept();
 }

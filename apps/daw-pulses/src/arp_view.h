@@ -1,4 +1,4 @@
-// Fuzzy John DAW Pulses — vue Arp (V6p) : le motif d'arpege du groupe choisi, comme un mini
+// Fuzzy John DAW Pulses — vue Arp (V6p, V6s : par son) : le motif d'arpege du son choisi, comme un mini
 // sequenceur de 16 pas. Une colonne par pas ; une ligne par reglage : On (joue ou silence),
 // Velocity (force, % de la frappe), Length (courte / normale / liee), Transpose (demi-tons),
 // Ratchet (1 a 4 notes rapides), Chance (% de chances de jouer). Licence : GPLv3.
@@ -25,7 +25,8 @@ public:
     static int defaultValue (int lane);
     static QString valueText (const session::ArpStep& s, int lane);
 
-    std::function<int()> playingStep;                // pas en cours de l'arpege du groupe affiche (-1 : aucun)
+    std::function<int()> playingStep;                // pas en cours de l'arpege du son affiche (-1 : aucun)
+    int soundIndex() const;                          // V6s : le son choisi (groupe x 16 + son - 1)
     int stepAt (double x) const;                     // -1 hors des colonnes
     int laneAt (double y) const;                     // -1 hors des lignes
     QRectF cellRect (int step, int lane) const;
@@ -34,7 +35,8 @@ public:
     QSize minimumSizeHint() const override { return { 420, 220 }; }
 
 signals:
-    void edited (int group);                         // un pas a change (le motif est dans state.arp)
+    void aboutToEdit (int soundIndex);               // V6s : avant un geste (annulation)
+    void edited (int soundIndex);                    // un pas a change (dans state.soundArp)
 
 protected:
     void paintEvent (QPaintEvent*) override;

@@ -165,6 +165,18 @@ struct ArpPattern
     bool operator== (const ArpPattern&) const = default;
 };
 
+// V6s : l'arpege d'un son (une propriete du son, comme son volume) : allume ou non, et ses
+// reglages a lui. Il ne s'applique qu'au jeu en direct (jamais aux notes du pattern).
+struct SoundArp
+{
+    bool on = false;
+    int rate = 4;                                    // 1/16 (NoteRepeat::rateName)
+    int dir = 0;                                     // Up, Down, Up&Down, Down&Up, Random
+    int octaves = 0;                                 // -3 a +3
+    ArpPattern pattern {};
+    bool operator== (const SoundArp&) const = default;
+};
+
 struct State
 {
     std::atomic<int> group { 0 };     // 0-15
@@ -209,7 +221,7 @@ struct State
     // existe, s'il en fait partie ; un son pareil, mais le solo d'un son vaut dans son groupe.
     std::array<std::atomic<bool>, kGroups> groupMute {}, groupSolo {};
     std::array<QString, kGroups> groupLabel {};   // nom du groupe (8 lettres max, comme la Maschine)
-    std::array<ArpPattern, kGroups> arp {};       // V6p : motif d'arpege de chaque groupe (projet)
+    std::array<SoundArp, kGroups * 16> soundArp {};   // V6s : arpege de chaque son (projet)
     std::array<std::atomic<bool>, kGroups * 16> soundMute {}, soundSolo {};   // groupe * 16 + son - 1
 
     // V6i : « Solo affects all » (projet) : un solo n'importe ou (groupe, son, piste du Multi)
@@ -344,6 +356,7 @@ struct State
     void resetSoundSettings (size_t i)
     {
         soundLabel[i].clear();                       // V6r : pad vide / son par defaut : nom automatique
+        soundArp[i] = {};                            // V6s : pas d'arpege
         soundVolume[i] = 100;
         soundPan[i] = 64;
         soundPitch[i] = 64;

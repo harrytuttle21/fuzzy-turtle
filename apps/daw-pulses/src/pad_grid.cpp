@@ -94,6 +94,17 @@ void PadGrid::paintEvent (QPaintEvent*)
             g.drawText (r.adjusted (7, 4, -6, -4), Qt::AlignLeft | Qt::AlignBottom, marks[(size_t) pad - 1]);
             g.setFont (keep);
         }
+        if (arps[(size_t) pad - 1])                  // V6s : l'Arp du son est allume : « ARP » en bas a droite
+        {
+            QFont small = g.font();
+            small.setPixelSize (9);
+            small.setBold (true);
+            const QFont keep = g.font();
+            g.setFont (small);
+            g.setPen (hit ? QColor (20, 20, 20) : QColor (140, 200, 255));
+            g.drawText (r.adjusted (7, 4, -7, -4), Qt::AlignRight | Qt::AlignBottom, QStringLiteral ("ARP"));
+            g.setFont (keep);
+        }
         if (latched[(size_t) pad - 1])               // Loop SP : la boucle tourne (cadre qui clignote)
         {
             g.setPen (QPen (blink ? QColor (90, 230, 120) : QColor (40, 120, 60), 3));
