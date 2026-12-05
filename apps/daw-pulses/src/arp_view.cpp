@@ -331,3 +331,58 @@ void ArpView::wheelEvent (QWheelEvent* e)
     emit edited (si);
     e->accept();
 }
+
+// V6s2 : Randomize --------------------------------------------------------------------------
+void ArpView::randomize (session::SoundArp& a, int lanes, int params, int amount,
+                         const std::vector<int>& transposes, std::mt19937& rng)
+{
+    std::uniform_real_distribution<double> u (0.0, 1.0);
+    const double p = std::clamp (amount, 0, 100) / 100.0;
+    auto change = [&] { return u (rng) < p; };
+    auto pick = [&] (std::initializer_list<std::pair<int, int>> valueWeight)   // valeur, poids
+    {
+        int total = 0;
+        for (const auto& [v, w] : valueWeight) total += w;
+        int r = (int) (u (rng) * total);
+        for (const auto& [v, w] : valueWeight)
+            if ((r -= w) < 0)
+                return v;
+        return valueWeight.begin()->first;
+    };
+    // reglages de l'Arp
+    if ((params & PRate) && change())
+        a.rate = pick ({ { 2, 2 }, { 3, 1 }, { 4, 4 }, { 5, 1 }, { 6, 1 } });   // 1/8 1/8T 1/16 1/16T 1/32
+    if ((params & PDir) && change())
+        a.dir = pick ({ { 0, 3 }, { 1, 2 }, { 2, 2 }, { 3, 1 }, { 4, 1 } });
+    if ((params & POct) && change())
+        a.octaves = pick ({ { -1, 1 }, { 0, 3 }, { 1, 3 }, { 2, 1 } });
+    if ((params & PSteps) && change())
+        a.pattern.count = pick ({ { 4, 1 }, { 5, 1 }, { 6, 1 }, { 7, 1 }, { 8, 3 }, { 12, 1 }, { 16, 3 } });
+    // les 16 pas
+    for (int k = 0; k < 16; ++k)
+    {
+        session::ArpStep& s = a.pattern.steps[(size_t) k];
+        if ((lanes & (1 << On)) && change())
+            s.on = u (rng) < 0.75;
+        if ((lanes & (1 << Velocity)) && change())
+            s.velocity = std::clamp (70 + (int) (u (rng) * 60) + (k % 4 == 0 ? 30 : 0), 10, 200);   // accent sur les temps
+        if ((lanes & (1 << Length)) && change())
+            s.length = pick ({ { 0, 30 }, { 1, 55 }, { 2, 15 } });
+        if ((lanes & (1 << Transpose)) && change() && ! transposes.empty())
+            s.transpose = u (rng) < 0.5 ? 0 : transposes[(size_t) (u (rng) * transposes.size()) % transposes.size()];
+        if ((lanes & (1 << Ratchet)) && change())
+            s.ratchet = u (rng) < 0.88 ? 1 : pick ({ { 2, 7 }, { 3, 2 }, { 4, 1 } });
+        if ((lanes & (1 << Chance)) && change())
+            s.chance = u (rng) < 0.7 ? 100 : pick ({ { 25, 1 }, { 50, 2 }, { 75, 3 }, { 90, 2 } });
+    }
+    // jouable : le pas 1 joue, et au moins la moitie des pas joues
+    if (lanes & (1 << On))
+    {
+        session::ArpPattern& pt = a.pattern;
+        pt.steps[0].on = true;
+        const int count = std::clamp (pt.count, 1, 16);
+        auto onCount = [&] { int n = 0; for (int k = 0; k < count; ++k) n += pt.steps[(size_t) k].on; return n; };
+        while (onCount() < (count + 1) / 2)
+            pt.steps[(size_t) (u (rng) * count) % (size_t) count].on = true;
+    }
+}

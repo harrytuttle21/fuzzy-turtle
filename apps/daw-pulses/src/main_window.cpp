@@ -219,9 +219,9 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     mixerDock = makeDock (tr ("Mixer"), "mixerDock", buildMixer());
     trackerDock = makeDock (tr ("Tracker"), "trackerDock", buildTracker());   // avant le Piano Roll (Edit / Step partages)
     rollDock = makeDock (tr ("Piano Roll"), "pianoRollDock", buildPianoRoll());
-    addDockWidget (Qt::TopDockWidgetArea, patternDock);
-    tabifyDockWidget (patternDock, rollDock);       // onglets : Pattern, Piano Roll, Tracker, Mixer
-    tabifyDockWidget (rollDock, trackerDock);
+    addDockWidget (Qt::TopDockWidgetArea, rollDock);
+    tabifyDockWidget (rollDock, patternDock);       // V6s2 : onglets : Piano Roll, Pattern, Tracker, Mixer
+    tabifyDockWidget (patternDock, trackerDock);
     tabifyDockWidget (trackerDock, mixerDock);
     soundMixDock = makeDock (tr ("Mix Sounds"), "soundMixerDock", buildSoundMixer());
     tabifyDockWidget (mixerDock, soundMixDock);     // onglet Sounds (mixeur des sons), apres le Mixer
@@ -372,7 +372,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         resize (screen->availableGeometry().size() * 0.92);
     else
         resize (1280, 900);
-    patternDock->raise();
+    rollDock->raise();                               // V6s2 : le Piano Roll devant au depart
 
     // --- menu (Mac : Fuzzy DAW Pulses > Settings..., Cmd + ,)
     auto* settingsAction = new QAction (tr ("Settings..."), this);
@@ -1933,10 +1933,10 @@ bool MainWindow::trackerShown() const
 void MainWindow::placeTracker()
 {
     // Une disposition enregistree avant le Tracker ne le connait pas : il rejoint les onglets.
-    // Ordre des onglets du haut : Pattern, Piano Roll, Tracker, Mixer.
+    // Ordre des onglets du haut (V6s2) : Piano Roll, Pattern, Tracker, Mixer.
     if (! trackerDock->isVisible() && ! trackerDock->isFloating())
     {
-        tabifyDockWidget (rollDock, trackerDock);
+        tabifyDockWidget (patternDock, trackerDock);
         trackerDock->show();
     }
     if (! sceneDock->isVisible() && ! sceneDock->isFloating())   // disposition d'avant l'onglet Scenes
@@ -1957,20 +1957,36 @@ void MainWindow::placeTracker()
         if (! titles.contains (patternDock->windowTitle()) || ! titles.contains (trackerDock->windowTitle())
             || ! titles.contains (rollDock->windowTitle()) || ! titles.contains (mixerDock->windowTitle()))
             continue;
-        const int roll = (int) titles.indexOf (rollDock->windowTitle()), trk = (int) titles.indexOf (trackerDock->windowTitle()),
-                  mix = (int) titles.indexOf (mixerDock->windowTitle());
-        if (trk == roll + 1 && mix == trk + 1)
+        const int roll = (int) titles.indexOf (rollDock->windowTitle()), pat = (int) titles.indexOf (patternDock->windowTitle()),
+                  trk = (int) titles.indexOf (trackerDock->windowTitle()), mix = (int) titles.indexOf (mixerDock->windowTitle());
+        if (pat == roll + 1 && trk == pat + 1 && mix == trk + 1)
+        {
+            QSettings().setValue ("layout/rollFirst", true);
             break;                                   // deja dans le bon ordre
-        const QString front = bar->tabText (bar->currentIndex());
-        removeDockWidget (trackerDock);
-        removeDockWidget (mixerDock);
-        tabifyDockWidget (rollDock, trackerDock);
-        tabifyDockWidget (trackerDock, mixerDock);
-        trackerDock->show();
-        mixerDock->show();
-        for (auto* d : { patternDock, rollDock, trackerDock, mixerDock })
-            if (d->windowTitle() == front)
+        }
+        // V6s2 : Piano Roll en premier ; la 1re fois, il passe aussi devant
+        QString front = bar->tabText (bar->currentIndex());
+        if (! QSettings().value ("layout/rollFirst", false).toBool())
+            front = rollDock->windowTitle();
+        // tous les onglets de cette barre, dans l'ordre, derriere le Piano Roll (ceux qu'on a mis
+        // dans l'autre barre y restent)
+        std::vector<QDockWidget*> order;
+        for (auto* d : { patternDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
+            if (d && titles.contains (d->windowTitle()))
+                order.push_back (d);
+        for (auto* d : order)
+            removeDockWidget (d);
+        QDockWidget* prev = rollDock;
+        for (auto* d : order)
+        {
+            tabifyDockWidget (prev, d);
+            d->show();
+            prev = d;
+        }
+        for (auto* d : { patternDock, rollDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
+            if (d && d->windowTitle() == front)
                 d->raise();
+        QSettings().setValue ("layout/rollFirst", true);
         break;
     }
     // Onglet Mix Sounds : juste apres le Mixer (une disposition d'avant ne le connait pas)
@@ -11784,9 +11800,9 @@ QWidget* MainWindow::buildArpTab()
     arpOnButton->setCheckable (true);
     arpOnButton->setFocusPolicy (Qt::NoFocus);
     arpOnButton->setToolTip (tr ("Arpeggio of this sound: on / off (also in the pad menu; Maschine: Shift + NOTE REPEAT, button 1)"));
-    row2->addWidget (arpSoundTitle);
+    row2->addWidget (arpOnButton);                   // V6s2 : le bouton Arp d'abord, puis le nom du son
     row2->addSpacing (8);
-    row2->addWidget (arpOnButton);
+    row2->addWidget (arpSoundTitle);
     row2->addStretch (1);
     col->addLayout (row2);
     auto* row3 = new QHBoxLayout;                    // V6s : les reglages de l'Arp sur leur ligne (largeur)
@@ -11834,6 +11850,55 @@ QWidget* MainWindow::buildArpTab()
         row2b->addSpacing (6);
     }
     row2b->addWidget (reset);
+    // V6s2 : Randomize : clic = un nouveau motif ; la fleche : quoi changer, et a quel point
+    arpRandomButton = new QToolButton;
+    arpRandomButton->setText (tr ("Randomize"));
+    arpRandomButton->setPopupMode (QToolButton::MenuButtonPopup);
+    arpRandomButton->setFocusPolicy (Qt::NoFocus);
+    arpRandomButton->setToolTip (tr ("A new random pattern for this sound (Cmd+Z: back). Arrow: what changes, and how much (Maschine: STEPS page, button 4)"));
+    {
+        auto* m = new QMenu (arpRandomButton);
+        struct Item { QString name, key; bool def; };
+        const Item items[] { { tr ("On"), "lane0", true }, { tr ("Velocity"), "lane1", true }, { tr ("Length"), "lane2", true },
+                             { tr ("Transpose (in the key)"), "lane3", true }, { tr ("Ratchet"), "lane4", true }, { tr ("Chance"), "lane5", true },
+                             { "", "", false },
+                             { tr ("Rate"), "param0", false }, { tr ("Direction"), "param1", false }, { tr ("Octaves"), "param2", false },
+                             { tr ("Steps"), "param3", false } };
+        m->addSection (tr ("Steps: what changes"));
+        for (const Item& it : items)
+        {
+            if (it.key.isEmpty())
+            {
+                m->addSection (tr ("Arp settings"));
+                continue;
+            }
+            auto* a = m->addAction (it.name);
+            a->setCheckable (true);
+            a->setChecked (QSettings().value ("arpRandom/" + it.key, it.def).toBool());
+            const QString key = it.key;
+            connect (a, &QAction::toggled, this, [key] (bool on) { QSettings().setValue ("arpRandom/" + key, on); });
+        }
+        m->addSeparator();
+        auto* amountBox = new QWidget;
+        auto* amountRow = new QHBoxLayout (amountBox);
+        amountRow->setContentsMargins (12, 4, 12, 4);
+        amountRow->addWidget (new QLabel (tr ("Amount")));
+        auto* amount = new QSpinBox;
+        amount->setRange (0, 100);
+        amount->setSingleStep (10);
+        amount->setSuffix (" %");
+        amount->setValue (QSettings().value ("arpRandom/amount", 100).toInt());
+        amount->setToolTip (tr ("100 %: all new; 20 %: a few steps change (a variation of your pattern)"));
+        amount->setObjectName ("arpRandomAmount");
+        connect (amount, &QSpinBox::valueChanged, this, [] (int v) { QSettings().setValue ("arpRandom/amount", v); });
+        amountRow->addWidget (amount);
+        auto* amountAction = new QWidgetAction (m);
+        amountAction->setDefaultWidget (amountBox);
+        m->addAction (amountAction);
+        arpRandomButton->setMenu (m);
+    }
+    connect (arpRandomButton, &QToolButton::clicked, this, [this] { randomizeArp (currentSoundIndex()); });
+    row2b->addWidget (arpRandomButton);
     row3->addWidget (arpRow);
     row3->addStretch (1);
     col->addLayout (row3);
@@ -11991,7 +12056,7 @@ void MainWindow::setArpHold (bool on)
 }
 
 // Boutons au-dessus de l'ecran gauche, dans le menu NOTE REPEAT :
-//   REPEAT : 3 HOLD, 4 ARP >  ;  ARP : 1 ARP ON / OFF, 2 < REPEAT, 3 HOLD, 4 STEPS >  ;  STEPS : 2 < ARP, 3 HOLD
+//   REPEAT : 3 HOLD, 4 ARP >  ;  ARP : 1 ARP ON / OFF, 2 < REPEAT, 3 HOLD, 4 STEPS >  ;  STEPS : 2 < ARP, 3 HOLD, 4 RANDOM
 bool MainWindow::nrScreenButton (const QString& name)
 {
     const int b = name.mid (7).toInt();
@@ -12006,6 +12071,12 @@ bool MainWindow::nrScreenButton (const QString& name)
     if (b == 3)
     {
         setArpHold (! noteRepeat->hold);
+        return true;
+    }
+    if (b == 4 && nrPage == 2)                       // V6s2 : page STEPS : RANDOM (reglages de l'onglet)
+    {
+        randomizeArp (currentSoundIndex());
+        show();
         return true;
     }
     if (b == 4 && nrPage < 2)
@@ -12140,7 +12211,7 @@ void MainWindow::paintArpSteps (fc::Canvas& left) const
     const QColor acc = groupColor (g);
     const session::SoundArp& a = state.soundArp[(size_t) si];
     const session::ArpPattern& p = a.pattern;
-    menuButtons (left, acc, { { { "", false }, { "< ARP", false }, { "HOLD", (bool) noteRepeat->hold }, { "", false } } },
+    menuButtons (left, acc, { { { "", false }, { "< ARP", false }, { "HOLD", (bool) noteRepeat->hold }, { "RANDOM", false } } },
                  QString ("STEPS  SND %1 %2%3").arg (state.sound.load(), 2, 10, QChar ('0')).arg (padName (g, state.sound).toUpper())
                      .arg (a.on ? "" : "  (ARP OFF)").toStdString(),
                  noteRepeat->lock);
@@ -12181,4 +12252,35 @@ void MainWindow::paintArpSteps (fc::Canvas& left) const
     }
     left.text (8, 236, QString ("Knob 7 Steps %1   Knob 8 Swing %2%").arg (p.count).arg (p.swing).toStdString(), fc::Rgb { 150, 150, 160 });
     left.text (8, 254, "pad = step on/off   hold pad + knobs 1-5 = set it", fc::Rgb { 120, 120, 130 });
+}
+
+// V6s2 : Randomize de l'Arp d'un son (un pas d'annulation par appui) ----------------------------
+std::vector<int> MainWindow::arpScaleTransposes() const
+{
+    std::vector<int> t;                              // dans la gamme du Keyboard (Root / Scale)
+    for (int d = -12; d <= 12; ++d)
+        if (d != 0 && music::inScale (keySettings.root + d, keySettings))
+            t.push_back (d);
+    return t;
+}
+
+void MainWindow::randomizeArp (int si)
+{
+    if (si < 0 || si >= session::kGroups * 16)
+        return;
+    QSettings s;
+    int lanes = 0, params = 0;
+    for (int k = 0; k < 6; ++k)
+        if (s.value (QString ("arpRandom/lane%1").arg (k), true).toBool())
+            lanes |= 1 << k;
+    for (int k = 0; k < 4; ++k)
+        if (s.value (QString ("arpRandom/param%1").arg (k), false).toBool())
+            params |= 1 << k;
+    arpUndoSound = -1;                               // chaque appui : son pas d'annulation
+    rememberArp (si);
+    arpUndoSound = -1;
+    ArpView::randomize (state.soundArp[(size_t) si], lanes, params, s.value ("arpRandom/amount", 100).toInt(),
+                        arpScaleTransposes(), arpRng);
+    arpChanged (si);
+    toast (QString ("ARP RANDOM %1%").arg (s.value ("arpRandom/amount", 100).toInt()));
 }
