@@ -9,6 +9,8 @@
 #include <QWidget>
 
 #include <functional>
+#include <random>
+#include <vector>
 
 class ArpView : public QWidget
 {
@@ -24,6 +26,14 @@ public:
     static int maxValue (int lane);
     static int defaultValue (int lane);
     static QString valueText (const session::ArpStep& s, int lane);
+
+    // V6s2 : Randomize : un nouveau motif au hasard, mais jouable (le pas 1 joue toujours, au moins
+    // la moitie des pas jouent, ratchets rares, accents sur les temps). lanes : un bit par ligne
+    // (On ... Chance) ; params : 1 Rate, 2 Direction, 4 Octaves, 8 Steps ; amount : 0-100 % (chaque
+    // reglage coche change avec cette probabilite) ; transposes : les decalages permis (la gamme).
+    enum Param { PRate = 1, PDir = 2, POct = 4, PSteps = 8 };
+    static void randomize (session::SoundArp& a, int lanes, int params, int amount,
+                           const std::vector<int>& transposes, std::mt19937& rng);
 
     std::function<int()> playingStep;                // pas en cours de l'arpege du son affiche (-1 : aucun)
     int soundIndex() const;                          // V6s : le son choisi (groupe x 16 + son - 1)

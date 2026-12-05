@@ -27,6 +27,7 @@
 #include <chrono>
 #include <mutex>
 #include <optional>
+#include <random>
 
 class EngineLink;
 class ArpView;
@@ -44,6 +45,7 @@ class PadGrid;
 class PianoKeys;
 class Transport;
 class QComboBox;
+class QToolButton;
 class QFrame;
 class QLabel;
 class QPushButton;
@@ -382,6 +384,11 @@ private:
     QSet<int> arpKeys;                               // touches (clavier, pads en mode clavier) jouees par un Arp
     static constexpr int kArpKeyBase = 1000;         // cles des touches pour le Note Repeat (pads : 1-16)
     void arpMenuButton();                            // Shift + NOTE REPEAT : page ARP (sans allumer le REPEAT)
+    // V6s2 : Randomize : un nouveau motif au hasard pour l'Arp d'un son (reglages : QSettings arpRandom/*)
+    QToolButton* arpRandomButton = nullptr;
+    std::mt19937 arpRng { std::random_device {}() };
+    void randomizeArp (int soundIndex);
+    std::vector<int> arpScaleTransposes() const;     // decalages -12..+12 qui restent dans la gamme (Keyboard)
     void syncArp();                                  // tous les Arps vers le Note Repeat (projet ouvert / nouveau)
     void arpChanged (int soundIndex);                // l'Arp d'un son a change (onglet, Maschine)
     void refreshArpPanel();
