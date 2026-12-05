@@ -590,6 +590,7 @@ class State:
         self.link_held: dict = {}              # pad -> [(groupe, son, note)] sons lies tenus
         self.reverse: set = set()              # (groupe, son) joues a l'envers (regle dans DAW Pulses)
         self.sound_names: dict = {}            # V6r : (groupe, son) -> nom donne dans DAW Pulses (16 lettres)
+        self.sound_arps: dict = {}             # V6s1a : (groupe, son) -> Arp du son (cle « arp » de DAW Pulses), garde tel quel
         self.poly: dict = {}                   # (groupe, son) -> polyphonie 1-16 (reglee dans DAW Pulses ; 4 sinon)
         self.sent_reverse: dict = {}
         self.sent_loops: dict = {}             # boucles deja envoyees au moteur
@@ -3696,6 +3697,17 @@ def handle(st: State, ev: tuple) -> None:
         elif name == 'mute' and 'shift' in st.held:  # Shift + MUTE : panique, tout se tait
             SOUND.panic()
             st.note_flash.clear()
+            # V6s1a : comme DAW Pulses (V6s4), le Repeat et l'arpege s'arretent aussi : les pads
+            # encore tenus sont oublies (fins de note envoyees, MIDI OUT compris). Le mode REPEAT
+            # reste allume : la frappe suivante repart normalement.
+            for pad, held in list(st.held_play.items()):
+                st.held_play.pop(pad, None)
+                release_notes(st, held[3], held[2])
+            for pad, linked in list(st.link_held.items()):
+                st.link_held.pop(pad, None)
+                for g2, s2, n2 in linked:
+                    release_notes(st, g2, [(s2, n2)])
+            st.arp_index = 0
         elif name == 'play' and 'rec' in st.held and not st.playing:   # REC tenu + PLAY : decompte
             st.recording = True
             st.countin = (time.monotonic(), 0)
@@ -4227,6 +4239,10 @@ def copy_sound(st: State, src: tuple, dst: tuple) -> None:
         st.sound_names[dst] = st.sound_names[src]
     else:
         st.sound_names.pop(dst, None)
+    if st.sound_arps.get(src):                       # V6s1a : l'Arp suit le son (comme DAW Pulses)
+        st.sound_arps[dst] = json.loads(json.dumps(st.sound_arps[src]))
+    else:
+        st.sound_arps.pop(dst, None)
 
 
 def duplicate_pad(st: State, pad: int) -> None:
@@ -4288,7 +4304,8 @@ def erase_group(st: State, g: str) -> None:
     st.erase_ask = None
     for s in range(1, 17):
         snd = (g, s)
-        for table in (st.samples, st.loops, st.poly, st.sound_links, st.sound_cuts, st.sound_names):
+        for table in (st.samples, st.loops, st.poly, st.sound_links, st.sound_cuts, st.sound_names,
+                      st.sound_arps):                # V6s1a : l'Arp du son aussi
             table.pop(snd, None)
         st.reverse.discard(snd)
         st.sound_muted.discard(snd)
@@ -4449,6 +4466,7 @@ def project_data(st: State) -> dict:
                                          'envelope': st.env[(g, s)],
                                          **({'sample': st.samples[(g, s)]} if (g, s) in st.samples else {}),
                                          **({'name': st.sound_names[(g, s)]} if st.sound_names.get((g, s)) else {}),
+                                         **({'arp': st.sound_arps[(g, s)]} if st.sound_arps.get((g, s)) else {}),   # V6s1a
                                          **({'loop': st.loops[(g, s)]} if (g, s) in st.loops else {}),
                                          **({'reverse': True} if (g, s) in st.reverse else {}),
                                          **({'polyphony': st.poly[(g, s)]} if st.poly.get((g, s), 4) != 4 else {}),
@@ -4581,6 +4599,7 @@ def load_project(st: State, name: str) -> None:
             st.reverse.discard((g, snd))
             st.poly.pop((g, snd), None)
             st.sound_names.pop((g, snd), None)          # V6r
+            st.sound_arps.pop((g, snd), None)           # V6s1a
         if gd.get('key'):
             st.keys[g].update(gd['key'])
         for s, sd in gd.get('sounds', {}).items():
@@ -4593,6 +4612,8 @@ def load_project(st: State, name: str) -> None:
                 st.samples[(g, int(s))] = sd['sample']
             if isinstance(sd.get('name'), str) and sd['name'].strip():   # V6r : nom donne dans DAW Pulses
                 st.sound_names[(g, int(s))] = ' '.join(sd['name'].split())[:16]
+            if isinstance(sd.get('arp'), dict) and sd['arp']:   # V6s1a : Arp du son (DAW Pulses), garde tel quel
+                st.sound_arps[(g, int(s))] = json.loads(json.dumps(sd['arp']))
             if sd.get('reverse'):                         # a l'envers (DAW Pulses)
                 st.reverse.add((g, int(s)))
             for key, table in (('links', st.sound_links), ('cuts', st.sound_cuts)):   # DAW Pulses
