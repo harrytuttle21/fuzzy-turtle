@@ -15,7 +15,8 @@ for t in build/*_test; do
     [ -x "$t" ] || continue
     name=$(basename "$t")
     case "$name" in *"$1"*) ;; *) continue ;; esac
-    if $TO "$t" > "build/$name.txt" 2>&1; then
+    # lance depuis build/ : les images des tests y arrivent (dossier non suivi par git)
+    if (cd build && $TO "./$name") > "build/$name.txt" 2>&1; then
         ok=$((ok + 1)); echo "OK     $name"
     else
         bad="$bad $name"; echo "ECHEC  $name (voir tests/build/$name.txt)"
