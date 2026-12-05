@@ -12,14 +12,29 @@
 
 namespace
 {
-// Comme le pilote (NR_RATES) : nom, et notes par noire
+// Comme le pilote (NR_RATES) : nom, et notes par noire (V6s3 : 1/2 en tete)
 struct Rate { const char* name; double perBeat; };
 constexpr Rate kRateList[NoteRepeat::kRates] {
-    { "1/4", 1 }, { "1/4T", 1.5 }, { "1/8", 2 }, { "1/8T", 3 }, { "1/16", 4 }, { "1/16T", 6 }, { "1/32", 8 }, { "1/32T", 12 } };
+    { "1/2", 0.5 }, { "1/4", 1 }, { "1/4T", 1.5 }, { "1/8", 2 }, { "1/8T", 3 }, { "1/16", 4 }, { "1/16T", 6 }, { "1/32", 8 }, { "1/32T", 12 } };
 constexpr const char* kDirList[NoteRepeat::kDirs] { "Up", "Down", "Up&Down", "Down&Up", "Random" };
 }
 
 const char* NoteRepeat::rateName (int r) { return kRateList[std::clamp (r, 0, kRates - 1)].name; }
+
+// V6s3 : les vitesses sont enregistrees par leur nom (« 1/16 ») ; un ancien numero (avant 1/2,
+// 0 = 1/4 ... 7 = 1/32T) est decale d'un cran
+int NoteRepeat::rateFromName (const QString& name, int fallback)
+{
+    for (int r = 0; r < kRates; ++r)
+        if (name == kRateList[r].name)
+            return r;
+    return fallback;
+}
+
+int NoteRepeat::rateFromOldIndex (int oldIndex)
+{
+    return std::clamp (oldIndex + 1, 1, kRates - 1);
+}
 double NoteRepeat::rateRows (int r) { return 4.0 / kRateList[std::clamp (r, 0, kRates - 1)].perBeat; }   // 4 lignes par noire
 const char* NoteRepeat::dirName (int d) { return kDirList[std::clamp (d, 0, kDirs - 1)]; }
 

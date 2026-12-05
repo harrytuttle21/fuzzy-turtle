@@ -1,5 +1,6 @@
 // Fuzzy John DAW Pulses — projets .fuzzy. Licence : GPLv3.
 #include "project.h"
+#include "note_repeat.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -191,7 +192,7 @@ QJsonObject arpToJson (const session::SoundArp& a)
     QJsonArray steps;
     for (const session::ArpStep& s : p.steps)
         steps.append (QJsonArray { s.on ? 1 : 0, s.velocity, s.length, s.transpose, s.ratchet, s.chance });
-    return QJsonObject { { "on", a.on }, { "rate", a.rate }, { "dir", a.dir }, { "octaves", a.octaves },
+    return QJsonObject { { "on", a.on }, { "rate", NoteRepeat::rateName (a.rate) }, { "dir", a.dir }, { "octaves", a.octaves },
                          { "count", p.count }, { "swing", p.swing }, { "steps", steps } };
 }
 
@@ -201,7 +202,9 @@ session::SoundArp arpFromJson (const QJsonObject& o)
     if (o.isEmpty())
         return a;
     a.on = o["on"].toBool (false);
-    a.rate = std::clamp (o["rate"].toInt (4), 0, 7);
+    a.rate = o["rate"].isString() ? NoteRepeat::rateFromName (o["rate"].toString(), NoteRepeat::kRate16)   // V6s3 : par nom
+           : o["rate"].isDouble() ? NoteRepeat::rateFromOldIndex (o["rate"].toInt())                      // V6s : ancien numero
+           : NoteRepeat::kRate16;
     a.dir = std::clamp (o["dir"].toInt (0), 0, 4);
     a.octaves = std::clamp (o["octaves"].toInt (0), -3, 3);
     session::ArpPattern& p = a.pattern;

@@ -170,7 +170,7 @@ struct ArpPattern
 struct SoundArp
 {
     bool on = false;
-    int rate = 4;                                    // 1/16 (NoteRepeat::rateName)
+    int rate = 5;                                    // 1/16 (NoteRepeat::rateName ; V6s3 : 0 = 1/2)
     int dir = 0;                                     // Up, Down, Up&Down, Down&Up, Random
     int octaves = 0;                                 // -3 a +3
     ArpPattern pattern {};

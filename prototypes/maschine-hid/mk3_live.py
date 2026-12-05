@@ -700,7 +700,7 @@ class State:
         self.nr_on = False                           # Note Repeat / Arp en marche
         self.nr_menu = False                         # menu visible sur l'ecran gauche
         self.nr_lock = False                         # LOCK : la fonction reste active, menu ferme
-        self.nr_rate = 4                             # 1/16
+        self.nr_rate = 5                             # 1/16 (V6s3 : 0 = 1/2)
         self.arp_dir = 0                             # Up
         self.arp_oct = 0                             # octaves ajoutees : -3 a +3 (0 = aucune)
         self.nr_knobs = {0: Knob(30), 1: Knob(40), 2: Knob(35), 3: Knob(40)}
@@ -5685,7 +5685,7 @@ HARDWARE = load_hardware()
 BTN_DIM, BTN_BRIGHT, SCREEN_IDLE, SCREEN_ACTIVE = ((2, 5, 6, 25), (BTN_DIM, BTN_BRIGHT, SCREEN_IDLE, SCREEN_ACTIVE),
                                                    (8, 24, 24, 90), (16, 64, 40, 127))[HARDWARE['brightness']]
 # Vitesses (notes par temps) ; T = triolet
-NR_RATES = [('1/4', 1), ('1/4T', 1.5), ('1/8', 2), ('1/8T', 3), ('1/16', 4), ('1/16T', 6),
+NR_RATES = [('1/2', 0.5), ('1/4', 1), ('1/4T', 1.5), ('1/8', 2), ('1/8T', 3), ('1/16', 4), ('1/16T', 6),
             ('1/32', 8), ('1/32T', 12)]
 ARP_DIRS = ['Up', 'Down', 'Up&Down', 'Down&Up', 'Random']
 

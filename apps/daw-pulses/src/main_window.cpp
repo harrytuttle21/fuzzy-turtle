@@ -139,7 +139,9 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     noteRepeat = std::make_unique<NoteRepeat> (*transport, state, *engine);   // V6o
     {
         QSettings s;
-        noteRepeat->rate = std::clamp (s.value ("noteRepeat/rate", 4).toInt(), 0, NoteRepeat::kRates - 1);
+        noteRepeat->rate = s.contains ("noteRepeat/rateName")   // V6s3 : par nom ; avant : un numero (sans 1/2)
+            ? NoteRepeat::rateFromName (s.value ("noteRepeat/rateName").toString(), NoteRepeat::kRate16)
+            : s.contains ("noteRepeat/rate") ? NoteRepeat::rateFromOldIndex (s.value ("noteRepeat/rate").toInt()) : NoteRepeat::kRate16;
         noteRepeat->setHold (s.value ("noteRepeat/hold", false).toBool());   // V6p : HOLD (global)
     }
     // REC en lecture : les notes jouees par le Note Repeat s'enregistrent (fil du Note Repeat)
@@ -4276,7 +4278,7 @@ void MainWindow::undo (bool redoIt)
     {
         syncSamples();
         refreshAll();
-        refreshMuteSolo();                           // V6s : repere « ARP » des pads
+        refreshPadArps();                            // V6s : repere « ARP » des pads
         arpUndoSound = -1;                           // le geste suivant : un nouveau pas d'annulation
     }
     const int shown = step.group >= 0 ? step.group : ! step.groups.empty() ? step.groups.back().group
@@ -4505,12 +4507,7 @@ void MainWindow::refreshMuteSolo()
     for (int p = 1; p <= 16; ++p)
         tags[(size_t) p - 1] = state.soundTag (state.group, p);
     pads->setTags (tags);
-    {
-        std::array<bool, 16> arps {};                // V6s : repere « ARP » sur les pads
-        for (int p = 1; p <= 16; ++p)
-            arps[(size_t) p - 1] = state.soundArp[(size_t) state.index (state.group, p)].on;
-        pads->setArps (arps);
-    }
+    refreshPadArps();
     patternView->update();
     mixer->update();
     if (soundMixer) soundMixer->update();
@@ -11593,7 +11590,7 @@ void MainWindow::nrKnob (int index, int delta)
 void MainWindow::saveRepeatSettings()
 {
     QSettings s;
-    s.setValue ("noteRepeat/rate", noteRepeat->rate.load());
+    s.setValue ("noteRepeat/rateName", QString (NoteRepeat::rateName (noteRepeat->rate)));
     refreshRepeatButton();
     if (maschine)
         maschine->updateScreens();
@@ -11983,7 +11980,7 @@ void MainWindow::setSoundArp (int si, bool on)
     arpUndoSound = -1;
     state.soundArp[(size_t) si].on = on;
     arpChanged (si);
-    refreshMuteSolo();                               // repere « ARP » sur les pads (avec M / S)
+    refreshPadArps();                                // V6s3 : seulement le repere (pas les 256 Mute au moteur)
     toast (QString ("ARP %1 %2 %3").arg (groupName (si / 16)).arg (si % 16 + 1, 2, 10, QChar ('0')).arg (on ? "ON" : "OFF"));
 }
 
@@ -12283,4 +12280,15 @@ void MainWindow::randomizeArp (int si)
                         arpScaleTransposes(), arpRng);
     arpChanged (si);
     toast (QString ("ARP RANDOM %1%").arg (s.value ("arpRandom/amount", 100).toInt()));
+}
+
+// V6s3 : repere « ARP » sur les pads du groupe choisi (sans rien envoyer au moteur)
+void MainWindow::refreshPadArps()
+{
+    std::array<bool, 16> arps {};
+    for (int p = 1; p <= 16; ++p)
+        arps[(size_t) p - 1] = state.soundArp[(size_t) state.index (state.group, p)].on;
+    pads->setArps (arps);
+    if (maschine)
+        maschine->updateScreens();
 }

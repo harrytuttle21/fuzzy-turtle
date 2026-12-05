@@ -12,6 +12,8 @@
 
 #include "session.h"
 
+#include <QString>
+
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -34,7 +36,10 @@ class NoteRepeat
 {
 public:
     struct Source { int group = 0, sound = 1, note = 60, velocity = 100; };
-    static constexpr int kRates = 8;
+    static constexpr int kRates = 9;                 // V6s3 : 1/2, 1/4 ... 1/32T
+    static constexpr int kRate16 = 5;                // 1/16 (par defaut)
+    static int rateFromName (const QString& name, int fallback);
+    static int rateFromOldIndex (int oldIndex);      // numero d'avant la V6s3
     static constexpr int kDirs = 5;
     static const char* rateName (int rate);          // « 1/16 », « 1/8T »...
     static double rateRows (int rate);               // intervalle en lignes de pattern (1/16 = 1)
@@ -46,7 +51,7 @@ public:
     std::atomic<bool> on { false };                  // REPEAT en marche
     std::atomic<bool> lock { false };                // LOCK : reste en marche, menu ferme
     std::atomic<bool> menu { false };                // menu sur l'ecran gauche de la Maschine
-    std::atomic<int> rate { 4 };                     // vitesse du REPEAT (1/16)
+    std::atomic<int> rate { kRate16 };               // vitesse du REPEAT (1/16)
     std::atomic<bool> hold { false };                // ARP : les notes restent apres le relachement
 
     static constexpr int kMinRatchetMs = 25;         // notes de ratchet au moins a 25 ms d'ecart
