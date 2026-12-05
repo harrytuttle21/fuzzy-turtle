@@ -1,12 +1,13 @@
-// Fuzzy John DAW Pulses — Note Repeat et arpegiateur (V6o). Licence : GPLv3.
+// Fuzzy John DAW Pulses — Note Repeat et arpegiateur (V6o, V6s). Licence : GPLv3.
 //
-// Tant que Note Repeat est en marche, les pads tenus se rejouent a la vitesse choisie (REPEAT),
-// ou les notes tenues sont jouees une par une (ARP : sens, octaves). En lecture, les notes
-// tombent sur la grille de la mesure ; a l'arret, elles partent du premier pad frappe, au tempo.
-// L'arpege suit le motif (session::ArpPattern) du groupe des pads tenus : pas allumes / eteints,
-// force, duree, transposition, ratchet, chance, nombre de pas et swing (V6p). HOLD : les notes
-// continuent apres avoir lache les pads, jusqu'au prochain accord. Le calcul tourne dans son
-// propre fil, comme l'horloge.
+// REPEAT (global) : tant qu'il est en marche, les pads tenus se rejouent a la vitesse choisie.
+// ARP (V6s, par son) : un son dont l'Arp est allume joue ses notes tenues une par une, avec ses
+// reglages a lui (vitesse, sens, octaves, 16 pas : force, duree, transposition, ratchet, chance,
+// nombre de pas, swing). Chaque son a son arpege (plusieurs a la fois) ; un son avec Arp n'est
+// pas repete par le REPEAT. En lecture, les notes tombent sur la grille de la mesure ; a
+// l'arret, elles partent de la premiere note frappee, au tempo. HOLD (global) : les notes des
+// arpeges continuent apres le relachement, jusqu'au prochain accord. Le calcul tourne dans son
+// propre fil, comme l'horloge. Les notes du pattern ne passent jamais par ici.
 #pragma once
 
 #include "session.h"
@@ -27,6 +28,7 @@ class Transport;
 
 using session::ArpStep;
 using session::ArpPattern;
+using session::SoundArp;
 
 class NoteRepeat
 {
@@ -41,23 +43,23 @@ public:
     NoteRepeat (Transport& transport, session::State& state, EngineLink& engine);
     ~NoteRepeat();
 
-    std::atomic<bool> on { false };                  // en marche
+    std::atomic<bool> on { false };                  // REPEAT en marche
     std::atomic<bool> lock { false };                // LOCK : reste en marche, menu ferme
     std::atomic<bool> menu { false };                // menu sur l'ecran gauche de la Maschine
-    std::atomic<int> rate { 4 };                     // 1/16
-    std::atomic<int> mode { 0 };                     // 0 REPEAT, 1 ARP
-    std::atomic<int> dir { 0 };                      // Up
-    std::atomic<int> octaves { 0 };                  // -3 a +3
-    std::atomic<bool> hold { false };                // V6p : ARP : les notes restent apres le relachement
-    std::atomic<int> shownStep { -1 };               // V6p : dernier pas joue (affichage), -1 = aucun
-    std::atomic<int> shownGroup { -1 };              // V6p : groupe du motif en cours
+    std::atomic<int> rate { 4 };                     // vitesse du REPEAT (1/16)
+    std::atomic<bool> hold { false };                // ARP : les notes restent apres le relachement
 
-    static constexpr int kMinRatchetMs = 25;         // V6p : notes de ratchet au moins a 25 ms d'ecart
-    void setPattern (int group, const ArpPattern& p); // V6p : motif d'un groupe (copie pour le fil)
+    static constexpr int kMinRatchetMs = 25;         // notes de ratchet au moins a 25 ms d'ecart
+    void setArp (int soundIndex, const session::SoundArp& a);   // reglages d'un son (copie pour le fil)
+    bool arpOn (int soundIndex) const;
+    int shownStep (int soundIndex) const;            // dernier pas joue par l'arpege de ce son (-1 : aucun)
     void setHold (bool on);                          // eteint : les notes gardees s'arretent
-    void press (int key, const std::vector<Source>& notes);   // key : pad 1-16 (ou autre cle unique)
+
+    void press (int key, const std::vector<Source>& notes);      // REPEAT ; key : pad 1-16 (ou autre cle unique)
+    void pressArp (int key, const std::vector<Source>& notes);   // ARP du son de ces notes
     bool release (int key);                          // true : cette cle etait tenue ici
     void releaseAll();
+    void releaseRepeat();                            // V6s : seulement le REPEAT (les arpeges continuent)
     bool holding() const;
 
     // Chaque note jouee (pour l'enregistrement) : la source, sa duree en lignes, accord (merge)
@@ -67,10 +69,26 @@ private:
     using Clock = std::chrono::steady_clock;
     struct Held { std::vector<Source> notes; Clock::time_point pressed; bool down = true; };
     struct Pending { Clock::time_point when; Source source; int gateMs; };
-    void playOrLater (const Source& s, int gateMs, double rowSec, double delayMs, Clock::time_point now);
+    // Un « coureur » : le REPEAT (soundIndex -1), ou l'arpege d'un son
+    struct Runner
+    {
+        int soundIndex = -1;
+        std::map<int, Held> held;
+        std::vector<Pending> pending;                // notes rapides (ratchet, swing)
+        bool anchorSet = false, anchorPlaying = false;
+        Clock::time_point anchor;
+        long long lastTick = -1;
+        int arpIndex = 0, stepIndex = 0;
+        int shown = -1;
+    };
+    double intervalOf (const Runner& r) const;
+    void playOrLater (Runner& r, const Source& s, int gateMs, double rowSec, double delayMs, Clock::time_point now);
+    void serve (Runner& r, double rowSec, Clock::time_point now, double& waitSec);
+    void tickRepeat (Runner& r, double rowSec, double interval);
+    void tickArp (Runner& r, double rowSec, double interval);
+    void startRunner (Runner& r, bool repeatFirstHit);
 
     void run();
-    void tick (double rowSec, double interval);      // une note de la grille (fil du Note Repeat)
     void playNow (const Source& s, int gateMs, double rowSec, bool merge);
 
     Transport& transport;
@@ -78,15 +96,9 @@ private:
     EngineLink& engine;
     mutable std::mutex lockHeld;
     std::condition_variable wake;
-    std::map<int, Held> held;
-    std::vector<Pending> pending;                    // notes rapides (ratchet)
-    std::array<ArpPattern, session::kGroups> patterns {};
-    int arpGroup = 0;                                // groupe du dernier pad frappe (son motif)
-    bool anchorSet = false;
-    bool anchorPlaying = false;
-    Clock::time_point anchor;
-    long long lastTick = -1;
-    int arpIndex = 0, stepIndex = 0;
+    Runner repeat;                                   // le REPEAT global
+    std::map<int, Runner> arps;                      // un arpege par son qui a des notes tenues
+    std::vector<session::SoundArp> arpCfg;           // reglages de chaque son (16 groupes x 16)
     std::mt19937 random { 1234 };
     bool quit = false;
     std::thread thread;

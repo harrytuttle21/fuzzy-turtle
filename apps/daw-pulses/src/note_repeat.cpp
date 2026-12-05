@@ -1,4 +1,4 @@
-// Fuzzy John DAW Pulses — Note Repeat et arpegiateur (V6o). Licence : GPLv3.
+// Fuzzy John DAW Pulses — Note Repeat et arpegiateur (V6o, V6s : un arpege par son). Licence : GPLv3.
 #include "note_repeat.h"
 #include "engine_link.h"
 #include "sound_links.h"
@@ -26,6 +26,7 @@ const char* NoteRepeat::dirName (int d) { return kDirList[std::clamp (d, 0, kDir
 NoteRepeat::NoteRepeat (Transport& t, session::State& s, EngineLink& e)
     : transport (t), state (s), engine (e)
 {
+    arpCfg.resize ((size_t) session::kGroups * 16);
     thread = std::thread ([this] { run(); });
 }
 
@@ -40,12 +41,27 @@ NoteRepeat::~NoteRepeat()
         thread.join();
 }
 
-void NoteRepeat::setPattern (int group, const ArpPattern& p)
+void NoteRepeat::setArp (int i, const session::SoundArp& a)
 {
-    if (group < 0 || group >= session::kGroups)
+    if (i < 0 || i >= (int) arpCfg.size())
         return;
     std::lock_guard<std::mutex> g (lockHeld);
-    patterns[(size_t) group] = p;
+    arpCfg[(size_t) i] = a;
+    if (! a.on)                                      // Arp eteint : son arpege s'arrete
+        arps.erase (i);
+}
+
+bool NoteRepeat::arpOn (int i) const
+{
+    std::lock_guard<std::mutex> g (lockHeld);
+    return i >= 0 && i < (int) arpCfg.size() && arpCfg[(size_t) i].on;
+}
+
+int NoteRepeat::shownStep (int i) const
+{
+    std::lock_guard<std::mutex> g (lockHeld);
+    const auto it = arps.find (i);
+    return it == arps.end() ? -1 : it->second.shown;
 }
 
 void NoteRepeat::setHold (bool onNow)
@@ -54,21 +70,32 @@ void NoteRepeat::setHold (bool onNow)
     hold = onNow;
     if (onNow)
         return;
-    for (auto it = held.begin(); it != held.end();)  // HOLD eteint : les notes lachees s'arretent
-        it = it->second.down ? std::next (it) : held.erase (it);
-    if (held.empty())
+    for (auto r = arps.begin(); r != arps.end();)    // HOLD eteint : les notes lachees s'arretent
     {
-        pending.clear();
-        anchorSet = false;
-        arpIndex = stepIndex = 0;
-        shownStep = -1;
+        for (auto it = r->second.held.begin(); it != r->second.held.end();)
+            it = it->second.down ? std::next (it) : r->second.held.erase (it);
+        r = r->second.held.empty() ? arps.erase (r) : std::next (r);
     }
 }
 
 bool NoteRepeat::holding() const
 {
     std::lock_guard<std::mutex> g (lockHeld);
-    return ! held.empty();
+    return ! repeat.held.empty() || ! arps.empty();
+}
+
+// Premiere note d'un coureur : a l'arret, la grille part d'ici. Sous lockHeld.
+void NoteRepeat::startRunner (Runner& r, bool repeatFirstHit)
+{
+    r.arpIndex = r.stepIndex = 0;
+    r.pending.clear();
+    if (! transport.playing())
+    {
+        r.anchor = Clock::now();
+        r.anchorSet = true;
+        r.anchorPlaying = false;
+        r.lastTick = repeatFirstHit ? 0 : -1;        // REPEAT : ce pad est la 1re note ; ARP : tout de suite
+    }
 }
 
 void NoteRepeat::press (int key, const std::vector<Source>& notes)
@@ -78,34 +105,32 @@ void NoteRepeat::press (int key, const std::vector<Source>& notes)
     const double rowSec = transport.rowSeconds();
     const double interval = rateRows (rate);
     std::unique_lock<std::mutex> g (lockHeld);
-    // V6p : HOLD (ARP) : un nouvel accord, quand plus aucun pad n'est tenu, remplace les notes gardees
-    if (hold && mode == 1 && ! held.empty()
-        && std::none_of (held.begin(), held.end(), [] (const auto& h) { return h.second.down; }))
-    {
-        held.clear();
-        pending.clear();
-    }
-    const bool first = held.empty();
-    held[key] = Held { notes, Clock::now() };
-    arpGroup = std::clamp (notes.front().group, 0, session::kGroups - 1);   // son motif
-    const bool playing = transport.playing();
+    const bool first = repeat.held.empty();
+    repeat.held[key] = Held { notes, Clock::now() };
     if (first)
-    {
-        arpIndex = stepIndex = 0;
-        if (! playing)                               // a l'arret : la grille part de ce pad
-        {
-            anchor = Clock::now();
-            anchorSet = true;
-            anchorPlaying = false;
-            lastTick = mode == 0 ? 0 : -1;           // REPEAT : ce pad est la 1re note ; ARP : tout de suite
-        }
-    }
-    if (mode == 0)                                   // REPEAT : le pad sonne tout de suite
-    {
-        const int gateMs = std::max (10, (int) std::lround (interval * rowSec * 800.0));
-        for (size_t i = 0; i < notes.size(); ++i)
-            playNow (notes[i], gateMs, rowSec, i > 0);
-    }
+        startRunner (repeat, true);
+    const int gateMs = std::max (10, (int) std::lround (interval * rowSec * 800.0));
+    for (size_t i = 0; i < notes.size(); ++i)        // le pad sonne tout de suite
+        playNow (notes[i], gateMs, rowSec, i > 0);
+    g.unlock();
+    wake.notify_all();
+}
+
+void NoteRepeat::pressArp (int key, const std::vector<Source>& notes)
+{
+    if (notes.empty())
+        return;
+    const int i = state.index (notes.front().group, notes.front().sound);
+    std::unique_lock<std::mutex> g (lockHeld);
+    Runner& r = arps[i];
+    r.soundIndex = i;
+    // HOLD : un nouvel accord, quand plus aucune touche de ce son n'est tenue, remplace les notes gardees
+    if (hold && ! r.held.empty() && std::none_of (r.held.begin(), r.held.end(), [] (const auto& h) { return h.second.down; }))
+        r.held.clear();
+    const bool first = r.held.empty();
+    r.held[key] = Held { notes, Clock::now() };
+    if (first)
+        startRunner (r, false);
     g.unlock();
     wake.notify_all();
 }
@@ -113,20 +138,28 @@ void NoteRepeat::press (int key, const std::vector<Source>& notes)
 bool NoteRepeat::release (int key)
 {
     std::lock_guard<std::mutex> g (lockHeld);
-    if (hold && mode == 1)                           // V6p : HOLD : la note reste (lachee)
+    bool was = false;
+    if (repeat.held.erase (key) > 0)
     {
-        const auto it = held.find (key);
-        if (it == held.end())
-            return false;
-        it->second.down = false;
-        return true;
+        was = true;
+        if (repeat.held.empty())
+        {
+            repeat.anchorSet = false;
+            repeat.pending.clear();
+        }
     }
-    const bool was = held.erase (key) > 0;
-    if (held.empty())
+    for (auto r = arps.begin(); r != arps.end();)
     {
-        anchorSet = false;
-        arpIndex = stepIndex = 0;
-        shownStep = -1;
+        const auto it = r->second.held.find (key);
+        if (it != r->second.held.end())
+        {
+            was = true;
+            if (hold)                                // HOLD : la note reste (lachee)
+                it->second.down = false;
+            else
+                r->second.held.erase (it);
+        }
+        r = r->second.held.empty() ? arps.erase (r) : std::next (r);
     }
     return was;
 }
@@ -134,20 +167,32 @@ bool NoteRepeat::release (int key)
 void NoteRepeat::releaseAll()
 {
     std::lock_guard<std::mutex> g (lockHeld);
-    held.clear();
-    pending.clear();
-    anchorSet = false;
-    arpIndex = stepIndex = 0;
-    shownStep = -1;
+    repeat.held.clear();
+    repeat.pending.clear();
+    repeat.anchorSet = false;
+    arps.clear();
 }
 
-// V6p : tout de suite, ou plus tard (swing) par la file des notes rapides. Sous lockHeld.
-void NoteRepeat::playOrLater (const Source& s, int gateMs, double rowSec, double delayMs, Clock::time_point now)
+void NoteRepeat::releaseRepeat()
+{
+    std::lock_guard<std::mutex> g (lockHeld);
+    repeat.held.clear();
+    repeat.pending.clear();
+    repeat.anchorSet = false;
+}
+
+double NoteRepeat::intervalOf (const Runner& r) const
+{
+    return r.soundIndex < 0 ? rateRows (rate) : rateRows (arpCfg[(size_t) r.soundIndex].rate);
+}
+
+// Tout de suite, ou plus tard (swing) par la file des notes rapides. Sous lockHeld.
+void NoteRepeat::playOrLater (Runner& r, const Source& s, int gateMs, double rowSec, double delayMs, Clock::time_point now)
 {
     if (delayMs < 0.5)
         playNow (s, gateMs, rowSec, false);
     else
-        pending.push_back ({ now + std::chrono::microseconds ((long long) (delayMs * 1000.0)), s, gateMs });
+        r.pending.push_back ({ now + std::chrono::microseconds ((long long) (delayMs * 1000.0)), s, gateMs });
 }
 
 // Une note : comme une note du pattern (volume, mute / solo, sons lies), avec sa duree.
@@ -167,32 +212,33 @@ void NoteRepeat::playNow (const Source& s, int gateMs, double rowSec, bool merge
         played (s, gateMs / 1000.0 / std::max (1e-6, rowSec), merge);
 }
 
-void NoteRepeat::tick (double rowSec, double interval)
+void NoteRepeat::tickRepeat (Runner& r, double rowSec, double interval)
 {
     const auto now = Clock::now();
     const double stepMs = interval * rowSec * 1000.0;
-    if (mode == 0)                                   // REPEAT : chaque pad tenu se rejoue
+    const int gateMs = std::max (10, (int) std::lround (stepMs * 0.8));
+    for (const auto& [key, h] : r.held)
     {
-        for (auto it = held.begin(); it != held.end();)   // V6p : notes gardees par HOLD (ARP) : pas en REPEAT
-            it = it->second.down ? std::next (it) : held.erase (it);
-        const int gateMs = std::max (10, (int) std::lround (stepMs * 0.8));
-        for (const auto& [key, h] : held)
-        {
-            if (std::chrono::duration<double, std::milli> (now - h.pressed).count() < stepMs * 0.5)
-                continue;                            // frappe a l'instant : il vient de sonner
-            for (size_t i = 0; i < h.notes.size(); ++i)
-                playNow (h.notes[i], gateMs, rowSec, i > 0);
-        }
-        return;
+        if (std::chrono::duration<double, std::milli> (now - h.pressed).count() < stepMs * 0.5)
+            continue;                                // frappe a l'instant : il vient de sonner
+        for (size_t i = 0; i < h.notes.size(); ++i)
+            playNow (h.notes[i], gateMs, rowSec, i > 0);
     }
-    // ARP : les notes tenues, une par une, triees, avec les octaves ajoutees et le sens choisi
+}
+
+void NoteRepeat::tickArp (Runner& r, double rowSec, double interval)
+{
+    const auto now = Clock::now();
+    const double stepMs = interval * rowSec * 1000.0;
+    const session::SoundArp& cfg = arpCfg[(size_t) r.soundIndex];
+    // les notes tenues, une par une, triees, avec les octaves ajoutees et le sens choisi
     std::set<std::tuple<int, int, int, int>> base;   // note, son, groupe, force
-    for (const auto& [key, h] : held)
+    for (const auto& [key, h] : r.held)
         for (const Source& s : h.notes)
             base.insert ({ s.note, s.sound, s.group, s.velocity });
     if (base.empty())
         return;
-    const int oct = octaves, sign = oct >= 0 ? 1 : -1;
+    const int oct = std::clamp (cfg.octaves, -3, 3), sign = oct >= 0 ? 1 : -1;
     std::vector<Source> seq;
     for (int o = 0; o <= std::abs (oct); ++o)
         for (const auto& [n, snd, g, v] : base)
@@ -200,7 +246,9 @@ void NoteRepeat::tick (double rowSec, double interval)
                 seq.push_back ({ g, snd, note, v });
     std::sort (seq.begin(), seq.end(), [] (const Source& a, const Source& b) { return std::tie (a.note, a.sound) < std::tie (b.note, b.sound); });
     seq.erase (std::unique (seq.begin(), seq.end(), [] (const Source& a, const Source& b) { return a.note == b.note && a.sound == b.sound && a.group == b.group; }), seq.end());
-    const int d = dir;
+    if (seq.empty())
+        return;
+    const int d = std::clamp (cfg.dir, 0, kDirs - 1);
     if (d == 1)
         std::reverse (seq.begin(), seq.end());
     else if (d == 2 && seq.size() > 2)               // Up&Down : sans repeter les bouts
@@ -210,33 +258,31 @@ void NoteRepeat::tick (double rowSec, double interval)
         std::reverse (seq.begin(), seq.end());
         for (int i = (int) seq.size() - 2; i >= 1; --i) seq.push_back (seq[(size_t) i]);
     }
-    // V6p : le motif du groupe des pads tenus
-    const ArpPattern& pat = patterns[(size_t) arpGroup];
+    const ArpPattern& pat = cfg.pattern;
     const int count = std::clamp (pat.count, 1, 16);
-    const int index = stepIndex % count;
+    const int index = r.stepIndex % count;
     const ArpStep st = pat.steps[(size_t) index];
-    ++stepIndex;
-    shownStep = index;
-    shownGroup = arpGroup;
+    ++r.stepIndex;
+    r.shown = index;
     if (! st.on)                                     // pas eteint : un silence (la note suivante attend)
         return;
     if (st.chance < 100 && (int) (random() % 100) >= st.chance)
     {
-        ++arpIndex;
+        ++r.arpIndex;
         return;
     }
-    Source s = d == 4 ? seq[(size_t) (random() % seq.size())] : seq[(size_t) (arpIndex % (int) seq.size())];
-    ++arpIndex;
+    Source s = d == 4 ? seq[(size_t) (random() % seq.size())] : seq[(size_t) (r.arpIndex % (int) seq.size())];
+    ++r.arpIndex;
     s.note = std::clamp (s.note + st.transpose, 0, 127);
     s.velocity = std::clamp (s.velocity * st.velocity / 100, 1, 127);
     // ratchet : jamais plus serre que kMinRatchetMs (sinon le son devient une bouillie)
-    const int r = std::clamp (std::min (st.ratchet, std::max (1, (int) (stepMs / kMinRatchetMs))), 1, 4);
-    const double sub = stepMs / r;
+    const int rr = std::clamp (std::min (st.ratchet, std::max (1, (int) (stepMs / kMinRatchetMs))), 1, 4);
+    const double sub = stepMs / rr;
     double gate = st.length == 0 ? sub * 0.3 : sub * 0.8;
     if (st.length == 2)                              // liee : jusqu'au prochain pas allume (un peu plus)
     {
         int gap = 1;
-        if (r == 1)
+        if (rr == 1)
             while (gap < count && ! pat.steps[(size_t) ((index + gap) % count)].on)
                 ++gap;
         gate = sub * gap * 1.02;
@@ -244,9 +290,69 @@ void NoteRepeat::tick (double rowSec, double interval)
     const int gateMs = std::max (10, (int) std::lround (gate));
     // swing : les pas pairs (2e, 4e...) en retard, jusqu'a 1/2 pas a 100 %
     const double delay = (index % 2 == 1) ? stepMs * 0.5 * std::clamp (pat.swing, 0, 100) / 100.0 : 0.0;
-    playOrLater (s, gateMs, rowSec, delay, now);
-    for (int k = 1; k < r; ++k)                      // ratchet : les autres notes du pas, plus tard
-        pending.push_back ({ now + std::chrono::microseconds ((long long) ((delay + sub * k) * 1000.0)), s, gateMs });
+    playOrLater (r, s, gateMs, rowSec, delay, now);
+    for (int k = 1; k < rr; ++k)                     // ratchet : les autres notes du pas, plus tard
+        r.pending.push_back ({ now + std::chrono::microseconds ((long long) ((delay + sub * k) * 1000.0)), s, gateMs });
+}
+
+// Un coureur : ses notes rapides a l'heure, puis sa grille (en lecture : celle de la mesure ;
+// a l'arret : depuis sa premiere note). Sous lockHeld.
+void NoteRepeat::serve (Runner& r, double rowSec, Clock::time_point now, double& waitSec)
+{
+    const double interval = intervalOf (r);
+    for (size_t i = 0; i < r.pending.size();)
+        if (r.pending[i].when <= now)
+        {
+            playNow (r.pending[i].source, r.pending[i].gateMs, rowSec, false);
+            r.pending.erase (r.pending.begin() + (long) i);
+        }
+        else
+            ++i;
+    double w = 0.005;
+    auto tick = [&] { r.soundIndex < 0 ? tickRepeat (r, rowSec, interval) : tickArp (r, rowSec, interval); };
+    if (transport.playing())                         // en lecture : sur la grille de la mesure
+    {
+        if (! r.anchorPlaying)
+        {
+            r.anchorPlaying = true;
+            r.lastTick = LLONG_MIN;
+        }
+        const double pos = transport.position();
+        const long long t = (long long) std::floor (pos / interval + 1e-6);
+        // la ligne de cette note doit etre passee par l'horloge : sinon, enregistree en REC,
+        // la note serait jouee une 2e fois par le pattern
+        const bool rowReady = transport.rowDone() >= (int) std::floor (t * interval + 1e-6);
+        if (t != r.lastTick && pos - t * interval < interval * 0.5 && ! rowReady)
+            w = 0.0005;
+        else if (t != r.lastTick && pos - t * interval < interval * 0.5)
+        {
+            r.lastTick = t;
+            tick();
+        }
+        if (w > 0.001)
+            w = ((t + 1) * interval - pos) * rowSec;
+    }
+    else
+    {
+        if (! r.anchorSet || r.anchorPlaying)        // la lecture vient de s'arreter : la grille repart d'ici
+        {
+            r.anchor = now;
+            r.anchorSet = true;
+            r.anchorPlaying = false;
+            r.lastTick = -1;
+        }
+        const double since = std::chrono::duration<double> (now - r.anchor).count();
+        const long long k = (long long) std::floor (since / (interval * rowSec) + 1e-9);
+        if (k != r.lastTick)
+        {
+            r.lastTick = k;
+            tick();
+        }
+        w = (k + 1) * interval * rowSec - since;
+    }
+    for (const Pending& p : r.pending)
+        w = std::min (w, std::chrono::duration<double> (p.when - now).count());
+    waitSec = std::min (waitSec, w);
 }
 
 void NoteRepeat::run()
@@ -254,66 +360,21 @@ void NoteRepeat::run()
     std::unique_lock<std::mutex> g (lockHeld);
     while (! quit)
     {
-        if (! on || held.empty())
+        const bool repeating = on && ! repeat.held.empty();
+        if (! repeating)
+            repeat.pending.clear();
+        if (! repeating && arps.empty())
         {
-            pending.clear();
             wake.wait_for (g, std::chrono::milliseconds (20));
             continue;
         }
         const double rowSec = transport.rowSeconds();
-        const double interval = rateRows (rate);
         const auto now = Clock::now();
-        for (size_t i = 0; i < pending.size();)      // notes rapides (ratchet) arrivees a l'heure
-            if (pending[i].when <= now)
-            {
-                playNow (pending[i].source, pending[i].gateMs, rowSec, false);
-                pending.erase (pending.begin() + (long) i);
-            }
-            else
-                ++i;
-        double waitSec = 0.005;
-        if (transport.playing())                     // en lecture : sur la grille de la mesure
-        {
-            if (! anchorPlaying)
-            {
-                anchorPlaying = true;
-                lastTick = LLONG_MIN;
-            }
-            const double pos = transport.position();
-            const long long t = (long long) std::floor (pos / interval + 1e-6);
-            // la ligne de cette note doit etre passee par l'horloge : sinon, enregistree en REC,
-            // la note serait jouee une 2e fois par le pattern
-            const bool rowReady = transport.rowDone() >= (int) std::floor (t * interval + 1e-6);
-            if (t != lastTick && pos - t * interval < interval * 0.5 && ! rowReady)
-                waitSec = 0.0005;
-            else if (t != lastTick && pos - t * interval < interval * 0.5)
-            {
-                lastTick = t;
-                tick (rowSec, interval);
-            }
-            if (waitSec > 0.001)
-                waitSec = ((t + 1) * interval - pos) * rowSec;
-        }
-        else
-        {
-            if (! anchorSet || anchorPlaying)        // la lecture vient de s'arreter : la grille repart d'ici
-            {
-                anchor = now;
-                anchorSet = true;
-                anchorPlaying = false;
-                lastTick = -1;
-            }
-            const double since = std::chrono::duration<double> (now - anchor).count();
-            const long long k = (long long) std::floor (since / (interval * rowSec) + 1e-9);
-            if (k != lastTick)
-            {
-                lastTick = k;
-                tick (rowSec, interval);
-            }
-            waitSec = (k + 1) * interval * rowSec - since;
-        }
-        for (const Pending& p : pending)
-            waitSec = std::min (waitSec, std::chrono::duration<double> (p.when - now).count());
+        double waitSec = 0.01;
+        if (repeating)
+            serve (repeat, rowSec, now, waitSec);
+        for (auto& [i, r] : arps)
+            serve (r, rowSec, now, waitSec);
         waitSec = std::clamp (waitSec, 0.0005, 0.01);
         wake.wait_for (g, std::chrono::microseconds ((long long) (waitSec * 1e6)));
     }

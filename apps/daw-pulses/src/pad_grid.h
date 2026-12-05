@@ -35,6 +35,7 @@ public:
     QSize sizeHint() const override { return { 420, 420 }; }
     QSize minimumSizeHint() const override { return { 220, 220 }; }   // texte encore lisible
     void setTags (const std::array<char, 16>& t) { tags = t; update(); }   // M / S par pad
+    void setArps (const std::array<bool, 16>& a) { if (a != arps) { arps = a; update(); } }   // V6s : repere ARP
     void setEmpty (const std::array<bool, 16>& e) { empty = e; update(); }  // sons sans instrument
     bool hasHeightForWidth() const override { return true; }
     int heightForWidth (int w) const override { return w; }
@@ -78,5 +79,6 @@ private:
     std::array<QString, 16> labels;
     std::array<bool, 16> down {};
     std::array<char, 16> tags {};
+    std::array<bool, 16> arps {};
     std::array<bool, 16> empty {};
 };

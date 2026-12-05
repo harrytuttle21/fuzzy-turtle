@@ -24,7 +24,7 @@
     "format": "fuzzy-proto",
     "groups": {
         "A": {
-            "current": 2,
+            "current": 0,
             "name": "DRUMS",
             "off": false,
             "pan": 64,
@@ -2156,6 +2156,7 @@
                         "mode": "ADSR",
                         "release": 300
                     },
+                    "name": "S1 - FM8",
                     "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST.fuzzy/COMPO1.fuzzy/plugins/B-01.fzplugin"
                 },
                 "10": {
@@ -2264,7 +2265,7 @@
                 }
             ],
             "name": "SYNTH BA",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -2455,7 +2456,7 @@
         "D": {
             "current": 0,
             "name": "SYNTH3",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -2868,7 +2869,7 @@
         "E": {
             "current": 0,
             "name": "SYNTH3",
-            "off": false,
+            "off": true,
             "pan": 89,
             "patterns": [
                 {
