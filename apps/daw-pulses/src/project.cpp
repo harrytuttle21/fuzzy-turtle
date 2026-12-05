@@ -435,6 +435,9 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
 
 } // namespace
 
+QJsonObject soundArpToJson (const session::SoundArp& a) { return arpToJson (a); }
+session::SoundArp soundArpFromJson (const QJsonObject& o) { return arpFromJson (o); }
+
 void Project::reset()
 {
     name = "UNTITLED";

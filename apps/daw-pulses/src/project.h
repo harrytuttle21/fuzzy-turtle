@@ -44,3 +44,7 @@ private:
     QJsonObject data;
     QByteArray savedText;
 };
+
+// V6s : arpege d'un son en JSON (projet, export / import de groupe)
+QJsonObject soundArpToJson (const session::SoundArp& a);
+session::SoundArp soundArpFromJson (const QJsonObject& o);

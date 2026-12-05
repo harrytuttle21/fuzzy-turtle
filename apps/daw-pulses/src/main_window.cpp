@@ -3099,6 +3099,10 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     if (name == "mute" && down && maschine->property ("shiftHeld").toBool())   // Shift + MUTE : panique
     {
         releaseAllKeys();
+        noteRepeat->releaseAll();                    // V6s4 : le Repeat et les arpeges s'arretent aussi
+        for (auto& r : padRepeat)                    //        (notes gardees par Hold comprises)
+            r = false;
+        arpKeys.clear();
         engine->panic();                             // tous les sons se coupent
         for (auto& l : state.spLatched)              // boucles SP comprises
             l = false;
@@ -4717,6 +4721,7 @@ QString MainWindow::sampleKey (int group, int sound, const QString& path) const
 
 void MainWindow::syncSamples (bool all)
 {
+    refreshPadArps();                                // V6s4 : repere ARP (coller, deplacer, importer...)
     // Qui a un instrument (sample ou synthe) : la lecture et les pads s'en servent
     for (int i = 0; i < kGroups * 16; ++i)
         state.hasInstrument[(size_t) i] = ! state.samples[(size_t) i].isEmpty() || state.effSynth (i / 16, i % 16 + 1) != 0;
@@ -7951,6 +7956,8 @@ bool MainWindow::exportGroupTo (const QString& path, bool copy)
                          { "pan", s.pan }, { "pitch", s.pitch }, { "cutoff", s.cutoff }, { "reverse", s.reverse }, { "polyphony", s.poly },
                          { "loop", QJsonObject { { "start", s.loopStart }, { "end", s.loopEnd } } },
                          { "name", padName (g, p) } };
+        if (s.arp != session::SoundArp {})           // V6s4 : l'Arp du son suit le groupe
+            sd["arp"] = soundArpToJson (s.arp);
         if (! s.sample.isEmpty())
         {
             QString where = s.sample;
@@ -8052,6 +8059,8 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
         if (! sample.isEmpty() && ! QFileInfo::exists (session::instrumentFile (sample)))
             ++missing;
         s.sample = sample;
+        if (sd.contains ("arp"))                     // V6s4 : l'Arp du son (ancien fichier : pas d'Arp)
+            s.arp = soundArpFromJson (sd["arp"].toObject());
         putSound (g, p, s);
     }
     // Patterns : ceux du fichier remplacent tous ceux du groupe
@@ -12288,7 +12297,8 @@ void MainWindow::refreshPadArps()
     std::array<bool, 16> arps {};
     for (int p = 1; p <= 16; ++p)
         arps[(size_t) p - 1] = state.soundArp[(size_t) state.index (state.group, p)].on;
-    pads->setArps (arps);
+    if (pads)                                        // (syncSamples peut venir avant les pads)
+        pads->setArps (arps);
     if (maschine)
         maschine->updateScreens();
 }
