@@ -1,5 +1,6 @@
 // Largeur minimale de la fenetre (a verifier apres toute retouche d'une barre).
-// Mesure au 05/12 (V6q2 ... V6s4) : 1 332 px. Le test echoue si elle grandit.
+// Mesures au 05/12 (V6q2 ... V6s4) : 1 332 px sous Linux, 1 392 px sur le Mac (police plus large).
+// Le test echoue si elle grandit. Apres une retouche voulue d'une barre : mettre a jour ces valeurs.
 // Il enregistre aussi une image de la fenetre (build/minw_test.png) a la largeur du Mac (~1 625 px).
 #include "harness.h"
 
@@ -11,6 +12,11 @@ FT_TEST_MAIN ("minw_test", {
     ft::wait (300);
     const int minW = w->width();
     std::printf ("  largeur minimale mesuree : %d px (minimumSizeHint %d px)\n", minW, w->minimumSizeHint().width());
-    ft::check (minW <= 1332, QString ("largeur minimale %1 px <= 1 332 px").arg (minW));
+#ifdef Q_OS_MACOS
+    const int limit = 1392;
+#else
+    const int limit = 1332;
+#endif
+    ft::check (minW <= limit, QString ("largeur minimale %1 px <= %2 px").arg (minW).arg (limit));
     ft::check (minW >= 900, "la fenetre ne devient pas minuscule (mesure valable)");
 })
