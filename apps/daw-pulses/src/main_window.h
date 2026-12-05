@@ -383,7 +383,8 @@ private:
     QElapsedTimer arpUndoClock;
     QSet<int> arpKeys;                               // touches (clavier, pads en mode clavier) jouees par un Arp
     static constexpr int kArpKeyBase = 1000;         // cles des touches pour le Note Repeat (pads : 1-16)
-    void arpMenuButton();                            // Shift + NOTE REPEAT : page ARP (sans allumer le REPEAT)
+    void arpMenuButton();
+    void refreshPadArps();                           // V6s3 : repere « ARP » des pads (sans message au moteur)                            // Shift + NOTE REPEAT : page ARP (sans allumer le REPEAT)
     // V6s2 : Randomize : un nouveau motif au hasard pour l'Arp d'un son (reglages : QSettings arpRandom/*)
     QToolButton* arpRandomButton = nullptr;
     std::mt19937 arpRng { std::random_device {}() };

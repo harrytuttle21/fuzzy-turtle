@@ -351,7 +351,7 @@ void ArpView::randomize (session::SoundArp& a, int lanes, int params, int amount
     };
     // reglages de l'Arp
     if ((params & PRate) && change())
-        a.rate = pick ({ { 2, 2 }, { 3, 1 }, { 4, 4 }, { 5, 1 }, { 6, 1 } });   // 1/8 1/8T 1/16 1/16T 1/32
+        a.rate = pick ({ { 3, 2 }, { 4, 1 }, { 5, 4 }, { 6, 1 }, { 7, 1 } });   // 1/8 1/8T 1/16 1/16T 1/32
     if ((params & PDir) && change())
         a.dir = pick ({ { 0, 3 }, { 1, 2 }, { 2, 2 }, { 3, 1 }, { 4, 1 } });
     if ((params & POct) && change())
