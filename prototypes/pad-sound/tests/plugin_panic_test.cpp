@@ -206,6 +206,66 @@ int main()
         check (std::abs (synthLevel (1.0f, 0.5f) / full - 0.5f) < 0.02f, "volume baisse pendant la note : elle baisse aussi");
         check (synthLevel (1.0f, 0.0f) < 0.0001f, "volume 0 : silence");
     }
+    {
+        std::printf ("\n-- lot 3 : pan d'une piste du Multi (bloc audio, apres les effets)\n");
+        // un fichier de 2 s, son constant 0,5 sur les deux canaux
+        const juce::File wav = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("fuzzy_pan_test.wav");
+        {
+            juce::WavAudioFormat fmt;
+            wav.deleteFile();
+            std::unique_ptr<juce::FileOutputStream> out (wav.createOutputStream());
+            std::unique_ptr<juce::AudioFormatWriter> w (fmt.createWriterFor (out.get(), 48000, 2, 24, {}, 0));
+            out.release();
+            juce::AudioBuffer<float> b (2, 96000);
+            for (int c = 0; c < 2; ++c)
+                for (int i = 0; i < 96000; ++i)
+                    b.setSample (c, i, 0.5f);
+            w->writeFromAudioSampleBuffer (b, 0, 96000);
+        }
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        ClipBank clips;
+        check (clips.load (formats, 0, wav.getFullPathName()).isEmpty(), "bloc charge");
+        auto levels = [&] (float pan)
+        {
+            Bench b;
+            b.eng.prepareBuses (48000, 256);
+            b.eng.setClips (clips);
+            b.eng.setSpot (0, 0, 0, 0.0);
+            b.eng.setTrack (0, false, false, 1.0f, pan);
+            b.eng.playClips (0.0);
+            b.render (4);
+            float l = 0, r = 0;
+            for (int i = 0; i < 256; ++i) { l = std::max (l, std::abs (b.L[(size_t) i])); r = std::max (r, std::abs (b.R[(size_t) i])); }
+            return std::pair { l, r };
+        };
+        const auto c = levels (0.5f), left = levels (0.0f), right = levels (1.0f), half = levels (0.75f);
+        std::printf ("  (centre %.3f / %.3f ; gauche %.3f / %.3f ; droite %.3f / %.3f ; 3/4 droite %.3f / %.3f)\n",
+                     c.first, c.second, left.first, left.second, right.first, right.second, half.first, half.second);
+        check (c.first > 0.1f && std::abs (c.first - c.second) < 0.01f, "centre : gauche = droite");
+        check (left.second < 0.001f && std::abs (left.first - c.first) < 0.01f, "tout a gauche : droite muette, gauche intacte");
+        check (right.first < 0.001f && std::abs (right.second - c.second) < 0.01f, "tout a droite : gauche muette, droite intacte");
+        check (std::abs (half.first - c.first * 0.5f) < 0.02f && std::abs (half.second - c.second) < 0.01f, "3/4 a droite : gauche a moitie");
+        {
+            std::printf ("\n-- lot 3 : boucle du Multi (0,5 s a 1,0 s)\n");
+            Bench b;
+            b.eng.prepareBuses (48000, 256);
+            b.eng.setClips (clips);
+            b.eng.setSpot (0, 0, 0, 0.0);
+            b.eng.setClipLoop (0.5, 1.0);
+            b.eng.playClips (0.9);
+            b.render (38);                                // 38 x 256 / 48000 = 0,203 s
+            const double at = b.eng.clipPos.load();
+            std::printf ("  (position apres 0,203 s depuis 0,9 s : %.3f s)\n", at);
+            check (std::abs (at - 0.603) < 0.01, "la timeline est revenue au debut de la boucle");
+            check (b.level() > 0.1f, "le son continue apres le retour");
+            b.eng.setClipLoop (-1, -1);
+            b.eng.playClips (0.9);
+            b.render (38);
+            check (std::abs (b.eng.clipPos.load() - 1.103) < 0.01, "sans boucle : elle continue tout droit");
+        }
+        wav.deleteFile();
+    }
     std::printf ("\nplugin_panic_test : %d controles, %d echec(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

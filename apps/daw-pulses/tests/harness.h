@@ -49,6 +49,9 @@
 #include "step_view.h"
 #include "transport.h"
 #include "pattern_bar.h"
+#include "multi_view.h"
+#include "song_view.h"
+#include "tracker_view.h"
 #undef private
 #undef protected
 

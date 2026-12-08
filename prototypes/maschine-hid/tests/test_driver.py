@@ -272,7 +272,7 @@ class DriverTest(unittest.TestCase):
         m.save_project(self.st)
         path = m.project_folder(name) / 'project.json'
         data = json.loads(path.read_text())
-        data['multi'] = [{'name': 'Track 1', 'clips': [{'file': '/x/take.wav', 'start': 0}]}]
+        data['multi'] = [{'name': 'Track 1', 'pan': 30, 'clips': [{'file': '/x/take.wav', 'start': 0}]}]   # lot 3 : pan
         data['songs'] = [{'name': 'Song 1', 'blocks': [[0, 4]]}]
         data['song_loop_from'], data['song_loop_to'], data['solo_all'] = 2, 6, True
         data['future_key'] = {'a': 1}
@@ -293,6 +293,7 @@ class DriverTest(unittest.TestCase):
         a = json.loads(path.read_text())
         self.assertEqual(a['bpm'], 133)
         self.assertEqual(a['multi'][0]['name'], 'Track 1')
+        self.assertEqual(a['multi'][0].get('pan'), 30)               # lot 3 : le pan du Multi est garde
         self.assertEqual(a['songs'][0]['name'], 'Song 1')
         self.assertEqual((a['song_loop_from'], a['song_loop_to'], a['solo_all']), (2, 6, True))
         self.assertEqual(a['future_key'], {'a': 1})

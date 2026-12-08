@@ -141,6 +141,8 @@ void writeMulti (QJsonObject& d, const session::State& state)
             }
         QJsonObject td { { "name", t.name }, { "mute", t.mute }, { "solo", t.solo }, { "armed", t.armed },
                          { "volume", t.volume }, { "height", t.height }, { "clips", clips } };
+        if (t.pan != 64)                                 // lot 3 : pan de la piste (absent = centre)
+            td["pan"] = t.pan;
         if (i < session::State::kMultiFxTracks)          // effets de la piste (V6a1)
             writeFx (td, "fx", state, session::State::multiFxChain (i));
         tracks.append (td);
@@ -163,6 +165,7 @@ void readMulti (const QJsonObject& d, session::State& state)
         t.solo = o["solo"].toBool (false);
         t.armed = o["armed"].toBool (false);
         t.volume = std::clamp (o["volume"].toInt (100), 0, 127);
+        t.pan = std::clamp (o["pan"].toInt (64), 0, 127);   // lot 3
         t.height = std::clamp (o["height"].toInt (56), 32, 220);
         if (state.multi.size() < session::State::kMultiFxTracks)      // effets de la piste (V6a1)
             readFx (o, "fx", state, session::State::multiFxChain (state.multi.size()));

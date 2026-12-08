@@ -168,9 +168,25 @@ void StepView::mousePressEvent (QMouseEvent* e)
     }
     if (empty)                                       // clic = note ; glisser = cadre de selection
     {
-        drag = Drag::Pending;
+        drag = locked ? Drag::PendingAdd : Drag::Pending;   // lot 4 : cadenas ferme : cadre seulement
         before = {};
         update();
+        return;
+    }
+    if (locked)                                      // lot 4 : cadenas ferme : le pas est choisi, il ne bouge pas
+    {
+        anchorRow = r;
+        cursor.setSelection ({ QPoint (t, r) });
+        drag = Drag::None;
+        publish();
+        return;
+    }
+    if (editOn)                                      // lot 3 : mode Edit : clic sur un pas = l'enlever
+    {
+        drag = Drag::None;
+        cursor.setSelection ({});
+        emit removeRequested (r);
+        publish();
         return;
     }
     anchorRow = r;
@@ -227,7 +243,7 @@ void StepView::mouseReleaseEvent (QMouseEvent* e)
 void StepView::mouseDoubleClickEvent (QMouseEvent* e)
 {
     const int r = rowAt (e->position());
-    if (r >= 0 && ! sequencer.pattern (state.group).rows[(size_t) r][(size_t) track()].empty())
+    if (r >= 0 && ! locked && ! sequencer.pattern (state.group).rows[(size_t) r][(size_t) track()].empty())
         emit cellDoubleClicked (r, track());
 }
 
@@ -244,6 +260,6 @@ void StepView::wheelEvent (QWheelEvent* e)
 {
     const int r = rowAt (e->position());
     const int steps = (e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x()) / 120;
-    if (r >= 0 && steps && ! sequencer.pattern (state.group).rows[(size_t) r][(size_t) track()].empty())
+    if (r >= 0 && steps && ! locked && ! sequencer.pattern (state.group).rows[(size_t) r][(size_t) track()].empty())
         emit valueWheel (r, steps);
 }

@@ -54,6 +54,7 @@
 #include <QCheckBox>
 #include <QClipboard>
 #include <QPixmap>
+#include <QPainter>
 #include <QUrl>
 #include <QDesktopServices>
 #include <QScrollBar>
@@ -898,6 +899,12 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         tracker->setPlayRow (local);
         rollTracker->setPlayRow (local);
         stepView->setPlayRow (local);
+        stepPlayRow = local;                         // lot 4 : mode STEP de la Maschine
+        if (stepMode && maschine)
+        {
+            maschine->updateLights();
+            maschine->updateScreens();
+        }
         if (patternBar)
             patternBar->refresh();                   // pattern en attente : il vient de commencer ?
     });
@@ -1045,6 +1052,11 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     maschine->setPadHandler ([this] (int pad, int vel, bool down) { playPad (pad, vel, down); });
     connect (maschine, &MaschineLink::pad, this, [this] (int pad, int, bool down)
     {
+        if (stepMode && ! patternHeld && ! sceneHeld)   // lot 4 : STEP : le pad est un pas (pas un son)
+        {
+            maschine->updateLights();
+            return;
+        }
         loopDialogPad (pad, down);
         pads->flash (pad, down);
         if (down && ! padKeyboard)                   // KEYBOARD / CHORDS : le son joue reste le meme
@@ -1102,7 +1114,23 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
                 l.setPad (p, hue, p - 1 == playing || p - 1 == nrStep ? fc::Shade::Bright : on ? fc::Shade::Dim : fc::Shade::Off);
             }
         }
-        for (int p = 1; p <= 16 && ! gridPads && ! stepPads; ++p)   // son coupe : eteint ; solo : vif
+        const bool seqPads = stepMode && ! gridPads && ! stepPads && ! selectHeld;   // lot 4 : mode STEP
+        if (seqPads)
+        {
+            const seq::Pattern pat = sequencer.pattern (g);
+            const int page = stepPage() * 16, t = state.sound - 1;
+            for (int p = 1; p <= 16; ++p)
+            {
+                const int r = page + stepOfPad (p);
+                if (r >= pat.length)
+                    l.setPad (p, hue, fc::Shade::Off);
+                else if (transport->playing() && r == stepPlayRow)
+                    l.setPad (p, fc::kWhiteHue, fc::Shade::Bright);
+                else
+                    l.setPad (p, hue, pat.rows[(size_t) r][(size_t) t].empty() ? fc::Shade::Off : fc::Shade::Bright);
+            }
+        }
+        for (int p = 1; p <= 16 && ! gridPads && ! stepPads && ! seqPads; ++p)   // son coupe : eteint ; solo : vif
         {
             const char tag = state.soundTag (g, p);
             if (padChords)                            // mode CHORDS : pads avec accord doux, le 1er vif
@@ -1158,13 +1186,21 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         l.setButton ("tap", transport->metronome() ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("tempo", fc::Shade::Dim);
         l.setButton ("shift", fc::Shade::Dim);
+        l.setButton ("step", stepMode ? fc::Shade::Bright : fc::Shade::Dim);   // lot 4
+        if (stepMode)
+        {
+            l.setButton ("nav_prev", fc::Shade::Dim);
+            l.setButton ("nav_next", fc::Shade::Dim);
+        }
     });
     mainScreenPainter = [this] (fc::Canvas& left, fc::Canvas& right)
     {
         const QColor acc = groupColor (state.group);
         // V6f1 : modes KEYBOARD et CHORDS : l'ecran gauche montre la note ou l'accord de chaque pad,
         // allume tant qu'on le joue (meme disposition que les pads : 13-16 en haut)
-        if (padKeyboard)
+        if (stepMode && ! selectHeld)                // lot 4 : mode STEP : les 16 pas de la page
+            paintStepScreen (left, acc);
+        else if (padKeyboard)
             paintKeyboardScreen (left, acc);
         else
         {
@@ -2298,7 +2334,7 @@ QWidget* MainWindow::prefGeneral()
     });
     form->addRow (tr ("Projects folder"), dirRow);
     // lot 2b (08/12) : dossiers par defaut des samples et des exports (vide = comme avant)
-    const auto folderRow = [this, page, form] (const QString& label, const char* key, const QString& empty)
+    const auto folderRow = [page, form] (const QString& label, const char* key, const QString& empty)
     {
         auto* row = new QHBoxLayout;
         auto* edit = new QLineEdit (QSettings().value (key).toString());
@@ -2647,6 +2683,15 @@ void MainWindow::playPad (int pad, int velocity, bool down)
     {
         stepPadDown[(size_t) pad] = down;
         QMetaObject::invokeMethod (this, [this, pad, down] { nrStepPad (pad, down); }, Qt::QueuedConnection);
+        return;
+    }
+    // lot 4 : mode STEP : un pad = un pas (le relachement d'un pad frappe avant reste une fin de note)
+    static std::array<bool, 17> seqPadDown {};
+    if ((down && stepMode && ! patternHeld && ! sceneHeld && ! duplicateHeld) || (! down && seqPadDown[(size_t) pad]))
+    {
+        seqPadDown[(size_t) pad] = down;
+        if (down)
+            QMetaObject::invokeMethod (this, [this, pad, velocity] { stepPad (pad, velocity); }, Qt::QueuedConnection);
         return;
     }
     padHeld[(size_t) pad] = down;
@@ -3243,6 +3288,8 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     if (name == "select")                            // tenu : SELECT + pad (vue Song)
     {
         selectHeld = down;
+        if (stepMode)                                // lot 4 : STEP + SELECT : les 16 sons
+            refreshMaschine();
         return;
     }
     if (name == "shift")                             // tenu / relache (avant : restait « tenu »)
@@ -3254,6 +3301,26 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     if (! down)
         return;
     const bool shift = maschine->property ("shiftHeld").toBool();
+    if (name == "step")                              // lot 4 : STEP marche / arret
+    {
+        setStepMode (! stepMode);
+        return;
+    }
+    if (stepMode && (name == "keyboard" || name == "chords" || name == "pad_mode"))
+    {                                                // lot 4 : comme le pilote : un autre mode quitte STEP
+        stepMode = false;
+        stepManualPage = -1;
+    }
+    if (stepMode && (name == "nav_prev" || name == "nav_next"))   // lot 4 : < > : page de 16 pas
+    {
+        const int pages = (std::max (1, sequencer.patternLength (state.group)) + 15) / 16;
+        stepManualPage = std::clamp (stepPage() + (name == "nav_next" ? 1 : -1), 0, pages - 1);
+        if (! transport->playing())
+            patternView->setCurrentCell (stepManualPage * 16 + patternView->selectedRow() % 16, patternView->selectedTrack());
+        toast (QString ("STEP PAGE %1/%2").arg (stepManualPage + 1).arg (pages));
+        refreshMaschine();
+        return;
+    }
     if (false)
         ;
     else if (name == "play")
@@ -3591,6 +3658,8 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
         return true;
     if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && rollShown())
     {
+        if (refuseRollLocked())                      // lot 4
+            return true;
         if (const int n = pianoRoll->deleteSelection())
             statusBar()->showMessage (tr ("%1 note(s) erased").arg (n), 1200);
         return true;
@@ -4959,9 +5028,9 @@ QWidget* MainWindow::buildPianoRoll()
     auto* gen = new QPushButton (QStringLiteral ("\U0001F3B2 ") + tr ("Generate"));
     gen->setFocusPolicy (Qt::NoFocus);
     gen->setToolTip (tr ("Random notes for this sound (Cmd+G)"));
-    connect (gen, &QPushButton::clicked, this, [this] { openGenerate(); });
+    connect (gen, &QPushButton::clicked, this, [this] { if (! refuseRollLocked()) openGenerate(); });   // lot 4
     // Edit : ajouter / effacer a la souris ; Select : choisir des notes (cadre, Shift + clic)
-    rollEditButton = new QPushButton (tr ("Edit"));
+    rollEditButton = new QPushButton (tr ("Edit"));   // lot 4 : le cadenas (Roll, Steps, Track)
     rollSelectButton = new QPushButton (tr ("Select"));
     for (auto* b : { rollEditButton, rollSelectButton })
     {
@@ -4969,9 +5038,10 @@ QWidget* MainWindow::buildPianoRoll()
         b->setFocusPolicy (Qt::NoFocus);
         b->setObjectName ("keys");                   // orange quand actif
     }
-    rollEditButton->setToolTip (tr ("Edit mode: click adds a note, double-click / right-click erases"));
+    rollEditButton->setToolTip (tr ("Lock open (Edit): Roll, Steps and Track can be changed (mouse, keys, Maschine STEP pads).\n"
+                                    "Lock closed: notes can be chosen, copied and heard, nothing can be added, erased or moved."));
+    rollEditButton->setIconSize (QSize (14, 14));
     rollSelectButton->setToolTip (tr ("Select mode: drag a frame or Shift + click to choose notes"));
-    head->addWidget (rollEditButton);
     head->addWidget (rollSelectButton);
     head->addWidget (gen);
     // V6q : Snap : eteint, les notes glissees bougent hors de la grille (1/24 de ligne) ; Cmd tenu = pareil
@@ -5004,14 +5074,9 @@ QWidget* MainWindow::buildPianoRoll()
         QSettings s;
         rollEditButton->setChecked (s.value ("roll/edit", true).toBool());
         rollSelectButton->setChecked (true);         // Select : toujours actif au demarrage (avec Edit)
-        pianoRoll->setEditMode (rollEditButton->isChecked());
         pianoRoll->setSelectMode (rollSelectButton->isChecked());
     }
-    connect (rollEditButton, &QPushButton::toggled, this, [this] (bool on)
-    {
-        pianoRoll->setEditMode (on);
-        QSettings().setValue ("roll/edit", on);
-    });
+    connect (rollEditButton, &QPushButton::toggled, this, [this] (bool on) { setRollLock (on); });   // lot 4
     connect (rollSelectButton, &QPushButton::toggled, this, [this] (bool on)
     {
         pianoRoll->setSelectMode (on);
@@ -5036,12 +5101,14 @@ QWidget* MainWindow::buildPianoRoll()
         auto* paste = menu.addAction (tr ("Paste here"));
         auto* erase = menu.addAction (tr ("Delete"));
         copy->setEnabled (sel);
-        cut->setEnabled (sel);
-        erase->setEnabled (sel);
-        paste->setEnabled (! rollClipboard.empty());
+        cut->setEnabled (sel && ! rollLocked());     // lot 4 : cadenas ferme : Copy seulement
+        erase->setEnabled (sel && ! rollLocked());
+        paste->setEnabled (! rollClipboard.empty() && ! rollLocked());
         menu.addSeparator();
         auto* quant = menu.addAction (sel ? tr ("Quantize selection") : tr ("Quantize track"));
         auto* quant50 = menu.addAction (sel ? tr ("Quantize selection 50 %") : tr ("Quantize track 50 %"));
+        quant->setEnabled (! rollLocked());
+        quant50->setEnabled (! rollLocked());
         QAction* chosen = menu.exec (at);
         if (chosen == nullptr && picked)
             pianoRoll->clearSelection();                 // menu ferme sans choix : rien ne change
@@ -5161,28 +5228,22 @@ QWidget* MainWindow::buildPianoRoll()
     auto* twice = new QPushButton (QStringLiteral ("\u00D72"));
     twice->setFocusPolicy (Qt::NoFocus);
     twice->setToolTip (tr ("Double: length x 2, notes copied into the new half"));
-    connect (twice, &QPushButton::clicked, this, [this] { doublePattern(); });
+    connect (twice, &QPushButton::clicked, this, [this] { if (! refuseRollLocked()) doublePattern(); });   // lot 4
     auto* clear = new QPushButton (tr ("Clear"));
     clear->setFocusPolicy (Qt::NoFocus);
     clear->setToolTip (tr ("Erase the notes of this sound"));
     connect (clear, &QPushButton::clicked, this, [this]
     {
+        if (refuseRollLocked())                      // lot 4
+            return;
         remember (state.group);                      // seulement la piste du son choisi
         for (int r = 0; r < sequencer.patternLength (state.group); ++r)
             sequencer.setCell (state.group, r, state.sound - 1, {});
         patternView->update();
         pianoRoll->update();
     });
-    // Track : Edit et Step, les memes que l'onglet Tracker
-    auto* trackEdit = new QPushButton (tr ("Edit"));
-    trackEdit->setCheckable (true);
-    trackEdit->setFocusPolicy (Qt::NoFocus);
-    trackEdit->setObjectName ("keys");
-    trackEdit->setChecked (trackerEditButton->isChecked());
-    connect (trackEdit, &QPushButton::toggled, trackerEditButton, &QPushButton::setChecked);
-    connect (trackerEditButton, &QPushButton::toggled, trackEdit, &QPushButton::setChecked);
-    connect (trackerEditButton, &QPushButton::toggled, rollTracker, &TrackerView::setEditMode);
-    rollTracker->setEditMode (trackerEditButton->isChecked());
+    // Track : Step, le meme que l'onglet Tracker (lot 4 : son Edit = le cadenas du Piano Roll ;
+    // l'onglet Tracker garde le sien, « KB Edit »)
     auto* stepLabel = new QLabel (tr ("Step"));
     stepLabel->setObjectName ("hint");
     auto* trackStep = new QSpinBox;
@@ -5206,9 +5267,11 @@ QWidget* MainWindow::buildPianoRoll()
     modeBox->setObjectName ("modeBox");
     modeBox->setStyleSheet ("QStackedWidget#modeBox, QStackedWidget#modeBox > QWidget { background: transparent; }");
     modeBox->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Preferred);
-    for (const auto& list : { std::vector<QWidget*> { rollEditButton, rollSelectButton, rollSnapButton },
+    // lot 4 (08/12) : le cadenas (Edit) est commun aux 3 affichages, avant la pile
+    head->addWidget (rollEditButton);
+    for (const auto& list : { std::vector<QWidget*> { rollSelectButton, rollSnapButton },
                               std::vector<QWidget*> {},
-                              std::vector<QWidget*> { trackEdit, stepLabel, trackStep } })
+                              std::vector<QWidget*> { stepLabel, trackStep } })
     {
         auto* page = new QWidget;
         auto* pageRow = new QHBoxLayout (page);
@@ -5253,8 +5316,9 @@ QWidget* MainWindow::buildPianoRoll()
             w->setVisible (id == 0);
         for (auto* w : trackOnly)
             w->setVisible (id == 2);
-        hint->setText (id == 0 ? tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 bottom bars = velocity").arg (PatternView::copyKey())
-                     : id == 1 ? tr ("click = note \u00B7 drag = frame \u00B7 Cmd + click = add \u00B7 Shift + click = range \u00B7 drag a note = move (Option = copy) \u00B7 double-click = options \u00B7 wheel = velocity \u00B7 Del = erase")
+        hint->setText (rollLocked() ? tr ("Locked: click = choose \u00B7 drag = frame \u00B7 right-click = Copy \u00B7 open the lock (Edit) to change notes")
+                     : id == 0 ? tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 bottom bars = velocity").arg (PatternView::copyKey())
+                     : id == 1 ? tr ("click an empty step = add \u00B7 click a step = remove \u00B7 drag in empty space = frame \u00B7 Cmd + click = choose \u00B7 wheel = velocity \u00B7 Del = erase")
                                : tr ("keys = notes \u00B7 digits = velocity / length \u00B7 Del = erase \u00B7 %1 + wheel = value").arg (PatternView::copyKey()));
     };
     connect (modes, &QButtonGroup::idClicked, this, [showMode] (int id)
@@ -5265,6 +5329,15 @@ QWidget* MainWindow::buildPianoRoll()
     const int mode = std::clamp (QSettings().value ("roll/mode", 0).toInt(), 0, 2);
     modes->button (mode)->setChecked (true);
     showMode (mode);
+    connect (rollEditButton, &QPushButton::toggled, this, [this, showMode] { showMode (rollStack->currentIndex()); });   // l'aide suit
+    setRollLock (rollEditButton->isChecked());       // lot 4 : etat de depart des 3 affichages
+    connect (stepView, &StepView::removeRequested, this, [this] (int row)   // lot 3 : mode Edit
+    {
+        remember (state.group);
+        sequencer.setCell (state.group, row, state.sound - 1, {});
+        patternView->update();
+        stepView->update();
+    });
     connect (stepView, &StepView::addRequested, this, [this] (int row)
     {
         const int snd = state.sound, note = defaultNote (snd);
@@ -5300,6 +5373,8 @@ QWidget* MainWindow::buildPianoRoll()
     connect (rollTracker, &TrackerView::cellMenu, this, &MainWindow::patternMenu);
     connect (rollTracker, &TrackerView::cellDoubleClicked, this, [this] (int row, int track, int)
     {
+        if (refuseRollLocked())                      // lot 4
+            return;
         if (sequencer.pattern (state.group).rows[(size_t) row][(size_t) track].empty())
             trackerWrite (row, track, lastTrackerNote >= 0 ? lastTrackerNote : defaultNote (track + 1));
         else
@@ -5739,6 +5814,11 @@ void MainWindow::patternMenu (int row, int track, const QPoint& at)
     menu.addSeparator();
     auto* options = menu.addAction (tr ("Note Options..."));
     options->setEnabled (full);
+    // lot 4 : depuis Steps ou Track (Piano Roll) cadenas ferme : Copy seulement
+    if (rollLocked() && sender() && (sender() == stepView || sender() == rollTracker))
+        for (QAction* a : menu.actions())
+            if (a != copy)
+                a->setEnabled (false);
     QAction* chosen = menu.exec (at);
     if (! chosen)
         return;
@@ -5841,6 +5921,8 @@ void MainWindow::quantize (double amount)
 {
     // Le Piano Roll s'il est a l'ecran et que c'est la derniere vue de notes cliquee (ou la seule visible)
     const bool roll = rollShown() && (lastNoteViewRoll || ! (patternShown() || trackerShown()));
+    if (roll && refuseRollLocked())                  // lot 4
+        return;
     quantizeNotes (amount, roll);
 }
 
@@ -5873,6 +5955,124 @@ void MainWindow::noteOptions (int row, int track)
     remember (state.group);
     sequencer.setCell (state.group, row, track, dialog.cell());
     patternView->update();
+}
+
+// ------------------------------------------------------------ lot 4 (08/12) : mode STEP de la Maschine
+// Comme le pilote : les 16 pads = 16 pas du son choisi (pads 13-16 = pas 1-4, en haut), < > = page,
+// SELECT + pad = choisir le son, Shift + pad 1-4 = Undo / Redo, Shift + pad 5-16 = choisir le son.
+// Cadenas du Piano Roll ouvert : un pad ajoute / enleve le pas ; ferme : on ecoute seulement.
+
+int MainWindow::stepOfPad (int pad)
+{
+    return (3 - (pad - 1) / 4) * 4 + (pad - 1) % 4;
+}
+
+int MainWindow::stepPage() const
+{
+    const int length = std::max (1, sequencer.patternLength (state.group));
+    const int pages = (length + 15) / 16;
+    if (stepManualPage >= 0)
+        return std::min (stepManualPage, pages - 1);
+    const int row = transport->playing() && stepPlayRow >= 0 ? stepPlayRow : patternView->selectedRow();
+    return std::clamp (row / 16, 0, pages - 1);
+}
+
+QList<int> MainWindow::stepNotes() const
+{
+    if (padChords)                                   // CHORDS : l'accord du pad 1
+    {
+        const int key = padChordKey (1);
+        return key < 0 ? QList<int> { defaultNote (state.sound) } : music::chordFor (key, keySettings);
+    }
+    if (padKeyboard)                                 // KEYBOARD : la tonique (pad 1)
+        return { padNote (1) };
+    return { defaultNote (state.sound) };            // PAD MODE : la note du son
+}
+
+void MainWindow::setStepMode (bool on)
+{
+    stepMode = on;
+    stepManualPage = -1;
+    toast (on ? (rollLocked() ? "STEP (LOCKED: LISTEN ONLY)" : "STEP") : "STEP OFF");
+    refreshMaschine();
+}
+
+void MainWindow::stepPad (int pad, int velocity)
+{
+    if (selectHeld || (maschineShift && pad > 4))    // SELECT + pad, Shift + pad 5-16 : le son du pad
+    {
+        selectSound (pad);
+        toast (QString ("SOUND %1 : %2").arg (pad, 2, 10, QChar ('0')).arg (padLabel (pad)));
+        refreshMaschine();
+        return;
+    }
+    if (maschineShift)                               // Shift + pad 1-4 : Undo / Redo
+    {
+        shiftPad (pad);
+        refreshMaschine();
+        return;
+    }
+    const int g = state.group, t = state.sound - 1;
+    const int row = stepPage() * 16 + stepOfPad (pad);
+    if (row >= sequencer.patternLength (g))
+        return;                                      // au-dela de la longueur du pattern
+    const QList<int> notes = stepNotes();
+    const bool had = ! sequencer.pattern (g).rows[(size_t) row][(size_t) t].empty();
+    if (! rollLocked())
+    {
+        remember (g);
+        if (had)
+            sequencer.setCell (g, row, t, {});
+        else
+        {
+            seq::Cell c { notes.first(), std::clamp (velocity, 1, 127), 1, 0 };
+            sequencer.setCell (g, row, t, PianoRollView::withNotes (c, notes));
+        }
+        patternView->update();
+        pianoRoll->update();
+        stepView->update();
+        tracker->update();
+        rollTracker->update();
+    }
+    if (rollLocked() || ! had)                       // ferme : on ecoute ; ouvert : on entend le pas pose
+    {
+        const int v = std::clamp (velocity, 1, 127);
+        for (int n : notes)
+            playNote (n, v, true);
+        QTimer::singleShot (150, this, [this, notes] { for (int n : notes) playNote (n, 0, false); });
+    }
+    refreshMaschine();
+}
+
+void MainWindow::paintStepScreen (fuzzy::control::Canvas& left, const QColor& acc) const
+{
+    namespace fc = fuzzy::control;
+    const int g = state.group, t = state.sound - 1;
+    const seq::Pattern pat = sequencer.pattern (g);
+    const int page = stepPage(), pages = (std::max (1, pat.length) + 15) / 16;
+    left.fill (fc::kBlack);
+    left.fillRect (0, 0, 480, 26, rgb (acc));
+    const std::string head = QString ("STEP %1/%2  %3 %4").arg (page + 1).arg (pages)
+                                 .arg (state.sound.load(), 2, 10, QChar ('0')).arg (padLabel (state.sound)).left (40).toStdString();
+    left.text (8, 5, head, fc::kBlack);
+    const std::string lockText = rollLocked() ? "LOCKED" : "EDIT";
+    left.text (480 - 8 - fc::Canvas::textWidth (lockText), 5, lockText, fc::kBlack);
+    for (int k = 0; k < 16; ++k)                     // 4 x 4, pas 1 en haut a gauche (comme les pads)
+    {
+        const int row = page * 16 + k;
+        const int x = 8 + (k % 4) * 118, y = 34 + (k / 4) * 58;
+        const bool inside = row < pat.length;
+        const bool on = inside && ! pat.rows[(size_t) row][(size_t) t].empty();
+        const bool now = inside && transport->playing() && row == stepPlayRow;
+        left.fillRect (x, y, 110, 50, ! inside ? fc::Rgb { 10, 10, 12 } : on ? rgb (acc) : fc::Rgb { 26, 26, 34 });
+        left.frameRect (x, y, 110, 50, now ? fc::kWhite : rgb (acc.darker (150)));
+        if (now)
+            left.frameRect (x + 1, y + 1, 108, 48, fc::kWhite);
+        if (! inside)
+            continue;
+        const std::string num = QString::number (row + 1).toStdString();
+        left.text (x + (110 - fc::Canvas::textWidth (num)) / 2, y + 18, num, on ? fc::kBlack : fc::Rgb { 140, 140, 150 });
+    }
 }
 
 void MainWindow::shiftPad (int pad)
@@ -6543,8 +6743,74 @@ void MainWindow::transposePattern (int step)
                .arg (std::abs (step) == 12 ? 1 : std::abs (step)).arg (moved));
 }
 
+// lot 4 (08/12) : cadenas du Piano Roll (Roll, Steps, Track, et pads en mode STEP de la Maschine)
+void MainWindow::setRollLock (bool open)
+{
+    if (rollEditButton && rollEditButton->isChecked() != open)
+    {
+        rollEditButton->setChecked (open);           // repasse ici par toggled
+        return;
+    }
+    if (rollEditButton)
+    {
+        QPixmap pm (28, 28);                         // le cadenas, dessine (pas de police d'emoji)
+        pm.fill (Qt::transparent);
+        QPainter g (&pm);
+        g.setRenderHint (QPainter::Antialiasing);
+        const QColor c = open ? QColor (20, 20, 24) : QColor (225, 228, 236);
+        g.setPen (QPen (c, 3, Qt::SolidLine, Qt::RoundCap));
+        g.setBrush (Qt::NoBrush);
+        if (open)                                    // anse ouverte : decalee a droite
+        {
+            g.drawArc (QRectF (13, 2, 12, 14), 0, 180 * 16);
+            g.drawLine (QPointF (25, 9), QPointF (25, 12));
+        }
+        else
+        {
+            g.drawArc (QRectF (8, 3, 12, 14), 0, 180 * 16);
+            g.drawLine (QPointF (8, 10), QPointF (8, 14));
+            g.drawLine (QPointF (20, 10), QPointF (20, 14));
+        }
+        g.setPen (Qt::NoPen);
+        g.setBrush (c);
+        g.drawRoundedRect (QRectF (4, 13, 20, 13), 3, 3);
+        g.end();
+        rollEditButton->setIcon (QIcon (pm));        // le texte reste « Edit » (la barre ne bouge pas)
+    }
+    if (pianoRoll)
+    {
+        pianoRoll->setEditMode (open);
+        pianoRoll->setLocked (! open);
+    }
+    if (stepView)
+    {
+        stepView->setEditMode (open);
+        stepView->setLocked (! open);
+    }
+    if (rollTracker)
+        rollTracker->setEditMode (open);
+    QSettings().setValue ("roll/edit", open);
+    QTimer::singleShot (0, this, [this] { refreshMaschine(); });   // lot 4 : mode STEP de la Maschine
+}
+
+bool MainWindow::rollLocked() const
+{
+    return rollEditButton && ! rollEditButton->isChecked();
+}
+
+bool MainWindow::refuseRollLocked()
+{
+    if (! rollLocked())
+        return false;
+    toast ("PIANO ROLL LOCKED");
+    statusBar()->showMessage (tr ("Piano Roll locked: open the lock (Edit) to change notes"), 2500);
+    return true;
+}
+
 void MainWindow::transposeRoll (int step)
 {
+    if (refuseRollLocked())                          // lot 4
+        return;
     showLeftTab (2);
     if (rollStack && rollStack->currentIndex() != 0)   // Steps / Tracker : selection, sinon la case
     {
@@ -7420,7 +7686,7 @@ QWidget* MainWindow::buildTracker()
     title->setObjectName ("section");
     head->addWidget (title);
     // Edit : le clavier ecrit (ligne rouge) ; sinon il joue seulement
-    trackerEditButton = new QPushButton (tr ("Edit"));
+    trackerEditButton = new QPushButton (tr ("KB Edit"));   // lot 4 : renomme (le Piano Roll a son cadenas)
     trackerEditButton->setCheckable (true);
     trackerEditButton->setFocusPolicy (Qt::NoFocus);
     trackerEditButton->setObjectName ("keys");
@@ -7605,6 +7871,8 @@ bool MainWindow::stepsKey (QKeyEvent* e)
     }
     if (key == Qt::Key_Delete || key == Qt::Key_Backspace)
     {
+        if (refuseRollLocked())                      // lot 4
+            return true;
         remember (state.group);
         const QList<QPoint> sel = patternView->selection();
         if (sel.isEmpty())
@@ -7696,9 +7964,9 @@ bool MainWindow::trackerKey (QKeyEvent* e)
     // Effacer : la selection, sinon la case (puis le curseur descend)
     if (key == Qt::Key_Delete || key == Qt::Key_Backspace)
     {
-        if (! trackerEditButton->isChecked())
+        if (! tracker->editMode())                   // lot 4 : KB Edit (onglet) ou cadenas (Piano Roll)
         {
-            toast ("Tracker: turn Edit on to erase");
+            tracker == rollTracker ? (void) refuseRollLocked() : toast ("Tracker: turn KB Edit on to erase");
             return true;
         }
         remember (state.group);
@@ -7727,9 +7995,9 @@ bool MainWindow::trackerKey (QKeyEvent* e)
             digit = (int) azerty.indexOf (t[0]);
         if (digit < 0)
             return false;
-        if (! trackerEditButton->isChecked())
+        if (! tracker->editMode())
         {
-            toast ("Tracker: turn Edit on to type values");
+            tracker == rollTracker ? (void) refuseRollLocked() : toast ("Tracker: turn KB Edit on to type values");
             return true;
         }
         seq::Cell c = sequencer.pattern (state.group).rows[(size_t) row][(size_t) track];
@@ -7759,7 +8027,7 @@ bool MainWindow::trackerKey (QKeyEvent* e)
         return true;
     }
     // Champ NOTE en mode Edit : les touches piano ecrivent la note (et la jouent)
-    if (! trackerEditButton->isChecked())
+    if (! tracker->editMode())
         return false;                                // Edit coupe : jeu normal des touches
     char ch = 0;
     if (key >= Qt::Key_A && key <= Qt::Key_Z)
@@ -9007,11 +9275,7 @@ QWidget* MainWindow::buildSong()
     songButton->setChecked (sequencer.songMode());
     loopButton->setChecked (sequencer.songLoop());
     connect (songButton, &QPushButton::clicked, this, [this] (bool on) { setSongMode (on); });
-    connect (loopButton, &QPushButton::clicked, this, [this] (bool on)
-    {
-        sequencer.setSongLoop (on);
-        toast (on ? "SONG LOOP ON" : "SONG LOOP OFF");
-    });
+    connect (loopButton, &QPushButton::clicked, this, [this] (bool on) { setLoopOn (on); });   // lot 3
     connect (stepBox, &QComboBox::currentIndexChanged, this, [this] (int i)
     {
         songView->step = i == 0 ? 1.0 : i == 1 ? 0.5 : i == 2 ? 1.0 / 3.0 : 0.25;
@@ -9026,6 +9290,7 @@ QWidget* MainWindow::buildSong()
     connect (songView, &SongView::loopRegion, this, [this] (int a, int b)
     {
         sequencer.setSongLoopRange (a, b);
+        transport->updateMultiLoop();                // lot 3
         if (a >= 0)
             toast (QString ("LOOP BLOCKS %1 - %2%3").arg (a + 1).arg (b + 1).arg (sequencer.songLoop() ? "" : " (turn Loop on)"));
         songView->update();
@@ -9051,6 +9316,8 @@ QWidget* MainWindow::buildSong()
         songList->setCurrentIndex (sequencer.currentSong());
         if (loopButton)
             loopButton->setChecked (sequencer.songLoop());
+        if (multiLoopButton)
+            multiLoopButton->setChecked (sequencer.songLoop());   // lot 3
         songView->selectOnly (0);
     };
     connect (songList, &QComboBox::currentIndexChanged, this, [this] (int i)
@@ -9438,10 +9705,7 @@ bool MainWindow::arrangerButton (const QString& name)
     }
     else if (name == "screen_7")
     {
-        sequencer.setSongLoop (! sequencer.songLoop());
-        if (loopButton)
-            loopButton->setChecked (sequencer.songLoop());
-        toast (sequencer.songLoop() ? "SONG LOOP ON" : "SONG LOOP OFF");
+        setLoopOn (! sequencer.songLoop());          // lot 3 : Song + Multi
     }
     else if (name == "screen_3")
     {
@@ -11918,6 +12182,8 @@ bool MainWindow::copyRollNotes (bool cut)
     const QList<QPoint> sel = pianoRoll->selection();   // x = ligne, y = note
     if (sel.isEmpty())
         return false;
+    if (cut && refuseRollLocked())                   // lot 4 : Cut refuse (rien n'est copie)
+        return true;
     const seq::Pattern p = sequencer.pattern (state.group);
     const int t = state.sound - 1;
     int first = seq::kMaxRows;
@@ -11946,6 +12212,8 @@ bool MainWindow::copyRollNotes (bool cut)
 
 void MainWindow::pasteRollNotes()
 {
+    if (refuseRollLocked())                          // lot 4
+        return;
     // Chaque note a sa place depuis le curseur du Piano Roll, dans la piste du son choisi ; une case
     // deja occupee devient un accord (comme quand on pose une note a la souris)
     const int g = state.group, t = state.sound - 1;

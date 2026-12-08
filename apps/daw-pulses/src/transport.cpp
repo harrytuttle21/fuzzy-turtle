@@ -36,7 +36,56 @@ double Transport::multiSeconds() const
         return multiBase.load();
     const long long now = std::chrono::duration_cast<std::chrono::nanoseconds> (
                               Clock::now().time_since_epoch()).count();
-    return multiBase.load() + double (now - multiStartNs.load()) * 1e-9;
+    const double base = multiBase.load();
+    double at = base + double (now - multiStartNs.load()) * 1e-9;
+    const double lf = loopFrom.load(), lt = loopTo.load();
+    if (lt > lf && lf >= 0 && base < lt && at >= lt)      // lot 3 : boucle du Multi seul
+        at = lf + std::fmod (at - lt, lt - lf);
+    return at;
+}
+
+void Transport::updateMultiLoop()
+{
+    std::lock_guard<std::mutex> g (loopLock);
+    double lf = -1, lt = -1;
+    if (sequencer.songLoop())
+    {
+        const std::vector<seq::SongEntry> song = sequencer.song();
+        const bool alone = ! (multiFollow && sequencer.songMode() && ! song.empty());
+        if (alone && ! song.empty())
+        {
+            int a = -1, b = -1;
+            sequencer.songLoopRange (a, b);
+            if (a < 0 || b < a || b >= (int) song.size())    // pas de zone : toute la Song
+            {
+                a = 0;
+                b = (int) song.size() - 1;
+            }
+            int rows = 0, ra = 0, rb = 0;
+            for (int i = 0; i < (int) song.size(); ++i)
+            {
+                if (i == a)
+                    ra = rows;
+                rows += std::max (1, sequencer.entryRows (song[(size_t) i]));
+                if (i == b)
+                    rb = rows;
+            }
+            lf = ra * rowSeconds();
+            lt = rb * rowSeconds();
+        }
+    }
+    if (std::abs (lf - loopFrom.load()) < 1e-9 && std::abs (lt - loopTo.load()) < 1e-9)
+        return;
+    if (isPlaying)                                   // la tete reste ou elle est
+    {
+        const double where = multiSeconds();
+        multiStartNs.store (std::chrono::duration_cast<std::chrono::nanoseconds> (
+                                Clock::now().time_since_epoch()).count());
+        multiBase.store (where);
+    }
+    loopFrom.store (lf);
+    loopTo.store (lt);
+    engine.setClipLoop (lf, lt);
 }
 
 void Transport::setMultiSeconds (double seconds)
@@ -77,6 +126,7 @@ void Transport::play()
         if (multiFollow && sequencer.songMode() && ! sequencer.song().empty())
             multiBase.store (seek * rowSeconds());
     }
+    updateMultiLoop();                           // lot 3 : avant le depart
     isPlaying = true;
     multiStartNs.store (std::chrono::duration_cast<std::chrono::nanoseconds> (
                             Clock::now().time_since_epoch()).count());
@@ -189,6 +239,7 @@ void Transport::run()
             engine.click (r % 16 == 0, metroVolume);           // un coup par temps, accent sur la mesure
         const std::vector<seq::Hit> hits = sequencer.hitsForRow (r, rowSec * 1000.0);
         doneRow = r;                                 // V6o : les notes de cette ligne sont prises
+        updateMultiLoop();                           // lot 3 : tempo, zone ou Loop changes
         // V6h : le morceau a saute (retour de boucle, bloc choisi, depart) : la timeline Multi
         // repart au meme endroit, a l'heure de cette ligne. Sans saut, on la laisse avancer seule.
         if (const int sr = sequencer.lastSongRow(); sr >= 0 && multiFollow)

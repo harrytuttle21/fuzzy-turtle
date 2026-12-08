@@ -510,8 +510,11 @@ void PianoRollView::mousePressEvent (QMouseEvent* e)
     if (laneH() > 0 && p.y() >= notesBottom())       // barres de velocite
     {
         laneRow = laneRowAt (p.x());                 // V6q : la barre sous la souris, gardee pendant le glisser
-        if (laneRow < 0)
+        if (laneRow < 0 || locked)                   // lot 4 : cadenas ferme
+        {
+            laneRow = -1;
             return;
+        }
         emit aboutToEdit();
         laneDrag = true;
         setVelocityAt (p);
@@ -535,7 +538,7 @@ void PianoRollView::mousePressEvent (QMouseEvent* e)
         if (! shift)
             sel.clear();
         bandRect = {};
-        pendingNote = editOn && ! shift;             // Edit : un simple clic posera une note
+        pendingNote = editOn && ! locked && ! shift;   // Edit : un simple clic posera une note
         update();
         return;
     }
@@ -548,6 +551,11 @@ void PianoRollView::mousePressEvent (QMouseEvent* e)
                 sel.insert (key (row, pitch));
         }
         lastNote = key (row, pitch);
+        if (locked)                                  // lot 4 : choisie, mais elle ne bouge pas
+        {
+            update();
+            return;
+        }
         dragRow = targetRow = row;
         dragPitch = targetPitch = pitch;
         newLength = sequencer.pattern (state.group).rows[(size_t) row][(size_t) track()].length;
@@ -556,7 +564,7 @@ void PianoRollView::mousePressEvent (QMouseEvent* e)
     }
     // Case vide (ou accord a completer) : nouvelle note ; tirer = sa duree (mode Edit)
     sel.clear();
-    if (! editOn)
+    if (! editOn || locked)
     {
         update();
         return;
@@ -757,7 +765,7 @@ void PianoRollView::mouseDoubleClickEvent (QMouseEvent* e)
 {
     int row = 0, pitch = 0;
     bool edge = false;
-    if (editOn && e->button() == Qt::LeftButton && noteAt (e->position(), row, pitch, edge))
+    if (editOn && ! locked && e->button() == Qt::LeftButton && noteAt (e->position(), row, pitch, edge))
     {
         emit aboutToEdit();
         removeNote (row, pitch);
@@ -771,7 +779,7 @@ void PianoRollView::contextMenuEvent (QContextMenuEvent* e)
 {
     int row = 0, pitch = 0;
     bool edge = false;
-    if (editOn && noteAt (e->pos(), row, pitch, edge))   // clic droit sur une note : l'effacer (mode Edit)
+    if (editOn && ! locked && noteAt (e->pos(), row, pitch, edge))   // clic droit sur une note : l'effacer (mode Edit)
     {
         emit aboutToEdit();
         removeNote (row, pitch);
@@ -792,8 +800,8 @@ void PianoRollView::wheelEvent (QWheelEvent* e)
     const int step = dy > 0 ? 1 : dy < 0 ? -1 : 0;
     if (! step)
         return;
-    if (! (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier))
-        && noteAt (e->position(), row, pitch, edge))   // sur une note : velocite
+    if (! locked && ! (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier))
+        && noteAt (e->position(), row, pitch, edge))   // sur une note : velocite (lot 4 : pas si cadenas)
     {
         seq::Cell c = sequencer.pattern (state.group).rows[(size_t) row][(size_t) track()];
         emit aboutToEdit();
@@ -815,14 +823,14 @@ void PianoRollView::wheelEvent (QWheelEvent* e)
 
 void PianoRollView::dragEnterEvent (QDragEnterEvent* e)
 {
-    if (! session::midiFileIn (e->mimeData()->urls()).isEmpty())
+    if (! locked && ! session::midiFileIn (e->mimeData()->urls()).isEmpty())   // lot 4
         e->acceptProposedAction();
 }
 
 void PianoRollView::dropEvent (QDropEvent* e)
 {
     const QString path = session::midiFileIn (e->mimeData()->urls());
-    if (! path.isEmpty())
+    if (! path.isEmpty() && ! locked)
     {
         e->acceptProposedAction();
         emit midiDropped (path, state.sound);

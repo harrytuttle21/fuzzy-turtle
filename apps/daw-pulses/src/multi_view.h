@@ -45,8 +45,12 @@ public:
 
     // Nom de l'effet d'une piste ("" = case vide), pour le bouton FX
     std::function<QString (int, int)> trackFxName;
+    // lot 3 (08/12) : etat des effets d'une piste : 0 = normal, 1 = un effet en Bypass (FX orange),
+    // 2 = tous les effets de la piste coupes (FX rouge)
+    std::function<int (int)> trackFxState;
     void setMeters (const std::vector<float>& peaks);      // V6g : vumetres des 16 pistes (crete lineaire)
     static QString volumeText (int volume);                 // « 85 (-1.4 dB) »
+    static QString panText (int pan);                       // lot 3 : « C », « L20 », « R63 »
 
     // V6h : bande des scenes. Les blocs de la song choisie, mis bout a bout (duree en lignes de
     // pattern, 16 par mesure). active = mode Song allume (sinon la bande est grise).
@@ -73,6 +77,7 @@ signals:
     void clipTrimmed (int track, int index, double startSeconds, double fileIn, double keep);
     void clipFadesChanged (int track, int index, double fadeIn, double fadeOut);   // V6f
     void trackVolumeChanged (int track, bool done);         // V6g : fader tire (done : relache)
+    void trackPanChanged (int track, bool done);            // lot 3 : bouton rond de pan (done : relache)
     void trackMuteSoloChanged();
     void trackMenuRequested (int track, const QPoint& global);   // clic droit sur l'en-tete
     void trackMoved (int from, int to);                     // V6l : en-tete glisse a une autre place
@@ -175,9 +180,14 @@ private:
     bool fading (int track, int index) const { return track == fadeTrack && index == fadeClip; }
     // V6g : fader de volume et vumetre dans l'en-tete
     QRectF faderRect (int track) const;                     // vide si la piste est trop basse
+    QRectF panRect (int track) const;                       // lot 3 : bouton rond de pan (a droite de FX)
+    void setPanBy (int track, double dy);                   // lot 3 : glisser vers le haut = vers la droite
     QRectF meterRect (int track) const;
     void setVolumeAt (int track, double x);
     int volumeTrack = -1;                                   // fader en cours de reglage
+    int panTrack = -1;                                      // lot 3 : bouton de pan en cours de reglage
+    double panPressY = 0;
+    int panPressValue = 64;
     std::array<float, 16> meterLevel {}, meterHold {};
     std::array<qint64, 16> holdUntil {};
     QTimer meterTimer;                                      // le vumetre redescend doucement

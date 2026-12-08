@@ -25,6 +25,7 @@ public:
     void setPlayRow (int row) { playRow = row; update(); }
     void setPlaying (bool p) { playing = p; update(); }
     void setEditMode (bool on) { editOn = on; update(); }
+    bool editMode() const { return editOn; }         // lot 4
     void setFollow (bool on) { follow = on; update(); }
     void setTyping (const QString& digits) { typed = digits; update(); }   // chiffres en cours de saisie
     void setTrackNames (const QStringList& n) { names = n; update(); }

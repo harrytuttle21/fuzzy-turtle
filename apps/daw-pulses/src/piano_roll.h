@@ -47,6 +47,10 @@ public:
     void setSelectMode (bool on) { selectOn = on; if (! on) clearSelection(); }
     bool editMode() const { return editOn; }
     bool selectMode() const { return selectOn; }
+    // lot 4 (08/12) : cadenas ferme : on choisit et on ecoute, rien ne change (ni ajout, ni effacement,
+    // ni deplacement, ni duree, ni velocite, ni fichier MIDI depose)
+    void setLocked (bool on) { locked = on; update(); }
+    bool isLocked() const { return locked; }
     void clearSelection() { sel.clear(); update(); }
     int deleteSelection();                           // renvoie le nombre de notes effacees
     int transpose (int semitones);                   // selection, sinon la derniere note touchee
@@ -132,4 +136,5 @@ private:
     int lastNote = -1;                               // derniere note touchee (transposition sans selection)
     int shownGroup = -1;
     bool editOn = true, selectOn = true;
+    bool locked = false;                              // lot 4
 };

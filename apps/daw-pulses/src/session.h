@@ -141,6 +141,7 @@ struct MultiTrack
     bool mute = false, solo = false;
     bool armed = false;                              // bouton R : prête pour l'ecriture (V6a1)
     int volume = 100;
+    int pan = 64;                                    // lot 3 (08/12) : 0 gauche, 64 centre, 127 droite
     int height = 56;                                 // hauteur de la ligne, reglable (32 a 220)
     QVector<Clip> clips;
 };

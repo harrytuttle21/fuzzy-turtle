@@ -58,6 +58,7 @@ QWidget* MainWindow::buildMulti()
     connect (freeRun, &QCheckBox::toggled, this, [this] (bool on)
     {
         transport->setMultiFollowsSong (! on);
+        transport->updateMultiLoop();                // lot 3
         QSettings().setValue ("multiFreeRun", on);
         statusBar()->showMessage (on ? tr ("Free run: the audio timeline runs straight on")
                                      : tr ("The audio timeline follows the Song"), 2500);
@@ -65,6 +66,15 @@ QWidget* MainWindow::buildMulti()
     head->addWidget (addTrack);
     head->addWidget (snap);
     head->addWidget (freeRun);
+    // lot 3 (08/12) : Loop : le meme interrupteur et la meme zone que la Song, aussi quand le Multi joue seul
+    multiLoopButton = new QPushButton (tr ("Loop"));
+    multiLoopButton->setCheckable (true);
+    multiLoopButton->setFocusPolicy (Qt::NoFocus);
+    multiLoopButton->setToolTip (tr ("Same switch as the Song Loop: the audio timeline starts again at the end of the\n"
+                                     "Song loop zone (no zone: the whole Song), even when the Multi plays alone"));
+    multiLoopButton->setChecked (sequencer.songLoop());
+    connect (multiLoopButton, &QPushButton::clicked, this, [this] (bool on) { setLoopOn (on); });
+    head->addWidget (multiLoopButton);
     // V6i : solo commun (garde dans le projet)
     soloAllBox = new QCheckBox (tr ("Solo affects all"));
     soloAllBox->setFocusPolicy (Qt::NoFocus);
@@ -191,6 +201,22 @@ void MainWindow::connectMulti()
         int entry = -1, row = 0;
         sequencer.songPosition (entry, row);
         return entry;
+    };
+    multiView->trackFxState = [this] (int track)     // lot 3 (08/12) : FX orange / rouge
+    {
+        if (track < 0 || track >= session::State::kMultiFxTracks)
+            return 0;
+        const size_t c = (size_t) session::State::multiFxChain (track);
+        if (state.fxChainOff[c])
+            return 2;
+        int loaded = 0, off = 0;
+        for (size_t k = 0; k < state.fxPath[c].size(); ++k)
+            if (! state.fxPath[c][k].isEmpty())
+            {
+                ++loaded;
+                off += state.fxBypass[c][k] ? 1 : 0;
+            }
+        return loaded > 0 && off == loaded ? 2 : off > 0 ? 1 : 0;   // tous coupes : rouge ; un : orange
     };
     multiView->trackFxName = [this] (int track, int slot)
     {
@@ -406,6 +432,13 @@ void MainWindow::connectMulti()
         statusBar()->showMessage (tr ("%1 : volume %2").arg (state.multi[track].name, MultiView::volumeText (state.multi[track].volume)), 2500);
         if (maschine)
             maschine->updateScreens();
+    });
+    connect (multiView, &MultiView::trackPanChanged, this, [this] (int track, bool)   // lot 3 (08/12)
+    {
+        if (track < 0 || track >= state.multi.size())
+            return;
+        syncMultiTimeline();                         // le moteur recoit le pan (/clip/track)
+        statusBar()->showMessage (tr ("%1 : pan %2").arg (state.multi[track].name, MultiView::panText (state.multi[track].pan)), 2500);
     });
     connect (engine, &EngineLink::multiMeters, multiView, &MultiView::setMeters);
     // V6b : clic sur la regle — la tete de lecture se pose la (et la lecture suit, si elle tourne)
@@ -752,6 +785,20 @@ void MainWindow::syncClips (bool all)
     syncMultiTimeline();
 }
 
+// lot 3 (08/12) : un seul interrupteur Loop pour la Song et le Multi
+void MainWindow::setLoopOn (bool on)
+{
+    sequencer.setSongLoop (on);
+    if (loopButton)
+        loopButton->setChecked (on);
+    if (multiLoopButton)
+        multiLoopButton->setChecked (on);
+    transport->updateMultiLoop();
+    if (multiView)
+        multiView->update();
+    toast (on ? "LOOP ON" : "LOOP OFF");
+}
+
 void MainWindow::syncMultiTimeline()
 {
     // V6b : le moteur garde en permanence la liste des blocs et leur position, pour que le Play
@@ -765,7 +812,7 @@ void MainWindow::syncMultiTimeline()
         if (t < state.multi.size())
         {
             const session::MultiTrack& track = state.multi[t];
-            engine->setClipTrack (t, track.mute || state.multiSilencedByPads(), track.solo, track.volume);   // V6i
+            engine->setClipTrack (t, track.mute || state.multiSilencedByPads(), track.solo, track.volume, track.pan);   // V6i ; lot 3 : pan
             for (const session::Clip& c : track.clips)
                 if (c.slot >= 0 && index < kClipSpots)
                     engine->setClipSpot (t, index++, c.slot, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut);
