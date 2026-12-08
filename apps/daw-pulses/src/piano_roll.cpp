@@ -779,7 +779,9 @@ void PianoRollView::contextMenuEvent (QContextMenuEvent* e)
         update();
         return;
     }
-    emit menuRequested (e->globalPos());             // 03/12 : ailleurs : le menu (Quantize...)
+    // lot 2a (08/12) : le menu (Copy, Cut, Paste here, Delete, Quantize), avec la ligne et la note cliquees
+    const bool onNote = noteAt (e->pos(), row, pitch, edge);
+    emit menuRequested (e->globalPos(), onNote ? row : std::max (0, (int) std::floor (rowAt (e->pos().x()))), onNote ? pitch : -1);
 }
 
 void PianoRollView::wheelEvent (QWheelEvent* e)

@@ -425,6 +425,17 @@ void PatternBar::patternMenu (int index, const QPoint& at)
     menu.addSeparator();
     auto* erase = menu.addAction (index == cur ? tr ("Clear (stays chosen)") : tr ("Delete"));
     erase->setEnabled (exists);
+    // lot 2b (08/12) : le pattern choisi peut aussi etre supprime ; Undo dans le menu
+    QAction* eraseAll = nullptr;
+    if (index == cur)
+    {
+        eraseAll = menu.addAction (tr ("Delete"));
+        eraseAll->setEnabled (exists);
+    }
+    menu.addSeparator();
+    auto* undoP = menu.addAction (tr ("Undo"));
+    undoP->setShortcut (QKeySequence::Undo);
+    undoP->setEnabled (bool (undoAction));
     auto* picked = menu.exec (at);
     if (! picked)
         return;
@@ -433,20 +444,9 @@ void PatternBar::patternMenu (int index, const QPoint& at)
     else if (picked == play)
         exists ? playPattern (g, index) : choosePattern (index);
     else if (picked == copyP)
-    {
-        clipPattern = sequencer.patternAt (g, index);
-        clipPatternName = sequencer.patternName (g, index);
-        clipPatternFull = true;
-        emit message (QString ("PATTERN %1 copied").arg (index + 1));
-    }
+        copyPattern (g, index);
     else if (picked == pasteP)
-    {
-        emit beforeEdit (g, tr ("Paste pattern"));
-        sequencer.setPatternAt (g, index, clipPattern);
-        sequencer.setPatternName (g, index, clipPatternName);
-        emit message (QString ("PASTE > PATTERN %1").arg (index + 1));
-        emit changed();
-    }
+        pastePattern (g, index);
     else if (picked == dupHere || picked == dupNext)
     {
         const int from = picked == dupHere ? cur : index;
@@ -463,40 +463,94 @@ void PatternBar::patternMenu (int index, const QPoint& at)
     }
     else if (picked == rename)
         renamePattern (g, index);
-    else if (picked == erase)
+    else if (picked == erase || picked == eraseAll)
+        erasePattern (g, index, picked == eraseAll);
+    else if (picked == undoP && undoAction)
+        undoAction();
+    refresh (true);
+}
+
+// lot 2b (08/12) : copier / coller un pattern (menu et raccourcis de Pattern select)
+bool PatternBar::copyPattern (int g, int index)
+{
+    if (! sequencer.hasPattern (g, index))
+        return false;
+    clipPattern = sequencer.patternAt (g, index);
+    clipPatternName = sequencer.patternName (g, index);
+    clipPatternFull = true;
+    emit message (QString ("PATTERN %1 copied").arg (index + 1));
+    return true;
+}
+
+bool PatternBar::pastePattern (int g, int index)
+{
+    if (! clipPatternFull)
+        return false;
+    emit beforeEdit (g, tr ("Paste pattern"));
+    sequencer.setPatternAt (g, index, clipPattern);
+    sequencer.setPatternName (g, index, clipPatternName);
+    emit message (QString ("PASTE > PATTERN %1").arg (index + 1));
+    emit changed();
+    refresh (true);
+    return true;
+}
+
+// lot 2b (08/12) : effacer un pattern (confirmation ; scenes prevenues ; annulable). Le pattern choisi :
+// full = faux -> il reste choisi, vide (Clear) ; full = vrai -> supprime, le pattern precedent qui existe
+// devient le pattern choisi (sinon un pattern vide a la place 1)
+void PatternBar::erasePattern (int g, int index, bool full)
+{
+    const int cur = sequencer.currentPattern (g);
+    if (! sequencer.hasPattern (g, index))
+        return;
+    // Confirmation (Cancel par defaut) ; les scenes qui le jouent sont nommees
+    QStringList in;
+    for (int k = 0; k < seq::kPatternSlots; ++k)
     {
-        // Confirmation (Cancel par defaut) ; les scenes qui le jouent sont nommees
-        QStringList in;
-        for (int k = 0; k < seq::kPatternSlots; ++k)
+        const seq::Scene sc = sequencer.scene (k);
+        if (sc.used && sc.pattern[(size_t) g] == index)
         {
-            const seq::Scene sc = sequencer.scene (k);
-            if (sc.used && sc.pattern[(size_t) g] == index)
+            if (sc.locked)
             {
-                if (sc.locked)
-                {
-                    emit message (QString ("Pattern %1 is used by locked scene S%2").arg (index + 1).arg (k + 1));
-                    return;
-                }
-                in << QString ("S%1").arg (k + 1);
+                emit message (QString ("Pattern %1 is used by locked scene S%2").arg (index + 1).arg (k + 1));
+                return;
             }
+            in << QString ("S%1").arg (k + 1);
         }
-        const QString what = QString ("%1 (%2)").arg (index + 1).arg (patternName (sequencer, g, index));
-        if (! confirm (index == cur ? tr ("Clear pattern %1?").arg (what) : tr ("Delete pattern %1?").arg (what),
-                       in.isEmpty() ? QString() : tr ("It is used in %1: those scenes will play nothing for this group.").arg (in.join (", "))))
-            return;
-        emit beforeEdit (g, tr ("Delete pattern"));  // annulable (tous les patterns et les scenes)
-        for (int k = 0; k < seq::kPatternSlots; ++k)
-        {
-            seq::Scene sc = sequencer.scene (k);
-            if (sc.used && sc.pattern[(size_t) g] == index)
-            {
-                sc.pattern[(size_t) g] = seq::kOff;
-                sequencer.setScene (k, sc);
-            }
-        }
-        sequencer.removePattern (g, index);
-        emit changed();
     }
+    const QString what = QString ("%1 (%2)").arg (index + 1).arg (patternName (sequencer, g, index));
+    if (! confirm (index == cur && ! full ? tr ("Clear pattern %1?").arg (what) : tr ("Delete pattern %1?").arg (what),
+                   in.isEmpty() ? QString() : tr ("It is used in %1: those scenes will play nothing for this group.").arg (in.join (", "))))
+        return;
+    emit beforeEdit (g, tr ("Delete pattern"));  // annulable (tous les patterns et les scenes)
+    for (int k = 0; k < seq::kPatternSlots; ++k)
+    {
+        seq::Scene sc = sequencer.scene (k);
+        if (sc.used && sc.pattern[(size_t) g] == index)
+        {
+            sc.pattern[(size_t) g] = seq::kOff;
+            sequencer.setScene (k, sc);
+        }
+    }
+    if (full && index == cur)                        // le choisi : un autre devient le pattern choisi
+    {
+        int other = -1;
+        for (int k = index - 1; k >= 0 && other < 0; --k)
+            if (sequencer.hasPattern (g, k))
+                other = k;
+        if (other < 0 && index > 0)                  // aucun avant : un pattern vide a la place 1
+        {
+            seq::Pattern empty;
+            empty.length = sequencer.patternLength (g);
+            sequencer.setPatternAt (g, 0, empty);
+            sequencer.setPatternName (g, 0, "");
+            other = 0;
+        }
+        if (other >= 0)
+            sequencer.selectPattern (g, other, false);
+    }
+    sequencer.removePattern (g, index);
+    emit changed();
     refresh (true);
 }
 

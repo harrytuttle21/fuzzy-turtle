@@ -3718,6 +3718,8 @@ def handle(st: State, ev: tuple) -> None:
             st.countin = (time.monotonic(), 0)
         elif name == 'play' and st.countin is not None:   # PLAY pendant le decompte : annuler
             st.countin = None
+        elif name == 'play' and not st.playing and nothing_to_play(st):   # lot 2b (comme DAW Pulses)
+            st.toast = ('Select something to play (pattern, scene or song)', time.monotonic() + 2.5)
         elif name == 'play':
             st.playing = not st.playing
             st.step_manual = None                    # en lecture, les pages suivent a nouveau
@@ -4012,6 +4014,16 @@ def apply_pending_scale(st: State, force: bool = False) -> bool:
         st.pending_scale = None
         return True
     return False
+
+
+def nothing_to_play(st: State) -> bool:
+    """Lot 2b (comme DAW Pulses) : rien a jouer (Song vide en mode Song, sinon aucune note dans les
+    patterns choisis) et pas d'enregistrement en cours : PLAY ne lance pas, un message le dit."""
+    if st.recording:
+        return False
+    if st.arr_on:
+        return not st.arrangement
+    return not any(cell for g in GROUPS for row in st.grids[g] for cell in row)
 
 
 def sound_out_volume(st: State, group: str, sound: int) -> int:

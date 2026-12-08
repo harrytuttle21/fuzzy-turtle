@@ -328,12 +328,18 @@ void PatternView::mouseReleaseEvent (QMouseEvent* e)
             selTrack = targetTrack;
         }
     }
+    // lot 2a (08/12) : simple clic (sans glisser, sans Shift) dans une case vide
+    const bool emptyClick = banding && ! moving && bandBase.isEmpty() && ! (e->modifiers() & Qt::ShiftModifier)
+                            && bandRow >= 0 && sequencer.pattern (state.group).rows[(size_t) bandRow][(size_t) bandTrack].empty();
+    const int clickRow = bandRow, clickTrack = bandTrack;
     if (banding && frameRect.width() * frameRect.height() <= 1)
         frameRect = {};                              // un simple clic : pas de zone (pas de trait qui reste)
     dragRow = dragTrack = targetRow = targetTrack = -1;
     moving = banding = false;
     unsetCursor();
     update();
+    if (emptyClick)
+        emit emptyCellClicked (clickRow, clickTrack);
 }
 
 void PatternView::dragEnterEvent (QDragEnterEvent* e)

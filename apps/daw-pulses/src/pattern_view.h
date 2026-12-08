@@ -39,6 +39,7 @@ signals:
     void trackClicked (int track, bool solo);         // en-tete : clic = mute, Shift + clic = solo
     void midiDropped (const QString& path, int sound);   // fichier .mid depose sur une colonne
     void cellClicked (int track);                     // clic dans une case : choisir son son
+    void emptyCellClicked (int row, int track);      // lot 2a : simple clic dans une case vide (mode Edit : une note)
     void cellMenu (int row, int track, const QPoint& globalPos);   // clic droit dans la grille
     void cellDoubleClicked (int row, int track);      // double-clic : options de la note
 

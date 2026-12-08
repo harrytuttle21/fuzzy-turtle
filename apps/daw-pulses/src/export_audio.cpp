@@ -128,8 +128,11 @@ void MainWindow::exportAudio()
     form->addRow (tr ("Format"), format);
     auto* info = new QLabel (tr ("Real-time export: the Song plays while it is written (%1). "
                                  "The metronome is left out. Mute and Solo are respected. "
-                                 "Files go to the project's Exports folder.")
-                                 .arg (rate > 0 ? QString ("%1 Hz").arg (rate, 0, 'f', 0) : tr ("sound card rate")));
+                                 "Files go to %2.")
+                                 .arg (rate > 0 ? QString ("%1 Hz").arg (rate, 0, 'f', 0) : tr ("sound card rate"),
+                                       QSettings().value ("general/exportsDir").toString().isEmpty()
+                                           ? tr ("the project's Exports folder")
+                                           : QSettings().value ("general/exportsDir").toString()));   // lot 2b
     info->setWordWrap (true);
     info->setObjectName ("hint");
     auto* box = new QDialogButtonBox (QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -171,8 +174,11 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
         endRow += rows;
     }
 
-    // Dossier : <projet>.fuzzy/Exports/<nom> <date>
-    const QString base = project.file.isEmpty() ? QDir (projectsDir()).filePath ("Exports")
+    // Dossier : <projet>.fuzzy/Exports/<nom> <date> ; lot 2b (08/12) : ou <Exports Folder>/<nom> <date>
+    // si « Exports Folder » est regle (Preferences > General)
+    const QString exportsDir = QSettings().value ("general/exportsDir").toString();
+    const QString base = ! exportsDir.isEmpty() ? exportsDir
+                       : project.file.isEmpty() ? QDir (projectsDir()).filePath ("Exports")
                                                 : QDir (QFileInfo (project.file).absolutePath()).filePath ("Exports");
     const QString stamp = QDateTime::currentDateTime().toString ("yyyy-MM-dd HH'h'mm'm'ss");
     const QString folder = QDir (base).filePath (fileSafe (QString ("%1 %2%3").arg (project.name, stamp,

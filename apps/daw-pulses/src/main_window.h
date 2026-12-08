@@ -331,7 +331,9 @@ private:
     // V6d1 : vider un ou plusieurs groupes (sons, patterns, volume, nom, effets) ; ask = confirmer a l'ecran
     bool deleteGroups (const QList<int>& groups, bool ask);
     // Ou agissent Cmd+C / X / V : la derniere zone cliquee
-    enum class Area { Pattern, Pads, Groups, Song } lastArea = Area::Pattern;
+    enum class Area { Pattern, Pads, Groups, Song, PatternSelect } lastArea = Area::Pattern;   // lot 2b : PatternSelect
+    int patternSelTarget = -1;                       // lot 2b : pattern clique dans Pattern select (cible des raccourcis)
+    bool patternSelectKeys (QKeyEvent* e);           // lot 2b : Suppr dans Pattern select
     int lastPad = 1;                                 // dernier pad clique (cible de Coller)
     int dupGroup = -1, dupPad = 0;                   // Maschine : DUPLICATE + source + cible
     std::atomic<bool> duplicateHeld { false };
@@ -722,6 +724,10 @@ private:
     void toggleGroup (int group, bool solo);
     void toggleSound (int group, int sound, bool solo);
     void refreshMuteSolo();                          // pads, pattern, mixeur, groupes, Maschine
+    QString sampleStartDir (const char* lastKey) const;   // lot 2b : dossier de depart de la boite des samples
+    QString sessionSampleDir;                        // lot 2b : dernier dossier de samples de cette session
+    bool nothingToPlay() const;                      // lot 2b : rien a jouer (pattern, Song, Multi) et Record coupe
+    bool refusePlay();                               // lot 2b : message « Select something to play » ; vrai = refuse
     void syncSoundVolumes();                         // 08/12 : volume des sons -> moteur (option B)
     std::array<int, 256> sentSoundVolume = [] { std::array<int, 256> a {}; a.fill (1000); return a; }();   // 16 groupes x 16 sons
     bool soundVolumeEngineUp = false;
@@ -747,7 +753,7 @@ private:
     void editLoop (int pad);
     void openGenerate();                             // remplissage aleatoire du son choisi
     void importMidi (const QString& path, int sound);   // fichier .mid -> pattern du groupe
-    void addNoteAtCursor();                          // Entree / appui molette : la note du son choisi
+    void addNoteAtCursor (bool advance = true);      // Entree / appui molette : la note du son choisi (lot 2a : clic, sans avancer)
     void quickVariation();                           // VARIATION : nouveau tirage, derniers reglages
     void cyclePlayMode();                            // SAMPLING : One-shot -> Gate -> Loop
     void toast (const QString& text);                // message 2 s (ecran droit de la Maschine + barre d'etat)
