@@ -150,6 +150,28 @@ FT_TEST_MAIN ("project_paths_test", {
         ft::check (b1 == out + "/plugins/B-01.fzplugin", "plugin B 01 retrouve : " + b1);
     }
 
+    // ------------------------------------------------------------ raccourci dans le chemin
+    ft::section ("Dossier des projets atteint par un raccourci (Mac : /var -> /private/var)");
+    {
+        const QString real = tmp.filePath ("realdir");
+        QDir().mkpath (real);
+        const QString link = tmp.filePath ("linkdir");
+        ft::check (QFile::link (real, link), "raccourci cree");
+        const QString lf = Project::folderFor (link, "LINKED");
+        touchFile (lf + "/plugins/A-05.fzplugin");
+        for (const QString& plugin : { lf + "/plugins/A-05.fzplugin", QFileInfo (lf + "/plugins/A-05.fzplugin").canonicalFilePath() })
+        {
+            session::State st;
+            seq::Sequencer sq;
+            st.samples[(size_t) a5] = plugin;
+            Project q;
+            q.name = "LINKED";
+            q.fromApp (sq, st, 120);
+            q.save (link, err);
+            ft::check (soundSample (readJson (lf + "/project.json"), "A", 5) == "plugins/A-05.fzplugin", "relatif pour " + plugin);
+        }
+    }
+
     // ------------------------------------------------------------ Save As
     ft::section ("Save As : part du dossier des projets, ne change pas le reglage");
     w->state.samples[(size_t) a5].clear();          // sans vrai moteur, un son plugin attendrait 5 s

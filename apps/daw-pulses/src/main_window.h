@@ -721,7 +721,10 @@ private:
     std::atomic<bool> muteHeld { false }, soloHeld { false };
     void toggleGroup (int group, bool solo);
     void toggleSound (int group, int sound, bool solo);
-    void refreshMuteSolo();                          // pads, pattern, mixeur, groupes, Maschine
+    void refreshMuteSolo();
+    void syncPluginVolumes();                        // 08/12 : volume des sons plugins -> moteur
+    std::array<int, 256> sentPluginVolume = [] { std::array<int, 256> a {}; a.fill (-1); return a; }();   // 16 groupes x 16 sons
+    bool pluginVolumeEngineUp = false;                          // pads, pattern, mixeur, groupes, Maschine
     QPushButton* padsUnmute = nullptr;               // « Unmute all » / « Unsolo all »
     QPushButton* padsUnsolo = nullptr;
     QPushButton* multiUnmute = nullptr;              // V6i1 : A/M et A/S des pistes du Multi

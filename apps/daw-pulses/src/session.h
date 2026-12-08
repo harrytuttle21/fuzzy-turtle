@@ -348,11 +348,24 @@ struct State
     {
         return std::clamp (soundPan[(size_t) index (g, sound)] + groupPan[(size_t) std::clamp (g, 0, kGroups - 1)] - 64, 0, 127);
     }
-    // Velocite envoyee au moteur pour un son : x volume du son, du groupe et master
+    // Velocite envoyee au moteur pour un son : x volume du son, du groupe et master.
+    // 08/12 : un son plugin garde la force de frappe jouee ; son volume part au moteur
+    // (pluginVolume, /fuzzy/proto/sound/volume), car beaucoup de plugins ignorent la velocite.
     int outVelocity (int g, int sound, int velocity) const
     {
-        return outVelocity (g, (int) std::lround (velocity * soundVolume[(size_t) index (g, sound)].load() / 100.0));
+        const size_t i = (size_t) index (g, sound);
+        if (pluginSound[i].load())
+            return pluginVolume (g, sound) <= 0 ? 0 : std::clamp (velocity, 1, 127);
+        return outVelocity (g, (int) std::lround (velocity * soundVolume[i].load() / 100.0));
     }
+    // 08/12 : volume d'un son plugin pour le moteur, en pour mille (son x groupe x master ; 1000 = tel quel)
+    int pluginVolume (int g, int sound) const
+    {
+        const double v = soundVolume[(size_t) index (g, sound)].load() / 100.0
+                         * groupVolume[(size_t) std::clamp (g, 0, kGroups - 1)].load() / 100.0 * masterVolume.load() / 100.0;
+        return (int) std::lround (v * 1000.0);
+    }
+    std::array<std::atomic<bool>, kGroups * 16> pluginSound {};   // 08/12 : le son est un plugin (.fzplugin)
     void resetSoundSettings (size_t i)
     {
         soundLabel[i].clear();                       // V6r : pad vide / son par defaut : nom automatique

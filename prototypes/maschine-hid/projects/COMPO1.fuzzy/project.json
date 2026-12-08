@@ -24,7 +24,7 @@
     "format": "fuzzy-proto",
     "groups": {
         "A": {
-            "current": 0,
+            "current": 2,
             "name": "DRUMS",
             "off": false,
             "pan": 64,
@@ -723,7 +723,7 @@
                     "fx": [
                         {
                             "bypass": false,
-                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST.fuzzy/COMPO1.fuzzy/plugins/FX-A-01-1.fzplugin"
+                            "file": "plugins/FX-A-01-1.fzplugin"
                         },
                         {
                         },
@@ -765,7 +765,7 @@
                     "fx": [
                         {
                             "bypass": false,
-                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST.fuzzy/COMPO1.fuzzy/plugins/FX-A-02-1.fzplugin"
+                            "file": "plugins/FX-A-02-1.fzplugin"
                         },
                         {
                         },
@@ -2157,7 +2157,7 @@
                         "release": 300
                     },
                     "name": "S1 - FM8",
-                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST.fuzzy/COMPO1.fuzzy/plugins/B-01.fzplugin"
+                    "sample": "plugins/B-01.fzplugin"
                 },
                 "10": {
                     "synth": "None"
@@ -2205,7 +2205,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 63
+            "volume": 67
         },
         "B2": {
             "current": 0,
@@ -2255,7 +2255,7 @@
             "fx": [
                 {
                     "bypass": false,
-                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST.fuzzy/COMPO1.fuzzy/plugins/FX-C-1.fzplugin"
+                    "file": "plugins/FX-C-1.fzplugin"
                 },
                 {
                 },
@@ -2359,8 +2359,15 @@
                         "mode": "ADSR",
                         "release": 150
                     },
-                    "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/maschine-hid/projects/COMPO1.fuzzy/plugins/C-01.fzplugin",
-                    "synth": "Tone"
+                    "params": [
+                        58,
+                        64,
+                        64,
+                        90
+                    ],
+                    "sample": "plugins/C-01.fzplugin",
+                    "synth": "Tone",
+                    "volume": 58
                 },
                 "10": {
                     "synth": "None"
@@ -2384,7 +2391,14 @@
                     "synth": "None"
                 },
                 "2": {
-                    "synth": "None"
+                    "params": [
+                        24,
+                        64,
+                        64,
+                        90
+                    ],
+                    "synth": "None",
+                    "volume": 24
                 },
                 "3": {
                     "synth": "None"
@@ -2408,7 +2422,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 86
+            "volume": 8
         },
         "C2": {
             "current": 0,
@@ -2764,7 +2778,7 @@
                         "mode": "ADSR",
                         "release": 150
                     },
-                    "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/maschine-hid/projects/COMPO1.fuzzy/plugins/D-01.fzplugin",
+                    "sample": "plugins/D-01.fzplugin",
                     "synth": "None"
                 },
                 "10": {
@@ -2813,7 +2827,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 79
+            "volume": 45
         },
         "D2": {
             "current": 0,
@@ -3389,7 +3403,7 @@
                         "mode": "ADSR",
                         "release": 150
                     },
-                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST.fuzzy/COMPO1.fuzzy/plugins/E-01.fzplugin",
+                    "sample": "plugins/E-01.fzplugin",
                     "synth": "None"
                 },
                 "10": {
@@ -3634,7 +3648,7 @@
                         "mode": "ADSR",
                         "release": 150
                     },
-                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/TEST.fuzzy/COMPO1.fuzzy/plugins/F-01.fzplugin",
+                    "sample": "plugins/F-01.fzplugin",
                     "synth": "None"
                 },
                 "10": {
@@ -4069,6 +4083,6 @@
             "name": ""
         }
     ],
-    "song_mode": false,
+    "song_mode": true,
     "version": 1
 }

@@ -24,11 +24,11 @@
     "format": "fuzzy-proto",
     "groups": {
         "A": {
-            "current": 0,
+            "current": 2,
             "fx": [
                 {
                     "bypass": false,
-                    "file": "/Users/user/Developer/fuzzy-turtle/prototypes/maschine-hid/projects/COMPO1V2.fuzzy/plugins/FX-A-1.fzplugin"
+                    "file": "plugins/FX-A-1.fzplugin"
                 },
                 {
                 },
@@ -735,7 +735,7 @@
                     "fx": [
                         {
                             "bypass": false,
-                            "file": "/Users/user/Developer/fuzzy-turtle/prototypes/maschine-hid/projects/COMPO1V2.fuzzy/plugins/FX-A-01-1.fzplugin"
+                            "file": "plugins/FX-A-01-1.fzplugin"
                         },
                         {
                         },
@@ -802,7 +802,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 109
+            "volume": 105
         },
         "A2": {
             "current": 0,
@@ -851,7 +851,7 @@
             "current": 0,
             "name": "FM8",
             "off": false,
-            "pan": 31,
+            "pan": 20,
             "patterns": [
                 {
                     "cells": [
@@ -2159,7 +2159,7 @@
                     "fx": [
                         {
                             "bypass": false,
-                            "file": "/Users/user/Developer/fuzzy-turtle/prototypes/maschine-hid/projects/COMPO1V2.fuzzy/plugins/FX-B-01-1.fzplugin"
+                            "file": "plugins/FX-B-01-1.fzplugin"
                         },
                         {
                         },
@@ -2169,7 +2169,7 @@
                         }
                     ],
                     "name": "S1 - FM8",
-                    "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/maschine-hid/projects/COMPO1V2.fuzzy/plugins/B-01.fzplugin"
+                    "sample": "plugins/B-01.fzplugin"
                 },
                 "10": {
                     "synth": "None"
@@ -2217,7 +2217,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 100
+            "volume": 0
         },
         "B2": {
             "current": 0,
@@ -2265,7 +2265,7 @@
         "C": {
             "current": 0,
             "name": "SYNTH BA",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -2359,7 +2359,7 @@
                         "mode": "ADSR",
                         "release": 150
                     },
-                    "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/maschine-hid/projects/COMPO1V2.fuzzy/plugins/C-01.fzplugin",
+                    "sample": "plugins/C-01.fzplugin",
                     "synth": "Tone"
                 },
                 "10": {
@@ -2408,7 +2408,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 96
+            "volume": 92
         },
         "C2": {
             "current": 0,
@@ -2456,7 +2456,7 @@
         "D": {
             "current": 0,
             "name": "SYNTH3",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -2764,7 +2764,7 @@
                         "mode": "ADSR",
                         "release": 150
                     },
-                    "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/maschine-hid/projects/COMPO1V2.fuzzy/plugins/D-01.fzplugin",
+                    "sample": "plugins/D-01.fzplugin",
                     "synth": "None"
                 },
                 "10": {
@@ -2861,7 +2861,7 @@
         "E": {
             "current": 0,
             "name": "SYNTH3",
-            "off": true,
+            "off": false,
             "pan": 89,
             "patterns": [
                 {
@@ -3257,7 +3257,7 @@
                         52,
                         90
                     ],
-                    "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/maschine-hid/projects/COMPO1V2.fuzzy/plugins/E-01.fzplugin",
+                    "sample": "plugins/E-01.fzplugin",
                     "volume": 100
                 },
                 "10": {
@@ -3676,7 +3676,7 @@
             "fx": [
                 {
                     "bypass": false,
-                    "file": "/Users/user/Developer/fuzzy-turtle/prototypes/maschine-hid/projects/COMPO1V2.fuzzy/plugins/FX-A2-01-1.fzplugin"
+                    "file": "plugins/FX-A2-01-1.fzplugin"
                 },
                 {
                 },

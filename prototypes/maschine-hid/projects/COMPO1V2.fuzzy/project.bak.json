@@ -2265,7 +2265,7 @@
         "C": {
             "current": 0,
             "name": "SYNTH BA",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
