@@ -250,14 +250,35 @@ public:
     {
         PluginSlot* s = get (slot);
         if (s == nullptr) return false;
+        // 08/12 : une vraie fin de note pour chaque note qui sonne (tenue, Loop SP ou note du pattern
+        // dont la fin etait programmee). Beaucoup de plugins ignorent « All Notes Off » (CC 123) :
+        // avant, la fin programmee etait effacee et la note restait bloquee pour toujours.
+        std::array<bool, 128> off {};
+        for (int n = 0; n < 128; ++n)
+            off[(size_t) n] = s->held[(size_t) n] || s->latched[(size_t) n];
+        for (auto& o : s->offs)
+            if (o.note >= 0) { off[(size_t) o.note] = true; o.note = -1; }
+        for (int n = 0; n < 128; ++n)
+            if (off[(size_t) n])
+                s->midi.addEvent (juce::MidiMessage::noteOff (1, n), 0);
         s->midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
         s->held.fill (false);
         s->latched.fill (false);
-        for (auto& o : s->offs) o.note = -1;
         return true;
     }
 
-    void panic() { for (int i = 0; i < 256; ++i) cut (i); }
+    // Shift + MUTE : tout se tait. En plus des fins de note : pedale relachee (CC 64 = 0) et
+    // « All Sound Off » (CC 120, coupe aussi les queues de son du plugin) (08/12)
+    void panic()
+    {
+        for (int i = 0; i < 256; ++i)
+            if (cut (i))
+                if (PluginSlot* s = get (i))
+                {
+                    s->midi.addEvent (juce::MidiMessage::controllerEvent (1, 64, 0), 0);
+                    s->midi.addEvent (juce::MidiMessage::allSoundOff (1), 0);
+                }
+    }
 
     // 03/12 : Stop du transport : les notes dont la fin etait programmee (notes du pattern) s'arretent
     // maintenant ; les notes tenues aux pads et les Loop SP continuent
