@@ -589,6 +589,9 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     // --- traits parasites (macOS) : nettoyage au demarrage, F12 = diagnostic
     QTimer::singleShot (300, this, [this] { fixSeparators(); update(); });
     QTimer::singleShot (1500, this, [this] { fixSeparators(); update(); });
+    // 08/12 : un panneau ancre qui change de taille (nom de groupe long, bord glisse...) : macOS
+    // laisse parfois l'ancien trait du separateur a l'ecran ; on redessine tout le panneau
+    // (les changements de taille arrivent deja par le filtre de l'application : voir eventFilter)
     auto* diag = new QShortcut (QKeySequence (Qt::Key_F12), this);
     connect (diag, &QShortcut::activated, this, &MainWindow::showDisplayDiagnostics);
 
@@ -1018,10 +1021,10 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         else if (! play && transport->playing())
             stopPressed();
     });
-    // 08/12 : volume des sons plugins -> moteur (seulement ce qui change ; tout au (re)demarrage du moteur)
-    auto* pluginVolumeTimer = new QTimer (this);
-    connect (pluginVolumeTimer, &QTimer::timeout, this, [this] { syncPluginVolumes(); });
-    pluginVolumeTimer->start (40);
+    // 08/12 : volume des sons -> moteur (seulement ce qui change ; tout au (re)demarrage du moteur)
+    auto* soundVolumeTimer = new QTimer (this);
+    connect (soundVolumeTimer, &QTimer::timeout, this, [this] { syncSoundVolumes(); });
+    soundVolumeTimer->start (40);
     auto* clockTimer = new QTimer (this);            // lecture / tempo -> horloge MIDI envoyee
     connect (clockTimer, &QTimer::timeout, this, [this]
     {
@@ -3345,6 +3348,9 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
 
 bool MainWindow::eventFilter (QObject* watched, QEvent* event)
 {
+    if (event->type() == QEvent::Resize)
+        if (auto* dock = qobject_cast<QDockWidget*> (watched); dock && dock->parentWidget() == this)
+            repaintDockSoon();
     if (watched == soundUi.title && event->type() == QEvent::MouseButtonDblClick)   // V6r : renommer le son
     {
         QMetaObject::invokeMethod (this, [this] { renameSound (state.group, state.sound); }, Qt::QueuedConnection);
@@ -4474,25 +4480,26 @@ void MainWindow::toggleSound (int group, int sound, bool solo)
     QMetaObject::invokeMethod (this, [this] { refreshMuteSolo(); }, Qt::QueuedConnection);
 }
 
-// 08/12 : quels sons sont des plugins, et leur volume (son x groupe x master) envoye au moteur.
-// Appele toutes les 40 ms : n'envoie que ce qui a change ; tout, quand le moteur (re)demarre.
-void MainWindow::syncPluginVolumes()
+// 08/12 (option B) : volume de chaque son (son x groupe x master) envoye au moteur, qui l'applique
+// au son produit. Appele toutes les 40 ms : n'envoie que ce qui a change ; tout, au (re)demarrage
+// du moteur (seulement les sons qui ne sont pas a 1000 : le moteur demarre a 1000).
+void MainWindow::syncSoundVolumes()
 {
     const bool running = engine->running();
-    if (! running || ! pluginVolumeEngineUp)
-        sentPluginVolume.fill (-1);
-    pluginVolumeEngineUp = running;
+    if (! running || ! soundVolumeEngineUp)
+        sentSoundVolume.fill (1000);
+    soundVolumeEngineUp = running;
+    if (! running)
+        return;
     for (int g = 0; g < kGroups; ++g)
         for (int s = 1; s <= 16; ++s)
         {
             const size_t i = (size_t) session::State::index (g, s);
-            const bool plugin = plugins::isPluginSound (state.samples[i]);
-            state.pluginSound[i] = plugin;
-            const int v = plugin ? state.pluginVolume (g, s) : 1000;
-            if (running && v != sentPluginVolume[i] && (plugin || sentPluginVolume[i] >= 0))
+            const int v = state.soundOutVolume (g, s);
+            if (v != sentSoundVolume[i])
             {
-                engine->setPluginVolume (g, s, v);
-                sentPluginVolume[i] = v;
+                engine->setSoundVolume (g, s, v);
+                sentSoundVolume[i] = v;
             }
         }
 }
@@ -6845,6 +6852,29 @@ void MainWindow::pickPadDialog (int fg, int fp, int tg, bool)
 }
 
 // ------------------------------------------------------------ affichage : traits parasites (macOS)
+
+// 08/12 : apres un changement de taille d'un panneau ancre : separateurs ranges, puis tout redessine
+// (le panneau, son contenu et la fenetre), une seule fois au tour suivant de la boucle
+void MainWindow::repaintDockSoon()
+{
+    if (dockRepaintQueued)
+        return;
+    dockRepaintQueued = true;
+    QTimer::singleShot (0, this, [this]
+    {
+        dockRepaintQueued = false;
+        fixSeparators();
+        update();
+        for (auto* d : findChildren<QDockWidget*> (QString(), Qt::FindDirectChildrenOnly))
+            if (d->isVisible() && ! d->isFloating())
+            {
+                d->update();
+                for (auto* w : d->findChildren<QWidget*>())
+                    if (w->isVisible())
+                        w->update();
+            }
+    });
+}
 
 void MainWindow::fixSeparators()
 {

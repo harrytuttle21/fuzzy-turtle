@@ -267,11 +267,6 @@ public:
         return true;
     }
 
-    // 08/12 : volume de chaque son plugin (son x groupe x master, 1 = tel quel), envoye par l'appli et le
-    // pilote. Beaucoup de plugins ignorent la force de frappe : le volume agit sur le son produit.
-    struct Volume { std::atomic<float> v { 1.0f }; };
-    std::array<Volume, 256> volume;
-
     // Shift + MUTE : tout se tait. En plus des fins de note : pedale relachee (CC 64 = 0) et
     // « All Sound Off » (CC 120, coupe aussi les queues de son du plugin) (08/12)
     void panic()

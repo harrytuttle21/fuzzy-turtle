@@ -348,24 +348,20 @@ struct State
     {
         return std::clamp (soundPan[(size_t) index (g, sound)] + groupPan[(size_t) std::clamp (g, 0, kGroups - 1)] - 64, 0, 127);
     }
-    // Velocite envoyee au moteur pour un son : x volume du son, du groupe et master.
-    // 08/12 : un son plugin garde la force de frappe jouee ; son volume part au moteur
-    // (pluginVolume, /fuzzy/proto/sound/volume), car beaucoup de plugins ignorent la velocite.
+    // Velocite envoyee au moteur pour un son. 08/12 (option B) : c'est la force de frappe jouee ;
+    // le volume du son, du groupe et master part au moteur a part (soundOutVolume,
+    // /fuzzy/proto/sound/volume) et agit sur le son produit. Volume 0 : pas de note.
     int outVelocity (int g, int sound, int velocity) const
     {
-        const size_t i = (size_t) index (g, sound);
-        if (pluginSound[i].load())
-            return pluginVolume (g, sound) <= 0 ? 0 : std::clamp (velocity, 1, 127);
-        return outVelocity (g, (int) std::lround (velocity * soundVolume[i].load() / 100.0));
+        return soundOutVolume (g, sound) <= 0 ? 0 : std::clamp (velocity, 1, 127);
     }
-    // 08/12 : volume d'un son plugin pour le moteur, en pour mille (son x groupe x master ; 1000 = tel quel)
-    int pluginVolume (int g, int sound) const
+    // 08/12 : volume d'un son pour le moteur, en pour mille (son x groupe x master ; 1000 = tel quel)
+    int soundOutVolume (int g, int sound) const
     {
         const double v = soundVolume[(size_t) index (g, sound)].load() / 100.0
                          * groupVolume[(size_t) std::clamp (g, 0, kGroups - 1)].load() / 100.0 * masterVolume.load() / 100.0;
         return (int) std::lround (v * 1000.0);
     }
-    std::array<std::atomic<bool>, kGroups * 16> pluginSound {};   // 08/12 : le son est un plugin (.fzplugin)
     void resetSoundSettings (size_t i)
     {
         soundLabel[i].clear();                       // V6r : pad vide / son par defaut : nom automatique
@@ -414,13 +410,6 @@ struct State
             hasInstrument[(size_t) i] = i < 16;
             resetSoundSettings ((size_t) i);
         }
-    }
-
-    // Velocite envoyee au moteur : velocite jouee x volume du groupe x master (0 = muet)
-    int outVelocity (int g, int velocity) const
-    {
-        const double v = velocity * groupVolume[(size_t) g].load() / 100.0 * masterVolume.load() / 100.0;
-        return v < 0.5 ? 0 : std::min (127, (int) (v + 0.5));
     }
 };
 
