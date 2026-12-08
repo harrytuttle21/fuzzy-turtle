@@ -323,25 +323,26 @@ class DriverTest(unittest.TestCase):
         self.assertNotIn('multi', a)
         self.assertNotIn('hue', a['groups']['A'])
 
-    # ---- 08/12 : volume des sons plugins
-    def test_plugin_volume(self):
+    # ---- 08/12 : volume des sons (option A : plugins ; option B : tous les sons)
+    def test_sound_volume(self):
         self.st.samples[('A', 5)] = '/x/A-05.fzplugin'
         self.st.samples[('A', 6)] = '/x/snare.wav'
         self.st.sound_vol[('A', 5)] = 50
         self.st.sound_vol[('A', 6)] = 50
         self.st.group_vol['A'] = 50
-        m.sync_plugin_volumes(self.st, force=True)
+        m.sync_sound_volumes(self.st, force=True)
         vols = [s for s in m.SOUND.sent if s[0] == '/fuzzy/proto/sound/volume']
-        self.assertIn(('/fuzzy/proto/sound/volume', 0, 5, 250), vols)
-        self.assertFalse(any(s[1:3] == (0, 6) for s in vols))       # sample : rien
-        self.assertEqual(m.out_vel(self.st, 'A', 5, 100), 100)        # plugin : force de frappe gardee
-        self.assertEqual(m.out_vel(self.st, 'A', 6, 100), 25)         # sample : comme avant
+        self.assertIn(('/fuzzy/proto/sound/volume', 0, 5, 250), vols)       # plugin
+        self.assertIn(('/fuzzy/proto/sound/volume', 0, 6, 250), vols)       # sample aussi
+        self.assertIn(('/fuzzy/proto/sound/volume', 0, 7, 500), vols)       # groupe a 50 %
+        self.assertFalse(any(s[1] == 1 for s in vols))                       # groupe B a 100 % : rien
+        self.assertEqual(m.out_vel(self.st, 'A', 5, 100), 100)               # force de frappe gardee
+        self.assertEqual(m.out_vel(self.st, 'A', 6, 100), 100)
         n = len(m.SOUND.sent)
-        m.sync_plugin_volumes(self.st, force=True)
-        self.assertEqual(len(m.SOUND.sent), n)                        # rien ne change : rien envoye
+        m.sync_sound_volumes(self.st, force=True)
+        self.assertEqual(len(m.SOUND.sent), n)                               # rien ne change : rien envoye
         self.st.sound_vol[('A', 5)] = 0
-        self.assertEqual(m.out_vel(self.st, 'A', 5, 100), 0)          # volume 0 : pas de note
-
+        self.assertEqual(m.out_vel(self.st, 'A', 5, 100), 0)                 # volume 0 : pas de note
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -215,7 +215,7 @@ void EngineLink::setSoundMuted (int group, int sound, bool on) const
     send (fuzzy::osc::message ("/fuzzy/proto/sound/mute", { group, sound, on ? 1 : 0 }));
 }
 
-void EngineLink::setPluginVolume (int group, int sound, int permille) const
+void EngineLink::setSoundVolume (int group, int sound, int permille) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/sound/volume", { group, sound, permille }));
 }

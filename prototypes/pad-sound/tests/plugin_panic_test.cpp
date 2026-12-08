@@ -177,13 +177,34 @@ int main()
         const float full = b.level();
         check (full > 0.1f, "le son plugin sonne");
         // l'appli envoie le volume du son (x groupe x master) en pour mille : 500 = moitie
-        b.eng.rack.volume[(size_t) (Bench::kGroup * 16 + Bench::kPad - 1)].v = 0.5f;
-        b.render (40);                                // le volume glisse (pas de clic)
+        b.eng.setSoundVolume (Bench::kGroup * 16 + Bench::kPad - 1, 0.5f);
+        b.render (2);                                 // le volume glisse sur un bloc (pas de clic)
         const float half = b.level();
         check (std::abs (half - full * 0.5f) < 0.02f, "volume 50 % : niveau divise par 2 (note deja en cours)");
-        b.eng.rack.volume[(size_t) (Bench::kGroup * 16 + Bench::kPad - 1)].v = 0.0f;
-        b.render (40);
+        b.eng.setSoundVolume (Bench::kGroup * 16 + Bench::kPad - 1, 0.0f);
+        b.render (2);
         check (b.level() < 0.001f, "volume 0 : silence");
+    }
+    {
+        std::printf ("\n-- 08/12 option B : volume d'un son de synthese / sample (meme reglage)\n");
+        auto synthLevel = [] (float volBefore, float volAfter)
+        {
+            Bench b;
+            const int slot = Bench::kGroup * 16 + 6 - 1;           // son A 06 : sans sample = synthese
+            b.eng.setSoundVolume (slot, volBefore);
+            PadEvent e { 6, 100, 60, 0 };
+            e.tag = Bench::kGroup;
+            b.q.push (e);
+            b.render (2);
+            b.eng.setSoundVolume (slot, volAfter);
+            b.render (2);
+            return b.level();
+        };
+        const float full = synthLevel (1.0f, 1.0f);
+        check (full > 0.01f, "le son de synthese sonne");
+        check (std::abs (synthLevel (0.5f, 0.5f) / full - 0.5f) < 0.02f, "volume 50 % : niveau divise par 2");
+        check (std::abs (synthLevel (1.0f, 0.5f) / full - 0.5f) < 0.02f, "volume baisse pendant la note : elle baisse aussi");
+        check (synthLevel (1.0f, 0.0f) < 0.0001f, "volume 0 : silence");
     }
     std::printf ("\nplugin_panic_test : %d controles, %d echec(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;

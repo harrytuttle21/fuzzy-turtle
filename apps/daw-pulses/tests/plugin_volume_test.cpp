@@ -1,6 +1,6 @@
-// 08/12 : volume des sons plugins (Mix Sounds, Mixer, master). Beaucoup de plugins ignorent la force
-// de frappe : un son plugin garde la velocite jouee, et son volume part au moteur
-// (/fuzzy/proto/sound/volume : groupe, son, pour mille). Les sons samples ne changent pas.
+// 08/12 : volume des sons (Mix Sounds, Mixer, master). Option A : sons plugins ; option B : tous les sons.
+// La velocite envoyee est la force de frappe jouee ; le volume part au moteur a part
+// (/fuzzy/proto/sound/volume : groupe, son, pour mille) et agit sur le son produit.
 #include "harness.h"
 
 namespace {
@@ -60,25 +60,28 @@ FT_TEST_MAIN ("plugin_volume_test", {
     ft::pad (*w, 5, false, 100, 30);
     ft::check (fake.hits (5).empty(), "aucune note envoyee");
 
-    ft::section ("Son sample : comme avant (le volume reduit la force de frappe)");
+    ft::section ("Option B : un son sample aussi (volume au moteur, force de frappe gardee)");
     w->state.groupVolume[0] = 100;
     w->state.masterVolume = 100;
     w->state.soundVolume[(size_t) a6] = 50;
+    ft::wait (120);
+    ft::check (lastVolume (fake, 0, 6) == 500, QString ("volume envoye pour le sample : %1").arg (lastVolume (fake, 0, 6)));
     fake.clear();
     ft::pad (*w, 6, true, 100, 30);
     ft::pad (*w, 6, false, 100, 30);
-    ft::check (lastHitVelocity (fake, 6) == 50, QString ("velocite du sample : %1 (50 attendu)").arg (lastHitVelocity (fake, 6)));
-    ft::wait (120);
-    ft::check (lastVolume (fake, 0, 6) == -1, "aucun volume moteur pour un son sample");
+    ft::check (lastHitVelocity (fake, 6) == 100, QString ("velocite du sample : %1 (100 = jouee)").arg (lastHitVelocity (fake, 6)));
 
-    ft::section ("Le son n'est plus un plugin : son volume moteur revient a 1000");
+    ft::section ("Au-dessus de 100 % : vraiment plus fort (plus de plafond a la velocite 127)");
+    w->state.soundVolume[(size_t) a6] = 127;
+    w->state.groupVolume[0] = 127;
+    ft::wait (120);
+    ft::check (lastVolume (fake, 0, 6) == 1613, QString ("127 pour cent x 127 pour cent : %1 pour mille").arg (lastVolume (fake, 0, 6)));
+    w->state.soundVolume[(size_t) a6] = 100;
+    w->state.groupVolume[0] = 100;
     w->state.soundVolume[(size_t) a5] = 70;
     ft::wait (120);
-    w->state.samples[(size_t) a5] = "/tmp/none/kick.wav";
-    ft::wait (120);
-    ft::check (lastVolume (fake, 0, 5) == 1000, QString ("volume moteur : %1").arg (lastVolume (fake, 0, 5)));
 
-    ft::section ("Moteur redemarre : tous les volumes des plugins sont renvoyes");
+    ft::section ("Moteur redemarre : les volumes sont renvoyes");
     w->state.samples[(size_t) a5] = "/tmp/none/A-05.fzplugin";
     ft::wait (120);
     w->engine->process.kill();
@@ -89,4 +92,5 @@ FT_TEST_MAIN ("plugin_volume_test", {
     w->engine->process.waitForStarted (2000);
     ft::wait (150);
     ft::check (lastVolume (fake, 0, 5) == 700, QString ("renvoye apres redemarrage : %1").arg (lastVolume (fake, 0, 5)));
+    ft::check (lastVolume (fake, 0, 7) == -1, "les sons a 100 % ne sont pas renvoyes (le moteur demarre a 100 %)");
 })

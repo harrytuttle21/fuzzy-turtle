@@ -765,8 +765,8 @@ private:
 class Engine : public juce::AudioIODeviceCallback
 {
 public:
-    // 08/12 : volume d'un son plugin (0-255), pris en compte au bloc audio suivant
-    void setPluginVolume (int slot, float v) { rack.volume[(size_t) slot].v = v; }
+    // 08/12 : volume d'un son (0-255 ; samples, synthese, plugins), pris en compte au bloc audio suivant
+    void setSoundVolume (int slot, float v) { soundVolume[(size_t) slot].v = v; }
     Engine (EventQueue& q, const SampleBank& b, PluginRack& r) : queue (q), bank (b), rack (r)
     {
         for (int t = 0; t < kMultiTracks; ++t)        // V6b : pistes du Multi, vides et au volume plein
@@ -1091,6 +1091,17 @@ public:
             soundBus[(size_t) snd].getWritePointer (0)[i] += l;
             soundBus[(size_t) snd].getWritePointer (1)[i] += r;
         };
+        // 08/12 : volume de chaque son (son x groupe x master), sur le son produit : il glisse de
+        // l'ancienne valeur a la nouvelle sur ce bloc (pas de clic), y compris pour les notes en cours
+        std::array<float, 256> volFrom = soundLevel, volTo {};
+        for (size_t s = 0; s < 256; ++s)
+            volTo[s] = soundVolume[s].v.load (std::memory_order_relaxed);
+        soundLevel = volTo;
+        const float rampStep = numSamples > 0 ? 1.0f / (float) numSamples : 1.0f;
+        const auto volAt = [&] (int snd, int i)
+        {
+            return volFrom[(size_t) snd] + (volTo[(size_t) snd] - volFrom[(size_t) snd]) * (float) (i + 1) * rampStep;
+        };
         for (int i = 0; i < numSamples; ++i)
         {
             float left = 0, right = 0;
@@ -1103,14 +1114,7 @@ public:
                 const int pg = pluginGroup[(size_t) k];
                 const int psnd = pluginSound[(size_t) k];
                 if (bank.isMutedSound (psnd)) continue;      // V5i : coupe, mais il continue d'avancer
-                // 08/12 : volume du son plugin, qui glisse vers sa valeur (~5 ms, sans clic)
-                float vol = 1.0f;
-                if (psnd >= 0 && psnd < 256)
-                {
-                    float& now = pluginLevel[(size_t) psnd];
-                    now += (rack.volume[(size_t) psnd].v.load (std::memory_order_relaxed) - now) * 0.004f;
-                    vol = now;
-                }
+                const float vol = psnd >= 0 && psnd < 256 ? volAt (psnd, i) : 1.0f;   // 08/12 : volume du son
                 const float l = ps->buffer.getSample (0, i) * ps->gainL * vol;
                 const float r = ps->buffer.getSample (ps->buffer.getNumChannels() > 1 ? 1 : 0, i) * ps->gainR * vol;
                 if (psnd >= 0 && psnd < 256 && fxSound[(size_t) psnd])
@@ -1131,9 +1135,9 @@ public:
                 auto& v = voices[k];
                 if (v.active)
                 {
-                    const float s = v.render (sampleRate);
                     const int vs = v.tag >= 0 && v.tag < 16 && v.pad >= 1 && v.pad <= 16
                                  ? v.tag * 16 + v.pad - 1 : -1;
+                    const float s = v.render (sampleRate) * (vs >= 0 ? volAt (vs, i) : 1.0f);   // 08/12 : volume du son
                     if (vs >= 0 && bank.isMutedSound (vs))
                         continue;                        // V5i : coupe ; la lecture, elle, continue
                     if (vs >= 0 && fxSound[(size_t) vs])
@@ -1373,7 +1377,10 @@ private:
     const SampleBank& bank;
     PluginRack& rack;                                // sons plugins (VST3 / AU)
     std::array<PluginSlot*, 256> activePlugins {};
-    std::array<float, 256> pluginLevel = [] { std::array<float, 256> a {}; a.fill (1.0f); return a; }();   // 08/12 : volume en cours
+    // 08/12 : volume de chaque son (16 groupes x 16 sons ; 1 = tel quel), recu de l'appli / du pilote
+    struct Volume { std::atomic<float> v { 1.0f }; };
+    std::array<Volume, 256> soundVolume;
+    std::array<float, 256> soundLevel = [] { std::array<float, 256> a {}; a.fill (1.0f); return a; }();   // valeur en cours
     std::array<juce::AudioBuffer<float>, 16> groupBus;   // effets : un bus stereo par groupe
     std::array<juce::AudioBuffer<float>, 256> soundBus;  // V5g : un bus par son qui a des effets
     std::array<juce::AudioBuffer<float>, kMultiTracks> multiBus;   // V6b : un bus par piste du Multi
@@ -1646,11 +1653,11 @@ private:
             requests.clipLoads.push_back ({ num (0), str (1) });
             return;
         }
-        if (address == "/fuzzy/proto/sound/volume")   // 08/12 : groupe, son, volume du son plugin en pour mille
+        if (address == "/fuzzy/proto/sound/volume")   // 08/12 : groupe, son, volume du son en pour mille
         {
             const int slot = num (0) * 16 + num (1) - 1;
             if (slot >= 0 && slot < 256)
-                engine.setPluginVolume (slot, juce::jlimit (0, 4000, num (2)) / 1000.0f);
+                engine.setSoundVolume (slot, juce::jlimit (0, 4000, num (2)) / 1000.0f);
             return;
         }
         if (address == "/fuzzy/proto/sound/mute")     // V5i : groupe, son, 1 = coupe (Mute / Solo)

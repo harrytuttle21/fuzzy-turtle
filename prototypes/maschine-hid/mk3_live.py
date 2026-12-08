@@ -600,7 +600,7 @@ class State:
         self.sent_fx: dict = {}                # (chaine, effet) -> (fichier, bypass) deja envoye
         self.sent_fx_off: dict = {}            # V5d : chaines deja envoyees
         self.sent_muted: dict = {}             # V5i : sons coupes deja envoyes au moteur
-        self.sent_plugin_volume: dict = {}     # 08/12 : volume des sons plugins deja envoye au moteur
+        self.sent_sound_volume: dict = {}      # 08/12 : volume des sons deja envoye au moteur
         self.next_volume_sync = 0.0
         self.browse = None                     # PLUG-IN : liste ouverte ('kit' / 'synth' / None)
         self.kit_sel = 0
@@ -2020,9 +2020,9 @@ def engine_sync(st: State, keep_output: bool) -> None:
     st.sent_fx = {}
     st.sent_fx_off = {}
     st.sent_muted = {}
-    st.sent_plugin_volume = {}                         # 08/12
+    st.sent_sound_volume = {}                          # 08/12
     sync_samples(st)
-    sync_plugin_volumes(st, force=True)
+    sync_sound_volumes(st, force=True)
     st.engine_synced = True
     threading.Thread(target=scan_card_types, args=(st,), daemon=True).start()
 
@@ -4014,39 +4014,31 @@ def apply_pending_scale(st: State, force: bool = False) -> bool:
     return False
 
 
-def is_plugin_sound(st: State, group: str, sound: int) -> bool:
-    return str(st.samples.get((group, sound), '')).lower().endswith('.fzplugin')
-
-
-def plugin_volume(st: State, group: str, sound: int) -> int:
-    """08/12 : volume d'un son plugin pour le moteur, en pour mille (son x groupe x master)."""
+def sound_out_volume(st: State, group: str, sound: int) -> int:
+    """08/12 : volume d'un son pour le moteur, en pour mille (son x groupe x master ; 1000 = tel quel)."""
     return round(st.sound_vol[(group, sound)] / 100 * st.group_vol[group] / 100 * st.master / 100 * 1000)
 
 
 def out_vel(st: State, group: str, sound: int, vel: int) -> int:
-    """Velocite envoyee au moteur, apres volumes du son, du groupe et master.
-    08/12 (comme DAW Pulses) : un son plugin garde la force de frappe ; son volume part au moteur
-    (sync_plugin_volumes), car beaucoup de plugins ignorent la velocite."""
-    if is_plugin_sound(st, group, sound):
-        return 0 if plugin_volume(st, group, sound) <= 0 else max(1, min(127, vel))
-    v = vel * st.sound_vol[(group, sound)] / 100 * st.group_vol[group] / 100 * st.master / 100
-    return max(0, min(127, round(v)))
+    """Velocite envoyee au moteur. 08/12 (comme DAW Pulses, option B) : la force de frappe jouee ;
+    le volume du son, du groupe et master part au moteur a part (sync_sound_volumes) et agit sur le
+    son produit. Volume 0 : pas de note."""
+    return 0 if sound_out_volume(st, group, sound) <= 0 else max(1, min(127, vel))
 
 
-def sync_plugin_volumes(st: State, force: bool = False) -> None:
-    """08/12 : volume des sons plugins -> moteur ; seulement ce qui change (au plus toutes les 40 ms)."""
+def sync_sound_volumes(st: State, force: bool = False) -> None:
+    """08/12 : volume de chaque son -> moteur ; seulement ce qui change (au plus toutes les 40 ms).
+    Le moteur demarre a 1000 : apres un (re)demarrage, seuls les sons differents sont envoyes."""
     now = time.monotonic()
     if not force and now < st.next_volume_sync:
         return
     st.next_volume_sync = now + 0.04
     for g in GROUPS:
         for snd in range(1, 17):
-            plugin = is_plugin_sound(st, g, snd)
-            v = plugin_volume(st, g, snd) if plugin else 1000
-            sent = st.sent_plugin_volume.get((g, snd))
-            if v != sent and (plugin or sent is not None):
+            v = sound_out_volume(st, g, snd)
+            if v != st.sent_sound_volume.get((g, snd), 1000):
                 SOUND.send('/fuzzy/proto/sound/volume', GROUPS.index(g), snd, v)
-                st.sent_plugin_volume[(g, snd)] = v
+                st.sent_sound_volume[(g, snd)] = v
 
 
 def nr_interval(st: State) -> float:
@@ -6333,7 +6325,7 @@ def main() -> int:
                 if tick(st):
                     events.put(('redraw',))
                 repeat_tick(st)
-                sync_plugin_volumes(st)              # 08/12 : volume des sons plugins
+                sync_sound_volumes(st)               # 08/12 : volume des sons
             time.sleep(0.001)
 
     threads = [threading.Thread(target=reader, daemon=True), threading.Thread(target=player, daemon=True),

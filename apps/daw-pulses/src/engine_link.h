@@ -71,7 +71,7 @@ public:
     void setSample (int group, int sound, const QString& path, int rootNote, int maxSeconds = 30) const;
     void setAudioMode (int group, int sound, bool on) const;   // V5f : lecture du fichier entier
     void setSoundMuted (int group, int sound, bool on) const;  // V5i : coupe pendant la lecture
-    void setPluginVolume (int group, int sound, int permille) const;   // 08/12 : volume d'un son plugin
+    void setSoundVolume (int group, int sound, int permille) const;   // 08/12 : volume d'un son (1000 = tel quel)
     void loadClip (int slot, const QString& file) const;       // V6a : bloc Multi ("" = liberer)
     // V6b : lecture des blocs du Multi. La timeline est en secondes et ne reboucle pas.
     void setClipSpot (int track, int index, int slot, double start, double fileIn = 0, double keep = 0,
