@@ -345,7 +345,11 @@ private:
     int groupPressIndex = -1;
     bool editMode = false;                           // Pattern : Entree / Suppr ajoutent, effacent
     QPushButton* editButton = nullptr;
+    // lot 4 : rollEditButton = le cadenas du Piano Roll (Roll, Steps, Track) ; coche = ouvert (Edit)
     QPushButton *rollEditButton = nullptr, *rollSelectButton = nullptr;   // Piano Roll : Edit / Select
+    bool rollLocked() const;                          // lot 4 : cadenas du Piano Roll ferme
+    bool refuseRollLocked();                          // lot 4 : cadenas ferme : message, vrai
+    void setRollLock (bool open);                     // lot 4 : les 3 affichages + reglage
     QPushButton* padModeButton = nullptr;            // sous les pads : Keyboard Mode / Pad Mode
     QCheckBox* reverseBox = nullptr;                 // onglet Sound : sample a l'envers
     std::array<int, session::kGroups * 16> sentReverse {};   // deja envoye au moteur (-1 = jamais)
@@ -404,6 +408,16 @@ private:
     std::array<int, 8> nrStepAcc {};
     void nrStepsKnob (int index, int delta);
     void nrStepPad (int pad, bool down);
+    // lot 4 (08/12) : mode STEP de la Maschine (bouton STEP)
+    std::atomic<bool> stepMode { false };
+    int stepManualPage = -1;                         // < > : page choisie (-1 : suit la lecture / le curseur)
+    int stepPlayRow = -1;                            // ligne qui joue dans le pattern du groupe (-1 : arret)
+    static int stepOfPad (int pad);                  // pad 13 = pas 1 (en haut a gauche)
+    int stepPage() const;
+    QList<int> stepNotes() const;                    // note (ou accord) posee par un pad
+    void setStepMode (bool on);
+    void stepPad (int pad, int velocity);
+    void paintStepScreen (fuzzy::control::Canvas& left, const QColor& acc) const;
     bool nrScreenButton (const QString& name);
     void paintArpSteps (fuzzy::control::Canvas& left) const;
     void paintArpPage (fuzzy::control::Canvas& left) const;   // V6s : page ARP du son choisi
@@ -561,6 +575,8 @@ private:
     QPushButton* songButton = nullptr;               // SONG (vue Song) et son reflet dans le Transport
     QPushButton* songTransportButton = nullptr;
     QPushButton* loopButton = nullptr;
+    QPushButton* multiLoopButton = nullptr;            // lot 3 : Loop du Multi (meme interrupteur)
+    void setLoopOn (bool on);                          // lot 3 : Song + Multi + moteur
     void songEdit (const QString& label, const std::function<void (std::vector<seq::SongEntry>&)>& change);
     void setSongMode (bool on);
     void addSongScene (int scene, int before);      // -1 : apres l'entree choisie
@@ -733,6 +749,7 @@ private:
     bool soundVolumeEngineUp = false;
     void repaintDockSoon();                          // 08/12 : trait noir apres un panneau redimensionne
     bool dockRepaintQueued = false;
+
     QPushButton* padsUnmute = nullptr;               // « Unmute all » / « Unsolo all »
     QPushButton* padsUnsolo = nullptr;
     QPushButton* multiUnmute = nullptr;              // V6i1 : A/M et A/S des pistes du Multi

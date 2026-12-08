@@ -341,6 +341,31 @@ QRectF MultiView::faderRect (int track) const
     return { h.left() + 10, y, h.width() - 10 - 20, 8 };
 }
 
+// lot 3 (08/12) : petit bouton rond de pan, sur la ligne M S R FX
+QRectF MultiView::panRect (int track) const
+{
+    const QRectF fx = buttonRect (track, 3);
+    return { fx.right() + 6, fx.top(), 18, 18 };
+}
+
+QString MultiView::panText (int pan)
+{
+    const int d = pan - 64;
+    return d == 0 ? QString ("C") : d < 0 ? QString ("L%1").arg (-d) : QString ("R%1").arg (d);
+}
+
+void MultiView::setPanBy (int track, double dy)
+{
+    if (track < 0 || track >= trackCount())
+        return;
+    const int v = std::clamp (panPressValue + (int) std::lround (-dy * 1.0), 0, 127);   // 1 px = 1 cran
+    if (v == st.multi[track].pan)
+        return;
+    st.multi[track].pan = v;
+    update (headerRect (track).toAlignedRect());
+    emit trackPanChanged (track, false);
+}
+
 QRectF MultiView::meterRect (int track) const
 {
     const QRectF h = headerRect (track);
@@ -363,6 +388,15 @@ void MultiView::setVolumeAt (int track, double x)
 void MultiView::mouseDoubleClickEvent (QMouseEvent* e)
 {
     const int t = trackAt (e->position().y());
+    if (t >= 0 && panRect (t).adjusted (-2, -2, 2, 2).contains (e->position()))   // lot 3 : pan au centre
+    {
+        st.multi[t].pan = 64;
+        panTrack = -1;
+        update();
+        emit trackPanChanged (t, true);
+        emit changed();
+        return;
+    }
     if (t >= 0 && ! faderRect (t).isEmpty() && faderRect (t).adjusted (-4, -5, 4, 5).contains (e->position()))
     {
         st.multi[t].volume = 100;                            // double-clic : volume normal
@@ -595,10 +629,30 @@ void MultiView::paintEvent (QPaintEvent*)
             g.setBrush (on ? (k == 0 ? QColor (42, 76, 140) : k == 1 ? QColor (232, 192, 64) : QColor (200, 60, 60))
                            : QColor (26, 26, 32));
             g.drawRoundedRect (b, 3, 3);
+            const int fxState = k == 3 && fxCount > 0 && trackFxState ? trackFxState (t) : 0;   // lot 3
             g.setPen (on ? (k == 1 ? QColor (15, 15, 15) : QColor (232, 238, 248))
+                         : fxState == 2 ? QColor (235, 70, 60)                     // tous coupes : rouge
+                         : fxState == 1 ? QColor (252, 140, 40)                    // un en Bypass : orange
                          : k == 3 && fxCount > 0 ? QColor (150, 190, 230) : QColor (150, 150, 158));
             g.drawText (b, Qt::AlignCenter, k == 0 ? "M" : k == 1 ? "S" : k == 2 ? "R"
                                           : fxCount > 0 ? QString ("FX %1").arg (fxCount) : QString ("FX"));
+        }
+        {                                                    // lot 3 : bouton rond de pan
+            const QRectF pr = panRect (t);
+            const double a = (tr.pan - 64) / 64.0 * 135.0;   // -135 (gauche) a +135 degres (droite)
+            g.setPen (QPen (QColor (60, 60, 70), 1));
+            g.setBrush (t == panTrack ? QColor (44, 44, 54) : QColor (26, 26, 32));
+            g.drawEllipse (pr.adjusted (1, 1, -1, -1));
+            if (tr.pan != 64)                                // arc du centre vers la position
+            {
+                g.setPen (QPen (QColor (96, 136, 210), 2));
+                g.setBrush (Qt::NoBrush);
+                g.drawArc (pr.adjusted (2, 2, -2, -2), 90 * 16, (int) std::lround (-a * 16));
+            }
+            const QPointF c = pr.center();
+            const double rad = (90.0 - a) * 3.14159265358979 / 180.0;
+            g.setPen (QPen (QColor (225, 228, 236), 2, Qt::SolidLine, Qt::RoundCap));
+            g.drawLine (c, c + QPointF (std::cos (rad) * 6.5, -std::sin (rad) * 6.5));
         }
         if (const QRectF fr = faderRect (t); ! fr.isEmpty())   // V6g : fader de volume (100 = trait)
         {
@@ -708,6 +762,14 @@ void MultiView::mousePressEvent (QMouseEvent* e)
         return;
     }
     const int t = trackAt (e->position().y());
+    if (t >= 0 && e->button() == Qt::LeftButton && panRect (t).adjusted (-2, -2, 2, 2).contains (e->position()))
+    {   // lot 3 : bouton de pan : glisser vers le haut / le bas
+        panTrack = t;
+        panPressY = e->position().y();
+        panPressValue = st.multi[t].pan;
+        update (headerRect (t).toAlignedRect());
+        return;
+    }
     if (t >= 0 && e->button() == Qt::LeftButton && ! faderRect (t).isEmpty()
         && faderRect (t).adjusted (-4, -5, 4, 5).contains (e->position()))
     {   // V6g : fader de volume
@@ -825,7 +887,8 @@ void MultiView::mouseMoveEvent (QMouseEvent* e)
         bool grab = false;
         if (const int ht = trackAt (e->position().y()); ht >= 0 && e->position().x() < kHeader)
         {
-            grab = ! faderRect (ht).adjusted (-4, -5, 4, 5).contains (e->position());
+            grab = ! faderRect (ht).adjusted (-4, -5, 4, 5).contains (e->position())
+                   && ! panRect (ht).adjusted (-2, -2, 2, 2).contains (e->position());   // lot 3
             for (int k = 0; k < 4 && grab; ++k)
                 grab = ! buttonRect (ht, k).contains (e->position());
         }
@@ -836,6 +899,11 @@ void MultiView::mouseMoveEvent (QMouseEvent* e)
     if (volumeTrack >= 0)                                    // V6g : fader tire
     {
         setVolumeAt (volumeTrack, e->position().x());
+        return;
+    }
+    if (panTrack >= 0)                                       // lot 3 : bouton de pan tire
+    {
+        setPanBy (panTrack, e->position().y() - panPressY);
         return;
     }
     if (fadeTrack >= 0)                                      // V6f : fondu en cours de reglage
@@ -912,6 +980,15 @@ void MultiView::mouseReleaseEvent (QMouseEvent*)
             emit trackMoved (from, to);
             emit changed();
         }
+        return;
+    }
+    if (panTrack >= 0)                                       // lot 3 : bouton de pan relache
+    {
+        const int t = panTrack;
+        panTrack = -1;
+        update (headerRect (t).toAlignedRect());
+        emit trackPanChanged (t, true);
+        emit changed();
         return;
     }
     if (volumeTrack >= 0)                                    // V6g : fader relache

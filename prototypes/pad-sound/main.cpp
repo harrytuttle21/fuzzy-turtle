@@ -772,6 +772,7 @@ public:
         for (int t = 0; t < kMultiTracks; ++t)        // V6b : pistes du Multi, vides et au volume plein
         {
             trackGain[(size_t) t].store (1.0f);
+            trackPan[(size_t) t].store (0.5f);           // lot 3 : au centre
             for (int k = 0; k < kSpots; ++k)
                 spotSlot[(size_t) t][(size_t) k].store (-1);
         }
@@ -876,12 +877,13 @@ public:
         for (int k = 0; k < kSpots; ++k)
             spotSlot[(size_t) track][(size_t) k].store (-1);
     }
-    void setTrack (int track, bool mute, bool solo, float gain)
+    void setTrack (int track, bool mute, bool solo, float gain, float pan = 0.5f)
     {
         if (track < 0 || track >= kMultiTracks) return;
         trackMute[(size_t) track].store (mute);
         trackSolo[(size_t) track].store (solo);
         trackGain[(size_t) track].store (std::clamp (gain, 0.0f, 2.0f));
+        trackPan[(size_t) track].store (std::clamp (pan, 0.0f, 1.0f));   // lot 3 : 0 gauche, 0,5 centre, 1 droite
     }
     void playClips (double fromSeconds)
     {
@@ -889,6 +891,13 @@ public:
         clipsOn.store (true);
     }
     void stopClips() { clipsOn.store (false); }
+    // lot 3 (08/12) : boucle du Multi quand il ne suit pas la Song (zone de boucle de la Song, en s) ;
+    // to <= from : pas de boucle
+    void setClipLoop (double from, double to)
+    {
+        clipLoopFrom.store (from);
+        clipLoopTo.store (to);
+    }
 
     void audioDeviceStopped() override {}
 
@@ -1276,11 +1285,18 @@ public:
                 float* mr = multiBus[(size_t) t].getWritePointer (1);
                 if (fxMulti[(size_t) t])
                     rack.processChain (PluginRack::multiChain (t), ml, mr, numSamples);
+                // lot 3 (08/12) : pan de la piste, apres ses effets (comme une table de mixage) ; il glisse
+                // de l'ancienne valeur a la nouvelle sur ce bloc (pas de clic)
+                const float panFrom = trackPanNow[(size_t) t], panTo = trackPan[(size_t) t].load();
+                trackPanNow[(size_t) t] = panTo;
                 float peak = 0;
                 for (int i = 0; i < numSamples; ++i)
                 {
                     if (! std::isfinite (ml[i])) ml[i] = 0;   // un effet qui deraille ne casse pas tout
                     if (! std::isfinite (mr[i])) mr[i] = 0;
+                    const float p = panFrom + (panTo - panFrom) * (float) (i + 1) / (float) numSamples;
+                    ml[i] *= std::min (1.0f, 2.0f * (1.0f - p));   // meme loi que le pan des sons
+                    mr[i] *= std::min (1.0f, 2.0f * p);
                     masterL[i] += ml[i];
                     masterR[i] += mr[i];
                     peak = std::max (peak, std::max (std::abs (ml[i]), std::abs (mr[i])));
@@ -1341,7 +1357,13 @@ public:
                     raiseMeter (soundMeters[(size_t) vs], voicePeak[k]);
             }
         if (clipsOn.load())                              // V6b : la timeline avance d'un bloc
-            clipPos.store (clipFrom + blockSeconds);
+        {
+            double next = clipFrom + blockSeconds;
+            const double lf = clipLoopFrom.load(), lt = clipLoopTo.load();
+            if (lt > lf && lf >= 0 && clipFrom < lt && next >= lt)   // lot 3 : boucle du Multi
+                next = lf + (next - lt);
+            clipPos.store (next);
+        }
     }
     // V5f : sons en Audio SP arrives au bout (lus et remis a zero par le fil principal)
     std::array<std::atomic<bool>, 256> audioEnded {};
@@ -1393,8 +1415,11 @@ private:
     std::array<std::array<std::atomic<double>, kSpots>, kMultiTracks> spotFadeOut {};
     std::array<std::atomic<bool>, kMultiTracks> trackMute {}, trackSolo {};
     std::array<std::atomic<float>, kMultiTracks> trackGain {};
+    std::array<std::atomic<float>, kMultiTracks> trackPan {};   // lot 3 : 0,5 = centre (pose dans le constructeur)
+    std::array<float, kMultiTracks> trackPanNow = [] { std::array<float, kMultiTracks> a {}; a.fill (0.5f); return a; }();
     std::atomic<bool> clipsOn { false };                 // lecture des blocs en cours
     std::atomic<double> clipPos { 0 };                   // position de la timeline, en secondes
+    std::atomic<double> clipLoopFrom { -1 }, clipLoopTo { -1 };   // lot 3 : boucle du Multi (s)
     std::array<std::atomic<bool>, 256> soundBusReady {};
     juce::AudioBuffer<float> masterBus, postBus;          // master (avant / apres ses effets : metronome)
     juce::AudioBuffer<float> exportMix, exportSilence;    // V6j : sortie a ecrire ; piste muette
@@ -1622,12 +1647,14 @@ private:
                                 flt (4, 0), flt (5, 0), flt (6, 0), flt (7, 0));   // V6f : + fondus (s)
             else if (address == "/fuzzy/proto/clip/clear")        // piste : toutes ses places videes
                 engine.clearSpots (num (0));
-            else if (address == "/fuzzy/proto/clip/track")        // piste, mute, solo, volume (1 = plein)
-                engine.setTrack (num (0), num (1) != 0, num (2) != 0, flt (3, 1));
+            else if (address == "/fuzzy/proto/clip/track")        // piste, mute, solo, volume (1 = plein), pan (lot 3 : 0-1)
+                engine.setTrack (num (0), num (1) != 0, num (2) != 0, flt (3, 1), flt (4, 0.5f));
             else if (address == "/fuzzy/proto/clip/play")         // depart a cette position (s)
                 engine.playClips (flt (0, 0));
             else if (address == "/fuzzy/proto/clip/stop")
                 engine.stopClips();
+            else if (address == "/fuzzy/proto/clip/loop")         // lot 3 : debut, fin (s) ; fin <= debut : aucune
+                engine.setClipLoop (flt (0, -1), flt (1, -1));
             return;
         }
         // V6j : export WAV en temps reel. start : bits, puis 33 chemins (mix, 16 groupes, 16 pistes ;

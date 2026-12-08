@@ -77,9 +77,10 @@ public:
     void setClipSpot (int track, int index, int slot, double start, double fileIn = 0, double keep = 0,
                       double fadeIn = 0, double fadeOut = 0) const;   // slot -1 = place vide ; V6e : rognage ; V6f : fondus
     void clearClipSpots (int track) const;
-    void setClipTrack (int track, bool mute, bool solo, int volume) const;   // volume 0-100
+    void setClipTrack (int track, bool mute, bool solo, int volume, int pan = 64) const;   // volume 0-100 ; lot 3 : pan 0-127
     void playClips (double fromSeconds) const;
     void stopClips() const;
+    void setClipLoop (double from, double to) const;   // lot 3 : boucle du Multi seul (s) ; to <= from : aucune
     // Boucle d'un son (debut et fin en fractions du fichier) ; forme d'onde pour l'editeur
     void setLoop (int group, int sound, bool on, float start, float end) const;
     void requestPeaks (int group, int sound) const;

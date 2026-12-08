@@ -8,6 +8,7 @@
 #include <QObject>
 
 #include <atomic>
+#include <mutex>
 #include <thread>
 
 class EngineLink;
@@ -56,6 +57,11 @@ public:
     void setStopAtSongRow (int row) { stopSongRow = row; reachedEnd = false; }
     bool reachedSongEnd() const { return reachedEnd; }
     bool multiFollowsSong() const { return multiFollow; }
+    // lot 3 (08/12) : boucle du Multi quand il joue seul (pas cale sur la Song) : meme interrupteur
+    // Loop et meme zone que la Song (sans zone : toute la Song). Recalculee au Play et a chaque ligne ;
+    // l'interface l'appelle aussi apres un changement. from / to en secondes (-1 : pas de boucle).
+    void updateMultiLoop();
+    void multiLoop (double& from, double& to) const { from = loopFrom; to = loopTo; }
 
 signals:
     void beat (int beatInBar);                   // 0-3, dans la tache de l'interface
@@ -81,6 +87,8 @@ private:
     std::atomic<double> multiBase { 0 };         // V6b : position de la timeline au dernier depart
     std::atomic<long long> multiStartNs { 0 };   // heure de ce depart (steady_clock)
     std::atomic<bool> multiFollow { true };      // V6h
+    std::atomic<double> loopFrom { -1 }, loopTo { -1 };   // lot 3 : boucle du Multi seul (s)
+    std::mutex loopLock;                         // lot 3 : updateMultiLoop depuis 2 taches
     std::atomic<int> stopSongRow { -1 };         // V6j
     std::atomic<bool> reachedEnd { false };
     std::atomic<long long> currentRowStartNs { 0 };   // heure de la ligne en cours (steady_clock)

@@ -237,10 +237,17 @@ void EngineLink::clearClipSpots (int track) const
     send (fuzzy::osc::message ("/fuzzy/proto/clip/clear", { track }));
 }
 
-void EngineLink::setClipTrack (int track, bool mute, bool solo, int volume) const
+// lot 3 : 0 -> 0, 64 -> 0,5 (centre exact), 127 -> 1
+static double panToEngine (int pan)
+{
+    pan = std::clamp (pan, 0, 127);
+    return pan <= 64 ? pan / 128.0 : 0.5 + (pan - 64) / 126.0;
+}
+
+void EngineLink::setClipTrack (int track, bool mute, bool solo, int volume, int pan) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/clip/track",
-                               { track, mute ? 1 : 0, solo ? 1 : 0, volume / 100.0 }));
+                               { track, mute ? 1 : 0, solo ? 1 : 0, volume / 100.0, panToEngine (pan) }));
 }
 
 void EngineLink::playClips (double fromSeconds) const
@@ -251,6 +258,11 @@ void EngineLink::playClips (double fromSeconds) const
 void EngineLink::stopClips() const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/clip/stop"));
+}
+
+void EngineLink::setClipLoop (double from, double to) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/loop", { from, to }));
 }
 
 void EngineLink::setLoop (int group, int sound, bool on, float start, float end) const

@@ -15,10 +15,15 @@ public:
 
     void setPlayRow (int row) { playRow = row; update(); }
     void setPlaying (bool p) { playing = p; update(); }
+    void setEditMode (bool on) { editOn = on; }      // lot 3 : clic sur un pas = l'enlever
+    bool editMode() const { return editOn; }
+    void setLocked (bool on) { locked = on; update(); }   // lot 4 : cadenas ferme : choisir seulement
+    bool isLocked() const { return locked; }
     QSize minimumSizeHint() const override { return { 300, 120 }; }
 
 signals:
     void addRequested (int row);                      // clic sur un pas vide : une note
+    void removeRequested (int row);                   // lot 3 : mode Edit, clic sur un pas : l'enlever
     void cellMenu (int row, int track, const QPoint& globalPos);
     void cellDoubleClicked (int row, int track);      // double-clic sur une note : ses options
     void valueWheel (int row, int steps);             // molette sur une note : velocite
@@ -53,4 +58,6 @@ private:
     int anchorRow = -1;                              // derniere note cliquee (Shift + clic = plage)
     void publish();                                  // selection changee : redessiner + compter
     bool playing = false;
+    bool editOn = false;                              // lot 3 : bouton Edit du mode Steps
+    bool locked = false;                              // lot 4
 };
