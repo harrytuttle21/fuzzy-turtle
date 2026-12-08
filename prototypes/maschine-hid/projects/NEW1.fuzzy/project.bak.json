@@ -1,5 +1,5 @@
 {
-    "bpm": 90,
+    "bpm": 96,
     "format": "fuzzy-proto",
     "groups": {
         "A": {
@@ -232,7 +232,7 @@
         "C": {
             "current": 0,
             "name": "DJRIDOO",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
             ],
@@ -339,7 +339,7 @@
         "D": {
             "current": 0,
             "name": "VOCALS",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
             ],
@@ -453,6 +453,12 @@
                         [
                             0,
                             0,
+                            62,
+                            100
+                        ],
+                        [
+                            16,
+                            0,
                             60,
                             100
                         ]
@@ -464,7 +470,7 @@
             ],
             "sounds": {
                 "1": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/FULL ENSEMBLE LOOPS/086_william-bell.aif",
+                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM LOOPS/086_deep_hip_hop.aif",
                     "synth": "None"
                 },
                 "10": {
@@ -495,13 +501,16 @@
                         64,
                         90
                     ],
+                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM LOOPS/100_vocalize-the-groove.aif",
                     "synth": "None",
                     "volume": 94
                 },
                 "3": {
+                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM LOOPS/100_pile-of-junk-clangers.wav",
                     "synth": "None"
                 },
                 "4": {
+                    "sample": "/Volumes/Nvme4TO/Samples1/SAMPLESWAP-SELECTION/DRUM LOOPS/100_big-clanger-1.wav",
                     "synth": "None"
                 },
                 "5": {
@@ -574,6 +583,7 @@
             ],
             "sounds": {
                 "1": {
+                    "sample": "/Volumes/Nvme4TO/Samples1/Samples_download/BeatDelivery_SoulfulSelections_TL/60_Em_TextureMovementDown_TL.wav",
                     "synth": "None"
                 },
                 "10": {
@@ -598,18 +608,27 @@
                     "synth": "None"
                 },
                 "2": {
+                    "sample": "/Volumes/Nvme4TO/Samples1/Samples_download/BD_FreeHip-Hop_TL/QuantumRhythms_TL/84_C#m_Elegant_Chords_And_Vox_TL.wav",
                     "synth": "None"
                 },
                 "3": {
+                    "sample": "/Volumes/Nvme4TO/Samples1/Samples_download/BD_FreeHip-Hop_TL/QuantumRhythms_TL/84_C#m_Moog_Funky_Bassline_TL.wav",
                     "synth": "None"
                 },
                 "4": {
+                    "sample": "/Volumes/Nvme4TO/Samples1/Samples_download/BD_FreeHip-Hop_TL/QuantumRhythms_TL/84_C#m_Soulful_Rhodes_TL.wav",
                     "synth": "None"
                 },
                 "5": {
+                    "envelope": {
+                        "mode": "ONE-SHOT",
+                        "release": 150
+                    },
+                    "sample": "/Volumes/Nvme4TO/Samples1/Samples_download/BD_FreeHip-Hop_TL/EsotericWaves_TL/Roses_Fm_94/94_Fm_Roses_TriangleLead_TL.wav",
                     "synth": "None"
                 },
                 "6": {
+                    "sample": "/Volumes/Nvme4TO/Samples1/Samples_download/BD_FreeHip-Hop_TL/QuantumRhythms_TL/127_Gm_Pusha_T_Arp_TL.wav",
                     "synth": "None"
                 },
                 "7": {
@@ -875,6 +894,28 @@
     "master": 100,
     "name": "NEW1",
     "scenes": [
+        {
+            "groups": {
+                "A": 0,
+                "A2": -1,
+                "B": 0,
+                "B2": -1,
+                "C": 0,
+                "C2": -1,
+                "D": 0,
+                "D2": -1,
+                "E": 0,
+                "E2": -1,
+                "F": -1,
+                "F2": -1,
+                "G": -1,
+                "G2": -1,
+                "H": -1,
+                "H2": -1
+            },
+            "index": 0,
+            "name": ""
+        }
     ],
     "version": 1
 }

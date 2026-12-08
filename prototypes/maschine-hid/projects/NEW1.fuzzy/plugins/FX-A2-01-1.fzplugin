@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<FUZZYPLUGIN name="Voxbox">
+  <PLUGIN name="Voxbox" format="VST3" category="Fx" manufacturer="Soundspot"
+          version="1.0.1" file="/Library/Audio/Plug-Ins/VST3/Voxbox.vst3"
+          uniqueId="7e07c3ca" isInstrument="0" fileTime="16905d68a20" infoUpdateTime="1a2297ee96c"
+          numInputs="2" numOutputs="2" isShell="0" hasARAExtension="0"
+          uid="a9d743ff"/>
+  <STATE>212.VMjLgrL....O+fWarAhckI2bo8la8HRLt.iHfTlai8FYo41Y8HRUTYTK3HxO9.BOVMEUy.Ea0cVZtMEcgQWY9vSREQVZzMzatQmbuwFakImO1fiKt3hKt3hKt3hcqLjKt3hKt3hKtbyJt3hKt3hKt3hZEAkKt3hKt3hK1IUPD4hKt3hKt3BTR4RPt3hKt3hKtnFQP4hKt3hKt3hKYEDQt3hKt3hKt3xMq3hKt3hKtvyKIUDYoQ2Pu4Fcx8FarUlb9vyKVMEUy.Ea0cVZtMEcgQWY9..</STATE>
+</FUZZYPLUGIN>

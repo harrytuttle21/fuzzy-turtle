@@ -12,6 +12,7 @@
 #include <QStandardPaths>
 
 #include <algorithm>
+#include <functional>
 #include <cmath>
 
 namespace {
@@ -433,6 +434,60 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
     return d;
 }
 
+// 08/12 : chemins des fichiers du projet. Sur le disque, un fichier rangé DANS le dossier du projet
+// (plugins/A-01.fzplugin, samples/..., FX-A-1.fzplugin) est écrit en chemin relatif : le projet peut
+// être déplacé ou renommé. En mémoire, les chemins restent complets. Clés concernées : « sample »
+// (sons, instruments, plugins) et « file » (effets, clips du Multi).
+QJsonValue mapPaths (const QJsonValue& v, const std::function<QString (const QString&)>& f)
+{
+    if (v.isArray())
+    {
+        QJsonArray out;
+        for (const QJsonValue& e : v.toArray())
+            out.append (mapPaths (e, f));
+        return out;
+    }
+    if (! v.isObject())
+        return v;
+    QJsonObject o = v.toObject();
+    for (auto it = o.begin(); it != o.end(); ++it)
+    {
+        if ((it.key() == "sample" || it.key() == "file") && it->isString() && ! it->toString().isEmpty())
+            *it = f (it->toString());
+        else if (it->isObject() || it->isArray())
+            *it = mapPaths (*it, f);
+    }
+    return o;
+}
+
+}   // namespace (ferme ici pour les deux fonctions publiques ci-dessous)
+
+QString Project::relativePath (const QString& path, const QString& folder)
+{
+    if (QDir::isRelativePath (path))
+        return path;
+    const QString base = QDir::cleanPath (QDir (folder).absolutePath()) + "/";
+    const QString full = QDir::cleanPath (path);
+    return full.startsWith (base, Qt::CaseInsensitive) ? full.mid (base.size()) : path;
+}
+
+QString Project::absolutePath (const QString& path, const QString& folder)
+{
+    if (QDir::isRelativePath (path))
+        return QDir::cleanPath (QDir (folder).filePath (path));
+    // Ancien projet (chemin complet) déplacé : le fichier n'est plus là ; s'il était rangé dans
+    // un dossier .fuzzy, on le cherche au même endroit du projet ouvert
+    if (QFileInfo::exists (path))
+        return path;
+    const int at = path.lastIndexOf (".fuzzy/", -1, Qt::CaseInsensitive);
+    if (at < 0)
+        return path;
+    const QString moved = QDir::cleanPath (QDir (folder).filePath (path.mid (at + 7)));
+    return QFileInfo::exists (moved) ? moved : path;
+}
+
+namespace {
+
 } // namespace
 
 QJsonObject soundArpToJson (const session::SoundArp& a) { return arpToJson (a); }
@@ -461,7 +516,9 @@ bool Project::load (const QString& path, QString& error)
         error = QCoreApplication::translate ("Project", "Not a Fuzzy project: %1").arg (parse.errorString());
         return false;
     }
-    data = doc.object();
+    // 08/12 : chemins relatifs (dans le dossier du projet) rendus complets ; anciens projets déplacés réparés
+    const QString projectFolder = QFileInfo (path).absolutePath();
+    data = mapPaths (doc.object(), [&] (const QString& p) { return absolutePath (p, projectFolder); }).toObject();
     // Nom : celui du fichier, sinon celui du dossier NOM.fuzzy
     const QString folder = QFileInfo (QFileInfo (path).absolutePath()).completeBaseName();
     name = cleanName (data["name"].toString (folder));
@@ -678,8 +735,11 @@ bool Project::save (const QString& projectsDir, QString& error)
         QFile::remove (folder + "/project.bak.json");
         QFile::copy (path, folder + "/project.bak.json");
     }
+    // 08/12 : les fichiers ranges dans le dossier du projet sont ecrits en chemin relatif
+    const QByteArray disk = QJsonDocument (mapPaths (data, [&] (const QString& p) { return relativePath (p, folder); }).toObject())
+                                .toJson (QJsonDocument::Indented);
     QSaveFile out (path);                               // ecriture complete ou rien
-    if (! out.open (QIODevice::WriteOnly) || out.write (text()) < 0 || ! out.commit())
+    if (! out.open (QIODevice::WriteOnly) || out.write (disk) < 0 || ! out.commit())
     {
         error = QCoreApplication::translate ("Project", "Cannot write %1").arg (path);
         return false;

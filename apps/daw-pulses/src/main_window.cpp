@@ -3787,8 +3787,8 @@ bool MainWindow::saveProject()
 bool MainWindow::saveProjectAs (bool withSamples)
 {
     // Emplacement et nom au choix ; le projet est un dossier NOM.fuzzy
-    const QString startDir = project.file.isEmpty() ? projectsDir()
-                           : QFileInfo (QFileInfo (project.file).absolutePath()).absolutePath();
+    // 08/12 : on part toujours du dossier des projets (Preferences > General > Projects folder)
+    const QString startDir = projectsDir();
     QDir().mkpath (startDir);
     const QString path = QFileDialog::getSaveFileName (this, withSamples ? tr ("Save Project With Samples") : tr ("Save Project As"),
                                                        QDir (startDir).filePath (project.name + ".fuzzy"),
@@ -3800,6 +3800,19 @@ bool MainWindow::saveProjectAs (bool withSamples)
         base.chop (6);
     const QString name = Project::cleanName (base);
     const QString dir = QFileInfo (path).absolutePath();
+    // 08/12 : pas de projet DANS un autre projet (il ne pourrait plus etre deplace)
+    for (QDir up (dir); ; )
+    {
+        if (up.dirName().endsWith (".fuzzy", Qt::CaseInsensitive))
+        {
+            QMessageBox::warning (this, withSamples ? tr ("Save Project With Samples") : tr ("Save Project As"),
+                                  tr ("A project cannot be saved inside another project (%1).\nChoose another folder, for example the Projects folder.")
+                                      .arg (up.dirName()));
+            return false;
+        }
+        if (! up.cdUp())
+            break;
+    }
     const QString folder = Project::folderFor (dir, name);
     const QString target = folder + "/project.json";
     if (QFile::exists (target) && QFileInfo (target).absoluteFilePath() != project.file
@@ -3854,7 +3867,7 @@ bool MainWindow::saveProjectAs (bool withSamples)
         QMessageBox::warning (this, tr ("Save Project"), error);
         return false;
     }
-    QSettings().setValue ("projectsDir", dir);       // la prochaine fois : ici
+    // 08/12 : le dossier des projets ne change plus tout seul (seulement dans Preferences > General)
     rememberRecent (project.file);   // dernier projet + File > Open Recent
     projectModified = false;
     updateTitle();

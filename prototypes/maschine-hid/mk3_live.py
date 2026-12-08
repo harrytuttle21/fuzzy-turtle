@@ -4496,6 +4496,42 @@ def project_text(st: State) -> str:
     return json.dumps(project_data(st), indent=1, sort_keys=True)
 
 
+# 08/12 (comme DAW Pulses) : un fichier range DANS le dossier du projet (plugins/, samples/, effets)
+# est ecrit en chemin relatif ; le projet peut etre deplace ou renomme. En memoire : chemins complets.
+def map_paths(obj, fn):
+    """Applique fn aux valeurs des cles « sample » et « file » (sons, effets, clips du Multi)."""
+    if isinstance(obj, list):
+        return [map_paths(v, fn) for v in obj]
+    if not isinstance(obj, dict):
+        return obj
+    return {k: (fn(v) if k in ('sample', 'file') and isinstance(v, str) and v else map_paths(v, fn))
+            for k, v in obj.items()}
+
+
+def rel_path(path: str, folder: Path) -> str:
+    p = Path(path)
+    if not p.is_absolute():
+        return path
+    try:
+        return Path(os.path.normpath(str(p))).relative_to(Path(os.path.normpath(str(folder.resolve())))).as_posix()
+    except ValueError:
+        return path
+
+
+def abs_path(path: str, folder: Path) -> str:
+    p = Path(path)
+    if not p.is_absolute():
+        return os.path.normpath(str(folder.resolve() / p))
+    if p.exists():
+        return path
+    at = path.lower().rfind('.fuzzy/')                # ancien projet deplace : meme place dans ce projet
+    if at >= 0:
+        moved = folder.resolve() / path[at + 7:]
+        if moved.exists():
+            return os.path.normpath(str(moved))
+    return path
+
+
 def project_modified(st: State) -> bool:
     return project_text(st) != st.saved_text
 
@@ -4508,7 +4544,8 @@ def save_project(st: State) -> str:
     text = project_text(st)
     if path.exists():
         path.replace(folder / 'project.bak.json')
-    path.write_text(text)
+    disk = map_paths(project_data(st), lambda p: rel_path(p, folder))   # 08/12 : chemins relatifs
+    path.write_text(json.dumps(disk, indent=1, sort_keys=True))
     st.saved_text = text
     st.project_file = folder.stem                     # le fichier de ce projet
     return str(path)
@@ -4552,7 +4589,9 @@ def delete_project(name: str) -> None:
 
 def load_project(st: State, name: str) -> None:
     """Ouvre projects/<name>.fuzzy : la lecture s'arrete, tout le morceau est remplace."""
-    data = json.loads((PROJECTS_DIR / f'{name}.fuzzy' / 'project.json').read_text())
+    folder = PROJECTS_DIR / f'{name}.fuzzy'
+    data = json.loads((folder / 'project.json').read_text())
+    data = map_paths(data, lambda p: abs_path(p, folder))   # 08/12 : chemins relatifs -> complets
     st.playing = False
     st.pat_queue.clear()
     st.undo_stack.clear()

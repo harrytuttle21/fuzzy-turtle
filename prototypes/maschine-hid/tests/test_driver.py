@@ -184,6 +184,71 @@ class DriverTest(unittest.TestCase):
         st2.sound_arps[('A', 1)] = dict(self.ARP)
         m.load_project(st2, 'EMPTY')
         self.assertEqual(st2.sound_arps, {})
+    # ---- 08/12 : chemins relatifs dans le dossier du projet (comme DAW Pulses)
+    def _files(self, folder):
+        for rel in ('plugins/A-05.fzplugin', 'samples/snare.wav', 'plugins/FX-A-1.fzplugin'):
+            (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+            (folder / rel).write_text('x')
+
+    def test_paths_relative_on_disk(self):
+        folder = m.project_folder('PATHS')
+        self._files(folder)
+        outside = self.tmp / 'elsewhere' / 'kick.wav'
+        outside.parent.mkdir()
+        outside.write_text('x')
+        self.st.samples[('A', 5)] = str(folder / 'plugins/A-05.fzplugin')
+        self.st.samples[('A', 6)] = str(folder / 'samples/snare.wav')
+        self.st.samples[('A', 7)] = str(outside)
+        self.st.fx['A'][0] = {'file': str(folder / 'plugins/FX-A-1.fzplugin'), 'bypass': False}
+        st2, data = self.save_and_load('PATHS')
+        snd = data['groups']['A']['sounds']
+        self.assertEqual(snd['5']['sample'], 'plugins/A-05.fzplugin')
+        self.assertEqual(snd['6']['sample'], 'samples/snare.wav')
+        self.assertEqual(snd['7']['sample'], str(outside))
+        self.assertEqual(data['groups']['A']['fx'][0]['file'], 'plugins/FX-A-1.fzplugin')
+        self.assertFalse(m.project_modified(self.st))  # juste enregistre : pas « modifie »
+        self.assertEqual(st2.samples[('A', 5)], str((folder / 'plugins/A-05.fzplugin').resolve()))
+
+    def test_moved_project_finds_its_files(self):
+        folder = m.project_folder('MOVEME')
+        self._files(folder)
+        self.st.samples[('A', 5)] = str(folder / 'plugins/A-05.fzplugin')
+        self.st.fx['A'][0] = {'file': str(folder / 'plugins/FX-A-1.fzplugin'), 'bypass': False}
+        self.st.project_name = 'MOVEME'
+        m.save_project(self.st)
+        folder.rename(self.tmp / 'MOVED.fuzzy')
+        st2 = m.State()
+        m.load_project(st2, 'MOVED')
+        new = (self.tmp / 'MOVED.fuzzy').resolve()
+        self.assertEqual(st2.samples[('A', 5)], str(new / 'plugins/A-05.fzplugin'))
+        self.assertEqual(st2.fx['A'][0]['file'], str(new / 'plugins/FX-A-1.fzplugin'))
+
+    def test_old_absolute_paths_repaired(self):
+        """Projet d'avant le 08/12 (chemins complets), enregistre dans TEST.fuzzy puis sorti."""
+        self.st.project_name = 'COMPO1'
+        m.save_project(self.st)
+        folder = m.project_folder('COMPO1')
+        (folder / 'plugins').mkdir()
+        (folder / 'plugins/B-01.fzplugin').write_text('x')
+        data = json.loads((folder / 'project.json').read_text())
+        data['groups']['B']['sounds']['1']['sample'] = '/Old/place/TEST.fuzzy/COMPO1.fuzzy/plugins/B-01.fzplugin'
+        (folder / 'project.json').write_text(json.dumps(data))
+        st2 = m.State()
+        m.load_project(st2, 'COMPO1')
+        self.assertEqual(st2.samples[('B', 1)], str(folder.resolve() / 'plugins/B-01.fzplugin'))
+
+    def test_copy_project_keeps_own_files(self):
+        """FILE > copie (NOM-2) : la copie pointe sur SES fichiers."""
+        folder = m.project_folder('ORIG')
+        self._files(folder)
+        self.st.samples[('A', 5)] = str(folder / 'plugins/A-05.fzplugin')
+        self.st.project_name = 'ORIG'
+        m.save_project(self.st)
+        new = m.copy_project('ORIG')
+        st2 = m.State()
+        m.load_project(st2, new)
+        self.assertEqual(st2.samples[('A', 5)], str((self.tmp / f'{new}.fuzzy').resolve() / 'plugins/A-05.fzplugin'))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

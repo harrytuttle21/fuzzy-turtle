@@ -33,6 +33,9 @@ public:
     void markSaved() { savedText = text(); }
 
     static QString cleanName (const QString& name);   // A-Z 0-9 - _, 8 caracteres
+    // 08/12 : chemin d'un fichier du projet, relatif au dossier du projet (s'il y est rangé) / complet
+    static QString relativePath (const QString& path, const QString& folder);
+    static QString absolutePath (const QString& path, const QString& folder);
     static QString folderFor (const QString& projectsDir, const QString& name);
     static QString defaultDir();                      // projets du prototype, sinon ~/Documents
     // Une case de pattern en JSON ([ligne, piste, note(s), velocite, duree, decalage]) : aussi

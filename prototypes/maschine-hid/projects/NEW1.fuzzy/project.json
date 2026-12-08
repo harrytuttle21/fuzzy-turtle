@@ -232,7 +232,7 @@
         "C": {
             "current": 0,
             "name": "DJRIDOO",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
             ],
@@ -339,7 +339,7 @@
         "D": {
             "current": 0,
             "name": "VOCALS",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
             ],
@@ -894,6 +894,28 @@
     "master": 100,
     "name": "NEW1",
     "scenes": [
+        {
+            "groups": {
+                "A": 0,
+                "A2": -1,
+                "B": 0,
+                "B2": -1,
+                "C": 0,
+                "C2": -1,
+                "D": 0,
+                "D2": -1,
+                "E": 0,
+                "E2": -1,
+                "F": -1,
+                "F2": -1,
+                "G": -1,
+                "G2": -1,
+                "H": -1,
+                "H2": -1
+            },
+            "index": 0,
+            "name": ""
+        }
     ],
     "version": 1
 }
