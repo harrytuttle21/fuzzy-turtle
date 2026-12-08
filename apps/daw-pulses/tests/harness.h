@@ -43,6 +43,12 @@
 #include "arp_view.h"
 #include "session.h"
 #include "osc.h"
+#include "piano_roll.h"
+#include "pattern_view.h"
+#include "scene_grid_view.h"
+#include "step_view.h"
+#include "transport.h"
+#include "pattern_bar.h"
 #undef private
 #undef protected
 
@@ -264,6 +270,40 @@ inline void pickInNextMenu (const QString& text, bool* found = nullptr)
                     return;
                 }
             menu->close();
+            return;
+        }
+        if (++*tries < 200)
+            QTimer::singleShot (10, *poll);
+    };
+    QTimer::singleShot (10, *poll);
+}
+
+// Le prochain menu : garde ses textes (et s'ils sont actifs), puis choisit « pick » (ou ferme si vide)
+inline void readMenuAndPick (QStringList* texts, const QString& pick)
+{
+    auto tries = std::make_shared<int> (0);
+    auto poll = std::make_shared<std::function<void()>>();
+    *poll = [texts, pick, tries, poll]
+    {
+        if (auto* menu = qobject_cast<QMenu*> (QApplication::activePopupWidget()))
+        {
+            QAction* chosen = nullptr;
+            for (QAction* a : menu->actions())
+                if (! a->isSeparator())
+                {
+                    if (texts)
+                        *texts << a->text() + (a->isEnabled() ? "" : " (off)");
+                    if (! pick.isEmpty() && a->text() == pick)
+                        chosen = a;
+                }
+            // comme au clavier : l'action choisie en surbrillance, puis Entree (exec() la renvoie) ; sinon Echap
+            if (chosen)
+                menu->setActiveAction (chosen);
+            QMetaObject::invokeMethod (menu, [menu, chosen]
+            {
+                QKeyEvent key (QEvent::KeyPress, chosen ? Qt::Key_Return : Qt::Key_Escape, Qt::NoModifier);
+                QApplication::sendEvent (menu, &key);
+            }, Qt::QueuedConnection);
             return;
         }
         if (++*tries < 200)

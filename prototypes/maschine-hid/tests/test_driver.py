@@ -343,6 +343,24 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(len(m.SOUND.sent), n)                               # rien ne change : rien envoye
         self.st.sound_vol[('A', 5)] = 0
         self.assertEqual(m.out_vel(self.st, 'A', 5, 100), 0)                 # volume 0 : pas de note
+    # ---- lot 2b : PLAY sans rien a jouer
+    def test_play_with_nothing(self):
+        for g in m.GROUPS:                            # projet vide (la demo a des notes)
+            st_grid = self.st.grids[g]
+            for row in st_grid:
+                for t in range(len(row)):
+                    row[t] = None
+        press(self.st, 'play')
+        self.assertFalse(self.st.playing)
+        self.assertIn('Select something to play', self.st.toast[0])
+        self.st.recording = True                      # REC arme : PLAY demarre quand meme
+        press(self.st, 'play')
+        self.assertTrue(self.st.playing)
+
+    def test_play_with_notes(self):
+        press(self.st, 'play')                        # la demo a des notes
+        self.assertTrue(self.st.playing)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

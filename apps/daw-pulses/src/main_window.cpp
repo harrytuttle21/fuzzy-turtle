@@ -202,6 +202,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
             patternManagerRefresh();
     };
     patternBar->stopPlayback = [this] { transport->stop(); };
+    patternBar->undoAction = [this] { undo (false); };   // lot 2b : « Undo » dans le menu d'un pattern
     patternBar->endAudition = [this] { state.audition = -1; };
     patternBar->patternClicked = [this] { if (sequencer.songMode()) setSongMode (false); };   // Play : ce pattern
     connect (patternBar, &PatternBar::changed, this, &MainWindow::patternsChanged);
@@ -1836,11 +1837,11 @@ QWidget* MainWindow::buildLeftPanel()
     hint->setMinimumWidth (0);
     hint->setAlignment (Qt::AlignRight | Qt::AlignVCenter);
     // Ordre : Edit by "Enter", Length, x2, Generate, Clear, transposition ; aide a droite
-    editButton = new QPushButton (tr ("Edit by \"Enter\""));
+    editButton = new QPushButton (tr ("Edit: Click or Enter"));   // lot 2a (08/12)
     editButton->setCheckable (true);
     editButton->setFocusPolicy (Qt::NoFocus);
     editButton->setObjectName ("keys");              // orange quand actif
-    editButton->setToolTip (tr ("Edit mode: Enter adds / erases the note of the chosen sound, Del erases"));
+    editButton->setToolTip (tr ("Edit mode: a click in an empty cell adds a note; Enter adds / erases the note of the chosen sound; Del erases"));
     editMode = QSettings().value ("pattern/edit", false).toBool();
     editButton->setChecked (editMode);
     connect (editButton, &QPushButton::toggled, this, [this] (bool on)
@@ -1886,6 +1887,15 @@ QWidget* MainWindow::buildLeftPanel()
     {
         if (track + 1 != state.sound)               // la piste = le son : on le choisit
             selectSound (track + 1);
+    });
+    connect (patternView, &PatternView::emptyCellClicked, this, [this] (int row, int track)   // lot 2a (08/12)
+    {
+        if (! editMode)
+            return;
+        if (track + 1 != state.sound)
+            selectSound (track + 1);
+        patternView->setCurrentCell (row, track);
+        addNoteAtCursor (false);                     // une note, le curseur reste sur la case
     });
     connect (patternView, &PatternView::cellMenu, this, &MainWindow::patternMenu);
     connect (patternView, &PatternView::cellDoubleClicked, this, &MainWindow::noteOptions);
@@ -2054,6 +2064,11 @@ QWidget* MainWindow::buildTransportBar()
     connect (playButton, &QPushButton::clicked, this, [this] (bool on)
     {
         if (cancelCountIn())                          // V6g : PLAY pendant le decompte : on l'annule
+        {
+            playButton->setChecked (false);
+            return;
+        }
+        if (on && refusePlay())                       // lot 2b : rien a jouer
         {
             playButton->setChecked (false);
             return;
@@ -2282,6 +2297,35 @@ QWidget* MainWindow::prefGeneral()
         dir->setText (d);
     });
     form->addRow (tr ("Projects folder"), dirRow);
+    // lot 2b (08/12) : dossiers par defaut des samples et des exports (vide = comme avant)
+    const auto folderRow = [this, page, form] (const QString& label, const char* key, const QString& empty)
+    {
+        auto* row = new QHBoxLayout;
+        auto* edit = new QLineEdit (QSettings().value (key).toString());
+        edit->setReadOnly (true);
+        edit->setPlaceholderText (empty);
+        auto* choose = new QPushButton (tr ("Choose..."));
+        auto* clear = new QPushButton (tr ("Clear"));
+        row->addWidget (edit, 1);
+        row->addWidget (choose);
+        row->addWidget (clear);
+        connect (choose, &QPushButton::clicked, page, [page, edit, key, label]
+        {
+            const QString d = QFileDialog::getExistingDirectory (page, label, edit->text().isEmpty() ? QDir::homePath() : edit->text());
+            if (d.isEmpty())
+                return;
+            QSettings().setValue (key, d);
+            edit->setText (d);
+        });
+        connect (clear, &QPushButton::clicked, page, [edit, key]
+        {
+            QSettings().remove (key);
+            edit->clear();
+        });
+        form->addRow (label, row);
+    };
+    folderRow (tr ("Samples Folder"), "general/samplesDir", tr ("Last folder used"));
+    folderRow (tr ("Exports Folder"), "general/exportsDir", tr ("The project's Exports folder"));
     auto* reopen = new QCheckBox (tr ("Open the last project at start"));
     reopen->setChecked (QSettings().value ("general/reopenLast", true).toBool());
     connect (reopen, &QCheckBox::toggled, page, [] (bool on) { QSettings().setValue ("general/reopenLast", on); });
@@ -3215,7 +3259,12 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     else if (name == "play")
     {
         if (! cancelCountIn())                        // V6g : PLAY pendant le decompte : annule
-            transport->playing() ? transport->pause() : transport->play();
+        {
+            if (transport->playing())
+                transport->pause();
+            else if (! refusePlay())                  // lot 2b : rien a jouer
+                transport->play();
+        }
     }
     else if (name == "restart")
         restartPressed();
@@ -3340,7 +3389,7 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         if (editMode)
             addNoteAtCursor();
         else
-            toast ("Edit by Enter is off");
+            toast ("Edit is off");
     }
 }
 
@@ -3379,6 +3428,12 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
             if (w == songView || w == songSceneList)
             {
                 lastArea = Area::Song;
+                break;
+            }
+            if (w->property ("patternSlot").isValid())   // lot 2b : une case de Pattern select
+            {
+                lastArea = Area::PatternSelect;
+                patternSelTarget = patternBar->patternBank * 16 + w->property ("patternSlot").toInt();
                 break;
             }
         }
@@ -3518,7 +3573,12 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
     if (e->key() == Qt::Key_Space)
     {
         if (! cancelCountIn())                        // V6g : pendant le decompte, espace l'annule
-            transport->playing() ? transport->pause() : transport->play();
+        {
+            if (transport->playing())
+                transport->pause();
+            else if (! refusePlay())                  // lot 2b : rien a jouer
+                transport->play();
+        }
         return true;
     }
     if (activeTracker() && trackerKey (e))
@@ -3526,6 +3586,8 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
     if (lastArea == Area::Song && songView && ! songView->visibleRegion().isEmpty() && songKey (e))
         return true;
     if (stepView && ! stepView->visibleRegion().isEmpty() && stepsKey (e))
+        return true;
+    if (patternSelectKeys (e))                       // lot 2b : Suppr sur le pattern clique
         return true;
     if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && rollShown())
     {
@@ -3535,7 +3597,7 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
     }
     if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && patternShown() && ! editMode)
     {
-        statusBar()->showMessage (tr ("Turn \"Edit by Enter\" on to erase notes with Del"), 1500);
+        statusBar()->showMessage (tr ("Turn \"Edit: Click or Enter\" on to erase notes with Del"), 1500);
         return true;
     }
     if ((e->key() == Qt::Key_Delete || e->key() == Qt::Key_Backspace) && patternShown())
@@ -3564,7 +3626,7 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
             if (editMode)
                 addNoteAtCursor();
             else
-                statusBar()->showMessage (tr ("Turn \"Edit by Enter\" on to add / erase notes with Enter"), 1500);
+                statusBar()->showMessage (tr ("Turn \"Edit: Click or Enter\" on to add / erase notes with Enter"), 1500);
             return true;
         }
     }
@@ -3976,6 +4038,12 @@ void MainWindow::buildViewMenu (QMenu* menu)
     patternAction->setShortcut (QKeySequence ("Ctrl+P"));
     auto* scenesAction = menu->addAction (tr ("Scenes"), this, [this] { showLeftTab (6); });
     scenesAction->setShortcut (QKeySequence ("Ctrl+Shift+S"));
+    menu->addAction (tr ("Multi"), this, [this]       // lot 2a (08/12) ; raccourci : Go to Tab (Cmd+Option+8)
+    {
+        multiDock->show();
+        multiDock->raise();
+        QTimer::singleShot (0, this, [this] { refreshMaschine(); });
+    });
     auto* trackerAction = menu->addAction (tr ("Tracker"), this, [this] { showLeftTab (5); });
     trackerAction->setShortcut (QKeySequence ("Ctrl+T"));
     auto* rollAction = menu->addAction (tr ("Piano Roll"), this, [this] { showLeftTab (2); });
@@ -4339,6 +4407,12 @@ void MainWindow::showPatternState()
 
 void MainWindow::copySelection (bool cut, bool withFx)
 {
+    if (lastArea == Area::PatternSelect && patternSelTarget >= 0)   // lot 2b : le pattern clique
+    {
+        if (patternBar->copyPattern (state.group, patternSelTarget) && cut)
+            patternBar->erasePattern (state.group, patternSelTarget, true);
+        return;
+    }
     // V6q : Piano Roll clique en dernier : ses notes choisies (vers un autre son ou un autre groupe)
     if (lastArea == Area::Pattern && lastNoteViewRoll && pianoRoll && pianoRoll->isVisible() && copyRollNotes (cut))
         return;
@@ -4387,6 +4461,12 @@ void MainWindow::copySelection (bool cut, bool withFx)
 
 void MainWindow::paste()
 {
+    if (lastArea == Area::PatternSelect && patternSelTarget >= 0)   // lot 2b : sur le pattern clique
+    {
+        if (! patternBar->pastePattern (state.group, patternSelTarget))
+            toast ("COPY A PATTERN FIRST");
+        return;
+    }
     // V6q : la derniere copie vient du Piano Roll : les notes vont au son choisi, au curseur du Piano Roll
     // (meme si on vient de cliquer un pad pour choisir le son d'arrivee)
     if (rollClipLast && ! rollClipboard.empty() && pianoRoll && pianoRoll->isVisible() && lastArea != Area::Song)
@@ -4815,15 +4895,28 @@ void MainWindow::syncSamples (bool all)
     syncFx (all);                                    // effets en insert (V5b)
 }
 
+// lot 2b (08/12) : la boite des samples s'ouvre dans « Samples Folder » (Preferences > General) la
+// premiere fois, puis dans le dernier dossier utilise pendant la session ; sans reglage : comme avant
+QString MainWindow::sampleStartDir (const char* lastKey) const
+{
+    if (! sessionSampleDir.isEmpty())
+        return sessionSampleDir;
+    const QString chosen = QSettings().value ("general/samplesDir").toString();
+    if (! chosen.isEmpty() && QDir (chosen).exists())
+        return chosen;
+    return QSettings().value (lastKey, QSettings().value ("sampleDir")).toString();
+}
+
 void MainWindow::loadSampleDialog (int pad)
 {
     QSettings settings;
     const QString path = QFileDialog::getOpenFileName (this, tr ("Load Sample on pad %1").arg (pad, 2, 10, QChar ('0')),
-                                                       settings.value ("sampleDir").toString(),
+                                                       sampleStartDir ("sampleDir"),
                                                        tr ("Audio files and instruments (*.wav *.aif *.aiff *.flac *.ogg *.mp3 *.m4a *.aac *.caf *.sfz *.dspreset *.sf2 *.sf3)"));
     if (path.isEmpty())
         return;
     settings.setValue ("sampleDir", QFileInfo (path).absolutePath());
+    sessionSampleDir = QFileInfo (path).absolutePath();   // lot 2b
     if (session::isInstrumentPath (path))
         return importInstrument (path, pad);
     setPadSample (state.group, pad, path);
@@ -4928,14 +5021,44 @@ QWidget* MainWindow::buildPianoRoll()
     connect (pianoRoll, &PianoRollView::aboutToEdit, this, [this] { remember (state.group); });
     connect (pianoRoll, &PianoRollView::edited, this, [this] { patternView->update(); });
     connect (pianoRoll, &PianoRollView::keyPressed, this, [this] (int pitch) { rollKeyHeld = true; playNote (pitch, state.velocity, true); });
-    connect (pianoRoll, &PianoRollView::menuRequested, this, [this] (const QPoint& at)   // 03/12 : clic droit
+    connect (pianoRoll, &PianoRollView::menuRequested, this, [this] (const QPoint& at, int row, int pitch)   // clic droit
     {
         lastNoteViewRoll = true;
+        // lot 2a (08/12) : Copy / Cut / Paste here / Delete en premier (comme la vue Steps), puis Quantize.
+        // Sans selection, Copy / Cut / Delete agissent sur la note sous la souris.
+        const bool picked = pianoRoll->selection().isEmpty() && pitch >= 0;
+        if (picked)
+            pianoRoll->setSelection ({ QPoint (row, pitch) });
         QMenu menu (this);
         const bool sel = ! pianoRoll->selection().isEmpty();
-        menu.addAction (sel ? tr ("Quantize selection") : tr ("Quantize track"), this, [this] { quantizeNotes (1.0, true); });
-        menu.addAction (sel ? tr ("Quantize selection 50 %") : tr ("Quantize track 50 %"), this, [this] { quantizeNotes (0.5, true); });
-        menu.exec (at);
+        auto* copy = menu.addAction (tr ("Copy"));
+        auto* cut = menu.addAction (tr ("Cut"));
+        auto* paste = menu.addAction (tr ("Paste here"));
+        auto* erase = menu.addAction (tr ("Delete"));
+        copy->setEnabled (sel);
+        cut->setEnabled (sel);
+        erase->setEnabled (sel);
+        paste->setEnabled (! rollClipboard.empty());
+        menu.addSeparator();
+        auto* quant = menu.addAction (sel ? tr ("Quantize selection") : tr ("Quantize track"));
+        auto* quant50 = menu.addAction (sel ? tr ("Quantize selection 50 %") : tr ("Quantize track 50 %"));
+        QAction* chosen = menu.exec (at);
+        if (chosen == nullptr && picked)
+            pianoRoll->clearSelection();                 // menu ferme sans choix : rien ne change
+        if (chosen == copy || chosen == cut)
+            copyRollNotes (chosen == cut);
+        else if (chosen == paste)
+        {
+            pianoRoll->setCursorRow (row);
+            pasteRollNotes();
+        }
+        else if (chosen == erase)
+        {
+            if (const int n = pianoRoll->deleteSelection())
+                statusBar()->showMessage (tr ("%1 note(s) erased").arg (n), 1200);
+        }
+        else if (chosen == quant || chosen == quant50)
+            quantizeNotes (chosen == quant ? 1.0 : 0.5, true);
     });
     connect (pianoRoll, &PianoRollView::keyReleased, this, [this] (int pitch) { playNote (pitch, 0, false); rollKeyHeld = false; liveCheck(); });
     // Barres de defilement et zoom (H = temps, V = hauteur des notes)
@@ -5240,7 +5363,7 @@ void MainWindow::toast (const QString& text)
     QTimer::singleShot (2050, this, [this] { refreshMaschine(); });
 }
 
-void MainWindow::addNoteAtCursor()
+void MainWindow::addNoteAtCursor (bool advance)
 {
     // La note du son choisi (vue Pads) dans la case du curseur, puis ligne suivante (tracker)
     // Case deja occupee : Entree l'efface
@@ -5249,7 +5372,8 @@ void MainWindow::addNoteAtCursor()
     const bool full = ! sequencer.pattern (state.group).rows[(size_t) row][(size_t) (snd - 1)].empty();
     sequencer.setCell (state.group, row, snd - 1, full ? seq::Cell {} : seq::Cell { defaultNote (snd), state.velocity.load(), 1, 0 });
     patternView->setCurrentCell (row, snd - 1);
-    patternView->moveCursor (1, 0);
+    if (advance)
+        patternView->moveCursor (1, 0);
 }
 
 void MainWindow::quickVariation()
@@ -7816,8 +7940,8 @@ QWidget* MainWindow::buildScenes()
     connect (transport, &Transport::row, sceneGrid, [this] { if (gridOnScreen) sceneGrid->update(); });   // ce qui joue
     connect (sceneGrid, &SceneGridView::sceneMenu, this, [this] (int i, const QPoint& at)
     {
-        if (sequencer.scene (i).used)
-            patternBar->sceneMenu (i, at);
+        // lot 2a (08/12) : aussi sur une scene vide (Paste here, New empty scene, Store...)
+        patternBar->sceneMenu (i, at);
         sceneGrid->update();
     });
     connect (sceneGrid, &SceneGridView::lockClicked, this, [this] (int i)
@@ -9960,6 +10084,7 @@ QWidget* MainWindow::buildGroupColumn()
         auto* c = new QPushButton (squares);
         c->setFocusPolicy (Qt::NoFocus);
         c->setContextMenuPolicy (Qt::CustomContextMenu);
+        c->setProperty ("patternSlot", k);           // lot 2b : cible des raccourcis (Cmd+C / V, Suppr)
         const int slot = k;                          // case 0-15 de la banque (rangees de 4)
         connect (c, &QPushButton::clicked, this, [this, slot]
         {
@@ -10327,6 +10452,48 @@ void MainWindow::refreshSpLoops()
     if (state.anySpLatched() && ! spBlink->isActive())
         spBlink->start();
     refreshMaschine();
+}
+
+// lot 2b (08/12) : Play alors que rien ne peut jouer (projet neuf, aucun pattern avec des notes, Song
+// vide, pas de bloc dans le Multi) : on ne lance pas, on le dit. Record arme : Play demarre quand meme
+// (enregistrer dans un projet vide). Renvoie vrai si Play est refuse.
+// lot 2b (08/12) : Suppr apres un clic dans Pattern select : supprimer ce pattern (avec confirmation)
+bool MainWindow::patternSelectKeys (QKeyEvent* e)
+{
+    if (lastArea != Area::PatternSelect || patternSelTarget < 0 || ! patternSelDock->isVisible()
+        || (e->key() != Qt::Key_Delete && e->key() != Qt::Key_Backspace))
+        return false;
+    patternBar->erasePattern (state.group, patternSelTarget, true);
+    return true;
+}
+
+bool MainWindow::nothingToPlay() const
+{
+    if (recArmed)
+        return false;
+    for (const auto& track : state.multi)
+        if (! track.clips.isEmpty())
+            return false;
+    if (sequencer.songMode())
+        return sequencer.song().empty();
+    for (int g = 0; g < kGroups; ++g)
+    {
+        const seq::Pattern p = sequencer.pattern (g);
+        for (int r = 0; r < p.length; ++r)
+            for (int t = 0; t < seq::kTracks; ++t)
+                if (! p.rows[(size_t) r][(size_t) t].empty())
+                    return false;
+    }
+    return true;
+}
+
+bool MainWindow::refusePlay()
+{
+    if (! nothingToPlay())
+        return false;
+    toast ("SELECT SOMETHING TO PLAY");               // ecran de la Maschine
+    statusBar()->showMessage (tr ("Select something to play (pattern, scene or song)"), 4000);
+    return true;
 }
 
 void MainWindow::restartPressed()
@@ -10953,11 +11120,12 @@ void MainWindow::backToPatternCursor()
 void MainWindow::importInstrumentDialog()
 {
     QSettings settings;
-    const QString path = QFileDialog::getOpenFileName (this, tr ("Import Instrument"), settings.value ("instrumentDir", settings.value ("sampleDir")).toString(),
+    const QString path = QFileDialog::getOpenFileName (this, tr ("Import Instrument"), sampleStartDir ("instrumentDir"),
                                                        tr ("Instruments (*.sfz *.dspreset *.sf2 *.sf3)"));
     if (path.isEmpty())
         return;
     settings.setValue ("instrumentDir", QFileInfo (path).absolutePath());
+    sessionSampleDir = QFileInfo (path).absolutePath();   // lot 2b
     importInstrument (path, state.sound);
 }
 

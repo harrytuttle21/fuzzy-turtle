@@ -27,6 +27,10 @@ public:
     std::function<void()> stopPlayback;              // Stop (pendant l'ecoute)
     std::function<void()> endAudition;               // une scene lancee : tous les groupes rejouent
     std::function<void()> patternClicked;            // clic sur un pattern : Play joue les patterns (Song eteinte)
+    std::function<void()> undoAction;                // lot 2b : « Undo » du menu d'un pattern (annuler de la fenetre)
+    void erasePattern (int group, int index, bool full);   // lot 2b : Clear (full = faux) ou suppression complete
+    bool copyPattern (int group, int index);         // lot 2b : faux si le pattern n'existe pas
+    bool pastePattern (int group, int index);        // lot 2b : faux si rien n'est copie
     // Presse-papiers (barre du haut et listes) : un pattern, une scene
     seq::Pattern clipPattern;
     std::string clipPatternName;
