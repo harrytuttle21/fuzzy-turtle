@@ -249,6 +249,99 @@ class DriverTest(unittest.TestCase):
         m.load_project(st2, new)
         self.assertEqual(st2.samples[('A', 5)], str((self.tmp / f'{new}.fuzzy').resolve() / 'plugins/A-05.fzplugin'))
 
+    def test_paths_through_link(self):
+        """Dossier des projets atteint par un raccourci (sur le Mac : /var -> /private/var)."""
+        real = self.tmp / 'real'
+        real.mkdir()
+        (self.tmp / 'link').symlink_to(real)
+        m.PROJECTS_DIR = self.tmp / 'link'
+        folder = m.project_folder('LINKED')
+        self._files(folder)
+        for plugin in (str(folder / 'plugins/A-05.fzplugin'),                 # par le raccourci
+                       str((folder / 'plugins/A-05.fzplugin').resolve())):    # chemin deplie
+            self.st.samples[('A', 5)] = plugin
+            self.st.project_name = 'LINKED'
+            m.save_project(self.st)
+            data = json.loads((folder / 'project.json').read_text())
+            self.assertEqual(data['groups']['A']['sounds']['5']['sample'], 'plugins/A-05.fzplugin', plugin)
+
+    # ---- 08/12 : le pilote garde ce qu'il ne gere pas (projet de DAW Pulses)
+    def _app_project(self, name='APP'):
+        self.st.project_name = name
+        self.st.sound_names[('A', 2)] = 'KEEP ME'
+        m.save_project(self.st)
+        path = m.project_folder(name) / 'project.json'
+        data = json.loads(path.read_text())
+        data['multi'] = [{'name': 'Track 1', 'clips': [{'file': '/x/take.wav', 'start': 0}]}]
+        data['songs'] = [{'name': 'Song 1', 'blocks': [[0, 4]]}]
+        data['song_loop_from'], data['song_loop_to'], data['solo_all'] = 2, 6, True
+        data['future_key'] = {'a': 1}
+        data['groups']['A']['hue'] = 210
+        data['groups']['A']['sounds']['3']['future_sound_key'] = 7
+        data['groups']['A']['patterns'][0]['color'] = 'red'
+        data['scenes'] = [{'index': 0, 'name': 'INTRO', 'groups': {'A': 0}, 'color': 5},
+                          {'index': 1, 'name': 'VERSE', 'groups': {'A': 0}, 'color': 9}]
+        path.write_text(json.dumps(data))
+        return path
+
+    def test_keeps_app_data_on_resave(self):
+        path = self._app_project()
+        st2 = m.State()
+        m.load_project(st2, 'APP')
+        st2.bpm = 133                                # une vraie modification par le pilote
+        m.save_project(st2)
+        a = json.loads(path.read_text())
+        self.assertEqual(a['bpm'], 133)
+        self.assertEqual(a['multi'][0]['name'], 'Track 1')
+        self.assertEqual(a['songs'][0]['name'], 'Song 1')
+        self.assertEqual((a['song_loop_from'], a['song_loop_to'], a['solo_all']), (2, 6, True))
+        self.assertEqual(a['future_key'], {'a': 1})
+        self.assertEqual(a['groups']['A']['hue'], 210)
+        self.assertEqual(a['groups']['A']['sounds']['3']['future_sound_key'], 7)
+        self.assertEqual(a['groups']['A']['patterns'][0]['color'], 'red')
+        self.assertEqual([sc.get('color') for sc in a['scenes']], [5, 9])
+
+    def test_driver_deletions_stay_deleted(self):
+        """Ce que le pilote efface (nom d'un son, une scene) ne revient pas du projet lu."""
+        path = self._app_project()
+        st2 = m.State()
+        m.load_project(st2, 'APP')
+        st2.sound_names.pop(('A', 2), None)
+        st2.scenes[1] = None
+        m.save_project(st2)
+        a = json.loads(path.read_text())
+        self.assertNotIn('name', a['groups']['A']['sounds']['2'])
+        self.assertEqual([sc['index'] for sc in a['scenes']], [0])
+
+    def test_new_project_forgets_app_data(self):
+        self._app_project()
+        st2 = m.State()
+        m.load_project(st2, 'APP')
+        m.new_project(st2)
+        m.save_project(st2)
+        a = json.loads((m.project_folder(st2.project_name) / 'project.json').read_text())
+        self.assertNotIn('multi', a)
+        self.assertNotIn('hue', a['groups']['A'])
+
+    # ---- 08/12 : volume des sons plugins
+    def test_plugin_volume(self):
+        self.st.samples[('A', 5)] = '/x/A-05.fzplugin'
+        self.st.samples[('A', 6)] = '/x/snare.wav'
+        self.st.sound_vol[('A', 5)] = 50
+        self.st.sound_vol[('A', 6)] = 50
+        self.st.group_vol['A'] = 50
+        m.sync_plugin_volumes(self.st, force=True)
+        vols = [s for s in m.SOUND.sent if s[0] == '/fuzzy/proto/sound/volume']
+        self.assertIn(('/fuzzy/proto/sound/volume', 0, 5, 250), vols)
+        self.assertFalse(any(s[1:3] == (0, 6) for s in vols))       # sample : rien
+        self.assertEqual(m.out_vel(self.st, 'A', 5, 100), 100)        # plugin : force de frappe gardee
+        self.assertEqual(m.out_vel(self.st, 'A', 6, 100), 25)         # sample : comme avant
+        n = len(m.SOUND.sent)
+        m.sync_plugin_volumes(self.st, force=True)
+        self.assertEqual(len(m.SOUND.sent), n)                        # rien ne change : rien envoye
+        self.st.sound_vol[('A', 5)] = 0
+        self.assertEqual(m.out_vel(self.st, 'A', 5, 100), 0)          # volume 0 : pas de note
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

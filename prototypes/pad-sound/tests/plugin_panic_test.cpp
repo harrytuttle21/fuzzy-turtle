@@ -115,6 +115,7 @@ struct Bench
         q.push (e);
     }
     void panic() { q.push ({ kPanic, 0, -1, juce::Time::getHighResolutionTicks() }); }
+    float level() const { float m = 0; for (float v : L) m = std::max (m, std::abs (v)); return m; }
     void cut() { PadEvent e { kPad, 0, -1, 0 }; e.tag = kGroup; e.cut = true; q.push (e); }
 };
 
@@ -167,6 +168,22 @@ int main()
         b.note (72, 200);
         b.render();
         check (b.synth->sounding.count (72) == 1, "nouvelle note jouee");
+    }
+    {
+        std::printf ("\n-- volume d'un son plugin (le faux plugin ignore la force de frappe)\n");
+        Bench b;
+        b.note (60, 0);
+        b.render (4);
+        const float full = b.level();
+        check (full > 0.1f, "le son plugin sonne");
+        // l'appli envoie le volume du son (x groupe x master) en pour mille : 500 = moitie
+        b.eng.rack.volume[(size_t) (Bench::kGroup * 16 + Bench::kPad - 1)].v = 0.5f;
+        b.render (40);                                // le volume glisse (pas de clic)
+        const float half = b.level();
+        check (std::abs (half - full * 0.5f) < 0.02f, "volume 50 % : niveau divise par 2 (note deja en cours)");
+        b.eng.rack.volume[(size_t) (Bench::kGroup * 16 + Bench::kPad - 1)].v = 0.0f;
+        b.render (40);
+        check (b.level() < 0.001f, "volume 0 : silence");
     }
     std::printf ("\nplugin_panic_test : %d controles, %d echec(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;

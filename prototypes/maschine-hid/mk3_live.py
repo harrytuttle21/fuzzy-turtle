@@ -591,6 +591,7 @@ class State:
         self.reverse: set = set()              # (groupe, son) joues a l'envers (regle dans DAW Pulses)
         self.sound_names: dict = {}            # V6r : (groupe, son) -> nom donne dans DAW Pulses (16 lettres)
         self.sound_arps: dict = {}             # V6s1a : (groupe, son) -> Arp du son (cle « arp » de DAW Pulses), garde tel quel
+        self.project_raw: dict = {}            # 08/12 : projet tel que lu (pour garder ce que le pilote ne gere pas)
         self.poly: dict = {}                   # (groupe, son) -> polyphonie 1-16 (reglee dans DAW Pulses ; 4 sinon)
         self.sent_reverse: dict = {}
         self.sent_loops: dict = {}             # boucles deja envoyees au moteur
@@ -599,6 +600,8 @@ class State:
         self.sent_fx: dict = {}                # (chaine, effet) -> (fichier, bypass) deja envoye
         self.sent_fx_off: dict = {}            # V5d : chaines deja envoyees
         self.sent_muted: dict = {}             # V5i : sons coupes deja envoyes au moteur
+        self.sent_plugin_volume: dict = {}     # 08/12 : volume des sons plugins deja envoye au moteur
+        self.next_volume_sync = 0.0
         self.browse = None                     # PLUG-IN : liste ouverte ('kit' / 'synth' / None)
         self.kit_sel = 0
         self.synth_sel = 0
@@ -2017,7 +2020,9 @@ def engine_sync(st: State, keep_output: bool) -> None:
     st.sent_fx = {}
     st.sent_fx_off = {}
     st.sent_muted = {}
+    st.sent_plugin_volume = {}                         # 08/12
     sync_samples(st)
+    sync_plugin_volumes(st, force=True)
     st.engine_synced = True
     threading.Thread(target=scan_card_types, args=(st,), daemon=True).start()
 
@@ -4009,10 +4014,39 @@ def apply_pending_scale(st: State, force: bool = False) -> bool:
     return False
 
 
+def is_plugin_sound(st: State, group: str, sound: int) -> bool:
+    return str(st.samples.get((group, sound), '')).lower().endswith('.fzplugin')
+
+
+def plugin_volume(st: State, group: str, sound: int) -> int:
+    """08/12 : volume d'un son plugin pour le moteur, en pour mille (son x groupe x master)."""
+    return round(st.sound_vol[(group, sound)] / 100 * st.group_vol[group] / 100 * st.master / 100 * 1000)
+
+
 def out_vel(st: State, group: str, sound: int, vel: int) -> int:
-    """Velocite envoyee au moteur, apres volumes du son, du groupe et master."""
+    """Velocite envoyee au moteur, apres volumes du son, du groupe et master.
+    08/12 (comme DAW Pulses) : un son plugin garde la force de frappe ; son volume part au moteur
+    (sync_plugin_volumes), car beaucoup de plugins ignorent la velocite."""
+    if is_plugin_sound(st, group, sound):
+        return 0 if plugin_volume(st, group, sound) <= 0 else max(1, min(127, vel))
     v = vel * st.sound_vol[(group, sound)] / 100 * st.group_vol[group] / 100 * st.master / 100
     return max(0, min(127, round(v)))
+
+
+def sync_plugin_volumes(st: State, force: bool = False) -> None:
+    """08/12 : volume des sons plugins -> moteur ; seulement ce qui change (au plus toutes les 40 ms)."""
+    now = time.monotonic()
+    if not force and now < st.next_volume_sync:
+        return
+    st.next_volume_sync = now + 0.04
+    for g in GROUPS:
+        for snd in range(1, 17):
+            plugin = is_plugin_sound(st, g, snd)
+            v = plugin_volume(st, g, snd) if plugin else 1000
+            sent = st.sent_plugin_volume.get((g, snd))
+            if v != sent and (plugin or sent is not None):
+                SOUND.send('/fuzzy/proto/sound/volume', GROUPS.index(g), snd, v)
+                st.sent_plugin_volume[(g, snd)] = v
 
 
 def nr_interval(st: State) -> float:
@@ -4496,6 +4530,53 @@ def project_text(st: State) -> str:
     return json.dumps(project_data(st), indent=1, sort_keys=True)
 
 
+# 08/12 : un projet de DAW Pulses contient des choses que le pilote ne gere pas (pistes du Multi,
+# Songs, couleurs des groupes et des scenes, « Solo affects all », futures cles...). A l'enregistrement,
+# le pilote les reprend du projet lu ; seules les cles qu'il gere lui-meme sont remplacees (une cle
+# geree absente = effacee par le pilote, elle ne revient pas).
+TOP_KEYS = {'format', 'version', 'name', 'bpm', 'swing', 'master', 'linked', 'groups', 'scenes',
+            'master_fx', 'master_fx_off', 'arrangement', 'arr_loop', 'song_mode'}
+GROUP_KEYS = {'patterns', 'current', 'off', 'name', 'fx', 'fx_off', 'volume', 'pan', 'key', 'kit', 'sounds'}
+SOUND_KEYS = {'volume', 'params', 'envelope', 'sample', 'name', 'arp', 'loop', 'reverse', 'polyphony',
+              'links', 'cuts', 'synth', 'fx', 'fx_off'}
+SCENE_KEYS = {'index', 'name', 'groups', 'locked'}
+PATTERN_KEYS = {'index', 'name', 'length', 'cells'}
+
+
+def _keep(new: dict, old, known: set) -> dict:
+    """new + les cles de old que le pilote ne gere pas."""
+    if isinstance(old, dict):
+        for k, v in old.items():
+            if k not in known and k not in new:
+                new[k] = v
+    return new
+
+
+def _by_index(items) -> dict:
+    return {it.get('index'): it for it in items or [] if isinstance(it, dict)}
+
+
+def merge_project(data: dict, raw: dict) -> dict:
+    """Le projet a ecrire = ce que le pilote gere (data) + le reste du projet lu (raw)."""
+    if not raw:
+        return data
+    out = _keep(dict(data), raw, TOP_KEYS)
+    raw_groups = raw.get('groups') or {}
+    for g, gd in out['groups'].items():
+        old = raw_groups.get(g) or {}
+        _keep(gd, old, GROUP_KEYS)
+        old_sounds = old.get('sounds') or {}
+        for s, sd in gd['sounds'].items():
+            _keep(sd, old_sounds.get(s), SOUND_KEYS)
+        old_pats = _by_index(old.get('patterns'))
+        for pd in gd['patterns']:
+            _keep(pd, old_pats.get(pd['index']), PATTERN_KEYS)
+    old_scenes = _by_index(raw.get('scenes'))
+    for sc in out['scenes']:
+        _keep(sc, old_scenes.get(sc['index']), SCENE_KEYS)
+    return out
+
+
 # 08/12 (comme DAW Pulses) : un fichier range DANS le dossier du projet (plugins/, samples/, effets)
 # est ecrit en chemin relatif ; le projet peut etre deplace ou renomme. En memoire : chemins complets.
 def map_paths(obj, fn):
@@ -4512,10 +4593,15 @@ def rel_path(path: str, folder: Path) -> str:
     p = Path(path)
     if not p.is_absolute():
         return path
-    try:
-        return Path(os.path.normpath(str(p))).relative_to(Path(os.path.normpath(str(folder.resolve())))).as_posix()
-    except ValueError:
-        return path
+    # 08/12 : un raccourci dans le chemin (Mac : /var -> /private/var) : on compare les chemins tels
+    # qu'ecrits, puis depliés (raccourcis suivis) ; l'un des deux suffit
+    for full, base in ((os.path.normpath(str(p)), os.path.normpath(os.path.abspath(str(folder)))),
+                       (os.path.realpath(str(p)), os.path.realpath(str(folder)))):
+        try:
+            return Path(full).relative_to(Path(base)).as_posix()
+        except ValueError:
+            pass
+    return path
 
 
 def abs_path(path: str, folder: Path) -> str:
@@ -4544,7 +4630,8 @@ def save_project(st: State) -> str:
     text = project_text(st)
     if path.exists():
         path.replace(folder / 'project.bak.json')
-    disk = map_paths(project_data(st), lambda p: rel_path(p, folder))   # 08/12 : chemins relatifs
+    disk = map_paths(merge_project(project_data(st), st.project_raw),      # 08/12 : garde le reste du projet
+                     lambda p: rel_path(p, folder))                         # 08/12 : chemins relatifs
     path.write_text(json.dumps(disk, indent=1, sort_keys=True))
     st.saved_text = text
     st.project_file = folder.stem                     # le fichier de ce projet
@@ -4592,6 +4679,7 @@ def load_project(st: State, name: str) -> None:
     folder = PROJECTS_DIR / f'{name}.fuzzy'
     data = json.loads((folder / 'project.json').read_text())
     data = map_paths(data, lambda p: abs_path(p, folder))   # 08/12 : chemins relatifs -> complets
+    st.project_raw = data                                    # 08/12 : garde pour l'enregistrement
     st.playing = False
     st.pat_queue.clear()
     st.undo_stack.clear()
@@ -4717,6 +4805,7 @@ def new_project(st: State) -> None:
     st.scene_locked = set()
     st.scene_current = None
     st.arrangement, st.arr_on, st.arr_sel = [], False, 0
+    st.project_raw = {}                              # 08/12 : rien a garder d'un autre projet
     existing = set(list_projects())
     n = 1
     while project_folder(f'SONG{n:02d}').stem in existing:
@@ -6244,6 +6333,7 @@ def main() -> int:
                 if tick(st):
                     events.put(('redraw',))
                 repeat_tick(st)
+                sync_plugin_volumes(st)              # 08/12 : volume des sons plugins
             time.sleep(0.001)
 
     threads = [threading.Thread(target=reader, daemon=True), threading.Thread(target=player, daemon=True),

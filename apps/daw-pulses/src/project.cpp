@@ -468,7 +468,14 @@ QString Project::relativePath (const QString& path, const QString& folder)
         return path;
     const QString base = QDir::cleanPath (QDir (folder).absolutePath()) + "/";
     const QString full = QDir::cleanPath (path);
-    return full.startsWith (base, Qt::CaseInsensitive) ? full.mid (base.size()) : path;
+    if (full.startsWith (base, Qt::CaseInsensitive))
+        return full.mid (base.size());
+    // un raccourci dans le chemin (Mac : /var -> /private/var) : chemins deplies (fichiers existants)
+    const QString realBase = QFileInfo (folder).canonicalFilePath() + "/";
+    const QString realFull = QFileInfo (path).canonicalFilePath();
+    if (realBase.size() > 1 && ! realFull.isEmpty() && realFull.startsWith (realBase, Qt::CaseInsensitive))
+        return realFull.mid (realBase.size());
+    return path;
 }
 
 QString Project::absolutePath (const QString& path, const QString& folder)

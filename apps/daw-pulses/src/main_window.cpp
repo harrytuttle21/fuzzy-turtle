@@ -1018,6 +1018,10 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         else if (! play && transport->playing())
             stopPressed();
     });
+    // 08/12 : volume des sons plugins -> moteur (seulement ce qui change ; tout au (re)demarrage du moteur)
+    auto* pluginVolumeTimer = new QTimer (this);
+    connect (pluginVolumeTimer, &QTimer::timeout, this, [this] { syncPluginVolumes(); });
+    pluginVolumeTimer->start (40);
     auto* clockTimer = new QTimer (this);            // lecture / tempo -> horloge MIDI envoyee
     connect (clockTimer, &QTimer::timeout, this, [this]
     {
@@ -4468,6 +4472,29 @@ void MainWindow::toggleSound (int group, int sound, bool solo)
     auto& flag = solo ? state.soundSolo[i] : state.soundMute[i];
     flag = ! flag;
     QMetaObject::invokeMethod (this, [this] { refreshMuteSolo(); }, Qt::QueuedConnection);
+}
+
+// 08/12 : quels sons sont des plugins, et leur volume (son x groupe x master) envoye au moteur.
+// Appele toutes les 40 ms : n'envoie que ce qui a change ; tout, quand le moteur (re)demarre.
+void MainWindow::syncPluginVolumes()
+{
+    const bool running = engine->running();
+    if (! running || ! pluginVolumeEngineUp)
+        sentPluginVolume.fill (-1);
+    pluginVolumeEngineUp = running;
+    for (int g = 0; g < kGroups; ++g)
+        for (int s = 1; s <= 16; ++s)
+        {
+            const size_t i = (size_t) session::State::index (g, s);
+            const bool plugin = plugins::isPluginSound (state.samples[i]);
+            state.pluginSound[i] = plugin;
+            const int v = plugin ? state.pluginVolume (g, s) : 1000;
+            if (running && v != sentPluginVolume[i] && (plugin || sentPluginVolume[i] >= 0))
+            {
+                engine->setPluginVolume (g, s, v);
+                sentPluginVolume[i] = v;
+            }
+        }
 }
 
 void MainWindow::refreshMuteSolo()
