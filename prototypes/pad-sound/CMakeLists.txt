@@ -18,6 +18,9 @@ FetchContent_MakeAvailable(JUCE)
 find_package(PkgConfig REQUIRED)
 pkg_search_module(HIDAPI REQUIRED IMPORTED_TARGET hidapi hidapi-hidraw)
 
+# O1 : en-tetes communs avec DAW Pulses (instrument_format.h, une seule copie dans libs/fuzzy-core)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-core/include)
+
 juce_add_console_app(fuzzy_pad_sound PRODUCT_NAME "Fuzzy Pad Sound"
     PLUGINHOST_AU TRUE)   # Mac : AU + les frameworks necessaires (CoreAudioKit...)
 target_sources(fuzzy_pad_sound PRIVATE main.cpp)

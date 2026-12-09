@@ -29,7 +29,7 @@
 #include <hidapi.h>
 
 #include "midi_bridge.h"
-#include "instrument_format.h"   // SFZ / Decent Sampler (29/11)
+#include "fuzzy/instrument_format.h"   // SFZ / Decent Sampler (29/11) ; libs/fuzzy-core (O1)
 #include "plugin_host.h"         // plugins VST3 / AU (V5a)
 
 #include <array>

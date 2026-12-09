@@ -64,6 +64,8 @@ set_target_properties(fuzzy-daw-pulses PROPERTIES
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 
 target_link_libraries(fuzzy-daw-pulses PRIVATE Qt6::Widgets Qt6::Network fuzzy_control)
+# O1 : en-tetes communs avec le moteur (instrument_format.h, une seule copie)
+target_include_directories(fuzzy-daw-pulses PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-core/include)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(fuzzy-daw-pulses PRIVATE -Wall -Wextra)
 endif()

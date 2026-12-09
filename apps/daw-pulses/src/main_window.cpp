@@ -30,7 +30,7 @@
 #include "pad_grid.h"
 #include "piano_keys.h"
 #include "transport.h"
-#include "instrument_format.h"
+#include "fuzzy/instrument_format.h"     // libs/fuzzy-core (copie unique, O1)
 #include "plugins.h"
 
 #include <QAbstractSpinBox>
