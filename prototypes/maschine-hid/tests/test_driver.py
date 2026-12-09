@@ -357,6 +357,37 @@ class DriverTest(unittest.TestCase):
         press(self.st, 'chords')
         self.assertEqual(self.st.sound, 1)
 
+    # ---- lot 6 (09/12) : decalage des notes des pads, par groupe, garde dans le projet
+    def test_pad_shift_per_group(self):
+        st = self.st
+        st.group = 'A'
+        st.right_view = 'tracker' if hasattr(st, 'right_view') else None
+        self.assertFalse(st.melodic())
+        press(st, 'nav_next')
+        press(st, 'nav_next')
+        self.assertEqual(st.pad_shifts['A'], 2)
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'nav_prev')
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual(st.pad_shifts['A'], -10)
+        self.assertEqual(st.pad_shifts['B'], 0)
+        # son 5 (synthe melodique) suit ; son 1 (grosse caisse de synthese) ne suit pas
+        self.assertEqual(m.pad_mode_note(st, 5), m.default_note(5) - 10)
+        self.assertEqual(m.pad_mode_note(st, 1), m.default_note(1))
+        st.samples[('A', 6)] = '/x/piano.wav'
+        self.assertEqual(m.pad_mode_note(st, 6), m.default_note(6))   # sample simple : pas decale
+        st.samples[('A', 7)] = '/x/A-07.fzplugin'
+        self.assertEqual(m.pad_mode_note(st, 7), m.default_note(7) - 10)
+        st.group = 'B'
+        self.assertEqual(m.pad_mode_note(st, 5), m.default_note(5))
+        st.group = 'A'
+        st2, data = self.save_and_load()
+        self.assertEqual(data['groups']['A']['pad_shift'], -10)
+        self.assertNotIn('pad_shift', data['groups']['B'])
+        self.assertEqual(st2.pad_shifts['A'], -10)
+        m.new_project(st2)
+        self.assertEqual(st2.pad_shifts['A'], 0)
+
     def test_play_with_nothing(self):
         for g in m.GROUPS:                            # projet vide (la demo a des notes)
             st_grid = self.st.grids[g]

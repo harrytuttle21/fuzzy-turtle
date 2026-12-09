@@ -302,6 +302,38 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         });
         padsOnlyButton->setChecked (true);
         row->insertStretch (0, 1);                   // les 3 boutons au centre
+        // lot 6 (09/12) : « Notes +0 » : decaler les notes des pads du groupe (Pad mode)
+        padNotesButton = new QPushButton;
+        padNotesButton->setFocusPolicy (Qt::NoFocus);
+        padNotesButton->setToolTip (tr ("Shift the notes of the pads of this group (Pad mode): plugins, instruments, MIDI.\n"
+                                        "Simple samples and the synth drums keep their pitch.\n"
+                                        "Maschine (Pad mode): < > = semitone, Shift + < > = octave"));
+        connect (padNotesButton, &QPushButton::clicked, this, [this]
+        {
+            QMenu menu (this);
+            auto* up = menu.addAction (tr ("Semitone +1"));
+            auto* down = menu.addAction (tr ("Semitone -1"));
+            auto* octUp = menu.addAction (tr ("Octave +1"));
+            auto* octDown = menu.addAction (tr ("Octave -1"));
+            menu.addSeparator();
+            auto* reset = menu.addAction (tr ("Reset (0)"));
+            const int now = state.padShift[(size_t) state.group].load();
+            up->setEnabled (now < 48);
+            octUp->setEnabled (now <= 36);
+            down->setEnabled (now > -48);
+            octDown->setEnabled (now >= -36);
+            reset->setEnabled (now != 0);
+            QAction* a = menu.exec (padNotesButton->mapToGlobal (QPoint (0, padNotesButton->height())));
+            if (a == up) shiftPadNotes (1);
+            else if (a == down) shiftPadNotes (-1);
+            else if (a == octUp) shiftPadNotes (12);
+            else if (a == octDown) shiftPadNotes (-12);
+            else if (a == reset) setPadShift (0);
+        });
+        padNotesButton->setText (tr ("Notes %1").arg ("+48"));   // largeur fixe : celle du texte le plus long
+        padNotesButton->ensurePolished();
+        padNotesButton->setFixedWidth (padNotesButton->sizeHint().width() + 4);
+        row->insertWidget (0, padNotesButton);
         row->addStretch (1);
         row->addWidget (muteSoloRow (padsUnmute, padsUnsolo, false, true,
                                      makePluginButton (0, true)));   // Plugin, puis A/M sur A/S, a droite
@@ -1892,7 +1924,7 @@ QWidget* MainWindow::buildLeftPanel()
     connect (patternView, &PatternView::padDropped, this, [this] (int pad, int row)
     {
         remember (state.group);
-        sequencer.setCell (state.group, row, pad - 1, { defaultNote (pad), state.velocity.load(), 1, 0 });
+        sequencer.setCell (state.group, row, pad - 1, { state.padNote (state.group, pad), state.velocity.load(), 1, 0 });
         selectSound (pad);
         patternView->update();
     });
@@ -2740,13 +2772,13 @@ void MainWindow::playPad (int pad, int velocity, bool down)
         if (noteRepeat->arpOn (state.index (g, pad)) && ! state.latchedMode (g, pad))   // V6s : l'Arp du son (il gagne sur le REPEAT)
         {
             padRepeat[(size_t) pad] = true;
-            noteRepeat->pressArp (pad, { { g, pad, defaultNote (pad), velocity } });
+            noteRepeat->pressArp (pad, { { g, pad, state.padNote (g, pad), velocity } });
             return;
         }
         if (noteRepeat->on && ! state.latchedMode (g, pad))   // V6o : Note Repeat : le pad se repete
         {
             padRepeat[(size_t) pad] = true;
-            noteRepeat->press (pad, { { g, pad, defaultNote (pad), velocity } });
+            noteRepeat->press (pad, { { g, pad, state.padNote (g, pad), velocity } });
             return;
         }
         const int v = state.outVelocity (g, pad, velocity);   // volume du son, du groupe et master
@@ -2764,19 +2796,19 @@ void MainWindow::playPad (int pad, int velocity, bool down)
             }
             if (v > 0 && state.audible (g, pad) && state.hasInstrument[si])
             {
-                state.spNote[si] = state.pitched (g, pad, defaultNote (pad));
+                state.spNote[si] = state.pitched (g, pad, state.padNote (g, pad));
                 links::applyCuts (*engine, state, g, pad);
                 state.spLatched[si] = true;
                 engine->hit (pad, v, state.spNote[si], g, true, state.releaseMs[si],
                              -1, state.effSynth (g, pad), state.pan (g, pad), state.poly (g, pad));   // -1 : Loop SP
-                links::playLinks (*engine, state, g, pad, velocity, defaultNote (pad), -1);   // lies : en boucle aussi
+                links::playLinks (*engine, state, g, pad, velocity, state.padNote (g, pad), -1);   // lies : en boucle aussi
                 QMetaObject::invokeMethod (this, [this] { refreshSpLoops(); }, Qt::QueuedConnection);
             }
             std::lock_guard<std::mutex> lk (recLock);
-            recordStart (padRec[(size_t) pad], pad - 1, defaultNote (pad), velocity);
+            recordStart (padRec[(size_t) pad], pad - 1, state.padNote (g, pad), velocity);
             return;
         }
-        padSent[(size_t) pad] = state.pitched (g, pad, defaultNote (pad));   // la fin de note coupera celle-ci
+        padSent[(size_t) pad] = state.pitched (g, pad, state.padNote (g, pad));   // la fin de note coupera celle-ci
         if (v > 0 && state.audible (g, pad) && state.hasInstrument[(size_t) state.index (g, pad)])
         {
             if (links::applyCuts (*engine, state, g, pad))   // ce pad coupe ses « Cuts »
@@ -2784,14 +2816,14 @@ void MainWindow::playPad (int pad, int velocity, bool down)
             engine->hit (pad, v, padSent[(size_t) pad], g, state.held (g, pad), state.releaseMs[(size_t) state.index (g, pad)],
                          0, state.effSynth (g, pad), state.pan (g, pad), state.poly (g, pad));
             bool spChanged = false;
-            auto held = links::playLinks (*engine, state, g, pad, velocity, defaultNote (pad), 0, true, &spChanged);   // sons lies
+            auto held = links::playLinks (*engine, state, g, pad, velocity, state.padNote (g, pad), 0, true, &spChanged);   // sons lies
             if (spChanged)
                 QMetaObject::invokeMethod (this, [this] { refreshSpLoops(); }, Qt::QueuedConnection);
             std::lock_guard<std::mutex> lk (linkLock);
             padLinkHeld[(size_t) pad] = std::move (held);
         }
         std::lock_guard<std::mutex> lk (recLock);
-        recordStart (padRec[(size_t) pad], pad - 1, defaultNote (pad), velocity);
+        recordStart (padRec[(size_t) pad], pad - 1, state.padNote (g, pad), velocity);
     }
     else
     {
@@ -3037,6 +3069,7 @@ void MainWindow::refreshGroups()
     {
         patternView->clearSelection();               // autre groupe : autre pattern
         const QSignalBlocker block (lengthBox);
+        refreshPadNotesButton();                     // lot 6 : decalage du groupe
         lengthBox->setValue (sequencer.patternLength (state.group));
         patternView->update();
     }
@@ -3265,6 +3298,11 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     {                                                // lot 4 : comme le pilote : un autre mode quitte STEP
         stepMode = false;
         stepManualPage = -1;
+    }
+    if (! stepMode && ! padKeyboard && ! noteRepeat->menu && (name == "nav_prev" || name == "nav_next"))
+    {                                                // lot 6 : Pad mode : < > = demi-ton, Shift + < > = octave
+        shiftPadNotes ((name == "nav_next" ? 1 : -1) * (shift ? 12 : 1));
+        return;
     }
     if (stepMode && (name == "nav_prev" || name == "nav_next"))   // lot 4 : < > : page de 16 pas
     {
@@ -3781,6 +3819,7 @@ void MainWindow::newProject()
     {
         state.groupVolume[(size_t) g] = 100;
         state.groupPan[(size_t) g] = 64;
+        state.padShift[(size_t) g] = 0;              // lot 6
         state.groupLabel[(size_t) g].clear();
     }
     state.resetSounds();
@@ -5399,7 +5438,7 @@ void MainWindow::addNoteAtCursor (bool advance)
     const int row = patternView->selectedRow(), snd = state.sound;
     remember (state.group);
     const bool full = ! sequencer.pattern (state.group).rows[(size_t) row][(size_t) (snd - 1)].empty();
-    sequencer.setCell (state.group, row, snd - 1, full ? seq::Cell {} : seq::Cell { defaultNote (snd), state.velocity.load(), 1, 0 });
+    sequencer.setCell (state.group, row, snd - 1, full ? seq::Cell {} : seq::Cell { state.padNote (state.group, snd), state.velocity.load(), 1, 0 });
     patternView->setCurrentCell (row, snd - 1);
     if (advance)
         patternView->moveCursor (1, 0);
@@ -5891,7 +5930,7 @@ void MainWindow::fillFrame (int every)
     QList<QPoint> added;
     for (int r = f.top(); r <= f.bottom() && r < length; r += every)
     {
-        sequencer.setCell (state.group, r, snd - 1, { defaultNote (snd), state.velocity.load(), 1, 0 });
+        sequencer.setCell (state.group, r, snd - 1, { state.padNote (state.group, snd), state.velocity.load(), 1, 0 });
         added << QPoint (snd - 1, r);
     }
     patternView->setSelection (added);
@@ -5940,7 +5979,7 @@ QList<int> MainWindow::stepNotes() const
     }
     if (padKeyboard)                                 // KEYBOARD : la tonique (pad 1)
         return { padNote (1) };
-    return { defaultNote (state.sound) };            // PAD MODE : la note du son
+    return { state.padNote (state.group, state.sound) };   // PAD MODE : la note du pad (lot 6 : decalage du groupe)
 }
 
 void MainWindow::setStepMode (bool on)
@@ -6027,6 +6066,39 @@ void MainWindow::paintStepScreen (fuzzy::control::Canvas& left, const QColor& ac
         const std::string num = QString::number (row + 1).toStdString();
         left.text (x + (110 - fc::Canvas::textWidth (num)) / 2, y + 18, num, on ? fc::kBlack : fc::Rgb { 140, 140, 150 });
     }
+}
+
+// ------------------------------------------------------------ lot 6 (09/12) : notes des pads
+void MainWindow::shiftPadNotes (int delta)
+{
+    setPadShift (state.padShift[(size_t) state.group].load() + delta);
+}
+
+void MainWindow::setPadShift (int semitones)
+{
+    const int v = std::clamp (semitones, -48, 48);
+    const int g = state.group;
+    state.padShift[(size_t) g] = v;                  // le projet voit le changement (comparaison du texte)
+    refreshPadNotesButton();
+    const int oct = v / 12, semi = v % 12;
+    toast (QString ("PAD NOTES %1%2").arg (v > 0 ? "+" : "").arg (v)
+           + (oct != 0 ? QString (" (%1 OCT %2%3)").arg (oct > 0 ? "+" : "").arg (oct).arg (semi != 0 ? QString (" %1%2").arg (semi > 0 ? "+" : "").arg (semi) : QString()) : QString()));
+    statusBar()->showMessage (tr ("Group %1: pad notes shifted by %2 semitones (plugins, instruments, MIDI; samples keep their pitch)")
+                                  .arg (groupName (g)).arg (v), 3000);
+}
+
+void MainWindow::refreshPadNotesButton()
+{
+    if (! padNotesButton)
+        return;
+    const int v = state.padShift[(size_t) state.group].load();
+    padNotesButton->setText (tr ("Notes %1").arg (v > 0 ? QString ("+%1").arg (v) : QString::number (v)));
+    padNotesButton->setObjectName (v != 0 ? "keys" : "");   // orange quand un decalage est actif
+    padNotesButton->setChecked (false);
+    padNotesButton->setCheckable (v != 0);
+    padNotesButton->setChecked (v != 0);
+    padNotesButton->style()->unpolish (padNotesButton);
+    padNotesButton->style()->polish (padNotesButton);
 }
 
 void MainWindow::shiftPad (int pad)

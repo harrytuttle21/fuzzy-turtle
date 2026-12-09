@@ -756,7 +756,9 @@ class State:
         self.metro = False                             # TAP : metronome (lecture et enregistrement)
         self.metro_vol = 90                            # TAP tenu + molette 4D : volume du metronome
         self.tap_turned = False
-        self.pad_shift = 0                             # Pad mode en lecture : Shift + 13-16 = transposer
+        # lot 6 (09/12) : decalage des notes des pads PAR GROUPE (Pad mode), garde dans le projet
+        # (cle de groupe 'pad_shift', comme DAW Pulses) ; st.pad_shift = celui du groupe choisi
+        self.pad_shifts = {g: 0 for g in GROUPS}
         self.countin = None                            # REC tenu + PLAY : (debut, temps deja battus)
         self.pan_knobs = [Knob(10) for _ in range(8)]  # MIXER > PAN : plus doux, cran au centre
         self.pan_hold = [0] * 8
@@ -912,6 +914,23 @@ class State:
         """Son joue au clavier : le son choisi, toujours (lot 7, 09/12 : avant, un son 1-4 de
         synthese de batterie passait au son 5)."""
         return self.sound
+
+    @property
+    def pad_shift(self) -> int:
+        return self.pad_shifts.get(self.group, 0)
+
+    @pad_shift.setter
+    def pad_shift(self, value: int) -> None:
+        self.pad_shifts[self.group] = max(-48, min(48, int(value)))
+
+    def follows_pad_shift(self, g: str, s: int) -> bool:
+        """lot 6 : plugin, instrument ou synthe melodique suivent le decalage des pads ;
+        sample simple et batterie de synthese (1-4) gardent leur hauteur (comme DAW Pulses)."""
+        path = self.samples.get((g, s))
+        if path:
+            p = str(path).split('#')[0].lower()
+            return p.endswith(('.fzplugin', '.sfz', '.dspreset', '.sf2', '.sf3'))
+        return not 1 <= self.eff_synth(g, s) <= 4
 
     def eff_synth(self, g: str, s: int) -> int:
         """Synthe d'un son : choisi, sinon celui du pad (banque A-H) ; 0 = aucun instrument
@@ -3034,7 +3053,10 @@ def shift_label(n: int) -> str:
 
 
 def pad_mode_note(st: State, pad: int) -> int:
-    """Note d'un pad en Pad mode, avec la transposition en direct (Shift + 13-16 en lecture)."""
+    """Note d'un pad en Pad mode, avec le decalage du groupe (lot 6 : < >, Shift + < >, ou
+    Shift + 13-16 en lecture) ; un sample simple ou la batterie de synthese ne sont pas decales."""
+    if not st.follows_pad_shift(st.group, pad):
+        return default_note(pad)
     return max(0, min(127, default_note(pad) + st.pad_shift))
 
 
@@ -3395,7 +3417,7 @@ def handle(st: State, ev: tuple) -> None:
             return
         if ('shift' in st.held and st.playing and pad >= 13 and not keyboard and not st.step_mode
                 and not st.events_mode):             # Pad mode en lecture : transposer les pads
-            st.pad_shift = max(-24, min(24, st.pad_shift + {13: -1, 14: 1, 15: -12, 16: 12}[pad]))
+            st.pad_shift = st.pad_shift + {13: -1, 14: 1, 15: -12, 16: 12}[pad]   # lot 6 : par groupe, -48..+48
             st.toast = (f'Pads {shift_label(st.pad_shift)}' if st.pad_shift else 'Pads: original pitch',
                         time.monotonic() + 0.8)
             return
@@ -3817,6 +3839,12 @@ def handle(st: State, ev: tuple) -> None:
             st.pat_bank = max(0, min(PAT_BANKS - 1, st.pat_bank + (1 if name == 'nav_next' else -1)))
         elif name in ('nav_prev', 'nav_next') and kb_tracker(st) and not st.step_mode:
             st.trk_page = 1 if name == 'nav_next' else 0    # < > : pistes 1-8 / 9-16
+        elif name in ('nav_prev', 'nav_next') and not st.melodic() and not st.step_mode and not st.mixer \
+                and not st.arranger_mode and not st.plugin_mode and not st.file_mode and not st.nr_menu \
+                and not st.settings:                 # lot 6 : Pad mode : < > = demi-ton, Shift + < > = octave
+            st.pad_shift = st.pad_shift + (1 if name == 'nav_next' else -1) * (12 if 'shift' in st.held else 1)
+            st.toast = (f'Pads {shift_label(st.pad_shift)}' if st.pad_shift else 'Pads: original pitch',
+                        time.monotonic() + 0.8)
         elif name in ('nav_prev', 'nav_next') and st.step_mode:   # < > : page STEP
             pages = (st.length + 15) // 16
             page = max(0, min(pages - 1, step_page(st) + (1 if name == 'nav_next' else -1)))
@@ -4497,6 +4525,7 @@ def project_data(st: State) -> dict:
                      **({'fx': fx_list(st, g)} if any(st.fx[g]) else {}),
                      **({'fx_off': True} if any(st.fx[g]) and st.fx_off[g] else {}),
                      'volume': st.group_vol[g], 'pan': st.group_pan[g], 'key': st.keys[g],
+                     **({'pad_shift': st.pad_shifts[g]} if st.pad_shifts.get(g) else {}),   # lot 6
                      'kit': st.kit_names[g],
                      'sounds': {str(s): {'volume': st.sound_vol[(g, s)], 'params': st.params[(g, s)],
                                          'envelope': st.env[(g, s)],
@@ -4538,7 +4567,7 @@ def project_text(st: State) -> str:
 # geree absente = effacee par le pilote, elle ne revient pas).
 TOP_KEYS = {'format', 'version', 'name', 'bpm', 'swing', 'master', 'linked', 'groups', 'scenes',
             'master_fx', 'master_fx_off', 'arrangement', 'arr_loop', 'song_mode'}
-GROUP_KEYS = {'patterns', 'current', 'off', 'name', 'fx', 'fx_off', 'volume', 'pan', 'key', 'kit', 'sounds'}
+GROUP_KEYS = {'patterns', 'current', 'off', 'name', 'fx', 'fx_off', 'volume', 'pan', 'key', 'kit', 'sounds', 'pad_shift'}
 SOUND_KEYS = {'volume', 'params', 'envelope', 'sample', 'name', 'arp', 'loop', 'reverse', 'polyphony',
               'links', 'cuts', 'synth', 'fx', 'fx_off'}
 SCENE_KEYS = {'index', 'name', 'groups', 'locked'}
@@ -4715,6 +4744,7 @@ def load_project(st: State, name: str) -> None:
         (st.pat_off.add if gd.get('off') else st.pat_off.discard)(g)
         st.group_vol[g] = gd.get('volume', 100)
         st.group_pan[g] = gd.get('pan', 64)
+        st.pad_shifts[g] = max(-48, min(48, int(gd.get('pad_shift', 0) or 0)))   # lot 6
         st.group_names[g] = gd.get('name', '')
         if isinstance(gd.get('hue'), int) and 1 <= gd['hue'] <= 16:   # couleur choisie dans DAW Pulses
             st.group_hue[g] = gd['hue']
@@ -4792,6 +4822,7 @@ def load_project(st: State, name: str) -> None:
 def new_project(st: State) -> None:
     """Projet vide : patterns, scenes et noms effaces (sons et reglages gardes)."""
     st.playing = False
+    st.pad_shifts = {g: 0 for g in GROUPS}           # lot 6 : le decalage des pads est dans le projet
     st.pat_queue.clear()
     st.undo_stack.clear()
     st.redo_stack.clear()

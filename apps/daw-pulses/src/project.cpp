@@ -253,6 +253,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             gd.remove ("hue");
         if (! gd.contains ("pan"))
             gd["pan"] = 64;
+        if (state.padShift[(size_t) g] != 0)          // lot 6 : decalage des notes des pads (meme cle que le pilote)
+            gd["pad_shift"] = state.padShift[(size_t) g].load();
+        else
+            gd.remove ("pad_shift");
         if (! gd.contains ("name"))
             gd["name"] = "";
         gd.remove ("arp");                           // V6s : l'arpege est maintenant par son (essais V6p)
@@ -547,6 +551,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         const QJsonObject gd = groups[key (g)].toObject();
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
         state.groupPan[(size_t) g] = std::clamp (gd["pan"].toInt (64), 0, 127);
+        state.padShift[(size_t) g] = std::clamp (gd["pad_shift"].toInt (0), -48, 48);   // lot 6
         state.groupLabel[(size_t) g] = gd["name"].toString().trimmed().left (8).toUpper();
         readFx (gd, "fx", state, g);                   // effets du groupe (V5b)
         const QJsonObject sounds = gd["sounds"].toObject();
