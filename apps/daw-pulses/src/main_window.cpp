@@ -308,7 +308,6 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         padsCol->addLayout (row);
     }
     padsDock = makeDock (tr ("Pads"), "padsDock", padsPanel);
-    statusDock = makeDock (tr ("Status"), "statusDock", buildScreens());
     addDockWidget (Qt::BottomDockWidgetArea, groupsDock);
     addDockWidget (Qt::BottomDockWidgetArea, keysTabDock);
     splitDockWidget (groupsDock, keysTabDock, Qt::Horizontal);
@@ -364,11 +363,6 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     tabifyDockWidget (soundDock, arpDock);           // V6p : puis Repeat
     keysTabDock->raise();
 
-    addDockWidget (Qt::RightDockWidgetArea, statusDock);
-    statusDock->hide();                              // cachee AVANT de la detacher : sinon elle
-    statusDock->setFloating (true);                  // s'affichait un instant au demarrage
-    statusDock->resize (720, 190);
-    statusDock->hide();
 
     // Transport : sous les groupes (panneau Groups), plus de barre en bas de la fenetre
     applyTheme();
@@ -950,7 +944,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     connect (engine, &EngineLink::soundMeters, soundMixer, &MixerView::setSoundLevels);
     connect (engine, &EngineLink::stopped, this, [this] (const QString& why)
     {
-        engineLabel->setText (why);
+        setEngineText (why);
         sentSamples = {};                              // un moteur relance ne connait plus rien
         sentLoops = {};
         sentReverse.fill (-1);
@@ -968,7 +962,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     connect (engine, &EngineLink::crashed, this, &MainWindow::restartAfterCrash);
     connectFx();                                     // effets en insert dans le Mixer (V5b)
     if (opts.engine && ! engine->start (settings.value ("output").toString()))
-        engineLabel->setText (engine->error());
+        setEngineText (engine->error());
 
     // --- MIDI : ports et horloge envoyes au moteur des qu'il repond ; notes et controles recus
     loadMidi();
@@ -1082,7 +1076,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         else
             selectSound (qBound (1, state.sound + d, 16));
     });
-    connect (maschine, &MaschineLink::statusChanged, this, [this] { maschineLabel->setText (maschine->status()); });
+    connect (maschine, &MaschineLink::statusChanged, this, [this] { setMaschineText (maschine->status()); refreshMaschineButton(); });
     maschine->setLightPainter ([this] (fc::Mk3Lights& l)
     {
         const int g = state.group, hue = groupHue (g);
@@ -1451,9 +1445,11 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     });
     if (opts.maschine)
         maschine->open();
-    maschineLabel->setText (opts.maschine ? maschine->status() : tr ("Maschine: not opened (--no-maschine)"));
-    maschineButton->setText (maschine->isOpen() ? tr ("Give back to NI") : tr ("Connect"));
+    setMaschineText (opts.maschine ? maschine->status() : tr ("Maschine: not opened (--no-maschine)"));
 
+    // lot 5 (09/12) : la barre d'etat existe des le depart ; avant, elle naissait au 1er message
+    // (chargement d'un titre, un toast...) et toute la fenetre se tassait d'environ 22 px
+    statusBar()->setSizeGripEnabled (false);
     qApp->installEventFilter (this);                 // clavier de l'ordinateur, ou que soit le focus
     pads->setFocusPolicy (Qt::StrongFocus);
     pads->setFocus();
@@ -1638,69 +1634,6 @@ QWidget* MainWindow::buildTopBar()
     row->addStretch();
     row->addWidget (statsLabel);
     return bar;
-}
-
-QWidget* MainWindow::buildScreens()
-{
-    // Deux "ecrans" cote a cote, comme ceux de la Maschine
-    auto* box = new QWidget;
-    auto* row = new QHBoxLayout (box);
-    row->setContentsMargins (0, 0, 0, 0);
-    row->setSpacing (14);
-
-    leftScreen = new QFrame;
-    leftScreen->setObjectName ("screen");
-    auto* l = new QVBoxLayout (leftScreen);
-    auto* soundTitle = new QLabel (tr ("SOUND"));
-    soundTitle->setObjectName ("section");
-    soundLabel = new QLabel;
-    soundLabel->setWordWrap (true);
-    auto* maschineTitle = new QLabel (tr ("MASCHINE"));
-    maschineTitle->setObjectName ("section");
-    maschineLabel = new QLabel;
-    maschineLabel->setWordWrap (true);
-    maschineButton = new QPushButton;
-    maschineButton->setFocusPolicy (Qt::NoFocus);
-    connect (maschineButton, &QPushButton::clicked, this, [this]
-    {
-        if (maschine->isOpen())
-            maschine->close();
-        else
-            maschine->open();
-        maschineLabel->setText (maschine->isOpen() ? maschine->status() : tr ("Maschine given back to the NI software"));
-        maschineButton->setText (maschine->isOpen() ? tr ("Give back to NI") : tr ("Connect"));
-    });
-    auto* mrow = new QHBoxLayout;
-    mrow->addWidget (maschineLabel, 1);
-    mrow->addWidget (maschineButton);
-    l->addWidget (soundTitle);
-    l->addWidget (soundLabel);
-    l->addStretch();
-    l->addWidget (maschineTitle);
-    l->addLayout (mrow);
-
-    auto* rightScreen = new QFrame;
-    rightScreen->setObjectName ("screen");
-    auto* r = new QVBoxLayout (rightScreen);
-    auto* audioTitle = new QLabel (tr ("AUDIO"));
-    audioTitle->setObjectName ("section");
-    auto* audioSettings = new QPushButton (QStringLiteral ("\u2699  ") + tr ("Settings"));
-    audioSettings->setFocusPolicy (Qt::NoFocus);
-    audioSettings->setToolTip (tr ("Audio output, input, sample rate, buffer"));
-    connect (audioSettings, &QPushButton::clicked, this, [this] { openSettings (0); });
-    engineLabel = new QLabel (tr ("Audio engine: starting..."));
-    engineLabel->setWordWrap (true);
-    auto* audioHead = new QHBoxLayout;
-    audioHead->addWidget (audioTitle);
-    audioHead->addStretch();
-    audioHead->addWidget (audioSettings);
-    r->addLayout (audioHead);
-    r->addWidget (engineLabel);
-    r->addStretch();
-
-    row->addWidget (leftScreen, 1);
-    row->addWidget (rightScreen, 1);
-    return box;
 }
 
 QWidget* MainWindow::buildGroupBlock()
@@ -2301,6 +2234,8 @@ void MainWindow::openSettings (int page)
 {
     // Settings : General, Audio, Layout, Colors, Keys (puis MIDI et Hardware a venir)
     SettingsDialog dialog (*engine, this);
+    engineLabel = dialog.engineStatus;               // lot 5 : l'etat du moteur, en haut de la page Audio
+    engineLabel->setText (engineText);
     dialog.addPage (prefGeneral(), tr ("General"), 0);
     dialog.addPage (prefLayout(), tr ("Layout"), 2);
     dialog.addPage (prefColors(), tr ("Colors"), 3);
@@ -3073,7 +3008,8 @@ void MainWindow::refreshAll()
         velocitySpin->setValue (state.velocity);
     }
     updateKeyLabels();                               // les lettres suivent l'octave
-    soundLabel->setText (tr ("Group <b>%1</b> — sound <b>%2 %3</b> (%4)<br>The keyboard plays this sound; click a pad to change it.")
+    if (soundLabel)                                  // lot 5 : construit avec l'onglet Sound
+    soundLabel->setText (tr ("Group <b>%1</b> \u2014 sound <b>%2 %3</b> (%4) \u00B7 the keyboard plays this sound; click a pad to change it.")
                              .arg (groupName (state.group))
                              .arg (state.sound.load(), 2, 10, QChar ('0'))
                              .arg (soundName (state.sound))
@@ -3112,8 +3048,6 @@ void MainWindow::refreshGroups()
     }
     if (pads && patternView && mixer)
         refreshMuteSolo();                           // M / S du nouveau groupe
-    // L'ecran de gauche reprend la couleur du groupe, comme sur la Maschine
-    leftScreen->setStyleSheet (QString ("#screen { border-top: 3px solid %1; }").arg (css (groupColor (state.group))));
 }
 
 void MainWindow::refreshStats()
@@ -3157,18 +3091,39 @@ void MainWindow::refreshMaschine()
     maschine->updateScreens();
 }
 
+// lot 5 (09/12) : textes d'etat gardes ; affiches dans Preferences quand la boite est ouverte
+void MainWindow::setEngineText (const QString& text)
+{
+    engineText = text;
+    if (engineLabel)
+        engineLabel->setText (text);
+}
+
+void MainWindow::setMaschineText (const QString& text)
+{
+    maschineText = text;
+    if (maschineLabel)
+        maschineLabel->setText (text);
+}
+
+void MainWindow::refreshMaschineButton()
+{
+    if (maschineButton)
+        maschineButton->setText (maschine && maschine->isOpen() ? tr ("Give back to NI") : tr ("Connect"));
+}
+
 void MainWindow::refreshEngine()
 {
     const AudioState& a = engine->state();
     if (! a.valid())
     {
         if (engine->running())
-            engineLabel->setText (tr ("Audio engine: starting..."));
+            setEngineText (tr ("Audio engine: starting..."));
         else if (! opts.engine)
-            engineLabel->setText (tr ("Audio engine: not started (--no-engine)"));
+            setEngineText (tr ("Audio engine: not started (--no-engine)"));
         return;
     }
-    engineLabel->setText (tr ("%1<br>%2 Hz, buffer %3, latency %4 ms%5")
+    setEngineText (tr ("Audio engine: running \u2014 %1, %2 Hz, buffer %3, latency %4 ms%5")
                               .arg (a.device).arg (a.rate, 0, 'f', 0).arg (a.buffer)
                               .arg (a.latencyMs, 0, 'f', 1)
                               .arg (a.xruns > 0 ? tr (", %1 dropouts").arg (a.xruns) : QString()));
@@ -4095,7 +4050,7 @@ void MainWindow::buildViewMenu (QMenu* menu)
     // Panneaux : coche = visible
     struct Item { QDockWidget* dock; QKeySequence key; };
     for (const auto& item : { Item { padsDock, QKeySequence ("Ctrl+1") }, Item { groupsDock, QKeySequence ("Ctrl+2") },
-                              Item { groupColDock, QKeySequence ("Ctrl+Shift+G") }, Item { patternSelDock, QKeySequence ("Ctrl+Shift+P") }, Item { statusDock, QKeySequence ("Ctrl+I") } })
+                              Item { groupColDock, QKeySequence ("Ctrl+Shift+G") }, Item { patternSelDock, QKeySequence ("Ctrl+Shift+P") } })
     {
         auto* a = item.dock->toggleViewAction();
         a->setShortcut (item.key);
@@ -4198,7 +4153,6 @@ void MainWindow::applyView (const QString& name)
         restoreState (defaultLayout, kLayoutVersion);
         placeTracker();
         QTimer::singleShot (50, this, [this] { fixSeparators(); });
-        statusDock->hide();
         if (name == "Live")                          // jouer : pattern, pads, groupes (sans clavier)
         {
             keysTabDock->hide();
@@ -6236,6 +6190,10 @@ QWidget* MainWindow::buildSoundTab()
     head->addWidget (makePluginButton (1, false));   // V6a3 : a gauche de « Hold to preview »
     head->addWidget (preview);
     col->addLayout (head);
+    soundLabel = new QLabel;                         // lot 5 : l'ancienne partie SOUND de la vue Status
+    soundLabel->setObjectName ("hint");
+    soundLabel->setWordWrap (true);
+    col->addWidget (soundLabel);
 
     auto* form = new QGridLayout;
     form->setHorizontalSpacing (10);
@@ -11289,6 +11247,29 @@ QWidget* MainWindow::prefHardware()
     auto* title = new QLabel (tr ("Maschine NATIVE Hardware (Maschine MK3 and Maschine+ in controller mode)"));
     title->setStyleSheet ("font-weight: bold;");
     col->addWidget (title);
+    {   // lot 5 (09/12) : etat de la Maschine et Connect / Give back to NI (avant : vue Status)
+        auto* row = new QHBoxLayout;
+        maschineLabel = new QLabel (maschineText);
+        maschineLabel->setWordWrap (false);          // une ligne : le bouton reste a cote
+        maschineButton = new QPushButton;
+        maschineButton->setFocusPolicy (Qt::NoFocus);
+        maschineButton->setToolTip (tr ("Give the Maschine back to the Native Instruments software, or take it again"));
+        connect (maschineButton, &QPushButton::clicked, this, [this]
+        {
+            if (maschine->isOpen())
+                maschine->close();
+            else
+                maschine->open();
+            setMaschineText (maschine->isOpen() ? maschine->status() : tr ("Maschine given back to the NI software"));
+            refreshMaschineButton();
+        });
+        refreshMaschineButton();
+        row->addWidget (maschineLabel);              // le bouton juste a cote du texte (retour 09/12)
+        row->addSpacing (12);
+        row->addWidget (maschineButton);
+        row->addStretch (1);
+        col->addLayout (row);
+    }
     col->addSpacing (6);
     auto* form = new QFormLayout;
     col->addLayout (form);
@@ -11955,7 +11936,7 @@ void MainWindow::restartAfterCrash()
     QTimer::singleShot (1000, this, [this]
     {
         if (! engine->start (QSettings().value ("output").toString()))
-            engineLabel->setText (engine->error());
+            setEngineText (engine->error());
         // Les samples, plugins, boucles et le MIDI sont renvoyes quand il repond (stateChanged)
     });
 }

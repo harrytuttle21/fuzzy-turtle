@@ -16,6 +16,7 @@ public:
     void showPage (int index);                    // 0 Audio, 1 MIDI, 2 Colors, 3 Keys (menu Settings)
     void showPage (const QString& title);
     void addPage (QWidget* page, const QString& title, int at = -1);   // pages construites par la fenetre principale
+    QLabel* engineStatus = nullptr;               // lot 5 : etat du moteur (rempli par la fenetre principale)
 
 private:
     void refresh();                               // listes et valeurs envoyees par le moteur

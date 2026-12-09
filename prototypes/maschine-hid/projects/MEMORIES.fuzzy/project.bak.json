@@ -77,7 +77,7 @@
     "format": "fuzzy-proto",
     "groups": {
         "A": {
-            "current": 2,
+            "current": 6,
             "fx": [
                 {
                     "bypass": false,
@@ -1002,7 +1002,8 @@
                         },
                         {
                         }
-                    ]
+                    ],
+                    "sample": "/Volumes/Nvme4TO/Samples1/90's MPC Sample Pack/Kick/Kick 10.wav"
                 },
                 "10": {
                 },
@@ -1019,24 +1020,31 @@
                 "16": {
                 },
                 "2": {
+                    "params": [
+                        79,
+                        64,
+                        64,
+                        90
+                    ],
+                    "volume": 79
                 },
                 "3": {
                     "params": [
-                        90,
+                        76,
                         64,
                         64,
                         90
                     ],
-                    "volume": 90
+                    "volume": 76
                 },
                 "4": {
                     "params": [
-                        80,
+                        70,
                         64,
                         64,
                         90
                     ],
-                    "volume": 80
+                    "volume": 70
                 },
                 "5": {
                 },
@@ -1095,7 +1103,7 @@
             "volume": 100
         },
         "B": {
-            "current": 1,
+            "current": 0,
             "name": "MMORIES",
             "off": false,
             "pan": 64,
@@ -1668,7 +1676,7 @@
             "volume": 100
         },
         "C": {
-            "current": 2,
+            "current": 0,
             "fx": [
                 {
                     "bypass": false,
@@ -1682,7 +1690,7 @@
                 }
             ],
             "name": "MASS WRE",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -2919,8 +2927,172 @@
             "name": "vide"
         }
     ],
+    "solo_all": true,
+    "song_current": 0,
     "song_loop_from": 8,
-    "song_loop_to": 12,
-    "song_mode": false,
+    "song_loop_to": 8,
+    "song_mode": true,
+    "songs": [
+        {
+            "arr_loop": true,
+            "arrangement": [
+                {
+                    "repeats": 1,
+                    "scene": 0
+                },
+                {
+                    "bars": 1.951219512195122,
+                    "repeats": 1,
+                    "scene": 1
+                },
+                {
+                    "bars": 2,
+                    "repeats": 1,
+                    "scene": 2
+                },
+                {
+                    "bars": 2,
+                    "repeats": 1,
+                    "scene": 3
+                },
+                {
+                    "repeats": 1,
+                    "scene": 4
+                },
+                {
+                    "repeats": 1,
+                    "scene": 5
+                },
+                {
+                    "repeats": 1,
+                    "scene": 6
+                },
+                {
+                    "repeats": 1,
+                    "scene": 7
+                },
+                {
+                    "repeats": 1,
+                    "scene": 8
+                },
+                {
+                    "repeats": 1,
+                    "scene": 9
+                },
+                {
+                    "bars": 1.9428571428571428,
+                    "repeats": 1,
+                    "scene": 10
+                },
+                {
+                    "repeats": 1,
+                    "scene": 11
+                },
+                {
+                    "repeats": 1,
+                    "scene": 0
+                },
+                {
+                    "repeats": 1,
+                    "scene": 11
+                },
+                {
+                    "repeats": 1,
+                    "scene": 1
+                },
+                {
+                    "repeats": 1,
+                    "scene": 11
+                },
+                {
+                    "repeats": 1,
+                    "scene": 12
+                }
+            ],
+            "loop_from": 8,
+            "loop_to": 8,
+            "name": "Main"
+        },
+        {
+            "arr_loop": true,
+            "arrangement": [
+                {
+                    "repeats": 1,
+                    "scene": 0
+                },
+                {
+                    "bars": 1.951219512195122,
+                    "repeats": 1,
+                    "scene": 1
+                },
+                {
+                    "bars": 2,
+                    "repeats": 1,
+                    "scene": 2
+                },
+                {
+                    "bars": 2,
+                    "repeats": 1,
+                    "scene": 3
+                },
+                {
+                    "repeats": 1,
+                    "scene": 4
+                },
+                {
+                    "repeats": 1,
+                    "scene": 5
+                },
+                {
+                    "repeats": 1,
+                    "scene": 6
+                },
+                {
+                    "repeats": 1,
+                    "scene": 7
+                },
+                {
+                    "repeats": 1,
+                    "scene": 8
+                },
+                {
+                    "repeats": 1,
+                    "scene": 9
+                },
+                {
+                    "bars": 1.9428571428571428,
+                    "repeats": 1,
+                    "scene": 10
+                },
+                {
+                    "repeats": 1,
+                    "scene": 11
+                },
+                {
+                    "repeats": 1,
+                    "scene": 0
+                },
+                {
+                    "repeats": 1,
+                    "scene": 11
+                },
+                {
+                    "repeats": 1,
+                    "scene": 1
+                },
+                {
+                    "repeats": 1,
+                    "scene": 11
+                },
+                {
+                    "repeats": 1,
+                    "scene": 12
+                }
+            ],
+            "loop_from": 8,
+            "loop_to": 12,
+            "name": "MemoriesV1"
+        }
+    ],
     "version": 1
 }

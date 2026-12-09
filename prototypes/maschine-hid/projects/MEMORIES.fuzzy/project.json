@@ -77,7 +77,7 @@
     "format": "fuzzy-proto",
     "groups": {
         "A": {
-            "current": 7,
+            "current": 6,
             "fx": [
                 {
                     "bypass": false,
@@ -91,7 +91,7 @@
                 }
             ],
             "name": "DRUMS",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -564,14 +564,14 @@
                             0,
                             2,
                             60,
-                            55,
+                            90,
                             2
                         ],
                         [
                             2,
                             2,
                             60,
-                            39,
+                            58,
                             2
                         ],
                         [
@@ -584,14 +584,14 @@
                             4,
                             2,
                             60,
-                            39,
+                            80,
                             2
                         ],
                         [
                             5,
                             2,
                             55,
-                            39,
+                            72,
                             1,
                             -1
                         ],
@@ -599,7 +599,7 @@
                             6,
                             2,
                             60,
-                            39
+                            80
                         ],
                         [
                             8,
@@ -620,19 +620,19 @@
                             10,
                             2,
                             55,
-                            52
+                            43
                         ],
                         [
                             11,
                             2,
                             60,
-                            65
+                            54
                         ],
                         [
                             13,
                             2,
                             60,
-                            83,
+                            70,
                             2,
                             1
                         ],
@@ -654,7 +654,7 @@
                             16,
                             0,
                             60,
-                            95,
+                            98,
                             2,
                             1
                         ],
@@ -662,13 +662,13 @@
                             16,
                             1,
                             60,
-                            55
+                            39
                         ],
                         [
                             16,
                             2,
                             60,
-                            55,
+                            51,
                             2
                         ],
                         [
@@ -688,14 +688,14 @@
                             20,
                             2,
                             60,
-                            39,
+                            79,
                             2
                         ],
                         [
                             21,
                             2,
                             55,
-                            55,
+                            68,
                             2,
                             -4
                         ],
@@ -703,7 +703,7 @@
                             22,
                             2,
                             60,
-                            39,
+                            75,
                             2
                         ],
                         [
@@ -718,20 +718,20 @@
                             24,
                             2,
                             60,
-                            39,
+                            51,
                             2
                         ],
                         [
                             26,
                             2,
                             60,
-                            52
+                            42
                         ],
                         [
                             27,
                             2,
                             60,
-                            65
+                            58
                         ],
                         [
                             28,
@@ -804,20 +804,20 @@
                             4,
                             2,
                             60,
-                            39,
+                            79,
                             2
                         ],
                         [
                             5,
                             2,
                             55,
-                            80
+                            60
                         ],
                         [
                             6,
                             2,
                             60,
-                            39,
+                            72,
                             2
                         ],
                         [
@@ -838,7 +838,7 @@
                             10,
                             2,
                             55,
-                            80,
+                            44,
                             1,
                             1
                         ],
@@ -846,7 +846,7 @@
                             11,
                             2,
                             60,
-                            65
+                            45
                         ],
                         [
                             12,
@@ -908,14 +908,14 @@
                             20,
                             2,
                             60,
-                            39,
+                            67,
                             2
                         ],
                         [
                             21,
                             2,
                             55,
-                            80,
+                            51,
                             1,
                             -2
                         ],
@@ -923,7 +923,7 @@
                             22,
                             2,
                             60,
-                            39,
+                            61,
                             2
                         ],
                         [
@@ -944,13 +944,13 @@
                             26,
                             2,
                             60,
-                            52
+                            37
                         ],
                         [
                             27,
                             2,
                             60,
-                            65
+                            54
                         ],
                         [
                             28,
@@ -1019,24 +1019,34 @@
                 "16": {
                 },
                 "2": {
-                },
-                "3": {
                     "params": [
-                        90,
+                        79,
                         64,
                         64,
                         90
                     ],
-                    "volume": 90
+                    "volume": 79
+                },
+                "3": {
+                    "cuts": [
+                        "A-04"
+                    ],
+                    "params": [
+                        76,
+                        64,
+                        64,
+                        90
+                    ],
+                    "volume": 76
                 },
                 "4": {
                     "params": [
-                        80,
+                        70,
                         64,
                         64,
                         90
                     ],
-                    "volume": 80
+                    "volume": 70
                 },
                 "5": {
                 },
@@ -1097,7 +1107,7 @@
         "B": {
             "current": 0,
             "name": "MMORIES",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -1668,7 +1678,7 @@
             "volume": 100
         },
         "C": {
-            "current": 2,
+            "current": 0,
             "fx": [
                 {
                     "bypass": false,
@@ -2919,8 +2929,172 @@
             "name": "vide"
         }
     ],
-    "song_loop_from": 8,
-    "song_loop_to": 12,
-    "song_mode": true,
+    "solo_all": true,
+    "song_current": 0,
+    "song_loop_from": 6,
+    "song_loop_to": 6,
+    "song_mode": false,
+    "songs": [
+        {
+            "arr_loop": true,
+            "arrangement": [
+                {
+                    "repeats": 1,
+                    "scene": 0
+                },
+                {
+                    "bars": 1.951219512195122,
+                    "repeats": 1,
+                    "scene": 1
+                },
+                {
+                    "bars": 2,
+                    "repeats": 1,
+                    "scene": 2
+                },
+                {
+                    "bars": 2,
+                    "repeats": 1,
+                    "scene": 3
+                },
+                {
+                    "repeats": 1,
+                    "scene": 4
+                },
+                {
+                    "repeats": 1,
+                    "scene": 5
+                },
+                {
+                    "repeats": 1,
+                    "scene": 6
+                },
+                {
+                    "repeats": 1,
+                    "scene": 7
+                },
+                {
+                    "repeats": 1,
+                    "scene": 8
+                },
+                {
+                    "repeats": 1,
+                    "scene": 9
+                },
+                {
+                    "bars": 1.9428571428571428,
+                    "repeats": 1,
+                    "scene": 10
+                },
+                {
+                    "repeats": 1,
+                    "scene": 11
+                },
+                {
+                    "repeats": 1,
+                    "scene": 0
+                },
+                {
+                    "repeats": 1,
+                    "scene": 11
+                },
+                {
+                    "repeats": 1,
+                    "scene": 1
+                },
+                {
+                    "repeats": 1,
+                    "scene": 11
+                },
+                {
+                    "repeats": 1,
+                    "scene": 12
+                }
+            ],
+            "loop_from": 6,
+            "loop_to": 6,
+            "name": "Main"
+        },
+        {
+            "arr_loop": true,
+            "arrangement": [
+                {
+                    "repeats": 1,
+                    "scene": 0
+                },
+                {
+                    "bars": 1.951219512195122,
+                    "repeats": 1,
+                    "scene": 1
+                },
+                {
+                    "bars": 2,
+                    "repeats": 1,
+                    "scene": 2
+                },
+                {
+                    "bars": 2,
+                    "repeats": 1,
+                    "scene": 3
+                },
+                {
+                    "repeats": 1,
+                    "scene": 4
+                },
+                {
+                    "repeats": 1,
+                    "scene": 5
+                },
+                {
+                    "repeats": 1,
+                    "scene": 6
+                },
+                {
+                    "repeats": 1,
+                    "scene": 7
+                },
+                {
+                    "repeats": 1,
+                    "scene": 8
+                },
+                {
+                    "repeats": 1,
+                    "scene": 9
+                },
+                {
+                    "bars": 1.9428571428571428,
+                    "repeats": 1,
+                    "scene": 10
+                },
+                {
+                    "repeats": 1,
+                    "scene": 11
+                },
+                {
+                    "repeats": 1,
+                    "scene": 0
+                },
+                {
+                    "repeats": 1,
+                    "scene": 11
+                },
+                {
+                    "repeats": 1,
+                    "scene": 1
+                },
+                {
+                    "repeats": 1,
+                    "scene": 11
+                },
+                {
+                    "repeats": 1,
+                    "scene": 12
+                }
+            ],
+            "loop_from": 8,
+            "loop_to": 12,
+            "name": "MemoriesV1"
+        }
+    ],
     "version": 1
 }

@@ -73,7 +73,6 @@ protected:
 
 private:
     QWidget* buildTopBar();
-    QWidget* buildScreens();
     QWidget* buildGroupBlock();
     QWidget* buildTransportBar();
     QWidget* buildMixer();
@@ -231,7 +230,6 @@ private:
     QDockWidget* padsDock = nullptr;
     QDockWidget* groupsDock = nullptr;
     QDockWidget* keysDock = nullptr;
-    QDockWidget* statusDock = nullptr;
     QDockWidget* transportDock = nullptr;
     class QSpinBox* swingBox = nullptr;              // Transport : SWING 0-100 %           // Transport : fenetre a part, sous les groupes
     bool projectModified = false;
@@ -650,14 +648,18 @@ private:
     QSpinBox* bpmBox = nullptr;
     QSlider* metroVolume = nullptr;
     QLabel* beatLabel = nullptr;
-    QLabel* soundLabel = nullptr;
-    QLabel* engineLabel = nullptr;
-    QLabel* maschineLabel = nullptr;
+    QLabel* soundLabel = nullptr;                    // lot 5 : en haut de l'onglet Sound
+    // lot 5 (09/12) : vue Status supprimee ; etat du moteur dans Preferences > Audio, etat de la
+    // Maschine dans Preferences > Hardware (labels vivants seulement quand la boite est ouverte)
+    QPointer<QLabel> engineLabel, maschineLabel;
+    QPointer<QPushButton> maschineButton;
+    QString engineText, maschineText;
+    void setEngineText (const QString& text);
+    void setMaschineText (const QString& text);
+    void refreshMaschineButton();
     QLabel* statsLabel = nullptr;
-    QPushButton* maschineButton = nullptr;
     QComboBox* layoutBox = nullptr;
     QLabel* octaveLabel = nullptr;
-    QFrame* leftScreen = nullptr;
 
     std::array<std::atomic<int>, 17> padGroup {};    // groupe de la frappe : la fin de note y va
     std::array<std::atomic<int>, 17> padSent {};     // note envoyee au moteur (pitch compris)
