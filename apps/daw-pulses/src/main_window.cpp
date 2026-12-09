@@ -954,6 +954,8 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         sentMuted.fill (-1);
         sentClips = {};                                // blocs du Multi : a redonner au moteur relance
         sentSpots = {};
+        sentClipTracks = {};                           // O2 : pistes et places du Multi, tout a renvoyer
+        sentClipSpots = {};
     });
     connect (engine, &EngineLink::soundEnded, this, [this] (int g, int snd)
     {   // V5f : un son Audio SP est arrive au bout du fichier — son pad s'eteint

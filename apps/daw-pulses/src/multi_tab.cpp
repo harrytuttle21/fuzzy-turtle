@@ -804,21 +804,43 @@ void MainWindow::syncMultiTimeline()
     // V6b : le moteur garde en permanence la liste des blocs et leur position, pour que le Play
     // parte juste. On n'efface que les places qui servaient avant : pendant la lecture, un bloc
     // deja en train de sonner n'est jamais coupe une fraction de seconde pour etre repose.
+    // Etape O2 : on garde ce qui a ete envoye (sentClipTracks, sentClipSpots) et on n'envoie que ce
+    // qui change. Avant, chaque Mute / Solo d'un pad ou d'un groupe renvoyait tout le Multi.
+    // Moteur relance : les deux tableaux sont vides (signal stopped), donc tout repart.
     if (! engine->running())
         return;
     for (int t = 0; t < session::State::kMultiFxTracks; ++t)
     {
         int index = 0;
+        auto& spots = sentClipSpots[(size_t) t];
         if (t < state.multi.size())
         {
             const session::MultiTrack& track = state.multi[t];
-            engine->setClipTrack (t, track.mute || state.multiSilencedByPads(), track.solo, track.volume, track.pan);   // V6i ; lot 3 : pan
+            const SentClipTrack now { true, track.mute || state.multiSilencedByPads(), track.solo, track.volume, track.pan };
+            if (! (now == sentClipTracks[(size_t) t]))
+            {
+                engine->setClipTrack (t, now.mute, now.solo, now.volume, now.pan);   // V6i ; lot 3 : pan
+                sentClipTracks[(size_t) t] = now;
+            }
             for (const session::Clip& c : track.clips)
                 if (c.slot >= 0 && index < kClipSpots)
-                    engine->setClipSpot (t, index++, c.slot, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut);
+                {
+                    const SentClipSpot spot { c.slot, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut };
+                    if (! (spot == spots[(size_t) index]))
+                    {
+                        engine->setClipSpot (t, index, c.slot, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut);
+                        spots[(size_t) index] = spot;
+                    }
+                    ++index;
+                }
         }
+        else
+            sentClipTracks[(size_t) t] = {};                 // piste retiree : a renvoyer si elle revient
         for (int k = index; k < sentSpots[(size_t) t]; ++k)
+        {
             engine->setClipSpot (t, k, -1, 0);               // places liberees
+            spots[(size_t) k] = {};
+        }
         sentSpots[(size_t) t] = index;
     }
 }
