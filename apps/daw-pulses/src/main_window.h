@@ -440,7 +440,6 @@ private:
     QString padLabel (int pad) const;                // texte d'un pad selon le mode (son, note, accord)
     void setPadChords (bool on);
     void leaveChords();                              // V5e : quitter CHORDS (PAD MODE / KEYBOARD)
-    void useMelodicSound();                          // KEYBOARD / CHORDS : pas une batterie de synthese
     void refreshPadModeButtons();
     QPushButton* chordsModeButton = nullptr;
     QPushButton* padsOnlyButton = nullptr;           // sous les pads : Pad Mode         // sous les pads : Chords Mode / Pad Mode

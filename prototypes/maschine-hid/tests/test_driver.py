@@ -345,6 +345,18 @@ class DriverTest(unittest.TestCase):
         self.st.sound_vol[('A', 5)] = 0
         self.assertEqual(m.out_vel(self.st, 'A', 5, 100), 0)                 # volume 0 : pas de note
     # ---- lot 2b : PLAY sans rien a jouer
+    # ---- lot 7 (09/12) : KEYBOARD / CHORDS gardent le son choisi (meme une batterie de synthese)
+    def test_keyboard_keeps_chosen_sound(self):
+        self.st.sound = 3                                  # Closed HH (synthese, sans sample)
+        press(self.st, 'keyboard')
+        self.assertEqual(self.st.right_view, 'keyboard')
+        self.assertEqual(self.st.sound, 3)
+        self.assertEqual(self.st.melodic_sound(), 3)
+        press(self.st, 'pad_mode')
+        self.st.sound = 1
+        press(self.st, 'chords')
+        self.assertEqual(self.st.sound, 1)
+
     def test_play_with_nothing(self):
         for g in m.GROUPS:                            # projet vide (la demo a des notes)
             st_grid = self.st.grids[g]
