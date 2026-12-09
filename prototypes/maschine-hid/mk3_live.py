@@ -909,10 +909,8 @@ class State:
         return notes
 
     def melodic_sound(self) -> int:
-        """Son joue au clavier : le son choisi ; un son 1-4 de synthese de batterie -> 5."""
-        if self.sound <= 4 and (self.group, self.sound) not in self.samples \
-                and self.synth.get((self.group, self.sound), self.sound) <= 4:
-            return 5
+        """Son joue au clavier : le son choisi, toujours (lot 7, 09/12 : avant, un son 1-4 de
+        synthese de batterie passait au son 5)."""
         return self.sound
 
     def eff_synth(self, g: str, s: int) -> int:

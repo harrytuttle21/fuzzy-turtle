@@ -1187,6 +1187,10 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         l.setButton ("tempo", fc::Shade::Dim);
         l.setButton ("shift", fc::Shade::Dim);
         l.setButton ("step", stepMode ? fc::Shade::Bright : fc::Shade::Dim);   // lot 4
+        // lot 7 (09/12) : SELECT eclaire quand SELECT + pad a une fonction (Keyboard, Chords, STEP,
+        // vue Song) ; vif quand il est tenu
+        l.setButton ("select", selectHeld ? fc::Shade::Bright
+                               : padKeyboard || stepMode || shown (songView) ? fc::Shade::Dim : fc::Shade::Off);
         if (stepMode)
         {
             l.setButton ("nav_prev", fc::Shade::Dim);
@@ -3290,6 +3294,8 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         selectHeld = down;
         if (stepMode)                                // lot 4 : STEP + SELECT : les 16 sons
             refreshMaschine();
+        else if (maschine)
+            maschine->updateLights();                // lot 7 : SELECT vif quand il est tenu
         return;
     }
     if (name == "shift")                             // tenu / relache (avant : restait « tenu »)
@@ -6563,9 +6569,7 @@ void MainWindow::setPadChords (bool on)
             saveKeySettings();
     }
     padChords = on;
-    padKeyboard = on;
-    if (on)
-        useMelodicSound();
+    padKeyboard = on;                                // lot 7 : le son choisi reste choisi
     refreshPadModeButtons();
     refreshAll();
     refreshMaschine();
@@ -6664,9 +6668,7 @@ void MainWindow::setPadKeyboard (bool on)
     if (padChords)                                   // V5e : PAD MODE / KEYBOARD coupent les accords
         leaveChords();
     padKeyboard = on;
-    padChords = false;
-    if (on)
-        useMelodicSound();
+    padChords = false;                               // lot 7 : le son choisi reste choisi (meme une batterie de synthese)
     refreshPadModeButtons();
     refreshAll();
     refreshMaschine();
@@ -7318,15 +7320,6 @@ void MainWindow::showDisplayDiagnostics()
             if (w->isVisible() && w->width() > 0 && w->height() > 0 && (w->width() <= 6 || w->height() <= 6)
                 && ! qobject_cast<QAbstractButton*> (w))
                 w->hide();
-}
-
-void MainWindow::useMelodicSound()
-{
-    // Comme le pilote : KEYBOARD / CHORDS jouent des notes ; un son de batterie de synthese (1-4
-    // sans sample) ne sait pas faire de melodie : on prend le son 5
-    const int g = state.group, s = state.sound;
-    if (s <= 4 && state.samples[(size_t) state.index (g, s)].isEmpty() && state.effSynth (g, s) >= 1 && state.effSynth (g, s) <= 4)
-        selectSound (5);
 }
 
 // ------------------------------------------------------------ copier / coller : sons et groupes
