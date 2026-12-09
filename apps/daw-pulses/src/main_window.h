@@ -414,6 +414,11 @@ private:
     int stepPage() const;
     QList<int> stepNotes() const;                    // note (ou accord) posee par un pad
     void setStepMode (bool on);
+    // lot 6 (09/12) : decalage des notes des pads du groupe choisi (bouton « Notes » des Pads, < > Maschine)
+    QPushButton* padNotesButton = nullptr;
+    void shiftPadNotes (int delta);                  // en demi-tons (12 = une octave)
+    void setPadShift (int semitones);
+    void refreshPadNotesButton();
     void stepPad (int pad, int velocity);
     void paintStepScreen (fuzzy::control::Canvas& left, const QColor& acc) const;
     bool nrScreenButton (const QString& name);

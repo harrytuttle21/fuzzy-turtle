@@ -186,6 +186,9 @@ struct State
     std::atomic<int> velocity { 100 };
     std::array<std::atomic<int>, kGroups> groupVolume;   // mixeur, 0-127 (100 = normal)
     std::array<std::atomic<int>, kGroups> groupPan;
+    // lot 6 (09/12) : decalage des notes des pads du groupe (Pad mode), en demi-tons (-48..+48) ;
+    // les samples simples et la batterie de synthese ne sont pas decales (une batterie reste juste)
+    std::array<std::atomic<int>, kGroups> padShift {};
     std::atomic<int> swing { 0 };                        // 0-100 % : une double-croche sur deux plus tard      // mixeur : stereo du groupe (0 G, 64 centre, 127 D)
     std::atomic<int> masterVolume { 100 };
 
@@ -344,6 +347,22 @@ struct State
     std::array<std::atomic<int>, kGroups * 16> soundPoly {};     // polyphonie : notes en meme temps (1-16, 4 par defaut)
     int pitchSemitones (int g, int sound) const { return std::clamp (soundPitch[(size_t) index (g, sound)].load() - 64, -24, 24); }
     int pitched (int g, int sound, int note) const { return std::clamp (note + pitchSemitones (g, sound), 0, 127); }
+    // lot 6 : ce son suit-il le decalage des pads ? Oui : plugin, instrument (SFZ...), synthe melodique ;
+    // non : sample simple, batterie de synthese (1-4)
+    bool followsPadShift (int g, int sound) const
+    {
+        const QString& path = samples[(size_t) index (g, sound)];
+        if (! path.isEmpty())
+            return path.endsWith (".fzplugin", Qt::CaseInsensitive) || isInstrumentPath (path);
+        const int syn = effSynth (g, sound);
+        return ! (syn >= 1 && syn <= 4);
+    }
+    // lot 6 : note jouee par le pad en Pad mode (note du son + decalage du groupe, si le son le suit)
+    int padNote (int g, int sound) const
+    {
+        const int shift = followsPadShift (g, sound) ? padShift[(size_t) std::clamp (g, 0, kGroups - 1)].load() : 0;
+        return std::clamp (defaultNote (sound) + shift, 0, 127);
+    }
     // Pan du son + pan du groupe (comme le pilote)
     int pan (int g, int sound) const
     {
@@ -402,6 +421,7 @@ struct State
     {
         for (auto& v : groupVolume) v = 100;
         for (auto& v : groupPan) v = 64;
+        for (auto& v : padShift) v = 0;
         for (int i = 0; i < kGroups * 16; ++i)
         {
             playMode[(size_t) i] = defaultMode (i % 16 + 1);
