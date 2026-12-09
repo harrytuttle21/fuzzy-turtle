@@ -3008,12 +3008,6 @@ void MainWindow::refreshAll()
         velocitySpin->setValue (state.velocity);
     }
     updateKeyLabels();                               // les lettres suivent l'octave
-    if (soundLabel)                                  // lot 5 : construit avec l'onglet Sound
-    soundLabel->setText (tr ("Group <b>%1</b> \u2014 sound <b>%2 %3</b> (%4) \u00B7 the keyboard plays this sound; click a pad to change it.")
-                             .arg (groupName (state.group))
-                             .arg (state.sound.load(), 2, 10, QChar ('0'))
-                             .arg (soundName (state.sound))
-                             .arg (QStringList { "ONE-SHOT", "GATE", "LOOP", "LOOP SP" }.value (state.mode (state.group, state.sound), "GATE")));
     refreshMaschine();
 }
 
@@ -6190,10 +6184,6 @@ QWidget* MainWindow::buildSoundTab()
     head->addWidget (makePluginButton (1, false));   // V6a3 : a gauche de « Hold to preview »
     head->addWidget (preview);
     col->addLayout (head);
-    soundLabel = new QLabel;                         // lot 5 : l'ancienne partie SOUND de la vue Status
-    soundLabel->setObjectName ("hint");
-    soundLabel->setWordWrap (true);
-    col->addWidget (soundLabel);
 
     auto* form = new QGridLayout;
     form->setHorizontalSpacing (10);

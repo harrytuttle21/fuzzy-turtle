@@ -648,7 +648,6 @@ private:
     QSpinBox* bpmBox = nullptr;
     QSlider* metroVolume = nullptr;
     QLabel* beatLabel = nullptr;
-    QLabel* soundLabel = nullptr;                    // lot 5 : en haut de l'onglet Sound
     // lot 5 (09/12) : vue Status supprimee ; etat du moteur dans Preferences > Audio, etat de la
     // Maschine dans Preferences > Hardware (labels vivants seulement quand la boite est ouverte)
     QPointer<QLabel> engineLabel, maschineLabel;
