@@ -26,6 +26,11 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
     info = new QLabel;
     info->setWordWrap (true);
     info->setObjectName ("hint");
+    engineStatus = new QLabel;                    // lot 5 (09/12) : avant dans la vue Status
+    engineStatus->setWordWrap (true);
+    engineStatus->setStyleSheet ("font-weight: bold;");
+    form->addRow (tr ("Status"), engineStatus);   // retour 09/12 : un intitule, puis une ligne vide
+    form->addItem (new QSpacerItem (0, 14, QSizePolicy::Minimum, QSizePolicy::Fixed));
     form->addRow (tr ("Output"), output);
     input->setToolTip (tr ("Kept for sampling (coming later)"));
     form->addRow (tr ("Input"), input);

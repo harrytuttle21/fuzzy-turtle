@@ -52,6 +52,7 @@
 #include "multi_view.h"
 #include "song_view.h"
 #include "tracker_view.h"
+#include "settings_dialog.h"
 #undef private
 #undef protected
 
