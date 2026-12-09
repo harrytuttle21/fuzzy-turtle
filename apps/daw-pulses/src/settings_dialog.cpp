@@ -18,7 +18,8 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
 
     // --- Audio
     auto* audioPage = new QWidget;
-    auto* form = new QFormLayout (audioPage);
+    auto* audioCol = new QVBoxLayout (audioPage);
+    auto* form = new QFormLayout;
     output = new QComboBox;
     input = new QComboBox;
     rate = new QComboBox;
@@ -26,11 +27,21 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
     info = new QLabel;
     info->setWordWrap (true);
     info->setObjectName ("hint");
-    engineStatus = new QLabel;                    // lot 5 (09/12) : avant dans la vue Status
+    // lot 5 (09/12) : etat du moteur (avant dans la vue Status), au-dessus du formulaire : dans une
+    // ligne du formulaire, le style du Mac le gardait a sa largeur et coupait la 2e ligne du texte
+    engineStatus = new QLabel;
     engineStatus->setWordWrap (true);
     engineStatus->setStyleSheet ("font-weight: bold;");
-    form->addRow (tr ("Status"), engineStatus);   // retour 09/12 : un intitule, puis une ligne vide
-    form->addItem (new QSpacerItem (0, 14, QSizePolicy::Minimum, QSizePolicy::Fixed));
+    engineStatus->setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Preferred);
+    auto* statusRow = new QHBoxLayout;
+    auto* statusTitle = new QLabel (tr ("Status"));
+    statusRow->addWidget (statusTitle, 0, Qt::AlignTop);
+    statusRow->addSpacing (12);
+    statusRow->addWidget (engineStatus, 1);
+    audioCol->addLayout (statusRow);
+    audioCol->addSpacing (14);                    // une ligne vide avant les reglages
+    audioCol->addLayout (form);
+    audioCol->addStretch (1);
     form->addRow (tr ("Output"), output);
     input->setToolTip (tr ("Kept for sampling (coming later)"));
     form->addRow (tr ("Input"), input);

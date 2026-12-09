@@ -79,20 +79,28 @@ FT_TEST_MAIN ("lot5_test", {
         ctrlI |= a->shortcut() == QKeySequence ("Ctrl+I") || a->text().remove ('&') == "Status";
     ft::check (! ctrlI, "menu View : ni Status ni Ctrl+I");
 
-    ft::section ("SOUND en haut de l'onglet Sound");
+    ft::section ("Onglet Sound : pas de ligne du son en plus (retour 09/12 : le titre et Play suffisent)");
     w->selectSound (3);
     ft::wait (40);
-    ft::check (w->soundLabel && w->soundLabel->text().contains ("03"), "texte du son : " + (w->soundLabel ? w->soundLabel->text().left (60) : QString ("(absent)")));
-    ft::check (w->soundLabel && w->soundLabel->window() == w.get(), "dans la fenetre principale");
+    bool line = false;
+    for (auto* l : w->findChildren<QLabel*>())
+        line |= l->text().contains ("the keyboard plays this sound");
+    ft::check (! line, "plus de ligne « the keyboard plays this sound »");
 
     ft::section ("Preferences > Audio : etat du moteur ; Hardware : etat de la Maschine");
     w->setEngineText ("Audio engine: running — TEST");
     w->setMaschineText ("Maschine MK3: TEST");
-    QString audioText, hwText, buttonText;
+    QString audioText, hwText, buttonText, longSize;
+    bool longOk = false;
     QTimer::singleShot (300, [&]
     {
         if (auto* d = qobject_cast<SettingsDialog*> (QApplication::activeModalWidget()))
         {
+            for (auto* f : d->findChildren<QFormLayout*>())   // comme le style du Mac : les champs restent a leur taille
+                f->setFieldGrowthPolicy (QFormLayout::FieldsStayAtSizeHint);
+            d->adjustSize();
+            d->resize (880, 560);
+            QApplication::processEvents();
             audioText = d->engineStatus->text();
             d->tabs->setCurrentIndex (d->tabs->count() - 1);
             for (int i = 0; i < d->tabs->count(); ++i)
@@ -109,6 +117,13 @@ FT_TEST_MAIN ("lot5_test", {
                     d->tabs->setCurrentIndex (i);
             QApplication::processEvents();
             d->grab().save ("lot5_settings_audio.png");
+            w->setEngineText ("Audio engine: running \u2014 MiniFuse 4 (USB Audio Class 2.0), 48000 Hz, buffer 256, latency 12.3 ms, 3 dropouts");
+            QApplication::processEvents();
+            d->grab().save ("lot5_settings_audio_long.png");
+            longOk = d->engineStatus->height() >= d->engineStatus->heightForWidth (d->engineStatus->width()) - 1
+                     && d->engineStatus->width() > 300;
+            longSize = QString ("%1 x %2 (il faut %3)").arg (d->engineStatus->width()).arg (d->engineStatus->height())
+                           .arg (d->engineStatus->heightForWidth (d->engineStatus->width()));
             w->setEngineText ("Audio engine: stopped");
             audioText += " | " + d->engineStatus->text();
             d->accept();
@@ -117,6 +132,7 @@ FT_TEST_MAIN ("lot5_test", {
     w->openSettings (0);
     ft::check (audioText.startsWith ("Audio engine: running — TEST | Audio engine: stopped"), "Audio : " + audioText);
     ft::check (hwText == "Maschine MK3: TEST", "Hardware : " + hwText);
+    ft::check (longOk, "texte long du moteur visible en entier : " + longSize);
     ft::check (buttonText == "Connect" || buttonText == "Give back to NI", "bouton : " + buttonText);
     ft::check (w->engineLabel.isNull() && w->maschineLabel.isNull(), "boite fermee : plus de label (pas de plantage)");
     w->setEngineText ("x");
