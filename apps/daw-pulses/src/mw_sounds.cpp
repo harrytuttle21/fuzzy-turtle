@@ -1,0 +1,1956 @@
+// Fuzzy John DAW Pulses — fenetre principale : sons : samples, onglet Sound, copier / coller de sons et groupes, Export / Import Group, instruments, plugins.
+// Partie de MainWindow (etape O3 : main_window.cpp decoupe par themes). Licence : GPLv3.
+#include "main_window_local.h"
+
+// 08/12 (option B) : volume de chaque son (son x groupe x master) envoye au moteur, qui l'applique
+// au son produit. Appele toutes les 40 ms : n'envoie que ce qui a change ; tout, au (re)demarrage
+// du moteur (seulement les sons qui ne sont pas a 1000 : le moteur demarre a 1000).
+void MainWindow::syncSoundVolumes()
+{
+    const bool running = engine->running();
+    if (! running || ! soundVolumeEngineUp)
+        sentSoundVolume.fill (1000);
+    soundVolumeEngineUp = running;
+    if (! running)
+        return;
+    for (int g = 0; g < kGroups; ++g)
+        for (int s = 1; s <= 16; ++s)
+        {
+            const size_t i = (size_t) session::State::index (g, s);
+            const int v = state.soundOutVolume (g, s);
+            if (v != sentSoundVolume[i])
+            {
+                engine->setSoundVolume (g, s, v);
+                sentSoundVolume[i] = v;
+            }
+        }
+}
+
+// V6a3 : bouton « Plugin » des vues Pads, Sound et Keyboard.
+// Il ouvre la fenetre du plugin charge sur le son choisi (openPluginWindow fait tous les controles) ;
+// il reste grise quand le son n'a pas de plugin, et son info-bulle le dit.
+QPushButton* MainWindow::makePluginButton (int slot, bool compact)
+{
+    auto* b = new QPushButton (tr ("Plugin"));
+    b->setObjectName (compact ? "pluginSmall" : "pluginBtn");
+    b->setFocusPolicy (Qt::NoFocus);
+    b->setEnabled (false);
+    connect (b, &QPushButton::clicked, this, [this] { openPluginWindow (state.group, state.sound); });
+    pluginButtons[(size_t) slot] = b;
+    return b;
+}
+
+void MainWindow::refreshPluginButtons()
+{
+    const QString path = state.samples[(size_t) session::State::index (state.group, state.sound)];
+    const bool on = plugins::isPluginSound (path);
+    const QString name = on ? plugins::nameOf (path) : QString();
+    const QString tip = on ? tr ("Plugin: open the window of %1 (sound %2)")
+                                 .arg (name.isEmpty() ? tr ("the plugin") : name).arg (state.sound.load(), 2, 10, QChar ('0'))
+                           : tr ("Plugin: no plugin on this sound (load one with Load plugin..., right-click on the pad)");
+    for (QPushButton* b : pluginButtons)
+        if (b)
+        {
+            b->setEnabled (on);
+            b->setToolTip (tip);
+        }
+}
+
+QString MainWindow::padName (int group, int sound) const
+{
+    const QString& label = state.soundLabel[(size_t) (group * 16 + sound - 1)];
+    if (! label.isEmpty())                            // V6r : nom donne au son
+        return label;
+    const QString& path = state.samples[(size_t) (group * 16 + sound - 1)];
+    if (plugins::isPluginSound (path))                // plugin VST3 / AU
+    {
+        const QString name = plugins::nameOf (path);
+        return name.isEmpty() ? tr ("Plugin") : name;
+    }
+    if (session::isInstrumentPath (path))             // instrument (kit : + la note)
+    {
+        const int key = fzinst::instrumentKey (path.toStdString());
+        QString name = QFileInfo (session::instrumentFile (path)).completeBaseName();
+        if (path.contains ("#preset="))               // SoundFont : le nom du preset
+        {
+            const QString file = path.section ("#key=", 0, 0);
+            if (! instrumentNames.contains (file))
+                instrumentNames.insert (file, QString::fromStdString (fzinst::load (file.toStdString()).name));
+            if (! instrumentNames.value (file).isEmpty())
+                name = instrumentNames.value (file);
+        }
+        return key >= 0 ? QString ("%1 %2").arg (session::noteName (key), name) : name;
+    }
+    if (! path.isEmpty())
+        return QFileInfo (path).completeBaseName();
+    static const char* synths[] { "", "Kick", "Snare", "Closed HH", "Open HH", "" };
+    const int syn = state.effSynth (group, sound);
+    if (syn == 0)
+        return tr ("(empty)");                        // son vide
+    if (state.synth[(size_t) state.index (group, sound)] >= 1 && syn <= 4)
+        return synths[syn];                          // synthe choisi
+    if (syn == 5)                                    // V6q : synthe Tone : sa note reelle, sur n'importe quel pad
+        return "Note " + session::noteName (state.pitched (group, sound, defaultNote (sound)));
+    return soundName (sound);
+}
+
+void MainWindow::setPadSample (int group, int sound, const QString& path, bool undoable)
+{
+    if (undoable)
+        rememberSounds ({ { group, sound } }, {}, path.isEmpty() ? QString ("Remove sample") : QString ("Load sample"));
+    state.samples[(size_t) (group * 16 + sound - 1)] = path;
+    syncSamples();
+    refreshAll();
+    if (! path.isEmpty())
+        statusBar()->showMessage (tr ("Pad %1: %2").arg (sound, 2, 10, QChar ('0')).arg (QFileInfo (path).fileName()), 2000);
+}
+
+QString MainWindow::sampleKey (int group, int sound, const QString& path) const
+{
+    // V5f : ce qu'on a envoye au moteur, c'est le fichier ET la duree permise. En mode Audio elle
+    // change, donc le son doit etre recharge.
+    if (path.isEmpty())
+        return path;
+    return path + QString ("|%1").arg (state.isAudio (group, sound) ? session::State::kAudioMaxSeconds : 30);
+}
+
+void MainWindow::syncSamples (bool all)
+{
+    refreshPadArps();                                // V6s4 : repere ARP (coller, deplacer, importer...)
+    // Qui a un instrument (sample ou synthe) : la lecture et les pads s'en servent
+    for (int i = 0; i < kGroups * 16; ++i)
+        state.hasInstrument[(size_t) i] = ! state.samples[(size_t) i].isEmpty() || state.effSynth (i / 16, i % 16 + 1) != 0;
+    // Envoie au moteur les samples qui ont change ("" = retour au son de synthese)
+    if (! engine->running())
+        return;
+    for (int g = 0; g < kGroups; ++g)
+        for (int s = 1; s <= 16; ++s)
+        {
+            const size_t i = (size_t) (g * 16 + s - 1);
+            // (plugins suspendus apres des plantages : le son reste dans le projet, mais muet)
+            const QString send = pluginsSuspended && plugins::isPluginSound (state.samples[i]) ? QString() : state.samples[i];
+            // V5f : en mode Audio / Audio SP le fichier est lu en entier (sinon 30 s au plus).
+            // La duree permise fait partie de ce qu'on a envoye : changer de mode recharge le son.
+            const bool audio = state.isAudio (g, s);
+            const int maxSec = audio ? session::State::kAudioMaxSeconds : 30;
+            const QString sendKey = sampleKey (g, s, send);
+            if (all || sentSamples[i] != sendKey)
+            {
+                engine->setSample (g, s, send, defaultNote (s), maxSec);
+                sentSamples[i] = sendKey;
+            }
+            if (all || sentAudio[i] != (audio ? 1 : 0))
+            {
+                engine->setAudioMode (g, s, audio);
+                sentAudio[i] = audio ? 1 : 0;
+            }
+            // A l'envers (Reverse)
+            const int rev = state.soundReverse[i] ? 1 : 0;
+            if (all || sentReverse[i] != rev)
+            {
+                engine->setReverse (g, s, rev != 0);
+                sentReverse[i] = rev;
+            }
+            // Boucle (envoyee apres le sample : le moteur garde l'ordre)
+            const bool loop = state.playMode[i] == session::State::Loop || state.playMode[i] == session::State::LoopSP;
+            const QString key = QString ("%1;%2;%3").arg (loop).arg (state.loopStart[i].load()).arg (state.loopEnd[i].load());
+            if (all || sentLoops[i] != key)
+            {
+                engine->setLoop (g, s, loop, state.loopStart[i], state.loopEnd[i]);
+                sentLoops[i] = key;
+            }
+        }
+    syncFx (all);                                    // effets en insert (V5b)
+}
+
+// lot 2b (08/12) : la boite des samples s'ouvre dans « Samples Folder » (Preferences > General) la
+// premiere fois, puis dans le dernier dossier utilise pendant la session ; sans reglage : comme avant
+QString MainWindow::sampleStartDir (const char* lastKey) const
+{
+    if (! sessionSampleDir.isEmpty())
+        return sessionSampleDir;
+    const QString chosen = QSettings().value ("general/samplesDir").toString();
+    if (! chosen.isEmpty() && QDir (chosen).exists())
+        return chosen;
+    return QSettings().value (lastKey, QSettings().value ("sampleDir")).toString();
+}
+
+void MainWindow::loadSampleDialog (int pad)
+{
+    QSettings settings;
+    const QString path = QFileDialog::getOpenFileName (this, tr ("Load Sample on pad %1").arg (pad, 2, 10, QChar ('0')),
+                                                       sampleStartDir ("sampleDir"),
+                                                       tr ("Audio files and instruments (*.wav *.aif *.aiff *.flac *.ogg *.mp3 *.m4a *.aac *.caf *.sfz *.dspreset *.sf2 *.sf3)"));
+    if (path.isEmpty())
+        return;
+    settings.setValue ("sampleDir", QFileInfo (path).absolutePath());
+    sessionSampleDir = QFileInfo (path).absolutePath();   // lot 2b
+    if (session::isInstrumentPath (path))
+        return importInstrument (path, pad);
+    setPadSample (state.group, pad, path);
+    selectSound (pad);
+}
+
+void MainWindow::editLoop (int pad)
+{
+    LoopDialog dialog (*engine, state, state.group, pad, padName (state.group, pad), groupColor (state.group), this);
+    openLoopDialog = &dialog;                        // SAMPLING (Maschine) la ferme
+    dialog.exec();
+    openLoopDialog = nullptr;
+    // Ce que la fenetre a envoye au moteur est maintenant la reference
+    const size_t i = (size_t) session::State::index (state.group, pad);
+    sentLoops[i] = QString ("%1;%2;%3").arg (state.playMode[i] == session::State::Loop || state.playMode[i] == session::State::LoopSP)
+                       .arg (state.loopStart[i].load()).arg (state.loopEnd[i].load());
+    refreshAll();
+}
+
+QWidget* MainWindow::buildSoundTab()
+{
+    auto* panel = new QFrame;
+    panel->setObjectName ("panel");
+    auto* col = new QVBoxLayout (panel);
+    auto button = [] (const QString& text, const QString& tip)
+    {
+        auto* b = new QPushButton (text);
+        b->setFocusPolicy (Qt::NoFocus);
+        b->setToolTip (tip);
+        return b;
+    };
+    // Titre et ecoute
+    auto* head = new QHBoxLayout;
+    soundUi.title = new QLabel;
+    soundUi.title->setObjectName ("section");
+    soundUi.title->setToolTip (tr ("Double-click: rename the sound"));   // V6r
+    soundUi.title->installEventFilter (this);
+    auto* preview = button (tr ("Hold to preview"), tr ("Plays the chosen sound while the button is held"));
+    connect (preview, &QPushButton::pressed, this, [this] { playPad (state.sound, 110, true); pads->flash (state.sound, true); });
+    connect (preview, &QPushButton::released, this, [this] { playPad (state.sound, 0, false); pads->flash (state.sound, false); });
+    head->addWidget (soundUi.title, 1);
+    head->addWidget (makePluginButton (1, false));   // V6a3 : a gauche de « Hold to preview »
+    head->addWidget (preview);
+    col->addLayout (head);
+
+    auto* form = new QGridLayout;
+    form->setHorizontalSpacing (10);
+    int row = 0;
+    auto label = [] (const QString& text)
+    {
+        auto* l = new QLabel (text);
+        l->setObjectName ("hint");
+        return l;
+    };
+    // Source : synthe (comme le pilote) ou sample
+    soundUi.synth = new QComboBox;
+    soundUi.synth->addItems ({ tr ("Default"), "Kick", "Snare", "Closed HH", "Open HH", "Tone", tr ("None (empty)") });
+    soundUi.synth->setFocusPolicy (Qt::ClickFocus);
+    soundUi.synth->setToolTip (tr ("Built-in sound (used when there is no sample)"));
+    connect (soundUi.synth, &QComboBox::currentIndexChanged, this, [this] (int idx)
+    {
+        const size_t i = (size_t) state.index (state.group, state.sound);
+        state.synth[i] = idx == 0 ? -1 : idx == 6 ? 0 : idx;   // Default / Kick..Tone / None
+        syncSamples();
+        refreshAll();
+    });
+    soundUi.sample = new QLabel;
+    soundUi.sample->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto* load = button (tr ("Load..."), tr ("Load a sample (WAV, AIFF, FLAC, Ogg, MP3...)"));
+    soundUi.removeSample = button (tr ("Remove"), tr ("Remove the sample (back to the built-in sound)"));
+    connect (load, &QPushButton::clicked, this, [this] { loadSampleDialog (state.sound); });
+    connect (soundUi.removeSample, &QPushButton::clicked, this, [this] { setPadSample (state.group, state.sound, {}); });
+    auto* source = new QHBoxLayout;
+    source->addWidget (soundUi.synth);
+    source->addWidget (soundUi.sample, 1);
+    source->addWidget (load);
+    source->addWidget (soundUi.removeSample);
+    form->addWidget (label (tr ("Source")), row, 0);
+    form->addLayout (source, row++, 1, 1, 2);
+
+    // Lecture : One-shot / Gate / Loop, boucle, release
+    soundUi.mode = new QComboBox;
+    soundUi.mode->addItems ({ tr ("One-shot"), tr ("Gate"), tr ("Loop"), tr ("Loop SP"),
+                              tr ("Audio"), tr ("Audio SP") });
+    soundUi.mode->setItemData (3, tr ("Like a SP-404: press = the loop plays on, press again = stop"), Qt::ToolTipRole);
+    soundUi.mode->setItemData (4, tr ("Long file played whole, up to 10 minutes (a track, a stem)"), Qt::ToolTipRole);
+    soundUi.mode->setItemData (5, tr ("Long file: press = it plays on, press again = stop"), Qt::ToolTipRole);
+    soundUi.mode->setFocusPolicy (Qt::ClickFocus);
+    connect (soundUi.mode, &QComboBox::currentIndexChanged, this, [this] (int m)
+    {
+        const size_t i = (size_t) state.index (state.group, state.sound);
+        if (m >= session::State::Loop && state.samples[i].isEmpty())
+            m = session::State::Gate;                // boucle : samples seulement
+        state.playMode[i] = m;
+        syncSamples();
+        refreshAll();
+        refreshSpLoops();
+    });
+    soundUi.editLoop = button (tr ("Edit Loop..."), tr ("Loop start and end, on the waveform"));
+    reverseBox = new QCheckBox (tr ("Reverse"));
+    reverseBox->setFocusPolicy (Qt::NoFocus);
+    reverseBox->setToolTip (tr ("Play the sample backwards"));
+    connect (reverseBox, &QCheckBox::toggled, this, [this] (bool on)
+    {
+        state.soundReverse[(size_t) state.index (state.group, state.sound)] = on;
+        syncSamples();
+    });
+    connect (soundUi.editLoop, &QPushButton::clicked, this, [this] { editLoop (state.sound); });
+    soundUi.release = new QSpinBox;
+    soundUi.release->setRange (5, 5000);
+    soundUi.release->setSuffix (" ms");
+    soundUi.release->setFocusPolicy (Qt::ClickFocus);
+    soundUi.release->setToolTip (tr ("Fade-out after the release (Gate and Loop)"));
+    connect (soundUi.release, &QSpinBox::valueChanged, this, [this] (int ms)
+    {
+        state.releaseMs[(size_t) state.index (state.group, state.sound)] = ms;
+    });
+    connect (soundUi.release, &QSpinBox::editingFinished, soundUi.release, [this] { soundUi.release->clearFocus(); });
+    auto* play = new QHBoxLayout;
+    play->addWidget (soundUi.mode);
+    play->addWidget (soundUi.editLoop);
+    play->addWidget (reverseBox);
+    play->addSpacing (10);
+    play->addWidget (label (tr ("Release")));
+    play->addWidget (soundUi.release);
+    play->addSpacing (10);
+    // Polyphonie (comme Polyphony de Maschine) : le meme son joue plusieurs fois en meme temps
+    polyBox = new QSpinBox;
+    polyBox->setRange (1, 16);
+    polyBox->setFocusPolicy (Qt::ClickFocus);
+    polyBox->setToolTip (tr ("Polyphony: notes of this sound at the same time (1 = mono: a new note stops the previous one)"));
+    connect (polyBox, &QSpinBox::valueChanged, this, [this] (int v)
+    {
+        state.soundPoly[(size_t) state.index (state.group, state.sound)] = v;
+    });
+    connect (polyBox, &QSpinBox::editingFinished, polyBox, [this] { polyBox->clearFocus(); });
+    play->addWidget (label (tr ("Polyphony")));
+    play->addWidget (polyBox);
+    play->addStretch();
+    form->addWidget (label (tr ("Play")), row, 0);
+    form->addLayout (play, row++, 1, 1, 2);
+
+    // Volume, Pan, Pitch, Cutoff (encodeurs 1 a 4 de la Maschine)
+    const QStringList names { tr ("Volume"), tr ("Pan"), tr ("Pitch"), tr ("Cutoff") };
+    for (int k = 0; k < 4; ++k)
+    {
+        auto* slider = new QSlider (Qt::Horizontal);
+        slider->setRange (k == 2 ? 40 : 0, k == 2 ? 88 : 127);   // pitch : +/- 24 demi-tons
+        slider->setFocusPolicy (Qt::NoFocus);
+        auto* value = new QLabel;
+        value->setMinimumWidth (56);
+        soundUi.sliders[(size_t) k] = slider;
+        soundUi.values[(size_t) k] = value;
+        form->addWidget (label (names[k] + QString ("  (%1)").arg (k + 1)), row, 0);
+        form->addWidget (slider, row, 1);
+        form->addWidget (value, row++, 2);
+        connect (slider, &QSlider::valueChanged, this, [this, k] (int v)
+        {
+            const size_t i = (size_t) state.index (state.group, state.sound);
+            auto& target = k == 0 ? state.soundVolume[i] : k == 1 ? state.soundPan[i] : k == 2 ? state.soundPitch[i] : state.soundCutoff[i];
+            target = v;
+            refreshSoundPanel();
+        });
+        // double-clic sur la valeur : retour au reglage d'origine
+    }
+    soundUi.sliders[3]->setEnabled (false);
+    soundUi.sliders[3]->setToolTip (tr ("Kept in the project; the engine filter comes later"));
+    form->setColumnStretch (1, 1);
+    col->addLayout (form);
+    auto* reset = button (tr ("Reset Volume / Pan / Pitch"), tr ("Back to 100 / center / original pitch"));
+    connect (reset, &QPushButton::clicked, this, [this]
+    {
+        const size_t i = (size_t) state.index (state.group, state.sound);
+        state.soundVolume[i] = 100;
+        state.soundPan[i] = 64;
+        state.soundPitch[i] = 64;
+        refreshSoundPanel();
+    });
+    auto* foot = new QHBoxLayout;
+    auto* hint = label (tr ("Maschine: PLUG-IN = this tab, knobs 1-4 = Volume, Pan, Pitch, Cutoff"));
+    hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+    foot->addWidget (hint, 1);
+    foot->addWidget (reset);
+    col->addLayout (foot);
+    col->addStretch();
+    return panel;
+}
+
+void MainWindow::refreshSoundPanel()
+{
+    if (! soundUi.title)
+        return;
+    const int g = state.group, snd = state.sound;
+    const size_t i = (size_t) state.index (g, snd);
+    soundUi.title->setText (tr ("SND %1 — %2   (group %3)").arg (snd, 2, 10, QChar ('0')).arg (padName (g, snd), groupTitle (state, g)));
+    {
+        const QSignalBlocker b (soundUi.synth);
+        const int syn = state.synth[i];
+        soundUi.synth->setCurrentIndex (syn < 0 ? 0 : syn == 0 ? 6 : syn);
+    }
+    const QString path = state.samples[i];
+    soundUi.sample->setText (path.isEmpty() ? tr ("no sample") : QFileInfo (path).fileName());
+    soundUi.sample->setToolTip (path);
+    soundUi.removeSample->setEnabled (! path.isEmpty());
+    {
+        const QSignalBlocker b (soundUi.mode);
+        soundUi.mode->setCurrentIndex (state.playMode[i]);
+    }
+    soundUi.editLoop->setEnabled (! path.isEmpty());
+    {
+        const QSignalBlocker b (reverseBox);
+        reverseBox->setChecked (state.soundReverse[i]);
+        const QSignalBlocker bp (polyBox);
+        polyBox->setValue (state.poly (state.group, state.sound));
+        reverseBox->setEnabled (! path.isEmpty());   // a l'envers : samples seulement
+    }
+    {
+        const QSignalBlocker b (soundUi.release);
+        soundUi.release->setValue (state.releaseMs[i]);
+    }
+    const std::array<int, 4> vals { state.soundVolume[i].load(), state.soundPan[i].load(),
+                                    state.soundPitch[i].load(), state.soundCutoff[i].load() };
+    for (int k = 0; k < 4; ++k)
+    {
+        const QSignalBlocker b (soundUi.sliders[(size_t) k]);
+        soundUi.sliders[(size_t) k]->setValue (vals[(size_t) k]);
+    }
+    const int pan = vals[1] - 64, semis = std::clamp (vals[2] - 64, -24, 24);
+    soundUi.values[0]->setText (QString::number (vals[0]));
+    soundUi.values[1]->setText (pan == 0 ? "C" : pan < 0 ? QString ("L%1").arg (-pan) : QString ("R%1").arg (pan));
+    soundUi.values[2]->setText (semis == 0 ? "0 st" : QString ("%1%2 st").arg (semis > 0 ? "+" : "").arg (semis));
+    soundUi.values[3]->setText (QString::number (vals[3]));
+}
+
+void MainWindow::soundKnob (int index, int delta)
+{
+    // Encodeurs de la Maschine, comme le pilote : 1-4 reglages du son choisi,
+    // 5 ligne du curseur, 6 note de la case, 7 velocite de la case, 8 longueur du pattern
+    // (Shift + 5 : gamme, Shift + 6 : tonique, pour le clavier)
+    index -= 1;                                      // la bibliotheque numerote les encodeurs de 1 a 8
+    if (noteRepeat->menu && nrPage >= 1 && index >= 0 && index < 8)   // V6s : pages ARP et STEPS (son choisi)
+    {
+        nrStepsKnob (index, delta);
+        return;
+    }
+    if (noteRepeat->menu && index == 0)              // V6o : menu Note Repeat : vitesse du REPEAT
+    {
+        nrKnob (index, delta);
+        return;
+    }
+    if (arrangerMode && index >= 0 && index < 4)     // vue Song : entree, scene, repetitions, longueur
+    {
+        arrangerKnob (index, delta);
+        return;
+    }
+    if (! arrangerMode && index >= 0 && index < 8 && multiShown())   // V6g : Multi a l'ecran : volumes des pistes
+    {
+        multiKnob (index, delta);
+        return;
+    }
+    const int g = state.group, snd = state.sound;
+    const size_t i = (size_t) state.index (g, snd);
+    if (index < 0 || index > 7)
+        return;
+    if (index < 4)
+    {
+        static const char* names[] { "VOLUME", "PAN", "PITCH", "CUTOFF" };
+        auto& target = index == 0 ? state.soundVolume[i] : index == 1 ? state.soundPan[i] : index == 2 ? state.soundPitch[i] : state.soundCutoff[i];
+        target = std::clamp (target + delta, index == 2 ? 40 : 0, index == 2 ? 88 : 127);
+        refreshSoundPanel();
+        toast (QString ("%1  sound %2 : %3").arg (names[index]).arg (snd, 2, 10, QChar ('0')).arg (soundUi.values[(size_t) index]->text()));
+        return;
+    }
+    if (maschineShift && (index == 4 || index == 5))
+    {
+        if (index == 4)
+            keySettings.scale = std::clamp (std::max (0, keySettings.scale) + delta, 0, (int) music::scales().size() - 1);
+        else
+            keySettings.root = ((keySettings.root + delta) % 12 + 12) % 12;
+        keyboardView->update();
+        static const char* roots[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        toast (QString ("%1 %2").arg (roots[keySettings.root]).arg (music::scaleLabel (keySettings.scale)));
+        return;
+    }
+    if (index == 4)
+    {
+        patternView->moveCursor (delta, 0);
+        return;
+    }
+    if (index == 7)
+    {
+        lengthBox->setValue (std::clamp (lengthBox->value() + delta, 1, seq::kMaxRows));
+        toast (QString ("LENGTH %1").arg (lengthBox->value()));
+        return;
+    }
+    // 6 : note, 7 : velocite de la case du curseur (accord compris)
+    const int row = patternView->selectedRow(), track = patternView->selectedTrack();
+    seq::Cell c = sequencer.pattern (g).rows[(size_t) row][(size_t) track];
+    if (c.empty())
+        return;
+    remember (g);
+    if (index == 5)
+    {
+        QList<int> notes = PianoRollView::notesOf (c);
+        for (int& n : notes)
+            n = std::clamp (n + delta, 0, 127);
+        c = PianoRollView::withNotes (c, notes);
+        toast (QString ("NOTE %1").arg (session::noteName (c.note)));
+    }
+    else
+    {
+        c.velocity = std::clamp (c.velocity + delta, 1, 127);
+        toast (QString ("VELOCITY %1").arg (c.velocity));
+    }
+    sequencer.setCell (g, row, track, c);
+    patternView->update();
+}
+
+// V6d : la chaine d'effets d'un son ou d'un groupe, pour la copier avec lui.
+MainWindow::FxChainCopy MainWindow::takeChain (int chain) const
+{
+    FxChainCopy c;
+    if (chain < 0 || chain >= session::State::kFxChains)
+        return c;
+    c.valid = true;
+    for (int k = 0; k < session::State::kFxSlots; ++k)
+    {
+        c.path[(size_t) k] = state.fxPath[(size_t) chain][(size_t) k];
+        c.bypass[(size_t) k] = state.fxBypass[(size_t) chain][(size_t) k];
+    }
+    c.off = state.fxChainOff[(size_t) chain];
+    return c;
+}
+
+// ownFiles : chaque effet recoit son propre fichier (copie) ; sinon il garde le sien (deplacement)
+void MainWindow::putChain (int chain, const FxChainCopy& c, bool ownFiles)
+{
+    if (! c.valid || chain < 0 || chain >= session::State::kFxChains)
+        return;
+    for (int k = 0; k < session::State::kFxSlots; ++k)
+    {
+        state.fxPath[(size_t) chain][(size_t) k] = ownFiles ? plugins::copySound (c.path[(size_t) k])
+                                                            : c.path[(size_t) k];
+        state.fxBypass[(size_t) chain][(size_t) k] = c.bypass[(size_t) k];
+    }
+    state.fxChainOff[(size_t) chain] = c.off;
+}
+
+// Comme pour les instruments : l'etat du moment de chaque effet est ecrit dans son fichier
+// avant qu'on le copie, sinon la copie repartirait des reglages du dernier enregistrement.
+void MainWindow::refreshFxFiles (const std::vector<int>& chains)
+{
+    if (! engine->running())
+        return;
+    QSet<QString> waiting;
+    for (int c : chains)
+    {
+        if (c < 0 || c >= session::State::kFxChains)
+            continue;
+        for (int k = 0; k < session::State::kFxSlots; ++k)
+        {
+            const QString& path = state.fxPath[(size_t) c][(size_t) k];
+            if (path.isEmpty() || sentFx[(size_t) c][(size_t) k].isEmpty() || waiting.contains (path))
+                continue;                            // vide, ou pas charge dans le moteur
+            waiting.insert (path);
+            engine->saveFx (c, k, path);
+        }
+    }
+    if (waiting.isEmpty())
+        return;
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot (true);
+    connect (&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    auto conn = connect (engine, &EngineLink::fxSaved, &loop, [&] (int, int, const QString& file, bool)
+    {
+        waiting.remove (file);
+        if (waiting.isEmpty())
+            loop.quit();
+    });
+    timeout.start (2000);
+    loop.exec();
+    disconnect (conn);
+}
+
+// V6c : les reglages d'un plugin (preset choisi, boutons tournes) vivent dans le plugin charge
+// en memoire ; son fichier .fzplugin n'est reecrit qu'a l'enregistrement du projet. Avant de
+// deplacer ou copier un son, on demande donc au moteur d'ecrire son etat du moment dans son
+// propre fichier : le pad d'arrivee repart alors des bons reglages.
+void MainWindow::refreshPluginFiles (const std::vector<std::pair<int, int>>& pads)
+{
+    if (! engine->running())
+        return;
+    QSet<QString> waiting;
+    for (const auto& [g, p] : pads)
+    {
+        if (g < 0 || g >= kGroups || p < 1 || p > 16)
+            continue;
+        const QString& path = state.samples[(size_t) session::State::index (g, p)];
+        if (plugins::isPluginSound (path) && ! waiting.contains (path))
+        {
+            waiting.insert (path);
+            engine->savePlugin (g, p, path);
+        }
+    }
+    if (waiting.isEmpty())
+        return;                                      // aucun plugin la-dedans : rien a attendre
+    QEventLoop loop;                                 // comme a l'enregistrement du projet
+    QTimer timeout;
+    timeout.setSingleShot (true);
+    connect (&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    auto conn = connect (engine, &EngineLink::pluginSaved, &loop, [&] (int, int, const QString& file, bool)
+    {
+        waiting.remove (file);
+        if (waiting.isEmpty())
+            loop.quit();
+    });
+    timeout.start (2000);                            // le moteur ne repond pas : on continue sans
+    loop.exec();
+    disconnect (conn);
+}
+
+MainWindow::SoundCopy MainWindow::withOwnPlugin (SoundCopy s) const
+{
+    s.sample = plugins::copySound (s.sample);        // un plugin copie recoit son propre fichier
+    return s;
+}
+
+MainWindow::SoundCopy MainWindow::takeSound (int g, int p) const
+{
+    const size_t i = (size_t) state.index (g, p);
+    SoundCopy s;
+    s.valid = true;
+    s.sample = state.samples[i];
+    s.mode = state.playMode[i];
+    s.release = state.releaseMs[i];
+    // le synthe « du pad » depend du pad et du groupe : on garde le synthe reel
+    s.synth = state.effSynth (g, p);
+    s.volume = state.soundVolume[i];
+    s.pan = state.soundPan[i];
+    s.pitch = state.soundPitch[i];
+    s.cutoff = state.soundCutoff[i];
+    s.loopStart = state.loopStart[i];
+    s.loopEnd = state.loopEnd[i];
+    s.reverse = state.soundReverse[i];
+    s.poly = state.poly (g, p);
+    for (size_t w = 0; w < 4; ++w)
+    {
+        s.links[w] = state.linkMask[i][w];
+        s.cuts[w] = state.cutMask[i][w];
+    }
+    s.label = state.soundLabel[i];                   // V6r
+    s.arp = state.soundArp[i];                       // V6s
+    return s;
+}
+
+void MainWindow::putSound (int g, int p, const SoundCopy& s)
+{
+    const size_t i = (size_t) state.index (g, p);
+    state.samples[i] = s.sample;
+    state.playMode[i] = s.mode;
+    state.releaseMs[i] = s.release;
+    // meme synthe que le pad par defaut : on garde « -1 » (comme le pilote)
+    const int padDefault = g >= 8 ? 0 : session::State::defaultSynth (p);
+    state.synth[i] = s.synth == padDefault ? -1 : s.synth;
+    state.soundVolume[i] = s.volume;
+    state.soundPan[i] = s.pan;
+    state.soundPitch[i] = s.pitch;
+    state.soundCutoff[i] = s.cutoff;
+    state.loopStart[i] = s.loopStart;
+    state.loopEnd[i] = s.loopEnd;
+    state.soundReverse[i] = s.reverse;
+    state.soundPoly[i] = s.poly;
+    for (size_t w = 0; w < 4; ++w)
+    {
+        state.linkMask[i][w] = s.links[w];
+        state.cutMask[i][w] = s.cuts[w];
+    }
+    state.soundLabel[i] = s.label;                   // V6r
+    state.soundArp[i] = s.arp;                       // V6s : l'Arp suit le son
+    noteRepeat->setArp ((int) i, s.arp);
+}
+
+void MainWindow::remapSoundRefs (int from, int to, bool swap)
+{
+    // Un son deplace (ou echange) : les liens et coupures des autres sons le suivent
+    for (int i = 0; i < kGroups * 16; ++i)
+        for (auto* m : { &state.linkMask[(size_t) i], &state.cutMask[(size_t) i] })
+        {
+            const bool a = session::State::hasBit (*m, from), b = session::State::hasBit (*m, to);
+            session::State::setBit (*m, to, a);      // deplacer : l'ancien son de la destination disparait
+            session::State::setBit (*m, from, swap && b);
+        }
+}
+
+void MainWindow::emptySound (int g, int p)
+{
+    const size_t i = (size_t) state.index (g, p);
+    state.samples[i].clear();
+    state.synth[i] = g >= 8 ? -1 : 0;                // A2-H2 : vide par defaut ; A-H : « None »
+    state.playMode[i] = session::State::defaultMode (p);
+    state.loopStart[i] = 0.0f;
+    state.loopEnd[i] = 1.0f;
+    state.releaseMs[i] = 150;
+    state.resetSoundSettings (i);
+    noteRepeat->setArp ((int) i, {});                 // V6s : plus d'Arp
+    session::State::clearMask (state.linkMask[i]);   // ni liens ni coupures
+    session::State::clearMask (state.cutMask[i]);
+}
+
+bool MainWindow::soundIsEmpty (int g, int p) const
+{
+    return state.samples[(size_t) state.index (g, p)].isEmpty() && state.effSynth (g, p) == 0;
+}
+
+void MainWindow::transferSound (int fg, int fp, int tg, int tp, Transfer how)
+{
+    if (fg == tg && fp == tp)
+        return;
+    rememberSounds ({ { fg, fp }, { tg, tp } }, {}, how == Transfer::Copy ? "Copy sound" : how == Transfer::Move ? "Move sound" : "Swap sounds");
+    refreshPluginFiles ({ { fg, fp }, { tg, tp } });  // V6c : les reglages des plugins suivent
+    const SoundCopy from = retuned (takeSound (fg, fp), fp, tp), to = retuned (takeSound (tg, tp), tp, fp);   // V6q : meme hauteur
+    putSound (tg, tp, how == Transfer::Copy ? withOwnPlugin (from) : from);
+    if (how == Transfer::Move)
+        emptySound (fg, fp);
+    else if (how == Transfer::Swap)
+        putSound (fg, fp, to);
+    if (how != Transfer::Copy)                       // les liens des autres sons suivent
+        remapSoundRefs (state.index (fg, fp), state.index (tg, tp), how == Transfer::Swap);
+    syncSamples();
+    refreshAll();
+    const QString a = QString ("%1 %2").arg (groupName (fg)).arg (fp, 2, 10, QChar ('0'));
+    const QString b = QString ("%1 %2").arg (groupName (tg)).arg (tp, 2, 10, QChar ('0'));
+    toast (QString ("%1 %2 %3 %4").arg (how == Transfer::Copy ? "COPY" : how == Transfer::Move ? "MOVE" : "SWAP")
+               .arg (a).arg (how == Transfer::Swap ? "<>" : ">").arg (b));
+}
+
+void MainWindow::transferGroup (int from, int to, Transfer how)
+{
+    // Tout le groupe : ses 16 sons, tous ses patterns, son volume (mute / solo non)
+    if (from == to || from < 0 || to < 0)
+        return;
+    std::array<SoundCopy, 16> a, b;
+    {
+        std::vector<std::pair<int, int>> pads;        // V6c : les reglages des plugins suivent
+        for (int p = 1; p <= 16; ++p)
+        {
+            pads.push_back ({ from, p });
+            pads.push_back ({ to, p });
+        }
+        refreshPluginFiles (pads);
+    }
+    for (int p = 1; p <= 16; ++p)
+    {
+        a[(size_t) p - 1] = takeSound (from, p);
+        b[(size_t) p - 1] = takeSound (to, p);
+    }
+    const seq::GroupPatterns pa = sequencer.groupPatterns (from), pb = sequencer.groupPatterns (to);   // tous les patterns
+    const int va = state.groupVolume[(size_t) from], vb = state.groupVolume[(size_t) to];
+    const QString la = state.groupLabel[(size_t) from], lb = state.groupLabel[(size_t) to];   // noms des groupes
+    rememberSounds ({}, how == Transfer::Copy ? std::vector<int> { to } : std::vector<int> { from, to },
+                    how == Transfer::Copy ? "Copy group" : how == Transfer::Move ? "Move group" : "Swap groups");
+    for (int p = 1; p <= 16; ++p)
+        putSound (to, p, how == Transfer::Copy ? withOwnPlugin (a[(size_t) p - 1]) : a[(size_t) p - 1]);
+    sequencer.setGroupPatterns (to, pa);
+    state.groupVolume[(size_t) to] = va;
+    state.groupLabel[(size_t) to] = la;
+    if (how != Transfer::Copy)
+    {
+        for (int p = 1; p <= 16; ++p)
+            how == Transfer::Swap ? putSound (from, p, b[(size_t) p - 1]) : emptySound (from, p);
+        if (how == Transfer::Swap)
+            sequencer.setGroupPatterns (from, pb);
+        else
+            sequencer.clearGroupPatterns (from, sequencer.patternLength (from));
+        state.groupVolume[(size_t) from] = how == Transfer::Swap ? vb : 100;
+        state.groupLabel[(size_t) from] = how == Transfer::Swap ? lb : QString();
+    }
+    // Liens et coupures : un son du groupe copie qui visait son propre groupe vise le nouveau
+    // (B1 joue B5, comme A1 jouait A5) ; deplacer / echanger : ceux des autres sons suivent
+    auto inGroup = [this] (int g, int src, int dst)
+    {
+        for (int p = 1; p <= 16; ++p)
+            for (auto* m : { &state.linkMask[(size_t) state.index (g, p)], &state.cutMask[(size_t) state.index (g, p)] })
+            {
+                std::array<bool, 16> bits {};
+                for (int k = 0; k < 16; ++k)
+                    bits[(size_t) k] = session::State::hasBit (*m, src * 16 + k);
+                for (int k = 0; k < 16; ++k)
+                {
+                    session::State::setBit (*m, src * 16 + k, false);
+                    if (bits[(size_t) k])
+                        session::State::setBit (*m, dst * 16 + k, true);
+                }
+            }
+    };
+    if (how == Transfer::Swap)
+    {
+        for (int k = 0; k < 16; ++k)
+            remapSoundRefs (from * 16 + k, to * 16 + k, true);
+    }
+    else
+    {
+        if (how == Transfer::Move)
+            for (int k = 0; k < 16; ++k)
+                remapSoundRefs (from * 16 + k, to * 16 + k, false);
+        else
+            inGroup (to, from, to);
+    }
+    syncSamples();
+    refreshAll();
+    showPatternState();
+    toast (QString ("%1 GROUP %2 > %3").arg (how == Transfer::Copy ? "COPY" : how == Transfer::Move ? "MOVE" : "SWAP")
+               .arg (groupName (from)).arg (groupName (to)));
+}
+
+bool MainWindow::confirmGroup (int from, int to, Transfer how)
+{
+    QMessageBox box (QMessageBox::Question, tr ("Group %1 > %2").arg (groupName (from)).arg (groupName (to)),
+                     tr ("%1 group %2 to group %3?\nIts 16 sounds, all its patterns and its volume replace those of group %3.%4")
+                         .arg (how == Transfer::Move ? tr ("Move") : tr ("Copy"))
+                         .arg (groupName (from)).arg (groupName (to))
+                         .arg (how == Transfer::Move ? tr ("\nGroup %1 becomes empty.").arg (groupName (from)) : QString()),
+                     QMessageBox::Yes | QMessageBox::Cancel, this);
+    box.setDefaultButton (QMessageBox::Cancel);
+    return box.exec() == QMessageBox::Yes;
+}
+
+void MainWindow::soundDropMenu (int fg, int fp, int tp, const QPoint& at)
+{
+    if (padKeyboard)                                 // Keyboard / Chords : les pads ne deplacent pas les sons
+    {
+        if (padChords && keySettings.chordMode == 4 && fg == state.group)
+            chordDropMenu (fp, tp, at);              // set User : ranger les accords
+        else
+            toast (padChords ? "Chords mode: sounds don't move (User sets: drag = chords)" : "Keyboard mode: sounds don't move");
+        return;
+    }
+    // Pad lache sur un autre pad : Copy / Move / Swap (le menu sert de confirmation)
+    const int tg = state.group;
+    QMenu menu (this);
+    const QString from = QString ("%1 %2 (%3)").arg (groupName (fg)).arg (fp, 2, 10, QChar ('0')).arg (padName (fg, fp));
+    const QString to = QString ("%1 %2").arg (groupName (tg)).arg (tp, 2, 10, QChar ('0'));
+    auto* title = menu.addAction (from + "  >  " + to + (soundIsEmpty (tg, tp) ? QString() : tr ("  (replaces %1)").arg (padName (tg, tp))));
+    title->setEnabled (false);
+    menu.addSeparator();
+    auto* copy = menu.addAction (tr ("Copy here"));
+    auto* move = menu.addAction (tr ("Move here"));
+    auto* swap = menu.addAction (tr ("Swap"));
+    menu.addAction (tr ("Cancel"));
+    auto* picked = menu.exec (at);
+    if (picked == copy || picked == move || picked == swap)
+        transferSound (fg, fp, tg, tp, picked == copy ? Transfer::Copy : picked == move ? Transfer::Move : Transfer::Swap);
+}
+
+void MainWindow::groupDropped (int tg, const QMimeData* mime)
+{
+    if (mime->hasFormat (kGroupMime))                // groupe lache sur un groupe
+    {
+        const int fg = mime->data (kGroupMime).toInt();
+        if (fg == tg)
+            return;
+        QMenu menu (this);
+        auto* title = menu.addAction (tr ("Group %1  >  group %2").arg (groupName (fg)).arg (groupName (tg)));
+        title->setEnabled (false);
+        menu.addSeparator();
+        auto* copy = menu.addAction (tr ("Copy group here..."));
+        auto* move = menu.addAction (tr ("Move group here..."));
+        menu.addAction (tr ("Cancel"));
+        auto* picked = menu.exec (QCursor::pos());
+        if ((picked == copy || picked == move) && confirmGroup (fg, tg, picked == move ? Transfer::Move : Transfer::Copy))
+            transferGroup (fg, tg, picked == move ? Transfer::Move : Transfer::Copy);
+        return;
+    }
+    const QStringList from = QString::fromLatin1 (mime->data (kSoundMime)).split (':');
+    if (from.size() == 2)                            // pad lache sur un groupe : choisir le pad
+        pickPadDialog (from[0].toInt(), from[1].toInt(), tg);
+}
+
+void MainWindow::pickPadDialog (int fg, int fp, int tg, bool)
+{
+    // Les 16 pads du groupe vise (comme la Maschine : 1 en bas a gauche) ; choisir puis Copy / Move
+    QDialog dialog (this);
+    dialog.setWindowTitle (tr ("%1 %2  >  group %3").arg (groupName (fg)).arg (fp, 2, 10, QChar ('0')).arg (groupName (tg)));
+    auto* col = new QVBoxLayout (&dialog);
+    auto* info = new QLabel (tr ("Choose the pad of group %1 for %2:").arg (groupName (tg)).arg (padName (fg, fp)));
+    col->addWidget (info);
+    auto* grid = new QGridLayout;
+    grid->setSpacing (6);
+    const QColor c = groupColor (tg);
+    int chosen = 0;
+    QList<QPushButton*> buttons;
+    auto* warn = new QLabel;
+    warn->setObjectName ("hint");
+    for (int p = 1; p <= 16; ++p)
+    {
+        auto* b = new QPushButton (QString ("%1\n%2").arg (p, 2, 10, QChar ('0')).arg (padName (tg, p).left (12)));
+        b->setCheckable (true);
+        b->setMinimumSize (92, 56);
+        const bool empty = soundIsEmpty (tg, p);
+        b->setStyleSheet (QString ("QPushButton { color: %1; border: 2px solid %2; background: #17171c; }"
+                                   "QPushButton:checked { color: #111; background: %2; }")
+                              .arg (empty ? "#777" : css (c)).arg (css (empty ? QColor (70, 70, 78) : c)));
+        grid->addWidget (b, 3 - (p - 1) / 4, (p - 1) % 4);
+        buttons << b;
+        connect (b, &QPushButton::clicked, &dialog, [&, p]
+        {
+            chosen = p;
+            for (int k = 0; k < 16; ++k)
+                buttons[k]->setChecked (k == p - 1);
+            warn->setText (soundIsEmpty (tg, p) ? tr ("Pad %1 is empty.").arg (p, 2, 10, QChar ('0'))
+                                                 : tr ("Replaces %1 on pad %2.").arg (padName (tg, p)).arg (p, 2, 10, QChar ('0')));
+        });
+    }
+    col->addLayout (grid);
+    col->addWidget (warn);
+    auto* box = new QDialogButtonBox;
+    auto* copy = box->addButton (tr ("Copy"), QDialogButtonBox::AcceptRole);
+    auto* move = box->addButton (tr ("Move"), QDialogButtonBox::AcceptRole);
+    box->addButton (QDialogButtonBox::Cancel);
+    copy->setEnabled (false);
+    move->setEnabled (false);
+    for (auto* b : buttons)
+        connect (b, &QPushButton::clicked, &dialog, [&] { copy->setEnabled (! (tg == fg && chosen == fp)); move->setEnabled (copy->isEnabled()); });
+    QPushButton* clicked = nullptr;
+    connect (box, &QDialogButtonBox::clicked, &dialog, [&] (QAbstractButton* b)
+    {
+        clicked = qobject_cast<QPushButton*> (b);
+        b == copy || b == move ? dialog.accept() : dialog.reject();
+    });
+    col->addWidget (box);
+    if (dialog.exec() == QDialog::Accepted && chosen && (clicked == copy || clicked == move))
+        transferSound (fg, fp, tg, chosen, clicked == copy ? Transfer::Copy : Transfer::Move);
+}
+
+void MainWindow::copySounds (const QList<int>& list, bool cut, bool withFx, bool withNotes)
+{
+    soundClips.clear();
+    rollClipLast = false;                            // V6q : la derniere copie est un son
+    soundClipCells.clear();                          // V6q : les notes du pattern en cours, si demande
+    soundClipNotes = withNotes;
+    if (withNotes)
+    {
+        const seq::Pattern pat = sequencer.pattern (state.group);
+        for (int p : list)
+        {
+            std::vector<seq::Cell> cells;
+            for (int r = 0; r < pat.length; ++r)
+                cells.push_back (pat.rows[(size_t) r][(size_t) (p - 1)]);
+            soundClipCells.push_back (cells);
+        }
+    }
+    QStringList names;
+    {
+        std::vector<std::pair<int, int>> pads;       // V6c : etat des plugins ecrit avant la copie
+        for (int p : list)
+            pads.push_back ({ state.group, p });
+        refreshPluginFiles (pads);
+    }
+    if (withFx)                                      // V6d : idem pour les effets de chaque son
+    {
+        std::vector<int> chains;
+        for (int p : list)
+            chains.push_back (session::State::soundFxChain (state.group, p));
+        refreshFxFiles (chains);
+    }
+    soundClipFx = withFx;
+    for (int p : list)
+    {
+        SoundCopy s = takeSound (state.group, p);
+        if (withFx)
+            s.fx = takeChain (session::State::soundFxChain (state.group, p));
+        soundClips.push_back ({ p, s });
+        names << QString ("%1").arg (p, 2, 10, QChar ('0'));
+    }
+    soundClipGroup = state.group;
+    soundClipCut = cut;
+    toast (QString ("%1%2 %3 %4").arg (cut ? "CUT" : "COPY").arg (withFx ? " + FX" : withNotes ? " + NOTES" : "")
+               .arg (groupName (state.group)).arg (names.join (" ")));
+}
+
+void MainWindow::pasteSounds (int pad)
+{
+    // Les sons gardent leur ecart : le 1er va sur ce pad, les autres a cote (hors 1-16 : ignores)
+    if (soundClips.empty())
+    {
+        toast ("Nothing to paste (Copy Sound first)");
+        return;
+    }
+    const int g = state.group, first = soundClips.front().first;
+    std::vector<std::pair<int, SoundCopy>> place;
+    QStringList replaced;
+    std::vector<std::pair<int, int>> moves;          // V6q : pad d'origine -> pad d'arrivee (hauteur, notes)
+    std::vector<size_t> clipIndex;
+    for (size_t ci = 0; ci < soundClips.size(); ++ci)
+    {
+        const auto& [p, s] = soundClips[ci];
+        const int to = pad + p - first;
+        if (to < 1 || to > 16 || (g == soundClipGroup && to == p && ! soundClipCut))
+            continue;
+        place.push_back ({ to, retuned (s, p, to) });    // meme hauteur sur le pad d'arrivee
+        moves.push_back ({ p, to });
+        clipIndex.push_back (ci);
+        if (! soundIsEmpty (g, to))
+            replaced << QString ("%1 %2").arg (to, 2, 10, QChar ('0')).arg (padName (g, to));
+    }
+    const Transfer how = soundClipCut ? Transfer::Move : Transfer::Copy;
+    if (place.empty() || (! replaced.isEmpty()
+        && QMessageBox::question (this, tr ("Paste Sound"), tr ("%1 %2 sound(s)%3 to group %4?\nIt replaces: %5.")
+                                      .arg (how == Transfer::Move ? tr ("Move") : tr ("Copy")).arg (place.size())
+                                      .arg (soundClipFx ? tr (" with their effects") : QString())
+                                      .arg (groupName (g)).arg (replaced.join (", "))) != QMessageBox::Yes))
+        return;
+    std::vector<std::pair<int, int>> touched;
+    for (const auto& [to, s] : place)
+        touched.push_back ({ g, to });
+    if (how == Transfer::Move)
+        for (const auto& [p, s] : soundClips)
+            touched.push_back ({ soundClipGroup, p });
+    std::vector<int> undoGroups;                     // V6q : avec les notes, les patterns aussi (un seul Cmd+Z)
+    if (soundClipNotes)
+    {
+        undoGroups.push_back (g);
+        if (how == Transfer::Move && soundClipGroup != g)
+            undoGroups.push_back (soundClipGroup);
+    }
+    rememberSounds (touched, undoGroups, soundClipNotes ? "Paste sound with notes" : "Paste sound");
+    if (how == Transfer::Move)                       // d'abord vider l'origine (les pads peuvent se chevaucher)
+        for (const auto& [p, s] : soundClips)
+        {
+            emptySound (soundClipGroup, p);
+            if (s.fx.valid)                          // V6d : deplacement, les effets quittent le depart
+                putChain (session::State::soundFxChain (soundClipGroup, p), FxChainCopy { true, {}, {}, false }, false);
+        }
+    for (const auto& [to, s] : place)
+    {
+        putSound (g, to, how == Transfer::Copy ? withOwnPlugin (s) : s);
+        if (s.fx.valid)                              // V6d : la chaine d'effets suit le son
+            putChain (session::State::soundFxChain (g, to), s.fx, how == Transfer::Copy);
+    }
+    // V6q : les notes suivent (pattern en cours -> pattern en cours du groupe d'arrivee), decalees
+    // de l'ecart entre les notes des deux pads : elles sonnent a la meme hauteur
+    int lost = 0;
+    if (soundClipNotes && soundClipCells.size() == soundClips.size())
+    {
+        if (how == Transfer::Move)                   // d'abord vider les notes du depart
+            for (const auto& [p, s] : soundClips)
+                for (int r = 0; r < sequencer.patternLength (soundClipGroup); ++r)
+                    sequencer.setCell (soundClipGroup, r, p - 1, {});
+        const int len = sequencer.patternLength (g);
+        for (size_t k = 0; k < moves.size(); ++k)
+        {
+            const auto& [p, to] = moves[k];
+            const auto& cells = soundClipCells[clipIndex[k]];
+            const int shift = noteShift (p, to);
+            for (int r = 0; r < len; ++r)
+                sequencer.setCell (g, r, to - 1, {});
+            for (int r = 0; r < (int) cells.size(); ++r)
+            {
+                seq::Cell c = cells[(size_t) r];
+                if (c.empty())
+                    continue;
+                if (r >= len)
+                {
+                    ++lost;
+                    continue;
+                }
+                c.note = std::clamp (c.note + shift, 0, 127);
+                for (int& e : c.extra)
+                    if (e >= 0)
+                        e = std::clamp (e + shift, 0, 127);
+                sequencer.setCell (g, r, to - 1, c);
+            }
+        }
+        if (patternView)
+            patternView->update();
+        if (pianoRoll)
+            pianoRoll->update();
+    }
+    if (how == Transfer::Move)
+        soundClips.clear();
+    syncSamples();
+    if (soundClipFx)
+    {
+        syncFx();
+        updateMixers();
+    }
+    refreshAll();
+    toast (QString ("PASTE %1 sound(s)%2 > %3 %4").arg (place.size()).arg (soundClipNotes ? " + NOTES" : "")
+               .arg (groupName (g)).arg (pad, 2, 10, QChar ('0')));
+    if (lost > 0)
+        statusBar()->showMessage (tr ("%n note(s) not pasted: the pattern of group %1 is shorter", "", lost).arg (groupName (g)), 6000);
+}
+
+QList<int> MainWindow::groupTargets (int g) const
+{
+    if (! groupChosen.contains (g))
+        return { g };
+    QList<int> out (groupChosen.begin(), groupChosen.end());
+    std::sort (out.begin(), out.end());
+    return out;
+}
+
+void MainWindow::copyGroups (const QList<int>& list, bool cut, bool withFx)
+{
+    groupClips.assign (list.begin(), list.end());
+    groupClipCut = cut;
+    groupClipFx = withFx;                            // V6d : les effets du groupe et de ses sons
+    QStringList names;
+    for (int g : list)
+        names << groupName (g);
+    toast (QString ("%1%2 GROUP %3").arg (cut ? "CUT" : "COPY").arg (withFx ? " + FX" : "").arg (names.join (" ")));
+}
+
+bool MainWindow::deleteGroups (const QList<int>& list, bool ask)
+{
+    // V6d1 : le groupe redevient vide : 16 sons, tous les patterns, volume, nom, effets du groupe et de ses sons
+    std::vector<int> groups;
+    for (int g : list)
+        if (g >= 0 && g < kGroups)
+            groups.push_back (g);
+    std::sort (groups.begin(), groups.end());
+    groups.erase (std::unique (groups.begin(), groups.end()), groups.end());
+    if (groups.empty())
+        return false;
+    QStringList names;
+    for (int g : groups)
+        names << groupName (g);
+    if (ask)
+    {
+        QMessageBox box (QMessageBox::Question, tr ("Delete Group"),
+                         tr ("Delete %1 %2?\nThe 16 sounds, all the patterns, the volume, the name and the effects are removed.\n"
+                             "Undo brings back the sounds and the patterns, not the effects.")
+                             .arg (groups.size() > 1 ? tr ("groups") : tr ("group")).arg (names.join (", ")),
+                         QMessageBox::Yes | QMessageBox::Cancel, this);
+        box.setDefaultButton (QMessageBox::Cancel);
+        if (box.exec() != QMessageBox::Yes)
+            return false;
+    }
+    rememberSounds ({}, groups, groups.size() > 1 ? "Delete groups" : "Delete group");
+    const FxChainCopy none { true, {}, {}, false };
+    for (int g : groups)
+    {
+        for (int p = 1; p <= 16; ++p)
+        {
+            emptySound (g, p);
+            putChain (session::State::soundFxChain (g, p), none, false);
+        }
+        putChain (g, none, false);
+        sequencer.clearGroupPatterns (g, sequencer.patternLength (g));
+        state.groupVolume[(size_t) g] = 100;
+        state.groupLabel[(size_t) g].clear();
+        state.groupMute[(size_t) g] = false;
+        state.groupSolo[(size_t) g] = false;
+    }
+    groupChosen.clear();
+    syncFx();
+    updateMixers();
+    syncSamples();
+    refreshAll();
+    refreshMuteSolo();
+    toast (QString ("DELETED GROUP %1").arg (names.join (" ")));
+    return true;
+}
+
+void MainWindow::pasteGroups (int target)
+{
+    // Les groupes gardent leur ecart (A, C colles sur E -> E, G) ; tout est lu avant d'ecrire
+    if (groupClips.empty())
+    {
+        toast ("Nothing to paste (Copy Group first)");
+        return;
+    }
+    const int first = groupClips.front();
+    {
+        std::vector<std::pair<int, int>> pads;        // V6c : les reglages des plugins suivent
+        for (int from : groupClips)
+            for (int p = 1; p <= 16; ++p)
+                pads.push_back ({ from, p });
+        refreshPluginFiles (pads);
+    }
+    if (groupClipFx)                                 // V6d : etat des effets ecrit avant la copie
+    {
+        std::vector<int> chains;
+        for (int from : groupClips)
+        {
+            chains.push_back (from);                 // la chaine du groupe lui-meme
+            for (int p = 1; p <= 16; ++p)
+                chains.push_back (session::State::soundFxChain (from, p));
+        }
+        refreshFxFiles (chains);
+    }
+    struct Save { int from, to; std::array<SoundCopy, 16> sounds; seq::GroupPatterns patterns; int volume; QString label;
+                  FxChainCopy fx; };
+    std::vector<Save> saves;
+    QStringList what;
+    for (int from : groupClips)
+    {
+        const int to = target + from - first;
+        if (to < 0 || to >= kGroups || (to == from && ! groupClipCut))
+            continue;
+        Save s { from, to, {}, sequencer.groupPatterns (from), state.groupVolume[(size_t) from].load(),
+                 state.groupLabel[(size_t) from], groupClipFx ? takeChain (from) : FxChainCopy {} };
+        for (int p = 1; p <= 16; ++p)
+        {
+            s.sounds[(size_t) p - 1] = takeSound (from, p);
+            if (groupClipFx)
+                s.sounds[(size_t) p - 1].fx = takeChain (session::State::soundFxChain (from, p));
+        }
+        saves.push_back (s);
+        what << groupName (from) + " > " + groupName (to);
+    }
+    if (saves.empty())
+        return;
+    QMessageBox box (QMessageBox::Question, tr ("Paste Group"),
+                     tr ("%1: %2?\nThe 16 sounds, all the patterns and the volume replace those of the target group(s).%3")
+                         .arg (groupClipCut ? tr ("Move") : tr ("Copy")).arg (what.join (", "))
+                         .arg (groupClipCut ? tr ("\nThe moved groups become empty.") : QString()),
+                     QMessageBox::Yes | QMessageBox::Cancel, this);
+    box.setDefaultButton (QMessageBox::Cancel);
+    if (box.exec() != QMessageBox::Yes)
+        return;
+    std::vector<int> involved;
+    for (const auto& s : saves)
+    {
+        involved.push_back (s.to);
+        if (groupClipCut)
+            involved.push_back (s.from);
+    }
+    std::sort (involved.begin(), involved.end());
+    involved.erase (std::unique (involved.begin(), involved.end()), involved.end());
+    rememberSounds ({}, involved, groupClipCut ? "Move group" : "Copy group");
+    if (groupClipCut)
+        for (const auto& s : saves)
+        {
+            for (int p = 1; p <= 16; ++p)
+                emptySound (s.from, p);
+            sequencer.clearGroupPatterns (s.from, sequencer.patternLength (s.from));
+            state.groupVolume[(size_t) s.from] = 100;
+            state.groupLabel[(size_t) s.from].clear();
+        }
+    for (const auto& s : saves)
+    {
+        for (int p = 1; p <= 16; ++p)
+        {
+            putSound (s.to, p, groupClipCut ? s.sounds[(size_t) p - 1]
+                                            : withOwnPlugin (s.sounds[(size_t) p - 1]));
+            if (s.sounds[(size_t) p - 1].fx.valid)   // V6d : les effets de chaque son suivent
+                putChain (session::State::soundFxChain (s.to, p), s.sounds[(size_t) p - 1].fx, ! groupClipCut);
+        }
+        if (s.fx.valid)                              // V6d : les effets du groupe lui-meme
+            putChain (s.to, s.fx, ! groupClipCut);
+        sequencer.setGroupPatterns (s.to, s.patterns);
+        state.groupVolume[(size_t) s.to] = s.volume;
+        state.groupLabel[(size_t) s.to] = s.label;
+    }
+    if (groupClipFx)
+    {
+        if (groupClipCut)                            // deplacement : le depart perd ses effets
+            for (const auto& s : saves)
+            {
+                putChain (s.from, FxChainCopy { true, {}, {}, false }, false);
+                for (int p = 1; p <= 16; ++p)
+                    putChain (session::State::soundFxChain (s.from, p), FxChainCopy { true, {}, {}, false }, false);
+            }
+        syncFx();
+        updateMixers();
+    }
+    if (groupClipCut)
+        groupClips.clear();
+    groupChosen.clear();
+    syncSamples();
+    refreshAll();
+    refreshMuteSolo();
+    showPatternState();
+    toast (QString ("PASTE GROUP %1").arg (what.join (", ")));
+}
+
+void MainWindow::renameGroup (int g)
+{
+    // La lettre reste (A, B... A2) ; on ajoute un nom court, lisible sur l'ecran de la Maschine
+    bool ok = false;
+    const QString text = QInputDialog::getText (this, tr ("Group name"),
+                                                tr ("Name of group %1 (8 characters: A-Z, 0-9, -, space; empty = letter only):").arg (groupName (g)),
+                                                QLineEdit::Normal, state.groupLabel[(size_t) g], &ok);
+    if (! ok)
+        return;
+    QString clean;
+    for (const QChar c : text.toUpper())             // les memes lettres que l'editeur de la Maschine
+        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == ' ')
+            clean += c;
+    clean = clean.simplified().left (8).trimmed();
+    if (clean == state.groupLabel[(size_t) g])
+        return;
+    rememberSounds ({}, { g }, tr ("Rename group"));
+    state.groupLabel[(size_t) g] = clean;
+    refreshAll();
+    refreshMuteSolo();
+    if (patternBar)
+        patternBar->refresh (true);
+    if (sceneView)
+        sceneView->update();
+    if (sceneGrid)
+        sceneGrid->update();
+    maschine->updateScreens();
+    toast (QString ("GROUP %1").arg (groupTitle (state, g)));
+}
+
+// V6r : renommer un son. 16 lettres (celles de l'ecran de la Maschine) ; vide = nom automatique
+// (fichier du sample, synthe...). Le nom reste quand on charge un autre sample ; il suit le son
+// (copie, deplacement) ; « Empty Pad » / « Default Sound » le retirent. Cmd+Z l'annule.
+void MainWindow::renameSound (int g, int p)
+{
+    const size_t i = (size_t) state.index (g, p);
+    QInputDialog dialog (this);
+    dialog.setWindowTitle (tr ("Sound name"));
+    dialog.setLabelText (tr ("Name of sound %1 %2 (%3 characters max; empty = automatic name: %4):")
+                             .arg (groupName (g)).arg (p, 2, 10, QChar ('0')).arg (kSoundLabelMax)
+                             .arg ([&] { const QString keep = state.soundLabel[i]; state.soundLabel[i].clear();
+                                         const QString autoName = padName (g, p); state.soundLabel[i] = keep; return autoName; }()));
+    dialog.setTextValue (state.soundLabel[i].isEmpty() ? padName (g, p) : state.soundLabel[i]);
+    if (auto* edit = dialog.findChild<QLineEdit*>())
+        edit->setMaxLength (kSoundLabelMax);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    QString clean;
+    for (const QChar c : dialog.textValue())         // lettres lisibles sur l'ecran de la Maschine
+        clean += c.unicode() >= 32 && c.unicode() < 127 ? c : QChar ('?');
+    clean = clean.simplified().left (kSoundLabelMax).trimmed();
+    {
+        const QString keep = state.soundLabel[i];    // le nom automatique tel quel : pas de nom donne
+        state.soundLabel[i].clear();
+        if (clean == padName (g, p))
+            clean.clear();
+        state.soundLabel[i] = keep;
+    }
+    if (clean == state.soundLabel[i])
+        return;
+    rememberSounds ({ { g, p } }, {}, tr ("Rename sound"));
+    state.soundLabel[i] = clean;
+    projectModified = true;
+    updateTitle();
+    refreshAll();
+    refreshMuteSolo();
+    maschine->updateScreens();
+    toast (QString ("SND %1 %2").arg (p, 2, 10, QChar ('0')).arg (padName (g, p).toUpper()));
+}
+
+void MainWindow::exportGroup()
+{
+    // Fichier .fzgroup (JSON) : les 16 sons (samples, synthes, reglages), tous les patterns, le volume
+    const int g = state.group;
+    QSettings settings;
+    const QString start = settings.value ("groupDir", Project::defaultDir()).toString() + "/Group_" + groupName (g) + "_.fzgroup";
+    QString path = QFileDialog::getSaveFileName (this, tr ("Export Group %1").arg (groupName (g)), start, tr ("Fuzzy group (*.fzgroup)"));
+    if (path.isEmpty())
+        return;
+    if (! path.endsWith (".fzgroup"))
+        path += ".fzgroup";
+    settings.setValue ("groupDir", QFileInfo (path).absolutePath());
+    bool hasSamples = false;
+    for (int p = 1; p <= 16; ++p)
+        hasSamples |= ! state.samples[(size_t) state.index (g, p)].isEmpty();
+    // Samples copies a cote du fichier (dossier « NOM samples ») : le groupe voyage complet
+    const bool copy = hasSamples && QMessageBox::question (this, tr ("Export Group"),
+        tr ("Copy the samples next to the file (folder \"%1 samples\")?\nThen the group can go to another computer.")
+            .arg (QFileInfo (path).completeBaseName())) == QMessageBox::Yes;
+    exportGroupTo (path, copy);
+}
+
+bool MainWindow::exportGroupTo (const QString& path, bool copy)
+{
+    const int g = state.group;
+    const QString sampleDir = QFileInfo (path).completeBaseName() + " samples";
+    QJsonObject sounds;
+    int failed = 0;
+    for (int p = 1; p <= 16; ++p)
+    {
+        const SoundCopy s = takeSound (g, p);
+        QJsonObject sd { { "mode", s.mode }, { "release", s.release }, { "synth", s.synth }, { "volume", s.volume },
+                         { "pan", s.pan }, { "pitch", s.pitch }, { "cutoff", s.cutoff }, { "reverse", s.reverse }, { "polyphony", s.poly },
+                         { "loop", QJsonObject { { "start", s.loopStart }, { "end", s.loopEnd } } },
+                         { "name", padName (g, p) } };
+        if (s.arp != session::SoundArp {})           // V6s4 : l'Arp du son suit le groupe
+            sd["arp"] = soundArpToJson (s.arp);
+        if (! s.sample.isEmpty())
+        {
+            QString where = s.sample;
+            if (copy && ! session::isInstrumentPath (s.sample))   // instrument : chemin d'origine
+            {
+                const QString dir = QFileInfo (path).absolutePath() + "/" + sampleDir;
+                QDir().mkpath (dir);
+                const QString target = dir + "/" + QString ("%1-").arg (p, 2, 10, QChar ('0')) + QFileInfo (s.sample).fileName();
+                QFile::remove (target);
+                if (QFile::copy (s.sample, target))
+                    where = sampleDir + "/" + QFileInfo (target).fileName();   // chemin relatif au fichier
+                else
+                    ++failed;
+            }
+            sd["sample"] = where;
+        }
+        sounds[QString::number (p)] = sd;
+    }
+    QJsonArray patterns;
+    for (int idx = 0; idx < seq::kPatternSlots; ++idx)
+    {
+        if (! sequencer.hasPattern (g, idx))
+            continue;
+        const seq::Pattern pat = sequencer.patternAt (g, idx);
+        QJsonArray cells;
+        for (int r = 0; r < seq::kMaxRows; ++r)
+            for (int t = 0; t < seq::kTracks; ++t)
+                if (! pat.rows[(size_t) r][(size_t) t].empty())
+                    cells.append (Project::cellToJson (r, t, pat.rows[(size_t) r][(size_t) t]));
+        patterns.append (QJsonObject { { "index", idx }, { "name", QString::fromStdString (sequencer.patternName (g, idx)) },
+                                       { "length", pat.length }, { "cells", cells } });
+    }
+    const QJsonObject doc { { "format", "fuzzy-group" }, { "version", 1 }, { "group", groupName (g) }, { "name", state.groupLabel[(size_t) g] },
+                            { "volume", state.groupVolume[(size_t) g].load() }, { "current", sequencer.currentPattern (g) },
+                            { "sounds", sounds }, { "patterns", patterns } };
+    QSaveFile out (path);
+    if (! out.open (QIODevice::WriteOnly) || out.write (QJsonDocument (doc).toJson (QJsonDocument::Indented)) < 0 || ! out.commit())
+    {
+        QMessageBox::warning (this, tr ("Export Group"), tr ("Cannot write %1").arg (path));
+        return false;
+    }
+    if (failed)
+        QMessageBox::warning (this, tr ("Export Group"), tr ("%1 sample(s) could not be copied (missing file?).").arg (failed));
+    toast (QString ("GROUP %1 exported").arg (groupName (g)));
+    return true;
+}
+
+void MainWindow::importGroup()
+{
+    // Remplace le groupe choisi par celui du fichier (sons, patterns, volume) ; Cmd+Z annule les sons
+    const int g = state.group;
+    QSettings settings;
+    const QString path = QFileDialog::getOpenFileName (this, tr ("Import Group into %1").arg (groupName (g)),
+                                                       settings.value ("groupDir", Project::defaultDir()).toString(),
+                                                       tr ("Fuzzy group (*.fzgroup)"));
+    if (path.isEmpty())
+        return;
+    settings.setValue ("groupDir", QFileInfo (path).absolutePath());
+    QFile f (path);
+    const QJsonObject doc = f.open (QIODevice::ReadOnly) ? QJsonDocument::fromJson (f.readAll()).object() : QJsonObject();
+    if (doc["format"].toString() != "fuzzy-group")
+    {
+        QMessageBox::warning (this, tr ("Import Group"), tr ("%1 is not a Fuzzy group file.").arg (QFileInfo (path).fileName()));
+        return;
+    }
+    if (QMessageBox::question (this, tr ("Import Group"),
+            tr ("Replace group %1 with \"%2\"?\nIts 16 sounds, all its patterns and its volume are replaced.")
+                .arg (groupName (g), QFileInfo (path).completeBaseName())) != QMessageBox::Yes)
+        return;
+    importGroupFrom (path, doc);
+}
+
+void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
+{
+    const int g = state.group;
+    rememberSounds ({}, { g }, "Import group");
+    const QDir base = QFileInfo (path).absoluteDir();
+    const QJsonObject sounds = doc["sounds"].toObject();
+    int missing = 0;
+    for (int p = 1; p <= 16; ++p)
+    {
+        const QJsonObject sd = sounds[QString::number (p)].toObject();
+        SoundCopy s;
+        s.valid = true;
+        s.mode = std::clamp (sd["mode"].toInt (session::State::defaultMode (p)), 0, 2);
+        s.release = std::clamp (sd["release"].toInt (150), 5, 5000);
+        s.synth = std::clamp (sd["synth"].toInt (-1), -1, 5);
+        s.volume = std::clamp (sd["volume"].toInt (100), 0, 127);
+        s.pan = std::clamp (sd["pan"].toInt (64), 0, 127);
+        s.pitch = std::clamp (sd["pitch"].toInt (64), 0, 127);
+        s.cutoff = std::clamp (sd["cutoff"].toInt (90), 0, 127);
+        s.reverse = sd["reverse"].toBool();
+        s.poly = std::clamp (sd["polyphony"].toInt (4), 1, 16);
+        s.loopStart = (float) std::clamp (sd["loop"].toObject()["start"].toDouble (0), 0.0, 1.0);
+        s.loopEnd = (float) std::clamp (sd["loop"].toObject()["end"].toDouble (1), 0.0, 1.0);
+        QString sample = sd["sample"].toString();
+        if (! sample.isEmpty() && QFileInfo (sample).isRelative())
+            sample = base.filePath (sample);          // samples copies a cote du fichier
+        if (! sample.isEmpty() && ! QFileInfo::exists (session::instrumentFile (sample)))
+            ++missing;
+        s.sample = sample;
+        if (sd.contains ("arp"))                     // V6s4 : l'Arp du son (ancien fichier : pas d'Arp)
+            s.arp = soundArpFromJson (sd["arp"].toObject());
+        putSound (g, p, s);
+    }
+    // Patterns : ceux du fichier remplacent tous ceux du groupe
+    seq::GroupPatterns gp;
+    gp.current = std::clamp (doc["current"].toInt (0), 0, seq::kPatternSlots - 1);
+    gp.off = sequencer.groupOff (g);
+    for (const auto& pv : doc["patterns"].toArray())
+    {
+        const QJsonObject pd = pv.toObject();
+        const int idx = pd["index"].toInt (-1);
+        if (idx < 0 || idx >= seq::kPatternSlots)
+            continue;
+        seq::Pattern pat;
+        pat.length = std::clamp (pd["length"].toInt (16), 1, seq::kMaxRows);
+        for (const auto& cv : pd["cells"].toArray())
+        {
+            int row = 0, track = 0;
+            seq::Cell c;
+            if (Project::cellFromJson (cv.toArray(), row, track, c))
+                pat.rows[(size_t) row][(size_t) track] = c;
+        }
+        gp.patterns.push_back ({ idx, pat });
+        if (! pd["name"].toString().isEmpty())
+            gp.names.push_back ({ idx, pd["name"].toString().toStdString() });
+    }
+    sequencer.setGroupPatterns (g, gp);
+    state.groupVolume[(size_t) g] = std::clamp (doc["volume"].toInt (100), 0, 127);
+    state.groupLabel[(size_t) g] = doc["name"].toString().trimmed().left (8).toUpper();
+    syncSamples();
+    patternsChanged();
+    refreshMuteSolo();
+    if (missing)
+        QMessageBox::warning (this, tr ("Import Group"), tr ("%1 sample(s) not found: those pads stay without sample.").arg (missing));
+    toast (QString ("GROUP %1 imported").arg (groupName (g)));
+}
+
+// Editeur de sample (Edit Loop) ouvert : le curseur de lecture suit les frappes de son son
+void MainWindow::loopDialogPad (int pad, bool down)
+{
+    auto* d = qobject_cast<LoopDialog*> (openLoopDialog);
+    if (! d || d->groupIndex() != state.group)
+        return;
+    if (padKeyboard ? state.sound == d->soundIndex() : pad == d->soundIndex())
+        d->notePlayed (-1, down);
+}
+
+// --- Instruments SFZ / Decent Sampler ------------------------------------------------------
+void MainWindow::importInstrumentDialog()
+{
+    QSettings settings;
+    const QString path = QFileDialog::getOpenFileName (this, tr ("Import Instrument"), sampleStartDir ("instrumentDir"),
+                                                       tr ("Instruments (*.sfz *.dspreset *.sf2 *.sf3)"));
+    if (path.isEmpty())
+        return;
+    settings.setValue ("instrumentDir", QFileInfo (path).absolutePath());
+    sessionSampleDir = QFileInfo (path).absolutePath();   // lot 2b
+    importInstrument (path, state.sound);
+}
+
+QString MainWindow::choosePreset (const QString& path)
+{
+    // SoundFont : souvent plusieurs instruments (General MIDI : plus de 128) ; on en choisit un
+    const auto presets = fzinst::listPresets (path.toStdString());
+    if (presets.empty())
+        return path;                                  // illisible : l'erreur viendra ensuite
+    if (presets.size() == 1)
+        return path + QString ("#preset=%1:%2").arg (presets[0].bank).arg (presets[0].program);
+    QDialog dialog (this);
+    dialog.setWindowTitle (tr ("Choose an instrument in %1").arg (QFileInfo (path).fileName()));
+    dialog.resize (460, 520);
+    auto* col = new QVBoxLayout (&dialog);
+    auto* search = new QLineEdit;
+    search->setPlaceholderText (tr ("Search (name, or number)"));
+    search->setClearButtonEnabled (true);
+    auto* list = new QListWidget;
+    for (const auto& p : presets)
+    {
+        const QString bank = p.bank == 128 ? tr ("Drums  ") : p.bank > 0 ? tr ("Bank %1  ").arg (p.bank) : QString();
+        auto* item = new QListWidgetItem (QString ("%1%2   %3").arg (bank).arg (p.program + 1, 3, 10, QChar ('0'))
+                                             .arg (QString::fromStdString (p.name)));   // numero 1-128 (comme en General MIDI)
+        item->setData (Qt::UserRole, QString ("%1:%2").arg (p.bank).arg (p.program));
+        list->addItem (item);
+    }
+    list->setCurrentRow (0);
+    connect (search, &QLineEdit::textChanged, &dialog, [list] (const QString& t)
+    {
+        for (int i = 0; i < list->count(); ++i)
+            list->item (i)->setHidden (! t.isEmpty() && ! list->item (i)->text().contains (t, Qt::CaseInsensitive));
+    });
+    auto* hint = new QLabel (tr ("%1 instruments in this SoundFont. Bank 128 = drum kits.").arg (presets.size()));
+    hint->setObjectName ("hint");
+    auto* buttons = new QDialogButtonBox (QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect (list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
+    col->addWidget (search);
+    col->addWidget (list, 1);
+    col->addWidget (hint);
+    col->addWidget (buttons);
+    if (dialog.exec() != QDialog::Accepted || ! list->currentItem())
+        return {};
+    return path + "#preset=" + list->currentItem()->data (Qt::UserRole).toString();
+}
+
+void MainWindow::importInstrument (const QString& chosen, int pad)
+{
+    QString path = chosen;
+    const QString lowerPath = path.section ('#', 0, 0).toLower();
+    if ((lowerPath.endsWith (".sf2") || lowerPath.endsWith (".sf3")) && ! path.contains ("#preset="))
+    {
+        path = choosePreset (path);
+        if (path.isEmpty())
+            return;
+    }
+    const fzinst::Instrument inst = fzinst::load (path.toStdString());
+    const QString name = path.contains ("#preset=") ? QString::fromStdString (inst.name) : QFileInfo (path.section ('#', 0, 0)).completeBaseName();
+    if (inst.empty())
+    {
+        QMessageBox::warning (this, tr ("Import Instrument"), tr ("%1: %2").arg (QFileInfo (path.section ('#', 0, 0)).fileName(), QString::fromStdString (inst.error)));
+        return;
+    }
+    const std::vector<int> keys = inst.keys();
+    std::set<std::pair<int, int>> layers;
+    int rr = 1;
+    for (const auto& z : inst.zones)
+    {
+        layers.insert ({ z.lovel, z.hivel });
+        rr = std::max (rr, z.rrLen);
+    }
+    const int g = state.group;
+
+    // Choix a chaque import : un son melodique, ou un kit (une note par pad)
+    QDialog dialog (this);
+    dialog.setWindowTitle (tr ("Import Instrument"));
+    auto* col = new QVBoxLayout (&dialog);
+    auto* title = new QLabel (QString ("<b>%1</b>").arg (name.toHtmlEscaped()));
+    col->addWidget (title);
+    auto* info = new QLabel (tr ("%1 samples, notes %2 to %3, %4 velocity layer(s)%5")
+                                 .arg (inst.zones.size()).arg (session::noteName (keys.front()), session::noteName (keys.back()))
+                                 .arg (layers.size()).arg (rr > 1 ? tr (", %1 alternating takes (round robin)").arg (rr) : QString()));
+    info->setObjectName ("hint");
+    col->addWidget (info);
+    col->addSpacing (8);
+    auto* melodic = new QRadioButton (tr ("One sound: pad %1 of group %2, played with the keyboard (all notes)").arg (pad).arg (groupName (g)));
+    auto* kit = new QRadioButton (tr ("Drum kit: one note per pad, on the 16 pads of group %1").arg (groupName (g)));
+    (inst.looksLikeKit() ? kit : melodic)->setChecked (true);
+    col->addWidget (melodic);
+    col->addWidget (kit);
+    auto* firstRow = new QHBoxLayout;
+    auto* firstLabel = new QLabel (tr ("First note (pad 1)"));
+    auto* first = new QSpinBox;
+    first->setRange (0, 112);
+    const bool has36 = std::find (keys.begin(), keys.end(), 36) != keys.end();
+    first->setValue (has36 ? 36 : keys.front());
+    auto showFirst = [first] { first->setSuffix (QString ("  (%1)").arg (session::noteName (first->value()))); };
+    showFirst();
+    connect (first, &QSpinBox::valueChanged, &dialog, showFirst);
+    firstRow->addSpacing (24);
+    firstRow->addWidget (firstLabel);
+    firstRow->addWidget (first);
+    firstRow->addStretch (1);
+    col->addLayout (firstRow);
+    auto enableFirst = [kit, first, firstLabel] { first->setEnabled (kit->isChecked()); firstLabel->setEnabled (kit->isChecked()); };
+    enableFirst();
+    connect (kit, &QRadioButton::toggled, &dialog, enableFirst);
+    auto* warn = new QLabel (tr ("The samples stay in the instrument folder (they are not copied with the project)."));
+    warn->setObjectName ("hint");
+    warn->setWordWrap (true);
+    col->addSpacing (6);
+    col->addWidget (warn);
+    auto* buttons = new QDialogButtonBox (QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    col->addWidget (buttons);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+
+    const int releaseMs = inst.release > 0 ? std::clamp ((int) std::lround (inst.release * 1000), 20, 5000) : 300;
+    if (melodic->isChecked())
+    {
+        rememberSounds ({ { g, pad } }, {}, tr ("Import instrument"));
+        const size_t i = (size_t) session::State::index (g, pad);
+        state.playMode[i] = session::State::Gate;     // la note tient tant que la touche est enfoncee
+        state.releaseMs[i] = releaseMs;
+        setPadSample (g, pad, path, false);
+        selectSound (pad);
+        toast ("INSTRUMENT " + name.toUpper() + ": PLAY IT WITH THE KEYBOARD");
+        return;
+    }
+    std::vector<std::pair<int, int>> pads;
+    for (int p = 1; p <= 16; ++p)
+        pads.push_back ({ g, p });
+    rememberSounds (pads, {}, tr ("Import drum kit"));
+    int placed = 0;
+    for (int p = 1; p <= 16; ++p)
+    {
+        const int key = first->value() + p - 1;
+        if (std::find (keys.begin(), keys.end(), key) == keys.end())
+            continue;                                 // pas de sample sur cette note : pad laisse tel quel
+        const size_t i = (size_t) session::State::index (g, p);
+        state.playMode[i] = session::State::OneShot;
+        state.samples[i] = path + QString ("#key=%1").arg (key);
+        ++placed;
+    }
+    syncSamples();
+    refreshAll();
+    toast (QString ("KIT %1: %2 PADS").arg (name.toUpper()).arg (placed));
+}
+
+// --- Plugins VST3 / AU (V5a) ------------------------------------------------------------------
+void MainWindow::scanPlugins (std::function<void (const QString&)> progress, std::function<void (const QString&)> done)
+{
+    // Le moteur cherche les plugins dans un processus a part. S'il plante sur un plugin, on
+    // relance : ce plugin est saute (fichier .dead), jusqu'a 8 fois.
+    const QString program = EngineLink::findEngine();
+    if (program.isEmpty())
+    {
+        done (tr ("The sound engine (fuzzy_pad_sound) was not found: is it compiled? "
+                  "(cmake --build prototypes/pad-sound/build)"));
+        return;
+    }
+    QDir().mkpath (QFileInfo (plugins::listFile()).absolutePath());
+    auto attempts = std::make_shared<int> (0);
+    auto run = std::make_shared<std::function<void()>>();
+    *run = [this, program, progress, done, attempts, run]
+    {
+        auto* p = new QProcess (this);
+        auto finished = std::make_shared<bool> (false);
+        connect (p, &QProcess::readyReadStandardOutput, this, [p, progress, finished]
+        {
+            for (const QString& line : QString::fromUtf8 (p->readAllStandardOutput()).split ('\n', Qt::SkipEmptyParts))
+                if (line.startsWith ("SCAN "))
+                    progress (tr ("Checking %1").arg (QFileInfo (line.mid (5).trimmed()).fileName()));
+                else if (line.startsWith ("DONE"))
+                    *finished = true;
+        });
+        connect (p, &QProcess::errorOccurred, this, [p, done] (QProcess::ProcessError e)
+        {
+            if (e == QProcess::FailedToStart)
+            {
+                p->deleteLater();
+                done (tr ("The sound engine could not be started for the search."));
+            }
+        });
+        connect (p, &QProcess::finished, this, [p, progress, done, attempts, run, finished] (int code, QProcess::ExitStatus status)
+        {
+            p->deleteLater();
+            if (*finished)
+            {
+                done ({});
+                return;
+            }
+            if ((status == QProcess::CrashExit || code != 0) && ++*attempts < 8)
+            {
+                progress (tr ("A plugin crashed during the check: it is skipped, the search goes on..."));
+                (*run)();
+                return;
+            }
+            done (tr ("The search stopped before the end (code %1). Is the sound engine up to date?").arg (code));
+        });
+        // Formats coches et dossiers en plus (Settings > Plugins)
+        QStringList formats;
+        for (const QString& f : { QString ("VST3"), QString ("AudioUnit") })
+            if (plugins::formatOn (f))
+                formats << f;
+        p->start (program, { "--scan-plugins", plugins::listFile(), "--plugin-formats", formats.join (','),
+                             "--plugin-paths", plugins::extraPaths().join (';') });
+    };
+    (*run)();
+}
+
+void MainWindow::loadPluginDialog (int pad)
+{
+    QList<plugins::Info> found;
+    for (const auto& p : plugins::load())
+        if (p.instrument && plugins::usable (p))     // coche dans Settings > Plugins > Manager
+            found << p;
+    if (found.isEmpty())
+    {
+        if (QMessageBox::question (this, tr ("Load Instrument Plugin"),
+                                   tr ("No instrument plugin known yet. Search the plugins installed on this computer now?"))
+            == QMessageBox::Yes)
+            openSettings (5);                         // Settings > Plugins
+        return;
+    }
+    QDialog dialog (this);
+    dialog.setWindowTitle (tr ("Instrument plugin for pad %1 of group %2").arg (pad).arg (groupName (state.group)));
+    dialog.resize (480, 480);
+    auto* col = new QVBoxLayout (&dialog);
+    auto* search = new QLineEdit;
+    search->setPlaceholderText (tr ("Search"));
+    search->setClearButtonEnabled (true);
+    auto* list = new QListWidget;
+    for (int k = 0; k < found.size(); ++k)
+    {
+        auto* item = new QListWidgetItem (QString ("%1   (%2, %3)").arg (found[k].name, found[k].maker, found[k].format));
+        item->setData (Qt::UserRole, k);
+        list->addItem (item);
+    }
+    list->setCurrentRow (0);
+    connect (search, &QLineEdit::textChanged, &dialog, [list] (const QString& t)
+    {
+        for (int i = 0; i < list->count(); ++i)
+            list->item (i)->setHidden (! t.isEmpty() && ! list->item (i)->text().contains (t, Qt::CaseInsensitive));
+    });
+    auto* buttons = new QDialogButtonBox (QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect (list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
+    col->addWidget (search);
+    col->addWidget (list, 1);
+    col->addWidget (buttons);
+    if (dialog.exec() != QDialog::Accepted || ! list->currentItem())
+        return;
+    const plugins::Info& chosen = found[list->currentItem()->data (Qt::UserRole).toInt()];
+    const QString file = plugins::newSound (chosen);
+    if (file.isEmpty())
+        return;
+    const int g = state.group;
+    rememberSounds ({ { g, pad } }, {}, tr ("Load plugin"));
+    state.playMode[(size_t) session::State::index (g, pad)] = session::State::Gate;   // la note tient
+    pendingPluginWindow = g * 16 + pad - 1;
+    setPadSample (g, pad, file, false);
+    selectSound (pad);
+    toast ("PLUGIN " + chosen.name.toUpper() + ": PLAY IT WITH THE KEYBOARD");
+}
+
+bool MainWindow::savePluginStates (const QString& projectFolder)
+{
+    // Chaque son plugin : son etat actuel dans NOM.fuzzy/plugins/A-05.fzplugin (le moteur l'ecrit)
+    if (! engine->running())
+        return true;
+    const bool fxOk = saveFxStates (projectFolder);  // effets en insert (V5b) : FX-A-1.fzplugin...
+    QHash<QString, int> waiting;                     // fichier -> son
+    for (int g = 0; g < kGroups; ++g)
+        for (int p = 1; p <= 16; ++p)
+        {
+            const size_t i = (size_t) session::State::index (g, p);
+            if (! plugins::isPluginSound (state.samples[i]))
+                continue;
+            const QString target = projectFolder + QString ("/plugins/%1-%2.fzplugin").arg (groupName (g)).arg (p, 2, 10, QChar ('0'));
+            QDir().mkpath (projectFolder + "/plugins");
+            waiting.insert (target, (int) i);
+            engine->savePlugin (g, p, target);
+        }
+    if (waiting.isEmpty())
+        return fxOk;
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot (true);
+    connect (&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+    int failed = 0;
+    auto conn = connect (engine, &EngineLink::pluginSaved, &loop, [&] (int, int, const QString& file, bool ok)
+    {
+        if (! waiting.contains (file))
+            return;
+        const int i = waiting.take (file);
+        if (ok)
+        {
+            state.samples[(size_t) i] = file;        // le son pointe sur le fichier du projet
+            sentSamples[(size_t) i] = sampleKey ((int) i / 16, (int) i % 16 + 1, file);   // deja charge
+        }
+        else
+            ++failed;
+        if (waiting.isEmpty())
+            loop.quit();
+    });
+    timeout.start (5000);
+    loop.exec();
+    disconnect (conn);
+    if (failed || ! waiting.isEmpty())
+        QMessageBox::warning (this, tr ("Save Project"), tr ("The settings of %1 plugin(s) could not be saved.").arg (failed + waiting.size()));
+    return fxOk && failed == 0 && waiting.isEmpty();
+}
+
+// --- Le moteur a plante (le plus souvent un plugin) : on le relance avec le projet ----------
+void MainWindow::restartAfterCrash()
+{
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (! lastWindowPlugin.isEmpty() && now - lastWindowMs < 15000)   // plantage juste apres l'ouverture d'une fenetre
+    {
+        QStringList bad = QSettings().value ("plugins/badWindows").toStringList();
+        if (! bad.contains (lastWindowPlugin))
+            bad << lastWindowPlugin;
+        QSettings().setValue ("plugins/badWindows", bad);
+        if (! lastWindowKey.isEmpty())               // et decoche (Settings > Plugins > Manager)
+        {
+            QStringList off = plugins::disabled();
+            if (! off.contains (lastWindowKey))
+                plugins::setDisabled (off << lastWindowKey);
+        }
+        statusBar()->showMessage (tr ("The window of %1 crashed the audio engine: it is now marked.").arg (lastWindowPlugin), 8000);
+        lastWindowPlugin.clear();
+    }
+    engineCrashes.append (now);
+    while (! engineCrashes.isEmpty() && now - engineCrashes.first() > 60000)
+        engineCrashes.removeFirst();                 // les plantages de la derniere minute
+    bool anyPlugin = false;
+    for (const QString& s : state.samples)
+        anyPlugin |= plugins::isPluginSound (s);
+    for (const auto& c : state.fxPath)               // effets en insert (V5b) : des plugins aussi
+        for (const QString& f : c)
+            anyPlugin |= ! f.isEmpty();
+    if (engineCrashes.size() >= 2 && anyPlugin && ! pluginsSuspended)
+    {
+        // Deux plantages en une minute : un plugin est sans doute en cause. Relance sans eux.
+        pluginsSuspended = true;
+        QMessageBox::warning (this, tr ("Audio engine"),
+                              tr ("The audio engine crashed twice in a minute, probably because of a plugin.\n\n"
+                                  "It restarts now WITHOUT the plugins (their pads stay in the project, silent). "
+                                  "Remove or replace the plugin that causes the problem, then reopen the project "
+                                  "to hear the plugins again."));
+    }
+    else if (engineCrashes.size() >= 4)
+    {
+        QMessageBox::critical (this, tr ("Audio engine"),
+                               tr ("The audio engine keeps crashing: it is not restarted. Save your project, then restart DAW Pulses."));
+        return;
+    }
+    toast ("AUDIO ENGINE CRASHED: RESTARTING");
+    QTimer::singleShot (1000, this, [this]
+    {
+        if (! engine->start (QSettings().value ("output").toString()))
+            setEngineText (engine->error());
+        // Les samples, plugins, boucles et le MIDI sont renvoyes quand il repond (stateChanged)
+    });
+}
+
+void MainWindow::openPluginWindow (int g, int pad, bool askIfRisky)
+{
+    const QString path = state.samples[(size_t) session::State::index (g, pad)];
+    if (! plugins::isPluginSound (path))
+        return;
+    const QString name = plugins::nameOf (path);
+    if (QSettings().value ("plugins/badWindows").toStringList().contains (name))
+    {
+        if (! askIfRisky)                            // ouverture automatique (chargement) : non
+        {
+            statusBar()->showMessage (tr ("%1: its window crashed the engine before, it is not opened automatically.").arg (name), 6000);
+            return;
+        }
+        QMessageBox box (QMessageBox::Warning, tr ("Plugin window"),
+                         tr ("The window of %1 made the audio engine crash before (the sound stops, then comes back).\n\n"
+                             "Open it anyway?").arg (name), QMessageBox::NoButton, this);
+        auto* open = box.addButton (tr ("Open anyway"), QMessageBox::AcceptRole);
+        auto* forget = box.addButton (tr ("Open and forget the warning"), QMessageBox::ResetRole);
+        box.addButton (QMessageBox::Cancel);
+        box.exec();
+        if (box.clickedButton() == forget)
+        {
+            QStringList bad = QSettings().value ("plugins/badWindows").toStringList();
+            bad.removeAll (name);
+            QSettings().setValue ("plugins/badWindows", bad);
+        }
+        else if (box.clickedButton() != open)
+            return;
+    }
+    lastWindowPlugin = name;
+    lastWindowKey = plugins::keyOf (path);
+    lastWindowMs = QDateTime::currentMSecsSinceEpoch();
+    // V6a3 : le moteur est un programme separe ; en vrai plein ecran macOS lui donne son propre bureau,
+    // sa fenetre ne peut donc pas passer devant. On le dit, au lieu de laisser croire a une panne.
+    if (isFullScreen())
+        statusBar()->showMessage (tr ("%1: in fullscreen its window stays behind — use a maximized window instead "
+                                      "(double-click the title bar).").arg (name), 8000);
+    engine->editPlugin (g, pad);
+}
+
+// V6q : le pad d'arrivee joue sa propre note par defaut (pads 1-4 : C4 ; 5-16 : la gamme depuis C3).
+// Un sample (ou un pad de kit) est charge a la hauteur de son pad : il la garde tout seul. Un synthe,
+// un instrument joue en notes ou un plugin joue la note telle quelle : on corrige son Pitch.
+MainWindow::SoundCopy MainWindow::retuned (SoundCopy s, int fromPad, int toPad) const
+{
+    if (fromPad == toPad)
+        return s;
+    const bool sample = ! s.sample.isEmpty() && ! plugins::isPluginSound (s.sample)
+                        && (! session::isInstrumentPath (s.sample) || s.sample.contains ("#key="));
+    if (! sample)
+        s.pitch = std::clamp (s.pitch - noteShift (fromPad, toPad), 64 - 24, 64 + 24);
+    return s;
+}

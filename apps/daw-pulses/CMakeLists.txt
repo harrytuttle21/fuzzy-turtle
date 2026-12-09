@@ -24,7 +24,10 @@ add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-control
 qt_add_executable(fuzzy-daw-pulses MACOSX_BUNDLE
     src/main.cpp
     resources/resources.qrc
-    src/main_window.cpp src/main_window.h
+    src/main_window.cpp src/main_window.h src/main_window_local.h
+    # etape O3 : main_window.cpp decoupe par themes (parties de MainWindow)
+    src/mw_preferences.cpp src/mw_project.cpp src/mw_maschine.cpp src/mw_keyboard.cpp
+    src/mw_piano_roll.cpp src/mw_sounds.cpp src/mw_tracker.cpp src/mw_scenes_song.cpp src/mw_arp.cpp
     src/engine_link.cpp src/engine_link.h
     src/plugins.cpp src/plugins.h
     src/maschine_link.cpp src/maschine_link.h

@@ -1,0 +1,576 @@
+// Fuzzy John DAW Pulses — fenetre principale : projets .fuzzy (New, Open, Save, Save As, recents) et annuler / retablir.
+// Partie de MainWindow (etape O3 : main_window.cpp decoupe par themes). Licence : GPLv3.
+#include "main_window_local.h"
+
+QString MainWindow::projectsDir() const
+{
+    return QSettings().value ("projectsDir", Project::defaultDir()).toString();
+}
+
+void MainWindow::updateTitle()
+{
+    setWindowTitle (QString ("%1%2 — Fuzzy John DAW Pulses").arg (project.name, projectModified ? " *" : ""));
+    if (projectLabel)
+        projectLabel->setText (QString ("%1%2").arg (project.name, projectModified ? " *" : ""));
+}
+
+void MainWindow::projectChanged()
+{
+    // Tempo, volumes et patterns viennent d'etre remplaces : l'affichage suit
+    if (mixer)
+        mixer->update();
+    if (soundMixer)
+        soundMixer->update();
+    {
+        const QSignalBlocker block (lengthBox);
+        lengthBox->setValue (sequencer.patternLength (state.group));
+    }
+    patternView->update();
+    refreshGroups();
+    syncArp();                                       // V6p : les motifs d'arpege du projet
+    refreshArpPanel();
+    refreshMaschine();
+    projectModified = false;
+    updateTitle();
+}
+
+void MainWindow::newProject()
+{
+    if (! maybeSave())
+        return;
+    transport->stop();
+    project.reset();
+    sequencer.reset();                               // patterns, scenes : tout repart de zero
+    if (songsRefresh)
+        songsRefresh();
+    state.swing = 0;                                 // nouveau projet : sans swing
+    if (swingBox)
+    {
+        const QSignalBlocker block (swingBox);
+        swingBox->setValue (0);
+    }
+    for (auto* sb : { songButton, songTransportButton })   // SONG : celui du projet
+        if (sb)
+        {
+            const QSignalBlocker block (sb);
+            sb->setChecked (sequencer.songMode());
+        }
+    for (int g = 0; g < kGroups; ++g)
+    {
+        state.groupVolume[(size_t) g] = 100;
+        state.groupPan[(size_t) g] = 64;
+        state.padShift[(size_t) g] = 0;              // lot 6
+        state.groupLabel[(size_t) g].clear();
+    }
+    state.resetSounds();
+    state.clearFx();                                 // nouveau projet : sans effets (V5b)
+    state.multi.clear();                             // V6j1 : nouveau projet : pas de pistes dans le Multi
+    state.soloAll = false;                           // V6j1 : ni « Solo affects all »
+    syncSamples();
+    syncClips (true);                                // V6j1 : le moteur libere les blocs de l'ancien projet
+    if (multiView)
+        multiView->update();
+    refreshMuteSolo();
+    state.masterVolume = 100;
+    bpmBox->setValue (QSettings().value ("general/newBpm", 120).toInt());   // Settings > General
+    if (const int len = QSettings().value ("general/newLength", 16).toInt(); len != sequencer.patternLength (0))
+        for (int g = 0; g < kGroups; ++g)
+            sequencer.setPatternLength (g, len);
+    state.keysInProject = false;                     // lot 6b : la tonalite actuelle, tous groupes lies
+    applyProjectKeys();
+    for (auto& v : state.padShift)
+        v = 0;
+    refreshPadsSpin();
+    project.fromApp (sequencer, state, bpmBox->value());
+    project.markSaved();
+    clearHistory();
+    QSettings().remove ("lastProject");
+    projectChanged();
+}
+
+void MainWindow::openProject()
+{
+    if (! maybeSave())
+        return;
+    // Un projet = un dossier NOM.fuzzy ; on choisit le project.json qu'il contient
+    QDir().mkpath (projectsDir());
+    const QString path = QFileDialog::getOpenFileName (this, tr ("Open Project (choose project.json in a .fuzzy folder)"),
+                                                       projectsDir(), tr ("Fuzzy project (project.json)"));
+    if (! path.isEmpty())
+        openProjectFile (path);
+}
+
+bool MainWindow::openProjectFile (const QString& path, bool quiet)
+{
+    pluginsSuspended = false;                        // projet (re)ouvert : les plugins rejouent
+    engineCrashes.clear();
+    Project loaded;
+    QString error;
+    if (! loaded.load (path, error))
+    {
+        if (! quiet)
+            QMessageBox::warning (this, tr ("Open Project"), error);
+        return false;
+    }
+    transport->stop();
+    project = loaded;
+    int bpm = 120;
+    project.toApp (sequencer, state, bpm);
+    applyProjectKeys();                              // lot 6b : tonalite des groupes (ou l'actuelle)
+    bpmBox->setValue (bpm);
+    project.fromApp (sequencer, state, bpm);          // reference pour savoir s'il est modifie
+    syncSamples();
+    syncClips (true);                                // onglet Multi (V6a) : les blocs du projet (tous recharges)
+    if (multiView)
+        multiView->update();
+    if (songsRefresh)
+        songsRefresh();                              // la liste des songs du projet
+    if (swingBox)                                    // SWING du projet
+    {
+        const QSignalBlocker block (swingBox);
+        swingBox->setValue (state.swing.load());
+    }
+    for (auto* sb : { songButton, songTransportButton })   // SONG : celui du projet
+        if (sb)
+        {
+            const QSignalBlocker block (sb);
+            sb->setChecked (sequencer.songMode());
+        }
+    clearHistory();
+    project.markSaved();
+    rememberRecent (project.file);   // dernier projet + File > Open Recent
+    if (projectLabel)
+        projectChanged();
+    return true;
+}
+
+bool MainWindow::saveProject()
+{
+    if (project.file.isEmpty())
+        return saveProjectAs();
+    savePluginStates (QFileInfo (project.file).absolutePath());   // reglages des plugins (avant le projet)
+    project.fromApp (sequencer, state, bpmBox->value());
+    QString error;
+    // Enregistre dans le dossier du projet ouvert (meme s'il n'est pas dans le dossier par defaut)
+    const QString dir = QFileInfo (QFileInfo (project.file).absolutePath()).absolutePath();
+    if (! project.save (dir, error))
+    {
+        QMessageBox::warning (this, tr ("Save Project"), error);
+        return false;
+    }
+    rememberRecent (project.file);   // dernier projet + File > Open Recent
+    projectModified = false;
+    updateTitle();
+    statusBar()->showMessage (tr ("Saved %1").arg (project.file), 3000);
+    return true;
+}
+
+bool MainWindow::saveProjectAs (bool withSamples)
+{
+    // Emplacement et nom au choix ; le projet est un dossier NOM.fuzzy
+    // 08/12 : on part toujours du dossier des projets (Preferences > General > Projects folder)
+    const QString startDir = projectsDir();
+    QDir().mkpath (startDir);
+    const QString path = QFileDialog::getSaveFileName (this, withSamples ? tr ("Save Project With Samples") : tr ("Save Project As"),
+                                                       QDir (startDir).filePath (project.name + ".fuzzy"),
+                                                       tr ("Fuzzy project (*.fuzzy)"), nullptr, QFileDialog::DontConfirmOverwrite);
+    if (path.isEmpty())
+        return false;
+    QString base = QFileInfo (path).fileName();
+    if (base.endsWith (".fuzzy", Qt::CaseInsensitive))
+        base.chop (6);
+    const QString name = Project::cleanName (base);
+    const QString dir = QFileInfo (path).absolutePath();
+    // 08/12 : pas de projet DANS un autre projet (il ne pourrait plus etre deplace)
+    for (QDir up (dir); ; )
+    {
+        if (up.dirName().endsWith (".fuzzy", Qt::CaseInsensitive))
+        {
+            QMessageBox::warning (this, withSamples ? tr ("Save Project With Samples") : tr ("Save Project As"),
+                                  tr ("A project cannot be saved inside another project (%1).\nChoose another folder, for example the Projects folder.")
+                                      .arg (up.dirName()));
+            return false;
+        }
+        if (! up.cdUp())
+            break;
+    }
+    const QString folder = Project::folderFor (dir, name);
+    const QString target = folder + "/project.json";
+    if (QFile::exists (target) && QFileInfo (target).absoluteFilePath() != project.file
+        && QMessageBox::question (this, tr ("Save Project As"),
+                                  tr ("A project named %1 already exists here. Replace it?").arg (name))
+               != QMessageBox::Yes)
+        return false;
+    QDir().mkpath (folder);
+
+    if (withSamples)
+    {
+        // Les samples utilises sont copies dans NOM.fuzzy/samples, le projet pointe sur les copies
+        QDir().mkpath (folder + "/samples");
+        QHash<QString, QString> copied;               // fichier d'origine -> copie
+        int count = 0, failed = 0;
+        for (QString& sample : state.samples)
+        {
+            if (sample.isEmpty() || QFileInfo (sample).absolutePath() == QDir (folder + "/samples").absolutePath())
+                continue;
+            if (session::isInstrumentPath (sample) || plugins::isPluginSound (sample))   // instrument / plugin : a part
+                continue;
+            if (! copied.contains (sample))
+            {
+                const QFileInfo src (sample);
+                QString dest = folder + "/samples/" + src.fileName();
+                for (int k = 2; QFile::exists (dest); ++k)   // meme nom, autre fichier : numero
+                    dest = folder + "/samples/" + src.completeBaseName() + QString (" (%1).").arg (k) + src.suffix();
+                if (! QFile::copy (sample, dest))
+                {
+                    ++failed;
+                    continue;
+                }
+                copied.insert (sample, dest);
+                ++count;
+            }
+            sample = copied.value (sample);
+        }
+        syncSamples();
+        refreshAll();
+        if (failed)
+            QMessageBox::warning (this, tr ("Save With Samples"), tr ("%1 sample(s) could not be copied (missing file?).").arg (failed));
+        statusBar()->showMessage (tr ("%1 sample(s) copied into %2").arg (count).arg (folder + "/samples"), 4000);
+    }
+    const QString oldName = project.name;
+    project.name = name;
+    savePluginStates (folder);                       // reglages des plugins (avant le projet)
+    project.fromApp (sequencer, state, bpmBox->value());
+    QString error;
+    if (! project.save (dir, error))
+    {
+        project.name = oldName;
+        QMessageBox::warning (this, tr ("Save Project"), error);
+        return false;
+    }
+    // 08/12 : le dossier des projets ne change plus tout seul (seulement dans Preferences > General)
+    rememberRecent (project.file);   // dernier projet + File > Open Recent
+    projectModified = false;
+    updateTitle();
+    if (! withSamples)
+        statusBar()->showMessage (tr ("Saved %1").arg (project.file), 3000);
+    return true;
+}
+
+bool MainWindow::maybeSave()
+{
+    if (! project.modified (sequencer, state, bpmBox->value()))
+        return true;
+    // Don't Save / Cancel / Save : 1re lettre en gras soulignee = sa touche (D, C, S, avec ou sans Cmd).
+    // Cancel est choisi par defaut (Entree ne perd rien).
+    QDialog box (this);
+    box.setWindowTitle (tr ("Unsaved changes"));
+    auto* col = new QVBoxLayout (&box);
+    auto* text = new QLabel (tr ("Save the changes to project <b>%1</b>?").arg (project.name.toHtmlEscaped()));
+    text->setContentsMargins (6, 6, 6, 10);
+    col->addWidget (text);
+    auto* row = new QHBoxLayout;
+    int answer = 0;                                  // 0 = Cancel, 1 = Don't Save, 2 = Save
+    auto button = [&] (const QString& word, int value)
+    {
+        auto* b = new QPushButton;
+        auto* inner = new QHBoxLayout (b);
+        inner->setContentsMargins (14, 0, 14, 0);
+        auto* l = new QLabel (QString ("<b><u>%1</u></b>%2").arg (word.left (1).toHtmlEscaped(), word.mid (1).toHtmlEscaped()));
+        l->setAttribute (Qt::WA_TransparentForMouseEvents);
+        l->setStyleSheet ("background: transparent;");
+        l->setAlignment (Qt::AlignCenter);
+        inner->addWidget (l);
+        b->setMinimumSize (l->sizeHint().width() + 34, 30);
+        connect (b, &QPushButton::clicked, &box, [&box, &answer, value] { answer = value; box.accept(); });
+        for (const QString& key : { word.left (1), "Ctrl+" + word.left (1) })   // Ctrl = Cmd sur Mac
+            connect (new QShortcut (QKeySequence (key), &box), &QShortcut::activated, b, &QPushButton::click);
+        row->addWidget (b);
+        return b;
+    };
+    button (tr ("Don't Save"), 1);
+    row->addStretch();
+    auto* cancel = button (tr ("Cancel"), 0);
+    auto* save = button (tr ("Save"), 2);
+    save->setObjectName ("accent");
+    col->addLayout (row);
+    cancel->setDefault (true);
+    cancel->setFocus();
+    box.exec();
+    if (answer == 2)
+        return saveProject();
+    return answer == 1;
+}
+
+void MainWindow::remember (int group)
+{
+    std::lock_guard<std::mutex> lk (undoLock);
+    UndoStep step;
+    step.group = group;
+    step.patternIndex = sequencer.currentPattern (group);
+    step.pattern = sequencer.pattern (group);
+    undoStack.push_back (std::move (step));
+    if (undoStack.size() > 100)                       // 100 pas en arriere (patterns de 256 lignes)
+        undoStack.erase (undoStack.begin());
+    redoStack.clear();
+}
+
+MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
+{
+    UndoStep now;
+    now.label = like.label;
+    now.group = like.group;
+    now.trackFrom = like.trackTo;                    // V6l : l'inverse du deplacement
+    now.trackTo = like.trackFrom;
+    if (like.hasMulti)                               // V6m : le Multi tel qu'il est maintenant
+    {
+        now.hasMulti = true;
+        now.multi = state.multi;
+        for (int t = 0; t < session::State::kMultiFxTracks; ++t)
+        {
+            const int c = session::State::multiFxChain (t);
+            now.multiFxPath.push_back (state.fxPath[(size_t) c]);
+            now.multiFxBypass.push_back (state.fxBypass[(size_t) c]);
+            now.multiFxOff.push_back (state.fxChainOff[(size_t) c]);
+        }
+    }
+    if (like.group >= 0)
+        now.pattern = sequencer.patternAt (like.group, like.patternIndex);
+    for (const auto& gs : like.groups)
+        now.groups.push_back ({ gs.group, sequencer.groupPatterns (gs.group), state.groupVolume[(size_t) gs.group].load(), state.groupLabel[(size_t) gs.group] });
+    for (const auto& entry : like.sounds)
+        now.sounds.push_back ({ entry.first, takeSound (entry.first / 16, entry.first % 16 + 1) });
+    if (like.clip.track >= 0)                         // V6e : le bloc tel qu'il est maintenant
+    {
+        now.clip = like.clip;
+        if (like.clip.track < state.multi.size() && like.clip.index < state.multi[like.clip.track].clips.size())
+        {
+            const session::Clip& c = state.multi[like.clip.track].clips[like.clip.index];
+            now.clip.start = c.start;
+            now.clip.fileIn = c.fileIn;
+            now.clip.keep = c.keep;
+            now.clip.fadeIn = c.fadeIn;               // V6f
+            now.clip.fadeOut = c.fadeOut;
+        }
+    }
+    if (like.hasScenes)
+    {
+        now.hasScenes = true;
+        for (int i = 0; i < seq::kPatternSlots; ++i)
+            now.scenes.push_back (sequencer.scene (i));
+        now.songs = sequencer.allSongs();
+        now.songIndex = sequencer.currentSong();
+    }
+    return now;
+}
+
+void MainWindow::rememberPatterns (int g, const QString& label)
+{
+    // Avant une action du gestionnaire de patterns : Cmd+Z remet les patterns du groupe et les scenes
+    UndoStep step;
+    step.label = label;
+    if (g >= 0)                                      // -1 : les scenes seulement
+        step.groups.push_back ({ g, sequencer.groupPatterns (g), state.groupVolume[(size_t) g].load(), state.groupLabel[(size_t) g] });
+    step.hasScenes = true;
+    for (int i = 0; i < seq::kPatternSlots; ++i)
+        step.scenes.push_back (sequencer.scene (i));
+    step.songs = sequencer.allSongs();
+    step.songIndex = sequencer.currentSong();
+    std::lock_guard<std::mutex> lk (undoLock);
+    undoStack.push_back (std::move (step));
+    if (undoStack.size() > 100)
+        undoStack.erase (undoStack.begin());
+    redoStack.clear();
+}
+
+void MainWindow::rememberSounds (const std::vector<std::pair<int, int>>& pads, const std::vector<int>& groups, const QString& label)
+{
+    // Avant de changer des sons (et des groupes entiers) : Cmd+Z les remet
+    UndoStep step;
+    step.label = label;
+    for (const auto& [g, p] : pads)
+        step.sounds.push_back ({ state.index (g, p), takeSound (g, p) });
+    for (int g : groups)
+    {
+        step.groups.push_back ({ g, sequencer.groupPatterns (g), state.groupVolume[(size_t) g].load(), state.groupLabel[(size_t) g] });
+        for (int p = 1; p <= 16; ++p)
+            step.sounds.push_back ({ state.index (g, p), takeSound (g, p) });
+    }
+    std::lock_guard<std::mutex> lk (undoLock);
+    undoStack.push_back (std::move (step));
+    if (undoStack.size() > 100)
+        undoStack.erase (undoStack.begin());
+    redoStack.clear();
+}
+
+void MainWindow::rememberClip (int track, int index, const QString& label)
+{
+    if (track < 0 || track >= state.multi.size() || index < 0 || index >= state.multi[track].clips.size())
+        return;
+    const session::Clip& c = state.multi[track].clips[index];
+    UndoStep step;
+    step.label = label;
+    step.clip = { track, index, c.file, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut };
+    std::lock_guard<std::mutex> lk (undoLock);
+    undoStack.push_back (std::move (step));
+    if (undoStack.size() > 100)
+        undoStack.erase (undoStack.begin());
+    redoStack.clear();
+}
+
+void MainWindow::clearHistory()
+{
+    std::lock_guard<std::mutex> lk (undoLock);
+    undoStack.clear();
+    redoStack.clear();
+}
+
+void MainWindow::undo (bool redoIt)
+{
+    UndoStep step;
+    {
+        std::lock_guard<std::mutex> lk (undoLock);
+        auto& from = redoIt ? redoStack : undoStack;
+        auto& to = redoIt ? undoStack : redoStack;
+        if (from.empty())
+        {
+            statusBar()->showMessage (redoIt ? tr ("Nothing to redo") : tr ("Nothing to undo"), 1200);
+            return;
+        }
+        step = from.back();
+        from.pop_back();
+        to.push_back (capture (step));
+    }
+    if (step.group >= 0)
+    {
+        // Le pattern ou la modification a eu lieu (il peut ne plus etre celui qui joue)
+        sequencer.setPatternAt (step.group, step.patternIndex, step.pattern);
+        if (sequencer.currentPattern (step.group) != step.patternIndex && ! transport->playing())
+            sequencer.selectPattern (step.group, step.patternIndex, false);
+    }
+    for (const auto& gs : step.groups)
+    {
+        sequencer.setGroupPatterns (gs.group, gs.patterns);
+        state.groupVolume[(size_t) gs.group] = gs.volume;
+        state.groupLabel[(size_t) gs.group] = gs.label;
+    }
+    if (step.hasScenes)
+    {
+        for (int i = 0; i < (int) step.scenes.size(); ++i)
+            sequencer.setScene (i, step.scenes[(size_t) i]);
+        if (! step.songs.empty())
+        {
+            const bool mode = sequencer.songMode();
+            sequencer.setAllSongs (step.songs, step.songIndex);
+            sequencer.setSongMode (mode);
+        }
+        if (songView)
+            songView->update();
+        if (songsRefresh)
+            songsRefresh();
+    }
+    if (step.hasMulti)                                // V6m : ajout de piste, depot de fichiers
+    {
+        restoreMulti (step);
+        statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
+        return;
+    }
+    if (step.trackFrom >= 0)                          // V6l : piste du Multi deplacee : on la remet
+    {
+        moveMultiTrack (step.trackTo, step.trackFrom, false);
+        statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
+        return;
+    }
+    if (step.clip.track >= 0)                         // V6e : rognage d'un bloc du Multi
+    {
+        const auto& cp = step.clip;
+        if (cp.track < state.multi.size() && cp.index < state.multi[cp.track].clips.size()
+            && state.multi[cp.track].clips[cp.index].file == cp.file)
+        {
+            session::Clip& c = state.multi[cp.track].clips[cp.index];
+            c.start = cp.start;
+            c.fileIn = cp.fileIn;
+            c.keep = cp.keep;
+            c.fadeIn = cp.fadeIn;                     // V6f
+            c.fadeOut = cp.fadeOut;
+            syncMultiTimeline();
+            if (multiView)
+                multiView->update();
+        }
+        statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
+        return;                                       // rien d'autre dans ce pas
+    }
+    for (const auto& [i, s] : step.sounds)
+        putSound (i / 16, i % 16 + 1, s);
+    if (! step.sounds.empty() || ! step.groups.empty())
+    {
+        syncSamples();
+        refreshAll();
+        refreshPadArps();                            // V6s : repere « ARP » des pads
+        arpUndoSound = -1;                           // le geste suivant : un nouveau pas d'annulation
+    }
+    const int shown = step.group >= 0 ? step.group : ! step.groups.empty() ? step.groups.back().group
+                    : ! step.sounds.empty() ? step.sounds.back().first / 16 : state.group.load();
+    if (shown != state.group)                         // on montre le groupe concerne
+        selectGroup (shown);
+    showPatternState();
+    patternBar->refresh (true);
+    if (sceneView)
+        sceneView->update();
+    if (sceneGrid)
+        sceneGrid->update();
+    if (patternManagerRefresh)
+        patternManagerRefresh();
+    if (sceneListRefresh)
+        sceneListRefresh();
+    if (palette)
+        palette->update();
+    statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"),
+                                                       step.label.isEmpty() ? groupName (shown) : step.label), 1500);
+}
+
+void MainWindow::rememberRecent (const QString& file)
+{
+    if (file.isEmpty())
+        return;
+    QSettings s;
+    s.setValue ("lastProject", file);
+    QStringList list = s.value ("recentProjects").toStringList();
+    list.removeAll (file);
+    list.prepend (file);
+    while (list.size() > 10)
+        list.removeLast();
+    s.setValue ("recentProjects", list);
+}
+
+void MainWindow::fillRecentMenu (QMenu* menu)
+{
+    menu->clear();
+    QStringList list = QSettings().value ("recentProjects").toStringList();
+    if (list.isEmpty() && ! QSettings().value ("lastProject").toString().isEmpty())
+        list << QSettings().value ("lastProject").toString();   // avant cette version : le dernier
+    int shown = 0;
+    for (const QString& file : list)
+    {
+        if (! QFileInfo::exists (file))
+            continue;                                // projet deplace ou efface : pas dans la liste
+        // Nom du projet = le dossier NOM.fuzzy ; le chemin en infobulle
+        const QString name = QFileInfo (QFileInfo (file).absolutePath()).completeBaseName();
+        auto* a = menu->addAction (name, this, [this, file]
+        {
+            if (maybeSave())
+                openProjectFile (file);
+        });
+        a->setToolTip (file);
+        a->setStatusTip (file);
+        ++shown;
+    }
+    if (shown == 0)
+        menu->addAction (tr ("(no recent project)"))->setEnabled (false);
+    menu->addSeparator();
+    menu->addAction (tr ("Clear Menu"), this, []
+    {
+        QSettings().remove ("recentProjects");
+    });
+    menu->setToolTipsVisible (true);
+}
