@@ -43,6 +43,12 @@ void MainWindow::newProject()
     sequencer.reset();                               // patterns, scenes : tout repart de zero
     if (songsRefresh)
         songsRefresh();
+    if (songSceneListRefresh)                        // 09/12 : listes de scenes (vue Song, Scenes > List,
+        songSceneListRefresh();                      // gestionnaire de patterns) : celles du projet
+    if (sceneListRefresh)
+        sceneListRefresh();
+    if (patternManagerRefresh)
+        patternManagerRefresh();
     state.swing = 0;                                 // nouveau projet : sans swing
     if (swingBox)
     {
@@ -125,6 +131,12 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
         multiView->update();
     if (songsRefresh)
         songsRefresh();                              // la liste des songs du projet
+    if (songSceneListRefresh)                        // 09/12 : listes de scenes (vue Song, Scenes > List,
+        songSceneListRefresh();                      // gestionnaire de patterns) : celles du projet
+    if (sceneListRefresh)
+        sceneListRefresh();
+    if (patternManagerRefresh)
+        patternManagerRefresh();
     if (swingBox)                                    // SWING du projet
     {
         const QSignalBlocker block (swingBox);
@@ -523,6 +535,8 @@ void MainWindow::undo (bool redoIt)
         patternManagerRefresh();
     if (sceneListRefresh)
         sceneListRefresh();
+    if (songSceneListRefresh)                        // 09/12 : scenes de la vue Song aussi
+        songSceneListRefresh();
     if (palette)
         palette->update();
     statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"),
