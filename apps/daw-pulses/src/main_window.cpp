@@ -302,38 +302,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         });
         padsOnlyButton->setChecked (true);
         row->insertStretch (0, 1);                   // les 3 boutons au centre
-        // lot 6 (09/12) : « Notes +0 » : decaler les notes des pads du groupe (Pad mode)
-        padNotesButton = new QPushButton;
-        padNotesButton->setFocusPolicy (Qt::NoFocus);
-        padNotesButton->setToolTip (tr ("Shift the notes of the pads of this group (Pad mode): plugins, instruments, MIDI.\n"
-                                        "Simple samples and the synth drums keep their pitch.\n"
-                                        "Maschine (Pad mode): < > = semitone, Shift + < > = octave"));
-        connect (padNotesButton, &QPushButton::clicked, this, [this]
-        {
-            QMenu menu (this);
-            auto* up = menu.addAction (tr ("Semitone +1"));
-            auto* down = menu.addAction (tr ("Semitone -1"));
-            auto* octUp = menu.addAction (tr ("Octave +1"));
-            auto* octDown = menu.addAction (tr ("Octave -1"));
-            menu.addSeparator();
-            auto* reset = menu.addAction (tr ("Reset (0)"));
-            const int now = state.padShift[(size_t) state.group].load();
-            up->setEnabled (now < 48);
-            octUp->setEnabled (now <= 36);
-            down->setEnabled (now > -48);
-            octDown->setEnabled (now >= -36);
-            reset->setEnabled (now != 0);
-            QAction* a = menu.exec (padNotesButton->mapToGlobal (QPoint (0, padNotesButton->height())));
-            if (a == up) shiftPadNotes (1);
-            else if (a == down) shiftPadNotes (-1);
-            else if (a == octUp) shiftPadNotes (12);
-            else if (a == octDown) shiftPadNotes (-12);
-            else if (a == reset) setPadShift (0);
-        });
-        padNotesButton->setText (tr ("Notes %1").arg ("+48"));   // largeur fixe : celle du texte le plus long
-        padNotesButton->ensurePolished();
-        padNotesButton->setFixedWidth (padNotesButton->sizeHint().width() + 4);
-        row->insertWidget (0, padNotesButton);
+        // lot 6 : le bouton « Notes » est retire des Pads (retour 09/12 14 h 58) ; decalage : < > Maschine
         row->addStretch (1);
         row->addWidget (muteSoloRow (padsUnmute, padsUnsolo, false, true,
                                      makePluginButton (0, true)));   // Plugin, puis A/M sur A/S, a droite
@@ -598,6 +567,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     const QString last = settings.value ("general/reopenLast", true).toBool() ? settings.value ("lastProject").toString() : QString();
     if (last.isEmpty() || ! openProjectFile (last, true))
     {
+        applyProjectKeys();                          // lot 6b : tous les groupes, la tonalite actuelle
         project.fromApp (sequencer, state, bpmBox->value());
         project.markSaved();
     }
@@ -2965,6 +2935,7 @@ void MainWindow::selectGroup (int group)
     if (patternBar)
         patternBar->refresh();
     QSettings().setValue ("group", state.group.load());
+    loadGroupKey();                                  // lot 6b : la tonalite du groupe
     refreshGroups();
     refreshAll();
 }
@@ -2981,6 +2952,7 @@ void MainWindow::setOctave (int octave)
 {
     // Les notes tenues gardent leur hauteur : leur fin de note est deja memorisee.
     state.octave = qBound (0, octave, 7);
+    storeGroupKey();                                 // lot 6b : octave du groupe (et des groupes lies)
     QSettings().setValue ("octave", state.octave.load());
     refreshAll();
     statusBar()->showMessage (tr ("Octave %1").arg (state.octave.load()), 800);
@@ -3836,6 +3808,11 @@ void MainWindow::newProject()
     if (const int len = QSettings().value ("general/newLength", 16).toInt(); len != sequencer.patternLength (0))
         for (int g = 0; g < kGroups; ++g)
             sequencer.setPatternLength (g, len);
+    state.keysInProject = false;                     // lot 6b : la tonalite actuelle, tous groupes lies
+    applyProjectKeys();
+    for (auto& v : state.padShift)
+        v = 0;
+    refreshPadsSpin();
     project.fromApp (sequencer, state, bpmBox->value());
     project.markSaved();
     clearHistory();
@@ -3871,6 +3848,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     project = loaded;
     int bpm = 120;
     project.toApp (sequencer, state, bpm);
+    applyProjectKeys();                              // lot 6b : tonalite des groupes (ou l'actuelle)
     bpmBox->setValue (bpm);
     project.fromApp (sequencer, state, bpm);          // reference pour savoir s'il est modifie
     syncSamples();
@@ -5648,6 +5626,7 @@ QWidget* MainWindow::buildKeyboardTab()
     chordButton->setMenu (chordMenu);
     auto save = [this, scaleButton, chordButton]
     {
+        storeGroupKey();                             // lot 6b : root / gamme du groupe (et des groupes lies)
         QSettings s;
         s.setValue ("keys/root", keySettings.root);
         s.setValue ("keys/scale", keySettings.scale);
@@ -5709,6 +5688,12 @@ QWidget* MainWindow::buildKeyboardTab()
         b->setMinimumWidth (90);
         b->setStyleSheet ("text-align: left; padding-left: 10px;");
     }
+    {   // retour 09/12 : la root sur la 1re ligne, juste a gauche de l'octave, avec sa legende
+        auto* rootLabel = new QLabel (tr ("Root :"));
+        row->addWidget (rootLabel);
+        row->addWidget (rootBox);
+        row->addSpacing (8);
+    }
     row->addWidget (octaveSpin);
     row->addWidget (keyHint ("W / X"));
     row->addSpacing (10);
@@ -5721,7 +5706,43 @@ QWidget* MainWindow::buildKeyboardTab()
     row->addWidget (layout2);
     col->addLayout (row);
     auto* row2 = new QHBoxLayout;
-    row2->addWidget (rootBox);
+    {   // lot 6b (09/12) : groupes lies (LINK) : cases a cocher
+        keyLinkButton = new QPushButton;
+        keyLinkButton->setFocusPolicy (Qt::NoFocus);
+        auto* linkMenu = new QMenu (keyLinkButton);
+        keyLinkButton->setMenu (linkMenu);
+        connect (linkMenu, &QMenu::aboutToShow, this, [this, linkMenu]
+        {
+            linkMenu->clear();
+            const int cur = state.group;
+            int n = 0;
+            for (bool b : state.keyLinked)
+                n += b ? 1 : 0;
+            auto* all = linkMenu->addAction (tr ("All groups"));
+            all->setCheckable (true);
+            all->setChecked (n == kGroups);
+            connect (all, &QAction::triggered, this, [this] (bool on)
+            {
+                for (int g = 0; g < kGroups; ++g)
+                    if (g != state.group)
+                        setKeyLinked (g, on);
+            });
+            linkMenu->addSeparator();
+            for (int g = 0; g < kGroups; ++g)
+            {
+                auto* a = linkMenu->addAction (groupName (g) + (g == cur ? tr (" (this group)") : QString()));
+                a->setCheckable (true);
+                a->setChecked (g == cur || (state.keyLinked[(size_t) cur] && state.keyLinked[(size_t) g]));
+                a->setEnabled (g != cur);
+                connect (a, &QAction::triggered, this, [this, g] (bool on) { setKeyLinked (g, on); });
+            }
+        });
+        keyLinkButton->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Fixed);
+        keyLinkButton->setMinimumWidth (90);
+        keyLinkButton->setStyleSheet ("text-align: left; padding-left: 10px;");
+        row2->addWidget (keyLinkButton, 2);
+        row2->addSpacing (12);
+    }
     // Color : les notes de la gamme en couleur ; sinon touches noires et blanches classiques
     auto* colorButton = new QPushButton (tr ("Color"));
     colorButton->setCheckable (true);
@@ -5738,6 +5759,21 @@ QWidget* MainWindow::buildKeyboardTab()
     row2->addSpacing (12);
     row2->addWidget (chordButton, 2);
     row2->addWidget (colorButton);
+    {   // lot 6b (09/12) : decalage des notes des pads du groupe (Pad mode ; Maschine : < >)
+        padsSpin = new QSpinBox;
+        padsSpin->setRange (-48, 48);
+        padsSpin->setPrefix (tr ("Pads "));
+        padsSpin->setSuffix (tr (" st"));
+        padsSpin->setFocusPolicy (Qt::ClickFocus);
+        padsSpin->setKeyboardTracking (false);
+        padsSpin->setToolTip (tr ("Shift the notes of the pads of this group, in semitones (Pad mode): plugins, instruments, synth.\n"
+                                  "Simple samples and the synth drums keep their pitch. Maschine (Pad mode): < > = semitone, Shift + < > = octave"));
+        padsSpin->setValue (state.padShift[(size_t) state.group].load());
+        connect (padsSpin, &QSpinBox::valueChanged, this, [this] (int v) { if (v != state.padShift[(size_t) state.group].load()) setPadShift (v); });
+        connect (padsSpin, &QSpinBox::editingFinished, padsSpin, [this] { padsSpin->clearFocus(); });
+        row2->addSpacing (12);
+        row2->addWidget (padsSpin);
+    }
     col->addLayout (row2);
     keyboardView = new KeyboardView (state, keySettings);
     keyboardView->setColorScale (QSettings().value ("keys/color", true).toBool());
@@ -6069,6 +6105,101 @@ void MainWindow::paintStepScreen (fuzzy::control::Canvas& left, const QColor& ac
 }
 
 // ------------------------------------------------------------ lot 6 (09/12) : notes des pads
+// ------------------------------------------------------------ lot 6b (09/12) : tonalite par groupe, LINK
+// La tonalite affichee (keySettings.root / scale, state.octave) est celle du groupe choisi ; la changer
+// la change aussi dans tous les groupes lies (si le groupe choisi est lie), comme le pilote.
+
+void MainWindow::storeGroupKey()
+{
+    if (loadingKey)
+        return;
+    const session::State::GroupKey k { keySettings.root, keySettings.scale, state.octave.load() };
+    const int g = state.group;
+    for (int i = 0; i < kGroups; ++i)
+        if (i == g || (state.keyLinked[(size_t) g] && state.keyLinked[(size_t) i]))
+            state.groupKey[(size_t) i] = k;
+}
+
+void MainWindow::loadGroupKey()
+{
+    const session::State::GroupKey k = state.groupKey[(size_t) state.group];
+    loadingKey = true;
+    keySettings.root = k.root;
+    keySettings.scale = k.scale;
+    state.octave = k.octave;
+    if (rootCombo)
+    {
+        const QSignalBlocker block (rootCombo);
+        rootCombo->setCurrentIndex (k.root);
+    }
+    if (octaveSpin)
+    {
+        const QSignalBlocker block (octaveSpin);
+        octaveSpin->setValue (k.octave);
+    }
+    if (saveKeySettings)
+        saveKeySettings();                           // texte de la gamme, clavier, pads (sans rien stocker)
+    loadingKey = false;
+    refreshKeyLinkButton();
+    refreshPadsSpin();
+}
+
+void MainWindow::applyProjectKeys()
+{
+    if (! state.keysInProject)                       // ancien projet, nouveau projet : la tonalite actuelle
+    {                                                // pour tous les groupes, tous lies (rien ne change a l'ecoute)
+        const session::State::GroupKey k { keySettings.root, keySettings.scale, state.octave.load() };
+        state.groupKey.fill (k);
+        state.keyLinked.fill (true);
+    }
+    loadGroupKey();
+}
+
+void MainWindow::setKeyLinked (int g, bool on)
+{
+    const int cur = state.group;
+    if (g == cur)
+        return;
+    if (on)
+    {
+        state.keyLinked[(size_t) cur] = true;
+        state.keyLinked[(size_t) g] = true;
+        state.groupKey[(size_t) g] = state.groupKey[(size_t) cur];   // il prend la tonalite du groupe choisi
+    }
+    else
+        state.keyLinked[(size_t) g] = false;
+    int n = 0;
+    for (bool b : state.keyLinked)
+        n += b ? 1 : 0;
+    if (n == 1)                                      // seul : plus de lien
+        state.keyLinked.fill (false);
+    refreshKeyLinkButton();
+    refreshMaschine();
+}
+
+void MainWindow::refreshKeyLinkButton()
+{
+    if (! keyLinkButton)
+        return;
+    QStringList names;
+    for (int g = 0; g < kGroups; ++g)
+        if (state.keyLinked[(size_t) g] && state.keyLinked[(size_t) state.group])
+            names << groupName (g);
+    const bool all = names.size() == kGroups;
+    keyLinkButton->setText (! state.keyLinked[(size_t) state.group] ? tr ("Groups: %1").arg (groupName (state.group))
+                            : all ? tr ("Groups: all") : tr ("Groups: %1").arg (names.join (' ')));
+    keyLinkButton->setToolTip (tr ("Groups sharing the same Root, Scale and Octave (LINK, like the Maschine driver).\n"
+                                   "Changing the key of a linked group changes all the linked groups."));
+}
+
+void MainWindow::refreshPadsSpin()
+{
+    if (! padsSpin)
+        return;
+    const QSignalBlocker block (padsSpin);
+    padsSpin->setValue (state.padShift[(size_t) state.group].load());
+}
+
 void MainWindow::shiftPadNotes (int delta)
 {
     setPadShift (state.padShift[(size_t) state.group].load() + delta);
@@ -6080,6 +6211,7 @@ void MainWindow::setPadShift (int semitones)
     const int g = state.group;
     state.padShift[(size_t) g] = v;                  // le projet voit le changement (comparaison du texte)
     refreshPadNotesButton();
+    refreshPadsSpin();                               // lot 6b : la case « Pads » de l'onglet Keyboard
     const int oct = v / 12, semi = v % 12;
     toast (QString ("PAD NOTES %1%2").arg (v > 0 ? "+" : "").arg (v)
            + (oct != 0 ? QString (" (%1 OCT %2%3)").arg (oct > 0 ? "+" : "").arg (oct).arg (semi != 0 ? QString (" %1%2").arg (semi > 0 ? "+" : "").arg (semi) : QString()) : QString()));

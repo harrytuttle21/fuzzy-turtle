@@ -388,6 +388,32 @@ class DriverTest(unittest.TestCase):
         m.new_project(st2)
         self.assertEqual(st2.pad_shifts['A'], 0)
 
+    # ---- lot 6b (09/12) : tonalite par groupe et LINK dans le projet, ecrits par DAW Pulses
+    def test_app_keys_and_links(self):
+        st = self.st
+        st.keys['A'].update(root=7, octave=5, bank_idx=0, type_idx=5)
+        st.linked = {'A', 'C'}
+        _, data = self.save_and_load()
+        d = self.tmp / 'T1.fuzzy' / 'project.json'
+        data['groups']['B']['key'] = {'root': 2, 'octave': 3, 'bank_idx': 0, 'type_idx': 0, 'app_scale': -1}
+        d.write_text(json.dumps(data))
+        st2 = m.State()
+        m.load_project(st2, 'T1')
+        self.assertEqual(st2.keys['A']['root'], 7)
+        self.assertEqual(st2.keys['A']['octave'], 5)
+        self.assertEqual(st2.keys['A']['type_idx'], 5)
+        self.assertEqual(st2.keys['B']['root'], 2)
+        self.assertEqual(st2.linked, {'A', 'C'})
+        st2.group = 'A'
+        st2.root = 9                                       # groupe lie : C suit
+        self.assertEqual(st2.keys['C']['root'], 9)
+        self.assertEqual(st2.keys['B']['root'], 2)
+        st2.project_name = 'T1'
+        m.save_project(st2)
+        again = json.loads(d.read_text())
+        self.assertEqual(again['linked'], ['A', 'C'])
+        self.assertEqual(again['groups']['B']['key'].get('app_scale'), -1)   # gamme perso de l'appli gardee
+
     def test_play_with_nothing(self):
         for g in m.GROUPS:                            # projet vide (la demo a des notes)
             st_grid = self.st.grids[g]

@@ -189,6 +189,13 @@ struct State
     // lot 6 (09/12) : decalage des notes des pads du groupe (Pad mode), en demi-tons (-48..+48) ;
     // les samples simples et la batterie de synthese ne sont pas decales (une batterie reste juste)
     std::array<std::atomic<int>, kGroups> padShift {};
+    // lot 6b (09/12) : tonalite de chaque groupe (root 0-11, gamme : index de l'onglet Keyboard, octave
+    // 0-7), et groupes lies (LINK, comme le pilote) : changer la tonalite d'un groupe lie change tous
+    // les groupes lies. Dans le projet : cle de groupe « key », cle « linked » (les memes que le pilote).
+    struct GroupKey { int root = 0; int scale = 2; int octave = 3; };
+    std::array<GroupKey, kGroups> groupKey {};
+    std::array<bool, kGroups> keyLinked {};
+    bool keysInProject = false;                      // le projet lu avait des tonalites
     std::atomic<int> swing { 0 };                        // 0-100 % : une double-croche sur deux plus tard      // mixeur : stereo du groupe (0 G, 64 centre, 127 D)
     std::atomic<int> masterVolume { 100 };
 
@@ -422,6 +429,9 @@ struct State
         for (auto& v : groupVolume) v = 100;
         for (auto& v : groupPan) v = 64;
         for (auto& v : padShift) v = 0;
+        groupKey.fill ({});
+        keyLinked.fill (false);
+        keysInProject = false;
         for (int i = 0; i < kGroups * 16; ++i)
         {
             playMode[(size_t) i] = defaultMode (i % 16 + 1);

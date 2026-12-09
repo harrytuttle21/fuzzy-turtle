@@ -419,6 +419,16 @@ private:
     void shiftPadNotes (int delta);                  // en demi-tons (12 = une octave)
     void setPadShift (int semitones);
     void refreshPadNotesButton();
+    // lot 6b (09/12) : tonalite par groupe et groupes lies (LINK) ; case « Pads » de l'onglet Keyboard
+    QPushButton* keyLinkButton = nullptr;
+    QSpinBox* padsSpin = nullptr;
+    bool loadingKey = false;
+    void storeGroupKey();                            // la tonalite affichee -> le groupe (et les groupes lies)
+    void loadGroupKey();                             // le groupe choisi -> la tonalite affichee
+    void applyProjectKeys();                         // apres lecture / nouveau projet
+    void setKeyLinked (int g, bool on);
+    void refreshKeyLinkButton();
+    void refreshPadsSpin();
     void stepPad (int pad, int velocity);
     void paintStepScreen (fuzzy::control::Canvas& left, const QColor& acc) const;
     bool nrScreenButton (const QString& name);
