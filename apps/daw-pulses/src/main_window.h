@@ -153,6 +153,21 @@ private:
     static constexpr int kClipSpots = 32;            // blocs par piste que le moteur peut jouer
     void syncMultiTimeline();                        // V6b : la timeline donnee au moteur
     std::array<int, session::State::kMultiFxTracks> sentSpots {};   // places deja remplies, par piste
+    // Etape O2 : ce que le moteur a deja recu (pistes et places), pour n'envoyer que ce qui change
+    struct SentClipTrack
+    {
+        bool known = false, mute = false, solo = false;
+        int volume = 0, pan = 0;
+        bool operator== (const SentClipTrack&) const = default;
+    };
+    struct SentClipSpot
+    {
+        int slot = -1;
+        double start = 0, fileIn = 0, keep = 0, fadeIn = 0, fadeOut = 0;
+        bool operator== (const SentClipSpot&) const = default;
+    };
+    std::array<SentClipTrack, session::State::kMultiFxTracks> sentClipTracks {};
+    std::array<std::array<SentClipSpot, kClipSpots>, session::State::kMultiFxTracks> sentClipSpots {};
     QWidget* buildMulti();
     void connectMulti();
     void addMultiTrack (bool remember = true);        // V6m : remember = Cmd+Z possible
