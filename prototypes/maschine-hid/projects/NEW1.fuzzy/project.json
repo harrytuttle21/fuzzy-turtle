@@ -1,11 +1,27 @@
 {
+    "arrangement": [
+        {
+            "repeats": 1,
+            "scene": 0
+        },
+        {
+            "repeats": 1,
+            "scene": 1
+        }
+    ],
     "bpm": 96,
     "format": "fuzzy-proto",
     "groups": {
         "A": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "DRUMS",
-            "off": false,
+            "off": true,
             "pad_shift": 12,
             "pan": 64,
             "patterns": [
@@ -97,6 +113,12 @@
         },
         "A2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -140,6 +162,12 @@
         },
         "B": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "BASSE",
             "off": true,
             "pan": 64,
@@ -207,6 +235,12 @@
         },
         "B2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -250,6 +284,12 @@
         },
         "C": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "DJRIDOO",
             "off": true,
             "pan": 64,
@@ -314,6 +354,12 @@
         },
         "C2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -357,6 +403,12 @@
         },
         "D": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "VOCALS",
             "off": true,
             "pan": 64,
@@ -420,6 +472,12 @@
         },
         "D2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -463,6 +521,12 @@
         },
         "E": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -552,6 +616,12 @@
         },
         "E2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -595,6 +665,12 @@
         },
         "F": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -664,6 +740,12 @@
         },
         "F2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -707,6 +789,12 @@
         },
         "G": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -766,6 +854,12 @@
         },
         "G2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -809,6 +903,12 @@
         },
         "H": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -868,6 +968,12 @@
         },
         "H2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -910,6 +1016,24 @@
             "volume": 100
         }
     },
+    "linked": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "A2",
+        "B2",
+        "C2",
+        "D2",
+        "E2",
+        "F2",
+        "G2",
+        "H2"
+    ],
     "master": 100,
     "name": "NEW1",
     "scenes": [
@@ -933,6 +1057,28 @@
                 "H2": -1
             },
             "index": 0,
+            "name": ""
+        },
+        {
+            "groups": {
+                "A": -1,
+                "A2": -1,
+                "B": -1,
+                "B2": -1,
+                "C": -1,
+                "C2": -1,
+                "D": -1,
+                "D2": -1,
+                "E": -1,
+                "E2": -1,
+                "F": -1,
+                "F2": -1,
+                "G": -1,
+                "G2": -1,
+                "H": -1,
+                "H2": -1
+            },
+            "index": 1,
             "name": ""
         }
     ],

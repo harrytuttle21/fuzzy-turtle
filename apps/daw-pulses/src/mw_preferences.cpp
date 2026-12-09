@@ -1,0 +1,981 @@
+// Fuzzy John DAW Pulses — fenetre principale : Preferences (General, Layout, Colors, Keys, MIDI, Hardware, Plugins), theme, MIDI.
+// Partie de MainWindow (etape O3 : main_window.cpp decoupe par themes). Licence : GPLv3.
+#include "main_window_local.h"
+
+void MainWindow::openSettings (int page)
+{
+    // Settings : General, Audio, Layout, Colors, Keys (puis MIDI et Hardware a venir)
+    SettingsDialog dialog (*engine, this);
+    engineLabel = dialog.engineStatus;               // lot 5 : l'etat du moteur, en haut de la page Audio
+    engineLabel->setText (engineText);
+    dialog.addPage (prefGeneral(), tr ("General"), 0);
+    dialog.addPage (prefLayout(), tr ("Layout"), 2);
+    dialog.addPage (prefColors(), tr ("Colors"), 3);
+    dialog.addPage (prefKeys(), tr ("Keys"), 4);
+    dialog.addPage (prefMidi(), tr ("MIDI"));
+    dialog.addPage (prefMidiLearn(), tr ("MIDI Learn"));
+    dialog.addPage (prefHardware(), tr ("Hardware"));
+    dialog.addPage (prefPlugins(), tr ("Plugins"));
+    dialog.resize (880, 560);
+    // Menu Settings : Audio..., MIDI..., Colors..., Keys...
+    dialog.showPage (QStringList { tr ("Audio"), tr ("MIDI"), tr ("Colors"), tr ("Keys"), tr ("Hardware"), tr ("Plugins") }.value (page, tr ("General")));
+    if (page < 0)
+        dialog.showPage (tr ("General"));
+    dialog.exec();
+}
+
+QWidget* MainWindow::prefGeneral()
+{
+    auto* page = new QWidget;
+    auto* form = new QFormLayout (page);
+    // Dossier des projets
+    auto* dirRow = new QHBoxLayout;
+    auto* dir = new QLineEdit (projectsDir());
+    dir->setReadOnly (true);
+    auto* browse = new QPushButton (tr ("Choose..."));
+    dirRow->addWidget (dir, 1);
+    dirRow->addWidget (browse);
+    connect (browse, &QPushButton::clicked, page, [this, dir, page]
+    {
+        const QString d = QFileDialog::getExistingDirectory (page, tr ("Projects folder"), projectsDir());
+        if (d.isEmpty())
+            return;
+        QSettings().setValue ("projectsDir", d);
+        dir->setText (d);
+    });
+    form->addRow (tr ("Projects folder"), dirRow);
+    // lot 2b (08/12) : dossiers par defaut des samples et des exports (vide = comme avant)
+    const auto folderRow = [page, form] (const QString& label, const char* key, const QString& empty)
+    {
+        auto* row = new QHBoxLayout;
+        auto* edit = new QLineEdit (QSettings().value (key).toString());
+        edit->setReadOnly (true);
+        edit->setPlaceholderText (empty);
+        auto* choose = new QPushButton (tr ("Choose..."));
+        auto* clear = new QPushButton (tr ("Clear"));
+        row->addWidget (edit, 1);
+        row->addWidget (choose);
+        row->addWidget (clear);
+        connect (choose, &QPushButton::clicked, page, [page, edit, key, label]
+        {
+            const QString d = QFileDialog::getExistingDirectory (page, label, edit->text().isEmpty() ? QDir::homePath() : edit->text());
+            if (d.isEmpty())
+                return;
+            QSettings().setValue (key, d);
+            edit->setText (d);
+        });
+        connect (clear, &QPushButton::clicked, page, [edit, key]
+        {
+            QSettings().remove (key);
+            edit->clear();
+        });
+        form->addRow (label, row);
+    };
+    folderRow (tr ("Samples Folder"), "general/samplesDir", tr ("Last folder used"));
+    folderRow (tr ("Exports Folder"), "general/exportsDir", tr ("The project's Exports folder"));
+    auto* reopen = new QCheckBox (tr ("Open the last project at start"));
+    reopen->setChecked (QSettings().value ("general/reopenLast", true).toBool());
+    connect (reopen, &QCheckBox::toggled, page, [] (bool on) { QSettings().setValue ("general/reopenLast", on); });
+    form->addRow (QString(), reopen);
+    // Nouveau projet
+    auto* bpm = new QSpinBox;
+    bpm->setRange (40, 300);
+    bpm->setSuffix (" BPM");
+    bpm->setValue (QSettings().value ("general/newBpm", 120).toInt());
+    connect (bpm, &QSpinBox::valueChanged, page, [] (int v) { QSettings().setValue ("general/newBpm", v); });
+    form->addRow (tr ("New project: tempo"), bpm);
+    auto* len = new QComboBox;
+    for (int l : { 16, 32, 48, 64 })
+        len->addItem (tr ("%1 steps (%2 bar%3)").arg (l).arg (l / 16).arg (l > 16 ? "s" : ""), l);
+    len->setCurrentIndex (std::max (0, len->findData (QSettings().value ("general/newLength", 16).toInt())));
+    connect (len, &QComboBox::activated, page, [len] { QSettings().setValue ("general/newLength", len->currentData().toInt()); });
+    form->addRow (tr ("New project: pattern length"), len);
+    // Vue Scenes par defaut
+    auto* scenes = new QComboBox;
+    scenes->addItems ({ tr ("Grid (Maschine style)"), tr ("Alternative View (table)") });
+    scenes->setCurrentIndex (QSettings().value ("scenes/alternative", false).toBool() ? 1 : 0);
+    connect (scenes, &QComboBox::activated, page, [this, scenes]
+    {
+        QSettings().setValue ("scenes/alternative", scenes->currentIndex() == 1);
+        if (sceneAltBtn)
+            sceneAltBtn->setChecked (scenes->currentIndex() == 1);
+    });
+    form->addRow (tr ("Scenes view"), scenes);
+    return page;
+}
+
+QWidget* MainWindow::prefLayout()
+{
+    auto* page = new QWidget;
+    auto* col = new QVBoxLayout (page);
+    auto* form = new QFormLayout;
+    auto* start = new QComboBox;
+    start->addItems ({ tr ("The layout of the last session"), tr ("My default view"), tr ("The factory view") });
+    const QString mode = QSettings().value ("layout/startWith", "last").toString();
+    start->setCurrentIndex (mode == "default" ? 1 : mode == "factory" ? 2 : 0);
+    connect (start, &QComboBox::activated, page, [start]
+    {
+        QSettings().setValue ("layout/startWith", QStringList { "last", "default", "factory" }[start->currentIndex()]);
+    });
+    form->addRow (tr ("At start, show"), start);
+    col->addLayout (form);
+    auto* info = new QLabel;
+    info->setObjectName ("hint");
+    info->setWordWrap (true);
+    auto refresh = [info]
+    {
+        info->setText (QSettings().contains ("layout/default")
+                           ? tr ("Your own default view is saved (View menu > Default).")
+                           : tr ("No default view of your own yet: the default view is the factory one."));
+    };
+    refresh();
+    auto* save = new QPushButton (tr ("Save the current layout as my default view"));
+    auto* apply = new QPushButton (tr ("Show my default view now"));
+    auto* factory = new QPushButton (tr ("Reset my default view to the factory one"));
+    connect (save, &QPushButton::clicked, page, [this, refresh]
+    {
+        defaultLayout = saveState (kLayoutVersion);
+        QSettings().setValue ("layout/default", defaultLayout);
+        toast ("THIS LAYOUT IS NOW THE DEFAULT VIEW");
+        refresh();
+    });
+    connect (apply, &QPushButton::clicked, page, [this] { applyView ("Default"); });
+    connect (factory, &QPushButton::clicked, page, [this, refresh]
+    {
+        QSettings().remove ("layout/default");
+        defaultLayout = factoryLayout;
+        applyView ("Default");
+        toast ("DEFAULT VIEW: FACTORY LAYOUT");
+        refresh();
+    });
+    for (auto* b : { save, apply, factory })
+        col->addWidget (b);
+    col->addWidget (info);
+    col->addStretch (1);
+    return page;
+}
+
+QWidget* MainWindow::prefColors()
+{
+    // Couleur de chaque groupe : partout dans l'appli, sur la Maschine et dans le projet (pilote)
+    auto* page = new QWidget;
+    auto* grid = new QGridLayout (page);
+    auto buttons = std::make_shared<std::array<QPushButton*, 16>>();
+    auto paint = [this, buttons]
+    {
+        for (int g = 0; g < kGroups; ++g)
+        {
+            const QColor c = groupColor (g);
+            (*buttons)[(size_t) g]->setText (groupTitle (state, g));
+            (*buttons)[(size_t) g]->setStyleSheet (QString ("QPushButton { background: %1; color: %2; font-weight: bold; border: 1px solid #222; padding: 6px; }")
+                                                       .arg (c.name(), c.lightness() > 140 ? "#111" : "#fff"));
+        }
+    };
+    auto changed = [this, paint]
+    {
+        QSettings s;
+        for (int g = 0; g < kGroups; ++g)
+        {
+            const QColor c = customGroupColors()[(size_t) g];
+            c.isValid() ? s.setValue (QString ("colors/group%1").arg (g), c.name()) : s.remove (QString ("colors/group%1").arg (g));
+        }
+        paint();
+        refreshAll();
+        refreshMuteSolo();
+        refreshMaschine();
+        for (auto* w : findChildren<QWidget*>())
+            w->update();
+    };
+    for (int g = 0; g < kGroups; ++g)
+    {
+        auto* b = new QPushButton;
+        (*buttons)[(size_t) g] = b;
+        b->setToolTip (tr ("Click = choose a color"));
+        connect (b, &QPushButton::clicked, page, [g, page, changed]
+        {
+            const QColor c = QColorDialog::getColor (groupColor (g), page, groupName (g));
+            if (! c.isValid())
+                return;
+            customGroupColors()[(size_t) g] = c;
+            changed();
+        });
+        auto* reset = new QPushButton (tr ("Reset"));
+        connect (reset, &QPushButton::clicked, page, [g, changed] { customGroupColors()[(size_t) g] = QColor(); changed(); });
+        const int row = g % 8, col = g < 8 ? 0 : 2;
+        grid->addWidget (b, row, col);
+        grid->addWidget (reset, row, col + 1);
+    }
+    auto* all = new QPushButton (tr ("Reset all colors (factory)"));
+    connect (all, &QPushButton::clicked, page, [changed] { customGroupColors().fill (QColor()); changed(); });
+    grid->addWidget (all, 8, 0, 1, 4);
+    auto* hint = new QLabel (tr ("The Maschine lights take the closest of its 16 colors."));
+    hint->setObjectName ("hint");
+    grid->addWidget (hint, 9, 0, 1, 4);
+    paint();
+    return page;
+}
+
+QWidget* MainWindow::prefKeys()
+{
+    auto* page = new QWidget;
+    auto* col = new QVBoxLayout (page);
+    auto* form = new QFormLayout;
+    auto* lay = new QComboBox;
+    lay->addItems ({ "AZERTY", "QWERTY" });
+    lay->setCurrentText (layoutBox ? layoutBox->currentText() : QSettings().value ("layout", "AZERTY").toString());
+    connect (lay, &QComboBox::activated, page, [this, lay]
+    {
+        if (layoutBox)
+            layoutBox->setCurrentText (lay->currentText());   // comme le choix de l'onglet Keyboard
+        QSettings().setValue ("layout", lay->currentText());
+    });
+    form->addRow (tr ("Computer keyboard (to play notes)"), lay);
+    col->addLayout (form);
+    // Tous les raccourcis des menus (lecture seule pour l'instant)
+    auto* list = new QTreeWidget;
+    list->setHeaderLabels ({ tr ("Menu / action"), tr ("Shortcut") });
+    list->setRootIsDecorated (false);
+    std::function<void (QMenu*, const QString&)> walk = [&walk, list] (QMenu* m, const QString& path)
+    {
+        emit m->aboutToShow();                       // menus remplis a l'ouverture
+        for (QAction* a : m->actions())
+        {
+            if (a->menu())
+                walk (a->menu(), path + " > " + a->menu()->title().remove ('&'));
+            else if (! a->shortcut().isEmpty())
+                list->addTopLevelItem (new QTreeWidgetItem ({ path + " > " + a->text().remove ('&').trimmed(),
+                                                              a->shortcut().toString (QKeySequence::NativeText) }));
+        }
+    };
+    for (QAction* a : menuBar()->actions())
+        if (a->menu())
+            walk (a->menu(), a->menu()->title().remove ('&'));
+    list->resizeColumnToContents (0);
+    col->addWidget (list, 1);
+    auto* hint = new QLabel (tr ("Changing the shortcuts will come later. Space = play / stop, Delete = erase."));
+    hint->setObjectName ("hint");
+    col->addWidget (hint);
+    return page;
+}
+
+void MainWindow::applyTheme()
+{
+    const QString accent = css (kAccent);
+    qApp->setStyleSheet (QString (R"(
+        QWidget { background: #101014; color: #e6e6e6; font-size: 13px; }
+        QToolTip { color: #f0f0f5; background: #202028; border: 1px solid #555; padding: 3px; }
+        #topBar, #panel { background: #17171c; border: 1px solid #26262e; border-radius: 8px; }
+        QDockWidget { color: #8a8a92; font-size: 11px; }
+        QDockWidget::title { background: #121216; padding: 3px 8px; text-align: left; }
+        QToolBar { background: #0e0e11; border: none; spacing: 0; padding: 2px 6px; }
+        QMainWindow::separator { background: #1c1c22; width: 5px; height: 5px; }
+        QMainWindow::separator:hover { background: %1; }
+        #screen { background: #0b0b0e; border: 1px solid #2a2a33; border-top: 3px solid %1; border-radius: 6px; }
+        #stats { color: #9a9aa4; font-family: Menlo, Monaco, monospace; background: transparent; }
+        #transport { background: #17171c; border: 1px solid #26262e; border-radius: 8px; }
+        #transport QPushButton { font-size: 15px; padding: 0; }
+        QPushButton#tab { background: transparent; border: none; color: #8a8a92; font-weight: bold; padding: 2px 8px; }
+        QPushButton#tab:checked { color: %1; border-bottom: 2px solid %1; border-radius: 0; }
+        QPushButton#rec { color: #e04040; }
+        QPushButton#rec:checked { background: #e04040; color: #111; }
+        #title { font-size: 18px; color: %1; background: transparent; }
+        #projectName { font-size: 15px; font-weight: bold; color: #e8e8ec; background: transparent; }
+        #section { color: %1; font-weight: bold; letter-spacing: 1px; background: transparent; }
+        #hint { color: #8a8a92; background: transparent; }
+        #beats { font-size: 18px; color: %1; background: transparent; }
+        QLabel { background: transparent; }
+        QPushButton { background: #22222a; border: 1px solid #34343e; border-radius: 6px; padding: 6px 12px; }
+        QPushButton:hover { border-color: %1; }
+        QPushButton:checked { background: %1; color: #111; }
+        QComboBox, QSpinBox { background: #22222a; border: 1px solid #34343e; border-radius: 6px; padding: 4px 8px; }
+        QScrollBar:horizontal { background: #15151a; height: 12px; margin: 0; border: none; }
+        QScrollBar:vertical { background: #15151a; width: 12px; margin: 0; border: none; }
+        QScrollBar::handle { background: #3a3a46; border-radius: 5px; min-width: 24px; min-height: 24px; }
+        QScrollBar::handle:hover { background: #50505e; }
+        QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }
+        QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+        QSpinBox { padding-right: 22px; }
+        QSpinBox::up-button, QSpinBox::down-button { width: 20px; border: none; background: #30303a; }
+        QSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; border-top-right-radius: 6px; border-bottom: 1px solid #22222a; }
+        QSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; border-bottom-right-radius: 6px; }
+        QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: #44444f; }
+        QSpinBox::up-arrow { image: url(:/arrow_up.png); width: 10px; height: 6px; }
+        QSpinBox::down-arrow { image: url(:/arrow_down.png); width: 10px; height: 6px; }
+        QPushButton#unmute, QPushButton#unsolo { font-size: 11px; font-weight: bold; padding: 2px 8px; min-width: 30px; }
+        QPushButton#pluginSmall { font-size: 11px; font-weight: bold; padding: 2px 8px; min-width: 30px; }
+        QPushButton#pluginSmall:disabled, QPushButton#pluginBtn:disabled { background: #17171c; color: #55555e; }
+        QPushButton#unmute:enabled { background: #2a4c8c; color: #e8eef8; border-color: #2a4c8c; }
+        QPushButton#unsolo:enabled { background: #e8c040; color: #111; border-color: #e8c040; }
+        QPushButton#unmute:disabled, QPushButton#unsolo:disabled { background: #17171c; color: #55555e; }
+        QMenu { background: #1c1c22; border: 1px solid #34343e; padding: 4px; }
+        QMenu::item { padding: 5px 24px 5px 24px; border-radius: 4px; }
+        QMenu::item:selected { background: #f5c9a0; color: #111; }
+        QMenu::item:checked { color: %1; font-weight: bold; }
+        QMenu::item:checked:selected { background: #f5c9a0; color: #111; }
+        QMenu::item:disabled { color: #66666e; }
+        QMenu::separator { height: 1px; background: #34343e; margin: 4px 8px; }
+        QComboBox QAbstractItemView { background: #1c1c22; border: 1px solid #34343e; outline: 0;
+                                      selection-background-color: #f5c9a0; selection-color: #111; }
+        QComboBox QAbstractItemView::item { padding: 4px 8px; }
+        QComboBox QAbstractItemView::item:selected { background: #f5c9a0; color: #111; }
+        QTableWidget, QListWidget { background: #15151a; alternate-background-color: #1a1a20;
+                                    selection-background-color: #f5c9a0; selection-color: #111; gridline-color: #26262e; }
+        QSlider::groove:horizontal { height: 4px; background: #34343e; border-radius: 2px; }
+        QSlider::handle:horizontal { width: 12px; margin: -5px 0; background: %1; border-radius: 6px; }
+        QStatusBar { color: #8a8a92; }
+    )").arg (accent));
+}
+
+QList<QPair<QString, QString>> MainWindow::midiActions()
+{
+    QList<QPair<QString, QString>> list {
+        { "play", tr ("Play / Pause") }, { "stop", tr ("Stop") }, { "rec", tr ("Record") },
+        { "restart", tr ("Restart") }, { "metro", tr ("Metronome on / off") },
+        { "tempo", tr ("Tempo (knob: 40-240 BPM)") }, { "master", tr ("Master volume (knob)") },
+    };
+    for (int g = 0; g < kGroups; ++g)
+        list.append ({ QString ("vol:%1").arg (g), tr ("Group %1: volume (knob)").arg (groupName (g)) });
+    for (int g = 0; g < kGroups; ++g)
+        list.append ({ QString ("mute:%1").arg (g), tr ("Group %1: mute").arg (groupName (g)) });
+    for (int g = 0; g < kGroups; ++g)
+        list.append ({ QString ("group:%1").arg (g), tr ("Group %1: select").arg (groupName (g)) });
+    for (int s = 0; s < 16; ++s)
+        list.append ({ QString ("scene:%1").arg (s), tr ("Scene %1: launch").arg (s + 1) });
+    return list;
+}
+
+QString MainWindow::midiMessageName (const MidiBinding& b)
+{
+    return (b.cc ? QString ("CC %1").arg (b.number) : QString ("Note %1").arg (session::noteName (b.number)))
+           + QString (" (ch %1)").arg (b.channel);
+}
+
+void MainWindow::loadMidi()
+{
+    QSettings s;
+    midiPadsMode = s.value ("midi/notes", "pads").toString() == "pads";
+    midiPadBase = s.value ("midi/padBase", 36).toInt();
+    midiChannel = s.value ("midi/channel", 0).toInt();
+    for (int g = 0; g < kGroups; ++g)
+        engine->setMidiOutChannel (g, s.value (QString ("midi/outCh%1").arg (g), 0).toInt());
+    midiMap.clear();
+    for (const QString& line : s.value ("midi/learn").toStringList())
+    {
+        const QStringList p = line.split ('|');
+        if (p.size() == 4)
+            midiMap.append ({ p[0], p[1] == "cc", p[2].toInt(), p[3].toInt() });
+    }
+}
+
+void MainWindow::saveMidiMap()
+{
+    QStringList lines;
+    for (const auto& b : midiMap)
+        lines << QString ("%1|%2|%3|%4").arg (b.action, b.cc ? "cc" : "note").arg (b.channel).arg (b.number);
+    QSettings().setValue ("midi/learn", lines);
+}
+
+void MainWindow::sendMidiSetup()
+{
+    QSettings s;
+    engine->setMidi (s.value ("midi/in").toString(), s.value ("midi/out").toString(), s.value ("midi/clock", 0).toInt(),
+                     s.value ("midi/startStop", true).toBool(), s.value ("midi/thru", false).toBool());
+    engine->setTransport (transport->playing(), bpmBox->value());
+    midiSetupSent = true;
+}
+
+void MainWindow::midiLearned (bool cc, int channel, int number)
+{
+    const QString action = midiLearning;
+    midiLearning.clear();
+    midiMap.erase (std::remove_if (midiMap.begin(), midiMap.end(), [&] (const MidiBinding& b)
+    {
+        return b.action == action || (b.cc == cc && b.channel == channel && b.number == number);
+    }), midiMap.end());
+    const MidiBinding b { action, cc, channel, number };
+    midiMap.append (b);
+    saveMidiMap();
+    toast ("MIDI LEARN: " + midiMessageName (b));
+    if (midiLearnDone)
+        midiLearnDone();
+}
+
+void MainWindow::onMidiNote (int channel, int note, int velocity)
+{
+    const bool down = velocity > 0;
+    if (! midiLearning.isEmpty() && down)
+        return midiLearned (false, channel, note);
+    for (const auto& b : midiMap)                    // note reliee a une commande : pas jouee
+        if (! b.cc && b.channel == channel && b.number == note)
+        {
+            if (down)
+                runMidiAction (b.action, velocity);
+            return;
+        }
+    if (midiChannel > 0 && channel != midiChannel)
+        return;
+    if (midiPadsMode)                                // pads : comme les pads de la Maschine
+    {
+        const int pad = note - midiPadBase + 1;
+        if (pad < 1 || pad > 16)
+            return;
+        playPad (pad, std::max (1, velocity), down);
+        loopDialogPad (pad, down);
+        pads->flash (pad, down);
+        if (down && ! padKeyboard)
+            selectSound (pad);
+    }
+    else
+    {
+        playNote (note, std::max (1, velocity), down);
+        if (keyboardView)
+            keyboardView->setActive (note, down);
+    }
+    if (maschine)
+        maschine->updateLights();
+}
+
+void MainWindow::onMidiCc (int channel, int number, int value)
+{
+    const int key = channel * 128 + number;
+    const int before = midiCcLast.value (key, 0);
+    midiCcLast[key] = value;
+    if (! midiLearning.isEmpty())
+        return midiLearned (true, channel, number);
+    for (const auto& b : midiMap)
+        if (b.cc && b.channel == channel && b.number == number)
+        {
+            const bool knob = b.action == "tempo" || b.action == "master" || b.action.startsWith ("vol:");
+            if (knob)
+                runMidiAction (b.action, value);
+            else if (value >= 64 && before < 64)     // bouton : a l'appui seulement
+                runMidiAction (b.action, value);
+            return;
+        }
+}
+
+void MainWindow::runMidiAction (const QString& id, int value)
+{
+    const int n = id.section (':', 1).toInt();
+    if (id == "play" || id == "rec" || id == "restart")
+        onMaschineButton (id, true);
+    else if (id == "stop")
+        stopPressed();
+    else if (id == "metro")
+        metroButton->toggle();
+    else if (id == "tempo")
+        bpmBox->setValue (40 + value * 200 / 127);
+    else if (id == "master" || id.startsWith ("vol:"))
+    {
+        auto& v = id == "master" ? state.masterVolume : state.groupVolume[(size_t) std::clamp (n, 0, kGroups - 1)];
+        v = std::clamp (value, 0, 127);
+        mixer->update();
+        QSettings().setValue (id == "master" ? QString ("volume/master") : QString ("volume/%1").arg (groupName (n)), value);
+    }
+    else if (id.startsWith ("mute:"))
+        toggleGroup (n, false);
+    else if (id.startsWith ("group:"))
+        selectGroup (n);
+    else if (id.startsWith ("scene:"))
+        gridChooseScene (n);
+    refreshMaschine();
+}
+
+QWidget* MainWindow::prefMidi()
+{
+    auto* page = new QWidget;
+    auto* col = new QVBoxLayout (page);
+    auto* top = new QHBoxLayout;
+    auto* form = new QFormLayout;
+    auto* form2 = new QFormLayout;
+    top->addLayout (form, 1);
+    top->addSpacing (16);
+    top->addLayout (form2, 1);
+    col->addLayout (top);
+
+    // Ports (listes du moteur) ; « Fuzzy (virtual) » : port vu par les autres logiciels
+    auto* in = new QComboBox;
+    auto* out = new QComboBox;
+    auto fillPorts = [this, in, out]
+    {
+        const MidiState& m = engine->midiState();
+        for (auto [box, list, key] : { std::tuple { in, m.inputs, "midi/in" }, std::tuple { out, m.outputs, "midi/out" } })
+        {
+            const QString want = QSettings().value (key).toString();
+            QStringList items { tr ("None") };
+            items << list;
+            if (! want.isEmpty() && ! list.contains (want))
+                items << want;                       // appareil debranche : garde son nom
+            QStringList now;
+            for (int i = 0; i < box->count(); ++i)
+                now << box->itemText (i);
+            if (now != items)
+            {
+                QSignalBlocker block (box);
+                box->clear();
+                box->addItems (items);
+            }
+            QSignalBlocker block (box);
+            box->setCurrentIndex (want.isEmpty() ? 0 : std::max (0, box->findText (want)));
+        }
+    };
+    fillPorts();
+    auto sendLater = [this] { sendMidiSetup(); };
+    for (auto [box, key] : { std::pair { in, "midi/in" }, std::pair { out, "midi/out" } })
+        connect (box, &QComboBox::activated, page, [box, key, sendLater]
+        {
+            QSettings().setValue (key, box->currentIndex() == 0 ? QString() : box->currentText());
+            sendLater();
+        });
+    form->addRow (tr ("Input"), in);
+    form->addRow (tr ("Output"), out);
+
+    auto* notes = new QComboBox;
+    notes->addItems ({ tr ("Play the pads (like the Maschine)"), tr ("Play the selected sound (keyboard)") });
+    notes->setCurrentIndex (midiPadsMode ? 0 : 1);
+    auto* base = new QSpinBox;
+    base->setRange (0, 112);
+    base->setValue (midiPadBase);
+    auto baseText = [base] { base->setSuffix (QString ("  (%1 = pad 1)").arg (session::noteName (base->value()))); };
+    baseText();
+    connect (notes, &QComboBox::activated, page, [this, notes, base]
+    {
+        midiPadsMode = notes->currentIndex() == 0;
+        QSettings().setValue ("midi/notes", midiPadsMode ? "pads" : "keys");
+        base->setEnabled (midiPadsMode);
+    });
+    base->setEnabled (midiPadsMode);
+    connect (base, &QSpinBox::valueChanged, page, [this, baseText] (int v)
+    {
+        midiPadBase = v;
+        QSettings().setValue ("midi/padBase", v);
+        baseText();
+    });
+    auto* channel = new QComboBox;
+    channel->addItem (tr ("All channels"));
+    for (int c = 1; c <= 16; ++c)
+        channel->addItem (tr ("Channel %1").arg (c));
+    channel->setCurrentIndex (midiChannel);
+    connect (channel, &QComboBox::activated, page, [this, channel]
+    {
+        midiChannel = channel->currentIndex();
+        QSettings().setValue ("midi/channel", midiChannel);
+    });
+    form->addRow (tr ("Notes received"), notes);
+    form->addRow (tr ("First pad"), base);
+    form->addRow (tr ("Listen to"), channel);
+
+    auto* clock = new QComboBox;
+    clock->addItems ({ tr ("Off"), tr ("Send (this app leads)"), tr ("Receive (follow another device)") });
+    clock->setCurrentIndex (QSettings().value ("midi/clock", 0).toInt());
+    auto* startStop = new QCheckBox (tr ("Start / Stop with the clock"));
+    startStop->setChecked (QSettings().value ("midi/startStop", true).toBool());
+    auto* thru = new QCheckBox (tr ("Thru (input copied to the output)"));
+    thru->setChecked (QSettings().value ("midi/thru", false).toBool());
+    connect (clock, &QComboBox::activated, page, [clock, sendLater] { QSettings().setValue ("midi/clock", clock->currentIndex()); sendLater(); });
+    connect (startStop, &QCheckBox::toggled, page, [sendLater] (bool on) { QSettings().setValue ("midi/startStop", on); sendLater(); });
+    connect (thru, &QCheckBox::toggled, page, [sendLater] (bool on) { QSettings().setValue ("midi/thru", on); sendLater(); });
+    form2->addRow (tr ("Clock"), clock);
+    form2->addRow (QString(), startStop);
+    form2->addRow (QString(), thru);
+    auto* activity = new QLabel;
+    activity->setObjectName ("hint");
+    auto showActivity = [this, activity]
+    {
+        const MidiState& m = engine->midiState();
+        activity->setText (tr ("Received %1, sent %2%3").arg (m.inCount).arg (m.outCount)
+                               .arg (m.clockBpm > 0 ? tr (", clock %1 BPM").arg (m.clockBpm, 0, 'f', 1) : QString()));
+    };
+    showActivity();
+    connect (engine, &EngineLink::midiStateChanged, page, [fillPorts, showActivity] { fillPorts(); showActivity(); });
+    form2->addRow (tr ("Activity"), activity);
+
+    // Groupes joues par un instrument MIDI externe (sortie ci-dessus)
+    auto* outBox = new QGroupBox (tr ("Groups played by an external instrument (MIDI output)"));
+    auto* outGrid = new QGridLayout (outBox);
+    for (int g = 0; g < kGroups; ++g)
+    {
+        auto* ch = new QComboBox;
+        ch->addItem (tr ("App sounds"));
+        for (int c = 1; c <= 16; ++c)
+            ch->addItem (tr ("MIDI ch %1").arg (c));
+        ch->setCurrentIndex (engine->midiOutChannel (g));
+        connect (ch, &QComboBox::activated, page, [this, g, ch]
+        {
+            engine->setMidiOutChannel (g, ch->currentIndex());
+            QSettings().setValue (QString ("midi/outCh%1").arg (g), ch->currentIndex());
+        });
+        auto* label = new QLabel (groupName (g));
+        label->setStyleSheet (QString ("color: %1; font-weight: bold;").arg (groupColor (g).name()));
+        const int row = g % 4, c = (g / 4) * 2;
+        outGrid->addWidget (label, row, c);
+        outGrid->addWidget (ch, row, c + 1);
+    }
+    col->addWidget (outBox);
+
+    col->addStretch (1);
+    return page;
+}
+
+QWidget* MainWindow::prefMidiLearn()
+{
+    // MIDI Learn : onglet a part (la page MIDI etait trop haute pour l'ecran)
+    auto* page = new QWidget;
+    auto* learnCol = new QVBoxLayout (page);
+    auto* title = new QLabel (tr ("Link a knob, fader, button or pad of your MIDI controller to a command."));
+    learnCol->addWidget (title);
+    auto* list = new QTreeWidget;
+    list->setHeaderLabels ({ tr ("Command"), tr ("Controller") });
+    list->setRootIsDecorated (false);
+    for (const auto& [id, name] : midiActions())
+    {
+        auto* item = new QTreeWidgetItem ({ name, QString() });
+        item->setData (0, Qt::UserRole, id);
+        list->addTopLevelItem (item);
+    }
+    list->setColumnWidth (0, 320);
+    auto* learn = new QPushButton (tr ("Learn"));
+    learn->setCheckable (true);
+    auto* remove = new QPushButton (tr ("Remove"));
+    auto* removeAll = new QPushButton (tr ("Remove all"));
+    auto* learnHint = new QLabel (tr ("Choose a command, click Learn, then move a control on your MIDI controller."));
+    learnHint->setObjectName ("hint");
+    learnHint->setWordWrap (true);
+    auto refresh = [this, list, learn, learnHint]
+    {
+        for (int i = 0; i < list->topLevelItemCount(); ++i)
+        {
+            auto* item = list->topLevelItem (i);
+            QString text;
+            for (const auto& b : midiMap)
+                if (b.action == item->data (0, Qt::UserRole).toString())
+                    text = midiMessageName (b);
+            item->setText (1, text);
+        }
+        QSignalBlocker block (learn);
+        learn->setChecked (! midiLearning.isEmpty());
+        learn->setText (midiLearning.isEmpty() ? tr ("Learn") : tr ("Waiting... move a control"));
+        learnHint->setText (midiLearning.isEmpty() ? tr ("Choose a command, click Learn, then move a control on your MIDI controller.")
+                                                   : tr ("Move a knob or press a button / pad on the controller (click again to cancel)."));
+    };
+    refresh();
+    midiLearnDone = refresh;
+    connect (page, &QObject::destroyed, this, [this] { midiLearnDone = nullptr; midiLearning.clear(); });
+    connect (learn, &QPushButton::toggled, page, [this, list, refresh] (bool on)
+    {
+        auto* item = list->currentItem();
+        midiLearning = on && item ? item->data (0, Qt::UserRole).toString() : QString();
+        refresh();
+    });
+    connect (list, &QTreeWidget::itemDoubleClicked, page, [learn] { learn->setChecked (true); });
+    connect (remove, &QPushButton::clicked, page, [this, list, refresh]
+    {
+        if (auto* item = list->currentItem())
+        {
+            const QString id = item->data (0, Qt::UserRole).toString();
+            midiMap.erase (std::remove_if (midiMap.begin(), midiMap.end(), [&] (const MidiBinding& b) { return b.action == id; }), midiMap.end());
+            saveMidiMap();
+            refresh();
+        }
+    });
+    connect (removeAll, &QPushButton::clicked, page, [this, refresh]
+    {
+        midiMap.clear();
+        saveMidiMap();
+        refresh();
+    });
+    auto* buttonsRow = new QHBoxLayout;
+    buttonsRow->addWidget (learn);
+    buttonsRow->addWidget (remove);
+    buttonsRow->addWidget (removeAll);
+    buttonsRow->addStretch (1);
+    learnCol->addWidget (list, 1);
+    learnCol->addLayout (buttonsRow);
+    learnCol->addWidget (learnHint);
+    return page;
+}
+
+QWidget* MainWindow::prefHardware()
+{
+    // Maschine : sensibilite des pads et luminosite des boutons (fichier partage avec le pilote seul)
+    auto* page = new QWidget;
+    auto* col = new QVBoxLayout (page);
+    auto* title = new QLabel (tr ("Maschine NATIVE Hardware (Maschine MK3 and Maschine+ in controller mode)"));
+    title->setStyleSheet ("font-weight: bold;");
+    col->addWidget (title);
+    {   // lot 5 (09/12) : etat de la Maschine et Connect / Give back to NI (avant : vue Status)
+        auto* row = new QHBoxLayout;
+        maschineLabel = new QLabel (maschineText);
+        maschineLabel->setWordWrap (false);          // une ligne : le bouton reste a cote
+        maschineButton = new QPushButton;
+        maschineButton->setFocusPolicy (Qt::NoFocus);
+        maschineButton->setToolTip (tr ("Give the Maschine back to the Native Instruments software, or take it again"));
+        connect (maschineButton, &QPushButton::clicked, this, [this]
+        {
+            if (maschine->isOpen())
+                maschine->close();
+            else
+                maschine->open();
+            setMaschineText (maschine->isOpen() ? maschine->status() : tr ("Maschine given back to the NI software"));
+            refreshMaschineButton();
+        });
+        refreshMaschineButton();
+        row->addWidget (maschineLabel);              // le bouton juste a cote du texte (retour 09/12)
+        row->addSpacing (12);
+        row->addWidget (maschineButton);
+        row->addStretch (1);
+        col->addLayout (row);
+    }
+    col->addSpacing (6);
+    auto* form = new QFormLayout;
+    col->addLayout (form);
+    const MaschineLink::Hardware h = maschine ? maschine->hardware() : MaschineLink::loadHardware();
+    auto* curve = new QComboBox;
+    const QList<QPair<QString, double>> curves { { tr ("Very soft (light touch is enough)"), 0.35 }, { tr ("Soft (default)"), 0.5 },
+                                                 { tr ("Linear"), 1.0 }, { tr ("Hard (hit harder for loud notes)"), 1.6 } };
+    for (const auto& [name, v] : curves)
+        curve->addItem (name, v);
+    int best = 1;
+    for (int i = 0; i < curves.size(); ++i)
+        if (std::abs (curves[i].second - h.curve) < std::abs (curves[best].second - h.curve))
+            best = i;
+    curve->setCurrentIndex (best);
+    auto* minVel = new QSpinBox;
+    minVel->setRange (1, 127);
+    minVel->setValue (h.minVelocity);
+    auto* bright = new QComboBox;
+    bright->addItems ({ tr ("Low"), tr ("Normal"), tr ("High"), tr ("Maximum") });
+    bright->setCurrentIndex (h.brightness);
+    auto apply = [this, curve, minVel, bright]
+    {
+        MaschineLink::Hardware n;
+        n.curve = curve->currentData().toDouble();
+        n.minVelocity = minVel->value();
+        n.brightness = bright->currentIndex();
+        if (maschine)
+            maschine->setHardware (n);
+        else
+            MaschineLink::saveHardware (n);
+        refreshMaschine();
+    };
+    connect (curve, &QComboBox::activated, page, apply);
+    connect (minVel, &QSpinBox::valueChanged, page, apply);
+    connect (bright, &QComboBox::activated, page, apply);
+    form->addRow (tr ("Pad sensitivity"), curve);
+    form->addRow (tr ("Minimum velocity"), minVel);
+    form->addRow (tr ("Button lights"), bright);
+    auto* hint = new QLabel (tr ("Minimum velocity: even a very soft hit plays at least this loud.\n"
+                                 "Button lights: the one-color buttons and the buttons above the screens "
+                                 "(pad colors keep their own levels).\n"
+                                 "The Maschine driver alone (mk3_live.py) uses the same settings at its next start."));
+    hint->setObjectName ("hint");
+    hint->setWordWrap (true);
+    col->addWidget (hint);
+    col->addStretch (1);
+    return page;
+}
+
+QWidget* MainWindow::prefPlugins()
+{
+    // Settings > Plugins : Manager (cocher les plugins, etat) et Locations (dossiers de recherche)
+    auto* page = new QWidget;
+    auto* col = new QVBoxLayout (page);
+    auto* tabs = new QTabWidget;
+    col->addWidget (tabs, 1);
+
+    // --- Manager
+    auto* manager = new QWidget;
+    auto* mcol = new QVBoxLayout (manager);
+    auto* search = new QLineEdit;
+    search->setPlaceholderText (tr ("Search (name, maker, format)"));
+    search->setClearButtonEnabled (true);
+    mcol->addWidget (search);
+    auto* list = new QTreeWidget;
+    list->setHeaderLabels ({ tr ("Plugin"), tr ("Format"), tr ("Maker"), tr ("Type"), tr ("Status") });
+    list->setRootIsDecorated (false);
+    list->setSortingEnabled (true);
+    mcol->addWidget (list, 1);
+    auto* status = new QLabel;
+    status->setObjectName ("hint");
+    status->setWordWrap (true);
+    auto filling = std::make_shared<bool> (false);
+    auto fill = [list, status, filling, search]
+    {
+        *filling = true;
+        list->clear();
+        const QStringList off = plugins::disabled();
+        const QStringList bad = QSettings().value ("plugins/badWindows").toStringList();
+        int count = 0;
+        for (const auto& p : plugins::load())
+        {
+            auto* item = new QTreeWidgetItem ({ p.name, p.format == "AudioUnit" ? "AU" : p.format, p.maker,
+                                                p.instrument ? tr ("Instrument") : tr ("Effect"),
+                                                bad.contains (p.name) ? QString::fromUtf8 ("⚠ ") + tr ("Window crashed") : QString() });
+            item->setFlags (item->flags() | Qt::ItemIsUserCheckable);
+            item->setCheckState (0, off.contains (p.key()) ? Qt::Unchecked : Qt::Checked);
+            item->setData (0, Qt::UserRole, p.key());
+            if (! plugins::formatOn (p.format))
+                item->setDisabled (true);            // format decoche plus bas
+            list->addTopLevelItem (item);
+            ++count;
+        }
+        for (const QString& f : plugins::scanCrashed())   // plantes pendant la recherche : jamais charges
+        {
+            auto* item = new QTreeWidgetItem ({ QFileInfo (f).completeBaseName(), QFileInfo (f).suffix().toUpper(), QString(), QString(),
+                                                QString::fromUtf8 ("⛔ ") + tr ("Crashed during scan") });
+            item->setDisabled (true);
+            list->addTopLevelItem (item);
+        }
+        list->sortItems (0, Qt::AscendingOrder);
+        for (int c = 0; c < 5; ++c)
+            list->resizeColumnToContents (c);
+        status->setText (tr ("%1 plugin(s). Unchecked plugins are not offered in the menus.").arg (count));
+        *filling = false;
+        const QString t = search->text();
+        for (int i = 0; i < list->topLevelItemCount(); ++i)
+        {
+            auto* it = list->topLevelItem (i);
+            it->setHidden (! t.isEmpty() && ! (it->text (0) + " " + it->text (1) + " " + it->text (2)).contains (t, Qt::CaseInsensitive));
+        }
+    };
+    connect (search, &QLineEdit::textChanged, page, [list] (const QString& t)
+    {
+        for (int i = 0; i < list->topLevelItemCount(); ++i)
+        {
+            auto* it = list->topLevelItem (i);
+            it->setHidden (! t.isEmpty() && ! (it->text (0) + " " + it->text (1) + " " + it->text (2)).contains (t, Qt::CaseInsensitive));
+        }
+    });
+    connect (list, &QTreeWidget::itemChanged, page, [filling] (QTreeWidgetItem* item, int column)
+    {
+        if (*filling || column != 0 || item->data (0, Qt::UserRole).toString().isEmpty())
+            return;
+        QStringList off = plugins::disabled();
+        const QString key = item->data (0, Qt::UserRole).toString();
+        off.removeAll (key);
+        if (item->checkState (0) == Qt::Unchecked)
+            off << key;
+        plugins::setDisabled (off);
+    });
+    auto* checkRow = new QHBoxLayout;
+    auto* all = new QPushButton (tr ("Check all"));
+    auto* none = new QPushButton (tr ("Uncheck all"));
+    auto setAll = [list, filling] (bool on)
+    {
+        QStringList off = plugins::disabled();
+        *filling = true;
+        for (int i = 0; i < list->topLevelItemCount(); ++i)
+        {
+            auto* it = list->topLevelItem (i);
+            const QString key = it->data (0, Qt::UserRole).toString();
+            if (it->isHidden() || key.isEmpty())
+                continue;                            // seulement ceux affiches (recherche)
+            it->setCheckState (0, on ? Qt::Checked : Qt::Unchecked);
+            off.removeAll (key);
+            if (! on)
+                off << key;
+        }
+        *filling = false;
+        plugins::setDisabled (off);
+    };
+    connect (all, &QPushButton::clicked, page, [setAll] { setAll (true); });
+    connect (none, &QPushButton::clicked, page, [setAll] { setAll (false); });
+    checkRow->addWidget (all);
+    checkRow->addWidget (none);
+    checkRow->addStretch (1);
+    mcol->addLayout (checkRow);
+    auto* useVst3 = new QCheckBox (tr ("Use VST3 plugins"));
+    auto* useAu = new QCheckBox (tr ("Use Audio Units (Mac)"));
+    useVst3->setChecked (plugins::formatOn ("VST3"));
+    useAu->setChecked (plugins::formatOn ("AudioUnit"));
+    connect (useVst3, &QCheckBox::toggled, page, [fill] (bool on) { QSettings().setValue ("plugins/useVST3", on); fill(); });
+    connect (useAu, &QCheckBox::toggled, page, [fill] (bool on) { QSettings().setValue ("plugins/useAudioUnit", on); fill(); });
+    mcol->addWidget (useVst3);
+    mcol->addWidget (useAu);
+    auto* hint = new QLabel (tr ("VST2 plugins are not supported (Steinberg no longer distributes the VST2 kit): use their VST3 or AU version."));
+    hint->setObjectName ("hint");
+    hint->setWordWrap (true);
+    mcol->addWidget (hint);
+    tabs->addTab (manager, tr ("Manager"));
+
+    // --- Locations
+    auto* locations = new QWidget;
+    auto* lcol = new QVBoxLayout (locations);
+    auto* paths = new QListWidget;
+    auto fillPaths = [paths]
+    {
+        paths->clear();
+        for (const QString& p : plugins::standardPaths())
+        {
+            auto* item = new QListWidgetItem (QString::fromUtf8 ("\U0001F4C1  ") + p + "   " + tr ("(standard)"));
+            item->setFlags (Qt::ItemIsEnabled);          // toujours cherche, non modifiable
+            item->setForeground (QColor (140, 140, 150));
+            paths->addItem (item);
+        }
+        for (const QString& p : plugins::extraPaths())
+        {
+            auto* item = new QListWidgetItem (QString::fromUtf8 ("\U0001F4C1  ") + p);
+            item->setData (Qt::UserRole, p);
+            paths->addItem (item);
+        }
+    };
+    fillPaths();
+    lcol->addWidget (paths, 1);
+    auto* pathRow = new QHBoxLayout;
+    auto* add = new QPushButton (tr ("Add..."));
+    auto* remove = new QPushButton (tr ("Remove"));
+    connect (add, &QPushButton::clicked, page, [page, fillPaths]
+    {
+        const QString d = QFileDialog::getExistingDirectory (page, tr ("Folder with VST3 plugins"));
+        if (d.isEmpty())
+            return;
+        QStringList p = plugins::extraPaths();
+        if (! p.contains (d))
+            p << d;
+        QSettings().setValue ("plugins/paths", p);
+        fillPaths();
+    });
+    connect (remove, &QPushButton::clicked, page, [paths, fillPaths]
+    {
+        if (! paths->currentItem() || paths->currentItem()->data (Qt::UserRole).toString().isEmpty())
+            return;
+        QStringList p = plugins::extraPaths();
+        p.removeAll (paths->currentItem()->data (Qt::UserRole).toString());
+        QSettings().setValue ("plugins/paths", p);
+        fillPaths();
+    });
+    pathRow->addWidget (add);
+    pathRow->addWidget (remove);
+    pathRow->addStretch (1);
+    lcol->addLayout (pathRow);
+    auto* lhint = new QLabel (tr ("Your own folders are searched for VST3 plugins. Audio Units are found by the system. Click Rescan after a change."));
+    lhint->setObjectName ("hint");
+    lhint->setWordWrap (true);
+    lcol->addWidget (lhint);
+    tabs->addTab (locations, tr ("Locations"));
+
+    // --- Rescan (sous les onglets)
+    auto* row = new QHBoxLayout;
+    auto* scan = new QPushButton (tr ("Rescan"));
+    row->addWidget (scan);
+    row->addWidget (status, 1);
+    col->addLayout (row);
+    fill();
+    QPointer<QLabel> statusPtr (status);
+    QPointer<QPushButton> scanPtr (scan);
+    connect (scan, &QPushButton::clicked, page, [this, scan, status, fill, statusPtr, scanPtr]
+    {
+        scan->setEnabled (false);
+        status->setText (tr ("Searching... (this can take a few minutes the first time)"));
+        scanPlugins ([statusPtr] (const QString& text) { if (statusPtr) statusPtr->setText (text); },
+                     [statusPtr, scanPtr, fill] (const QString& error)
+                     {
+                         if (! statusPtr) return;
+                         fill();
+                         if (! error.isEmpty())
+                             statusPtr->setText (error);
+                         scanPtr->setEnabled (true);
+                     });
+    });
+    return page;
+}

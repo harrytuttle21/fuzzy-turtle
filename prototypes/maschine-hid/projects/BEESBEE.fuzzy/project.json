@@ -1,5 +1,30 @@
 {
+    "arr_loop": false,
     "arrangement": [
+        {
+            "repeats": 1,
+            "scene": 0
+        },
+        {
+            "repeats": 1,
+            "scene": 1
+        },
+        {
+            "repeats": 1,
+            "scene": 1
+        },
+        {
+            "repeats": 1,
+            "scene": 3
+        },
+        {
+            "repeats": 1,
+            "scene": 0
+        },
+        {
+            "repeats": 1,
+            "scene": 0
+        },
         {
             "repeats": 1,
             "scene": 0
@@ -46,7 +71,13 @@
     "format": "fuzzy-proto",
     "groups": {
         "A": {
-            "current": 1,
+            "current": 7,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "DRUMS",
             "off": false,
             "pan": 64,
@@ -1850,6 +1881,12 @@
         },
         "A2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -1893,6 +1930,12 @@
         },
         "B": {
             "current": 1,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "BEES",
             "off": false,
             "pan": 64,
@@ -2301,6 +2344,12 @@
         },
         "B2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2344,6 +2393,12 @@
         },
         "C": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "POLAWIND",
             "off": true,
             "pan": 64,
@@ -2421,6 +2476,12 @@
         },
         "C2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2464,8 +2525,14 @@
         },
         "D": {
             "current": 1,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "BASSE",
-            "off": true,
+            "off": false,
             "pan": 64,
             "patterns": [
                 {
@@ -2497,7 +2564,7 @@
                             16,
                             0,
                             58,
-                            111,
+                            93,
                             8,
                             -1
                         ],
@@ -2505,7 +2572,7 @@
                             24,
                             0,
                             57,
-                            127,
+                            52,
                             4,
                             -2
                         ],
@@ -2513,7 +2580,7 @@
                             28,
                             0,
                             53,
-                            127,
+                            66,
                             3,
                             -1
                         ]
@@ -2535,7 +2602,7 @@
                             8,
                             0,
                             52,
-                            103,
+                            89,
                             4,
                             6
                         ],
@@ -2543,7 +2610,7 @@
                             12,
                             0,
                             53,
-                            100,
+                            76,
                             3,
                             5
                         ],
@@ -2551,7 +2618,7 @@
                             16,
                             0,
                             58,
-                            111,
+                            80,
                             15,
                             -1
                         ]
@@ -2620,6 +2687,12 @@
         },
         "D2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2663,13 +2736,24 @@
         },
         "E": {
             "current": 0,
-            "name": "",
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
+            "name": "SYNTH",
             "off": true,
             "pan": 64,
             "patterns": [
             ],
             "sounds": {
                 "1": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "sample": "plugins/E-01.fzplugin",
                     "synth": "None"
                 },
                 "10": {
@@ -2694,6 +2778,11 @@
                     "synth": "None"
                 },
                 "2": {
+                    "envelope": {
+                        "mode": "ADSR",
+                        "release": 150
+                    },
+                    "sample": "plugins/E-02.fzplugin",
                     "synth": "None"
                 },
                 "3": {
@@ -2722,6 +2811,12 @@
         },
         "E2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2765,6 +2860,12 @@
         },
         "F": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2824,6 +2925,12 @@
         },
         "F2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2867,6 +2974,12 @@
         },
         "G": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2926,6 +3039,12 @@
         },
         "G2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2969,6 +3088,12 @@
         },
         "H": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -3028,6 +3153,12 @@
         },
         "H2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 2,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -3070,6 +3201,24 @@
             "volume": 100
         }
     },
+    "linked": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "A2",
+        "B2",
+        "C2",
+        "D2",
+        "E2",
+        "F2",
+        "G2",
+        "H2"
+    ],
     "master": 100,
     "name": "BEESBEE",
     "scenes": [
@@ -3251,6 +3400,8 @@
             "name": ""
         }
     ],
-    "song_mode": false,
+    "song_loop_from": 3,
+    "song_loop_to": 14,
+    "song_mode": true,
     "version": 1
 }
