@@ -148,6 +148,12 @@ FT_TEST_MAIN ("lot6b_test", {
     w->selectGroup (0);
     ft::check (w->padsSpin->value() == 8, "retour A : 8");
 
+    ft::section ("Root : la case et sa liste assez larges pour « C# » (retour 09/12)");
+    {
+        const int need = w->rootCombo->fontMetrics().horizontalAdvance ("C#");
+        ft::check (w->rootCombo->view()->minimumWidth() >= need + 40, QString ("liste %1 px (texte %2 px)").arg (w->rootCombo->view()->minimumWidth()).arg (need));
+        ft::check (w->rootCombo->minimumWidth() >= need + 40, QString ("case %1 px").arg (w->rootCombo->minimumWidth()));
+    }
     for (auto* b : w->findChildren<QTabBar*>())
         for (int i = 0; i < b->count(); ++i)
             if (b->tabText (i).remove ('&') == "Keyboard")

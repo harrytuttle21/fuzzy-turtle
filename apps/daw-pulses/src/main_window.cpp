@@ -5611,6 +5611,13 @@ QWidget* MainWindow::buildKeyboardTab()
     auto* rootBox = combo ({ "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }, keySettings.root);
     rootCombo = rootBox;
     rootBox->setToolTip (tr ("Root note of the scale"));
+    {   // retour 09/12 : sur le Mac la case et sa liste etaient trop etroites (« C# » montrait « C »)
+        const int w = rootBox->fontMetrics().horizontalAdvance ("C#") ;
+        rootBox->setMinimumContentsLength (3);
+        rootBox->setSizeAdjustPolicy (QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        rootBox->setMinimumWidth (w + 48);           // texte + fleche + marges
+        rootBox->view()->setMinimumWidth (w + 56);   // la liste deroulante : « C# » en entier
+    }
     // Gamme et accords : menus en arborescence (categorie, puis gamme), personnalises compris
     auto* scaleButton = new QPushButton;
     scaleButton->setFocusPolicy (Qt::NoFocus);
