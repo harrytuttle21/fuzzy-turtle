@@ -1,6 +1,7 @@
 // Lot 6 (09/12) : decaler les notes des pads du groupe (Pad mode). Par groupe, garde dans le projet ;
 // plugins, instruments et synthe melodique suivent ; samples simples et batterie de synthese non.
-// Bouton « Notes +0 » en haut des Pads ; Maschine Pad mode : < > = demi-ton, Shift + < > = octave.
+// Maschine Pad mode : < > = demi-ton, Shift + < > = octave. (Le bouton « Notes » des Pads a ete retire
+// le 09/12 ; la root est sur la 1re ligne de l'onglet Keyboard, avec « Root : ».)
 #include <QJsonDocument>
 #include <QJsonObject>
 #include "harness.h"
@@ -12,9 +13,8 @@ FT_TEST_MAIN ("lot6_test", {
     ft::giveInstruments (*w, 0);
     ft::wait (100);
 
-    ft::section ("Bouton « Notes » en haut des Pads");
-    ft::check (w->padNotesButton && w->padNotesButton->isVisible(), "bouton visible");
-    ft::check (w->padNotesButton->text() == "Notes 0", "au depart : « " + w->padNotesButton->text() + " »");
+    ft::section ("Pas de bouton « Notes » dans les Pads");
+    ft::check (ft::findButton (*w->padsDock, "Notes 0") == nullptr && w->padNotesButton == nullptr, "pas de bouton Notes");
 
     ft::section ("Maschine, Pad mode : < > et Shift + < >");
     ft::press (*w, "nav_next");
@@ -24,7 +24,6 @@ FT_TEST_MAIN ("lot6_test", {
     ft::press (*w, "nav_prev");
     ft::shift (*w, false);
     ft::check (w->state.padShift[0] == -10, QString ("Shift + < : -10 (%1)").arg (w->state.padShift[0].load()));
-    ft::check (w->padNotesButton->text() == "Notes -10", "bouton : « " + w->padNotesButton->text() + " »");
     ft::check (w->state.padShift[1] == 0, "groupe B : 0");
 
     ft::section ("Quels sons suivent");
@@ -77,22 +76,35 @@ FT_TEST_MAIN ("lot6_test", {
         ft::check (st2.padShift[0] == -10 && st2.padShift[1] == 0, "relu : -10 et 0");
     }
 
-    ft::section ("Menu du bouton : Reset");
-    { static QStringList t; ft::readMenuAndPick (&t, "Reset (0)"); }
-    w->padNotesButton->click();
-    ft::wait (60);
-    ft::check (w->state.padShift[0] == 0 && w->padNotesButton->text() == "Notes 0", "Reset : 0");
-    { static QStringList t; ft::readMenuAndPick (&t, "Octave +1"); }
-    w->padNotesButton->click();
-    ft::wait (60);
-    ft::check (w->state.padShift[0] == 12, "Octave +1 : +12");
-    w->grab (w->padsDock->geometry()).save ("lot6_pads.png");
+    ft::section ("Chaque groupe garde le sien");
+    w->setPadShift (12);
     w->selectGroup (1);
     ft::wait (40);
-    ft::check (w->padNotesButton->text() == "Notes 0", "groupe B choisi : le bouton suit (0)");
+    ft::check (w->state.padShift[1] == 0, "groupe B : 0");
     w->selectGroup (0);
     ft::wait (40);
-    ft::check (w->padNotesButton->text() == "Notes +12", "retour A : +12");
+    ft::check (w->state.padShift[0] == 12, "groupe A : +12");
+
+    ft::section ("Onglet Keyboard : « Root : » sur la 1re ligne, juste a gauche de l'octave");
+    QLabel* rootLabel = nullptr;
+    for (auto* l : w->findChildren<QLabel*>())
+        if (l->text() == "Root :")
+            rootLabel = l;
+    ft::check (rootLabel != nullptr, "legende « Root : »");
+    if (rootLabel && w->rootCombo)
+    {
+        const QPoint r = w->rootCombo->mapTo (w.get(), QPoint (0, 0)), o = w->octaveSpin->mapTo (w.get(), QPoint (0, 0));
+        const QPoint l = rootLabel->mapTo (w.get(), QPoint (0, 0));
+        ft::check (std::abs (r.y() - o.y()) < 8 && l.x() < r.x() && r.x() < o.x(), "Root : puis la case, puis Octave, sur la meme ligne");
+    }
+    if (QTabBar* left = [&] { for (auto* b : w->findChildren<QTabBar*>()) for (int i = 0; i < b->count(); ++i) if (b->tabText (i).remove ('&') == "Keyboard") return b; return (QTabBar*) nullptr; }())
+        for (int i = 0; i < left->count(); ++i)
+            if (left->tabText (i).remove ('&') == "Keyboard")
+                left->setCurrentIndex (i);
+    ft::wait (150);
+    for (auto* d : w->findChildren<QDockWidget*>())
+        if (d->objectName() == "keyboardTabDock")
+            d->grab().save ("lot6_keyboard_tab.png");
 
     ft::section ("Keyboard : < > ne decale pas les pads");
     w->setPadKeyboard (true);

@@ -1,5 +1,6 @@
 // Fuzzy John DAW Pulses — projets .fuzzy. Licence : GPLv3.
 #include "project.h"
+#include "music_tables.h"
 #include "note_repeat.h"
 
 #include <QCoreApplication>
@@ -229,6 +230,52 @@ session::SoundArp arpFromJson (const QJsonObject& o)
     return a;
 }
 
+// lot 6b (09/12) : gamme de l'onglet Keyboard (liste a plat) <-> pilote (banque, type)
+void scaleToBank (int scale, int& bank, int& type)
+{
+    bank = 0;
+    type = 0;
+    const auto& list = music::scales();
+    if (scale < 0 || scale >= (int) list.size())
+        return;
+    QString last;
+    int b = -1, t = 0;
+    for (int i = 0; i <= scale; ++i)
+    {
+        if (QString (list[(size_t) i].bank) != last)
+        {
+            last = list[(size_t) i].bank;
+            ++b;
+            t = 0;
+        }
+        else
+            ++t;
+    }
+    bank = b;
+    type = t;
+}
+
+int bankToScale (int bank, int type)
+{
+    const auto& list = music::scales();
+    QString last;
+    int b = -1, t = 0;
+    for (int i = 0; i < (int) list.size(); ++i)
+    {
+        if (QString (list[(size_t) i].bank) != last)
+        {
+            last = list[(size_t) i].bank;
+            ++b;
+            t = 0;
+        }
+        else
+            ++t;
+        if (b == bank && t == type)
+            return i;
+    }
+    return 2;                                        // Minor, comme le pilote par defaut
+}
+
 QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& sequencer,
                    const session::State& state, int bpm)
 {
@@ -253,6 +300,15 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             gd.remove ("hue");
         if (! gd.contains ("pan"))
             gd["pan"] = 64;
+        {   // lot 6b : tonalite du groupe (cle « key » du pilote ; app_scale : gamme personnalisee de l'appli)
+            const session::State::GroupKey& k = state.groupKey[(size_t) g];
+            int bank = 0, type = 0;
+            scaleToBank (k.scale, bank, type);
+            QJsonObject kd { { "root", k.root }, { "octave", k.octave }, { "bank_idx", bank }, { "type_idx", type } };
+            if (k.scale < 0)
+                kd["app_scale"] = k.scale;
+            gd["key"] = kd;
+        }
         if (state.padShift[(size_t) g] != 0)          // lot 6 : decalage des notes des pads (meme cle que le pilote)
             gd["pad_shift"] = state.padShift[(size_t) g].load();
         else
@@ -370,6 +426,13 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
         groups[key (g)] = gd;
     }
     d["groups"] = groups;
+    {   // lot 6b : groupes lies (LINK), comme le pilote
+        QJsonArray linked;
+        for (int g = 0; g < session::kGroups; ++g)
+            if (state.keyLinked[(size_t) g])
+                linked.append (key (g));
+        d["linked"] = linked;
+    }
     writeFx (d, "master_fx", state, session::State::kMasterFx);   // effets du master (V5b)
     // Scenes : le pattern de chaque groupe (null = groupe libre, -1 = silence), comme le pilote
     QJsonArray scenes;
@@ -546,9 +609,23 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
     state.masterVolume = std::clamp (data["master"].toInt (100), 0, 127);
     readFx (data, "master_fx", state, session::State::kMasterFx);   // effets du master (V5b)
     const QJsonObject groups = data["groups"].toObject();
+    state.keysInProject = false;                     // lot 6b
+    const QJsonArray linked = data["linked"].toArray();
     for (int g = 0; g < session::kGroups; ++g)
     {
         const QJsonObject gd = groups[key (g)].toObject();
+        if (gd["key"].isObject())                    // lot 6b : tonalite du groupe
+        {
+            const QJsonObject kd = gd["key"].toObject();
+            session::State::GroupKey& k = state.groupKey[(size_t) g];
+            k.root = std::clamp (kd["root"].toInt (0), 0, 11);
+            k.octave = std::clamp (kd["octave"].toInt (3), 0, 7);
+            k.scale = bankToScale (kd["bank_idx"].toInt (0), kd["type_idx"].toInt (2));
+            if (kd.contains ("app_scale") && kd["app_scale"].toInt (0) < 0)
+                k.scale = kd["app_scale"].toInt();
+            state.keysInProject = true;
+        }
+        state.keyLinked[(size_t) g] = linked.contains (QJsonValue (key (g)));
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
         state.groupPan[(size_t) g] = std::clamp (gd["pan"].toInt (64), 0, 127);
         state.padShift[(size_t) g] = std::clamp (gd["pad_shift"].toInt (0), -48, 48);   // lot 6
