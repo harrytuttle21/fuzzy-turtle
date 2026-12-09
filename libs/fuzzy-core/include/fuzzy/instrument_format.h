@@ -1,6 +1,6 @@
 // fuzzy : lecture des instruments multi-samples SFZ (.sfz) et Decent Sampler (.dspreset).
-// En-tete seul, C++17 standard (aucune dependance) : le meme fichier sert au moteur
-// (prototypes/pad-sound) et a DAW Pulses (apps/daw-pulses/src). Garder les deux copies identiques.
+// En-tete seul, C++17 standard (aucune dependance) : ce fichier unique (libs/fuzzy-core) sert au
+// moteur (prototypes/pad-sound) et a DAW Pulses (apps/daw-pulses). Une seule copie depuis l'etape O1.
 //
 // Ce qui est lu : fichiers des samples, notes basse / haute / de base, velocites, accordage,
 // volume, debut / fin, boucle, round robin (alternance), enveloppe (attack / release).

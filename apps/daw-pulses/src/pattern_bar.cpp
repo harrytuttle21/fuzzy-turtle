@@ -123,7 +123,7 @@ PatternBar::PatternBar (seq::Sequencer& seqr, const session::State& st, QWidget*
                 choosePattern (i);
         }
     });
-    auto renameButton = [this] (const QString& tip)
+    auto renameButton = [] (const QString& tip)
     {
         auto* b = new QPushButton (tr ("Name"));
         b->setFocusPolicy (Qt::NoFocus);
