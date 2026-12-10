@@ -91,6 +91,7 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
     {
         sceneNow = sceneQueued;                      // la scene en attente est partie
         sceneQueued = -1;
+        ++sceneStarts;                               // V6t : ses effets s'appliquent maintenant
     }
     for (int grp = 0; grp < session::kGroups; ++grp)
     {
@@ -160,6 +161,7 @@ void Sequencer::startEntry (int row)
             start[gi] = row - songSeek;              // tous ensemble (curseur libre : deja avances)
         }
         sceneNow = e.scene;
+        ++sceneStarts;                               // V6t : morceau : la scene de l'entree demarre
     }
     songLen = std::max (1, entryRowsLocked (e));
     songRows = std::clamp (songSeek, 0, songLen - 1);
@@ -765,6 +767,7 @@ void Sequencer::launchScene (int index, bool playing)
     {
         sceneNow = index;
         sceneQueued = -1;
+        ++sceneStarts;                               // V6t : a l'arret : tout de suite
     }
 }
 

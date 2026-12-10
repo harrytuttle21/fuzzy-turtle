@@ -2142,3 +2142,30 @@ bool MainWindow::scenesLocked() const
 {
     return ! sceneLockBtn || sceneLockBtn->isChecked();
 }
+
+// V6t : effets par scene. La scene regle le bouton FX (toute la chaine) des voies qu'elle a gardees,
+// comme si on les appuyait : l'etat reste ensuite (visible dans le Mixer). Une voie « inchangee »
+// (ou une scene sans reglage) ne bouge pas. Le reglage se fait par le menu de la scene (Store FX).
+void MainWindow::applySceneFx (int index)
+{
+    if (index < 0 || index >= seq::kPatternSlots)
+        return;
+    const seq::Scene sc = sequencer.scene (index);
+    if (! sc.used || ! sc.hasFx())
+        return;
+    bool changed = false;
+    for (int c = 0; c < seq::kSceneFxChains; ++c)    // 0-15 : groupes, 16 : master (= State::kMasterFx)
+    {
+        const signed char want = sc.fx[(size_t) c];
+        if (want == seq::kFxKeep || state.fxChainOff[(size_t) c] == (want == seq::kFxOff))
+            continue;
+        state.fxChainOff[(size_t) c] = want == seq::kFxOff;
+        changed = true;
+    }
+    if (! changed)
+        return;
+    syncFx();
+    updateMixers();
+    if (maschine)
+        maschine->updateScreens();
+}

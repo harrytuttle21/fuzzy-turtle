@@ -921,6 +921,13 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
             sentBpm = bpm;
             engine->setTransport (playing, bpm);
         }
+        // V6t : une scene vient de demarrer (lancee, ses patterns sont partis, ou entree du morceau) :
+        // ses effets s'appliquent (au plus 20 ms apres)
+        if (const int n = sequencer.sceneStartCount(); n != sceneFxSeen)
+        {
+            sceneFxSeen = n;
+            applySceneFx (sequencer.currentScene());
+        }
     });
     clockTimer->start (20);
 

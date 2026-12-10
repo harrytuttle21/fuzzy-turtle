@@ -222,8 +222,21 @@ void SceneView::paintEvent (QPaintEvent*)
         }
         p.setPen (i == now && matches ? QColor (15, 15, 18) : sc.used ? QColor (235, 235, 242) : QColor (80, 80, 90));
         const QString label = QString ("S%1").arg (i + 1) + (sc.name.empty() ? QString() : " " + QString::fromStdString (sc.name));
-        p.drawText (nameBox.adjusted (6, 0, sc.used ? -22 : -4, 0), Qt::AlignVCenter | (rotated ? Qt::AlignHCenter : Qt::AlignLeft),
-                    p.fontMetrics().elidedText (sc.used ? QString::fromUtf8 ("▶ ") + label : label, Qt::ElideRight, (int) nameBox.width() - (sc.used ? 28 : 10)));
+        const int fxW = sc.used && sc.hasFx() ? 18 : 0;  // V6t : repere « FX » a gauche du cadenas
+        p.drawText (nameBox.adjusted (6, 0, sc.used ? -22 - fxW : -4, 0), Qt::AlignVCenter | (rotated ? Qt::AlignHCenter : Qt::AlignLeft),
+                    p.fontMetrics().elidedText (sc.used ? QString::fromUtf8 ("▶ ") + label : label, Qt::ElideRight, (int) nameBox.width() - (sc.used ? 28 + fxW : 10)));
+        if (fxW)
+        {
+            const QFont keep = p.font();
+            QFont tiny = keep;
+            tiny.setPixelSize (9);
+            tiny.setBold (true);
+            p.setFont (tiny);
+            p.setPen (i == now && matches ? QColor (20, 90, 85) : QColor (110, 210, 200));
+            const QRectF lb0 = lockBox (k);
+            p.drawText (QRectF (lb0.left() - fxW, nameBox.top(), fxW, nameBox.height()), Qt::AlignCenter, QStringLiteral ("FX"));
+            p.setFont (keep);
+        }
         if (! sc.used)
             continue;
         {

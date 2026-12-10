@@ -332,6 +332,15 @@ void PatternBar::refresh (bool force)
                     continue;
                 tip += QString ("%1:%2 ").arg (groupKey (gg), p == seq::kOff ? QString ("off") : QString::number (p + 1));
             }
+        if (sc.used && sc.hasFx())                   // V6t : effets de la scene
+        {
+            QStringList fx;
+            for (int c = 0; c < seq::kSceneFxChains; ++c)
+                if (sc.fx[(size_t) c] != seq::kFxKeep)
+                    fx << QString ("%1 %2").arg (c < session::kGroups ? groupKey (c) : QString ("Master"),
+                                                 sc.fx[(size_t) c] == seq::kFxOff ? "off" : "on");
+            tip += "\nFX: " + fx.join (", ");
+        }
         b->setToolTip (sc.used ? tr ("Scene %1%3: %2").arg (i + 1).arg (tip.trimmed()).arg (sc.locked ? QString (" (locked)") : QString()) : tr ("Empty: click = new empty scene"));
     }
 }
@@ -595,6 +604,13 @@ void PatternBar::sceneMenu (int index, const QPoint& at)
             hues << qMakePair (c, k * 30);
         }
     }
+    // V6t : effets de la scene : les boutons FX des voies (groupes, master) tels qu'ils sont maintenant
+    menu.addSeparator();
+    auto* storeFx = menu.addAction (sc.hasFx() ? tr ("Replace FX with the FX buttons now") : tr ("Store FX (FX buttons now)"));
+    storeFx->setEnabled (sc.used && ! sc.locked);
+    storeFx->setToolTip (tr ("When this scene starts, each group (and the master) with effects gets its FX button back as it is now."));
+    auto* clearFx = menu.addAction (tr ("Clear FX"));
+    clearFx->setEnabled (sc.used && ! sc.locked && sc.hasFx());
     menu.addSeparator();
     auto* copyS = menu.addAction (tr ("Copy"));
     copyS->setEnabled (sc.used);
@@ -634,6 +650,25 @@ void PatternBar::sceneMenu (int index, const QPoint& at)
             edit.pattern[(size_t) gg] = sc.used && sc.pattern[(size_t) gg] == seq::kFree ? seq::kFree : combo[(size_t) gg];
         sequencer.setScene (index, edit);
         sequencer.setCurrentScene (index);
+    }
+    else if (picked == storeFx)                      // V6t : seules les voies qui ont des effets
+    {
+        bool any = false;
+        for (int c = 0; c < seq::kSceneFxChains; ++c)
+        {
+            const auto& paths = state.fxPath[(size_t) c];
+            const bool loaded = std::any_of (paths.begin(), paths.end(), [] (const QString& f) { return ! f.isEmpty(); });
+            edit.fx[(size_t) c] = ! loaded ? seq::kFxKeep : state.fxChainOff[(size_t) c] ? seq::kFxOff : seq::kFxOn;
+            any = any || loaded;
+        }
+        sequencer.setScene (index, edit);
+        emit message (any ? QString ("SCENE %1 : FX STORED").arg (index + 1) : QString ("No effect loaded : nothing to store"));
+    }
+    else if (picked == clearFx)
+    {
+        edit.fx.fill (seq::kFxKeep);
+        sequencer.setScene (index, edit);
+        emit message (QString ("SCENE %1 : FX CLEARED").arg (index + 1));
     }
     else if (picked == freeGroup)
     {

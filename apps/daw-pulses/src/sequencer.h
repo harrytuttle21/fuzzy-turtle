@@ -12,6 +12,7 @@
 #include <QColor>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <mutex>
@@ -45,6 +46,10 @@ struct Pattern
 };
 
 // Une scene : le pattern de chaque groupe (kOff = silence, kFree = ne change pas)
+// V6t : effets d'une scene, pour chaque groupe (0-15) et le master (16) : bouton FX de la voie
+constexpr int kSceneFxChains = session::kGroups + 1;
+constexpr signed char kFxKeep = -1, kFxOn = 0, kFxOff = 1;   // inchange, effets ON, effets coupes
+
 struct Scene
 {
     bool used = false;
@@ -52,7 +57,9 @@ struct Scene
     int color = -1;                                  // teinte choisie (0-359), -1 : automatique
     std::string name;
     std::array<int, session::kGroups> pattern {};
-    Scene() { pattern.fill (kFree); }
+    std::array<signed char, kSceneFxChains> fx {};   // V6t : kFxKeep / kFxOn / kFxOff
+    Scene() { pattern.fill (kFree); fx.fill (kFxKeep); }
+    bool hasFx() const { for (signed char f : fx) if (f != kFxKeep) return true; return false; }
 };
 
 // Tous les patterns d'un groupe (copier / deplacer / exporter un groupe, annuler)
@@ -144,6 +151,9 @@ public:
     void launchScene (int index, bool playing);
     int currentScene() const;
     int queuedScene() const;                             // scene en attente (-1 : aucune)
+    // V6t : compte les departs de scene (a l'arret : lancee ; en lecture : quand ses patterns partent ;
+    // morceau : chaque entree). L'interface le surveille pour appliquer les effets de la scene.
+    int sceneStartCount() const { return sceneStarts.load(); }
     void setCurrentScene (int index);                    // -1 = aucune
 
     // --- Morceau (Song)
@@ -196,6 +206,7 @@ private:
     std::array<Scene, kPatternSlots> scenes;
     int sceneNow = -1;
     int sceneQueued = -1;                                // scene lancee en lecture : attend la fin des patterns
+    std::atomic<int> sceneStarts { 0 };                  // V6t
     std::vector<SongEntry> entries;
     bool songOn = false, loopOn = true, songEnded = false;
     int songPos = 0, songRows = 0, songLen = 16, songStart = 0;
