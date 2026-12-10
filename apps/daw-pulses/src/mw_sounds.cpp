@@ -114,12 +114,20 @@ QString MainWindow::sampleKey (int group, int sound, const QString& path) const
     return path + QString ("|%1").arg (state.isAudio (group, sound) ? session::State::kAudioMaxSeconds : 30);
 }
 
+// Qui peut jouer : un son avec un instrument (sample ou synthe), ou dont le groupe est envoye au
+// MIDI OUT (V6s1b, 10/12 : comme le pilote, le synthe externe joue meme un son vide). La lecture,
+// les pads, le MIDI IN, l'Arp et les sons lies s'en servent.
+void MainWindow::refreshInstruments()
+{
+    for (int i = 0; i < kGroups * 16; ++i)
+        state.hasInstrument[(size_t) i] = ! state.samples[(size_t) i].isEmpty() || state.effSynth (i / 16, i % 16 + 1) != 0
+                                          || engine->midiOutChannel (i / 16) > 0;
+}
+
 void MainWindow::syncSamples (bool all)
 {
     refreshPadArps();                                // V6s4 : repere ARP (coller, deplacer, importer...)
-    // Qui a un instrument (sample ou synthe) : la lecture et les pads s'en servent
-    for (int i = 0; i < kGroups * 16; ++i)
-        state.hasInstrument[(size_t) i] = ! state.samples[(size_t) i].isEmpty() || state.effSynth (i / 16, i % 16 + 1) != 0;
+    refreshInstruments();
     // Envoie au moteur les samples qui ont change ("" = retour au son de synthese)
     if (! engine->running())
         return;

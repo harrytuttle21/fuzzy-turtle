@@ -809,6 +809,7 @@ private:
     std::optional<GenerateSettings> lastGenerate;   // derniers reglages de Generate
     void setPadSample (int group, int sound, const QString& path, bool undoable = true);
     void syncSamples (bool all = false);
+    void refreshInstruments();                       // V6s1b : hasInstrument (instrument ou MIDI OUT)
     void loadSampleDialog (int pad);
     QString padName (int group, int sound) const;
     static constexpr int kSoundLabelMax = 16;        // V6r

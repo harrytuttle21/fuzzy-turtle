@@ -85,11 +85,19 @@ Modes, comme sur Maschine :
                 fuzzy_settings.json) / bouton 6 NO (retour aux couleurs d'avant)
   FOLLOW        l'affichage suit (ou non) la lecture
   NOTE REPEAT   un appui : marche (menu sur l'ecran gauche), un 2e appui : arret ;
-  LOCK          garde Note Repeat / Arp en marche et ferme le menu : on navigue librement
+  LOCK          garde le Note Repeat en marche et ferme le menu : on navigue librement
                 (Tracker, ecran gauche...) ; NOTE REPEAT rouvre le menu pour modifier ;
                 LOCK a nouveau (menu ferme) = arret
-                encodeurs 1 vitesse (1/4 a 1/32, triolets T), 2 mode REPEAT / ARP,
-                3 sens de l'arpege (Up, Down, Up&Down, Down&Up, Random), 4 octaves (-3 a +3)
+                encodeur 1 vitesse (1/2 a 1/32, triolets T) ; boutons 3 HOLD, 4 ARP >
+  Shift + NOTE REPEAT  page ARP du son choisi (l'Arp est une propriete du son, comme dans
+                DAW Pulses ; cle « arp » du projet) : bouton 1 ARP ON / OFF, 2 < REPEAT, 3 HOLD,
+                4 STEPS > (V6s1c) ; encodeurs 1 vitesse, 2 sens (Up, Down, Up&Down, Down&Up,
+                Random), 3 octaves (-3 a +3), 7 nombre de pas, 8 swing. Un son dont l'Arp est
+                allume arpege ses notes tenues (pads, Keyboard / Chords, MIDI IN, clavier de
+                l'ordinateur), avec ses 16 pas, meme sans Repeat ; il passe avant le Repeat.
+                Groupe envoye au MIDI OUT : l'arpege part vers le synthe externe. Jamais les
+                notes du pattern. HOLD : les notes continuent apres le relachement, jusqu'au
+                prochain accord. Shift + MUTE arrete tout (HOLD reste allume).
                 Shift + CHORDS : affichage clavier (nom de l'accord + notes allumees).
   KEYBOARD      les 16 pads jouent la gamme avec le son choisi ; ecran droit : clavier
                 gammes de Maschine en 8 banques : Main, Major, Minor, Modes, Jazz, World,
@@ -134,7 +142,7 @@ quittant (la Maschine revient au logiciel NI sans debrancher).
 Necessite mk3_probe.py et mk3_screens.py dans le meme dossier ; pip install hidapi pillow.
 """
 from __future__ import annotations
-import argparse, errno, atexit, json, os, queue, random, signal, socket, struct, subprocess, sys, threading, time
+import argparse, errno, atexit, json, math, os, queue, random, signal, socket, struct, subprocess, sys, threading, time
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
@@ -490,6 +498,7 @@ def load_settings(st) -> None:
         st.midi['out_ch'].update({g: int(c) for g, c in midi.get('out_ch', {}).items() if g in GROUPS})
         st.pc.update({k: v for k, v in data.get('pc', {}).items() if k in DEFAULT_PC})
         st.metro_vol = int(data.get('metro_vol', st.metro_vol))
+        st.arp_hold = bool(data.get('arp_hold', st.arp_hold))   # V6s1b : HOLD de l'Arp
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
 
@@ -511,7 +520,7 @@ def save_settings(st) -> None:
             'pad_hue': {f'{g}:{p}': h for (g, p), h in st.pad_hue.items() if h is not None},
             'keys': st.keys, 'linked': sorted(st.linked),
             'audio': st.audio, 'midi': st.midi, 'project': st.project_name, 'pc': st.pc,
-            'metro_vol': st.metro_vol},
+            'metro_vol': st.metro_vol, 'arp_hold': st.arp_hold},
             indent=1))
     except OSError as e:
         print('Sauvegarde des reglages impossible :', e)
@@ -699,15 +708,18 @@ class State:
         self.set_knobs = {0: Knob(40), 1: Knob(30)}
         # Follow : l'affichage suit la lecture (bouton FOLLOW)
         self.follow = True
-        # Note Repeat (tenu) et arpegiateur (Shift + Note Repeat)
-        self.nr_mode = 'REPEAT'                      # REPEAT ou ARP (encodeur 2 du menu)
-        self.nr_on = False                           # Note Repeat / Arp en marche
+        # Note Repeat (global, NOTE REPEAT) ; V6s1b : l'Arp est par son (Shift + NOTE REPEAT = page ARP)
+        self.nr_on = False                           # Note Repeat en marche
         self.nr_menu = False                         # menu visible sur l'ecran gauche
+        self.nr_page = 0                             # V6s1b : 0 REPEAT, 1 ARP (son choisi) ; 2 STEPS en V6s1c
         self.nr_lock = False                         # LOCK : la fonction reste active, menu ferme
         self.nr_rate = 5                             # 1/16 (V6s3 : 0 = 1/2)
-        self.arp_dir = 0                             # Up
-        self.arp_oct = 0                             # octaves ajoutees : -3 a +3 (0 = aucune)
-        self.nr_knobs = {0: Knob(30), 1: Knob(40), 2: Knob(35), 3: Knob(40)}
+        # encodeurs du menu : 1 vitesse ; page ARP : 2 sens, 3 octaves, 7 nombre de pas, 8 swing
+        self.nr_knobs = {0: Knob(30), 1: Knob(40), 2: Knob(40), 6: Knob(30), 7: Knob(20)}
+        self.arp_hold = False                        # V6s1b : HOLD (global, enregistre dans fuzzy_settings.json)
+        self.arp_runs: dict = {}                     # V6s1b : (groupe, son) -> arpege en cours (voir arp_press)
+        self.pc_arp_off: dict = {}                   # V6s1b : clavier de l'ordinateur : note -> heure du relachement
+        self.pad_arp: dict = {}                      # V6s1b : pad -> sa derniere frappe est allee a l'Arp (pas de REC direct)
         self.set_confirm = False                     # Settings : sauvegarder ? oui / non
         self.set_backup = None
         # SETTINGS : onglets COLOR / MASCHINE / AUDIO / MIDI (boutons 1-4 au-dessus des ecrans)
@@ -741,7 +753,6 @@ class State:
         self.held_play: dict = {}                    # pad -> (frappe, velo, notes, groupe)
         self.nr_next = 0.0
         self.nr_last_tick = None                     # V6o : derniere note de la grille (en lecture)
-        self.arp_index = 0
         self.tracker16 = False                         # vue 16 pistes (bouton 6)
         self.length = 32                               # longueur du pattern (lignes), encodeur 8
         self.taps: list[float] = []                    # tap tempo
@@ -843,13 +854,8 @@ class State:
 
     @property
     def nr_active(self) -> bool:
-        """Note Repeat / Arp en marche (menu ouvert ou non)."""
+        """Note Repeat en marche (menu ouvert ou non)."""
         return self.nr_on
-
-    @property
-    def arp(self) -> bool:
-        """Arpegiateur en marche : Note Repeat actif (tenu ou LOCK) en mode ARP."""
-        return self.nr_active and self.nr_mode == 'ARP'
 
     def melodic(self) -> bool:
         """Keyboard ou Chords : les pads jouent des notes avec le son choisi."""
@@ -1988,13 +1994,18 @@ def pc_key(st: State, ch: str) -> None:
     elif c in lay['notes']:
         note = max(0, min(127, 12 * (st.octave + st.pc_oct + 1) + lay['notes'][c]))
         snd = st.sound
-        v = out_vel(st, st.group, snd, st.pc_vel)
-        if v and st.audible(st.group):
-            play_note(st, st.group, snd, v, note, st.pc['length'] / 1000)
+        arped = arp_on(st, st.group, snd)
+        if arped:                                     # V6s1b : son avec Arp : la touche va a son arpege ;
+            arp_press(st, ('pc', note), st.group, snd, [(note, st.pc_vel)])   # le Terminal ne dit pas
+            st.pc_arp_off[note] = now + st.pc['length'] / 1000   # quand elle est relachee : tenue le temps
+        else:                                         # de sa duree de note (SETTINGS > KEYS)
+            v = out_vel(st, st.group, snd, st.pc_vel)
+            if v and st.audible(st.group):
+                play_note(st, st.group, snd, v, note, st.pc['length'] / 1000)
         st.note_flash[note] = (now + 0.15, st.pc_vel)
         if snd <= 16:
             st.flash[snd] = now + 0.1
-        if st.recording:
+        if st.recording and not arped:
             record(st, snd, note, st.pc_vel)
 
 
@@ -2143,6 +2154,55 @@ def osc_parse(data: bytes):
     return addr, args
 
 
+def midi_in_note(st: State, events: queue.Queue, ch: int, note: int, vel: int) -> None:
+    """Note recue en MIDI IN (sortie du fil du moteur pour les tests) : mode PADS (note 36 =
+    pad 1) ou NOTES (le son choisi). V6s1b : un son avec Arp allume : a son arpege."""
+    st.midi_in_flash = time.monotonic()
+    m = st.midi
+    if m['in_mode'] == 'OMNI':
+        group = st.group
+    elif 1 <= ch <= 16:
+        group = GROUPS[ch - 1]
+    else:
+        return
+    if m['notes'] == 'PADS':                    # comme les pads de DAW Pulses : note 36 = pad 1
+        pad = note - 35
+        if 1 <= pad <= 16:
+            (st.midi_held.add if vel > 0 else st.midi_held.discard)((group, -pad))
+            if vel > 0:
+                notes = sound_for(st, pad)
+                arp_snd = arp_target(st, st.group, notes)   # V6s1b : son avec Arp : a son arpege
+                st.pad_arp[pad] = arp_snd is not None
+                if arp_snd:
+                    arp_press(st, ('midipad', pad), st.group, arp_snd, [(n, vel) for _, n in notes])
+                    notes = []
+                st.midi_pad_notes[pad] = (st.group, notes)
+                for snd, n in notes:
+                    v = out_vel(st, st.group, snd, vel)
+                    if v and st.audible(st.group):
+                        play_note(st, st.group, snd, v, n)
+                events.put(('pad_on', pad, vel))
+            else:
+                g0, notes = st.midi_pad_notes.pop(pad, (st.group, []))
+                release_notes(st, g0, notes)
+                arp_release(st, ('midipad', pad))
+                events.put(('pad_off', pad, 0))
+        return
+    (st.midi_held.add if vel > 0 else st.midi_held.discard)((group, note))
+    snd = st.melodic_sound()
+    arped = False
+    if vel > 0 and arp_on(st, group, snd):     # V6s1b : son avec Arp : la note va a son arpege
+        arp_press(st, ('midi', group, note), group, snd, [(note, vel)])
+        arped = True
+    elif vel > 0:                              # jouer tout de suite (comme un pad)
+        v = out_vel(st, group, snd, vel)
+        if v and st.audible(group):
+            play_note(st, group, snd, v, note)
+    elif not arp_release(st, ('midi', group, note)):
+        release_notes(st, group, [(snd, note)])
+    events.put(('midi_note', group, note, vel, arped))
+
+
 def engine_listener(st: State, events: queue.Queue, running: threading.Event) -> None:
     """Ecoute le moteur (port 57391) : etat audio / MIDI, notes MIDI IN, horloge recue."""
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -2193,41 +2253,7 @@ def engine_listener(st: State, events: queue.Queue, running: threading.Event) ->
             st.toast = (f'Unreadable sample: {Path(args[0]).name}', time.monotonic() + 3)
             events.put(('redraw',))
         elif addr == '/fuzzy/proto/midi/in' and len(args) >= 3:
-            st.midi_in_flash = time.monotonic()
-            ch, note, vel = args
-            m = st.midi
-            if m['in_mode'] == 'OMNI':
-                group = st.group
-            elif 1 <= ch <= 16:
-                group = GROUPS[ch - 1]
-            else:
-                continue
-            if m['notes'] == 'PADS':                    # comme les pads de DAW Pulses : note 36 = pad 1
-                pad = note - 35
-                if 1 <= pad <= 16:
-                    (st.midi_held.add if vel > 0 else st.midi_held.discard)((group, -pad))
-                    if vel > 0:
-                        notes = sound_for(st, pad)
-                        st.midi_pad_notes[pad] = (st.group, notes)
-                        for snd, n in notes:
-                            v = out_vel(st, st.group, snd, vel)
-                            if v and st.audible(st.group):
-                                play_note(st, st.group, snd, v, n)
-                        events.put(('pad_on', pad, vel))
-                    else:
-                        g0, notes = st.midi_pad_notes.pop(pad, (st.group, []))
-                        release_notes(st, g0, notes)
-                        events.put(('pad_off', pad, 0))
-                continue
-            (st.midi_held.add if vel > 0 else st.midi_held.discard)((group, note))
-            if vel > 0:                                # jouer tout de suite (comme un pad)
-                snd = st.melodic_sound()
-                v = out_vel(st, group, snd, vel)
-                if v and st.audible(group):
-                    play_note(st, group, snd, v, note)
-            else:
-                release_notes(st, group, [(st.melodic_sound(), note)])
-            events.put(('midi_note', group, note, vel))
+            midi_in_note(st, events, *args[:3])
         elif addr == '/fuzzy/proto/clock/in' and args:
             if st.midi['clock'] == 2:
                 events.put(('clock_bpm', args[0]))
@@ -2239,32 +2265,61 @@ def engine_listener(st: State, events: queue.Queue, running: threading.Event) ->
 
 
 def draw_nr_panel(st: State) -> Image.Image:
-    """Menu NOTE REPEAT / ARPEGGIATOR sur l'ecran gauche (tant qu'il est actif)."""
+    """Menu NOTE REPEAT sur l'ecran gauche ; V6s1b : page ARP du son choisi (comme l'appli)."""
+    if st.nr_page >= 1:
+        return draw_arp_page(st)
     acc = group_rgb(st)
     img = Image.new('RGB', (W, H), (10, 10, 14))
     d = ImageDraw.Draw(img)
-    title = 'ARPEGGIATOR' if st.nr_mode == 'ARP' else 'NOTE REPEAT'
-    header(d, title, 'ON  LOCK' if st.nr_lock else 'ON', acc)
+    header(d, '', '', acc)
+    softkey(d, st, 2, 'HOLD', st.arp_hold)
+    softkey(d, st, 3, 'ARP >', False)
+    d.text((10, 30), ('NOTE REPEAT' if st.nr_on else 'NOTE REPEAT (off)') + ('   LOCK' if st.nr_lock else ''),
+           font=font(16), fill='white')
     rate = NR_RATES[st.nr_rate][0]
-    d.text((240 - d.textlength(rate, font=font(44)) / 2, 40), rate, font=font(44), fill='white')
+    d.text((240 - d.textlength(rate, font=font(44)) / 2, 54), rate, font=font(44), fill='white')
     # petite frise : une barre par note sur un temps
     per_beat = NR_RATES[st.nr_rate][1]
     for k in range(int(round(per_beat * 2))):
         x = 40 + k * 400 / (per_beat * 2)
-        d.rectangle((x, 112, x + max(3, 360 / (per_beat * 2) - 6), 124),
+        d.rectangle((x, 124, x + max(3, 360 / (per_beat * 2) - 6), 136),
                     fill=acc if k % max(1, int(round(per_beat))) == 0 else shade(acc, 0.5))
-    params = [('Rate', rate), ('Mode', st.nr_mode),
-              ('Direction', ARP_DIRS[st.arp_dir] if st.nr_mode == 'ARP' else '-'),
-              ('Octaves', f'Oct {st.arp_oct:+d}' if st.arp_oct else 'Oct 0') if st.nr_mode == 'ARP'
-              else ('Octaves', '-')]
-    for k, (name, val) in enumerate(params):
-        x = k * 120
-        rounded(d, (x + 6, 150, x + 114, 236), fill=(24, 24, 32), outline=shade(acc, 0.6))
-        d.text((x + 14, 158), name, font=font(13), fill=(160, 160, 160))
-        d.text((x + 14, 190), val, font=font(18), fill='white' if val != '-' else (90, 90, 90))
+    param_box(d, 0, '1 Rate', rate, acc, y=146)
     hint = ('LOCK on: NOTE REPEAT = hide menu, it keeps running' if st.nr_lock else
-            'NOTE REPEAT again = stop    LOCK = keep running, free the screens')
-    d.text((10, 248), hint, font=font(11), fill=(150, 150, 150))
+            'NOTE REPEAT again = stop    LOCK = keep running')
+    d.text((10, 238), hint, font=font(11), fill=(150, 150, 150))
+    d.text((10, 254), 'Arp sounds are not repeated    ARP > = Arp of the chosen sound',
+           font=font(11), fill=(150, 150, 150))
+    return img
+
+
+def draw_arp_page(st: State) -> Image.Image:
+    """V6s1b : page ARP (Shift + NOTE REPEAT) : l'Arp du son choisi. Boutons 1 ARP ON / OFF,
+    2 < REPEAT, 3 HOLD, 4 STEPS > ; encodeurs 1 vitesse, 2 sens, 3 octaves, 7 pas, 8 swing."""
+    acc = group_rgb(st)
+    img = Image.new('RGB', (W, H), (10, 10, 14))
+    d = ImageDraw.Draw(img)
+    cfg = arp_cfg(st, st.group, st.sound)
+    header(d, '', '', acc)
+    softkey(d, st, 0, 'ARP ON' if cfg['on'] else 'ARP OFF', cfg['on'])
+    softkey(d, st, 1, '< REPEAT', False)
+    softkey(d, st, 2, 'HOLD', st.arp_hold)
+    softkey(d, st, 3, 'STEPS >', False)
+    title = f'ARP  SND {st.sound:02d} {st.sound_name(st.sound).upper()}'
+    f = font(16)
+    while d.textlength(title + ('   LOCK' if st.nr_lock else ''), font=f) > 460:
+        title = title[:-2] + '.'
+    d.text((10, 30), title + ('   LOCK' if st.nr_lock else ''), font=f, fill='white')
+    dim = not cfg['on']
+    vals = [('1 Rate', NR_RATES[cfg['rate']][0]), ('2 Direction', ARP_DIRS[cfg['dir']]),
+            ('3 Octaves', f"{cfg['octaves']:+d}" if cfg['octaves'] else '0')]
+    for k, (name, val) in enumerate(vals):
+        param_box(d, k, name, val, acc, y=56, dim=dim)
+    param_box(d, 0, '7 Steps', str(cfg['count']), acc, y=148, dim=dim)
+    param_box(d, 1, '8 Swing', f"{cfg['swing']}%", acc, y=148, dim=dim)
+    d.text((10, 240), 'Play this sound: its notes are arpeggiated' if cfg['on'] else 'Button 1 = Arp on for this sound',
+           font=font(11), fill=(150, 150, 150))
+    d.text((10, 256), 'Pattern notes are never arpeggiated', font=font(11), fill=(120, 120, 130))
     return img
 
 
@@ -2840,10 +2895,9 @@ def draw_right(st: State) -> Image.Image:
         d.text((240 - d.textlength(n, font=font(110)) / 2, 62), n, font=font(110), fill='white')
         d.text((240 - d.textlength('REC', font=font(14)) / 2, 206), 'REC', font=font(14), fill=(230, 60, 60))
         return img
-    if st.nr_active and not st.settings:             # Note Repeat / Arp : vitesses sur 5-8
+    if st.nr_active and not st.settings:             # Note Repeat en marche : bandeau en bas a droite
         d = ImageDraw.Draw(img)
-        title = (f'ARP {NR_RATES[st.nr_rate][0]}' if st.arp else f'REPEAT {NR_RATES[st.nr_rate][0]}') \
-            + (' L' if st.nr_lock else '')
+        title = f'REPEAT {NR_RATES[st.nr_rate][0]}' + (' L' if st.nr_lock else '')
         d.rectangle((W - 130, 230, W - 2, 252), fill=group_rgb(st))
         d.text((W - 122, 233), title, font=font(14), fill='black')
     return img
@@ -3448,17 +3502,17 @@ def handle(st: State, ev: tuple) -> None:
             if notes:
                 st.last_chord_pad = pad
                 st.held_notes[pad] = [(n, vel) for n in notes]
-                if st.recording:
+                if st.recording and not st.pad_arp.get(pad):   # V6s1b : son arpege : l'arpege enregistre
                     record(st, st.sound, notes, vel, pad)
             return
         if keyboard:                                 # pads = notes de la gamme
             note = st.pad_note(pad)
             st.held_notes[pad] = [(note, vel)]
-            if st.recording:
+            if st.recording and not st.pad_arp.get(pad):
                 record(st, st.sound, note, vel, pad)
             return
         st.sound = pad                               # pads = sons du groupe
-        if st.recording:
+        if st.recording and not st.pad_arp.get(pad):
             record(st, pad, pad_mode_note(st, pad), vel, pad)
     elif kind == 'pad_off':
         st.down.discard(ev[1])
@@ -3503,9 +3557,10 @@ def handle(st: State, ev: tuple) -> None:
                 pr_follow_pitch(st)
     elif kind == 'midi_note':                        # note recue en MIDI IN
         group, note, vel = ev[1], ev[2], ev[3]
+        arped = len(ev) > 4 and ev[4]                # V6s1b : son arpege : c'est l'arpege qui enregistre
         if vel and group == st.group:
             st.note_flash[note] = (time.monotonic() + 0.15, vel)
-            if st.recording:
+            if st.recording and not arped:
                 record(st, st.melodic_sound(), note, vel)
     elif kind == 'clock_bpm':                        # horloge MIDI recue : tempo
         st.bpm = max(40, min(240, round(ev[1])))
@@ -3542,6 +3597,9 @@ def handle(st: State, ev: tuple) -> None:
         if not pressed:
             return
         if st.settings and not st.set_confirm and settings_button(st, name):
+            return
+        if st.nr_menu and not st.settings and name.startswith('screen_'):   # V6s1b : boutons du menu NOTE REPEAT
+            nr_screen_button(st, name)
             return
         if name == 'midi_channel':                   # MIDI : ouvre SETTINGS > MIDI
             if st.settings and st.set_tab == 'MIDI' and not st.set_confirm:
@@ -3703,16 +3761,23 @@ def handle(st: State, ev: tuple) -> None:
             st.set_selected.clear()
         elif name == 'follow':                       # FOLLOW : l'affichage suit la lecture
             st.follow = not st.follow
+        elif name == 'note_repeat' and 'shift' in st.held:   # V6s1b : Shift + NOTE REPEAT : page ARP
+            if st.nr_menu:                           # du son choisi, sans allumer le REPEAT ; encore : fermer
+                st.nr_menu = False
+            else:
+                st.nr_menu, st.nr_page = True, 1
         elif name == 'note_repeat':
             if not st.nr_on:                         # 1er appui : marche + menu
                 st.nr_on = st.nr_menu = True
-                st.arp_index = 0
+                st.nr_page = 0
             elif not st.nr_menu:                     # verrouille, menu ferme : rouvrir le menu
                 st.nr_menu = True
+                st.nr_page = 0
             elif st.nr_lock:                         # menu ouvert + LOCK : fermer le menu,
                 st.nr_menu = False                   # la fonction continue
             else:                                    # menu ouvert sans LOCK : arret
                 st.nr_on = st.nr_menu = False
+                st.nr_page = 0
         elif name == 'lock':                         # LOCK : garder Note Repeat / Arp actif
             st.nr_lock = not st.nr_lock
             if st.nr_lock and st.nr_on:
@@ -3732,7 +3797,8 @@ def handle(st: State, ev: tuple) -> None:
                 st.link_held.pop(pad, None)
                 for g2, s2, n2 in linked:
                     release_notes(st, g2, [(s2, n2)])
-            st.arp_index = 0
+            arp_release_all(st)                      # V6s1b : les arpeges aussi (notes gardees par HOLD comprises) ;
+                                                     # HOLD reste allume, comme l'appli
         elif name == 'play' and 'rec' in st.held and not st.playing:   # REC tenu + PLAY : decompte
             st.recording = True
             st.countin = (time.monotonic(), 0)
@@ -3925,17 +3991,10 @@ def handle(st: State, ev: tuple) -> None:
                         h = st.pad_hue.get((st.group, p), st.group_hue[st.group])
                         st.pad_hue[(st.group, p)] = (h + n) % 16
             return
-        if st.nr_menu and i in st.nr_knobs:          # menu Note Repeat / Arp (ecran gauche)
-            n = st.nr_knobs[i].steps(ev[2])
-            if n and i == 0:
-                st.nr_rate = (st.nr_rate + n) % len(NR_RATES)
-            elif n and i == 1:
-                st.nr_mode = 'ARP' if st.nr_mode == 'REPEAT' else 'REPEAT'
-                st.arp_index = 0
-            elif n and i == 2:
-                st.arp_dir = (st.arp_dir + n) % len(ARP_DIRS)
-            elif n and i == 3:
-                st.arp_oct = max(-3, min(3, st.arp_oct + n))
+        if st.nr_menu and not st.settings:          # menu NOTE REPEAT / page ARP (ecran gauche)
+            n = st.nr_knobs[i].steps(ev[2]) if i in st.nr_knobs else 0
+            if n:
+                nr_knob(st, i, n)
             return
         if st.mixer and st.mix_fx:                   # MIXER > FX : l'encodeur du groupe choisit son effet
             n = st.mix_knobs[i].steps(ev[2])
@@ -4083,26 +4142,326 @@ def nr_interval(st: State) -> float:
     return 60 / st.bpm / NR_RATES[st.nr_rate][1]
 
 
-def arp_sequence(st: State, base: list) -> list:
-    """Ordre de lecture de l'arpegiateur selon le sens choisi et le nombre d'octaves."""
-    sign = 1 if st.arp_oct >= 0 else -1              # octaves ajoutees au-dessus ou au-dessous
-    seq = [(n + sign * 12 * o, snd, v) for o in range(abs(st.arp_oct) + 1) for n, snd, v in base]
-    seq = [x for x in seq if 0 <= x[0] <= 127]
-    seq = sorted(set(seq))
-    d = ARP_DIRS[st.arp_dir]
+# ---- V6s1b : l'Arp par son (comme DAW Pulses : NoteRepeat::pressArp / tickArp) -----------------
+# Chaque son a son arpege (cle « arp » du son dans le projet, gardee dans st.sound_arps) : allume
+# ou non, vitesse, sens, octaves, 16 pas (force, duree, transposition, ratchet, chance), nombre de
+# pas et swing. Un son dont l'Arp est allume joue ses notes tenues une par une : pads, Keyboard /
+# Chords, MIDI IN et clavier de l'ordinateur ; jamais les notes du pattern. Un « coureur » par son
+# (plusieurs sons a la fois). L'Arp passe avant le Repeat. Les notes vont au moteur, ou au MIDI OUT
+# si le groupe y est envoye (play_note), avec leur duree. HOLD (global) : les notes continuent apres
+# le relachement, jusqu'au prochain accord de ce son. En lecture, sur la grille de la mesure ; a
+# l'arret, depuis la premiere frappe.
+
+ARP_LOCK = threading.RLock()                         # coureurs : lus / changes par plusieurs fils
+ARP_STEP_DEFAULT = [1, 100, 1, 0, 1, 100]           # allume, force %, duree (0 courte, 1, 2 liee), transpo, ratchet, chance %
+ARP_MIN_RATCHET_MS = 25                              # notes de ratchet au moins a 25 ms d'ecart
+
+
+def _clamp(v: int, lo: int, hi: int) -> int:
+    return max(lo, min(hi, v))
+
+
+def _as_int(v, default: int) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def arp_rate_index(value) -> int:
+    """Vitesse de la cle « arp » : un nom (« 1/16 », V6s3), ou un ancien numero (+1)."""
+    if isinstance(value, str):
+        names = [r[0] for r in NR_RATES]
+        return names.index(value) if value in names else 5
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return _clamp(int(value) + 1, 1, len(NR_RATES) - 1)
+    return 5
+
+
+def arp_cfg(st: State, g: str, snd: int) -> dict:
+    """Reglages de l'Arp d'un son, lus comme DAW Pulses (arpFromJson) ; sans cle : par defaut."""
+    raw = st.sound_arps.get((g, snd))
+    raw = raw if isinstance(raw, dict) else {}
+    src = raw.get('steps') if isinstance(raw.get('steps'), list) else []
+    steps = []
+    for k in range(16):
+        a = src[k] if k < len(src) and isinstance(src[k], list) else []
+
+        def get(i, d, a=a):
+            return _as_int(a[i], d) if len(a) > i else d
+        steps.append([1 if get(0, 1) != 0 else 0, _clamp(get(1, 100), 10, 200), _clamp(get(2, 1), 0, 2),
+                      _clamp(get(3, 0), -24, 24), _clamp(get(4, 1), 1, 4), _clamp(get(5, 100), 0, 100)])
+    return {'on': bool(raw.get('on', False)), 'rate': arp_rate_index(raw['rate']) if 'rate' in raw else 5,
+            'dir': _clamp(_as_int(raw.get('dir', 0), 0), 0, len(ARP_DIRS) - 1),
+            'octaves': _clamp(_as_int(raw.get('octaves', 0), 0), -3, 3),
+            'count': _clamp(_as_int(raw.get('count', 16), 16), 1, 16),
+            'swing': _clamp(_as_int(raw.get('swing', 0), 0), 0, 100), 'steps': steps}
+
+
+def arp_to_json(cfg: dict) -> dict:
+    """Cle « arp » ecrite comme DAW Pulses (arpToJson) : vitesse par son nom."""
+    return {'on': bool(cfg['on']), 'rate': NR_RATES[cfg['rate']][0], 'dir': cfg['dir'], 'octaves': cfg['octaves'],
+            'count': cfg['count'], 'swing': cfg['swing'], 'steps': [list(x) for x in cfg['steps']]}
+
+
+ARP_DEFAULT_JSON = {'on': False, 'rate': '1/16', 'dir': 0, 'octaves': 0, 'count': 16, 'swing': 0,
+                    'steps': [list(ARP_STEP_DEFAULT) for _ in range(16)]}
+
+
+def arp_store(st: State, g: str, snd: int, cfg: dict) -> None:
+    """Enregistre l'Arp d'un son ; revenu au reglage par defaut : la cle disparait (comme l'appli)."""
+    js = arp_to_json(cfg)
+    if js == ARP_DEFAULT_JSON:
+        st.sound_arps.pop((g, snd), None)
+    else:
+        st.sound_arps[(g, snd)] = js
+    if not cfg['on']:                                 # Arp eteint : son arpege s'arrete
+        with ARP_LOCK:
+            st.arp_runs.pop((g, snd), None)
+
+
+def arp_on(st: State, g: str, snd: int) -> bool:
+    """Ce son arpege ses notes : Arp allume, et pas en Loop SP / Audio SP (appui = marche / arret)."""
+    raw = st.sound_arps.get((g, snd))
+    return isinstance(raw, dict) and bool(raw.get('on')) and not is_loop_sp(st, g, snd)
+
+
+def arp_target(st: State, g: str, notes: list) -> int | None:
+    """Le son dont l'arpege recoit ces notes [(son, note)] (frappe de pad), sinon None."""
+    if not notes or st.step_mode:
+        return None
+    snds = {snd for snd, _ in notes}
+    if len(snds) != 1:
+        return None
+    snd = snds.pop()
+    return snd if arp_on(st, g, snd) else None
+
+
+def arp_press(st: State, key, g: str, snd: int, notes: list) -> None:
+    """Notes [(note, force)] tenues par `key` (pad, note MIDI, touche...) : a l'arpege du son."""
+    now = time.monotonic()
+    with ARP_LOCK:
+        for gs, r in list(st.arp_runs.items()):       # la meme touche, avant sur un autre son
+            if gs != (g, snd) and r['held'].pop(key, None) is not None and not r['held']:
+                del st.arp_runs[gs]
+        r = st.arp_runs.get((g, snd))
+        if r is None:
+            r = st.arp_runs[(g, snd)] = {'held': {}, 'pending': [], 'anchor': None, 'anchor_playing': False,
+                                         'last': None, 'arp_index': 0, 'step_index': 0, 'shown': -1}
+        # HOLD : un nouvel accord, quand plus aucune touche de ce son n'est tenue, remplace les notes gardees
+        if st.arp_hold and r['held'] and not any(h['down'] for h in r['held'].values()):
+            r['held'].clear()
+        first = not r['held']
+        r['held'][key] = {'notes': list(notes), 'down': True}
+        if first:                                     # 1re note : l'arpege repart du debut
+            r['arp_index'] = r['step_index'] = 0
+            r['pending'].clear()
+            if not st.playing:                        # a l'arret : la grille part d'ici, tout de suite
+                r['anchor'], r['anchor_playing'], r['last'] = now, False, -1
+
+
+def arp_release(st: State, key) -> bool:
+    """Touche relachee : ses notes quittent l'arpege (HOLD : elles restent). True : elle y etait."""
+    was = False
+    with ARP_LOCK:
+        for gs, r in list(st.arp_runs.items()):
+            h = r['held'].get(key)
+            if h is not None:
+                was = True
+                if st.arp_hold:
+                    h['down'] = False
+                else:
+                    del r['held'][key]
+            if not r['held']:
+                del st.arp_runs[gs]
+    return was
+
+
+def arp_release_all(st: State) -> None:
+    """Shift + MUTE : tous les arpeges s'arretent (notes gardees par HOLD comprises)."""
+    with ARP_LOCK:
+        st.arp_runs.clear()
+        st.pc_arp_off.clear()
+
+
+def set_arp_hold(st: State, on: bool) -> None:
+    """HOLD (global) ; eteint : les notes relachees s'arretent. Enregistre dans fuzzy_settings.json."""
+    st.arp_hold = on
+    if not on:
+        with ARP_LOCK:
+            for gs, r in list(st.arp_runs.items()):
+                r['held'] = {k: h for k, h in r['held'].items() if h['down']}
+                if not r['held']:
+                    del st.arp_runs[gs]
+    save_settings(st)
+    st.toast = ('ARP HOLD ON' if on else 'ARP HOLD OFF', time.monotonic() + 1.5)
+
+
+def arp_shown_step(st: State, g: str, snd: int) -> int:
+    """Dernier pas joue par l'arpege de ce son (-1 : aucun) ; pour le repere de la V6s1c."""
+    with ARP_LOCK:
+        r = st.arp_runs.get((g, snd))
+        return r['shown'] if r else -1
+
+
+def arp_play(st: State, g: str, snd: int, note: int, vel: int, gate_ms: int) -> None:
+    """Une note de l'arpege : moteur ou MIDI OUT (play_note, avec sa duree) ; en REC, enregistree."""
+    v = out_vel(st, g, snd, vel)
+    if v:
+        play_note(st, g, snd, v, note, gate_ms / 1000)
+    if st.recording and st.playing and g == st.group:
+        record(st, snd, note, vel)
+
+
+def arp_sequence(cfg: dict, held: list) -> list:
+    """Ordre de lecture [(note, force)] : notes tenues triees, octaves ajoutees, sens choisi
+    (Random : tire au moment de jouer)."""
+    base = sorted(set(held))
+    oct_ = cfg['octaves']
+    sign = 1 if oct_ >= 0 else -1                     # octaves ajoutees au-dessus ou au-dessous
+    seq = [(n + sign * 12 * o, v) for o in range(abs(oct_) + 1) for n, v in base if 0 <= n + sign * 12 * o <= 127]
+    seq.sort(key=lambda x: x[0])
+    out, seen = [], set()
+    for n, v in seq:                                  # une seule fois chaque note
+        if n not in seen:
+            seen.add(n)
+            out.append((n, v))
+    d = ARP_DIRS[cfg['dir']]
     if d == 'Down':
-        seq.reverse()
-    elif d == 'Up&Down' and len(seq) > 2:
-        seq = seq + seq[-2:0:-1]
-    elif d == 'Down&Up' and len(seq) > 2:
-        rev = seq[::-1]
-        seq = rev + rev[-2:0:-1]
-    return seq
+        out.reverse()
+    elif d == 'Up&Down' and len(out) > 2:             # sans repeter les bouts
+        out = out + out[-2:0:-1]
+    elif d == 'Down&Up' and len(out) > 2:
+        rev = out[::-1]
+        out = rev + rev[-2:0:-1]
+    return out
+
+
+def arp_step(st: State, g: str, snd: int, r: dict, cfg: dict, step_ms: float, now: float) -> None:
+    """Un pas de l'arpege (comme NoteRepeat::tickArp) : pas eteint = silence, chance, force,
+    transposition, duree (courte / normale / liee), ratchet, swing (pas pairs en retard)."""
+    seq = arp_sequence(cfg, [nv for h in r['held'].values() for nv in h['notes']])
+    if not seq:
+        return
+    steps, count = cfg['steps'], cfg['count']
+    index = r['step_index'] % count
+    on, svel, length, transpose, ratchet, chance = steps[index]
+    r['step_index'] += 1
+    r['shown'] = index
+    if not on:                                        # pas eteint : un silence (la note suivante attend)
+        return
+    if chance < 100 and random.randrange(100) >= chance:
+        r['arp_index'] += 1
+        return
+    note, vel = random.choice(seq) if ARP_DIRS[cfg['dir']] == 'Random' else seq[r['arp_index'] % len(seq)]
+    r['arp_index'] += 1
+    note = _clamp(note + transpose, 0, 127)
+    vel = _clamp(vel * svel // 100, 1, 127)
+    # ratchet : jamais plus serre que 25 ms (sinon le son devient une bouillie)
+    rr = _clamp(min(ratchet, max(1, int(step_ms / ARP_MIN_RATCHET_MS))), 1, 4)
+    sub = step_ms / rr
+    gate = sub * 0.3 if length == 0 else sub * 0.8
+    if length == 2:                                   # liee : jusqu'au prochain pas allume (un peu plus)
+        gap = 1
+        if rr == 1:
+            while gap < count and not steps[(index + gap) % count][0]:
+                gap += 1
+        gate = sub * gap * 1.02
+    gate_ms = max(10, int(gate + 0.5))
+    delay = step_ms * 0.5 * cfg['swing'] / 100 if index % 2 == 1 else 0.0
+    if delay < 0.5:
+        arp_play(st, g, snd, note, vel, gate_ms)
+    else:
+        r['pending'].append((now + delay / 1000, note, vel, gate_ms))
+    for k in range(1, rr):                            # ratchet : les autres notes du pas, plus tard
+        r['pending'].append((now + (delay + sub * k) / 1000, note, vel, gate_ms))
+
+
+def arp_tick(st: State) -> None:
+    """Fil de lecture, toutes les ~1 ms : chaque arpege joue ses notes a l'heure."""
+    if not st.arp_runs and not st.pc_arp_off:
+        return
+    now = time.monotonic()
+    for note, t in list(st.pc_arp_off.items()):       # clavier de l'ordinateur : fin de la duree de note
+        if now >= t:
+            st.pc_arp_off.pop(note, None)
+            arp_release(st, ('pc', note))
+    row_sec = 60 / st.bpm / 4
+    with ARP_LOCK:
+        for (g, snd), r in list(st.arp_runs.items()):
+            cfg = arp_cfg(st, g, snd)
+            if not cfg['on']:                         # Arp eteint entre-temps (projet ouvert...)
+                del st.arp_runs[(g, snd)]
+                continue
+            step = 4 / NR_RATES[cfg['rate']][1]       # intervalle en lignes (1/16 = 1)
+            for p in sorted(x for x in r['pending'] if x[0] <= now):   # ratchet, swing
+                r['pending'].remove(p)
+                arp_play(st, g, snd, p[1], p[2], p[3])
+            if st.playing:                            # en lecture : sur la grille de la mesure
+                if not r['anchor_playing']:
+                    r['anchor_playing'], r['last'] = True, None
+                pos = st.playhead - 1 + (now - (st.next_row_time - row_sec)) / row_sec   # position en lignes
+                t = math.floor(pos / step + 1e-6)
+                # la ligne doit etre passee par l'horloge (sinon, en REC, la note serait jouee 2 fois)
+                if t != r['last'] and pos - t * step < step * 0.5 and int(t * step + 1e-6) <= st.playhead - 1:
+                    r['last'] = t
+                    arp_step(st, g, snd, r, cfg, step * row_sec * 1000, now)
+            else:
+                if r['anchor'] is None or r['anchor_playing']:   # la lecture vient de s'arreter : repart d'ici
+                    r['anchor'], r['anchor_playing'], r['last'] = now, False, -1
+                k = math.floor((now - r['anchor']) / (step * row_sec) + 1e-9)
+                if k != r['last']:
+                    r['last'] = k
+                    arp_step(st, g, snd, r, cfg, step * row_sec * 1000, now)
+
+
+def nr_screen_button(st: State, name: str) -> None:
+    """Boutons au-dessus de l'ecran gauche, menu NOTE REPEAT (comme l'appli) :
+    REPEAT : 3 HOLD, 4 ARP >  ;  ARP : 1 ARP ON / OFF, 2 < REPEAT, 3 HOLD, 4 STEPS > (V6s1c)."""
+    b = _as_int(name.split('_')[-1], 0)
+    now = time.monotonic()
+    if b == 3:
+        set_arp_hold(st, not st.arp_hold)
+    elif b == 4 and st.nr_page == 0:
+        st.nr_page = 1
+        st.toast = (f'ARP SND {st.sound:02d}', now + 1.5)
+    elif b == 4 and st.nr_page == 1:
+        st.toast = ('STEPS page: next version', now + 2)
+    elif b == 2 and st.nr_page > 0:
+        st.nr_page -= 1
+    elif b == 1 and st.nr_page == 1:
+        cfg = arp_cfg(st, st.group, st.sound)
+        cfg['on'] = not cfg['on']
+        arp_store(st, st.group, st.sound, cfg)
+        st.toast = (f"ARP {'ON' if cfg['on'] else 'OFF'}  SND {st.sound:02d}", now + 1.5)
+
+
+def nr_knob(st: State, i: int, n: int) -> None:
+    """Encodeurs du menu : REPEAT : 1 vitesse ; ARP (son choisi) : 1 vitesse, 2 sens, 3 octaves,
+    7 nombre de pas, 8 swing (comme MainWindow::nrStepsKnob)."""
+    if st.nr_page == 0:
+        if i == 0:
+            st.nr_rate = (st.nr_rate + n) % len(NR_RATES)
+        return
+    cfg = arp_cfg(st, st.group, st.sound)
+    before = arp_to_json(cfg)
+    if i == 0:
+        cfg['rate'] = _clamp(cfg['rate'] + n, 0, len(NR_RATES) - 1)
+    elif i == 1:
+        cfg['dir'] = _clamp(cfg['dir'] + n, 0, len(ARP_DIRS) - 1)
+    elif i == 2:
+        cfg['octaves'] = _clamp(cfg['octaves'] + n, -3, 3)
+    elif i == 6:
+        cfg['count'] = _clamp(cfg['count'] + n, 1, 16)
+    elif i == 7:
+        cfg['swing'] = _clamp(cfg['swing'] + 5 * n, 0, 100)
+    if arp_to_json(cfg) != before:
+        arp_store(st, st.group, st.sound, cfg)
 
 
 def repeat_tick(st: State) -> None:
-    """Note Repeat (NOTE REPEAT tenu, ou LOCK) : les pads tenus se rejouent a la vitesse
-    choisie. Arpegiateur (mode ARP) : les notes tenues jouees une par une, selon le sens."""
+    """Note Repeat (NOTE REPEAT, ou LOCK) : les pads tenus se rejouent a la vitesse choisie.
+    V6s1b : les pads dont le son a son Arp allume n'ont pas de notes ici (leur arpege les joue)."""
     if not st.nr_active or not st.held_play:
         return
     now = time.monotonic()
@@ -4125,22 +4484,6 @@ def repeat_tick(st: State) -> None:
         held = [(h[0], h[1], h[2]) for h in list(st.held_play.values())]
     except RuntimeError:                             # pad frappe pendant la lecture : au prochain tour
         return
-    if st.arp:
-        base = sorted({(n, s, v) for _, v, lst in held for s, n in lst})
-        if not base:
-            return
-        seq = arp_sequence(st, base)
-        if ARP_DIRS[st.arp_dir] == 'Random':
-            n, snd, vel = random.choice(seq)
-        else:
-            n, snd, vel = seq[st.arp_index % len(seq)]
-        st.arp_index += 1
-        v = out_vel(st, st.group, snd, vel)
-        if v:
-            play_note(st, st.group, snd, v, n, nr_interval(st) * 0.8)
-        if st.recording and st.playing:              # REC : les notes generees s'enregistrent
-            record(st, snd, n, vel)
-        return
     for t0, vel, lst in held:
         if st.playing and now - t0 < nr_interval(st) * 0.5:
             continue                                 # V6o : frappe a l'instant : il vient de sonner
@@ -4153,6 +4496,42 @@ def repeat_tick(st: State) -> None:
         if st.recording and st.playing:              # un accord reste un accord dans la case
             for snd, ns in by_sound.items():
                 record(st, snd, tuple(ns) if len(ns) > 1 else ns[0], vel)
+
+
+def live_pad_on(st: State, pad: int, vel: int, notes: list) -> None:
+    """Pad frappe (fil du lecteur, le son part TOUT DE SUITE) : notes [(son, note)] de sound_for.
+    V6s1b : si le son a son Arp allume, c'est son arpege qui joue (il passe avant le Repeat)."""
+    old = st.held_play.get(pad)
+    if old:                          # frappe sans relachement recu : on libere d'abord
+        release_notes(st, old[3], old[2])
+    # V6s1b : le son a son Arp allume : c'est son arpege qui joue (il passe avant le Repeat)
+    group = st.group
+    arp_snd = arp_target(st, group, notes)
+    st.pad_arp[pad] = arp_snd is not None
+    # le groupe est garde : la fin de note ira au bon groupe meme s'il a change
+    st.held_play[pad] = (time.monotonic(), vel, [] if arp_snd else notes, group)
+    if arp_snd:
+        arp_press(st, ('pad', pad), group, arp_snd, [(n, vel) for _, n in notes])
+        notes = []
+    elif st.nr_active and notes:
+        st.nr_next = time.monotonic() + nr_interval(st)
+    linked = []
+    for snd, note in notes:
+        v = out_vel(st, st.group, snd, vel)
+        if v:
+            linked += play_note(st, st.group, snd, v, note)   # moteur, ou MIDI OUT
+    if linked:
+        st.link_held[pad] = linked
+
+
+def live_pad_off(st: State, pad: int) -> None:
+    """Pad relache : fin de ses notes, de ses sons lies ; V6s1b : ses notes quittent l'arpege."""
+    held = st.held_play.pop(pad, None)
+    if held:
+        release_notes(st, held[3], held[2])
+    arp_release(st, ('pad', pad))  # V6s1b : ses notes quittent l'arpege (sauf HOLD)
+    for g2, s2, n2 in st.link_held.pop(pad, []):   # sons lies tenus
+        release_notes(st, g2, [(s2, n2)])
 
 
 def tap_tempo(st: State) -> None:
@@ -5954,7 +6333,7 @@ def button_frame(st: State) -> bytes:
               'screen_1': st.settings and st.set_tab == SET_TABS[0],
               'screen_2': (st.set_tab == SET_TABS[1]) if st.settings else (st.mixer and st.mix_fx),
               'screen_4': (st.set_tab == SET_TABS[3]) if st.settings else (st.mixer and st.mix_pan),
-              'note_repeat': st.nr_active, 'lock': st.nr_lock,
+              'note_repeat': st.nr_active or st.nr_menu, 'lock': st.nr_lock,
               'tap': st.metro or st.countin is not None,
               'screen_5': st.arranger_mode and st.arr_on,
               'screen_6': st.right_view == 'keyboard' and st.pc['keys'] and not st.settings}
@@ -6314,7 +6693,7 @@ def main() -> int:
                     # Lecture simple de l'etat, sans attendre le verrou (pris pendant le dessin)
                     notes = sound_for(st, ev[1])
                     sp = [(snd, n) for snd, n in notes if is_loop_sp(st, st.group, snd)]
-                    if sp and len(notes) == 1 and not st.arp:   # Loop SP : un appui = marche / arret
+                    if sp and len(notes) == 1:       # Loop SP : un appui = marche / arret (jamais d'Arp)
                         snd, note = sp[0]
                         key = (st.group, snd, note)          # clavier : chaque note a sa boucle
                         if key in st.sp_latched:
@@ -6328,32 +6707,9 @@ def main() -> int:
                                 play_note(st, st.group, snd, v, note, -0.001)   # -1 ms : Loop SP
                         events.put(ev)
                         continue
-                    old = st.held_play.get(ev[1])
-                    if old and not st.arp:           # frappe sans relachement recu : on libere d'abord
-                        release_notes(st, old[3], old[2])
-                    # le groupe est garde : la fin de note ira au bon groupe meme s'il a change
-                    st.held_play[ev[1]] = (time.monotonic(), ev[2], notes, st.group)
-                    if st.arp and notes:                 # Arp : c'est l'arpegiateur qui joue
-                        if len(st.held_play) == 1:
-                            st.arp_index = 0
-                        st.nr_next = min(st.nr_next, time.monotonic()) if len(st.held_play) > 1 \
-                            else time.monotonic()
-                        notes = []
-                    elif st.nr_active and notes:
-                        st.nr_next = time.monotonic() + nr_interval(st)
-                    linked = []
-                    for snd, note in notes:
-                        v = out_vel(st, st.group, snd, ev[2])
-                        if v:
-                            linked += play_note(st, st.group, snd, v, note)   # moteur, ou MIDI OUT
-                    if linked:
-                        st.link_held[ev[1]] = linked
+                    live_pad_on(st, ev[1], ev[2], notes)
                 elif ev[0] == 'pad_off':
-                    held = st.held_play.pop(ev[1], None)
-                    if held and not st.arp:
-                        release_notes(st, held[3], held[2])
-                    for g2, s2, n2 in st.link_held.pop(ev[1], []):   # sons lies tenus
-                        release_notes(st, g2, [(s2, n2)])
+                    live_pad_off(st, ev[1])
                     if not dec.down and not st.held_play and not st.midi_held:
                         # plus aucun pad tenu : filet de securite, aucune note jouee en
                         # direct ne doit rester tenue (fins de note perdues quand on joue vite)
@@ -6366,6 +6722,7 @@ def main() -> int:
                 if tick(st):
                     events.put(('redraw',))
                 repeat_tick(st)
+                arp_tick(st)                         # V6s1b : les arpeges des sons
                 sync_sound_volumes(st)               # 08/12 : volume des sons
             time.sleep(0.001)
 

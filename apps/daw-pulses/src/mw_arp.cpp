@@ -16,7 +16,10 @@ void MainWindow::setNoteRepeat (bool on)
     refreshRepeatButton();
     toast (on ? QString ("REPEAT %1").arg (NoteRepeat::rateName (noteRepeat->rate)) : QString ("NOTE REPEAT OFF"));
     if (maschine)
+    {
+        maschine->updateLights();                    // V6s1b : voyants NOTE REPEAT / LOCK
         maschine->updateScreens();
+    }
 }
 
 // Comme le pilote : 1er appui = marche + menu ; menu ouvert sans LOCK = arret ; avec LOCK :
@@ -44,7 +47,10 @@ void MainWindow::noteRepeatButton()
     }
     refreshRepeatButton();
     if (maschine)
+    {
+        maschine->updateLights();                    // V6s1b : voyants NOTE REPEAT / LOCK
         maschine->updateScreens();
+    }
 }
 
 // V6s : Shift + NOTE REPEAT : la page ARP du son choisi, sans allumer le REPEAT ; encore : fermer
@@ -78,7 +84,10 @@ void MainWindow::noteRepeatLock()
     toast (noteRepeat->lock ? "NOTE REPEAT LOCK" : "NOTE REPEAT UNLOCK");
     refreshRepeatButton();
     if (maschine)
+    {
+        maschine->updateLights();                    // V6s1b : voyants NOTE REPEAT / LOCK
         maschine->updateScreens();
+    }
 }
 
 void MainWindow::nrKnob (int index, int delta)

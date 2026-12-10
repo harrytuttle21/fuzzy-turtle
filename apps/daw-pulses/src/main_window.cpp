@@ -1064,6 +1064,10 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         l.setButton ("tempo", fc::Shade::Dim);
         l.setButton ("shift", fc::Shade::Dim);
         l.setButton ("step", stepMode ? fc::Shade::Bright : fc::Shade::Dim);   // lot 4
+        // V6s1b (10/12) : NOTE REPEAT et LOCK, comme le pilote : NOTE REPEAT doux au repos, vif quand le
+        // Repeat tourne ou que le menu (REPEAT / ARP) est ouvert ; LOCK seulement quand le Repeat tourne
+        l.setButton ("note_repeat", noteRepeat->on || noteRepeat->menu ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("lock", ! noteRepeat->on ? fc::Shade::Off : noteRepeat->lock ? fc::Shade::Bright : fc::Shade::Dim);
         // lot 7 (09/12) : SELECT eclaire quand SELECT + pad a une fonction (Keyboard, Chords, STEP,
         // vue Song) ; vif quand il est tenu
         l.setButton ("select", selectHeld ? fc::Shade::Bright

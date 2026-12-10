@@ -358,6 +358,7 @@ void MainWindow::loadMidi()
     midiChannel = s.value ("midi/channel", 0).toInt();
     for (int g = 0; g < kGroups; ++g)
         engine->setMidiOutChannel (g, s.value (QString ("midi/outCh%1").arg (g), 0).toInt());
+    refreshInstruments();                            // V6s1b : un groupe au MIDI OUT joue meme ses sons vides
     midiMap.clear();
     for (const QString& line : s.value ("midi/learn").toStringList())
     {
@@ -427,7 +428,13 @@ void MainWindow::onMidiNote (int channel, int note, int velocity)
     }
     else
     {
-        playNote (note, std::max (1, velocity), down);
+        // V6s1b : son avec Arp : la note va a son arpege, comme le clavier de l'ecran (playKey) ;
+        // la fin de note suit meme si l'Arp a ete eteint entre-temps. Loop SP : jamais d'Arp (comme le pilote)
+        if ((down && noteRepeat->arpOn (currentSoundIndex()) && ! state.latchedMode (state.group, state.sound))
+            || (! down && arpKeys.contains (note)))
+            playKey (note, std::max (1, velocity), down, false);
+        else
+            playNote (note, std::max (1, velocity), down);
         if (keyboardView)
             keyboardView->setActive (note, down);
     }
@@ -604,6 +611,8 @@ QWidget* MainWindow::prefMidi()
         {
             engine->setMidiOutChannel (g, ch->currentIndex());
             QSettings().setValue (QString ("midi/outCh%1").arg (g), ch->currentIndex());
+            refreshInstruments();                    // V6s1b : sons du groupe jouables (ou plus) ; pads a jour
+            refreshAll();
         });
         auto* label = new QLabel (groupName (g));
         label->setStyleSheet (QString ("color: %1; font-weight: bold;").arg (groupColor (g).name()));
