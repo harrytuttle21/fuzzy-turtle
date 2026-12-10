@@ -122,6 +122,13 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         QMetaObject::invokeMethod (this, [this] { noteRepeatLock(); }, Qt::QueuedConnection);
         return;
     }
+    if (name == "screen_1")                          // V6s1e : bouton 1 (PICK) tenu sur la page STEPS
+        QMetaObject::invokeMethod (this, [this, down]
+        {
+            nrPickHeld = down && noteRepeat->menu && nrPage == 2;
+            if (maschine)
+                maschine->updateScreens();
+        }, Qt::QueuedConnection);
     if (down && noteRepeat->menu && name.startsWith ("screen_"))   // V6s : boutons du menu (ARP ON, pages, HOLD)
     {
         QMetaObject::invokeMethod (this, [this, name] { nrScreenButton (name); }, Qt::QueuedConnection);

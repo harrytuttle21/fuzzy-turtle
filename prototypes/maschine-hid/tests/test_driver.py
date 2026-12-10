@@ -753,8 +753,9 @@ class DriverTest(unittest.TestCase):
         press(st, 'note_repeat')                                # Shift + NOTE REPEAT encore : fermer
         m.handle(st, ('button', 'shift', False))
         self.assertFalse(st.nr_menu)
-        press(st, 'note_repeat')                                # NOTE REPEAT : page REPEAT, en marche
-        self.assertEqual((st.nr_on, st.nr_menu, st.nr_page), (True, True, 0))
+        press(st, 'note_repeat')                                # NOTE REPEAT : en marche ; V6s1d : le son 3
+        self.assertEqual((st.nr_on, st.nr_menu, st.nr_page), (True, True, 1))   # a son Arp : page ARP
+        press(st, 'screen_2')                                   # < REPEAT
         st.sound = 4                                            # un autre son : la page suit
         press(st, 'screen_4')
         self.assertFalse(m.arp_cfg(st, 'A', 4)['on'])
@@ -780,6 +781,230 @@ class DriverTest(unittest.TestCase):
         st.playhead, st.next_row_time = 6, clk.t + dur          # ligne suivante
         m.arp_tick(st)
         self.assertEqual(len(self.hits()), 2)
+
+    # ---- V6s1c : page STEPS, RANDOM, annuler / refaire, repere ARP -----------------------------
+    def open_steps(self, snd=3):
+        st = self.st
+        st.sound = snd
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'note_repeat')
+        m.handle(st, ('button', 'shift', False))
+        press(st, 'screen_4')                                   # STEPS >
+        self.assertEqual(st.nr_page, 2)
+
+    def test_v6s1c_steps_page_pads(self):
+        """Page STEPS : un pad tape choisit le pas et l'allume / l'eteint ; tenu + encodeur : on
+        regle sans inverser ; les pads ne jouent pas et n'enregistrent rien ; images."""
+        st = self.st
+        self.arp_on('A', 3)
+        self.open_steps(3)
+        st.recording = True
+        before = [row[:] for row in st.grid]
+        self.assertEqual(m.sound_for(st, 5), [])                # le lecteur ne joue rien
+        m.handle(st, ('pad_on', 5, 100))
+        m.handle(st, ('pad_off', 5, 0))
+        self.assertEqual(st.nr_step, 4)
+        self.assertEqual(m.arp_cfg(st, 'A', 3)['steps'][4][0], 0)   # pas 5 eteint
+        self.assertEqual(st.grid, before)                       # rien d'enregistre
+        self.assertEqual(st.sound, 3)                           # le son choisi ne change pas
+        m.handle(st, ('pad_on', 7, 100))
+        m.handle(st, ('knob', 1, 30))                           # force +5 %
+        m.handle(st, ('knob', 2, 40))                           # duree +1 (liee)
+        m.handle(st, ('knob', 3, -40))                          # transpo -1
+        m.handle(st, ('knob', 4, 40))                           # ratchet 2
+        m.handle(st, ('knob', 5, -30))                          # chance -5 %
+        m.handle(st, ('pad_off', 7, 0))
+        self.assertEqual(m.arp_cfg(st, 'A', 3)['steps'][6], [1, 105, 2, -1, 2, 95])   # reste allume
+        for _ in range(60):                                     # bornes
+            m.handle(st, ('knob', 1, 30))
+            m.handle(st, ('knob', 2, 40))
+        step = m.arp_cfg(st, 'A', 3)['steps'][6]
+        self.assertEqual((step[1], step[2]), (200, 2))
+        m.handle(st, ('knob', 7, -30 * 6))                      # encodeur 7 : nombre de pas (-6)
+        self.assertEqual(m.arp_cfg(st, 'A', 3)['count'], 10)
+        OUT.mkdir(exist_ok=True)
+        m.draw_left(st).save(OUT / 'v6s1c_steps.png')
+        frame = m.led_frame(st)                                 # voyants : pas choisi vif, eteint 0
+        dim, bright = m.hue_pair(st.group_hue['A'])
+        self.assertEqual(frame, m.pad_led_frame({p: bright if p == 7 else 0 if p in (5,) or p > 10 else dim
+                                                 for p in range(1, 17)}))
+        press(st, 'screen_2')                                   # < ARP
+        self.assertEqual(st.nr_page, 1)
+
+    def test_v6s1c_random_like_app(self):
+        """RANDOM : pas 1 joue, au moins la moitie des pas, transpositions dans la gamme du groupe,
+        valeurs dans les bornes ; vitesse, sens, octaves et nombre de pas ne changent pas."""
+        import random as rnd
+        st = self.st
+        degrees = {d % 12 for d in st.scale()[1]}
+        trans = m.arp_scale_transposes(st)
+        self.assertTrue(trans and all(d % 12 in degrees and d != 0 and -12 <= d <= 12 for d in trans))
+        for seed in range(40):
+            cfg = m.arp_cfg(st, 'A', 3)
+            cfg.update(count=8, rate=2, dir=3, octaves=1)
+            m.arp_randomize(cfg, trans, rnd.Random(seed))
+            steps = cfg['steps']
+            self.assertEqual(steps[0][0], 1)
+            self.assertGreaterEqual(sum(steps[k][0] for k in range(8)), 4)
+            for on, vel, length, tr, ratchet, chance in steps:
+                self.assertTrue(10 <= vel <= 200 and 0 <= length <= 2 and 1 <= ratchet <= 4 and 0 <= chance <= 100)
+                self.assertTrue(tr == 0 or tr in trans)
+            self.assertEqual((cfg['count'], cfg['rate'], cfg['dir'], cfg['octaves']), (8, 2, 3, 1))
+        self.arp_on('A', 3)
+        self.open_steps(3)
+        press(self.st, 'screen_4')                              # RANDOM
+        self.assertNotEqual(self.st.sound_arps[('A', 3)]['steps'], [[1, 100, 1, 0, 1, 100]] * 16)
+        self.assertTrue(self.st.sound_arps[('A', 3)]['on'])
+
+    def test_v6s1c_undo_redo(self):
+        """Shift + pad 1 / 2 (pages ARP et STEPS) : annuler / refaire RANDOM, un pas, l'Arp allume ;
+        des tours d'encodeur rapproches = une seule etape."""
+        clk = self.clock()
+        st = self.st
+        self.open_steps(3)
+        press(st, 'screen_2')                                   # page ARP
+        press(st, 'screen_1')                                   # ARP ON (etape 1)
+        self.assertTrue(m.arp_cfg(st, 'A', 3)['on'])
+        clk.t += 2
+        for _ in range(3):                                      # 3 crans rapproches (etape 2)
+            m.handle(st, ('knob', 2, 40))
+            clk.t += 0.1
+        self.assertEqual(m.arp_cfg(st, 'A', 3)['dir'], 3)
+        clk.t += 2
+        press(st, 'screen_4')                                   # STEPS
+        press(st, 'screen_4')                                   # RANDOM (etape 3)
+        randomized = st.sound_arps[('A', 3)]
+        shift_pad = lambda pad: (m.handle(st, ('button', 'shift', True)), m.handle(st, ('pad_on', pad, 100)),
+                                 m.handle(st, ('pad_off', pad, 0)), m.handle(st, ('button', 'shift', False)))
+        shift_pad(1)
+        self.assertEqual(m.arp_cfg(st, 'A', 3)['steps'], [[1, 100, 1, 0, 1, 100]] * 16)
+        self.assertEqual(m.arp_cfg(st, 'A', 3)['dir'], 3)
+        shift_pad(1)
+        self.assertEqual(m.arp_cfg(st, 'A', 3)['dir'], 0)       # les 3 crans d'un coup
+        shift_pad(1)
+        self.assertNotIn(('A', 3), st.sound_arps)               # Arp eteint, cle partie
+        shift_pad(2)
+        shift_pad(2)
+        shift_pad(2)
+        self.assertEqual(st.sound_arps[('A', 3)], randomized)
+        self.assertEqual(st.nr_step_held, None)                 # Shift + pad n'a pas touche aux pas
+
+    def test_v6s1c_arp_marker(self):
+        """Repere ARP sur la case du son (ecran gauche, Pad mode)."""
+        st = self.st
+        plain = m.draw_left(st)
+        self.arp_on('A', 6)
+        marked = m.draw_left(st)
+        OUT.mkdir(exist_ok=True)
+        marked.save(OUT / 'v6s1c_marker.png')
+        from PIL import ImageChops
+        box = ImageChops.difference(plain.convert('RGB'), marked.convert('RGB')).getbbox()
+        self.assertIsNotNone(box)
+        x, y = 8 + 1 * 117, 34 + 2 * 34                         # pad 6 : 2e colonne, 3e ligne
+        self.assertTrue(x < box[0] and box[2] <= x + 111 and y <= box[1] and box[3] <= y + 29, box)
+
+    # ---- V6s1d : NOTE REPEAT ouvre la page ARP ; Pad mode : le son choisi reste -----------------
+    def test_v6s1d_note_repeat_opens_arp_page(self):
+        """Son choisi avec Arp : NOTE REPEAT allume le Repeat et ouvre la page ARP (aussi a la
+        reouverture apres LOCK) ; sans Arp : page REPEAT, comme avant."""
+        st = self.st
+        st.sound = 4
+        press(st, 'note_repeat')
+        self.assertEqual((st.nr_on, st.nr_menu, st.nr_page), (True, True, 0))
+        press(st, 'note_repeat')                                # 2e appui : arret
+        self.assertFalse(st.nr_on)
+        self.arp_on('A', 4)
+        press(st, 'note_repeat')
+        self.assertEqual((st.nr_on, st.nr_menu, st.nr_page), (True, True, 1))
+        press(st, 'screen_2')                                   # < REPEAT
+        self.assertEqual(st.nr_page, 0)
+        press(st, 'lock')                                       # LOCK : menu ferme, il tourne
+        self.assertFalse(st.nr_menu)
+        press(st, 'note_repeat')                                # rouvrir : page ARP
+        self.assertEqual((st.nr_on, st.nr_menu, st.nr_page), (True, True, 1))
+
+    def test_v6s1d_pad_mode_keeps_chosen_sound(self):
+        """Pad mode, page ARP ouverte : un pad joue son son sans changer le son choisi ;
+        SELECT + pad change le son (sans jouer) ; SELECT allume ; page fermee : comme avant."""
+        st = self.st
+        self.arp_on('A', 3)
+        st.sound = 3
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'note_repeat')                                # page ARP du son 3
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual(st.nr_page, 1)
+        notes = m.sound_for(st, 5)
+        self.assertEqual(notes, [(5, m.pad_mode_note(st, 5))])  # le pad 5 joue le son 5
+        m.live_pad_on(st, 5, 100, notes)
+        m.handle(st, ('pad_on', 5, 100))
+        m.live_pad_off(st, 5)
+        m.handle(st, ('pad_off', 5, 0))
+        self.assertEqual([h[1] for h in m.SOUND.sent if h[0] == 'hit'], [5])
+        self.assertEqual(st.sound, 3)                           # le son choisi reste
+        self.assertNotEqual(m.button_frame(st)[1 + m.BUTTON_SLOTS['select']], 0)   # SELECT allume
+        m.handle(st, ('button', 'select', True))
+        self.assertEqual(m.sound_for(st, 6), [])                # SELECT + pad : ne joue pas
+        m.handle(st, ('pad_on', 6, 100))
+        m.handle(st, ('pad_off', 6, 0))
+        m.handle(st, ('button', 'select', False))
+        self.assertEqual(st.sound, 6)                           # ... et choisit le son 6
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'note_repeat')                                # fermer la page
+        m.handle(st, ('button', 'shift', False))
+        self.assertFalse(st.nr_menu)
+        m.handle(st, ('pad_on', 7, 100))
+        m.handle(st, ('pad_off', 7, 0))
+        self.assertEqual(st.sound, 7)                           # page fermee : comme avant
+
+    # ---- V6s1e : PICK + pad (choisir un pas sans l'inverser), SELECT + pad sur la page STEPS -----
+    def test_v6s1e_pick_keeps_step_and_hold(self):
+        """Page STEPS, HOLD : bouton 1 (PICK) tenu + pad : le pas est choisi sans etre eteint, et
+        l'arpege tenu garde tous ses pas ; pad seul : allume / eteint, comme avant ; images."""
+        clk = self.clock()
+        st = self.st
+        st.bpm, st.sound, st.right_view = 120, 5, 'keyboard'
+        self.arp_on('A', 5, count=4)
+        m.set_arp_hold(st, True)
+        for p in (1, 3):
+            m.live_pad_on(st, p, 100, m.sound_for(st, p))
+            m.handle(st, ('pad_on', p, 100))
+        for p in (1, 3):
+            m.live_pad_off(st, p)
+            m.handle(st, ('pad_off', p, 0))
+        self.open_steps(5)
+        m.handle(st, ('button', 'screen_1', True))              # PICK tenu
+        self.assertNotEqual(m.button_frame(st)[1 + m.BUTTON_SLOTS['screen_1']], 0)
+        OUT.mkdir(exist_ok=True)
+        m.draw_left(st).save(OUT / 'v6s1e_pick.png')
+        m.handle(st, ('pad_on', 2, 100))
+        m.handle(st, ('pad_off', 2, 0))
+        m.handle(st, ('button', 'screen_1', False))
+        self.assertEqual(st.nr_step, 1)                         # pas 2 choisi
+        self.assertEqual(m.arp_cfg(st, 'A', 5)['steps'][1][0], 1)   # ... et toujours allume
+        m.SOUND.sent.clear()
+        self.run_arp(clk, 1.0)
+        self.assertEqual(len(self.hits()), 8)                   # 8 pas en 1 s : aucun trou
+        m.handle(st, ('knob', 1, 30))                           # les encodeurs reglent le pas 2
+        self.assertEqual(m.arp_cfg(st, 'A', 5)['steps'][1][1], 105)
+        m.handle(st, ('pad_on', 2, 100))                        # pad seul : eteint, comme avant
+        m.handle(st, ('pad_off', 2, 0))
+        self.assertEqual(m.arp_cfg(st, 'A', 5)['steps'][1][0], 0)
+
+    def test_v6s1e_select_pad_on_steps_page(self):
+        """Page STEPS : SELECT + pad choisit le son (la page suit), sans toucher aux pas ; SELECT allume."""
+        st = self.st
+        self.arp_on('A', 3)
+        self.open_steps(3)
+        self.assertNotEqual(m.button_frame(st)[1 + m.BUTTON_SLOTS['select']], 0)
+        steps = m.arp_cfg(st, 'A', 3)['steps']
+        m.handle(st, ('button', 'select', True))
+        self.assertEqual(m.sound_for(st, 6), [])
+        m.handle(st, ('pad_on', 6, 100))
+        m.handle(st, ('pad_off', 6, 0))
+        m.handle(st, ('button', 'select', False))
+        self.assertEqual(st.sound, 6)
+        self.assertEqual(m.arp_cfg(st, 'A', 3)['steps'], steps)
+        self.assertEqual(st.nr_page, 2)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

@@ -414,10 +414,12 @@ private:
     void refreshArpPanel();
     void setArpHold (bool on);
     // V6p : page STEPS du menu Note Repeat sur la Maschine (16 pads = 16 pas)
+    bool arpPageOpen() const;                       // V6s1d : page ARP ou STEPS ouverte (menu NOTE REPEAT)
     int nrPage = 0;                                  // V6s : menu NOTE REPEAT : 0 REPEAT, 1 ARP (son choisi), 2 STEPS
     int nrStep = 0;                                  // pas choisi (0-15)
     int nrStepHeld = -1;                             // pad tenu (pas), -1 aucun
     bool nrStepTurned = false;                       // un encodeur a tourne pendant qu'il etait tenu
+    bool nrPickHeld = false;                         // V6s1e : bouton 1 (PICK) tenu sur la page STEPS : pad = choisir le pas
     std::array<int, 8> nrStepAcc {};
     void nrStepsKnob (int index, int delta);
     void nrStepPad (int pad, bool down);

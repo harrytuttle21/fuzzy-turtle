@@ -936,7 +936,9 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         }
         loopDialogPad (pad, down);
         pads->flash (pad, down);
-        if (down && ! padKeyboard)                   // KEYBOARD / CHORDS : le son joue reste le meme
+        // KEYBOARD / CHORDS : le son joue reste le meme ; V6s1d : page ARP / STEPS ouverte aussi
+        // (on regle l'Arp de ce son : SELECT + pad pour en changer)
+        if (down && ! padKeyboard && ! arpPageOpen())
             selectSound (pad);
         maschine->updateLights();
     });
@@ -1068,10 +1070,9 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         // Repeat tourne ou que le menu (REPEAT / ARP) est ouvert ; LOCK seulement quand le Repeat tourne
         l.setButton ("note_repeat", noteRepeat->on || noteRepeat->menu ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("lock", ! noteRepeat->on ? fc::Shade::Off : noteRepeat->lock ? fc::Shade::Bright : fc::Shade::Dim);
-        // lot 7 (09/12) : SELECT eclaire quand SELECT + pad a une fonction (Keyboard, Chords, STEP,
-        // vue Song) ; vif quand il est tenu
+        // lot 7 (09/12) : SELECT eclaire quand SELECT + pad a une fonction ; vif quand il est tenu
         l.setButton ("select", selectHeld ? fc::Shade::Bright
-                               : padKeyboard || stepMode || shown (songView) ? fc::Shade::Dim : fc::Shade::Off);
+                               : fc::Shade::Dim);   // V6s1e : SELECT + pad choisit le son dans tous les modes
         if (stepMode)
         {
             l.setButton ("nav_prev", fc::Shade::Dim);
@@ -2076,8 +2077,9 @@ void MainWindow::playPad (int pad, int velocity, bool down)
         return;
     // V6p : page STEPS du menu Note Repeat : les pads choisissent / allument les pas (le relachement
     // d'un pad frappe avant d'ouvrir la page reste un relachement de note)
+    // V6s1e : SELECT + pad y choisit le son (plus bas), comme dans tous les modes
     static std::array<bool, 17> stepPadDown {};
-    if ((down && noteRepeat->menu && nrPage == 2) || (! down && stepPadDown[(size_t) pad]))
+    if ((down && noteRepeat->menu && nrPage == 2 && ! selectHeld) || (! down && stepPadDown[(size_t) pad]))
     {
         stepPadDown[(size_t) pad] = down;
         QMetaObject::invokeMethod (this, [this, pad, down] { nrStepPad (pad, down); }, Qt::QueuedConnection);
@@ -2144,7 +2146,7 @@ void MainWindow::playPad (int pad, int velocity, bool down)
         }
         // vue Song (ARRANGER) : SELECT + pad = ajouter la scene. 09/12 : pas en KEYBOARD / CHORDS,
         // ou SELECT + pad choisit toujours le son (l'onglet Songs visible ne doit pas l'empecher)
-        if (arrangerMode && selectHeld && ! padKeyboard)
+        if (arrangerMode && selectHeld && ! padKeyboard && ! arpPageOpen())
         {
             QMetaObject::invokeMethod (this, [this, pad]
             {
@@ -2152,7 +2154,10 @@ void MainWindow::playPad (int pad, int velocity, bool down)
             }, Qt::QueuedConnection);
             return;
         }
-        if (padKeyboard && selectHeld)               // V6f1 : SELECT + pad = choisir le son du pad, sans jouer (09/12 : aussi Songs devant)
+        // V6f1 : SELECT + pad = choisir le son du pad, sans jouer (09/12 : aussi Songs devant) ;
+        // V6s1e : dans tous les modes, comme le pilote (Pad mode, pages ARP / STEPS compris) ;
+        // seule exception : la vue Song en Pad mode (au-dessus : ajouter la scene)
+        if (selectHeld)
         {
             padSelectOnly[(size_t) pad] = true;      // son relachement ne joue rien non plus
             QMetaObject::invokeMethod (this, [this, pad]

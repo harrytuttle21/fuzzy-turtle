@@ -44,8 +44,8 @@ FT_TEST_MAIN ("lot7_keyboard_test", {
     ft::check (w->padChords && w->state.sound == 1, QString ("Chords : son %1").arg (w->state.sound.load()));
     ft::press (*w, "pad_mode");
 
-    ft::section ("SELECT eclaire en Keyboard (vif quand tenu), eteint en Pad mode");
-    ft::check (buttonLight (*w, "select") == 0, "Pad mode : SELECT eteint");
+    ft::section ("SELECT eclaire en Keyboard (vif quand tenu) ; V6s1e : aussi en Pad mode (SELECT + pad = son)");
+    ft::check (buttonLight (*w, "select") != 0, "Pad mode : SELECT allume (V6s1e : avant, eteint)");
     ft::press (*w, "keyboard");
     const uint8_t dim = buttonLight (*w, "select");
     ft::check (dim != 0, QString ("Keyboard : SELECT allume (%1)").arg (dim));
