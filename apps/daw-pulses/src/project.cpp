@@ -449,6 +449,14 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             so["locked"] = true;                     // meme cle que le pilote
         if (sc.color >= 0)
             so["color"] = sc.color;                  // couleur choisie (l'app)
+        if (sc.hasFx())                              // V6t : effets de la scene (meme cle que le pilote)
+        {
+            QJsonObject fx;
+            for (int c = 0; c < seq::kSceneFxChains; ++c)
+                if (sc.fx[(size_t) c] != seq::kFxKeep)
+                    fx[c < session::kGroups ? key (c) : QStringLiteral ("MASTER")] = sc.fx[(size_t) c] == seq::kFxOff ? "off" : "on";
+            so["fx"] = fx;
+        }
         scenes.append (so);
     }
     d["scenes"] = scenes;
@@ -729,6 +737,12 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         {
             const QJsonValue v = combo[key (g)];
             sc.pattern[(size_t) g] = v.isDouble() ? std::clamp (v.toInt(), -1, seq::kPatternSlots - 1) : seq::kFree;
+        }
+        const QJsonObject fx = sd["fx"].toObject();  // V6t : « off » / « on » ; absent : inchange
+        for (int c = 0; c < seq::kSceneFxChains; ++c)
+        {
+            const QString v = fx[c < session::kGroups ? key (c) : QStringLiteral ("MASTER")].toString();
+            sc.fx[(size_t) c] = v == "off" ? seq::kFxOff : v == "on" ? seq::kFxOn : seq::kFxKeep;
         }
         sequencer.setScene (i, sc);
     }

@@ -1168,5 +1168,95 @@ class DriverTest(unittest.TestCase):
         m.handle(st, ('button', 'shift', False))
         self.assertIsNone(st.grid[st.cursor][4])
 
+    # ---- V6t : effets par scene -------------------------------------------------------------
+    def two_scenes(self):
+        """Scene 1 : pattern 1 de A ; scene 2 : pattern 2 de A, effets A coupes, MASTER ON."""
+        st = self.st
+        st.patterns['A'][1] = m.new_pattern(16)
+        st.scenes[0] = {g: None for g in m.GROUPS}
+        st.scenes[0]['A'] = 0
+        st.scenes[1] = {g: None for g in m.GROUPS}
+        st.scenes[1]['A'] = 1
+        st.scene_fx[1] = {'A': True, 'MASTER': False}
+
+    def test_v6t_scene_fx_project(self):
+        """Cle « fx » de la scene (format de l'appli) : lue, ecrite, gardee ; sans reglage : pas de cle."""
+        self.two_scenes()
+        st2, data = self.save_and_load('FXS')
+        by = {sc['index']: sc for sc in data['scenes']}
+        self.assertEqual(by[1]['fx'], {'A': 'off', 'MASTER': 'on'})
+        self.assertNotIn('fx', by[0])
+        self.assertEqual(st2.scene_fx[1], {'A': True, 'MASTER': False})
+        self.assertIsNone(st2.scene_fx[0])
+        path = self.tmp / 'FXS.fuzzy' / 'project.json'             # projet de l'appli : cle inconnue filtree
+        data['scenes'][1]['fx'] = {'B': 'off', 'ZZ': 'off', 'C': 'maybe'}
+        path.write_text(json.dumps(data))
+        st3 = m.State()
+        m.load_project(st3, 'FXS')
+        self.assertEqual(st3.scene_fx[1], {'B': True})
+
+    def test_v6t_scene_fx_applied_when_stopped(self):
+        """A l'arret : la scene lancee regle tout de suite les boutons FX ; sans reglage : rien ne change."""
+        self.two_scenes()
+        st = self.st
+        st.fx_off['B'] = True
+        m.launch_scene(st, 1)
+        self.assertTrue(st.fx_off['A'])
+        self.assertFalse(st.fx_off['MASTER'])
+        self.assertTrue(st.fx_off['B'])                          # voie non reglee : inchangee
+        st.fx_off['A'] = False
+        m.launch_scene(st, 0)                                    # scene sans reglage
+        self.assertFalse(st.fx_off['A'])
+
+    def test_v6t_scene_fx_applied_when_patterns_start(self):
+        """En lecture : pas avant que les patterns de la scene partent (fin du pattern en cours)."""
+        clk = self.clock()
+        self.two_scenes()
+        st = self.st
+        st.bpm = 120
+        st.playing, st.next_row_time = True, clk.t
+        m.launch_scene(st, 0)
+        for _ in range(300):                                     # quelques lignes
+            m.tick(st)
+            clk.t += 0.01
+        m.launch_scene(st, 1)                                    # en attente de la fin du pattern
+        self.assertTrue(st.pat_queue)
+        self.assertFalse(st.fx_off['A'])
+        applied_at = None
+        for _ in range(400):                                     # 16 lignes a 120 BPM = 2 s
+            m.tick(st)
+            if st.fx_off['A'] and applied_at is None:
+                applied_at = (bool(st.pat_queue), st.pat_index['A'])
+            clk.t += 0.01
+        self.assertEqual(applied_at, (False, 1))                 # applique quand le pattern 2 part
+
+    def test_v6t_scene_fx_song_and_copy(self):
+        """Morceau : chaque entree applique sa scene ; copier / coller / dupliquer / effacer une scene :
+        ses effets suivent ; repere FX a l'ecran."""
+        self.two_scenes()
+        st = self.st
+        st.arrangement = [{'scene': 1, 'repeats': 1}]
+        st.arr_pos = 0
+        m.arr_start_entry(st)
+        self.assertTrue(st.fx_off['A'])
+        st.scene_current = 1                                     # copier S2, coller dans S5
+        m.scene_function(st, 11)
+        st.scene_current = 4
+        st.scenes[4] = {g: None for g in m.GROUPS}
+        m.scene_function(st, 12)
+        self.assertEqual(st.scene_fx[4], {'A': True, 'MASTER': False})
+        st.scene_current = 1                                     # DUPLICATE + pad 8 : S2 -> S8
+        st.held.add('duplicate')
+        m.scene_pad(st, 8)
+        st.held.discard('duplicate')
+        self.assertEqual(st.scene_fx[7], {'A': True, 'MASTER': False})
+        st.held.add('erase')                                     # ERASE + pad 8
+        m.scene_pad(st, 8)
+        st.held.discard('erase')
+        self.assertIsNone(st.scene_fx[7])
+        st.scene_mode = True
+        OUT.mkdir(exist_ok=True)
+        m.draw_left(st).save(OUT / 'v6t_scenes.png')
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

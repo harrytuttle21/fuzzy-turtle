@@ -138,6 +138,8 @@ private:
     // Effets en insert (V5b, mixer_fx.cpp) : 4 par groupe et 4 sur le master, dans le Mixer
     void connectFx();                                // signaux du Mixer et du moteur
     void syncFx (bool all = false);                  // envoie au moteur les effets qui ont change
+    void applySceneFx (int scene);                   // V6t : boutons FX des voies reglees par la scene
+    int sceneFxSeen = 0;                             // V6t : departs de scene deja traites (sceneStartCount)
     void chooseFx (int chain, int slot);             // liste des effets coches (Settings > Plugins)
     void fxMenu (int chain, int slot, const QPoint& where);
     void setFx (int chain, int slot, const QString& file);

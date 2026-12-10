@@ -128,8 +128,21 @@ void SceneGridView::paintEvent (QPaintEvent*)
             label += " " + QString::fromStdString (s.name);
         else if (! s.used)
             label += " +";
-        g.drawText (r.adjusted (6, 2, s.used ? -20 : -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
-                    g.fontMetrics().elidedText (label, Qt::ElideRight, (int) r.width() - (s.used ? 26 : 10)));
+        const int fxW = s.used && s.hasFx() ? 18 : 0;   // V6t : repere « FX » a gauche du cadenas
+        g.drawText (r.adjusted (6, 2, s.used ? -20 - fxW : -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                    g.fontMetrics().elidedText (label, Qt::ElideRight, (int) r.width() - (s.used ? 26 + fxW : 10)));
+        if (fxW)
+        {
+            const QFont keep = g.font();
+            QFont tiny = keep;
+            tiny.setPixelSize (9);
+            tiny.setBold (true);
+            g.setFont (tiny);
+            g.setPen (QColor (110, 210, 200));
+            const QRectF lr0 = lockRect (i);
+            g.drawText (QRectF (lr0.left() - fxW, r.top(), fxW, r.height()), Qt::AlignCenter, QStringLiteral ("FX"));
+            g.setFont (keep);
+        }
         if (s.used)                                  // cadenas : ferme en couleur, ouvert en gris (clic = changer)
         {
             const QRectF lr = lockRect (i);

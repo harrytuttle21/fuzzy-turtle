@@ -641,6 +641,8 @@ class State:
         self.scene_knobs = {0: Knob(40)}
         self.scene_names = [''] * PAT_SLOTS
         self.scene_locked: set[int] = set()       # scenes verrouillees (cadenas) : se lancent, ne changent plus
+        self.scene_fx: list = [None] * PAT_SLOTS  # V6t : effets de la scene : {voie (A.., MASTER): coupee ?}
+        self.scene_fx_pending: int | None = None  # V6t : scene lancee en lecture, en attente de ses patterns
         self.scene_grid = False                  # SCENE GRID (bouton 7 en mode SCENE), comme DAW Pulses
         self.grid_scene = 0                      # la derniere scene choisie dans la grille
         self.name_edit = None                    # nom en cours d'edition : ('pattern', g, i) / ('scene', i)
@@ -2621,7 +2623,8 @@ def draw_scenes(st: State, half: int) -> Image.Image:
 
             def centered(txt, ty, f):
                 d.text((x + 55 - d.textlength(txt, font=f) / 2, ty), txt, font=f, fill=ink)
-            centered(f'S{idx + 1:02d}' + (' LOCK' if sc and idx in st.scene_locked else ''), y + 5, font(15))
+            centered(f'S{idx + 1:02d}' + (' LOCK' if sc and idx in st.scene_locked else '')
+                     + (' FX' if sc and st.scene_fx[idx] else ''), y + 5, font(15))   # V6t : effets regles
             if sc and st.scene_names[idx]:
                 centered(st.scene_names[idx], y + 26, font(12))   # nom court
             elif sc:                                   # groupes dont le pattern n'est pas le 1er
@@ -4886,6 +4889,9 @@ def reset_playback(st: State) -> None:
         else:
             apply_pattern(st, g, idx)
     st.pat_queue.clear()
+    if st.scene_fx_pending is not None:              # V6t : la scene en attente demarre ici
+        apply_scene_fx(st, st.scene_fx_pending)
+        st.scene_fx_pending = None
     for g in GROUPS:
         st.pat_start[g] = 0
 
@@ -5105,16 +5111,17 @@ def scene_function(st: State, pad: int) -> None:
         st.toast = (f'{label} is locked', now + 2)
         return
     if pad == 11 and st.scenes[cur]:
-        st.clip_scene = (dict(st.scenes[cur]), st.scene_names[cur])
+        st.clip_scene = (dict(st.scenes[cur]), st.scene_names[cur], dict(st.scene_fx[cur] or {}))   # V6t : + effets
         st.toast = (f'{label} copied', now + 2)
     elif pad == 12:
         if not st.clip_scene:
             st.toast = ('Nothing to paste (Shift + pad 11 = copy)', now + 2)
             return
         st.scenes[cur], st.scene_names[cur] = dict(st.clip_scene[0]), st.clip_scene[1]
+        st.scene_fx[cur] = dict(st.clip_scene[2]) if len(st.clip_scene) > 2 and st.clip_scene[2] else None
         st.toast = (f'Pasted into {label}', now + 2)
     elif pad == 9:
-        st.scenes[cur], st.scene_names[cur] = None, ''
+        st.scenes[cur], st.scene_names[cur], st.scene_fx[cur] = None, '', None
         st.scene_current = None
         st.toast = (f'{label} cleared', now + 2)
 
@@ -5192,7 +5199,9 @@ def project_data(st: State) -> dict:
                                             and st.fx_off[sound_chain(g, s)] else {})}
                                 for s in range(1, 17)}}
     scenes = [{'index': i, 'name': st.scene_names[i], 'groups': sc,
-               **({'locked': True} if i in st.scene_locked else {})}
+               **({'locked': True} if i in st.scene_locked else {}),
+               **({'fx': {c: 'off' if off else 'on' for c, off in st.scene_fx[i].items()}}   # V6t
+                  if st.scene_fx[i] else {})}
               for i, sc in enumerate(st.scenes) if sc]
     return {'format': 'fuzzy-proto', 'version': PROJECT_VERSION, 'name': st.project_name,
             'bpm': st.bpm, 'swing': st.swing, 'master': st.master, 'linked': sorted(st.linked),
@@ -5215,7 +5224,7 @@ TOP_KEYS = {'format', 'version', 'name', 'bpm', 'swing', 'master', 'linked', 'gr
 GROUP_KEYS = {'patterns', 'current', 'off', 'name', 'fx', 'fx_off', 'volume', 'pan', 'key', 'kit', 'sounds', 'pad_shift'}
 SOUND_KEYS = {'volume', 'params', 'envelope', 'sample', 'name', 'arp', 'loop', 'reverse', 'polyphony',
               'links', 'cuts', 'synth', 'fx', 'fx_off'}
-SCENE_KEYS = {'index', 'name', 'groups', 'locked'}
+SCENE_KEYS = {'index', 'name', 'groups', 'locked', 'fx'}   # V6t : fx
 PATTERN_KEYS = {'index', 'name', 'length', 'cells'}
 
 
@@ -5446,11 +5455,13 @@ def load_project(st: State, name: str) -> None:
     st.scenes = [None] * PAT_SLOTS
     st.scene_names = [''] * PAT_SLOTS
     st.scene_locked = set()
+    st.scene_fx, st.scene_fx_pending = [None] * PAT_SLOTS, None
     for sd in data.get('scenes', []):
         st.scenes[sd['index']] = dict(sd.get('groups', {}))
         st.scene_names[sd['index']] = sd.get('name', '')
         if sd.get('locked'):
             st.scene_locked.add(sd['index'])
+        st.scene_fx[sd['index']] = read_scene_fx(sd.get('fx'))   # V6t
     st.scene_current = None
     st.arrangement = [{'scene': int(e['scene']), 'repeats': float(e.get('repeats', 1)),
                        **({'bars': float(e['bars'])} if e.get('bars') else {})}
@@ -5481,6 +5492,7 @@ def new_project(st: State) -> None:
     st.scenes = [None] * PAT_SLOTS
     st.scene_names = [''] * PAT_SLOTS
     st.scene_locked = set()
+    st.scene_fx, st.scene_fx_pending = [None] * PAT_SLOTS, None   # V6t
     st.scene_current = None
     st.arrangement, st.arr_on, st.arr_sel = [], False, 0
     st.project_raw = {}                              # 08/12 : rien a garder d'un autre projet
@@ -5657,6 +5669,8 @@ def arr_start_entry(st: State) -> None:
             apply_pattern(st, g, p)
     if sc:
         st.scene_current = entry['scene']
+        st.scene_fx_pending = None
+        apply_scene_fx(st, entry['scene'])           # V6t : morceau : la scene de l'entree demarre
     st.arr_len = entry_rows(st, entry)
     st.arr_rows = 0
 
@@ -6137,11 +6151,35 @@ def current_combo(st: State) -> dict:
 
 def launch_scene(st: State, idx: int) -> None:
     """Chaque groupe passe au pattern de la scene (en lecture : a la fin de son pattern).
-    Un groupe LIBRE (None) garde le pattern qu'il joue : pratique en live."""
+    Un groupe LIBRE (None) garde le pattern qu'il joue : pratique en live.
+    V6t : ses effets s'appliquent quand elle demarre vraiment : a l'arret, tout de suite ; en
+    lecture, quand plus aucun pattern n'attend (comme DAW Pulses)."""
     for g, p in st.scenes[idx].items():
         if p is not None:
             select_pattern(st, g, p)
     st.scene_current = idx
+    if st.playing and st.pat_queue:
+        st.scene_fx_pending = idx
+    else:
+        st.scene_fx_pending = None
+        apply_scene_fx(st, idx)
+
+
+def read_scene_fx(raw) -> dict | None:
+    """V6t : cle « fx » d'une scene : {voie: 'off' / 'on'} -> {voie: coupee ?} ; voies : groupes, MASTER."""
+    if not isinstance(raw, dict):
+        return None
+    out = {c: v == 'off' for c, v in raw.items() if (c in GROUPS or c == 'MASTER') and v in ('off', 'on')}
+    return out or None
+
+
+def apply_scene_fx(st: State, idx: int | None) -> None:
+    """V6t : la scene regle le bouton FX (toute la chaine) des voies qu'elle a gardees, comme si on les
+    appuyait ; l'etat reste ensuite. Sans reglage : rien ne change. L'envoi au moteur suit (fx_off)."""
+    if idx is None or not (0 <= idx < PAT_SLOTS) or not st.scene_fx[idx]:
+        return
+    for c, off in st.scene_fx[idx].items():
+        st.fx_off[c] = off
 
 
 def grid_scene_pad(st: State, pad: int) -> None:
@@ -6203,7 +6241,8 @@ def draw_scene_grid(st: State, half: int) -> Image.Image:
         else:
             rounded(d, (x, y, x + 55, y + 20), outline=(50, 50, 60), r=4)
         ink = 'black' if idx == si else ('white' if st.scenes[idx] else (90, 90, 100))
-        txt = ('>' if idx == st.scene_current else '') + f'S{idx + 1}' + ('*' if idx in st.scene_locked else '')
+        txt = ('>' if idx == st.scene_current else '') + f'S{idx + 1}' + ('*' if idx in st.scene_locked else '') \
+            + ('FX' if st.scenes[idx] and st.scene_fx[idx] else '')   # V6t : effets regles
         d.text((x + 28 - d.textlength(txt, font=font(12)) / 2, y + 3), txt, font=font(12), fill=ink)
     bank = GROUPS[8:] if st.group.endswith('2') else GROUPS[:8]
     for c in range(4):                               # 4 groupes par ecran
@@ -6259,12 +6298,14 @@ def scene_pad(st: State, pad: int) -> None:
     if 'erase' in st.held:
         st.scenes[idx] = None
         st.scene_names[idx] = ''
+        st.scene_fx[idx] = None                      # V6t
         if st.scene_current == idx:
             st.scene_current = None
     elif 'duplicate' in st.held:
         if st.scene_current is not None and st.scenes[st.scene_current]:
             st.scenes[idx] = dict(st.scenes[st.scene_current])
             st.scene_names[idx] = st.scene_names[st.scene_current]
+            st.scene_fx[idx] = dict(st.scene_fx[st.scene_current]) if st.scene_fx[st.scene_current] else None   # V6t
             st.scene_current = idx
     elif st.scenes[idx] is None or 'select' in st.held:   # vide, ou SELECT + pad : remplacer
         old = st.scenes[idx] or {}
@@ -6433,6 +6474,9 @@ def tick(st: State) -> bool:
                 else:
                     apply_pattern(st, g, nxt)
                 row = 0
+                if st.scene_fx_pending is not None and not st.pat_queue:   # V6t : la scene est partie
+                    apply_scene_fx(st, st.scene_fx_pending)
+                    st.scene_fx_pending = None
             if not st.audible(g) or g in st.pat_off:    # groupe sans pattern : silence
                 continue
             dur = 60 / st.bpm / 4
