@@ -2440,6 +2440,7 @@ def draw_left(st: State) -> Image.Image:
     else:
         left_header(d, st, f'FUZZY TURTLE  {st.group} {st.group_names[st.group]}'.rstrip(), f'{st.bpm} BPM')
     f = font(13)
+    shifted = shift_labels(st) if 'shift' in st.held else {}   # V6s1g
     for i in range(16):
         pad = 13 + i % 4 - 4 * (i // 4)            # pad 13 en haut a gauche, comme sur la Maschine
         x, y = 8 + (i % 4) * 117, 34 + (i // 4) * 34
@@ -2451,7 +2452,11 @@ def draw_left(st: State) -> Image.Image:
         tag = ' M' if (st.group, pad) in st.sound_muted else ' S' if (st.group, pad) in st.sound_solo else ''
         # Numero du pad petit en haut a gauche ; nom du sample centre, sur toute la case
         d.text((x + 3, y + 1), f'{pad:02d}', font=font(9), fill=(60, 60, 60) if chosen else (120, 120, 130))
-        if not melodic and arp_cfg_on(st, st.group, pad):   # V6s1c : repere ARP, en haut a droite
+        sname = shifted.get(pad)                     # V6s1g : Shift tenu : sa fonction, a la place du repere ARP
+        if sname:
+            d.text((x + 107 - d.textlength(sname, font=font(9)), y + 1), sname, font=font(9),
+                   fill=(60, 50, 20) if chosen or (melodic and lit) else (235, 190, 110))
+        elif not melodic and arp_cfg_on(st, st.group, pad):   # V6s1c : repere ARP, en haut a droite
             d.text((x + 107 - d.textlength('ARP', font=font(9)), y + 1), 'ARP', font=font(9),
                    fill=(20, 20, 20) if chosen else (140, 200, 255))
         if melodic:                                  # V6f1 : note (Keyboard) ou accord (Chords) du pad
@@ -2469,6 +2474,9 @@ def draw_left(st: State) -> Image.Image:
                 d.rectangle((x, y, x + 110, y + 28), outline=acc, width=2)
             d.text((x + 3, y + 1), f'{pad:02d}', font=font(9),   # numero du pad, petit, en haut a gauche
                    fill=(60, 60, 60) if lit else (120, 120, 130))
+            if sname:                                # V6s1g : la fonction Shift (le cadre noir l'avait effacee)
+                d.text((x + 107 - d.textlength(sname, font=font(9)), y + 1), sname, font=font(9),
+                       fill=(60, 50, 20) if lit else (235, 190, 110))
             box = d.textbbox((0, 0), label, font=fm)  # centre dans la case, en largeur et en hauteur
             d.text((x + 55 - (box[0] + box[2]) / 2, y + 14 - (box[1] + box[3]) / 2), label, font=fm,
                    fill='black' if lit else (80, 80, 90) if empty else acc if tonic else 'white')
@@ -2488,7 +2496,7 @@ def draw_left(st: State) -> Image.Image:
         d.rectangle((x + 10, 198, x + 10 + round(100 * vals[i] / 127), 208), fill=acc)
     d.text((10, 222), f'Sound : {st.sound:02d} {st.sound_name(st.sound)}', font=font(15), fill=acc)
     state = ('REC ' if st.recording else '') + ('PLAY' if st.playing else 'STOP')
-    d.text((10, 248), f'{state}   {info}Shift+pad = clear', font=font(12), fill=(140, 140, 140))
+    d.text((10, 248), f'{state}   {info}hold Shift = pad functions', font=font(12), fill=(140, 140, 140))
     toast_box(st, d, acc)                            # courts messages (octave, Shift + pad...)
     tempo_overlay(st, d)
     return img
@@ -3181,6 +3189,28 @@ def sound_for(st: State, pad: int) -> list:
     return [(pad, pad_mode_note(st, pad))]
 
 
+SHIFT_NAMES = {1: 'UNDO', 2: 'REDO', 3: 'UNDO', 4: 'REDO', 5: 'QUANT', 6: 'Q 50%', 7: 'NUDGE <',
+               8: 'NUDGE >', 9: 'CLEAR', 11: 'COPY', 12: 'PASTE', 13: '-1 ST', 14: '+1 ST', 15: '-1 OCT',
+               16: '+1 OCT'}
+
+
+def shift_labels(st: State) -> dict:
+    """V6s1g : fonction Shift de chaque pad dans le mode en cours (petite etiquette en haut a droite
+    des cases de l'ecran gauche, tant que Shift est tenu). Pad 10 : aucune."""
+    if st.nr_menu and st.nr_page >= 1:
+        return {p: SHIFT_NAMES[p] for p in (1, 2, 3, 4)}
+    if st.pattern_mode or st.scene_mode or st.arranger_mode or st.settings or st.file_mode or st.plugin_mode:
+        return {}
+    if st.step_mode:
+        return {p: SHIFT_NAMES[p] if p <= 4 else 'TRACK' for p in range(1, 17)}
+    names = dict(SHIFT_NAMES)
+    if st.melodic():
+        names.update({13: 'ROOT -', 14: 'ROOT +', 15: 'OCT -', 16: 'OCT +'})
+    elif st.playing and not st.events_mode:           # Pad mode en lecture : transposer les pads (lot 6)
+        names.update({13: 'PADS -1', 14: 'PADS +1', 15: 'PADS -12', 16: 'PADS +12'})
+    return names
+
+
 def shift_label(n: int) -> str:
     """Transposition lisible : 12 -> 'Oct +1', 14 -> 'Oct +1 +2', -3 -> '-3'."""
     octs = int(n / 12)
@@ -3472,8 +3502,9 @@ def handle(st: State, ev: tuple) -> None:
                 st.set_selected ^= {pad}
             return
         if st.nr_menu and st.nr_page >= 1:           # V6s1c : pages ARP et STEPS
-            if 'shift' in st.held and pad in (1, 2): # Shift + pad 1 / 2 : annuler / refaire l'Arp
-                arp_undo(st, redo=pad == 2)
+            if 'shift' in st.held:                   # V6s1g : Shift + pad 1 / 3 annuler, 2 / 4 refaire l'Arp ;
+                if pad <= 4:                         # les autres Shift + pad ne font rien sur ces pages
+                    arp_undo(st, redo=pad in (2, 4))
                 return
             if st.nr_page == 2 and 'select' in st.held:   # V6s1e : SELECT + pad = choisir le son (partout)
                 st.sound = pad
@@ -3568,8 +3599,12 @@ def handle(st: State, ev: tuple) -> None:
             st.toast = (f'Pads {shift_label(st.pad_shift)}' if st.pad_shift else 'Pads: original pitch',
                         time.monotonic() + 0.8)
             return
-        if ('shift' in st.held and not st.playing and pad in (5, 6, 7, 8, 9, 11, 12, 13, 14, 15, 16)
-                and (st.tracker16 or kb_tracker(st) or st.events_mode or not keyboard)):
+        if 'shift' in st.held and pad == 10:         # V6s1g : Shift + pad 10 ne fait rien (comme l'appli ;
+            return                                   # avant : effacait la note de la piste 10)
+        # V6s1g : comme l'appli, en Pad mode, Keyboard / Chords (avec ou sans tracker), a l'arret ou en
+        # lecture : 5 / 6 Quantize, 7 / 8 Nudge, 9 Clear, 11 Copy, 12 Paste ; 13-16 demi-ton / octave de la
+        # note (en Keyboard / Chords : tonalite / octave, plus bas)
+        if 'shift' in st.held and (pad in (5, 6, 7, 8, 9, 11, 12) or (pad >= 13 and not keyboard)):
             track_function(st, pad)                  # serigraphie MK3, sur la piste choisie
             return
         if keyboard and 'shift' in st.held and pad >= 13:   # comme serigraphie sur la MK3

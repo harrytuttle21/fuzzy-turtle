@@ -1092,5 +1092,81 @@ class DriverTest(unittest.TestCase):
         self.assertIn(('A', 3), st.arp_runs)
         self.assertTrue(self.rep_hits(clk, 0.5))
 
+    # ---- V6s1g : fonctions Shift affichees sur les pads ; alignements de Shift + pad -----------
+    def test_v6s1g_shift_labels_by_mode(self):
+        """Etiquettes selon le mode ; Shift tenu : sur l'ecran gauche, a la place du repere ARP ;
+        relache : le repere revient ; images."""
+        st = self.st
+        lab = m.shift_labels(st)                                # Pad mode, a l'arret
+        self.assertEqual((lab[1], lab[2], lab[5], lab[9], lab[11], lab[13], lab[16]),
+                         ('UNDO', 'REDO', 'QUANT', 'CLEAR', 'COPY', '-1 ST', '+1 OCT'))
+        self.assertNotIn(10, lab)
+        st.playing = True
+        self.assertEqual(m.shift_labels(st)[13], 'PADS -1')     # pilote : Pad mode en lecture
+        st.playing = False
+        st.right_view = 'keyboard'
+        self.assertEqual([m.shift_labels(st)[p] for p in (13, 14, 15, 16)], ['ROOT -', 'ROOT +', 'OCT -', 'OCT +'])
+        st.right_view = 'tracker'
+        st.step_mode = True
+        self.assertEqual((m.shift_labels(st)[3], m.shift_labels(st)[7]), ('UNDO', 'TRACK'))
+        st.step_mode = False
+        st.nr_menu, st.nr_page = True, 2
+        self.assertEqual(m.shift_labels(st), {1: 'UNDO', 2: 'REDO', 3: 'UNDO', 4: 'REDO'})
+        st.nr_menu, st.nr_page = False, 0
+        st.pattern_mode = True
+        self.assertEqual(m.shift_labels(st), {})
+        st.pattern_mode = False
+        self.arp_on('A', 3)
+        plain = m.draw_left(st).convert('RGB')
+        m.handle(st, ('button', 'shift', True))
+        shifted = m.draw_left(st).convert('RGB')
+        OUT.mkdir(exist_ok=True)
+        shifted.save(OUT / 'v6s1g_shift_pad_mode.png')
+        st.right_view = 'keyboard'
+        m.draw_left(st).save(OUT / 'v6s1g_shift_keyboard.png')
+        st.right_view = 'tracker'
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual(list(m.draw_left(st).convert('RGB').getdata()), list(plain.getdata()))   # ARP revient
+        self.assertNotEqual(list(shifted.getdata()), list(plain.getdata()))
+
+    def test_v6s1g_shift_pad_alignments(self):
+        """Shift + pad 10 : rien ; pages ARP / STEPS : 3 / 4 = annuler / refaire l'Arp, les autres
+        rien ; Keyboard sans tracker : Shift + pad 9 = CLEAR de la piste (comme l'appli), plus
+        d'effacement par Shift + pad 1-12."""
+        st = self.st
+        st.grid[st.cursor][9] = (60, 100)
+        m.handle(st, ('button', 'shift', True))
+        m.handle(st, ('pad_on', 10, 100))
+        m.handle(st, ('pad_off', 10, 0))
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual(st.grid[st.cursor][9], (60, 100))      # pad 10 : la note reste
+        self.open_steps(3)
+        press(st, 'screen_4')                                   # RANDOM (une etape d'annulation)
+        changed = st.sound_arps[('A', 3)]
+        m.handle(st, ('button', 'shift', True))
+        for pad in (6, 7, 12):                                  # les autres Shift + pad : rien
+            m.handle(st, ('pad_on', pad, 100))
+            m.handle(st, ('pad_off', pad, 0))
+        self.assertEqual(st.sound_arps[('A', 3)], changed)
+        m.handle(st, ('pad_on', 3, 100))                        # 3 : annuler
+        m.handle(st, ('pad_off', 3, 0))
+        self.assertNotIn(('A', 3), st.sound_arps)
+        m.handle(st, ('pad_on', 4, 100))                        # 4 : refaire
+        m.handle(st, ('pad_off', 4, 0))
+        self.assertEqual(st.sound_arps[('A', 3)], changed)
+        m.handle(st, ('button', 'shift', False))
+        st.nr_menu, st.nr_page = False, 0
+        st.right_view, st.sound = 'keyboard', 5
+        self.assertFalse(m.kb_tracker(st) or st.tracker16)
+        st.grid[st.cursor][4] = (64, 100)
+        m.handle(st, ('button', 'shift', True))
+        m.handle(st, ('pad_on', 11, 100))                       # Shift + pad 11 : COPY (ne modifie rien)
+        m.handle(st, ('pad_off', 11, 0))
+        self.assertEqual(st.grid[st.cursor][4], (64, 100))      # avant : Shift + pad 5-12 effacait la note
+        m.handle(st, ('pad_on', 9, 100))                        # Shift + pad 9 : CLEAR de la piste 5
+        m.handle(st, ('pad_off', 9, 0))
+        m.handle(st, ('button', 'shift', False))
+        self.assertIsNone(st.grid[st.cursor][4])
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
