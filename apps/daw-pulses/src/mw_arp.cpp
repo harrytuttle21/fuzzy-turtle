@@ -660,9 +660,15 @@ void MainWindow::paintArpSteps (fc::Canvas& left) const
         left.fillRect (x, top, 26, h, fc::Rgb { 22, 22, 26 });
         const int bh = std::max (3, h * s.velocity / 200);
         left.fillRect (x + 3, top + h - bh, 20, bh, ! inside ? out : s.on ? on : off);
-        if (s.ratchet > 1)                            // ratchet : petits traits
-            for (int r = 1; r < s.ratchet; ++r)
-                left.fillRect (x + 3, top + h - bh + r * 5, 20, 1, fc::kBlack);
+        if (s.ratchet > 1)                            // V6s1e : ratchet ecrit « x2 » dans le bas de la barre (ou
+        {                                             // au-dessus si elle est courte) ; avant : des traits noirs
+            const std::string rt = "x" + std::to_string (s.ratchet);   // qui la faisaient paraitre cassee
+            const int tx = x + 13 - fc::Canvas::textWidth (rt) / 2;
+            if (bh >= 18)
+                left.text (tx, top + h - 17, rt, fc::kBlack);
+            else
+                left.text (tx, top + h - bh - 17, rt, fc::Rgb { 220, 220, 230 });
+        }
         if (k == nrStep)                              // pas choisi : cadre blanc
         {
             left.fillRect (x, top - 3, 26, 2, fc::kWhite);

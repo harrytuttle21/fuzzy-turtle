@@ -1006,5 +1006,91 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(m.arp_cfg(st, 'A', 3)['steps'], steps)
         self.assertEqual(st.nr_page, 2)
 
+    def test_v6s1e_ratchet_bar_is_solid(self):
+        """Page STEPS : un pas avec ratchet garde une barre pleine (avant : des traits noirs la
+        coupaient en petits rectangles) ; le ratchet s'ecrit « x2 » ; image."""
+        st = self.st
+        st.sound = 3
+        steps = [[1, 100, 1, 0, 1, 100] for _ in range(16)]
+        steps[1][4], steps[2][4], steps[3] = 2, 3, [1, 20, 1, 0, 4, 100]   # pas 4 : barre courte
+        self.arp_on('A', 3, count=8, steps=steps)
+        st.nr_menu, st.nr_page, st.nr_step = True, 2, 15
+        img = m.draw_left(st).convert('RGB')
+        OUT.mkdir(exist_ok=True)
+        img.save(OUT / 'v6s1e_ratchet.png')
+        acc = m.group_rgb(st)
+        top, h = 58, 78
+        for k in (1, 2):                                        # bord gauche de la barre : rouge du haut en bas
+            x, bh = k * 30 + 2 + 4, h * 100 // 200
+            col = [img.getpixel((x, y)) for y in range(top + h - bh, top + h)]
+            self.assertTrue(all(c == tuple(acc) for c in col), f'pas {k + 1} : barre coupee')
+
+    # ---- V6s1f : HOLD vaut aussi pour le Repeat ------------------------------------------------
+    def rep_hits(self, clk, seconds):
+        m.SOUND.sent.clear()
+        for _ in range(int(seconds * 1000)):
+            m.repeat_tick(self.st)
+            m.arp_tick(self.st)
+            clk.t += 0.001
+        return [h[1] for h in m.SOUND.sent if h[0] == 'hit']
+
+    def pad_tap(self, pad, down=True, up=True):
+        st = self.st
+        if down:
+            m.live_pad_on(st, pad, 100, m.sound_for(st, pad))
+            m.handle(st, ('pad_on', pad, 100))
+        if up:
+            m.live_pad_off(st, pad)
+            m.handle(st, ('pad_off', pad, 0))
+
+    def test_v6s1f_hold_keeps_repeat(self):
+        """Repeat + HOLD : un pad relache continue de se repeter ; une frappe sans pad tenu remplace ;
+        deux pads tenus ensemble sont gardes ensemble ; HOLD eteint, NOTE REPEAT arrete, Shift + MUTE :
+        arret ; sans HOLD : arret au relachement (comme avant)."""
+        clk = self.clock()
+        st = self.st
+        st.bpm = 120
+        press(st, 'note_repeat')                                # Repeat en marche (page REPEAT)
+        self.pad_tap(5, up=False)
+        self.pad_tap(5, down=False)
+        self.assertEqual(self.rep_hits(clk, 0.5), [])           # sans HOLD : arret, comme avant
+        m.set_arp_hold(st, True)
+        self.pad_tap(5)
+        self.assertEqual(set(self.rep_hits(clk, 0.5)), {5})      # relache : se repete encore
+        self.pad_tap(6)                                         # aucun pad tenu : remplace
+        self.assertEqual(set(self.rep_hits(clk, 0.5)), {6})
+        self.pad_tap(7, up=False)                               # 7 et 8 tenus ensemble
+        self.pad_tap(8, up=False)
+        self.pad_tap(7, down=False)
+        self.pad_tap(8, down=False)
+        self.assertEqual(set(self.rep_hits(clk, 0.5)), {7, 8})
+        m.set_arp_hold(st, False)                               # HOLD eteint : arret
+        self.assertEqual(self.rep_hits(clk, 0.5), [])
+        m.set_arp_hold(st, True)
+        self.pad_tap(9)
+        m.handle(st, ('button', 'shift', True))                 # Shift + MUTE : arret
+        press(st, 'mute')
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual(self.rep_hits(clk, 0.5), [])
+        self.assertTrue(st.arp_hold)
+        self.pad_tap(10)
+        press(st, 'note_repeat')                                # NOTE REPEAT : arret
+        self.assertFalse(st.nr_on)
+        self.assertEqual(self.rep_hits(clk, 0.5), [])
+        self.assertFalse(st.rep_hold)
+
+    def test_v6s1f_hold_repeat_and_arp_sound(self):
+        """Repeat + HOLD avec un son a Arp : l'arpege est garde par son coureur, pas par le Repeat."""
+        clk = self.clock()
+        st = self.st
+        st.bpm = 120
+        self.arp_on('A', 3)
+        press(st, 'note_repeat')
+        m.set_arp_hold(st, True)
+        self.pad_tap(3)
+        self.assertNotIn(3, st.rep_hold)
+        self.assertIn(('A', 3), st.arp_runs)
+        self.assertTrue(self.rep_hits(clk, 0.5))
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

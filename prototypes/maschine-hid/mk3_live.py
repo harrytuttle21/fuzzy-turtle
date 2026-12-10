@@ -98,7 +98,8 @@ Modes, comme sur Maschine :
                 l'ordinateur), avec ses 16 pas, meme sans Repeat ; il passe avant le Repeat.
                 Groupe envoye au MIDI OUT : l'arpege part vers le synthe externe. Jamais les
                 notes du pattern. HOLD : les notes continuent apres le relachement, jusqu'au
-                prochain accord. Shift + MUTE arrete tout (HOLD reste allume).
+                prochain accord ; V6s1f : HOLD vaut aussi pour le Repeat (un pad relache continue
+                de se repeter). Shift + MUTE arrete tout (HOLD reste allume).
                 Page STEPS (V6s1c) : un pad = un pas (appui = allume / eteint ; tenu + encodeurs
                 1-5 = force, duree, transpo, ratchet, chance) ; bouton 1 PICK tenu + pad = choisir
                 le pas sans l'inverser (V6s1e) ; 2 < ARP, 3 HOLD, 4 RANDOM (regles de l'appli).
@@ -728,6 +729,7 @@ class State:
         self.arp_runs: dict = {}                     # V6s1b : (groupe, son) -> arpege en cours (voir arp_press)
         self.pc_arp_off: dict = {}                   # V6s1b : clavier de l'ordinateur : note -> heure du relachement
         self.pad_arp: dict = {}                      # V6s1b : pad -> sa derniere frappe est allee a l'Arp (pas de REC direct)
+        self.rep_hold: dict = {}                     # V6s1f : HOLD + Repeat : pads relaches qui se repetent encore
         self.nr_step = 0                             # V6s1c : page STEPS : pas choisi (0-15), regle par les encodeurs 1-5
         self.nr_step_held: int | None = None         # V6s1c : pad tenu sur la page STEPS
         self.nr_step_turned = False                  # V6s1c : pad tenu + encodeur : on regle, on n'inverse pas
@@ -2311,7 +2313,7 @@ def draw_nr_panel(st: State) -> Image.Image:
 
 def draw_steps_page(st: State) -> Image.Image:
     """V6s1c : page STEPS : une colonne par pas (barre = force ; gris = eteint ; sombre = hors du
-    nombre de pas ; traits = ratchet), le pas choisi encadre, celui qui joue souligne ; dessous :
+    nombre de pas ; « x2 » = ratchet), le pas choisi encadre, celui qui joue souligne ; dessous :
     le detail du pas choisi (comme MainWindow::paintArpSteps)."""
     acc = group_rgb(st)
     img = Image.new('RGB', (W, H), (10, 10, 14))
@@ -2338,8 +2340,13 @@ def draw_steps_page(st: State) -> Image.Image:
         bh = max(3, h * vel // 200)
         d.rectangle((x + 3, top + h - bh, x + 22, top + h - 1),
                     fill=(35, 35, 40) if not inside else acc if on else (70, 70, 80))
-        for r in range(1, ratchet):                  # ratchet : petits traits
-            d.line((x + 3, top + h - bh + r * 5, x + 22, top + h - bh + r * 5), fill='black')
+        if ratchet > 1:                              # V6s1e : ratchet ecrit « x2 » dans le bas de la barre (ou
+            txt = f'x{ratchet}'                      # au-dessus si elle est courte) ; avant : des traits noirs
+            tw = d.textlength(txt, font=font(10))    # qui la faisaient paraitre cassee
+            if bh >= 14:
+                d.text((x + 13 - tw / 2, top + h - 13), txt, font=font(10), fill='black')
+            else:
+                d.text((x + 13 - tw / 2, top + h - bh - 13), txt, font=font(10), fill=(220, 220, 230))
         if k == st.nr_step:                          # pas choisi : cadre blanc
             d.rectangle((x - 1, top - 3, x + 26, top + h + 1), outline='white', width=2)
         if k == playing:
@@ -3869,12 +3876,14 @@ def handle(st: State, ev: tuple) -> None:
             else:                                    # menu ouvert sans LOCK : arret
                 st.nr_on = st.nr_menu = False
                 st.nr_page = 0
+                st.rep_hold.clear()                  # V6s1f : les pads gardes par HOLD s'arretent
         elif name == 'lock':                         # LOCK : garder Note Repeat / Arp actif
             st.nr_lock = not st.nr_lock
             if st.nr_lock and st.nr_on:
                 st.nr_menu = False                   # on peut naviguer dans les autres ecrans
             elif not st.nr_lock and not st.nr_menu:
                 st.nr_on = False                     # deverrouille sans menu : arret
+                st.rep_hold.clear()                  # V6s1f
         elif name == 'mute' and 'shift' in st.held:  # Shift + MUTE : panique, tout se tait
             SOUND.panic()
             st.note_flash.clear()
@@ -4375,16 +4384,20 @@ def arp_release(st: State, key) -> bool:
 
 
 def arp_release_all(st: State) -> None:
-    """Shift + MUTE : tous les arpeges s'arretent (notes gardees par HOLD comprises)."""
+    """Shift + MUTE : tous les arpeges s'arretent (notes gardees par HOLD comprises) ;
+    V6s1f : le Repeat des pads gardes par HOLD aussi."""
     with ARP_LOCK:
         st.arp_runs.clear()
         st.pc_arp_off.clear()
+    st.rep_hold.clear()
 
 
 def set_arp_hold(st: State, on: bool) -> None:
-    """HOLD (global) ; eteint : les notes relachees s'arretent. Enregistre dans fuzzy_settings.json."""
+    """HOLD (global) : Arp et, V6s1f, Repeat ; eteint : les notes relachees s'arretent. Enregistre
+    dans fuzzy_settings.json."""
     st.arp_hold = on
     if not on:
+        st.rep_hold.clear()
         with ARP_LOCK:
             for gs, r in list(st.arp_runs.items()):
                 r['held'] = {k: h for k, h in r['held'].items() if h['down']}
@@ -4671,7 +4684,7 @@ def nr_knob(st: State, i: int, n: int) -> None:
 def repeat_tick(st: State) -> None:
     """Note Repeat (NOTE REPEAT, ou LOCK) : les pads tenus se rejouent a la vitesse choisie.
     V6s1b : les pads dont le son a son Arp allume n'ont pas de notes ici (leur arpege les joue)."""
-    if not st.nr_active or not st.held_play:
+    if not st.nr_active or not (st.held_play or st.rep_hold):
         return
     now = time.monotonic()
     if st.playing:                                   # V6o : en lecture, sur la grille de la mesure (comme l'appli)
@@ -4689,8 +4702,8 @@ def repeat_tick(st: State) -> None:
             return
         st.nr_next = now + nr_interval(st)
         st.nr_last_tick = None
-    try:
-        held = [(h[0], h[1], h[2]) for h in list(st.held_play.values())]
+    try:                                             # V6s1f : + les pads relaches gardes par HOLD
+        held = [(h[0], h[1], h[2]) for h in list(st.held_play.values()) + list(st.rep_hold.values())]
     except RuntimeError:                             # pad frappe pendant la lecture : au prochain tour
         return
     for t0, vel, lst in held:
@@ -4717,6 +4730,12 @@ def live_pad_on(st: State, pad: int, vel: int, notes: list) -> None:
     group = st.group
     arp_snd = arp_target(st, group, notes)
     st.pad_arp[pad] = arp_snd is not None
+    # V6s1f : HOLD + Repeat : une frappe quand aucun pad ne se repete sous les doigts remplace les pads
+    # gardes ; le meme pad frappe a nouveau quitte la liste des gardes (il est de nouveau tenu)
+    if st.rep_hold and notes and not arp_snd:
+        if not any(h[2] for h in list(st.held_play.values())):
+            st.rep_hold.clear()
+        st.rep_hold.pop(pad, None)
     # le groupe est garde : la fin de note ira au bon groupe meme s'il a change
     st.held_play[pad] = (time.monotonic(), vel, [] if arp_snd else notes, group)
     if arp_snd:
@@ -4734,10 +4753,13 @@ def live_pad_on(st: State, pad: int, vel: int, notes: list) -> None:
 
 
 def live_pad_off(st: State, pad: int) -> None:
-    """Pad relache : fin de ses notes, de ses sons lies ; V6s1b : ses notes quittent l'arpege."""
+    """Pad relache : fin de ses notes, de ses sons lies ; V6s1b : ses notes quittent l'arpege ;
+    V6s1f : Repeat + HOLD : le pad continue de se repeter (st.rep_hold)."""
     held = st.held_play.pop(pad, None)
     if held:
         release_notes(st, held[3], held[2])
+        if held[2] and st.nr_active and st.arp_hold:
+            st.rep_hold[pad] = held
     arp_release(st, ('pad', pad))  # V6s1b : ses notes quittent l'arpege (sauf HOLD)
     for g2, s2, n2 in st.link_held.pop(pad, []):   # sons lies tenus
         release_notes(st, g2, [(s2, n2)])

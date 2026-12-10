@@ -90,4 +90,35 @@ FT_TEST_MAIN ("v6s1e_pick_select_test", {
     maschinePad (*w, 10, true);                      // sans SELECT : joue et choisit, comme avant
     maschinePad (*w, 10, false);
     ft::check (fake.hits (10).size() == 1 && w->state.sound == 10, "pad 10 seul : joue et choisit le son 10");
+
+    ft::section ("Page STEPS : un pas avec ratchet garde une barre pleine (« x2 » ecrit dessous)");
+    {
+        session::SoundArp a = w->state.soundArp[(size_t) si3];
+        a.pattern.steps[1].ratchet = 2;
+        a.pattern.steps[2].ratchet = 3;
+        for (int k : { 1, 2 })
+        {
+            a.pattern.steps[(size_t) k].on = true;
+            a.pattern.steps[(size_t) k].velocity = 100;
+        }
+        w->state.soundArp[(size_t) si3] = a;
+        w->arpChanged (si3);
+    }
+    w->selectSound (3);
+    w->arpMenuButton();
+    w->nrScreenButton ("screen_4");
+    w->nrStep = 15;
+    ft::wait (100);
+    const QImage img = ft::screens (*w);
+    img.save ("v6s1e_ratchet_app.png");
+    const QColor acc = session::groupColor (0);
+    for (int k : { 1, 2 })
+    {
+        const int x = k * 30 + 2 + 4, top = 62, h = 78, bh = h * 100 / 200;
+        bool solid = true;
+        for (int y = top + h - bh; y < top + h; ++y)
+            solid = solid && img.pixelColor (x, y).rgb() == acc.rgb();
+        ft::check (solid, QString ("pas %1 (ratchet %2) : barre pleine").arg (k + 1).arg (k + 1));
+    }
+    w->arpMenuButton();
 })
