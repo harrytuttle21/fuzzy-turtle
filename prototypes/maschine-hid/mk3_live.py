@@ -84,20 +84,27 @@ Modes, comme sur Maschine :
                 (Internal = moteur interne), 5 horloge OFF/SEND/RECEIVE, 6 Start/Stop, 7 Thru : bouton 5 YES (sauvegarde dans
                 fuzzy_settings.json) / bouton 6 NO (retour aux couleurs d'avant)
   FOLLOW        l'affichage suit (ou non) la lecture
-  NOTE REPEAT   un appui : marche (menu sur l'ecran gauche), un 2e appui : arret ;
+  NOTE REPEAT   un appui : marche (menu sur l'ecran gauche ; page ARP si le son choisi a son
+                Arp allume), un 2e appui : arret ;
   LOCK          garde le Note Repeat en marche et ferme le menu : on navigue librement
                 (Tracker, ecran gauche...) ; NOTE REPEAT rouvre le menu pour modifier ;
                 LOCK a nouveau (menu ferme) = arret
                 encodeur 1 vitesse (1/2 a 1/32, triolets T) ; boutons 3 HOLD, 4 ARP >
   Shift + NOTE REPEAT  page ARP du son choisi (l'Arp est une propriete du son, comme dans
                 DAW Pulses ; cle « arp » du projet) : bouton 1 ARP ON / OFF, 2 < REPEAT, 3 HOLD,
-                4 STEPS > (V6s1c) ; encodeurs 1 vitesse, 2 sens (Up, Down, Up&Down, Down&Up,
+                4 STEPS > ; encodeurs 1 vitesse, 2 sens (Up, Down, Up&Down, Down&Up,
                 Random), 3 octaves (-3 a +3), 7 nombre de pas, 8 swing. Un son dont l'Arp est
                 allume arpege ses notes tenues (pads, Keyboard / Chords, MIDI IN, clavier de
                 l'ordinateur), avec ses 16 pas, meme sans Repeat ; il passe avant le Repeat.
                 Groupe envoye au MIDI OUT : l'arpege part vers le synthe externe. Jamais les
                 notes du pattern. HOLD : les notes continuent apres le relachement, jusqu'au
                 prochain accord. Shift + MUTE arrete tout (HOLD reste allume).
+                Page STEPS (V6s1c) : un pad = un pas (appui = allume / eteint ; tenu + encodeurs
+                1-5 = force, duree, transpo, ratchet, chance) ; bouton 1 PICK tenu + pad = choisir
+                le pas sans l'inverser (V6s1e) ; 2 < ARP, 3 HOLD, 4 RANDOM (regles de l'appli).
+                SELECT + pad = choisir le son. Pages ARP et STEPS : Shift + pad 1 / 2 = annuler / refaire.
+                Repere ARP sur les cases des sons (ecran gauche, Pad mode). Page ARP / STEPS
+                ouverte, en Pad mode : frapper un pad ne change pas le son choisi (SELECT + pad).
                 Shift + CHORDS : affichage clavier (nom de l'accord + notes allumees).
   KEYBOARD      les 16 pads jouent la gamme avec le son choisi ; ecran droit : clavier
                 gammes de Maschine en 8 banques : Main, Major, Minor, Modes, Jazz, World,
@@ -711,15 +718,22 @@ class State:
         # Note Repeat (global, NOTE REPEAT) ; V6s1b : l'Arp est par son (Shift + NOTE REPEAT = page ARP)
         self.nr_on = False                           # Note Repeat en marche
         self.nr_menu = False                         # menu visible sur l'ecran gauche
-        self.nr_page = 0                             # V6s1b : 0 REPEAT, 1 ARP (son choisi) ; 2 STEPS en V6s1c
+        self.nr_page = 0                             # V6s1b : 0 REPEAT, 1 ARP (son choisi) ; V6s1c : 2 STEPS
         self.nr_lock = False                         # LOCK : la fonction reste active, menu ferme
         self.nr_rate = 5                             # 1/16 (V6s3 : 0 = 1/2)
-        # encodeurs du menu : 1 vitesse ; page ARP : 2 sens, 3 octaves, 7 nombre de pas, 8 swing
-        self.nr_knobs = {0: Knob(30), 1: Knob(40), 2: Knob(40), 6: Knob(30), 7: Knob(20)}
+        # encodeurs du menu : 1 vitesse ; page ARP : 2 sens, 3 octaves, 7 nombre de pas, 8 swing ;
+        # page STEPS (V6s1c) : 1-5 le pas choisi
+        self.nr_knobs = {0: Knob(30), 1: Knob(40), 2: Knob(40), 3: Knob(40), 4: Knob(30), 6: Knob(30), 7: Knob(20)}
         self.arp_hold = False                        # V6s1b : HOLD (global, enregistre dans fuzzy_settings.json)
         self.arp_runs: dict = {}                     # V6s1b : (groupe, son) -> arpege en cours (voir arp_press)
         self.pc_arp_off: dict = {}                   # V6s1b : clavier de l'ordinateur : note -> heure du relachement
         self.pad_arp: dict = {}                      # V6s1b : pad -> sa derniere frappe est allee a l'Arp (pas de REC direct)
+        self.nr_step = 0                             # V6s1c : page STEPS : pas choisi (0-15), regle par les encodeurs 1-5
+        self.nr_step_held: int | None = None         # V6s1c : pad tenu sur la page STEPS
+        self.nr_step_turned = False                  # V6s1c : pad tenu + encodeur : on regle, on n'inverse pas
+        self.arp_undo: list = []                     # V6s1c : (groupe, son, cle « arp » d'avant) ; 20 etapes
+        self.arp_redo: list = []
+        self.arp_undo_time = 0.0                     # encodeurs rapproches : une seule etape (0,7 s, comme l'appli)
         self.set_confirm = False                     # Settings : sauvegarder ? oui / non
         self.set_backup = None
         # SETTINGS : onglets COLOR / MASCHINE / AUDIO / MIDI (boutons 1-4 au-dessus des ecrans)
@@ -2266,6 +2280,8 @@ def engine_listener(st: State, events: queue.Queue, running: threading.Event) ->
 
 def draw_nr_panel(st: State) -> Image.Image:
     """Menu NOTE REPEAT sur l'ecran gauche ; V6s1b : page ARP du son choisi (comme l'appli)."""
+    if st.nr_page == 2:
+        return draw_steps_page(st)
     if st.nr_page >= 1:
         return draw_arp_page(st)
     acc = group_rgb(st)
@@ -2291,6 +2307,58 @@ def draw_nr_panel(st: State) -> Image.Image:
     d.text((10, 254), 'Arp sounds are not repeated    ARP > = Arp of the chosen sound',
            font=font(11), fill=(150, 150, 150))
     return img
+
+
+def draw_steps_page(st: State) -> Image.Image:
+    """V6s1c : page STEPS : une colonne par pas (barre = force ; gris = eteint ; sombre = hors du
+    nombre de pas ; traits = ratchet), le pas choisi encadre, celui qui joue souligne ; dessous :
+    le detail du pas choisi (comme MainWindow::paintArpSteps)."""
+    acc = group_rgb(st)
+    img = Image.new('RGB', (W, H), (10, 10, 14))
+    d = ImageDraw.Draw(img)
+    cfg = arp_cfg(st, st.group, st.sound)
+    header(d, '', '', acc)
+    softkey(d, st, 0, 'PICK', 'screen_1' in st.held)   # V6s1e : tenu + pad = choisir le pas
+    softkey(d, st, 1, '< ARP', False)
+    softkey(d, st, 2, 'HOLD', st.arp_hold)
+    softkey(d, st, 3, 'RANDOM', False)
+    title = f'STEPS  SND {st.sound:02d} {st.sound_name(st.sound).upper()}'
+    tail = ('  (ARP OFF)' if not cfg['on'] else '') + ('   LOCK' if st.nr_lock else '')
+    f = font(16)
+    while d.textlength(title + tail, font=f) > 460:
+        title = title[:-2] + '.'
+    d.text((10, 30), title + tail, font=f, fill='white')
+    playing = arp_shown_step(st, st.group, st.sound)
+    top, h = 58, 78
+    for k in range(16):
+        on, vel, _, _, ratchet, _ = cfg['steps'][k]
+        x = k * 30 + 2
+        inside = k < cfg['count']
+        d.rectangle((x, top, x + 25, top + h - 1), fill=(22, 22, 26))
+        bh = max(3, h * vel // 200)
+        d.rectangle((x + 3, top + h - bh, x + 22, top + h - 1),
+                    fill=(35, 35, 40) if not inside else acc if on else (70, 70, 80))
+        for r in range(1, ratchet):                  # ratchet : petits traits
+            d.line((x + 3, top + h - bh + r * 5, x + 22, top + h - bh + r * 5), fill='black')
+        if k == st.nr_step:                          # pas choisi : cadre blanc
+            d.rectangle((x - 1, top - 3, x + 26, top + h + 1), outline='white', width=2)
+        if k == playing:
+            d.rectangle((x, top + h + 5, x + 25, top + h + 8), fill='white')
+        num = str(k + 1)
+        d.text((x + 13 - d.textlength(num, font=font(11)) / 2, top + h + 10), num, font=font(11),
+               fill=(170, 170, 180) if inside else (60, 60, 66))
+    step = cfg['steps'][_clamp(st.nr_step, 0, 15)]
+    d.text((10, 170), f"STEP {st.nr_step + 1}  " + ('ON' if step[0] else 'OFF  (tap the pad: on)'),
+           font=font(14), fill='white')
+    for k, name in enumerate(ARP_LANES):
+        x = 10 + k * 94
+        d.text((x, 192), f'{k + 1} {name}', font=font(11), fill=(150, 150, 160))
+        d.text((x, 207), arp_value_text(step, k), font=font(15), fill='white')
+    d.text((10, 236), f"Knob 7 Steps {cfg['count']}   Knob 8 Swing {cfg['swing']}%   Shift+pad 1/2 = undo/redo",
+           font=font(11), fill=(150, 150, 160))
+    d.text((10, 254), 'pad=on/off  PICK+pad=choose  hold pad+knob=set  SELECT+pad=sound',
+           font=font(11), fill=(120, 120, 130))
+    return img                                       # pas de court message ici : il cacherait les pas
 
 
 def draw_arp_page(st: State) -> Image.Image:
@@ -2319,7 +2387,9 @@ def draw_arp_page(st: State) -> Image.Image:
     param_box(d, 1, '8 Swing', f"{cfg['swing']}%", acc, y=148, dim=dim)
     d.text((10, 240), 'Play this sound: its notes are arpeggiated' if cfg['on'] else 'Button 1 = Arp on for this sound',
            font=font(11), fill=(150, 150, 150))
-    d.text((10, 256), 'Pattern notes are never arpeggiated', font=font(11), fill=(120, 120, 130))
+    d.text((10, 256), 'Pattern notes are never arpeggiated    Shift+pad 1/2 = undo/redo', font=font(11),
+           fill=(120, 120, 130))
+    toast_box(st, d, acc)
     return img
 
 
@@ -2374,6 +2444,9 @@ def draw_left(st: State) -> Image.Image:
         tag = ' M' if (st.group, pad) in st.sound_muted else ' S' if (st.group, pad) in st.sound_solo else ''
         # Numero du pad petit en haut a gauche ; nom du sample centre, sur toute la case
         d.text((x + 3, y + 1), f'{pad:02d}', font=font(9), fill=(60, 60, 60) if chosen else (120, 120, 130))
+        if not melodic and arp_cfg_on(st, st.group, pad):   # V6s1c : repere ARP, en haut a droite
+            d.text((x + 107 - d.textlength('ARP', font=font(9)), y + 1), 'ARP', font=font(9),
+                   fill=(20, 20, 20) if chosen else (140, 200, 255))
         if melodic:                                  # V6f1 : note (Keyboard) ou accord (Chords) du pad
             label = st.chord_label(pad) if chords else note_name(st.pad_note(pad))
             tonic = not chords and (st.pad_note(pad) - st.root) % 12 == 0
@@ -3077,6 +3150,8 @@ def step_row(st: State, pad: int) -> int:
 
 def sound_for(st: State, pad: int) -> list:
     """Les notes a jouer tout de suite pour un pad frappe : [(son, note), ...]."""
+    if st.nr_menu and st.nr_page == 2 and not st.settings:
+        return []                          # V6s1c : page STEPS : les pads sont les 16 pas
     if ('shift' in st.held or st.pattern_mode or st.scene_mode
             or (st.arranger_mode and 'select' in st.held)        # ARRANGER : SELECT + pad = scene
             or ({'mute', 'solo'} & st.held)                      # MUTE / SOLO + pad : rien ne joue
@@ -3389,6 +3464,17 @@ def handle(st: State, ev: tuple) -> None:
             else:
                 st.set_selected ^= {pad}
             return
+        if st.nr_menu and st.nr_page >= 1:           # V6s1c : pages ARP et STEPS
+            if 'shift' in st.held and pad in (1, 2): # Shift + pad 1 / 2 : annuler / refaire l'Arp
+                arp_undo(st, redo=pad == 2)
+                return
+            if st.nr_page == 2 and 'select' in st.held:   # V6s1e : SELECT + pad = choisir le son (partout)
+                st.sound = pad
+                st.toast = (f'SOUND {pad:02d} : {st.sound_name(pad)}', time.monotonic() + 1.5)
+                return
+            if st.nr_page == 2:                      # STEPS : un pad = un pas (pas de son, pas de REC) ;
+                nr_step_pad(st, pad, True, pick='screen_1' in st.held)   # V6s1e : PICK tenu : choisir
+                return
         if ({'mute', 'solo'} & st.held) and not (st.pattern_mode or st.scene_mode):
             key = (st.group, pad)                    # MUTE / SOLO + pad : le son du pad dans le groupe
             now = time.monotonic()
@@ -3511,11 +3597,14 @@ def handle(st: State, ev: tuple) -> None:
             if st.recording and not st.pad_arp.get(pad):
                 record(st, st.sound, note, vel, pad)
             return
-        st.sound = pad                               # pads = sons du groupe
+        if not (st.nr_menu and st.nr_page >= 1):     # pads = sons du groupe ; V6s1d : page ARP ouverte :
+            st.sound = pad                           # le son choisi reste (SELECT + pad pour en changer)
         if st.recording and not st.pad_arp.get(pad):
             record(st, pad, pad_mode_note(st, pad), vel, pad)
     elif kind == 'pad_off':
         st.down.discard(ev[1])
+        if st.nr_step_held == ev[1]:                 # V6s1c : page STEPS : pas allume / eteint
+            nr_step_pad(st, ev[1], False)
         st.held_notes.pop(ev[1], None)
         opened = st.rec_open.pop(ev[1], None)        # REC en lecture : duree = temps d'appui
         if opened:
@@ -3767,12 +3856,14 @@ def handle(st: State, ev: tuple) -> None:
             else:
                 st.nr_menu, st.nr_page = True, 1
         elif name == 'note_repeat':
+            # V6s1d : le son choisi a son Arp allume : la page ARP s'ouvre directement (< REPEAT y mene)
+            page = 1 if arp_cfg_on(st, st.group, st.sound) else 0
             if not st.nr_on:                         # 1er appui : marche + menu
                 st.nr_on = st.nr_menu = True
-                st.nr_page = 0
+                st.nr_page = page
             elif not st.nr_menu:                     # verrouille, menu ferme : rouvrir le menu
                 st.nr_menu = True
-                st.nr_page = 0
+                st.nr_page = page
             elif st.nr_lock:                         # menu ouvert + LOCK : fermer le menu,
                 st.nr_menu = False                   # la fonction continue
             else:                                    # menu ouvert sans LOCK : arret
@@ -4220,6 +4311,12 @@ def arp_store(st: State, g: str, snd: int, cfg: dict) -> None:
             st.arp_runs.pop((g, snd), None)
 
 
+def arp_cfg_on(st: State, g: str, snd: int) -> bool:
+    """L'Arp du son est allume (repere ARP), Loop SP compris (comme l'appli)."""
+    raw = st.sound_arps.get((g, snd))
+    return isinstance(raw, dict) and bool(raw.get('on'))
+
+
 def arp_on(st: State, g: str, snd: int) -> bool:
     """Ce son arpege ses notes : Arp allume, et pas en Loop SP / Audio SP (appui = marche / arret)."""
     raw = st.sound_arps.get((g, snd))
@@ -4416,46 +4513,158 @@ def arp_tick(st: State) -> None:
 
 
 def nr_screen_button(st: State, name: str) -> None:
-    """Boutons au-dessus de l'ecran gauche, menu NOTE REPEAT (comme l'appli) :
-    REPEAT : 3 HOLD, 4 ARP >  ;  ARP : 1 ARP ON / OFF, 2 < REPEAT, 3 HOLD, 4 STEPS > (V6s1c)."""
+    """Boutons au-dessus de l'ecran gauche, menu NOTE REPEAT (comme l'appli) : REPEAT : 3 HOLD, 4 ARP >  ;
+    ARP : 1 ARP ON / OFF, 2 < REPEAT, 3 HOLD, 4 STEPS >  ;  STEPS (V6s1c) : 2 < ARP, 3 HOLD, 4 RANDOM."""
     b = _as_int(name.split('_')[-1], 0)
     now = time.monotonic()
     if b == 3:
         set_arp_hold(st, not st.arp_hold)
-    elif b == 4 and st.nr_page == 0:
-        st.nr_page = 1
-        st.toast = (f'ARP SND {st.sound:02d}', now + 1.5)
-    elif b == 4 and st.nr_page == 1:
-        st.toast = ('STEPS page: next version', now + 2)
+    elif b == 4 and st.nr_page == 2:                  # V6s1c : RANDOM (memes regles que l'appli)
+        arp_remember(st, st.group, st.sound)
+        cfg = arp_cfg(st, st.group, st.sound)
+        arp_randomize(cfg, arp_scale_transposes(st))
+        arp_store(st, st.group, st.sound, cfg)
+        st.toast = ('ARP RANDOM', now + 1.5)
+    elif b == 4 and st.nr_page < 2:
+        st.nr_page += 1
+        st.nr_step_held = None
+        st.toast = (f'ARP SND {st.sound:02d}' if st.nr_page == 1 else 'ARP STEPS', now + 1.5)
     elif b == 2 and st.nr_page > 0:
         st.nr_page -= 1
+        st.nr_step_held = None
     elif b == 1 and st.nr_page == 1:
+        arp_remember(st, st.group, st.sound)
         cfg = arp_cfg(st, st.group, st.sound)
         cfg['on'] = not cfg['on']
         arp_store(st, st.group, st.sound, cfg)
         st.toast = (f"ARP {'ON' if cfg['on'] else 'OFF'}  SND {st.sound:02d}", now + 1.5)
 
 
+ARP_LANES = ('Veloc', 'Length', 'Transp', 'Ratch', 'Chance')
+ARP_LIMITS = [(10, 200), (0, 2), (-24, 24), (1, 4), (0, 100)]   # force %, duree, transpo, ratchet, chance %
+
+
+def arp_value_text(step: list, lane: int) -> str:
+    """Valeur d'un pas, comme ArpView::valueText de l'appli."""
+    v = step[lane + 1]
+    if lane == 0 or lane == 4:
+        return f'{v}%'
+    if lane == 1:
+        return ('Short', 'Normal', 'Tied')[v]
+    if lane == 2:
+        return f'{v:+d}' if v else '0'
+    return f'x{v}'
+
+
+def arp_remember(st: State, g: str, snd: int, coalesce: bool = False) -> None:
+    """V6s1c : garde l'Arp du son avant un changement fait sur la Maschine (Shift + pad 1 = annuler).
+    coalesce : les tours d'encodeur rapproches (< 0,7 s) sur le meme son font une seule etape."""
+    now = time.monotonic()
+    if coalesce and st.arp_undo and st.arp_undo[-1][:2] == (g, snd) and now - st.arp_undo_time < 0.7:
+        st.arp_undo_time = now
+        return
+    st.arp_undo_time = now
+    raw = st.sound_arps.get((g, snd))
+    st.arp_undo.append((g, snd, json.loads(json.dumps(raw)) if raw else None))
+    del st.arp_undo[:-20]
+    st.arp_redo.clear()
+
+
+def arp_undo(st: State, redo: bool = False) -> None:
+    """V6s1c : Shift + pad 1 / 2 sur les pages ARP et STEPS : annuler / refaire un changement de l'Arp."""
+    src, dst = (st.arp_redo, st.arp_undo) if redo else (st.arp_undo, st.arp_redo)
+    if not src:
+        st.toast = ('Nothing to redo' if redo else 'Nothing to undo', time.monotonic() + 1.5)
+        return
+    g, snd, raw = src.pop()
+    cur = st.sound_arps.get((g, snd))
+    dst.append((g, snd, json.loads(json.dumps(cur)) if cur else None))
+    if raw:
+        st.sound_arps[(g, snd)] = raw
+    else:
+        st.sound_arps.pop((g, snd), None)
+    if not arp_cfg(st, g, snd)['on']:
+        with ARP_LOCK:
+            st.arp_runs.pop((g, snd), None)
+    st.toast = (f"ARP {'REDO' if redo else 'UNDO'}  SND {snd:02d}", time.monotonic() + 1.5)
+
+
+def arp_scale_transposes(st: State) -> list:
+    """Transpositions de RANDOM : -12 a +12 dans la gamme du groupe (comme arpScaleTransposes)."""
+    degrees = {d % 12 for d in st.scale()[1]}
+    return [d for d in range(-12, 13) if d != 0 and d % 12 in degrees]
+
+
+def arp_randomize(cfg: dict, transposes: list, rng=random) -> None:
+    """RANDOM : memes regles que ArpView::randomize, avec les reglages par defaut de l'appli
+    (les 6 lignes des pas, 100 % ; ni vitesse, ni sens, ni octaves, ni nombre de pas)."""
+    def pick(pairs):                                  # (valeur, poids)
+        r = int(rng.random() * sum(w for _, w in pairs))
+        for v, w in pairs:
+            r -= w
+            if r < 0:
+                return v
+        return pairs[0][0]
+    for k, step in enumerate(cfg['steps']):
+        step[0] = 1 if rng.random() < 0.75 else 0
+        step[1] = _clamp(70 + int(rng.random() * 60) + (30 if k % 4 == 0 else 0), 10, 200)   # accent sur les temps
+        step[2] = pick([(0, 30), (1, 55), (2, 15)])
+        if transposes:
+            step[3] = 0 if rng.random() < 0.5 else transposes[int(rng.random() * len(transposes)) % len(transposes)]
+        step[4] = 1 if rng.random() < 0.88 else pick([(2, 7), (3, 2), (4, 1)])
+        step[5] = 100 if rng.random() < 0.7 else pick([(25, 1), (50, 2), (75, 3), (90, 2)])
+    steps, count = cfg['steps'], cfg['count']         # jouable : le pas 1, et au moins la moitie des pas
+    steps[0][0] = 1
+    while sum(steps[k][0] for k in range(count)) < (count + 1) // 2:
+        steps[int(rng.random() * count) % count][0] = 1
+
+
+def nr_step_pad(st: State, pad: int, down: bool, pick: bool = False) -> None:
+    """V6s1c : page STEPS : un pad = un pas. Appui : ce pas est choisi (encodeurs 1-5) ; relache
+    sans avoir tourne d'encodeur : le pas s'allume / s'eteint (comme MainWindow::nrStepPad).
+    V6s1e : pick (bouton 1 PICK tenu) : le pas est seulement choisi, jamais inverse."""
+    if down:
+        st.nr_step, st.nr_step_held, st.nr_step_turned = pad - 1, pad, pick
+        return
+    if st.nr_step_held != pad:
+        return
+    if not st.nr_step_turned:
+        arp_remember(st, st.group, st.sound)
+        cfg = arp_cfg(st, st.group, st.sound)
+        cfg['steps'][pad - 1][0] ^= 1
+        arp_store(st, st.group, st.sound, cfg)
+    st.nr_step_held = None
+
+
 def nr_knob(st: State, i: int, n: int) -> None:
     """Encodeurs du menu : REPEAT : 1 vitesse ; ARP (son choisi) : 1 vitesse, 2 sens, 3 octaves,
-    7 nombre de pas, 8 swing (comme MainWindow::nrStepsKnob)."""
+    7 nombre de pas, 8 swing ; STEPS (V6s1c) : 1 force, 2 duree, 3 transpo, 4 ratchet, 5 chance
+    du pas choisi, 7 pas, 8 swing (comme MainWindow::nrStepsKnob)."""
     if st.nr_page == 0:
         if i == 0:
             st.nr_rate = (st.nr_rate + n) % len(NR_RATES)
         return
     cfg = arp_cfg(st, st.group, st.sound)
     before = arp_to_json(cfg)
-    if i == 0:
-        cfg['rate'] = _clamp(cfg['rate'] + n, 0, len(NR_RATES) - 1)
-    elif i == 1:
-        cfg['dir'] = _clamp(cfg['dir'] + n, 0, len(ARP_DIRS) - 1)
-    elif i == 2:
-        cfg['octaves'] = _clamp(cfg['octaves'] + n, -3, 3)
-    elif i == 6:
+    step = cfg['steps'][_clamp(st.nr_step, 0, 15)]
+    if i == 6:
         cfg['count'] = _clamp(cfg['count'] + n, 1, 16)
     elif i == 7:
         cfg['swing'] = _clamp(cfg['swing'] + 5 * n, 0, 100)
-    if arp_to_json(cfg) != before:
+    elif st.nr_page == 2 and i <= 4:                  # V6s1c : page STEPS : le pas choisi
+        lo, hi = ARP_LIMITS[i]
+        step[i + 1] = _clamp(step[i + 1] + (5 * n if i in (0, 4) else n), lo, hi)
+        if st.nr_step_held is not None:
+            st.nr_step_turned = True                  # pad tenu + encodeur : on regle, on n'inverse pas
+    elif st.nr_page == 1 and i == 0:
+        cfg['rate'] = _clamp(cfg['rate'] + n, 0, len(NR_RATES) - 1)
+    elif st.nr_page == 1 and i == 1:
+        cfg['dir'] = _clamp(cfg['dir'] + n, 0, len(ARP_DIRS) - 1)
+    elif st.nr_page == 1 and i == 2:
+        cfg['octaves'] = _clamp(cfg['octaves'] + n, -3, 3)
+    after = arp_to_json(cfg)
+    if after != before:
+        arp_remember(st, st.group, st.sound, coalesce=True)
         arp_store(st, st.group, st.sound, cfg)
 
 
@@ -6274,8 +6483,9 @@ def available_buttons(st: State) -> set:
         on.add('lock')                                 # LOCK : utile quand Note Repeat tourne
     if st.set_confirm:
         return on | {'screen_5', 'screen_6'}           # YES / NO
-    if st.nr_menu:
-        return on                                      # menu Note Repeat : tout aux encodeurs
+    if st.nr_menu:                                     # menu Note Repeat : tout aux encodeurs ;
+        return on | ({'select'} if st.nr_page >= 1 else set()) \
+            | ({'screen_1'} if st.nr_page == 2 else set())   # V6s1d/e : SELECT + pad = son ; STEPS : 1 PICK
     on |= {'pattern', 'scene'}                         # PATTERN / SCENE
     if st.file_mode:
         return on | {'screen_5', 'screen_6', 'screen_7', 'screen_8'}
@@ -6371,6 +6581,11 @@ def led_frame(st: State) -> bytes:
     dim, bright = hue_pair(st.group_hue[st.group])
     if st.settings and st.set_tab != 'COLORS':         # AUDIO / MIDI / KEYS : pads pour tester le son
         return pad_led_frame({p: bright if p in st.down else dim for p in range(1, 17)})
+    if st.nr_menu and st.nr_page == 2 and not st.settings:   # V6s1c : page STEPS : les 16 pas
+        cfg = arp_cfg(st, st.group, st.sound)
+        playing = arp_shown_step(st, st.group, st.sound)
+        return pad_led_frame({p: bright if p - 1 in (playing, st.nr_step) else
+                              dim if p <= cfg['count'] and cfg['steps'][p - 1][0] else 0 for p in range(1, 17)})
     if st.settings:
         if st.set_target == 'GROUP':                   # pad n = teinte n (vive)
             return pad_led_frame({p: hue_pair(p - 1)[1] for p in range(1, 17)})

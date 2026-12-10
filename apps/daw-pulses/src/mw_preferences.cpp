@@ -423,7 +423,7 @@ void MainWindow::onMidiNote (int channel, int note, int velocity)
         playPad (pad, std::max (1, velocity), down);
         loopDialogPad (pad, down);
         pads->flash (pad, down);
-        if (down && ! padKeyboard)
+        if (down && ! padKeyboard && ! arpPageOpen())   // V6s1d : page ARP / STEPS : le son choisi reste
             selectSound (pad);
     }
     else
