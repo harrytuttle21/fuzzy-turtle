@@ -47,15 +47,31 @@ def press(st, name):
     m.handle(st, ('button', name, False))
 
 
+class FakeTime:
+    """Remplace le module time du pilote : une horloge qu'on avance a la main (V6s1b)."""
+    def __init__(self, t=1000.0):
+        self.t = t
+
+    def monotonic(self):
+        return self.t
+
+    def __getattr__(self, name):
+        import time
+        return getattr(time, name)
+
+
 class DriverTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self._dir, m.PROJECTS_DIR = m.PROJECTS_DIR, self.tmp
         self._sound, m.SOUND = m.SOUND, FakeSound()
+        self._settings, m.SETTINGS_FILE = m.SETTINGS_FILE, self.tmp / 'fuzzy_settings.json'   # V6s1b
+        self._time = m.time
         self.st = m.State()
 
     def tearDown(self):
         m.PROJECTS_DIR, m.SOUND = self._dir, self._sound
+        m.SETTINGS_FILE, m.time = self._settings, self._time
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def save_and_load(self, name='T1'):
@@ -431,6 +447,339 @@ class DriverTest(unittest.TestCase):
         press(self.st, 'play')                        # la demo a des notes
         self.assertTrue(self.st.playing)
 
+
+    # ---- V6s1b : l'Arp par son dans le pilote -------------------------------------------------
+    def arp_on(self, g='A', snd=3, **changes):
+        cfg = m.arp_cfg(self.st, g, snd)
+        cfg['on'] = True
+        cfg.update(changes)
+        m.arp_store(self.st, g, snd, cfg)
+
+    def clock(self):
+        m.time = FakeTime()
+        return m.time
+
+    def hits(self):
+        """Notes jouees : (son, note, force, groupe, duree ms)."""
+        return [(h[1], h[3], h[2], h[4], h[7]) for h in m.SOUND.sent if h[0] == 'hit']
+
+    def run_arp(self, clk, seconds, dt=0.001):
+        for _ in range(int(seconds / dt)):
+            m.arp_tick(self.st)
+            clk.t += dt
+
+    def test_v6s1b_arp_key_read_like_app(self):
+        """Cle « arp » lue comme DAW Pulses : vitesse par nom, ancien numero +1, valeurs bornees ;
+        ecrite par nom ; revenue au reglage par defaut : la cle disparait."""
+        st = self.st
+        st.sound_arps[('A', 1)] = {'on': True, 'rate': '1/8T', 'dir': 9, 'octaves': -7, 'count': 40,
+                                   'steps': [[0, 500, 2, -99, 9, 50]]}
+        cfg = m.arp_cfg(st, 'A', 1)
+        self.assertEqual((cfg['rate'], cfg['dir'], cfg['octaves'], cfg['count'], cfg['swing']), (4, 4, -3, 16, 0))
+        self.assertEqual(cfg['steps'][0], [0, 200, 2, -24, 4, 50])
+        self.assertEqual(cfg['steps'][1], [1, 100, 1, 0, 1, 100])
+        st.sound_arps[('A', 2)] = {'on': True, 'rate': 4}            # V6s : ancien numero (1/16) -> +1
+        self.assertEqual(m.NR_RATES[m.arp_cfg(st, 'A', 2)['rate']][0], '1/16')
+        self.assertEqual(m.arp_cfg(st, 'A', 9)['rate'], 5)          # pas de cle : 1/16
+        self.arp_on('A', 3, rate=7)
+        self.assertEqual(st.sound_arps[('A', 3)]['rate'], '1/32')
+        cfg = m.arp_cfg(st, 'A', 3)
+        cfg['on'], cfg['rate'] = False, 5
+        m.arp_store(st, 'A', 3, cfg)
+        self.assertNotIn(('A', 3), st.sound_arps)
+
+    def test_v6s1b_sequence_like_app(self):
+        """Ordre des notes : sens et octaves, comme NoteRepeat::tickArp."""
+        cfg = m.arp_cfg(self.st, 'A', 1)
+        held = [(64, 100), (60, 90), (67, 80)]
+        seq = lambda **c: [n for n, _ in m.arp_sequence({**cfg, **c}, held)]
+        self.assertEqual(seq(dir=0), [60, 64, 67])
+        self.assertEqual(seq(dir=1), [67, 64, 60])
+        self.assertEqual(seq(dir=2), [60, 64, 67, 64])
+        self.assertEqual(seq(dir=3), [67, 64, 60, 64])
+        self.assertEqual(seq(dir=0, octaves=1), [60, 64, 67, 72, 76, 79])
+        self.assertEqual(seq(dir=0, octaves=-1), [48, 52, 55, 60, 64, 67])
+        self.assertEqual([v for _, v in m.arp_sequence(cfg, held)], [90, 100, 80])   # chaque note garde sa force
+
+    def test_v6s1b_pad_arpeggio_when_stopped(self):
+        """Son avec Arp : le pad ne sonne pas tout de suite en direct ; son arpege joue une note
+        par pas (1/16 a 120 BPM = 125 ms), la 1re tout de suite, meme sans Repeat."""
+        clk = self.clock()
+        st = self.st
+        st.bpm = 120
+        self.arp_on('A', 3)
+        m.live_pad_on(st, 3, 100, m.sound_for(st, 3))
+        self.assertEqual(self.hits(), [])                       # rien en direct : l'arpege joue
+        self.assertEqual(st.held_play[3][2], [])                # le Repeat n'a rien a rejouer
+        self.run_arp(clk, 0.51)
+        notes = self.hits()
+        self.assertEqual(len(notes), 5)                         # 0, 125, 250, 375, 500 ms
+        self.assertTrue(all(h[0] == 3 and h[3] == 0 for h in notes))
+        self.assertEqual(notes[0][4], 100)                      # duree : 80 % du pas
+        m.live_pad_off(st, 3)
+        self.assertFalse(st.arp_runs)
+        self.run_arp(clk, 0.5)
+        self.assertEqual(len(self.hits()), 5)                   # relache : l'arpege s'arrete
+
+    def test_v6s1b_chord_in_keyboard_mode(self):
+        """Chords : les notes de l'accord tenu, une par une, avec le son choisi."""
+        clk = self.clock()
+        st = self.st
+        st.bpm, st.sound, st.right_view = 120, 5, 'chords'
+        self.arp_on('A', 5)
+        notes = m.sound_for(st, 1)
+        self.assertGreater(len(notes), 2)
+        m.live_pad_on(st, 1, 100, notes)
+        self.run_arp(clk, 0.126 * len(notes))
+        played = [h[1] for h in self.hits()][:len(notes)]
+        self.assertEqual(played, sorted(n for _, n in notes))
+
+    def test_v6s1b_steps_velocity_ratchet_swing(self):
+        """Les 16 pas regles dans l'appli sont joues : pas eteint = silence, force %, transposition,
+        ratchet (notes rapides), duree courte, swing (pas pairs en retard)."""
+        clk = self.clock()
+        st = self.st
+        st.bpm = 120
+        steps = [[1, 100, 1, 0, 1, 100] for _ in range(16)]
+        steps[1] = [0, 100, 1, 0, 1, 100]                       # pas 2 eteint
+        steps[2] = [1, 50, 0, 12, 2, 100]                       # pas 3 : 50 %, courte, +12, 2 notes
+        self.arp_on('A', 3, count=3, steps=steps)
+        m.live_pad_on(st, 3, 100, [(3, 60)])
+        self.run_arp(clk, 0.374)                                # pas 1, 2 (silence), 3
+        notes = self.hits()
+        self.assertEqual([(h[1], h[2]) for h in notes], [(60, 100), (72, 50), (72, 50)])
+        self.assertEqual(notes[1][4], 19)                       # courte : 30 % de 62,5 ms
+        m.live_pad_off(st, 3)
+        m.SOUND.sent.clear()
+        self.arp_on('A', 3, count=16, swing=100, steps=[[1, 100, 1, 0, 1, 100]] * 16)
+        m.live_pad_on(st, 3, 100, [(3, 60)])
+        times, t0 = [], clk.t
+        for _ in range(300):
+            before = len(self.hits())
+            m.arp_tick(st)
+            if len(self.hits()) > before:
+                times.append(round(clk.t - t0, 3))
+            clk.t += 0.001
+        self.assertEqual(times, [0.0, 0.188, 0.25])             # 2e pas : 125 + 62,5 ms ; 3e : a l'heure
+
+    def test_v6s1b_two_sounds_and_repeat(self):
+        """Deux sons avec Arp : deux arpeges a la fois ; un son sans Arp avec le Repeat : repete,
+        le son avec Arp n'est pas repete."""
+        clk = self.clock()
+        st = self.st
+        st.bpm = 120
+        self.arp_on('A', 3, rate=3)                             # 1/8
+        self.arp_on('A', 4)                                     # 1/16
+        st.nr_on = True
+        m.live_pad_on(st, 3, 100, [(3, 60)])
+        m.live_pad_on(st, 4, 100, [(4, 62)])
+        m.live_pad_on(st, 6, 100, [(6, 65)])                    # sans Arp : sonne tout de suite
+        self.assertEqual(set(st.arp_runs), {('A', 3), ('A', 4)})
+        self.run_arp(clk, 0.501)
+        by = {}
+        for h in self.hits():
+            by[h[0]] = by.get(h[0], 0) + 1
+        self.assertEqual((by.get(3), by.get(4), by.get(6)), (3, 5, 1))
+
+    def test_v6s1b_hold(self):
+        """HOLD : apres le relachement l'arpege continue ; un nouvel accord remplace les notes ;
+        HOLD eteint : les notes relachees s'arretent. HOLD est enregistre dans les reglages."""
+        clk = self.clock()
+        st = self.st
+        st.bpm = 120
+        self.arp_on('A', 5)
+        st.sound, st.right_view = 5, 'keyboard'
+        m.set_arp_hold(st, True)
+        m.live_pad_on(st, 1, 100, [(5, 60)])
+        m.live_pad_on(st, 2, 100, [(5, 62)])
+        m.live_pad_off(st, 1)
+        m.live_pad_off(st, 2)
+        self.assertIn(('A', 5), st.arp_runs)                    # gardees
+        self.run_arp(clk, 0.26)
+        self.assertEqual([h[1] for h in self.hits()], [60, 62, 60])
+        m.live_pad_on(st, 3, 100, [(5, 64)])                    # nouvel accord : remplace
+        self.assertEqual([k for k in st.arp_runs[('A', 5)]['held']], [('pad', 3)])
+        m.live_pad_off(st, 3)
+        self.assertEqual(json.loads(m.SETTINGS_FILE.read_text())['arp_hold'], True)
+        st2 = m.State()
+        m.load_settings(st2)
+        self.assertTrue(st2.arp_hold)
+        m.set_arp_hold(st, False)
+        self.assertFalse(st.arp_runs)
+
+    def test_v6s1b_shift_mute_stops_arps_hold_stays(self):
+        self.clock()
+        st = self.st
+        self.arp_on('A', 3)
+        m.set_arp_hold(st, True)
+        m.live_pad_on(st, 3, 100, [(3, 60)])
+        m.live_pad_off(st, 3)
+        self.assertTrue(st.arp_runs)
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'mute')
+        m.handle(st, ('button', 'shift', False))
+        self.assertFalse(st.arp_runs)
+        self.assertTrue(st.arp_hold)
+
+    def test_v6s1b_loop_sp_not_arpeggiated(self):
+        st = self.st
+        st.env[('A', 3)]['mode'] = 'AUDIO-SP'
+        self.arp_on('A', 3)
+        self.assertTrue(m.is_loop_sp(st, 'A', 3))
+        self.assertIsNone(m.arp_target(st, 'A', [(3, 60)]))
+
+    def test_v6s1b_midi_in_notes_and_pads(self):
+        """MIDI IN : mode NOTES (son choisi) et mode PADS : au son avec Arp ; pas de REC direct."""
+        import queue
+        clk = self.clock()
+        st = self.st
+        st.bpm, st.sound = 120, 5
+        self.arp_on('A', 5)
+        ev = queue.Queue()
+        st.midi['notes'] = 'NOTES'
+        m.midi_in_note(st, ev, 1, 60, 100)
+        m.midi_in_note(st, ev, 1, 64, 100)
+        self.assertEqual(self.hits(), [])
+        self.assertEqual(ev.get()[4], True)                     # evenement : note arpegee
+        self.run_arp(clk, 0.26)
+        self.assertEqual([h[1] for h in self.hits()], [60, 64, 60])
+        m.midi_in_note(st, ev, 1, 60, 0)
+        m.midi_in_note(st, ev, 1, 64, 0)
+        self.assertFalse(st.arp_runs)
+        # mode PADS : note 38 = pad 3 (Pad mode : son 3)
+        self.arp_on('A', 3)
+        st.midi['notes'] = 'PADS'
+        m.midi_in_note(st, ev, 1, 38, 100)
+        self.assertIn(('A', 3), st.arp_runs)
+        self.assertTrue(st.pad_arp[3])
+        m.midi_in_note(st, ev, 1, 38, 0)
+        self.assertFalse(st.arp_runs)
+        # sans Arp : la note sonne tout de suite, comme avant
+        m.SOUND.sent.clear()
+        st.midi['notes'] = 'NOTES'
+        st.sound = 6
+        m.midi_in_note(st, ev, 1, 60, 100)
+        self.assertEqual(len(self.hits()), 1)
+
+    def test_v6s1b_arp_to_midi_out(self):
+        """Groupe envoye au MIDI OUT : les notes de l'arpege partent vers le synthe externe,
+        chacune avec sa duree (MIDI IN -> Arp -> MIDI OUT)."""
+        import queue
+        clk = self.clock()
+        st = self.st
+        st.bpm, st.sound = 120, 5
+        st.midi['out'] = 'Synth'
+        st.midi['out_ch']['A'] = 3
+        st.midi['notes'] = 'NOTES'
+        self.arp_on('A', 5)
+        m.midi_in_note(st, queue.Queue(), 1, 60, 100)
+        m.midi_in_note(st, queue.Queue(), 1, 67, 90)
+        self.run_arp(clk, 0.26)
+        out = [x for x in m.SOUND.sent if x[0] == '/fuzzy/proto/midi/note']
+        self.assertEqual(out, [('/fuzzy/proto/midi/note', 3, 60, 100, 100), ('/fuzzy/proto/midi/note', 3, 67, 90, 100),
+                               ('/fuzzy/proto/midi/note', 3, 60, 100, 100)])
+        self.assertEqual(self.hits(), [])                       # rien au moteur interne
+
+    def test_v6s1b_computer_keys(self):
+        """Clavier de l'ordinateur : le Terminal ne donne pas le relachement : la touche compte
+        comme tenue pendant sa duree de note (SETTINGS > KEYS)."""
+        clk = self.clock()
+        st = self.st
+        st.bpm, st.sound = 120, 5
+        st.pc['keys'], st.pc['length'] = True, 300
+        self.arp_on('A', 5)
+        key = next(k for k, v in m.PC_LAYOUTS[st.pc['layout']]['notes'].items() if v == 0)
+        m.pc_key(st, key)
+        self.assertEqual(self.hits(), [])
+        self.run_arp(clk, 0.5)
+        self.assertEqual(len(self.hits()), 3)                   # 0, 125, 250 ms ; relache a 300 ms
+        self.assertFalse(st.arp_runs)
+
+    def test_v6s1b_rec_records_arp_notes_not_the_pad(self):
+        """REC en lecture : la frappe du pad n'est pas ecrite ; les notes de l'arpege, si."""
+        st = self.st
+        self.arp_on('A', 3)
+        st.recording = True
+        m.live_pad_on(st, 3, 100, [(3, 60)])
+        before = [row[:] for row in st.grid]
+        m.handle(st, ('pad_on', 3, 100))
+        self.assertEqual(st.grid, before)
+        calls = []
+        orig = m.record
+        m.record = lambda *a, **k: calls.append(a[1:3])
+        try:
+            st.playing = True
+            m.arp_play(st, 'A', 3, 60, 100, 100)
+        finally:
+            m.record = orig
+        self.assertEqual(calls, [(3, 60)])
+
+    def test_v6s1b_arp_page_buttons_and_knobs(self):
+        """Shift + NOTE REPEAT : page ARP sans allumer le REPEAT ; boutons 1 ARP ON, 2 < REPEAT,
+        3 HOLD, 4 ARP > ; encodeurs 1 vitesse, 2 sens, 3 octaves, 7 pas, 8 swing ; images."""
+        st = self.st
+        st.sound = 3
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'note_repeat')
+        m.handle(st, ('button', 'shift', False))
+        self.assertTrue(st.nr_menu)
+        self.assertEqual(st.nr_page, 1)
+        self.assertFalse(st.nr_on)
+        OUT.mkdir(exist_ok=True)
+        m.draw_left(st).save(OUT / 'v6s1b_arp_off.png')
+        press(st, 'screen_1')
+        self.assertTrue(m.arp_cfg(st, 'A', 3)['on'])
+        for i, delta in ((1, 30), (2, 40), (3, 40), (7, 30), (8, 40)):
+            m.handle(st, ('knob', i, delta))
+        cfg = m.arp_cfg(st, 'A', 3)
+        self.assertEqual((cfg['rate'], cfg['dir'], cfg['octaves'], cfg['count'], cfg['swing']), (6, 1, 1, 16, 10))
+        m.handle(st, ('knob', 7, -90))
+        self.assertEqual(m.arp_cfg(st, 'A', 3)['count'], 13)
+        self.assertEqual(st.sound_arps[('A', 3)]['rate'], '1/16T')
+        press(st, 'screen_3')
+        self.assertTrue(st.arp_hold)
+        m.draw_left(st).save(OUT / 'v6s1b_arp_on.png')
+        press(st, 'screen_2')                                   # < REPEAT
+        self.assertEqual(st.nr_page, 0)
+        m.draw_left(st).save(OUT / 'v6s1b_repeat_page.png')
+        rate = st.nr_rate
+        m.handle(st, ('knob', 1, 30))
+        self.assertEqual(st.nr_rate, rate + 1)                  # page REPEAT : vitesse du Repeat
+        m.handle(st, ('knob', 2, 80))
+        self.assertEqual(m.arp_cfg(st, 'A', 3)['dir'], 1)       # rien d'autre
+        press(st, 'screen_4')                                   # ARP >
+        self.assertEqual(st.nr_page, 1)
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'note_repeat')                                # Shift + NOTE REPEAT encore : fermer
+        m.handle(st, ('button', 'shift', False))
+        self.assertFalse(st.nr_menu)
+        press(st, 'note_repeat')                                # NOTE REPEAT : page REPEAT, en marche
+        self.assertEqual((st.nr_on, st.nr_menu, st.nr_page), (True, True, 0))
+        st.sound = 4                                            # un autre son : la page suit
+        press(st, 'screen_4')
+        self.assertFalse(m.arp_cfg(st, 'A', 4)['on'])
+        m.draw_left(st).save(OUT / 'v6s1b_arp_snd4.png')
+        m.draw_right(st).save(OUT / 'v6s1b_right_repeat.png')
+
+    def test_v6s1b_playing_on_bar_grid(self):
+        """En lecture : une note par point de grille, seulement quand sa ligne est passee par
+        l'horloge (pas de 2e note au meme point, rien en 2e moitie de pas)."""
+        clk = self.clock()
+        st = self.st
+        st.bpm, st.playing = 120, True
+        dur = 60 / st.bpm / 4
+        st.playhead, st.next_row_time = 5, clk.t + dur          # la ligne 4 commence a l'instant
+        self.arp_on('A', 3)
+        m.live_pad_on(st, 3, 100, [(3, 60)])
+        m.arp_tick(st)
+        m.arp_tick(st)
+        self.assertEqual(len(self.hits()), 1)
+        clk.t += dur * 0.6                                      # 2e moitie du pas : rien
+        m.arp_tick(st)
+        self.assertEqual(len(self.hits()), 1)
+        st.playhead, st.next_row_time = 6, clk.t + dur          # ligne suivante
+        m.arp_tick(st)
+        self.assertEqual(len(self.hits()), 2)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
