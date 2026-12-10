@@ -105,17 +105,30 @@ void PadGrid::paintEvent (QPaintEvent*)
             g.drawText (r.adjusted (7, 4, -7, -4), Qt::AlignRight | Qt::AlignBottom, QStringLiteral ("ARP"));
             g.setFont (keep);
         }
+        const QString& sname = shiftLabels[(size_t) pad - 1];   // V6s1g : Shift tenu : sa fonction, en haut a droite
         if (latched[(size_t) pad - 1])               // Loop SP : la boucle tourne (cadre qui clignote)
         {
             g.setPen (QPen (blink ? QColor (90, 230, 120) : QColor (40, 120, 60), 3));
             g.setBrush (Qt::NoBrush);
             g.drawRoundedRect (r.adjusted (2, 2, -2, -2), 7, 7);
             g.setPen (QColor (120, 240, 150));
-            g.drawText (r.adjusted (8, 6, -8, -6), Qt::AlignRight | Qt::AlignTop, QStringLiteral ("LOOP"));   // en haut a droite
+            if (sname.isEmpty())
+                g.drawText (r.adjusted (8, 6, -8, -6), Qt::AlignRight | Qt::AlignTop, QStringLiteral ("LOOP"));   // en haut a droite
+        }
+        if (! sname.isEmpty())
+        {
+            QFont small = g.font();
+            small.setPixelSize (9);
+            small.setBold (true);
+            const QFont keep = g.font();
+            g.setFont (small);
+            g.setPen (hit ? QColor (60, 50, 20) : QColor (235, 190, 110));
+            g.drawText (r.adjusted (8, 7, -8, -6), Qt::AlignRight | Qt::AlignTop, sname);
+            g.setFont (keep);
         }
         g.setPen (hit ? QColor (20, 20, 20) : QColor (230, 230, 230));
         g.drawText (r.adjusted (8, 6, -8, -6), Qt::AlignLeft | Qt::AlignTop, QString ("%1").arg (pad, 2, 10, QChar ('0')));
-        if (tag == 'M' || tag == 'S')                    // M / S en haut a droite
+        if ((tag == 'M' || tag == 'S') && sname.isEmpty())   // M / S en haut a droite (V6s1g : pas sous Shift)
         {
             g.setPen (tag == 'S' ? QColor (250, 210, 60) : QColor (96, 136, 210));   // V6d1 : M bleu
             g.drawText (r.adjusted (8, 6, latched[(size_t) pad - 1] ? -48 : -8, -6), Qt::AlignRight | Qt::AlignTop, QString (QChar (tag)));   // a gauche de LOOP

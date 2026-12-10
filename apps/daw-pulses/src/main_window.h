@@ -415,6 +415,9 @@ private:
     void setArpHold (bool on);
     // V6p : page STEPS du menu Note Repeat sur la Maschine (16 pads = 16 pas)
     bool arpPageOpen() const;                       // V6s1d : page ARP ou STEPS ouverte (menu NOTE REPEAT)
+    bool kbShiftHeld = false;                        // V6s1g : touche Shift de l'ordinateur tenue
+    QString shiftLabel (int pad) const;              // V6s1g : fonction Shift du pad (vide : aucune, ou Shift relache)
+    void refreshShiftLabels();                       // V6s1g : etiquettes sur les pads de l'ecran et la Maschine
     int nrPage = 0;                                  // V6s : menu NOTE REPEAT : 0 REPEAT, 1 ARP (son choisi), 2 STEPS
     int nrStep = 0;                                  // pas choisi (0-15)
     int nrStepHeld = -1;                             // pad tenu (pas), -1 aucun

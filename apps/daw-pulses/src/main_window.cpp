@@ -1106,7 +1106,10 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
             const fc::Rgb ink = chosen ? fc::kBlack : fc::kWhite;
             left.text (x + 3, y + 2, QString ("%1").arg (p, 2, 10, QChar ('0')).toStdString(),
                        chosen ? fc::Rgb { 40, 40, 40 } : fc::Rgb { 120, 120, 130 });
-            if (state.soundArp[(size_t) state.index (state.group, p)].on)   // V6s : repere ARP, en haut a droite
+            if (const std::string sl = shiftLabel (p).toStdString(); ! sl.empty())   // V6s1g : Shift tenu : sa fonction
+                left.text (x + 110 - 3 - fc::Canvas::textWidth (sl), y + 2, sl,
+                           chosen ? fc::Rgb { 60, 50, 20 } : fc::Rgb { 235, 190, 110 });
+            else if (state.soundArp[(size_t) state.index (state.group, p)].on)   // V6s : repere ARP, en haut a droite
                 left.text (x + 110 - 3 - fc::Canvas::textWidth ("ARP"), y + 2, "ARP",
                            chosen ? fc::Rgb { 20, 20, 20 } : fc::Rgb { 140, 200, 255 });
             const int perLine = 13;                      // 13 caracteres de 8 px dans 110 px
@@ -2708,6 +2711,23 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
     }
     if (event->type() == QEvent::KeyRelease && maschine && static_cast<QKeyEvent*> (event)->key() == Qt::Key_Shift)
         maschine->setProperty ("shiftHeld", false);
+    // V6s1g : touche Shift de l'ordinateur : les fonctions Shift s'affichent sur les pads (aide seulement :
+    // Shift + clic garde la selection de plusieurs pads)
+    if ((event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease)
+        && static_cast<QKeyEvent*> (event)->key() == Qt::Key_Shift && ! static_cast<QKeyEvent*> (event)->isAutoRepeat())
+    {
+        const bool held = event->type() == QEvent::KeyPress;
+        if (held != kbShiftHeld)
+        {
+            kbShiftHeld = held;
+            refreshShiftLabels();
+        }
+    }
+    if (event->type() == QEvent::ApplicationDeactivate && kbShiftHeld)   // fenetre quittee Shift tenu
+    {
+        kbShiftHeld = false;
+        refreshShiftLabels();
+    }
     if (event->type() == QEvent::KeyRelease)
     {
         // Une touche qui joue une note : son relachement passe toujours (Cmd, Alt, menu ouvert,

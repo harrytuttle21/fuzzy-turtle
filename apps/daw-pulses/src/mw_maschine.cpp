@@ -42,6 +42,8 @@ void MainWindow::paintKeyboardScreen (fc::Canvas& left, const QColor& acc) const
             left.frameRect (x + 1, y + 1, 108, 48, rgb (acc));
         left.text (x + 3, y + 2, QString ("%1").arg (p, 2, 10, QChar ('0')).toStdString(),   // numero du pad, petit
                    lit ? fc::Rgb { 40, 40, 40 } : fc::Rgb { 100, 100, 110 });
+        if (const std::string sl = shiftLabel (p).toStdString(); ! sl.empty())   // V6s1g : Shift tenu : sa fonction
+            left.text (x + 110 - 3 - fc::Canvas::textWidth (sl), y + 2, sl, lit ? fc::Rgb { 60, 50, 20 } : fc::Rgb { 235, 190, 110 });
         if (label.isEmpty())
             label = "-";
         const std::string t = label.left (13).toStdString();
@@ -206,6 +208,7 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     {
         maschine->setProperty ("shiftHeld", down);
         maschineShift = down;
+        QMetaObject::invokeMethod (this, [this] { refreshShiftLabels(); }, Qt::QueuedConnection);   // V6s1g
         return;
     }
     if (! down)
@@ -488,12 +491,52 @@ void MainWindow::paintStepScreen (fuzzy::control::Canvas& left, const QColor& ac
     }
 }
 
+// V6s1g : la fonction Shift de chaque pad, comme shiftPad / stepPad (et le pilote) ; pad 10 : aucune
+QString MainWindow::shiftLabel (int pad) const
+{
+    if (! (maschineShift || kbShiftHeld) || pad < 1 || pad > 16)
+        return {};
+    if (pad <= 4)
+        return pad % 2 ? QStringLiteral ("UNDO") : QStringLiteral ("REDO");
+    if (arpPageOpen())
+        return {};
+    if (stepMode)
+        return QStringLiteral ("TRACK");
+    if (padKeyboard && pad >= 13)
+        return pad == 13 ? "ROOT -" : pad == 14 ? "ROOT +" : pad == 15 ? "OCT -" : "OCT +";
+    static const char* const names[17] { "", "", "", "", "", "QUANT", "Q 50%", "NUDGE <", "NUDGE >", "CLEAR", "",
+                                         "COPY", "PASTE", "-1 ST", "+1 ST", "-1 OCT", "+1 OCT" };
+    return QString (names[pad]);
+}
+
+void MainWindow::refreshShiftLabels()
+{
+    if (pads)
+    {
+        std::array<QString, 16> l;
+        for (int p = 1; p <= 16; ++p)
+            l[(size_t) p - 1] = shiftLabel (p);
+        pads->setShiftLabels (l);
+    }
+    if (maschine)
+        maschine->updateScreens();
+}
+
 void MainWindow::shiftPad (int pad)
 {
     // Shift + pad, comme la serigraphie de la Maschine (et le pilote) :
     // 1/3 Undo, 2/4 Redo, 5 Quantize, 6 Quantize 50 %, 7/8 Nudge, 9 Clear, 11 Copy, 12 Paste,
     // 13/14 demi-ton, 15/16 octave. Cible : la selection, sinon la case du curseur ;
     // 2e appui rapide : toute la piste du curseur.
+    if (arpPageOpen())                               // V6s1g : pages ARP / STEPS : 1 / 3 annuler, 2 / 4 refaire,
+    {                                                // les autres Shift + pad ne font rien (comme le pilote)
+        if (pad <= 4)
+        {
+            undo (pad == 2 || pad == 4);
+            toast (pad == 2 || pad == 4 ? "REDO" : "UNDO");
+        }
+        return;
+    }
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const bool twice = pad == lastShiftPad && now - lastShiftPadMs < 500;
     lastShiftPad = pad;

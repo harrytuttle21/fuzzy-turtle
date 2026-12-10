@@ -36,6 +36,8 @@ public:
     QSize minimumSizeHint() const override { return { 220, 220 }; }   // texte encore lisible
     void setTags (const std::array<char, 16>& t) { tags = t; update(); }   // M / S par pad
     void setArps (const std::array<bool, 16>& a) { if (a != arps) { arps = a; update(); } }   // V6s : repere ARP
+    // V6s1g : fonction Shift de chaque pad, en petit en haut a droite (vide : rien)
+    void setShiftLabels (const std::array<QString, 16>& l) { if (l != shiftLabels) { shiftLabels = l; update(); } }
     void setEmpty (const std::array<bool, 16>& e) { empty = e; update(); }  // sons sans instrument
     bool hasHeightForWidth() const override { return true; }
     int heightForWidth (int w) const override { return w; }
@@ -80,5 +82,6 @@ private:
     std::array<bool, 16> down {};
     std::array<char, 16> tags {};
     std::array<bool, 16> arps {};
+    std::array<QString, 16> shiftLabels {};          // V6s1g
     std::array<bool, 16> empty {};
 };
