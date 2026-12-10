@@ -6,7 +6,7 @@
 // nombre de pas, swing). Chaque son a son arpege (plusieurs a la fois) ; un son avec Arp n'est
 // pas repete par le REPEAT. En lecture, les notes tombent sur la grille de la mesure ; a
 // l'arret, elles partent de la premiere note frappee, au tempo. HOLD (global) : les notes des
-// arpeges continuent apres le relachement, jusqu'au prochain accord. Le calcul tourne dans son
+// arpeges (V6s1f : et le REPEAT) continuent apres le relachement, jusqu'au prochain accord. Le calcul tourne dans son
 // propre fil, comme l'horloge. Les notes du pattern ne passent jamais par ici.
 #pragma once
 

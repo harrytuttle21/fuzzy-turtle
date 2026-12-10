@@ -85,6 +85,13 @@ void NoteRepeat::setHold (bool onNow)
     hold = onNow;
     if (onNow)
         return;
+    for (auto it = repeat.held.begin(); it != repeat.held.end();)   // V6s1f : le REPEAT aussi
+        it = it->second.down ? std::next (it) : repeat.held.erase (it);
+    if (repeat.held.empty())
+    {
+        repeat.anchorSet = false;
+        repeat.pending.clear();
+    }
     for (auto r = arps.begin(); r != arps.end();)    // HOLD eteint : les notes lachees s'arretent
     {
         for (auto it = r->second.held.begin(); it != r->second.held.end();)
@@ -120,6 +127,9 @@ void NoteRepeat::press (int key, const std::vector<Source>& notes)
     const double rowSec = transport.rowSeconds();
     const double interval = rateRows (rate);
     std::unique_lock<std::mutex> g (lockHeld);
+    // V6s1f : HOLD : une frappe quand plus aucune touche n'est tenue remplace les pads gardes (comme l'Arp)
+    if (hold && ! repeat.held.empty() && std::none_of (repeat.held.begin(), repeat.held.end(), [] (const auto& h) { return h.second.down; }))
+        repeat.held.clear();
     const bool first = repeat.held.empty();
     repeat.held[key] = Held { notes, Clock::now() };
     if (first)
@@ -154,9 +164,13 @@ bool NoteRepeat::release (int key)
 {
     std::lock_guard<std::mutex> g (lockHeld);
     bool was = false;
-    if (repeat.held.erase (key) > 0)
+    if (const auto it = repeat.held.find (key); it != repeat.held.end())
     {
         was = true;
+        if (hold)                                    // V6s1f : HOLD : le pad continue de se repeter
+            it->second.down = false;
+        else
+            repeat.held.erase (it);
         if (repeat.held.empty())
         {
             repeat.anchorSet = false;

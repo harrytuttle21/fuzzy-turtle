@@ -2079,7 +2079,8 @@ void MainWindow::playPad (int pad, int velocity, bool down)
     // d'un pad frappe avant d'ouvrir la page reste un relachement de note)
     // V6s1e : SELECT + pad y choisit le son (plus bas), comme dans tous les modes
     static std::array<bool, 17> stepPadDown {};
-    if ((down && noteRepeat->menu && nrPage == 2 && ! selectHeld) || (! down && stepPadDown[(size_t) pad]))
+    // V6s1f : Shift + pad y annule / refait (shiftPad, plus bas), comme ailleurs et comme le pilote
+    if ((down && noteRepeat->menu && nrPage == 2 && ! selectHeld && ! maschineShift) || (! down && stepPadDown[(size_t) pad]))
     {
         stepPadDown[(size_t) pad] = down;
         QMetaObject::invokeMethod (this, [this, pad, down] { nrStepPad (pad, down); }, Qt::QueuedConnection);
