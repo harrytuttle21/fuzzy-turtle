@@ -97,7 +97,7 @@
                 "type_idx": 4
             },
             "name": "DRUMS",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -1125,7 +1125,7 @@
                 "type_idx": 4
             },
             "name": "MMORIES",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -1722,7 +1722,7 @@
                 "type_idx": 4
             },
             "name": "MASS WRE",
-            "off": false,
+            "off": true,
             "pan": 64,
             "patterns": [
                 {
@@ -2747,14 +2747,6 @@
     "name": "MEMORIES",
     "scenes": [
         {
-            "fx": {
-                "A": "on",
-                "A.1": "on",
-                "C": "on",
-                "C.1": "off",
-                "MASTER": "on",
-                "MASTER.1": "on"
-            },
             "groups": {
                 "A": 0,
                 "A2": -1,

@@ -1,1141 +1,4139 @@
 {
-    "arrangement": [
-        {
-            "repeats": 1,
-            "scene": 0
-        }
-    ],
-    "bpm": 108,
-    "format": "fuzzy-proto",
-    "groups": {
-        "A": {
-            "current": 0,
-            "fx": [
-                {
-                    "bypass": false,
-                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-A-1.fzplugin"
-                },
-                {
-                },
-                {
-                },
-                {
-                }
-            ],
-            "name": "SAMPLE",
-            "off": false,
-            "pan": 64,
-            "patterns": [
-                {
-                    "cells": [
-                        [
-                            0,
-                            0,
-                            60,
-                            65,
-                            1,
-                            3
-                        ],
-                        [
-                            0,
-                            2,
-                            60,
-                            49,
-                            1,
-                            1
-                        ],
-                        [
-                            0,
-                            4,
-                            48,
-                            100,
-                            16
-                        ],
-                        [
-                            1,
-                            2,
-                            60,
-                            61,
-                            1,
-                            -4
-                        ],
-                        [
-                            2,
-                            2,
-                            60,
-                            42,
-                            1,
-                            -3
-                        ],
-                        [
-                            3,
-                            2,
-                            60,
-                            39,
-                            1,
-                            -7
-                        ],
-                        [
-                            4,
-                            0,
-                            60,
-                            100,
-                            1,
-                            -2
-                        ],
-                        [
-                            4,
-                            2,
-                            60,
-                            40
-                        ],
-                        [
-                            5,
-                            2,
-                            60,
-                            41,
-                            1,
-                            2
-                        ],
-                        [
-                            6,
-                            1,
-                            60,
-                            59
-                        ],
-                        [
-                            6,
-                            2,
-                            60,
-                            29,
-                            1,
-                            2
-                        ],
-                        [
-                            7,
-                            2,
-                            60,
-                            43,
-                            1,
-                            6
-                        ],
-                        [
-                            8,
-                            0,
-                            60,
-                            81
-                        ],
-                        [
-                            8,
-                            2,
-                            60,
-                            45,
-                            1,
-                            7
-                        ],
-                        [
-                            9,
-                            2,
-                            60,
-                            39,
-                            1,
-                            4
-                        ],
-                        [
-                            10,
-                            2,
-                            60,
-                            33,
-                            1,
-                            5
-                        ],
-                        [
-                            11,
-                            2,
-                            60,
-                            28,
-                            1,
-                            3
-                        ],
-                        [
-                            12,
-                            0,
-                            60,
-                            100
-                        ],
-                        [
-                            12,
-                            2,
-                            60,
-                            39,
-                            1,
-                            7
-                        ],
-                        [
-                            13,
-                            2,
-                            60,
-                            43,
-                            1,
-                            -1
-                        ],
-                        [
-                            14,
-                            1,
-                            60,
-                            53,
-                            1,
-                            -6
-                        ],
-                        [
-                            14,
-                            2,
-                            60,
-                            27,
-                            1,
-                            -1
-                        ],
-                        [
-                            15,
-                            2,
-                            60,
-                            43,
-                            1,
-                            -5
-                        ]
-                    ],
-                    "index": 0,
-                    "length": 16,
-                    "name": ""
-                }
-            ],
-            "sounds": {
-                "1": {
-                    "fx": [
-                        {
-                            "bypass": false,
-                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-A-01-1.fzplugin"
-                        },
-                        {
-                        },
-                        {
-                        },
-                        {
-                        }
-                    ],
-                    "polyphony": 2
-                },
-                "10": {
-                },
-                "11": {
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                },
-                "3": {
-                },
-                "4": {
-                },
-                "5": {
-                    "envelope": {
-                        "mode": "ADSR",
-                        "release": 150
-                    },
-                    "loop": {
-                        "end": 1,
-                        "on": true,
-                        "sp": true,
-                        "start": 0
-                    },
-                    "sample": "/Volumes/Nvme4TO/Samples1/LoopLoft_MiniDemoPack_WAV/WorldDrumsV1/108_SN_HH_6.wav"
-                },
-                "6": {
-                    "sample": "/Volumes/Nvme4TO/Samples1/NATIVE_pack/Samples/6 - Synth/Bell To Buzz.wav"
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 98
-        },
-        "A2": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                },
-                "10": {
-                },
-                "11": {
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                },
-                "3": {
-                },
-                "4": {
-                },
-                "5": {
-                },
-                "6": {
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 100
-        },
-        "B": {
-            "current": 0,
-            "fx": [
-                {
-                    "bypass": false,
-                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-B-1.fzplugin"
-                },
-                {
-                },
-                {
-                },
-                {
-                }
-            ],
-            "name": "SYNTH",
-            "off": false,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                    "envelope": {
-                        "mode": "ADSR",
-                        "release": 300
-                    },
-                    "sample": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/B-01.fzplugin"
-                },
-                "10": {
-                    "synth": "None"
-                },
-                "11": {
-                    "synth": "None"
-                },
-                "12": {
-                    "synth": "None"
-                },
-                "13": {
-                    "synth": "None"
-                },
-                "14": {
-                    "synth": "None"
-                },
-                "15": {
-                    "synth": "None"
-                },
-                "16": {
-                    "synth": "None"
-                },
-                "2": {
-                    "synth": "None"
-                },
-                "3": {
-                    "synth": "None"
-                },
-                "4": {
-                    "synth": "None"
-                },
-                "5": {
-                    "params": [
-                        100,
-                        64,
-                        58,
-                        90
-                    ],
-                    "synth": "None",
-                    "volume": 100
-                },
-                "6": {
-                    "synth": "None"
-                },
-                "7": {
-                    "synth": "None"
-                },
-                "8": {
-                    "synth": "None"
-                },
-                "9": {
-                    "synth": "None"
-                }
-            },
-            "volume": 12
-        },
-        "B2": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                },
-                "10": {
-                },
-                "11": {
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                },
-                "3": {
-                },
-                "4": {
-                },
-                "5": {
-                },
-                "6": {
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 100
-        },
-        "C": {
-            "current": 0,
-            "name": "",
-            "off": false,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                    "synth": "None"
-                },
-                "10": {
-                    "synth": "None"
-                },
-                "11": {
-                    "synth": "None"
-                },
-                "12": {
-                    "synth": "None"
-                },
-                "13": {
-                    "synth": "None"
-                },
-                "14": {
-                    "synth": "None"
-                },
-                "15": {
-                    "synth": "None"
-                },
-                "16": {
-                    "synth": "None"
-                },
-                "2": {
-                    "synth": "None"
-                },
-                "3": {
-                    "synth": "None"
-                },
-                "4": {
-                    "synth": "None"
-                },
-                "5": {
-                    "synth": "None"
-                },
-                "6": {
-                    "synth": "None"
-                },
-                "7": {
-                    "synth": "None"
-                },
-                "8": {
-                    "synth": "None"
-                },
-                "9": {
-                    "synth": "None"
-                }
-            },
-            "volume": 100
-        },
-        "C2": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                },
-                "10": {
-                },
-                "11": {
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                    "params": [
-                        96,
-                        64,
-                        64,
-                        90
-                    ],
-                    "volume": 96
-                },
-                "3": {
-                },
-                "4": {
-                },
-                "5": {
-                },
-                "6": {
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 100
-        },
-        "D": {
-            "current": 0,
-            "name": "",
-            "off": false,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                    "synth": "None"
-                },
-                "10": {
-                    "synth": "None"
-                },
-                "11": {
-                    "synth": "None"
-                },
-                "12": {
-                    "synth": "None"
-                },
-                "13": {
-                    "synth": "None"
-                },
-                "14": {
-                    "synth": "None"
-                },
-                "15": {
-                    "synth": "None"
-                },
-                "16": {
-                    "synth": "None"
-                },
-                "2": {
-                    "synth": "None"
-                },
-                "3": {
-                    "synth": "None"
-                },
-                "4": {
-                    "synth": "None"
-                },
-                "5": {
-                    "synth": "None"
-                },
-                "6": {
-                    "synth": "None"
-                },
-                "7": {
-                    "synth": "None"
-                },
-                "8": {
-                    "synth": "None"
-                },
-                "9": {
-                    "synth": "None"
-                }
-            },
-            "volume": 100
-        },
-        "D2": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                },
-                "10": {
-                },
-                "11": {
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                },
-                "3": {
-                },
-                "4": {
-                },
-                "5": {
-                },
-                "6": {
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 100
-        },
-        "E": {
-            "current": 0,
-            "name": "",
-            "off": false,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                    "synth": "None"
-                },
-                "10": {
-                    "synth": "None"
-                },
-                "11": {
-                    "synth": "None"
-                },
-                "12": {
-                    "synth": "None"
-                },
-                "13": {
-                    "synth": "None"
-                },
-                "14": {
-                    "synth": "None"
-                },
-                "15": {
-                    "synth": "None"
-                },
-                "16": {
-                    "synth": "None"
-                },
-                "2": {
-                    "synth": "None"
-                },
-                "3": {
-                    "synth": "None"
-                },
-                "4": {
-                    "synth": "None"
-                },
-                "5": {
-                    "synth": "None"
-                },
-                "6": {
-                    "synth": "None"
-                },
-                "7": {
-                    "synth": "None"
-                },
-                "8": {
-                    "synth": "None"
-                },
-                "9": {
-                    "synth": "None"
-                }
-            },
-            "volume": 100
-        },
-        "E2": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                },
-                "10": {
-                },
-                "11": {
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                },
-                "3": {
-                },
-                "4": {
-                },
-                "5": {
-                },
-                "6": {
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 100
-        },
-        "F": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                    "synth": "None"
-                },
-                "10": {
-                    "synth": "None"
-                },
-                "11": {
-                    "synth": "None"
-                },
-                "12": {
-                    "synth": "None"
-                },
-                "13": {
-                    "synth": "None"
-                },
-                "14": {
-                    "synth": "None"
-                },
-                "15": {
-                    "synth": "None"
-                },
-                "16": {
-                    "synth": "None"
-                },
-                "2": {
-                    "synth": "None"
-                },
-                "3": {
-                    "synth": "None"
-                },
-                "4": {
-                    "synth": "None"
-                },
-                "5": {
-                    "synth": "None"
-                },
-                "6": {
-                    "synth": "None"
-                },
-                "7": {
-                    "synth": "None"
-                },
-                "8": {
-                    "synth": "None"
-                },
-                "9": {
-                    "synth": "None"
-                }
-            },
-            "volume": 100
-        },
-        "F2": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                },
-                "10": {
-                },
-                "11": {
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                },
-                "3": {
-                },
-                "4": {
-                },
-                "5": {
-                },
-                "6": {
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 100
-        },
-        "G": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                    "synth": "None"
-                },
-                "10": {
-                    "synth": "None"
-                },
-                "11": {
-                    "synth": "None"
-                },
-                "12": {
-                    "synth": "None"
-                },
-                "13": {
-                    "synth": "None"
-                },
-                "14": {
-                    "synth": "None"
-                },
-                "15": {
-                    "synth": "None"
-                },
-                "16": {
-                    "synth": "None"
-                },
-                "2": {
-                    "synth": "None"
-                },
-                "3": {
-                    "synth": "None"
-                },
-                "4": {
-                    "synth": "None"
-                },
-                "5": {
-                    "synth": "None"
-                },
-                "6": {
-                    "synth": "None"
-                },
-                "7": {
-                    "synth": "None"
-                },
-                "8": {
-                    "synth": "None"
-                },
-                "9": {
-                    "synth": "None"
-                }
-            },
-            "volume": 100
-        },
-        "G2": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                },
-                "10": {
-                },
-                "11": {
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                },
-                "3": {
-                },
-                "4": {
-                },
-                "5": {
-                },
-                "6": {
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 100
-        },
-        "H": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                    "synth": "None"
-                },
-                "10": {
-                    "synth": "None"
-                },
-                "11": {
-                    "synth": "None"
-                },
-                "12": {
-                    "synth": "None"
-                },
-                "13": {
-                    "synth": "None"
-                },
-                "14": {
-                    "synth": "None"
-                },
-                "15": {
-                    "synth": "None"
-                },
-                "16": {
-                    "synth": "None"
-                },
-                "2": {
-                    "synth": "None"
-                },
-                "3": {
-                    "synth": "None"
-                },
-                "4": {
-                    "synth": "None"
-                },
-                "5": {
-                    "synth": "None"
-                },
-                "6": {
-                    "synth": "None"
-                },
-                "7": {
-                    "synth": "None"
-                },
-                "8": {
-                    "synth": "None"
-                },
-                "9": {
-                    "synth": "None"
-                }
-            },
-            "volume": 100
-        },
-        "H2": {
-            "current": 0,
-            "name": "",
-            "off": true,
-            "pan": 64,
-            "patterns": [
-            ],
-            "sounds": {
-                "1": {
-                },
-                "10": {
-                },
-                "11": {
-                },
-                "12": {
-                },
-                "13": {
-                },
-                "14": {
-                },
-                "15": {
-                },
-                "16": {
-                },
-                "2": {
-                },
-                "3": {
-                },
-                "4": {
-                },
-                "5": {
-                },
-                "6": {
-                },
-                "7": {
-                },
-                "8": {
-                },
-                "9": {
-                }
-            },
-            "volume": 100
-        }
+ "arr_loop": false,
+ "arrangement": [
+  {
+   "repeats": 1.0,
+   "scene": 0
+  }
+ ],
+ "bpm": 108,
+ "format": "fuzzy-proto",
+ "groups": {
+  "A": {
+   "current": 0,
+   "fx": [
+    {
+     "bypass": false,
+     "file": "plugins/FX-A-1.fzplugin"
     },
-    "master": 100,
-    "multi": [
-        {
-            "armed": false,
-            "clips": [
-            ],
-            "fx": [
-                {
-                    "bypass": false,
-                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-A2-01-1.fzplugin"
-                },
-                {
-                },
-                {
-                },
-                {
-                }
-            ],
-            "height": 75,
-            "mute": true,
-            "name": "Audio 1",
-            "solo": false,
-            "volume": 112
-        },
-        {
-            "armed": false,
-            "clips": [
-                {
-                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/100-ratsouk-moving-fast.wav",
-                    "in": 6.666666666666664,
-                    "keep": 154.19539388020834,
-                    "start": 0
-                }
-            ],
-            "fx": [
-                {
-                    "bypass": false,
-                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-A2-02-1.fzplugin"
-                },
-                {
-                },
-                {
-                },
-                {
-                }
-            ],
-            "height": 141,
-            "mute": false,
-            "name": "Audio 2",
-            "solo": false,
-            "volume": 107
-        }
-    ],
-    "name": "SAMPLES1",
-    "scenes": [
-        {
-            "groups": {
-                "A": 0,
-                "A2": -1,
-                "B": 0,
-                "B2": -1,
-                "C": 0,
-                "C2": -1,
-                "D": 0,
-                "D2": -1,
-                "E": 0,
-                "E2": -1,
-                "F": -1,
-                "F2": -1,
-                "G": -1,
-                "G2": -1,
-                "H": -1,
-                "H2": -1
-            },
-            "index": 0,
-            "name": ""
-        }
-    ],
-    "song_mode": true,
-    "version": 1
+    {},
+    {},
+    {}
+   ],
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "SAMPLE",
+   "off": false,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [
+      [
+       0,
+       0,
+       60,
+       65,
+       1,
+       3
+      ],
+      [
+       0,
+       2,
+       60,
+       49,
+       1,
+       1
+      ],
+      [
+       0,
+       4,
+       48,
+       100,
+       16
+      ],
+      [
+       1,
+       2,
+       60,
+       61,
+       1,
+       -4
+      ],
+      [
+       2,
+       2,
+       60,
+       42,
+       1,
+       -3
+      ],
+      [
+       3,
+       2,
+       60,
+       39,
+       1,
+       -7
+      ],
+      [
+       4,
+       0,
+       60,
+       100,
+       1,
+       -2
+      ],
+      [
+       4,
+       2,
+       60,
+       40
+      ],
+      [
+       5,
+       2,
+       60,
+       41,
+       1,
+       2
+      ],
+      [
+       6,
+       1,
+       60,
+       59
+      ],
+      [
+       6,
+       2,
+       60,
+       29,
+       1,
+       2
+      ],
+      [
+       7,
+       2,
+       60,
+       43,
+       1,
+       6
+      ],
+      [
+       8,
+       0,
+       60,
+       81
+      ],
+      [
+       8,
+       2,
+       60,
+       45,
+       1,
+       7
+      ],
+      [
+       9,
+       2,
+       60,
+       39,
+       1,
+       4
+      ],
+      [
+       10,
+       2,
+       60,
+       33,
+       1,
+       5
+      ],
+      [
+       11,
+       2,
+       60,
+       28,
+       1,
+       3
+      ],
+      [
+       12,
+       0,
+       60,
+       100
+      ],
+      [
+       12,
+       2,
+       60,
+       39,
+       1,
+       7
+      ],
+      [
+       13,
+       2,
+       60,
+       43,
+       1,
+       -1
+      ],
+      [
+       14,
+       1,
+       60,
+       53,
+       1,
+       -6
+      ],
+      [
+       14,
+       2,
+       60,
+       27,
+       1,
+       -1
+      ],
+      [
+       15,
+       2,
+       60,
+       43,
+       1,
+       -5
+      ]
+     ],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "fx": [
+      {
+       "bypass": false,
+       "file": "plugins/FX-A-01-1.fzplugin"
+      },
+      {},
+      {},
+      {}
+     ],
+     "params": [
+      100,
+      66,
+      64,
+      90
+     ],
+     "polyphony": 2,
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      79,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      76,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      70,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "loop": {
+      "end": 1.0,
+      "on": true,
+      "sp": true,
+      "start": 0.0
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Volumes/Nvme4TO/Samples1/LoopLoft_MiniDemoPack_WAV/WorldDrumsV1/108_SN_HH_6.wav",
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Volumes/Nvme4TO/Samples1/NATIVE_pack/Samples/6 - Synth/Bell To Buzz.wav",
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    }
+   },
+   "volume": 98
+  },
+  "A2": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": true,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "B": {
+   "current": 0,
+   "fx": [
+    {
+     "bypass": false,
+     "file": "plugins/FX-B-1.fzplugin"
+    },
+    {},
+    {},
+    {}
+   ],
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "SYNTH",
+   "off": false,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 300
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "plugins/B-01.fzplugin",
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      58,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    }
+   },
+   "volume": 12
+  },
+  "B2": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": true,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "C": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "Fuzzy Test Kit",
+   "name": "",
+   "off": false,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/01 Kick.wav",
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/10 Crash.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/11 Ride.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/12 Cowbell.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/13 Shaker.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/14 Conga.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/15 Bass C2.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/16 Zap.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/02 Snare.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/03 Closed HH.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/04 Open HH.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/05 Clap.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/06 Rim.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/07 Low Tom.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/08 Mid Tom.wav",
+     "synth": "None",
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "sample": "/Users/user/Developer/fuzzy-turtle/prototypes/kits/Fuzzy Test Kit/09 High Tom.wav",
+     "synth": "None",
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "C2": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": true,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      96,
+      64,
+      64,
+      90
+     ],
+     "volume": 96
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "D": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": false,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "D2": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": true,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "E": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": false,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "E2": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": true,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "F": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": true,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "F2": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": true,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "G": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": true,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "G2": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": true,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "H": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": true,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "synth": "None",
+     "volume": 100
+    }
+   },
+   "volume": 100
+  },
+  "H2": {
+   "current": 0,
+   "key": {
+    "bank_idx": 2,
+    "octave": 3,
+    "root": 2,
+    "type_idx": 4
+   },
+   "kit": "",
+   "name": "",
+   "off": true,
+   "pan": 64,
+   "patterns": [
+    {
+     "cells": [],
+     "index": 0,
+     "length": 16,
+     "name": ""
+    }
+   ],
+   "sounds": {
+    "1": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "10": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "11": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "12": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "13": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "14": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "15": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "16": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "2": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "3": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "4": {
+     "envelope": {
+      "mode": "ONE-SHOT",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "5": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "6": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "7": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "8": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    },
+    "9": {
+     "envelope": {
+      "mode": "ADSR",
+      "release": 150
+     },
+     "params": [
+      100,
+      64,
+      64,
+      90
+     ],
+     "volume": 100
+    }
+   },
+   "volume": 100
+  }
+ },
+ "linked": [],
+ "master": 100,
+ "multi": [
+  {
+   "armed": false,
+   "clips": [],
+   "fx": [
+    {
+     "bypass": false,
+     "file": "plugins/FX-A2-01-1.fzplugin"
+    },
+    {},
+    {},
+    {}
+   ],
+   "height": 75,
+   "mute": true,
+   "name": "Audio 1",
+   "solo": false,
+   "volume": 112
+  },
+  {
+   "armed": false,
+   "clips": [
+    {
+     "file": "/Volumes/Nvme4TO/Samples1/Acapella/100-ratsouk-moving-fast.wav",
+     "in": 6.666666666666664,
+     "keep": 154.19539388020834,
+     "start": 0
+    }
+   ],
+   "fx": [
+    {
+     "bypass": false,
+     "file": "plugins/FX-A2-02-1.fzplugin"
+    },
+    {},
+    {},
+    {}
+   ],
+   "height": 141,
+   "mute": false,
+   "name": "Audio 2",
+   "solo": false,
+   "volume": 107
+  }
+ ],
+ "name": "SAMPLES1",
+ "scenes": [
+  {
+   "groups": {
+    "A": 0,
+    "A2": -1,
+    "B": 0,
+    "B2": -1,
+    "C": 0,
+    "C2": -1,
+    "D": 0,
+    "D2": -1,
+    "E": 0,
+    "E2": -1,
+    "F": -1,
+    "F2": -1,
+    "G": -1,
+    "G2": -1,
+    "H": -1,
+    "H2": -1
+   },
+   "index": 0,
+   "name": ""
+  }
+ ],
+ "song_mode": false,
+ "swing": 0,
+ "version": 1
 }

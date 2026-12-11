@@ -1113,8 +1113,8 @@ class DriverTest(unittest.TestCase):
         st.nr_menu, st.nr_page = True, 2
         self.assertEqual(m.shift_labels(st), {1: 'UNDO', 2: 'REDO', 3: 'UNDO', 4: 'REDO'})
         st.nr_menu, st.nr_page = False, 0
-        st.pattern_mode = True
-        self.assertEqual(m.shift_labels(st), {})
+        st.pattern_mode = True                                  # V6u1 : PATTERN a maintenant ses etiquettes
+        self.assertEqual(m.shift_labels(st)[9], 'CLEAR')
         st.pattern_mode = False
         self.arp_on('A', 3)
         plain = m.draw_left(st).convert('RGB')
@@ -1453,6 +1453,48 @@ class DriverTest(unittest.TestCase):
         m.SOUND.sent.clear()
         m.engine_sync(st, False)                                 # moteur (re)demarre
         self.assertIn(('/fuzzy/proto/fx/tails', 0), m.SOUND.sent)
+
+
+    # ---- V6u1 : petites corrections
+    def test_v6u1_shift_mute_stops_loop_sp(self):
+        """Shift + MUTE : les boucles Loop SP s'arretent aussi (comme l'appli) : plus de pad qui clignote,
+        et la frappe suivante relancera la boucle (au lieu de l'arreter)."""
+        st = self.st
+        st.env[('A', 3)]['mode'] = 'AUDIO-SP'
+        st.sp_latched[('A', 3, 60)] = 60                         # comme le lecteur des pads a la 1re frappe
+        m.SOUND.sent.clear()
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'mute')
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual(st.sp_latched, {})
+
+    def test_v6u1_shift_labels_pattern_scene(self):
+        """Modes PATTERN et SCENE, Shift tenu : la fonction des pads en haut a droite des cases ;
+        7, 8, 10 (PATTERN) et tout sauf 9, 11, 12 (SCENE) : rien ; images."""
+        st = self.st
+        press(st, 'pattern')
+        self.assertTrue(st.pattern_mode)
+        lab = m.shift_labels(st)
+        self.assertEqual(sorted(lab), [1, 2, 3, 4, 5, 6, 9, 11, 12, 13, 14, 15, 16])
+        self.assertEqual((lab[1], lab[2], lab[5], lab[6], lab[9], lab[11], lab[12], lab[13], lab[16]),
+                         ('UNDO', 'REDO', 'QUANT', 'Q 50%', 'CLEAR', 'COPY', 'PASTE', '-1 ST', '+1 OCT'))
+        plain = m.draw_left(st).convert('RGB')
+        m.handle(st, ('button', 'shift', True))
+        shifted = m.draw_left(st).convert('RGB')
+        shifted.save(OUT / 'v6u1_shift_patterns.png')
+        self.assertNotEqual(list(shifted.getdata()), list(plain.getdata()))
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual(list(m.draw_left(st).convert('RGB').getdata()), list(plain.getdata()))
+        press(st, 'pattern')
+        self.two_scenes()
+        st.scene_locked.add(1)
+        st.scene_fx[1] = {'A': True}
+        press(st, 'scene')
+        st.scene_current = 1
+        self.assertEqual(m.shift_labels(st), {9: 'CLEAR', 11: 'COPY', 12: 'PASTE'})
+        m.handle(st, ('button', 'shift', True))
+        m.draw_left(st).save(OUT / 'v6u1_shift_scenes.png')
+        m.handle(st, ('button', 'shift', False))
 
 
 if __name__ == '__main__':

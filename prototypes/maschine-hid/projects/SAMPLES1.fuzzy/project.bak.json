@@ -10,6 +10,18 @@
     "groups": {
         "A": {
             "current": 0,
+            "fx": [
+                {
+                    "bypass": false,
+                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-A-1.fzplugin"
+                },
+                {
+                },
+                {
+                },
+                {
+                }
+            ],
             "name": "SAMPLE",
             "off": false,
             "pan": 64,
@@ -199,6 +211,18 @@
             ],
             "sounds": {
                 "1": {
+                    "fx": [
+                        {
+                            "bypass": false,
+                            "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-A-01-1.fzplugin"
+                        },
+                        {
+                        },
+                        {
+                        },
+                        {
+                        }
+                    ],
                     "polyphony": 2
                 },
                 "10": {
@@ -244,7 +268,7 @@
                 "9": {
                 }
             },
-            "volume": 100
+            "volume": 98
         },
         "A2": {
             "current": 0,
@@ -291,7 +315,19 @@
         },
         "B": {
             "current": 0,
-            "name": "",
+            "fx": [
+                {
+                    "bypass": false,
+                    "file": "/Users/user/Developer/fuzzy-turtle/apps/daw-pulses/prototypes/maschine-hid/projects/SAMPLES1.fuzzy/plugins/FX-B-1.fzplugin"
+                },
+                {
+                },
+                {
+                },
+                {
+                }
+            ],
+            "name": "SYNTH",
             "off": false,
             "pan": 64,
             "patterns": [
@@ -326,6 +362,7 @@
                     "synth": "None"
                 },
                 "2": {
+                    "synth": "None"
                 },
                 "3": {
                     "synth": "None"
@@ -340,6 +377,7 @@
                         58,
                         90
                     ],
+                    "synth": "None",
                     "volume": 100
                 },
                 "6": {
@@ -355,7 +393,7 @@
                     "synth": "None"
                 }
             },
-            "volume": 100
+            "volume": 12
         },
         "B2": {
             "current": 0,
@@ -484,6 +522,13 @@
                 "16": {
                 },
                 "2": {
+                    "params": [
+                        96,
+                        64,
+                        64,
+                        90
+                    ],
+                    "volume": 96
                 },
                 "3": {
                 },
@@ -1018,10 +1063,6 @@
         {
             "armed": false,
             "clips": [
-                {
-                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-grotesk-life-aint-always-what-you-think-it-should-be.wav",
-                    "start": 0
-                }
             ],
             "fx": [
                 {
@@ -1036,7 +1077,7 @@
                 }
             ],
             "height": 75,
-            "mute": false,
+            "mute": true,
             "name": "Audio 1",
             "solo": false,
             "volume": 112
@@ -1045,7 +1086,9 @@
             "armed": false,
             "clips": [
                 {
-                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/75-benitolayton-freestyle-acapella.wav",
+                    "file": "/Volumes/Nvme4TO/Samples1/Acapella/100-ratsouk-moving-fast.wav",
+                    "in": 6.666666666666664,
+                    "keep": 154.19539388020834,
                     "start": 0
                 }
             ],
@@ -1061,11 +1104,11 @@
                 {
                 }
             ],
-            "height": 101,
+            "height": 141,
             "mute": false,
             "name": "Audio 2",
             "solo": false,
-            "volume": 113
+            "volume": 107
         }
     ],
     "name": "SAMPLES1",
