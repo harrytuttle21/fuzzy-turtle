@@ -1277,5 +1277,149 @@ class DriverTest(unittest.TestCase):
         self.assertFalse(st.fx_off['A'])                         # bouton FX de A : inchange
         self.assertEqual(m.read_scene_fx({'A.5': 'off', 'Z.1': 'on', 'B.1': 'off', 'B.': 'off'}), {'B.1': True})
 
+    # ---- V6t2 : page SCENE FX sur la Maschine (mode SCENE, bouton 6)
+    def sfx_setup(self):
+        """Deux scenes ; effets sur A (reverb, delay), C (comp) et MASTER (limiter) ; mode SCENE, scene 2 choisie."""
+        self.two_scenes()
+        st = self.st
+        for name in ('Reverb', 'Delay', 'Comp', 'Limiter'):
+            (self.tmp / f'{name}.fzplugin').write_text(f'<plugin name="{name}"/>')
+        plug = lambda n: {'file': str(self.tmp / f'{n}.fzplugin'), 'bypass': False}
+        st.fx['A'][0], st.fx['A'][1] = plug('Reverb'), plug('Delay')
+        st.fx['C'][2] = plug('Comp')
+        st.fx['MASTER'][0] = plug('Limiter')
+        st.scene_fx[1] = None
+        press(st, 'scene')
+        st.scene_current = 1
+        return st
+
+    def test_v6t2_scene_fx_page_open_close(self):
+        """Bouton 6 : ouvre / ferme la page (bouton allume) ; sans scene ou scene vide : message, pas de page ;
+        GRID, NAME et SCENE la ferment."""
+        st = self.sfx_setup()
+        self.assertEqual(m.sfx_voices(st), ['A', 'C', 'MASTER'])
+        lit = lambda b: m.button_frame(st)[1 + m.BUTTON_SLOTS[b]]
+        self.assertEqual(lit('screen_5'), 0)                     # TAKE : seulement dans la page
+        self.assertEqual(lit('screen_6'), m.SCREEN_IDLE)
+        press(st, 'screen_6')
+        self.assertTrue(st.scene_fx_page)
+        self.assertEqual(lit('screen_6'), m.SCREEN_ACTIVE)
+        self.assertEqual(lit('screen_5'), m.SCREEN_IDLE)
+        press(st, 'screen_6')
+        self.assertFalse(st.scene_fx_page)
+        st.scene_current = None
+        press(st, 'screen_6')
+        self.assertFalse(st.scene_fx_page)
+        self.assertEqual(st.toast[0], 'Choose a scene first')
+        st.scene_current = 5                                     # scene vide
+        press(st, 'screen_6')
+        self.assertFalse(st.scene_fx_page)
+        st.scene_current = 1
+        for b in ('screen_7', 'screen_8', 'scene'):              # GRID, NAME, SCENE : fermee
+            press(st, 'screen_6')
+            self.assertTrue(st.scene_fx_page, b)
+            press(st, b)
+            self.assertFalse(st.scene_fx_page, b)
+            if b == 'screen_7':
+                press(st, 'screen_7')                            # grille refermee
+            if b == 'screen_8':
+                press(st, 'screen_8')                            # nom referme
+        self.assertFalse(st.scene_mode)
+
+    def test_v6t2_scene_fx_edit_with_4d(self):
+        """4D pousse : voie / case ; 4D tourne : — -> ON -> OFF -> — ; emplacement vide : rien ;
+        le reglage s'enregistre (meme cle que l'appli) et s'applique au demarrage de la scene."""
+        st = self.sfx_setup()
+        press(st, 'screen_6')
+        m.handle(st, ('jog', 1))                                 # A, bouton FX : ON
+        self.assertEqual(st.scene_fx[1], {'A': False})
+        m.handle(st, ('jog', 1))                                 # OFF
+        self.assertEqual(st.scene_fx[1], {'A': True})
+        press(st, 'nav_right'); press(st, 'nav_right')           # A, effet 2 (delay)
+        m.handle(st, ('jog', -1))                                # en arriere : — -> OFF
+        self.assertEqual(st.scene_fx[1], {'A': True, 'A.2': True})
+        self.assertIn('Delay: OFF', st.toast[0])
+        press(st, 'nav_right')                                   # A, effet 3 : vide
+        m.handle(st, ('jog', 1))
+        self.assertEqual(st.toast[0], 'No effect here')
+        self.assertNotIn('A.3', st.scene_fx[1])
+        for _ in range(5):
+            press(st, 'nav_down')                                # tout en bas : MASTER (pas plus loin)
+        self.assertEqual(st.sfx_row, 2)
+        for _ in range(9):
+            press(st, 'nav_left')
+        self.assertEqual(st.sfx_col, 0)
+        press(st, 'nav_right')
+        m.handle(st, ('jog', 1))                                 # MASTER, effet 1 : ON
+        self.assertEqual(st.scene_fx[1], {'A': True, 'A.2': True, 'MASTER.1': False})
+        m.handle(st, ('jog', 2))                                 # ON -> OFF -> — : la cle part
+        self.assertEqual(st.scene_fx[1], {'A': True, 'A.2': True})
+        st.fx['MASTER'][0]['bypass'] = True
+        st2, data = self.save_and_load('SFX')
+        by = {sc['index']: sc for sc in data['scenes']}
+        self.assertEqual(by[1]['fx'], {'A': 'off', 'A.2': 'off'})
+        m.launch_scene(st, 1)                                    # a l'arret : tout de suite
+        self.assertTrue(st.fx_off['A'])
+        self.assertTrue(st.fx['A'][1]['bypass'])
+        self.assertFalse(st.fx['A'][0]['bypass'])                # reverb : la scene n'y touche pas
+        self.assertTrue(st.fx['MASTER'][0]['bypass'])            # master : inchange
+        press(st, 'nav_up'); press(st, 'nav_up'); press(st, 'nav_left')   # retour : A, bouton FX
+        m.handle(st, ('jog', 2))                                 # OFF -> — -> ON (2 crans)
+        self.assertFalse(st.scene_fx[1]['A'])
+
+    def test_v6t2_scene_fx_take_and_clear(self):
+        """5 TAKE : etat actuel du Mixer (bouton FX et chaque effet charge) ; Shift + 5 : ALL — ;
+        les autres cles de la scene restent ; scene verrouillee : rien ne change."""
+        st = self.sfx_setup()
+        st.scene_fx[1] = {'B': True}                             # voie sans effet : gardee
+        st.fx_off['C'] = True
+        st.fx['A'][1]['bypass'] = True
+        press(st, 'screen_5')                                    # page fermee : 5 ne fait rien
+        self.assertEqual(st.scene_fx[1], {'B': True})
+        press(st, 'screen_6')
+        press(st, 'screen_5')
+        self.assertEqual(st.scene_fx[1], {'B': True, 'A': False, 'A.1': False, 'A.2': True,
+                                          'C': True, 'C.3': False, 'MASTER': False, 'MASTER.1': False})
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'screen_5')                                    # ALL —
+        m.handle(st, ('button', 'shift', False))
+        self.assertIsNone(st.scene_fx[1])
+        self.assertTrue(st.scene_fx_page)
+        st.scene_locked.add(1)                                   # verrouillee
+        press(st, 'screen_5')
+        m.handle(st, ('jog', 1))
+        self.assertIsNone(st.scene_fx[1])
+        self.assertEqual(st.toast[0], 'S02 is locked')
+        press(st, 'screen_6'); press(st, 'screen_6')             # on peut quand meme la regarder
+        self.assertTrue(st.scene_fx_page)
+
+    def test_v6t2_scene_fx_page_image(self):
+        """Image de la page : repere FX sur la scene, scene choisie qui change : la page suit."""
+        st = self.sfx_setup()
+        st.scene_fx[1] = {'A': True, 'A.2': False, 'MASTER.1': True}
+        st.scene_names[1] = 'DROP'
+        press(st, 'screen_6')
+        press(st, 'nav_right'); press(st, 'nav_right')
+        st.toast = ('', 0)
+        img = m.draw_right(st)
+        img.save(OUT / 'v6t2_scene_fx_page.png')
+        m.draw_left(st).save(OUT / 'v6t2_scene_fx_left.png')
+        self.assertEqual(img.size, (m.W, m.H))
+        m.handle(st, ('button', 'shift', True))
+        m.draw_right(st).save(OUT / 'v6t2_scene_fx_shift.png')
+        m.handle(st, ('button', 'shift', False))
+        for g in 'BDEFGH':                                       # beaucoup de voies : la page defile
+            st.fx[g][0] = {'file': str(self.tmp / 'Comp.fzplugin'), 'bypass': False}
+        for _ in range(8):
+            press(st, 'nav_down')
+        m.draw_right(st).save(OUT / 'v6t2_scene_fx_scroll.png')
+        st.scene_current = 0                                     # autre scene choisie : la page la montre
+        self.assertEqual(m.sfx_voices(st)[st.sfx_row], 'MASTER')
+        st.sfx_col = 0
+        m.handle(st, ('jog', 1))                                 # MASTER, bouton FX : ON, dans la scene 1
+        self.assertEqual(st.scene_fx[0], {'MASTER': False})
+        self.assertEqual(st.scene_fx[1], {'A': True, 'A.2': False, 'MASTER.1': True})
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

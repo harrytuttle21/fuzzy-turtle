@@ -643,6 +643,9 @@ class State:
         self.scene_locked: set[int] = set()       # scenes verrouillees (cadenas) : se lancent, ne changent plus
         self.scene_fx: list = [None] * PAT_SLOTS  # V6t : effets de la scene : {voie (A.., MASTER): coupee ?}
         self.scene_fx_pending: int | None = None  # V6t : scene lancee en lecture, en attente de ses patterns
+        self.scene_fx_page = False               # V6t2 : page SCENE FX (bouton 6 en mode SCENE)
+        self.sfx_row = 0                         # V6t2 : voie choisie dans la page (groupe avec effets, MASTER)
+        self.sfx_col = 0                         # V6t2 : case choisie : 0 = bouton FX, 1-4 = effet
         self.scene_grid = False                  # SCENE GRID (bouton 7 en mode SCENE), comme DAW Pulses
         self.grid_scene = 0                      # la derniere scene choisie dans la grille
         self.name_edit = None                    # nom en cours d'edition : ('pattern', g, i) / ('scene', i)
@@ -2640,7 +2643,8 @@ def draw_scenes(st: State, half: int) -> Image.Image:
         d.text((10, 252), f'Bank {st.scene_bank + 1}', font=font(12), fill=(170, 170, 170))
         return img
     state = 'switching...' if waiting else ('playing' if st.playing else 'stopped')
-    header(d, f'Scene {cur + 1:02d} {st.scene_names[cur]}' if cur is not None else 'No scene', state, acc)
+    header(d, f'S{cur + 1:02d} {st.scene_names[cur]}' if cur is not None else 'No scene', state, acc)   # court : FX dessous
+    softkey(d, st, 1, 'FX', st.scene_fx_page)         # V6t2 : 6 : page SCENE FX
     softkey(d, st, 2, 'GRID', st.scene_grid)          # 7 : SCENE GRID (facon DAW Pulses)
     softkey(d, st, 3, 'NAME', st.name_edit is not None)
     combo = st.scenes[cur] if cur is not None and st.scenes[cur] else current_combo(st)
@@ -2665,7 +2669,7 @@ def draw_scenes(st: State, half: int) -> Image.Image:
     lines = ['Pad: launch.  SELECT + pad: replace.  DUPLICATE + pad: copy.',
              'ERASE + pad: erase.  < > : bank.  SCENE again: back.',
              'SELECT + group: FREE (keeps its pattern) / fixed.',
-             'NAME: scene name.']
+             'NAME: scene name.  FX: effects of the scene.']
     for k, line in enumerate(lines):
         d.text((12, 188 + k * 20), line, font=font(12), fill=(180, 180, 180))
     toast_box(st, d, acc)
@@ -3005,6 +3009,8 @@ def _draw_right(st: State) -> Image.Image:
         return draw_plugin(st, 1)
     if st.arranger_mode:
         return draw_arranger(st, 1)
+    if st.scene_mode and st.scene_fx_page and st.name_edit is None:   # V6t2 : page SCENE FX
+        return draw_scene_fx(st)
     if st.scene_grid and (st.pattern_mode or st.scene_mode) and st.name_edit is None:
         return draw_scene_grid(st, 1)
     if st.pattern_mode:
@@ -3670,6 +3676,8 @@ def handle(st: State, ev: tuple) -> None:
             st.file_moved = True
         elif st.plugin_mode and st.browse and not st.settings:   # PLUG-IN > KIT / SYNTH : choisir
             browse_move(st, ev[1])
+        elif st.scene_mode and st.scene_fx_page and not st.settings:   # V6t2 : SCENE FX : — / ON / OFF
+            sfx_turn(st, ev[1])
         elif st.arranger_mode and not st.settings:   # ARRANGER : choisir l'entree
             st.arr_sel = max(0, min(len(st.arrangement) - 1, st.arr_sel + ev[1]))
         elif st.mixer or 'volume' in st.held:          # MIXER, ou VOLUME tenu : volume master
@@ -3820,7 +3828,11 @@ def handle(st: State, ev: tuple) -> None:
             else:
                 st.name_edit, st.name_pos = ('group', st.group), 0
             return
+        if st.scene_mode and not st.settings and name in ('screen_5', 'screen_6'):   # V6t2 : 6 FX, 5 TAKE
+            scene_fx_button(st, name)
+            return
         if st.scene_mode and not st.settings and name == 'screen_7':   # 7 : SCENE GRID (marche / arret)
+            st.scene_fx_page = False                 # V6t2 : la grille remplace la page FX
             st.scene_grid = not st.scene_grid
             if st.scene_grid:
                 st.grid_scene = st.scene_current if st.scene_current is not None else st.scene_bank * 16
@@ -3828,6 +3840,7 @@ def handle(st: State, ev: tuple) -> None:
                         else 'SCENE GRID off', time.monotonic() + 3)
             return
         if (st.pattern_mode or st.scene_mode) and not st.settings and name == 'screen_8':   # 8 : NAME
+            st.scene_fx_page = False                 # V6t2 : le nom remplace la page FX
             if st.name_edit:
                 st.name_edit = None
             elif st.pattern_mode:
@@ -4035,10 +4048,13 @@ def handle(st: State, ev: tuple) -> None:
             st.scene_mode, st.pattern_mode, st.file_mode = not st.scene_mode, False, False
             st.arranger_mode = st.plugin_mode = False
             st.name_edit = None
+            st.scene_fx_page = False                 # V6t2 : SCENE rouvre la liste des scenes
             if st.scene_current is not None:
                 st.scene_bank = st.scene_current // 16
         elif name in ('nav_prev', 'nav_next') and st.scene_mode:     # < > : banque de scenes
             st.scene_bank = max(0, min(PAT_BANKS - 1, st.scene_bank + (1 if name == 'nav_next' else -1)))
+        elif name in ('nav_up', 'nav_down', 'nav_left', 'nav_right') and st.scene_mode and st.scene_fx_page:
+            sfx_move(st, name)                       # V6t2 : page SCENE FX : voie / case
         elif name in ('nav_prev', 'nav_next') and st.pattern_mode:   # < > : banque de patterns
             st.pat_bank = max(0, min(PAT_BANKS - 1, st.pat_bank + (1 if name == 'nav_next' else -1)))
         elif name in ('nav_prev', 'nav_next') and kb_tracker(st) and not st.step_mode:
@@ -6195,6 +6211,187 @@ def apply_scene_fx(st: State, idx: int | None) -> None:
             e['bypass'] = off
 
 
+# --- V6t2 : page SCENE FX (mode SCENE, bouton 6) : les effets de la scene choisie, depuis la Maschine ---
+SFX_ROWS = 5                                     # lignes visibles (la page defile)
+
+
+def sfx_voices(st: State) -> list:
+    """Voies qui ont des effets, dans l'ordre de la fenetre « Edit FX... » de l'appli : groupes, puis MASTER."""
+    return [v for v in GROUPS + ('MASTER',) if any(st.fx[v])]
+
+
+def sfx_key(voice: str, col: int) -> str:
+    """Cle de la scene : la voie (bouton FX) ou « voie.n » (n-ieme effet)."""
+    return voice if col == 0 else f'{voice}.{col}'
+
+
+def sfx_label(st: State, voice: str, col: int) -> str:
+    """Nom court d'une case : « A FX », « A delay »."""
+    if col == 0:
+        return f'{voice} FX'
+    e = st.fx[voice][col - 1]
+    return f"{voice} {fx_name(e['file']) if e else '-'}"
+
+
+def sfx_target(st: State, change: bool) -> int | None:
+    """La scene reglee par la page (la scene choisie) ; None (avec un message) si on ne peut pas."""
+    cur, now = st.scene_current, time.monotonic()
+    if cur is None or not st.scenes[cur]:
+        st.toast = ('Choose a scene first', now + 2)
+        return None
+    if change and cur in st.scene_locked:            # verrouillee : effets fixes, comme son nom
+        st.toast = (f'S{cur + 1:02d} is locked', now + 2)
+        return None
+    return cur
+
+
+def sfx_clamp(st: State, voices: list) -> None:
+    st.sfx_row = max(0, min(len(voices) - 1, st.sfx_row))
+    st.sfx_col = max(0, min(FX_SLOTS, st.sfx_col))
+
+
+def sfx_turn(st: State, n: int) -> None:
+    """Molette 4D : la case choisie passe de « — » (la scene n'y touche pas) a ON, puis OFF."""
+    voices = sfx_voices(st)
+    cur = sfx_target(st, True)
+    if cur is None or not voices or not n:
+        if cur is not None and not voices:
+            st.toast = ('No effects: add them in DAW Pulses', time.monotonic() + 2)
+        return
+    sfx_clamp(st, voices)
+    voice, col = voices[st.sfx_row], st.sfx_col
+    if col and not st.fx[voice][col - 1]:
+        st.toast = ('No effect here', time.monotonic() + 2)
+        return
+    fx = dict(st.scene_fx[cur] or {})
+    cycle = [None, False, True]                      # —, ON, OFF
+    k = sfx_key(voice, col)
+    v = cycle[(cycle.index(fx.get(k)) + n) % 3]
+    if v is None:
+        fx.pop(k, None)
+    else:
+        fx[k] = v
+    st.scene_fx[cur] = fx or None
+    st.toast = (f"S{cur + 1:02d} {sfx_label(st, voice, col)}: {'-' if v is None else 'OFF' if v else 'ON'}",
+                time.monotonic() + 2)
+
+
+def sfx_move(st: State, name: str) -> None:
+    """4D pousse : haut / bas = voie, gauche / droite = case."""
+    voices = sfx_voices(st)
+    if not voices:
+        return
+    if name in ('nav_up', 'nav_down'):
+        st.sfx_row += 1 if name == 'nav_down' else -1
+    else:
+        st.sfx_col += 1 if name == 'nav_right' else -1
+    sfx_clamp(st, voices)
+
+
+def sfx_take(st: State) -> None:
+    """Bouton 5 TAKE : la scene prend l'etat actuel du Mixer (bouton FX et chaque effet charge)."""
+    cur = sfx_target(st, True)
+    if cur is None:
+        return
+    voices = sfx_voices(st)
+    if not voices:
+        st.toast = ('No effects: add them in DAW Pulses', time.monotonic() + 2)
+        return
+    fx = dict(st.scene_fx[cur] or {})
+    for v in voices:
+        fx[v] = bool(st.fx_off[v])
+        for k, e in enumerate(st.fx[v]):
+            if e:
+                fx[f'{v}.{k + 1}'] = bool(e['bypass'])
+    st.scene_fx[cur] = fx
+    st.toast = (f'S{cur + 1:02d}: FX taken from the Mixer', time.monotonic() + 2)
+
+
+def sfx_clear(st: State) -> None:
+    """Shift + bouton 5 ALL — : la scene ne touche plus a aucun effet."""
+    cur = sfx_target(st, True)
+    if cur is None:
+        return
+    st.scene_fx[cur] = None
+    st.toast = (f'S{cur + 1:02d}: FX all -', time.monotonic() + 2)
+
+
+def scene_fx_button(st: State, name: str) -> None:
+    """Mode SCENE : 6 = page SCENE FX (ouvrir / fermer) ; dans la page, 5 = TAKE, Shift + 5 = ALL —."""
+    if name == 'screen_6':
+        if st.scene_fx_page:
+            st.scene_fx_page = False
+        elif sfx_target(st, False) is not None:
+            st.scene_fx_page, st.scene_grid, st.name_edit = True, False, None
+            sfx_clamp(st, sfx_voices(st))
+        return
+    if st.scene_fx_page:                             # 5
+        (sfx_clear if 'shift' in st.held else sfx_take)(st)
+
+
+def draw_scene_fx(st: State) -> Image.Image:
+    """V6t2 : ecran droit, page SCENE FX : une ligne par voie avec effets ; cases FX et effets 1-4,
+    chacune « — » (la scene n'y touche pas), ON ou OFF."""
+    acc = group_rgb(st)
+    img = Image.new('RGB', (W, H), (10, 10, 14))
+    d = ImageDraw.Draw(img)
+    d.rectangle((0, 0, W, 26), fill=(10, 10, 14))
+    softkey(d, st, 0, 'ALL -' if 'shift' in st.held else 'TAKE', False)
+    softkey(d, st, 1, 'FX', True)
+    softkey(d, st, 2, 'GRID', st.scene_grid)
+    softkey(d, st, 3, 'NAME', st.name_edit is not None)
+    cur = st.scene_current
+    title = (f'SCENE FX  S{cur + 1:02d} {st.scene_names[cur]}' if cur is not None and st.scenes[cur]
+             else 'SCENE FX  no scene')
+    d.text((10, 30), title, font=font(16), fill=acc)
+    if cur is not None and cur in st.scene_locked:
+        d.text((W - 10 - d.textlength('LOCK', font=font(14)), 32), 'LOCK', font=font(14), fill=(230, 160, 70))
+    voices = sfx_voices(st)
+    fx = (st.scene_fx[cur] or {}) if cur is not None else {}
+    if not voices:
+        d.text((12, 90), 'No effects in this project.', font=font(14), fill='white')
+        d.text((12, 112), 'Effects are added in DAW Pulses (Mixer).', font=font(13), fill=(170, 170, 170))
+    else:
+        sfx_clamp(st, voices)
+        top = max(0, min(st.sfx_row - 2, len(voices) - SFX_ROWS))
+        for r, voice in enumerate(voices[top:top + SFX_ROWS]):
+            row = top + r
+            y = 54 + r * 38
+            lab = 'MST' if voice == 'MASTER' else voice
+            d.text((8, y + 9), lab, font=font(15), fill=acc if row == st.sfx_row else 'white')
+            for col in range(FX_SLOTS + 1):
+                x = 52 + col * 85
+                sel = row == st.sfx_row and col == st.sfx_col
+                e = st.fx[voice][col - 1] if col else True
+                if col == 0:
+                    name = 'FX button'
+                elif e:
+                    name = fx_name(e['file']) or 'effect'
+                else:
+                    name = ''
+                v = fx.get(sfx_key(voice, col)) if e else None
+                txt = '.' if not e else '-' if v is None else 'OFF' if v else 'ON'
+                ink = ((110, 110, 118) if (not e or v is None) else (240, 140, 60) if v else (90, 210, 120))
+                if sel:
+                    rounded(d, (x, y, x + 81, y + 34), fill=acc, r=6)
+                    ink = 'black'
+                else:
+                    rounded(d, (x, y, x + 81, y + 34), outline=(55, 55, 66), r=6)
+                f = font(10)
+                while name and d.textlength(name, font=f) > 75:
+                    name = name[:-2] + '.'
+                d.text((x + 41 - d.textlength(name, font=f) / 2, y + 2), name, font=f,
+                       fill='black' if sel else (170, 170, 178))
+                d.text((x + 41 - d.textlength(txt, font=font(14)) / 2, y + 15), txt, font=font(14), fill=ink)
+        if len(voices) > SFX_ROWS:
+            d.text((8, 244), f'{top + 1}-{min(top + SFX_ROWS, len(voices))}/{len(voices)}', font=font(11),
+                   fill=(150, 150, 150))
+    d.text((70, 248), '4D: push = choose, turn = - / ON / OFF.  - = scene leaves it', font=font(11),
+           fill=(170, 170, 170))
+    toast_box(st, d, acc)
+    return img
+
+
 def grid_scene_pad(st: State, pad: int) -> None:
     """SCENE GRID, mode SCENE : le pad choisit la scene (pleine : elle se lance aussi)."""
     idx = st.scene_bank * 16 + pad - 1
@@ -6612,7 +6809,9 @@ def available_buttons(st: State) -> set:
     if st.pattern_mode or st.scene_mode:
         return on | {'nav_prev', 'nav_next', 'duplicate', 'erase', 'screen_8'} \
             | ({'screen_7'} if (st.pattern_mode or st.scene_mode) else set()) \
-            | ({'select'} if st.scene_mode else set())     # 8 : NAME ; SELECT + groupe : FREE
+            | ({'select', 'screen_6'} if st.scene_mode else set()) \
+            | ({'screen_5'} if st.scene_mode and st.scene_fx_page else set())   # 8 : NAME ; SELECT + groupe : FREE ;
+                                                           # V6t2 : 6 FX, 5 TAKE
     on.add('duplicate')                                # Shift + DUPLICATE : DOUBLE (pattern x 2)
     if kb_tracker(st):
         on |= {'nav_prev', 'nav_next'}                 # < > : pistes 1-8 / 9-16
@@ -6660,7 +6859,8 @@ def button_frame(st: State) -> bytes:
               'note_repeat': st.nr_active or st.nr_menu, 'lock': st.nr_lock,
               'tap': st.metro or st.countin is not None,
               'screen_5': st.arranger_mode and st.arr_on,
-              'screen_6': st.right_view == 'keyboard' and st.pc['keys'] and not st.settings}
+              'screen_6': st.scene_fx_page if st.scene_mode else
+                          (st.right_view == 'keyboard' and st.pc['keys'] and not st.settings)}
     if st.arranger_mode:
         active['screen_7'] = st.arr_loop
         active['screen_3'] = st.arr_half
