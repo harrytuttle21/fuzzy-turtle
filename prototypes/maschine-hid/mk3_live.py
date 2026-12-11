@@ -256,7 +256,8 @@ PC_LAYOUTS = {
                'white': 'QSDFGHJKLM', 'black': 'ZE TYU OP'},
     'QWERTY': {'notes': dict(zip('awsedftgyhujkolp;', range(17))), 'oct': 'zx', 'vel': 'cv',
                'white': 'ASDFGHJKL;', 'black': 'WE TYU OP'}}
-DEFAULT_AUDIO = {'output': '', 'maschine_audio': True, 'rate': 0, 'buffer': 96, 'input': ''}
+DEFAULT_AUDIO = {'output': '', 'maschine_audio': True, 'rate': 0, 'buffer': 96, 'input': '',
+                 'fx_tails': True}   # V6u : effet coupe : sa queue sonne (Ring out) ou coupe net (Cut)
 DEFAULT_MIDI = {'in': '', 'in_mode': 'OMNI', 'out': '', 'clock': 0, 'transport': True, 'thru': False,
                 'notes': 'KEYS'}     # notes recues : KEYS = son choisi, PADS = pads (C1 / note 36 = pad 1)
 CLOCK_MODES = ('OFF', 'SEND', 'RECEIVE')
@@ -762,7 +763,7 @@ class State:
         self.midi_state: dict = {}
         self.audio_pending = self.midi_pending = 0.0 # reglage a envoyer au moteur (heure du changement)
         self.engine_synced = False                   # reglages enregistres envoyes au demarrage
-        self.audio_knobs = {i: Knob(40) for i in range(5)}
+        self.audio_knobs = {i: Knob(40) for i in (0, 1, 2, 3, 4, 7)}   # V6u : 8 = FX tails
         self.midi_knobs = {i: Knob(40) for i in range(8)}
         self.midi_in_flash = self.midi_out_flash = 0.0
         self.card_types: dict[str, str] = {}         # carte son -> USB / Built-in / ... (macOS)
@@ -1583,6 +1584,7 @@ def draw_set_audio(st: State, d, half: int, acc) -> None:
     if len(cards) > 5:
         d.text((12, 34 + 5 * 22), f'+ {len(cards) - 5} more', font=font(12), fill=(140, 140, 140))
     param_box(d, 0, 'Input', a['input'] or 'None', acc, y=160)
+    param_box(d, 3, 'FX tails', 'Ring out' if a.get('fx_tails', True) else 'Cut', acc, y=160)   # V6u
     d.text((132, 172), 'Input: saved now, used later', font=font(12), fill=(150, 150, 150))
     d.text((132, 190), 'for sampling.', font=font(12), fill=(150, 150, 150))
     d.text((132, 214), 'Plug a card: listed in 2 s.', font=font(12), fill=(150, 150, 150))
@@ -1867,6 +1869,10 @@ def settings_knob(st: State, i: int, delta: int) -> None:
         elif i == 4:
             a['input'] = cycle([''] + s.get('inputs', []), a['input'], n)
             return                                     # entree : enregistree, pas encore utilisee
+        elif i == 7:                                   # V6u : FX tails, envoye tout de suite
+            a['fx_tails'] = not a['fx_tails']
+            send_fx_tails(st)
+            return
         st.audio_pending = time.monotonic()
     elif st.set_tab == 'MIDI' and i in st.midi_knobs:
         n = st.midi_knobs[i].steps(delta)
@@ -1891,6 +1897,11 @@ def settings_knob(st: State, i: int, delta: int) -> None:
             m['notes'] = 'PADS' if m['notes'] == 'KEYS' else 'KEYS'   # rien a envoyer au moteur
             return
         st.midi_pending = time.monotonic()
+
+
+def send_fx_tails(st: State) -> None:
+    """V6u : FX tails au moteur : 1 = Ring out (la queue d'un effet coupe sonne), 0 = Cut."""
+    SOUND.send('/fuzzy/proto/fx/tails', int(bool(st.audio.get('fx_tails', True))))
 
 
 def send_audio(st: State, override: str = '') -> None:
@@ -2063,6 +2074,7 @@ def engine_sync(st: State, keep_output: bool) -> None:
         send_audio(st)
         st.audio_action = time.monotonic()
     send_midi(st)
+    send_fx_tails(st)                                  # V6u
     st.sent_samples = {}                               # moteur (re)demarre : tout renvoyer
     st.sent_loops = {}
     st.sent_reverse = {}
@@ -3899,8 +3911,12 @@ def handle(st: State, ev: tuple) -> None:
                 hues, pads, audio, midi, pc = st.set_backup
                 st.group_hue, st.pad_hue, st.pc = hues, pads, pc
                 if audio != st.audio:
+                    rest = lambda x: {k: v for k, v in x.items() if k != 'fx_tails'}
+                    device = rest(audio) != rest(st.audio)     # V6u : FX tails seul : pas de redemarrage
                     st.audio = audio
-                    send_audio(st)
+                    if device:
+                        send_audio(st)
+                    send_fx_tails(st)
                 if midi != st.midi:
                     st.midi = midi
                     send_midi(st)

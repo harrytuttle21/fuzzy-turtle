@@ -271,6 +271,7 @@ public:
     // « All Sound Off » (CC 120, coupe aussi les queues de son du plugin) (08/12)
     void panic()
     {
+        tailLeft.fill (0);                            // V6u : les queues des effets coupes s'arretent aussi
         for (int i = 0; i < 256; ++i)
             if (cut (i))
                 if (PluginSlot* s = get (i))
@@ -361,37 +362,111 @@ public:
         return true;
     }
 
-    // Moteur audio : la chaine a-t-elle un effet qui travaille (charge et pas en bypass) ?
+    // V6u : FX tails. Ring out (par defaut) : un effet qu'on coupe (bypass, ou bouton FX de sa chaine)
+    // continue de tourner sans rien recevoir ; ce qu'il rend (queue de reverb, repetitions du delay)
+    // s'ajoute au son, jusqu'au silence (0,5 s sous -80 dB) ou 20 s au plus. Cut : coupe net (avant).
+    void setFxTails (bool ringOut) { fxTails.store (ringOut); }
+    bool fxTailsOn() const { return fxTails.load(); }
+    static constexpr float kTailQuiet = 1.0e-4f;     // -80 dB
+    static constexpr double kTailQuietSeconds = 0.5, kTailMaxSeconds = 20.0;
+
+    // Moteur audio : l'effet de cet emplacement tourne-t-il normalement (charge, pas en bypass,
+    // chaine allumee) ?
+    bool fxRunning (int chain, int k) const
+    {
+        const int slot = fxSlot (chain, k);
+        return get (slot) != nullptr && ! isBypassed (slot) && ! chainIsOff (chain);
+    }
+    // V6u : queue en cours, ou a commencer (l'effet tournait au bloc d'avant et vient d'etre coupe)
+    bool fxTailing (int chain, int k) const
+    {
+        if (! validFx (chain, k)) return false;
+        const int slot = fxSlot (chain, k);
+        const PluginSlot* s = get (slot);
+        if (s == nullptr || s != tailPlugin[(size_t) slot]) return false;
+        // (en Cut aussi : un dernier passage dans processChain note que l'effet ne tourne plus)
+        return tailLeft[(size_t) slot] > 0 || wasRunning[(size_t) slot];
+    }
+
+    // Moteur audio : la chaine a-t-elle un effet qui travaille (charge et pas en bypass), ou une
+    // queue qui sonne encore (V6u) ?
     bool chainActive (int chain) const
     {
-        if (chainIsOff (chain)) return false;
         for (int k = 0; k < kFxPerChain; ++k)
-            if (get (fxSlot (chain, k)) != nullptr && ! isBypassed (fxSlot (chain, k)))
+            if (fxRunning (chain, k) || fxTailing (chain, k))
                 return true;
         return false;
     }
 
     // Moteur audio : le bus stereo (L, R, n echantillons) passe dans les effets de la chaine, dans
     // l'ordre 1 -> 4. Un effet en bypass est saute. Un effet mono : sa sortie va a gauche et a droite.
+    // V6u : la queue d'un effet coupe (entree silencieuse, plus les queues des effets d'avant) suit
+    // la chaine ; un effet allume la recoit avec le son ; ce qui reste a la fin s'ajoute au son.
     void processChain (int chain, float* left, float* right, int n)
     {
+        if (chain < 0 || chain >= kFxChains) return;
+        const int tn = std::min (n, (int) tailL.size());   // queues : taille de leur bus
+        bool tail = false;                            // tailL / tailR : queues en route dans la chaine
         for (int k = 0; k < kFxPerChain; ++k)
         {
             const int slot = fxSlot (chain, k);
             PluginSlot* s = get (slot);
-            if (s == nullptr || isBypassed (slot)) continue;
-            const int len = std::min (n, s->buffer.getNumSamples());
-            const int chans = s->buffer.getNumChannels();
-            s->buffer.clear (0, len);
-            s->buffer.copyFrom (0, 0, left, len);
-            if (chans > 1) s->buffer.copyFrom (1, 0, right, len);
-            juce::AudioBuffer<float> view (s->buffer.getArrayOfWritePointers(), chans, len);
-            s->plugin->processBlock (view, s->midi);
-            s->midi.clear();
-            const bool mono = s->plugin->getTotalNumOutputChannels() < 2 || chans < 2;
-            std::copy (s->buffer.getReadPointer (0), s->buffer.getReadPointer (0) + len, left);
-            std::copy (s->buffer.getReadPointer (mono ? 0 : 1), s->buffer.getReadPointer (mono ? 0 : 1) + len, right);
+            if (s != tailPlugin[(size_t) slot])        // effet change ou retire : pas de queue (coupe net)
+            {
+                tailPlugin[(size_t) slot] = s;
+                tailLeft[(size_t) slot] = 0;
+                wasRunning[(size_t) slot] = false;
+            }
+            if (s == nullptr) continue;
+            const bool running = fxRunning (chain, k);
+            if (! running && wasRunning[(size_t) slot] && fxTails.load())   // vient d'etre coupe : queue
+                tailLeft[(size_t) slot] = (int) (kTailMaxSeconds * (s->rate > 0 ? s->rate : 48000.0));
+            wasRunning[(size_t) slot] = running;
+            if (! fxTails.load())
+                tailLeft[(size_t) slot] = 0;
+            if (running)
+            {
+                if (tail)                             // les queues d'avant passent dans cet effet
+                    for (int i = 0; i < tn; ++i) { left[i] += tailL[(size_t) i]; right[i] += tailR[(size_t) i]; }
+                tail = false;
+                tailLeft[(size_t) slot] = 0;          // rallume : plus de queue, il tourne normalement
+                runFx (*s, left, right, n);
+                continue;
+            }
+            if (tailLeft[(size_t) slot] <= 0) continue;   // coupe, sans queue : saute
+            if (! tail)
+            {
+                std::fill (tailL.begin(), tailL.begin() + tn, 0.0f);
+                std::fill (tailR.begin(), tailR.begin() + tn, 0.0f);
+                tail = true;
+            }
+            runFx (*s, tailL.data(), tailR.data(), tn);
+            float peak = 0;
+            for (int i = 0; i < tn; ++i)
+                peak = std::max (peak, std::max (std::abs (tailL[(size_t) i]), std::abs (tailR[(size_t) i])));
+            const double rate = s->rate > 0 ? s->rate : 48000.0;
+            tailQuiet[(size_t) slot] = peak < kTailQuiet ? tailQuiet[(size_t) slot] + n : 0;
+            tailLeft[(size_t) slot] -= n;
+            if (tailQuiet[(size_t) slot] >= (int) (kTailQuietSeconds * rate))
+                tailLeft[(size_t) slot] = 0;          // silence : l'effet s'arrete vraiment
         }
+        if (tail)
+            for (int i = 0; i < tn; ++i) { left[i] += tailL[(size_t) i]; right[i] += tailR[(size_t) i]; }
+    }
+    // un effet traite left / right sur place
+    static void runFx (PluginSlot& s, float* left, float* right, int n)
+    {
+        const int len = std::min (n, s.buffer.getNumSamples());
+        const int chans = s.buffer.getNumChannels();
+        s.buffer.clear (0, len);
+        s.buffer.copyFrom (0, 0, left, len);
+        if (chans > 1) s.buffer.copyFrom (1, 0, right, len);
+        juce::AudioBuffer<float> view (s.buffer.getArrayOfWritePointers(), chans, len);
+        s.plugin->processBlock (view, s.midi);
+        s.midi.clear();
+        const bool mono = s.plugin->getTotalNumOutputChannels() < 2 || chans < 2;
+        std::copy (s.buffer.getReadPointer (0), s.buffer.getReadPointer (0) + len, left);
+        std::copy (s.buffer.getReadPointer (mono ? 0 : 1), s.buffer.getReadPointer (mono ? 0 : 1) + len, right);
     }
     int slotOf (const PluginSlot* s) const
     {
@@ -438,6 +513,13 @@ private:
     std::array<std::unique_ptr<Window>, kSlots> windows;
     std::array<std::atomic<bool>, kSlots> bypassed {};   // effets : bypass (garde au rechargement)
     std::array<std::atomic<bool>, kFxChains> chainOff {};   // V5d : chaine entiere court-circuitee
+    // V6u : queues des effets coupes (fil audio seulement)
+    std::atomic<bool> fxTails { true };                  // true = Ring out, false = Cut
+    std::array<const PluginSlot*, kSlots> tailPlugin {}; // l'effet que suivent les etats ci-dessous
+    std::array<bool, kSlots> wasRunning {};              // il tournait au bloc d'avant
+    std::array<int, kSlots> tailLeft {};                 // echantillons de queue qui restent (0 = aucune)
+    std::array<int, kSlots> tailQuiet {};                // echantillons de silence d'affilee
+    std::vector<float> tailL = std::vector<float> (8192), tailR = std::vector<float> (8192);
     std::vector<std::pair<std::unique_ptr<PluginSlot>, juce::uint32>> retired;
     bool madeForeground = false;
 };

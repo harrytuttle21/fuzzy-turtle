@@ -877,6 +877,7 @@ public:
         for (int k = 0; k < kSpots; ++k)
             spotSlot[(size_t) track][(size_t) k].store (-1);
     }
+    void setFxTails (bool ringOut) { rack.setFxTails (ringOut); }   // V6u : FX tails Ring out / Cut
     void setTrack (int track, bool mute, bool solo, float gain, float pan = 0.5f)
     {
         if (track < 0 || track >= kMultiTracks) return;
@@ -1734,6 +1735,11 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.fxMoves.push_back ({ num (0), num (1), num (2) });
+            return;
+        }
+        if (address == "/fuzzy/proto/fx/tails")       // V6u : 1 = Ring out (queue des effets coupes), 0 = Cut
+        {
+            engine.setFxTails (num (0) != 0);
             return;
         }
         if (address == "/fuzzy/proto/fx/chain")       // V5d : chaine, 1 = toute la chaine coupee

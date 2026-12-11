@@ -11,6 +11,7 @@
 #include "engine_link.h"
 #include "mixer_view.h"
 #include "plugins.h"
+#include "settings_dialog.h"                // V6u : fxTailsRingOut
 
 #include <QDateTime>
 #include <QDialog>
@@ -115,6 +116,8 @@ void MainWindow::syncFx (bool all)
 {
     if (! engine->running())
         return;
+    if (all)                                         // V6u : moteur (re)demarre : reglage FX tails
+        engine->setFxTails (fxTailsRingOut());
     for (int c = 0; c < State::kFxChains; ++c)
     {
         // V5d : bouton FX de la voie (toute la chaine court-circuitee)

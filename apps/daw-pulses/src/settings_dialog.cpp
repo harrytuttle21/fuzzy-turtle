@@ -48,6 +48,21 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
     form->addRow (tr ("Sample rate"), rate);
     form->addRow (tr ("Buffer"), buffer);
     form->addRow (info);
+    // V6u : effet coupe (bypass, bouton FX, scene) : sa queue de reverb / delay sonne jusqu'au bout,
+    // ou s'arrete net (comme avant). Reglage de l'ordinateur (QSettings), pas du projet.
+    fxTails = new QComboBox;
+    fxTails->setObjectName ("fxTails");
+    fxTails->addItems ({ tr ("Ring out"), tr ("Cut") });
+    fxTails->setMinimumWidth (140);
+    fxTails->setCurrentIndex (fxTailsRingOut() ? 0 : 1);
+    fxTails->setToolTip (tr ("When an effect is switched off (bypass, FX button, scene):\n"
+                             "Ring out = its reverb or delay tail fades out naturally.\nCut = it stops at once."));
+    connect (fxTails, &QComboBox::activated, this, [this] (int i)
+    {
+        QSettings().setValue ("audio/fxTails", i == 0);
+        engine.setFxTails (i == 0);
+    });
+    form->addRow (tr ("FX tails"), fxTails);
     tabs->addTab (audioPage, tr ("Audio"));
 
     // Les autres pages (General, Layout, Colors, Keys, MIDI, Hardware) : ajoutees par la fenetre principale
@@ -62,6 +77,11 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
         connect (box, &QComboBox::activated, this, &SettingsDialog::apply);   // applique tout de suite
     connect (&engine, &EngineLink::stateChanged, this, &SettingsDialog::refresh);
     refresh();
+}
+
+bool fxTailsRingOut()
+{
+    return QSettings().value ("audio/fxTails", true).toBool();
 }
 
 void SettingsDialog::refresh()
