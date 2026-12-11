@@ -90,6 +90,12 @@
                 {
                 }
             ],
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "DRUMS",
             "off": false,
             "pan": 64,
@@ -1063,6 +1069,12 @@
         },
         "A2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -1106,6 +1118,12 @@
         },
         "B": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "MMORIES",
             "off": false,
             "pan": 64,
@@ -1636,6 +1654,12 @@
         },
         "B2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -1691,6 +1715,12 @@
                 {
                 }
             ],
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "MASS WRE",
             "off": false,
             "pan": 64,
@@ -2031,6 +2061,12 @@
         },
         "C2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2074,6 +2110,12 @@
         },
         "D": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2133,6 +2175,12 @@
         },
         "D2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2176,6 +2224,12 @@
         },
         "E": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2235,6 +2289,12 @@
         },
         "E2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2278,6 +2338,12 @@
         },
         "F": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2337,6 +2403,12 @@
         },
         "F2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2380,6 +2452,12 @@
         },
         "G": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2439,6 +2517,12 @@
         },
         "G2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2482,6 +2566,12 @@
         },
         "H": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2541,6 +2631,12 @@
         },
         "H2": {
             "current": 0,
+            "key": {
+                "bank_idx": 2,
+                "octave": 3,
+                "root": 2,
+                "type_idx": 4
+            },
             "name": "",
             "off": true,
             "pan": 64,
@@ -2583,10 +2679,28 @@
             "volume": 100
         }
     },
+    "linked": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "F",
+        "G",
+        "H",
+        "A2",
+        "B2",
+        "C2",
+        "D2",
+        "E2",
+        "F2",
+        "G2",
+        "H2"
+    ],
     "master": 100,
     "master_fx": [
         {
-            "bypass": false,
+            "bypass": true,
             "file": "plugins/FX-MASTER-1.fzplugin"
         },
         {
@@ -2633,6 +2747,14 @@
     "name": "MEMORIES",
     "scenes": [
         {
+            "fx": {
+                "A": "on",
+                "A.1": "on",
+                "C": "on",
+                "C.1": "off",
+                "MASTER": "on",
+                "MASTER.1": "on"
+            },
             "groups": {
                 "A": 0,
                 "A2": -1,
@@ -2652,7 +2774,6 @@
                 "H2": -1
             },
             "index": 0,
-            "locked": true,
             "name": "intro"
         },
         {
@@ -2678,6 +2799,14 @@
             "name": ""
         },
         {
+            "fx": {
+                "A": "on",
+                "A.1": "on",
+                "C": "on",
+                "C.1": "on",
+                "MASTER": "on",
+                "MASTER.1": "on"
+            },
             "groups": {
                 "A": 2,
                 "A2": -1,
@@ -2700,6 +2829,14 @@
             "name": ""
         },
         {
+            "fx": {
+                "A": "on",
+                "A.1": "on",
+                "C": "on",
+                "C.1": "on",
+                "MASTER": "on",
+                "MASTER.1": "on"
+            },
             "groups": {
                 "A": 3,
                 "A2": -1,
@@ -2719,7 +2856,6 @@
                 "H2": -1
             },
             "index": 3,
-            "locked": true,
             "name": ""
         },
         {
@@ -2933,7 +3069,7 @@
     "song_current": 0,
     "song_loop_from": 6,
     "song_loop_to": 6,
-    "song_mode": false,
+    "song_mode": true,
     "songs": [
         {
             "arr_loop": true,

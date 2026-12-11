@@ -46,8 +46,10 @@ struct Pattern
 };
 
 // Une scene : le pattern de chaque groupe (kOff = silence, kFree = ne change pas)
-// V6t : effets d'une scene, pour chaque groupe (0-15) et le master (16) : bouton FX de la voie
+// V6t : effets d'une scene, pour chaque groupe (0-15) et le master (16) : bouton FX de la voie ;
+// V6t1 : et chacun de ses 4 effets (ON = joue, OFF = bypass)
 constexpr int kSceneFxChains = session::kGroups + 1;
+constexpr int kSceneFxSlots = session::State::kFxSlots;
 constexpr signed char kFxKeep = -1, kFxOn = 0, kFxOff = 1;   // inchange, effets ON, effets coupes
 
 struct Scene
@@ -58,8 +60,15 @@ struct Scene
     std::string name;
     std::array<int, session::kGroups> pattern {};
     std::array<signed char, kSceneFxChains> fx {};   // V6t : kFxKeep / kFxOn / kFxOff
-    Scene() { pattern.fill (kFree); fx.fill (kFxKeep); }
-    bool hasFx() const { for (signed char f : fx) if (f != kFxKeep) return true; return false; }
+    std::array<std::array<signed char, kSceneFxSlots>, kSceneFxChains> fxSlot {};   // V6t1 : chaque effet
+    Scene() { pattern.fill (kFree); clearFx(); }
+    void clearFx() { fx.fill (kFxKeep); for (auto& c : fxSlot) c.fill (kFxKeep); }
+    bool hasFx() const
+    {
+        for (signed char f : fx) if (f != kFxKeep) return true;
+        for (const auto& c : fxSlot) for (signed char f : c) if (f != kFxKeep) return true;
+        return false;
+    }
 };
 
 // Tous les patterns d'un groupe (copier / deplacer / exporter un groupe, annuler)

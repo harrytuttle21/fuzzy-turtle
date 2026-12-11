@@ -2143,7 +2143,8 @@ bool MainWindow::scenesLocked() const
     return ! sceneLockBtn || sceneLockBtn->isChecked();
 }
 
-// V6t : effets par scene. La scene regle le bouton FX (toute la chaine) des voies qu'elle a gardees,
+// V6t : effets par scene. La scene regle le bouton FX (toute la chaine) des voies qu'elle a gardees
+// (V6t1 : et chacun de leurs effets, ON ou bypass),
 // comme si on les appuyait : l'etat reste ensuite (visible dans le Mixer). Une voie « inchangee »
 // (ou une scene sans reglage) ne bouge pas. Le reglage se fait par le menu de la scene (Store FX).
 void MainWindow::applySceneFx (int index)
@@ -2157,10 +2158,20 @@ void MainWindow::applySceneFx (int index)
     for (int c = 0; c < seq::kSceneFxChains; ++c)    // 0-15 : groupes, 16 : master (= State::kMasterFx)
     {
         const signed char want = sc.fx[(size_t) c];
-        if (want == seq::kFxKeep || state.fxChainOff[(size_t) c] == (want == seq::kFxOff))
-            continue;
-        state.fxChainOff[(size_t) c] = want == seq::kFxOff;
-        changed = true;
+        if (want != seq::kFxKeep && state.fxChainOff[(size_t) c] != (want == seq::kFxOff))
+        {
+            state.fxChainOff[(size_t) c] = want == seq::kFxOff;
+            changed = true;
+        }
+        for (int k = 0; k < seq::kSceneFxSlots; ++k)  // V6t1 : chaque effet (emplacement vide : ignore)
+        {
+            const signed char w = sc.fxSlot[(size_t) c][(size_t) k];
+            bool& b = state.fxBypass[(size_t) c][(size_t) k];
+            if (w == seq::kFxKeep || state.fxPath[(size_t) c][(size_t) k].isEmpty() || b == (w == seq::kFxOff))
+                continue;
+            b = w == seq::kFxOff;
+            changed = true;
+        }
     }
     if (! changed)
         return;
@@ -2168,4 +2179,130 @@ void MainWindow::applySceneFx (int index)
     updateMixers();
     if (maschine)
         maschine->updateScreens();
+}
+
+// V6t1 : « Edit FX... » : pour chaque voie qui a des effets (groupes, master), le bouton FX et chacun
+// de ses effets : « - » (la scene n'y touche pas), ON ou OFF (bypass). Annulable (Cmd+Z).
+void MainWindow::editSceneFx (int index)
+{
+    if (index < 0 || index >= seq::kPatternSlots)
+        return;
+    seq::Scene sc = sequencer.scene (index);
+    if (! sc.used || sc.locked)
+        return;
+    QDialog dlg (this);
+    dlg.setObjectName ("sceneFxDialog");
+    dlg.setWindowTitle (tr ("Scene FX - %1").arg (PatternBar::sceneName (sequencer, index)));
+    auto* box = new QVBoxLayout (&dlg);
+    auto* help = new QLabel (tr ("When this scene starts: ON / OFF is applied, \u2014 leaves it as it is."));
+    box->addWidget (help);
+    auto* grid = new QGridLayout;
+    grid->setHorizontalSpacing (10);
+    box->addLayout (grid);
+    grid->addWidget (new QLabel (tr ("FX button")), 0, 1);
+    for (int k = 0; k < seq::kSceneFxSlots; ++k)
+        grid->addWidget (new QLabel (tr ("Effect %1").arg (k + 1)), 0, 2 + k);
+    // combos[c][0] : bouton FX de la voie ; [1..4] : effets (nullptr : pas d'effet)
+    std::array<std::array<QComboBox*, seq::kSceneFxSlots + 1>, seq::kSceneFxChains> combos {};
+    auto makeCombo = [&] (int c, int col, signed char value)
+    {
+        auto* cb = new QComboBox;
+        cb->setObjectName (QString ("fx_%1_%2").arg (c).arg (col));
+        cb->addItems ({ QString::fromUtf8 ("\u2014"), "ON", "OFF" });
+        cb->setCurrentIndex (value + 1);             // kFxKeep -1, kFxOn 0, kFxOff 1
+        cb->setMinimumWidth (70);
+        return cb;
+    };
+    int row = 1;
+    for (int c = 0; c < seq::kSceneFxChains; ++c)
+    {
+        const auto& paths = state.fxPath[(size_t) c];
+        if (std::all_of (paths.begin(), paths.end(), [] (const QString& f) { return f.isEmpty(); }))
+            continue;
+        auto* voice = new QLabel (c < kGroups ? tr ("Group %1").arg (session::groupName (c)) : tr ("Master"));
+        voice->setMinimumHeight (24);
+        grid->addWidget (voice, row, 0, Qt::AlignBottom);
+        combos[(size_t) c][0] = makeCombo (c, 0, sc.fx[(size_t) c]);
+        grid->addWidget (combos[(size_t) c][0], row, 1, Qt::AlignBottom);   // a la hauteur des listes des effets
+        for (int k = 0; k < seq::kSceneFxSlots; ++k)
+        {
+            if (paths[(size_t) k].isEmpty())
+            {
+                auto* dot = new QLabel (QString::fromUtf8 ("\u00b7"));
+                dot->setAlignment (Qt::AlignCenter);
+                dot->setMinimumHeight (24);
+                grid->addWidget (dot, row, 2 + k, Qt::AlignBottom);
+                continue;
+            }
+            auto* cell = new QWidget;
+            auto* v = new QVBoxLayout (cell);
+            v->setContentsMargins (0, 0, 0, 0);
+            v->setSpacing (1);
+            const QString name = plugins::nameOf (paths[(size_t) k]);
+            auto* lab = new QLabel (name.isEmpty() ? QFileInfo (paths[(size_t) k]).completeBaseName() : name);
+            QFont f = lab->font();
+            f.setPointSizeF (f.pointSizeF() * 0.85);
+            lab->setFont (f);
+            combos[(size_t) c][(size_t) k + 1] = makeCombo (c, k + 1, sc.fxSlot[(size_t) c][(size_t) k]);
+            v->addWidget (lab);
+            v->addWidget (combos[(size_t) c][(size_t) k + 1]);
+            grid->addWidget (cell, row, 2 + k);
+        }
+        ++row;
+    }
+    if (row == 1)
+    {
+        toast ("No effect loaded : load effects in the Mixer first");
+        return;
+    }
+    auto* tools = new QHBoxLayout;
+    auto* take = new QPushButton (tr ("Take FX buttons now"));
+    take->setObjectName ("sceneFxTake");
+    take->setToolTip (tr ("Fill with the FX buttons and effects as they are in the Mixer now"));
+    auto* none = new QPushButton (tr ("All \u2014"));
+    none->setObjectName ("sceneFxNone");
+    tools->addWidget (take);
+    tools->addWidget (none);
+    tools->addStretch();
+    box->addLayout (tools);
+    connect (take, &QPushButton::clicked, &dlg, [&]
+    {
+        for (int c = 0; c < seq::kSceneFxChains; ++c)
+        {
+            if (combos[(size_t) c][0])
+                combos[(size_t) c][0]->setCurrentIndex (state.fxChainOff[(size_t) c] ? 2 : 1);
+            for (int k = 0; k < seq::kSceneFxSlots; ++k)
+                if (auto* cb = combos[(size_t) c][(size_t) k + 1])
+                    cb->setCurrentIndex (state.fxBypass[(size_t) c][(size_t) k] ? 2 : 1);
+        }
+    });
+    connect (none, &QPushButton::clicked, &dlg, [&]
+    {
+        for (auto& line : combos)
+            for (QComboBox* cb : line)
+                if (cb)
+                    cb->setCurrentIndex (0);
+    });
+    auto* buttons = new QDialogButtonBox (QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    connect (buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect (buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    box->addWidget (buttons);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    seq::Scene edit = sc;
+    for (int c = 0; c < seq::kSceneFxChains; ++c)    // une voie sans effet : inchangee
+    {
+        edit.fx[(size_t) c] = combos[(size_t) c][0] ? (signed char) (combos[(size_t) c][0]->currentIndex() - 1) : seq::kFxKeep;
+        for (int k = 0; k < seq::kSceneFxSlots; ++k)
+        {
+            QComboBox* cb = combos[(size_t) c][(size_t) k + 1];
+            edit.fxSlot[(size_t) c][(size_t) k] = cb ? (signed char) (cb->currentIndex() - 1) : seq::kFxKeep;
+        }
+    }
+    if (edit.fx == sc.fx && edit.fxSlot == sc.fxSlot)
+        return;
+    rememberPatterns (-1, tr ("Scene %1 FX").arg (index + 1));   // Cmd+Z remet les scenes
+    sequencer.setScene (index, edit);
+    emit patternBar->changed();
+    toast (QString ("SCENE %1 : FX %2").arg (index + 1).arg (edit.hasFx() ? "SET" : "CLEARED"));
 }

@@ -86,6 +86,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     patternBar->endAudition = [this] { state.audition = -1; };
     patternBar->patternClicked = [this] { if (sequencer.songMode()) setSongMode (false); };   // Play : ce pattern
     connect (patternBar, &PatternBar::changed, this, &MainWindow::patternsChanged);
+    connect (patternBar, &PatternBar::editSceneFx, this, &MainWindow::editSceneFx);   // V6t1
 
     // Tout est en panneaux (pas de zone centrale fixe) : Pattern et Mixer en onglets
     // Sans animation des panneaux : sur macOS, les separateurs animes laissaient un trait fin noir

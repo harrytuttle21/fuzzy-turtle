@@ -453,8 +453,14 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
         {
             QJsonObject fx;
             for (int c = 0; c < seq::kSceneFxChains; ++c)
+            {
+                const QString voice = c < session::kGroups ? key (c) : QStringLiteral ("MASTER");
                 if (sc.fx[(size_t) c] != seq::kFxKeep)
-                    fx[c < session::kGroups ? key (c) : QStringLiteral ("MASTER")] = sc.fx[(size_t) c] == seq::kFxOff ? "off" : "on";
+                    fx[voice] = sc.fx[(size_t) c] == seq::kFxOff ? "off" : "on";
+                for (int k = 0; k < seq::kSceneFxSlots; ++k)   // V6t1 : « A.2 » = 2e effet du groupe A
+                    if (const signed char v = sc.fxSlot[(size_t) c][(size_t) k]; v != seq::kFxKeep)
+                        fx[voice + "." + QString::number (k + 1)] = v == seq::kFxOff ? "off" : "on";
+            }
             so["fx"] = fx;
         }
         scenes.append (so);
@@ -739,10 +745,13 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             sc.pattern[(size_t) g] = v.isDouble() ? std::clamp (v.toInt(), -1, seq::kPatternSlots - 1) : seq::kFree;
         }
         const QJsonObject fx = sd["fx"].toObject();  // V6t : « off » / « on » ; absent : inchange
+        auto state3 = [] (const QString& v) { return v == "off" ? seq::kFxOff : v == "on" ? seq::kFxOn : seq::kFxKeep; };
         for (int c = 0; c < seq::kSceneFxChains; ++c)
         {
-            const QString v = fx[c < session::kGroups ? key (c) : QStringLiteral ("MASTER")].toString();
-            sc.fx[(size_t) c] = v == "off" ? seq::kFxOff : v == "on" ? seq::kFxOn : seq::kFxKeep;
+            const QString voice = c < session::kGroups ? key (c) : QStringLiteral ("MASTER");
+            sc.fx[(size_t) c] = state3 (fx[voice].toString());
+            for (int k = 0; k < seq::kSceneFxSlots; ++k)   // V6t1
+                sc.fxSlot[(size_t) c][(size_t) k] = state3 (fx[voice + "." + QString::number (k + 1)].toString());
         }
         sequencer.setScene (i, sc);
     }

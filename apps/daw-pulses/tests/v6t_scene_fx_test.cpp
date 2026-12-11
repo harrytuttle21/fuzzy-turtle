@@ -115,7 +115,8 @@ FT_TEST_MAIN ("v6t_scene_fx_test", {
         for (const auto& v : scenes)
             (v.toObject()["index"].toInt() == 0 ? s1 : s2j) = v.toObject();
         ft::check (! s1.contains ("fx"), "S1 : pas de cle fx");
-        ft::check (s2j["fx"].toObject() == QJsonObject { { "A", "off" }, { "MASTER", "on" } },
+        // V6t1 : Store FX garde aussi chaque effet charge (« A.1 », « MASTER.1 »)
+        ft::check (s2j["fx"].toObject() == QJsonObject { { "A", "off" }, { "A.1", "on" }, { "MASTER", "on" }, { "MASTER.1", "on" } },
                    "S2 : " + QString (QJsonDocument (s2j["fx"].toObject()).toJson (QJsonDocument::Compact)));
         Project back;
         back.load (Project::folderFor (tmp.path(), "FXTEST") + "/project.json", err);

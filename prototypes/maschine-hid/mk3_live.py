@@ -6165,11 +6165,18 @@ def launch_scene(st: State, idx: int) -> None:
         apply_scene_fx(st, idx)
 
 
+def scene_fx_key_ok(key: str) -> bool:
+    """V6t : voie (groupe, MASTER) ; V6t1 : ou « voie.n », n-ieme effet de la voie (1-4)."""
+    voice, dot, slot = key.partition('.')
+    return (voice in GROUPS or voice == 'MASTER') and (not dot or slot in ('1', '2', '3', '4'))
+
+
 def read_scene_fx(raw) -> dict | None:
-    """V6t : cle « fx » d'une scene : {voie: 'off' / 'on'} -> {voie: coupee ?} ; voies : groupes, MASTER."""
+    """V6t : cle « fx » d'une scene : {voie: 'off' / 'on'} -> {voie: coupee ?} ; voies : groupes, MASTER ;
+    V6t1 : aussi {« A.2 »: 'off'} = 2e effet du groupe A en bypass."""
     if not isinstance(raw, dict):
         return None
-    out = {c: v == 'off' for c, v in raw.items() if (c in GROUPS or c == 'MASTER') and v in ('off', 'on')}
+    out = {c: v == 'off' for c, v in raw.items() if scene_fx_key_ok(c) and v in ('off', 'on')}
     return out or None
 
 
@@ -6179,7 +6186,13 @@ def apply_scene_fx(st: State, idx: int | None) -> None:
     if idx is None or not (0 <= idx < PAT_SLOTS) or not st.scene_fx[idx]:
         return
     for c, off in st.scene_fx[idx].items():
-        st.fx_off[c] = off
+        voice, _, slot = c.partition('.')
+        if not slot:
+            st.fx_off[voice] = off
+            continue
+        e = st.fx[voice][int(slot) - 1]                # V6t1 : un effet : bypass ou non (vide : ignore)
+        if e:
+            e['bypass'] = off
 
 
 def grid_scene_pad(st: State, pad: int) -> None:
