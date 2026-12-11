@@ -1258,5 +1258,24 @@ class DriverTest(unittest.TestCase):
         OUT.mkdir(exist_ok=True)
         m.draw_left(st).save(OUT / 'v6t_scenes.png')
 
+    def test_v6t1_scene_fx_each_effect(self):
+        """V6t1 : « A.2 » = 2e effet du groupe A : lu, ecrit, applique au demarrage de la scene
+        (bypass) ; emplacement vide ignore ; autres effets et voies inchanges ; cle invalide filtree."""
+        self.two_scenes()
+        st = self.st
+        st.fx['A'][0] = {'file': 'Reverb.fzplugin', 'bypass': False}
+        st.fx['A'][1] = {'file': 'Delay.fzplugin', 'bypass': False}
+        st.scene_fx[1] = {'A.2': True, 'A.3': True, 'MASTER.1': False}   # A.3 : vide
+        st2, data = self.save_and_load('FX1')
+        by = {sc['index']: sc for sc in data['scenes']}
+        self.assertEqual(by[1]['fx'], {'A.2': 'off', 'A.3': 'off', 'MASTER.1': 'on'})
+        self.assertEqual(st2.scene_fx[1], {'A.2': True, 'A.3': True, 'MASTER.1': False})
+        m.launch_scene(st, 1)                                    # a l'arret : tout de suite
+        self.assertTrue(st.fx['A'][1]['bypass'])                 # le delay passe en bypass
+        self.assertFalse(st.fx['A'][0]['bypass'])                # la reverb reste
+        self.assertIsNone(st.fx['A'][2])                         # emplacement vide : rien
+        self.assertFalse(st.fx_off['A'])                         # bouton FX de A : inchange
+        self.assertEqual(m.read_scene_fx({'A.5': 'off', 'Z.1': 'on', 'B.1': 'off', 'B.': 'off'}), {'B.1': True})
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

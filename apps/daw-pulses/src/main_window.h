@@ -139,6 +139,7 @@ private:
     void connectFx();                                // signaux du Mixer et du moteur
     void syncFx (bool all = false);                  // envoie au moteur les effets qui ont change
     void applySceneFx (int scene);                   // V6t : boutons FX des voies reglees par la scene
+    void editSceneFx (int scene);                    // V6t1 : fenetre « Edit FX... » (effet par effet)
     int sceneFxSeen = 0;                             // V6t : departs de scene deja traites (sceneStartCount)
     void chooseFx (int chain, int slot);             // liste des effets coches (Settings > Plugins)
     void fxMenu (int chain, int slot, const QPoint& where);

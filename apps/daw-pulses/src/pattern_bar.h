@@ -44,6 +44,7 @@ signals:
     void message (const QString& text);              // petit message (barre d'etat / Maschine)
     void aboutToChange (int group);                  // avant de modifier un pattern (annuler)
     void beforeEdit (int group, const QString& label);   // avant de modifier patterns / scenes (annuler tout)
+    void editSceneFx (int scene);                    // V6t1 : menu « Edit FX... » (fenetre dans MainWindow)
 
 public:
     void choosePattern (int index);                  // aussi pour la Maschine (PATTERN + pad)

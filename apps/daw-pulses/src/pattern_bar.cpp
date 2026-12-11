@@ -1,5 +1,8 @@
 // Barre PATTERNS / SCENES : voir pattern_bar.h
 #include "pattern_bar.h"
+#include "plugins.h"
+
+#include <QFileInfo>
 
 #include <QAbstractItemView>
 #include <algorithm>
@@ -336,9 +339,19 @@ void PatternBar::refresh (bool force)
         {
             QStringList fx;
             for (int c = 0; c < seq::kSceneFxChains; ++c)
+            {
+                const QString voice = c < session::kGroups ? groupKey (c) : QString ("Master");
                 if (sc.fx[(size_t) c] != seq::kFxKeep)
-                    fx << QString ("%1 %2").arg (c < session::kGroups ? groupKey (c) : QString ("Master"),
-                                                 sc.fx[(size_t) c] == seq::kFxOff ? "off" : "on");
+                    fx << QString ("%1 %2").arg (voice, sc.fx[(size_t) c] == seq::kFxOff ? "off" : "on");
+                for (int k = 0; k < seq::kSceneFxSlots; ++k)   // V6t1 : « A Delay off »
+                    if (const signed char v = sc.fxSlot[(size_t) c][(size_t) k]; v != seq::kFxKeep)
+                    {
+                        const QString& path = state.fxPath[(size_t) c][(size_t) k];
+                        const QString name = path.isEmpty() ? QString ("fx%1").arg (k + 1) : plugins::nameOf (path);
+                        fx << QString ("%1 %2 %3").arg (voice, name.isEmpty() ? QFileInfo (path).completeBaseName() : name,
+                                                         v == seq::kFxOff ? "off" : "on");
+                    }
+            }
             tip += "\nFX: " + fx.join (", ");
         }
         b->setToolTip (sc.used ? tr ("Scene %1%3: %2").arg (i + 1).arg (tip.trimmed()).arg (sc.locked ? QString (" (locked)") : QString()) : tr ("Empty: click = new empty scene"));
@@ -608,7 +621,9 @@ void PatternBar::sceneMenu (int index, const QPoint& at)
     menu.addSeparator();
     auto* storeFx = menu.addAction (sc.hasFx() ? tr ("Replace FX with the FX buttons now") : tr ("Store FX (FX buttons now)"));
     storeFx->setEnabled (sc.used && ! sc.locked);
-    storeFx->setToolTip (tr ("When this scene starts, each group (and the master) with effects gets its FX button back as it is now."));
+    storeFx->setToolTip (tr ("When this scene starts, each group (and the master) with effects gets its FX button and each effect (on / bypass) back as they are now."));
+    auto* editFx = menu.addAction (tr ("Edit FX..."));   // V6t1 : effet par effet
+    editFx->setEnabled (sc.used && ! sc.locked);
     auto* clearFx = menu.addAction (tr ("Clear FX"));
     clearFx->setEnabled (sc.used && ! sc.locked && sc.hasFx());
     menu.addSeparator();
@@ -659,14 +674,22 @@ void PatternBar::sceneMenu (int index, const QPoint& at)
             const auto& paths = state.fxPath[(size_t) c];
             const bool loaded = std::any_of (paths.begin(), paths.end(), [] (const QString& f) { return ! f.isEmpty(); });
             edit.fx[(size_t) c] = ! loaded ? seq::kFxKeep : state.fxChainOff[(size_t) c] ? seq::kFxOff : seq::kFxOn;
+            for (int k = 0; k < seq::kSceneFxSlots; ++k)   // V6t1 : chaque effet charge : joue ou bypass
+                edit.fxSlot[(size_t) c][(size_t) k] = paths[(size_t) k].isEmpty() ? seq::kFxKeep
+                    : state.fxBypass[(size_t) c][(size_t) k] ? seq::kFxOff : seq::kFxOn;
             any = any || loaded;
         }
         sequencer.setScene (index, edit);
         emit message (any ? QString ("SCENE %1 : FX STORED").arg (index + 1) : QString ("No effect loaded : nothing to store"));
     }
+    else if (picked == editFx)
+    {
+        emit editSceneFx (index);                    // la fenetre fait sa propre etape d'annulation
+        return;
+    }
     else if (picked == clearFx)
     {
-        edit.fx.fill (seq::kFxKeep);
+        edit.clearFx();
         sequencer.setScene (index, edit);
         emit message (QString ("SCENE %1 : FX CLEARED").arg (index + 1));
     }
