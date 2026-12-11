@@ -23,111 +23,119 @@
  },
  "keys": {
   "A": {
-   "root": 0,
-   "octave": 2,
-   "bank_idx": 0,
-   "type_idx": 3
+   "root": 2,
+   "octave": 3,
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "B": {
-   "root": 0,
-   "octave": 2,
-   "bank_idx": 0,
-   "type_idx": 3
+   "root": 2,
+   "octave": 3,
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "C": {
-   "root": 0,
-   "octave": 2,
-   "bank_idx": 0,
-   "type_idx": 3
+   "root": 2,
+   "octave": 3,
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "D": {
-   "root": 0,
-   "octave": 2,
-   "bank_idx": 0,
-   "type_idx": 3
+   "root": 2,
+   "octave": 3,
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "E": {
-   "root": 0,
-   "octave": 2,
-   "bank_idx": 0,
-   "type_idx": 3
+   "root": 2,
+   "octave": 3,
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "F": {
-   "root": 0,
-   "octave": 2,
-   "bank_idx": 0,
-   "type_idx": 3
+   "root": 2,
+   "octave": 3,
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "G": {
-   "root": 0,
-   "octave": 2,
-   "bank_idx": 0,
-   "type_idx": 3
+   "root": 2,
+   "octave": 3,
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "H": {
-   "root": 0,
-   "octave": 2,
-   "bank_idx": 0,
-   "type_idx": 3
+   "root": 2,
+   "octave": 3,
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "A2": {
-   "root": 0,
+   "root": 2,
    "octave": 3,
-   "bank_idx": 0,
-   "type_idx": 2
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "B2": {
-   "root": 0,
+   "root": 2,
    "octave": 3,
-   "bank_idx": 0,
-   "type_idx": 2
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "C2": {
-   "root": 0,
+   "root": 2,
    "octave": 3,
-   "bank_idx": 0,
-   "type_idx": 2
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "D2": {
-   "root": 0,
+   "root": 2,
    "octave": 3,
-   "bank_idx": 0,
-   "type_idx": 2
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "E2": {
-   "root": 0,
+   "root": 2,
    "octave": 3,
-   "bank_idx": 0,
-   "type_idx": 2
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "F2": {
-   "root": 0,
+   "root": 2,
    "octave": 3,
-   "bank_idx": 0,
-   "type_idx": 2
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "G2": {
-   "root": 0,
+   "root": 2,
    "octave": 3,
-   "bank_idx": 0,
-   "type_idx": 2
+   "bank_idx": 2,
+   "type_idx": 4
   },
   "H2": {
-   "root": 0,
+   "root": 2,
    "octave": 3,
-   "bank_idx": 0,
-   "type_idx": 2
+   "bank_idx": 2,
+   "type_idx": 4
   }
  },
  "linked": [
   "A",
+  "A2",
   "B",
+  "B2",
   "C",
+  "C2",
   "D",
+  "D2",
   "E",
+  "E2",
   "F",
+  "F2",
   "G",
-  "H"
+  "G2",
+  "H",
+  "H2"
  ],
  "audio": {
   "output": "",
@@ -143,6 +151,7 @@
   "clock": 0,
   "transport": true,
   "thru": false,
+  "notes": "KEYS",
   "out_ch": {
    "A": 0,
    "B": 0,
@@ -162,12 +171,13 @@
    "H2": 0
   }
  },
- "project": "DRUMS01",
+ "project": "MEMO2",
  "pc": {
   "keys": false,
   "layout": "AZERTY",
   "space": true,
   "length": 300
  },
- "metro_vol": 90
+ "metro_vol": 90,
+ "arp_hold": false
 }
