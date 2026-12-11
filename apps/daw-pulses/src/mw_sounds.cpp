@@ -1378,6 +1378,8 @@ bool MainWindow::exportGroupTo (const QString& path, bool copy)
                          { "name", padName (g, p) } };
         if (s.arp != session::SoundArp {})           // V6s4 : l'Arp du son suit le groupe
             sd["arp"] = soundArpToJson (s.arp);
+        if (! s.label.isEmpty())                      // V6u1 : nom donne au son (V6r), relu a l'import
+            sd["label"] = s.label;
         if (! s.sample.isEmpty())
         {
             QString where = s.sample;
@@ -1481,7 +1483,24 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
         s.sample = sample;
         if (sd.contains ("arp"))                     // V6s4 : l'Arp du son (ancien fichier : pas d'Arp)
             s.arp = soundArpFromJson (sd["arp"].toObject());
+        // V6u1 : nom donne au son. Fichier recent : cle « label » (seulement si un nom a ete donne).
+        // Ancien fichier : « name » (nom affiche) garde seulement s'il differe du nom automatique,
+        // sinon le nom serait fige et ne suivrait plus un changement de sample.
+        const auto clean = [] (const QString& text)  // memes regles que Rename Sound
+        {
+            QString out;
+            for (const QChar c : text)
+                out += c.unicode() >= 32 && c.unicode() < 127 ? c : QChar ('?');
+            return out.simplified().left (kSoundLabelMax).trimmed();
+        };
+        s.label = sd.contains ("label") ? clean (sd["label"].toString()) : QString();
         putSound (g, p, s);
+        if (! sd.contains ("label"))
+        {
+            const QString old = clean (sd["name"].toString());
+            if (! old.isEmpty() && old != padName (g, p))
+                state.soundLabel[(size_t) state.index (g, p)] = old;
+        }
     }
     // Patterns : ceux du fichier remplacent tous ceux du groupe
     seq::GroupPatterns gp;

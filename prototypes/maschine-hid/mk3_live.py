@@ -2539,6 +2539,14 @@ def length_label(st: State, d: ImageDraw.ImageDraw) -> None:
     d.text((W - 10 - d.textlength(txt, font=font(13)), 255), txt, font=font(13), fill=group_rgb(st))
 
 
+def cell_shift_label(d, st: State, pad: int, x: int, y: int, dark: bool) -> None:
+    """V6u1 : modes PATTERN / SCENE, Shift tenu : la fonction du pad en petit, en haut a droite de sa case."""
+    name = shift_labels(st).get(pad) if 'shift' in st.held else None
+    if name:
+        d.text((x + 106 - d.textlength(name, font=font(9)), y + 2), name, font=font(9),
+               fill=(60, 50, 20) if dark else (235, 190, 110))
+
+
 def draw_patterns(st: State, half: int) -> Image.Image:
     """Mode PATTERN : a gauche les 16 patterns de la banque, a droite l'apercu du pattern."""
     acc = group_rgb(st)
@@ -2568,6 +2576,7 @@ def draw_patterns(st: State, half: int) -> Image.Image:
             def centered(txt, ty, f):                  # texte centre dans la case
                 d.text((x + 55 - d.textlength(txt, font=f) / 2, ty), txt, font=f, fill=ink)
             centered(f'P{idx + 1:02d}', y + 5, font(15))
+            cell_shift_label(d, st, pad, x, y, idx == cur and not off)
             if pat and pat.get('name'):
                 centered(pat['name'], y + 26, font(12))       # nom court
             elif pat:
@@ -2640,6 +2649,7 @@ def draw_scenes(st: State, half: int) -> Image.Image:
                 d.text((x + 55 - d.textlength(txt, font=f) / 2, ty), txt, font=f, fill=ink)
             centered(f'S{idx + 1:02d}' + (' LOCK' if sc and idx in st.scene_locked else '')
                      + (' FX' if sc and st.scene_fx[idx] else ''), y + 5, font(15))   # V6t : effets regles
+            cell_shift_label(d, st, pad, x, y, idx == cur)
             if sc and st.scene_names[idx]:
                 centered(st.scene_names[idx], y + 26, font(12))   # nom court
             elif sc:                                   # groupes dont le pattern n'est pas le 1er
@@ -3220,7 +3230,13 @@ def shift_labels(st: State) -> dict:
     des cases de l'ecran gauche, tant que Shift est tenu). Pad 10 : aucune."""
     if st.nr_menu and st.nr_page >= 1:
         return {p: SHIFT_NAMES[p] for p in (1, 2, 3, 4)}
-    if st.pattern_mode or st.scene_mode or st.arranger_mode or st.settings or st.file_mode or st.plugin_mode:
+    if st.settings:
+        return {}
+    if st.pattern_mode:                               # V6u1 : pattern_function (7, 8, 10 : rien)
+        return {p: SHIFT_NAMES[p] for p in (1, 2, 3, 4, 5, 6, 9, 11, 12, 13, 14, 15, 16)}
+    if st.scene_mode:                                 # V6u1 : scene_function
+        return {p: SHIFT_NAMES[p] for p in (9, 11, 12)}
+    if st.arranger_mode or st.file_mode or st.plugin_mode:
         return {}
     if st.step_mode:
         return {p: SHIFT_NAMES[p] if p <= 4 else 'TRACK' for p in range(1, 17)}
@@ -3966,6 +3982,7 @@ def handle(st: State, ev: tuple) -> None:
                     release_notes(st, g2, [(s2, n2)])
             arp_release_all(st)                      # V6s1b : les arpeges aussi (notes gardees par HOLD comprises) ;
                                                      # HOLD reste allume, comme l'appli
+            stop_sp_loops(st)                        # V6u1 : les boucles Loop SP aussi (comme l'appli)
         elif name == 'play' and 'rec' in st.held and not st.playing:   # REC tenu + PLAY : decompte
             st.recording = True
             st.countin = (time.monotonic(), 0)
