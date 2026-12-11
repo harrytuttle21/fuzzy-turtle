@@ -8,6 +8,8 @@ class QComboBox;
 class QLabel;
 class QTabWidget;
 
+bool fxTailsRingOut();                            // V6u : reglage FX tails (Ring out par defaut)
+
 class SettingsDialog : public QDialog
 {
     Q_OBJECT
@@ -27,6 +29,7 @@ private:
     QComboBox* input = nullptr;
     QComboBox* rate = nullptr;
     QComboBox* buffer = nullptr;
+    QComboBox* fxTails = nullptr;                 // V6u : FX tails Ring out / Cut
     QLabel* info = nullptr;
     QTabWidget* tabs = nullptr;
 };

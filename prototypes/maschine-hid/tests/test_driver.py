@@ -1421,5 +1421,39 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(st.scene_fx[1], {'A': True, 'A.2': False, 'MASTER.1': True})
 
 
+    # ---- V6u : FX tails (SETTINGS > AUDIO, encodeur 8)
+    def test_v6u_fx_tails_setting(self):
+        """FX tails : Ring out au depart ; encodeur 8 = Cut, envoye tout de suite (sans redemarrer la carte
+        son) ; enregistre (YES) dans fuzzy_settings.json ; NO = retour ; renvoye au (re)demarrage du moteur."""
+        st = self.st
+        self.assertTrue(st.audio['fx_tails'])
+        press(st, 'settings')
+        st.set_tab = 'AUDIO'
+        m.SOUND.sent.clear()
+        m.handle(st, ('knob', 8, 40))                            # encodeur 8
+        self.assertFalse(st.audio['fx_tails'])
+        self.assertIn(('/fuzzy/proto/fx/tails', 0), m.SOUND.sent)
+        self.assertFalse(any(x[0] == '/fuzzy/proto/audio/set' for x in m.SOUND.sent))
+        m.draw_right(st).save(OUT / 'v6u_settings_audio_right.png')
+        press(st, 'settings'); press(st, 'screen_5')             # fermer : YES
+        data = json.loads(m.SETTINGS_FILE.read_text())
+        self.assertFalse(data['audio']['fx_tails'])
+        st2 = m.State()
+        m.load_settings(st2)
+        self.assertFalse(st2.audio['fx_tails'])
+        press(st, 'settings')                                    # rouvrir, Ring out, puis NO
+        st.set_tab = 'AUDIO'
+        m.handle(st, ('knob', 8, 40))
+        self.assertTrue(st.audio['fx_tails'])
+        m.SOUND.sent.clear()
+        press(st, 'settings'); press(st, 'screen_6')             # NO : retour a Cut
+        self.assertFalse(st.audio['fx_tails'])
+        self.assertIn(('/fuzzy/proto/fx/tails', 0), m.SOUND.sent)
+        self.assertFalse(any(x[0] == '/fuzzy/proto/audio/set' for x in m.SOUND.sent))
+        m.SOUND.sent.clear()
+        m.engine_sync(st, False)                                 # moteur (re)demarre
+        self.assertIn(('/fuzzy/proto/fx/tails', 0), m.SOUND.sent)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

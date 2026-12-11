@@ -98,6 +98,7 @@ public:
     void setFx (int chain, int slot, const QString& file) const;   // "" = retirer
     void setFxBypass (int chain, int slot, bool on) const;
     void setFxChainOff (int chain, bool off) const;   // V5d : toute la chaine court-circuitee
+    void setFxTails (bool ringOut) const;             // V6u : effet coupe : sa queue sonne (Ring out) ou Cut
     void moveFx (int chain, int from, int to) const;  // V5d : ordre des effets (plugins gardes)
     void editFx (int chain, int slot) const;
     void saveFx (int chain, int slot, const QString& file) const;
