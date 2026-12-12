@@ -2307,9 +2307,10 @@ class DriverTest(unittest.TestCase):
         st.splash_until = m.time.monotonic() + m.SPLASH_SECONDS
         self.assertEqual(m.draw_right(st).tobytes(), splash)
         m.draw_right(st).save(OUT / 'v6v5_splash.png')
-        m.time.t += 2.9
+        self.assertEqual(m.SPLASH_SECONDS, 5.0)       # V6v6 : 5 s (avant : 3 s)
+        m.time.t += m.SPLASH_SECONDS - 0.1
         self.assertFalse(m.splash_tick(st))
-        m.time.t += 0.2                               # 3 s : le logo s'efface
+        m.time.t += 0.2                               # au bout du temps : le logo s'efface
         self.assertTrue(m.splash_tick(st))
         self.assertEqual(m.draw_right(st).tobytes(), normal)
         st.splash_until = m.time.monotonic() + m.SPLASH_SECONDS
@@ -2388,6 +2389,228 @@ class DriverTest(unittest.TestCase):
         m.draw_left(st).save(OUT / 'v6v5_mixer_groups.png')
         press(st, 'screen_2')                         # vue FX : memes noms
         self.assertIn('A POLAWIND', self.drawn_texts(m.draw_left, st))
+
+    # ---- V6v6 : Pitch et Volume du son appliques, reglages dans PLUG-IN
+    def test_v6v6_pitch_applies_and_note_off_matches(self):
+        """Le Pitch du son decale les notes (+-24 demi-tons, comme l'appli) ; la fin de note vise la
+        note jouee, meme si le Pitch a change entre-temps (pas de note bloquee)."""
+        st, snd = self.st, m.SOUND
+        st.env[('A', 5)]['mode'] = 'ADSR'
+        st.params[('A', 5)][2] = 67                   # +3 demi-tons
+        m.play_note(st, 'A', 5, 100, 60, 0)
+        hit = [h for h in snd.sent if h[0] == 'hit'][-1]
+        self.assertEqual(hit[3], 63)
+        st.params[('A', 5)][2] = 70                   # Pitch tourne pendant que la note tient
+        m.release_notes(st, 'A', [(5, 60)])
+        self.assertEqual(snd.sent[-1], ('/fuzzy/proto/off', 5, 63, 0))
+        st.params[('A', 5)][2] = 0                    # au-dela de -24 : -24
+        self.assertEqual(m.pitched(st, 'A', 5, 60), 36)
+        st.params[('A', 5)][2] = 64                   # 64 = pas de decalage (comme avant)
+        m.play_note(st, 'A', 5, 100, 60, 0.2)
+        self.assertEqual([h for h in snd.sent if h[0] == 'hit'][-1][3], 60)
+
+    def test_v6v6_volume_is_one_value(self):
+        """Volume (Pad mode, encodeur 1) = volume du son du mixeur, comme soundVolume de l'appli."""
+        st = self.st
+        m.handle(st, ('knob', 1, 10))                 # Pad mode : encodeur 1 = Volume du son 1
+        self.assertGreater(st.sound_vol[('A', 1)], 100)
+        self.assertEqual(st.sound_vol[('A', 1)], st.params[('A', 1)][0])
+        press(st, 'mixer')
+        st.mix_knobs[0].steps(0)
+        for _ in range(30):
+            m.handle(st, ('knob', 1, -4))             # mixeur : meme valeur
+        self.assertEqual(st.sound_vol[('A', 1)], st.params[('A', 1)][0])
+        st.sound_vol[('A', 1)] = st.params[('A', 1)][0] = 100
+        st2, data = self.save_and_load()
+        self.assertEqual(data['groups']['A']['sounds']['1']['params'][0], 100)
+        data['groups']['A']['sounds']['1']['volume'] = 80     # ancien projet : les deux valeurs differaient
+        (self.tmp / 'T1.fuzzy' / 'project.json').write_text(json.dumps(data))
+        st3 = m.State()
+        m.load_project(st3, 'T1')
+        self.assertEqual((st3.sound_vol[('A', 1)], st3.params[('A', 1)][0]), (80, 80))
+
+    def test_v6v6_plugin_sound_settings(self):
+        """PLUG-IN : 3 Poly, 5 Volume (liste fermee), 6 Pan, 7 Pitch, pour tous les sons choisis ;
+        valeurs sous les encodeurs ; 4 : rien ; liste SYNTH ouverte : 5 choisit dans la liste."""
+        st = self.st
+        press(st, 'plug_in')
+        m.handle(st, ('button', 'select', True))
+        m.handle(st, ('pad_on', 2, 100))              # sons 1 et 2 choisis
+        m.handle(st, ('pad_off', 2))
+        m.handle(st, ('button', 'select', False))
+        self.assertEqual(m.plugin_targets(st), [1, 2])
+        m.handle(st, ('knob', 3, 40))                 # Poly 4 -> 5
+        self.assertEqual((st.poly[('A', 1)], st.poly[('A', 2)]), (5, 5))
+        for _ in range(20):
+            m.handle(st, ('knob', 3, 40))
+        self.assertEqual(st.poly[('A', 1)], 16)
+        m.handle(st, ('knob', 5, 40))                 # Volume +5
+        self.assertEqual((st.sound_vol[('A', 2)], st.params[('A', 2)][0]), (105, 105))
+        m.handle(st, ('knob', 6, -50))                # Pan -5
+        self.assertEqual(st.params[('A', 1)][1], 59)
+        for _ in range(30):
+            m.handle(st, ('knob', 7, 40))             # Pitch : +24 au plus
+        self.assertEqual(st.params[('A', 2)][2], 88)
+        before = (dict(st.poly), dict(st.sound_vol), {k: list(v) for k, v in st.params.items()})
+        m.handle(st, ('knob', 4, 200))                # 4 : rien (Velocity laisse de cote)
+        self.assertEqual(before, (dict(st.poly), dict(st.sound_vol), {k: list(v) for k, v in st.params.items()}))
+        self.assertEqual(m.plugin_left_labels(st, [1, 2])[:3], ['Mode ONE-SHOT', 'Release 150 ms', 'Poly 16'])
+        texts = self.drawn_texts(m.draw_right, st)
+        self.assertTrue({'Volume', '105', 'Pan', 'L5', 'Pitch', '+24 st'} <= set(texts))
+        m.draw_left(st).save(OUT / 'v6v6_plugin_left.png')
+        m.draw_right(st).save(OUT / 'v6v6_plugin_right.png')
+        st.poly[('A', 2)] = 8                         # sons differents : « mixed »
+        self.assertEqual(m.plugin_left_labels(st, [1, 2])[2], 'Poly mixed')
+        press(st, 'screen_8')                         # liste SYNTH ouverte : 5 = la liste
+        self.assertEqual(st.browse, 'synth')
+        vol, sel = st.sound_vol[('A', 1)], st.synth_sel
+        m.handle(st, ('knob', 5, 40))
+        self.assertEqual((st.sound_vol[('A', 1)], st.synth_sel), (vol, sel + 1))
+        press(st, 'screen_7')
+        m.play_note(st, 'A', 1, 100, 60, 0.2)         # les reglages partent avec la note
+        hit = [h for h in m.SOUND.sent if h[0] == 'hit'][-1]
+        self.assertEqual((hit[3], hit[9], hit[10]), (84, 59 + st.group_pan['A'] - 64, 16))
+
+    # ---- V6v7 : supprimer / copier / coller / annuler des sons ; voyant ARRANGER
+    def pad(self, pad, *held):
+        st = self.st
+        for b in held:
+            m.handle(st, ('button', b, True))
+        m.handle(st, ('pad_on', pad, 100))
+        m.handle(st, ('pad_off', pad))
+        for b in held:
+            m.handle(st, ('button', b, False))
+
+    def test_v6v7_erase_pad_with_confirmation(self):
+        st = self.st
+        m.time = FakeTime()
+        self.addCleanup(lambda: setattr(m, 'time', self._time))
+        st.samples[('A', 3)] = '/x/03 Clap.wav'
+        st.sound_names[('A', 3)] = 'MY CLAP'
+        st.fx['A-03'][0] = {'file': '/x/rev.fzplugin', 'bypass': False}
+        m.sync_samples(st)                            # le moteur a ce sample
+        self.pad(3, 'erase')                          # hors BROWSER / PLUG-IN : ERASE + pad ne supprime rien
+        self.pad(3, 'erase')
+        self.assertIn(('A', 3), st.samples)
+        press(st, 'plug_in')
+        m.handle(st, ('button', 'erase', True))
+        self.assertEqual(m.sound_for(st, 3), [])      # ERASE tenu : le pad ne joue pas
+        m.handle(st, ('button', 'erase', False))
+        self.pad(3, 'erase')                          # 1er geste : question
+        self.assertIn(('A', 3), st.samples)
+        self.assertTrue(st.toast[0].startswith('DELETE 03 MY CLAP?'))
+        m.time.t += 4                                 # trop tard : nouvelle question
+        self.pad(3, 'erase')
+        self.assertIn(('A', 3), st.samples)
+        self.pad(4, 'erase')                          # autre pad : la question change de pad
+        self.pad(3, 'erase')
+        self.assertIn(('A', 3), st.samples)
+        self.pad(3, 'erase')                          # confirme : le son devient vide
+        self.assertNotIn(('A', 3), st.samples)
+        self.assertEqual((st.synth[('A', 3)], st.sound_name(3), st.fx['A-03'][0]), (0, 'Empty', None))
+        self.assertIn(('/fuzzy/proto/sample', 0, 3, '', m.default_note(3), 30), m.SOUND.sent)
+        self.pad(1, 'shift')                          # UNDO : tout revient
+        self.assertEqual((st.samples[('A', 3)], st.sound_names[('A', 3)], st.fx['A-03'][0]['file']),
+                         ('/x/03 Clap.wav', 'MY CLAP', '/x/rev.fzplugin'))
+        self.assertEqual(st.toast[0], 'UNDO: delete A 03')
+        self.pad(2, 'shift')                          # REDO
+        self.assertNotIn(('A', 3), st.samples)
+        self.pad(3, 'shift')                          # pad 3 = UNDO aussi
+        self.assertIn(('A', 3), st.samples)
+
+    def test_v6v7_copy_paste(self):
+        st = self.st
+        st.samples[('A', 1)] = '/x/kick.wav'
+        st.env[('A', 1)]['mode'] = 'ADSR'
+        st.params[('A', 1)][2] = 70
+        st.fx['A-06'][0] = {'file': '/x/dist.fzplugin', 'bypass': False}
+        press(st, 'plug_in')
+        self.pad(12, 'shift')                         # rien de copie
+        self.assertEqual(st.toast[0], 'Nothing copied: Shift + pad 11 first')
+        self.pad(1)                                   # son 1 choisi
+        self.pad(11, 'shift')                         # COPY
+        self.pad(6)
+        self.pad(12, 'shift')                         # PASTE sur 6
+        self.assertEqual((st.samples[('A', 6)], st.env[('A', 6)]['mode'], st.params[('A', 6)][2]),
+                         ('/x/kick.wav', 'ADSR', 70))
+        self.assertEqual(st.fx['A-06'][0]['file'], '/x/dist.fzplugin')   # effets de la cible gardes
+        self.pad(7)
+        m.handle(st, ('button', 'select', True))      # plusieurs sons choisis : collage sur tous
+        self.pad(8)
+        m.handle(st, ('button', 'select', False))
+        self.pad(12, 'shift')
+        self.assertEqual((st.samples[('A', 7)], st.samples[('A', 8)]), ('/x/kick.wav', '/x/kick.wav'))
+        self.pad(1, 'shift')                          # UNDO : 7 et 8 d'un coup
+        self.assertNotIn(('A', 7), st.samples)
+        self.assertNotIn(('A', 8), st.samples)
+        self.assertIn(('A', 6), st.samples)
+
+    def test_v6v7_undo_load_kit_synth_duplicate(self):
+        app = self.browser_at_snare()
+        st = self.st
+        st.samples[('A', 1)] = '/old/kick.wav'
+        self.br_wait(0.3)                             # essai de la snare
+        press(st, 'screen_6')                         # LOAD
+        self.pad(1, 'shift')                          # UNDO : le son d'avant l'essai
+        self.assertEqual(st.samples[('A', 1)], '/old/kick.wav')
+        self.pad(2, 'shift')                          # REDO : la snare
+        self.assertEqual(st.samples[('A', 1)], str(app / 'b_snare.wav'))
+        press(st, 'browser')
+        press(st, 'plug_in')
+        press(st, 'screen_8')                         # SYNTH : None sur le son 1
+        for _ in range(6):
+            m.handle(st, ('jog', 1))
+        press(st, 'screen_8')
+        self.assertNotIn(('A', 1), st.samples)
+        self.pad(1, 'shift')
+        self.assertEqual(st.samples[('A', 1)], str(app / 'b_snare.wav'))
+        press(st, 'screen_6')                         # KIT : le groupe entier, et le nom du kit
+        press(st, 'screen_6')
+        self.assertEqual(st.kit_names['A'], 'Kit1')
+        self.pad(1, 'shift')
+        self.assertEqual((st.kit_names['A'], st.samples[('A', 1)]), ('', str(app / 'b_snare.wav')))
+        m.handle(st, ('button', 'duplicate', True))   # DUPLICATE 1 -> 9, puis UNDO
+        self.pad(1)
+        self.pad(9)
+        m.handle(st, ('button', 'duplicate', False))
+        self.assertEqual(st.samples[('A', 9)], str(app / 'b_snare.wav'))
+        self.pad(1, 'shift')
+        self.assertNotIn(('A', 9), st.samples)
+        for k in range(25):                           # 20 etapes au plus
+            m.sound_undo_push(st, [('A', 1)], f's{k}')
+        self.assertEqual((len(st.sound_undo), st.sound_undo[0]['label']), (20, 's5'))
+
+    def test_v6v7_shift_labels_erase_light_and_arranger_blink(self):
+        st = self.st
+        m.time = FakeTime(1000.0)
+        self.addCleanup(lambda: setattr(m, 'time', self._time))
+        erase = 1 + m.BUTTON_SLOTS['erase']
+        press(st, 'plug_in')
+        self.assertEqual(m.button_frame(st)[erase], m.BTN_DIM)
+        m.handle(st, ('button', 'shift', True))
+        self.assertTrue({'UNDO', 'REDO', 'COPY', 'PASTE'} <= set(self.drawn_texts(m.draw_left, st)))
+        m.draw_left(st).save(OUT / 'v6v7_plugin_shift.png')
+        m.handle(st, ('button', 'shift', False))
+        self.assertNotIn('COPY', self.drawn_texts(m.draw_left, st))
+        press(st, 'plug_in')
+        press(st, 'browser')
+        self.assertEqual(m.button_frame(st)[erase], m.BTN_DIM)
+        m.handle(st, ('button', 'shift', True))
+        self.assertIn('PASTE', self.drawn_texts(m.draw_left, st))
+        m.handle(st, ('button', 'shift', False))
+        press(st, 'browser')
+        arr = 1 + m.BUTTON_SLOTS['arranger']          # ARRANGER : page fermee, SONG arrete : doux
+        self.assertEqual(m.button_frame(st)[arr], m.BTN_DIM)
+        st.arr_on = True                              # SONG en marche, page fermee : clignote lentement
+        m.time.t = 1000.0
+        on = m.button_frame(st)[arr]
+        m.time.t = 1001.0                             # 1,25 periode plus tard : eteint (doux)
+        off = m.button_frame(st)[arr]
+        self.assertEqual({on, off}, {m.BTN_BRIGHT, m.BTN_DIM})
+        press(st, 'arranger')                         # page ouverte : vif, sans clignoter
+        self.assertEqual(m.button_frame(st)[arr], m.BTN_BRIGHT)
+        m.time.t = 1000.0
+        self.assertEqual(m.button_frame(st)[arr], m.BTN_BRIGHT)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
