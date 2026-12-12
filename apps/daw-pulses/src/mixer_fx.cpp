@@ -80,7 +80,7 @@ void MainWindow::connectFx()
         });
         connect (view, &MixerView::fxMenuRequested, this, &MainWindow::fxMenu);
         connect (view, &MixerView::fxChainToggled, this, &MainWindow::toggleFxChain);
-        connect (view, &MixerView::fxMoved, this, &MainWindow::moveFx);
+        connect (view, &MixerView::fxMoved, this, [this] (int chain, int from, int to) { moveFx (chain, from, to); });
     }
 
     connect (engine, &EngineLink::stopped, this, [this]
@@ -161,12 +161,14 @@ void MainWindow::toggleFxChain (int chain)
                                   : tr ("%1: effects on").arg (fxChainName (chain)), 2000);
 }
 
-void MainWindow::moveFx (int chain, int from, int to)
+void MainWindow::moveFx (int chain, int from, int to, bool rememberIt)
 {
     // L'effet change de place dans sa voie. Le moteur deplace le plugin tel quel (ses reglages
     // sont gardes, le son ne se coupe pas) : on bouge les memes cases ici et dans ce qu'il a recu.
     if (from == to || from < 0 || to < 0 || from >= State::kFxSlots || to >= State::kFxSlots)
         return;
+    if (rememberIt)                                   // V6x : Ctrl+Z remet l'effet a sa place
+        rememberFx (chain, tr ("Move Effect"), from, to);
     const auto shift = [&] (auto& array)
     {
         auto held = array[(size_t) from];
@@ -243,11 +245,20 @@ void MainWindow::pasteFx (int chain, int slot)
         statusBar()->showMessage (tr ("The effect could not be pasted."), 4000);
         return;
     }
+    rememberFx (chain, tr ("Paste Effect"));          // V6x
     setFx (chain, slot, target);
     state.fxBypass[(size_t) chain][(size_t) slot] = fxClipBypass;
     syncFx();
     updateMixers();
     statusBar()->showMessage (tr ("%1 pasted on %2 (%3)").arg (fxClipName, fxChainName (chain)).arg (slot + 1), 3000);
+}
+
+void MainWindow::removeFx (int chain, int slot)
+{
+    if (state.fxPath[(size_t) chain][(size_t) slot].isEmpty())
+        return;
+    rememberFx (chain, tr ("Remove Effect"));         // V6x : Ctrl+Z le remet
+    setFx (chain, slot, {});
 }
 
 void MainWindow::setFx (int chain, int slot, const QString& file)
@@ -306,6 +317,7 @@ void MainWindow::chooseFx (int chain, int slot)
     if (file.isEmpty())
         return;
     pendingFxWindow = chain * State::kFxSlots + slot;
+    rememberFx (chain, state.fxPath[(size_t) chain][(size_t) slot].isEmpty() ? tr ("Add Effect") : tr ("Replace Effect"));   // V6x
     setFx (chain, slot, file);
     toast ("EFFECT " + chosen.name.toUpper() + " ON " + fxChainName (chain));
 }
@@ -343,7 +355,7 @@ void MainWindow::fxMenu (int chain, int slot, const QPoint& where)
     {
         menu.addSeparator();
         menu.addAction (tr ("Replace..."), this, [this, chain, slot] { chooseFx (chain, slot); });
-        menu.addAction (tr ("Remove"), this, [this, chain, slot] { setFx (chain, slot, {}); });
+        menu.addAction (tr ("Remove"), this, [this, chain, slot] { removeFx (chain, slot); });
     }
     menu.exec (where);
 }

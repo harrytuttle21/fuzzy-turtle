@@ -198,7 +198,8 @@ private:
 
     void updateMixers();                             // les deux vues du Mixer (groupes et sons)
     void toggleFxChain (int chain);
-    void moveFx (int chain, int from, int to);
+    void moveFx (int chain, int from, int to, bool rememberIt = true);   // V6x : rememberIt = Ctrl+Z
+    void removeFx (int chain, int slot);              // V6x : Remove (annulable)
     void copyFx (int chain, int slot);                // snapshot des reglages du moment
     void pasteFx (int chain, int slot);
     std::array<bool, session::State::kFxChains> sentFxChainOff {};
@@ -745,8 +746,16 @@ private:
         std::vector<std::array<QString, session::State::kFxSlots>> multiFxPath;
         std::vector<std::array<bool, session::State::kFxSlots>> multiFxBypass;
         std::vector<bool> multiFxOff;
+        // V6x : les effets d'une voie du mixeur (Add, Replace, Remove, Paste) ; ou un deplacement
+        // (fxMoveFrom -> fxMoveTo, refait a l'envers sans recharger le plugin)
+        int fxChain = -1;
+        std::array<QString, session::State::kFxSlots> fxPath;
+        std::array<bool, session::State::kFxSlots> fxBypass {};
+        bool fxOff = false;
+        int fxMoveFrom = -1, fxMoveTo = -1;
         QString label;
     };
+    void rememberFx (int chain, const QString& label, int moveFrom = -1, int moveTo = -1);   // V6x
     void rememberClip (int track, int index, const QString& label);   // V6e : avant de rogner un bloc
     void restoreMulti (const UndoStep& step);        // V6m : remet une photo du Multi
     void rememberPatterns (int group, const QString& label);   // tous les patterns du groupe + les scenes

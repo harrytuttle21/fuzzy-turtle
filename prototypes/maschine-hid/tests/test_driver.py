@@ -2207,6 +2207,147 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(st.toast[0], 'Settings of 1 effect(s) not saved')
         self.assertEqual(st.fx_dirty, {str(target)})
 
+    # ---- V6x : MIXER > FX, Shift + pad : UNDO / REDO / COPY / PASTE des effets
+    def fx_load(self, name, sel=None):
+        """ADD FX / REPLACE dans la case choisie (ou `sel`) : l'effet `name` de la liste."""
+        st = self.st
+        if sel:
+            st.fx_sel = sel
+        press(st, 'screen_5')
+        st.fxl['sel'] = self.fx_names().index(name)
+        press(st, 'screen_6')
+        return st.fx[st.fx_sel[0]][st.fx_sel[1]]
+
+    def shift_pad(self, pad):
+        st = self.st
+        m.handle(st, ('button', 'shift', True))
+        m.handle(st, ('pad_on', pad, 100))
+        m.handle(st, ('pad_off', pad))
+        m.handle(st, ('button', 'shift', False))
+
+    def test_v6x_fx_undo_redo(self):
+        """ADD, REPLACE, deplacement (Shift + encodeur) et REMOVE s'annulent et se refont (pile a part,
+        20 etapes) ; BYPASS et chaine coupee n'y vont pas ; UNDO renvoie l'effet au moteur."""
+        st = self.fx_setup()
+        self.shift_pad(1)
+        self.assertEqual(st.toast[0], 'Nothing to undo')
+        a = self.fx_load('ValhallaRoom')                      # ADD (case 1)
+        b = self.fx_load('Echo', ('A-01', 1))                 # ADD (case 2)
+        c = self.fx_load('AUDelay', ('A-01', 1))              # REPLACE (case 2)
+        self.assertEqual(st.fx['A-01'][:2], [a, c])
+        press(st, 'screen_1')                                 # BYPASS : pas dans la pile
+        self.assertTrue(st.fx['A-01'][1]['bypass'])
+        m.handle(st, ('button', 'shift', True))
+        m.handle(st, ('knob', 1, -40))                        # Shift + encodeur : case 2 -> case 1
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual([e['file'] for e in st.fx['A-01'][:2]], [c['file'], a['file']])
+        self.assertEqual(len(st.fx_undo), 4)
+        n_set = m.SOUND.count('/fuzzy/proto/fx/set')
+        self.shift_pad(1)                                     # UNDO du deplacement : sans recharger
+        self.assertEqual([e['file'] for e in st.fx['A-01'][:2]], [a['file'], c['file']])
+        self.assertEqual(m.SOUND.count('/fuzzy/proto/fx/set'), n_set)
+        self.assertEqual(m.SOUND.sent[-1], ('/fuzzy/proto/fx/move', m.fx_chain_index('A-01'), 0, 1))
+        self.assertEqual(st.toast[0], 'UNDO: move FX (A-01)')
+        self.shift_pad(3)                                     # UNDO du REPLACE : Echo revient
+        self.assertEqual(st.fx['A-01'][1], b)
+        self.assertIn(('/fuzzy/proto/fx/set', m.fx_chain_index('A-01'), 1, b['file']), m.SOUND.sent)
+        self.assertEqual(st.fx_sel, ('A-01', 1))
+        self.shift_pad(2)                                     # REDO : AUDelay (bypass garde)
+        self.assertEqual(st.fx['A-01'][1]['file'], c['file'])
+        self.assertTrue(st.fx['A-01'][1]['bypass'])
+        self.shift_pad(4)                                     # REDO du deplacement
+        self.assertEqual([e['file'] for e in st.fx['A-01'][:2]], [c['file'], a['file']])
+        self.shift_pad(2)
+        self.assertEqual(st.toast[0], 'Nothing to redo')
+        st.fx_sel = ('A-01', 0)
+        press(st, 'screen_8')
+        press(st, 'screen_8')                                 # REMOVE
+        self.assertIsNone(st.fx['A-01'][0])
+        self.shift_pad(1)                                     # UNDO : l'effet revient
+        self.assertEqual(st.fx['A-01'][0]['file'], c['file'])
+        self.assertIn(('/fuzzy/proto/fx/set', m.fx_chain_index('A-01'), 0, c['file']), m.SOUND.sent[-2:])
+        for _ in range(4):
+            self.shift_pad(1)
+        self.assertEqual(st.fx['A-01'], [None] * m.FX_SLOTS)  # tout annule
+        st2, _data = self.save_and_load('FXU')                 # le projet suit
+        self.assertEqual(st2.fx['A-01'], [None] * m.FX_SLOTS)
+        st.fx_redo.clear()
+        for k in range(25):                                    # 20 etapes au plus
+            m.fx_undo_push(st, 'A-02', f'step {k}')
+        self.assertEqual((len(st.fx_undo), st.fx_undo[0]['label']), (20, 'step 5'))
+
+    def test_v6x_fx_copy_paste(self):
+        """COPY : le moteur ecrit les reglages du moment (sinon le fichier tel quel) ; PASTE : un nouvel
+        effet, bypass copie, remplace une case pleine (UNDO la remet), aussi sur le MASTER."""
+        st = self.fx_setup()
+        self.shift_pad(12)
+        self.assertEqual(st.toast[0], 'Nothing copied: Shift + pad 11 first')
+        self.shift_pad(11)
+        self.assertEqual(st.toast[0], 'No effect to copy here')
+        a = self.fx_load('ValhallaRoom')
+        press(st, 'screen_1')                                 # bypass : copie avec
+        real_send = m.SOUND.send
+        def engine_reply(address, *args):
+            real_send(address, *args)
+            if address == '/fuzzy/proto/fx/save':
+                Path(args[2]).write_text(Path(a['file']).read_text().replace('isInstrument', 'state="NOW" isInstrument'))
+                m.FX_SAVED[args[2]] = True
+                m.FX_SAVED_EVENT.set()
+        m.SOUND.send = engine_reply
+        self.shift_pad(11)                                    # COPY
+        m.SOUND.send = real_send
+        clip = st.fx_clip
+        self.assertEqual(m.SOUND.sent[-1][:3], ('/fuzzy/proto/fx/save', m.fx_chain_index('A-01'), 0))
+        self.assertTrue(Path(clip['file']).name.startswith('clipboard-'))
+        self.assertEqual((clip['name'], clip['bypass']), ('ValhallaRoom', True))
+        self.assertEqual(st.toast[0], 'COPY: ValhallaRoom')
+        b = self.fx_load('Echo', ('A-02', 0))
+        self.shift_pad(12)                                    # PASTE sur une case pleine : remplace
+        e = st.fx['A-02'][0]
+        self.assertNotIn(e['file'], (clip['file'], a['file'], b['file']))   # un effet a part
+        self.assertIn('state="NOW"', Path(e['file']).read_text())
+        self.assertTrue(e['bypass'])
+        self.assertIn(('/fuzzy/proto/fx/set', m.fx_chain_index('A-02'), 0, e['file']), m.SOUND.sent)
+        self.assertEqual(st.toast[0], 'ValhallaRoom pasted on A-02 (1)')
+        self.shift_pad(1)                                     # UNDO : Echo revient
+        self.assertEqual(st.fx['A-02'][0], b)
+        press(st, 'nav_next')
+        press(st, 'nav_next')                                 # page MASTER
+        self.assertEqual(m.fx_channels(st), ['MASTER'])
+        st.fx_sel = ('MASTER', 2)
+        self.shift_pad(12)
+        self.assertIn('state="NOW"', Path(st.fx['MASTER'][2]['file']).read_text())
+        st2, _data = self.save_and_load('FXP')
+        self.assertEqual(st2.fx['MASTER'][2]['file'], st.fx['MASTER'][2]['file'])
+        m.FX_COPY_TIMEOUT = 0.1                               # moteur muet : le fichier tel quel
+        self.addCleanup(setattr, m, 'FX_COPY_TIMEOUT', 3.0)
+        st.fx_sel = ('A-02', 0)
+        self.shift_pad(11)
+        self.assertEqual(Path(st.fx_clip['file']).read_text(), Path(b['file']).read_text())
+        self.assertEqual(st.fx_clip['name'], 'Echo')
+
+    def test_v6x_shift_pads_in_fx_view(self):
+        """Dans la vue FX, Shift + pad ne touche plus aux notes (avant : CLEAR, UNDO des patterns...) ;
+        etiquettes et ligne d'aide quand Shift est tenu ; liste ouverte : Shift + pad sans effet."""
+        st = self.fx_setup()
+        st.grid[0][st.sound - 1] = (60, 100)
+        before = json.dumps(st.grid)
+        for pad in (5, 7, 9, 13, 16):
+            self.shift_pad(pad)
+        self.assertEqual(json.dumps(st.grid), before)
+        self.assertEqual(m.shift_labels(st), {1: 'UNDO', 2: 'REDO', 3: 'UNDO', 4: 'REDO', 11: 'COPY', 12: 'PASTE'})
+        self.fx_load('ValhallaRoom')
+        m.handle(st, ('button', 'shift', True))
+        self.assertIn('SHIFT + PAD:  1 UNDO   2 REDO   11 COPY   12 PASTE   ENC: MOVE', self.drawn_texts(m.draw_left, st))
+        m.draw_left(st).save(OUT / 'v6x_fx_shift_left.png')
+        m.handle(st, ('button', 'shift', False))
+        self.assertNotIn('SHIFT + PAD:  1 UNDO   2 REDO   11 COPY   12 PASTE   ENC: MOVE', self.drawn_texts(m.draw_left, st))
+        press(st, 'screen_5')                                 # liste ouverte
+        self.assertEqual(m.shift_labels(st), {})
+        self.shift_pad(1)
+        self.assertIsNotNone(st.fx['A-01'][0])
+        self.assertIsNotNone(st.fxl)
+
     # ---- V6v1b : titres du mixeur, encodeurs de la vue FX, bouton 7 GROUPS, titre KEYBOARD
     def header_title(self, draw):
         """Le titre du bandeau (1er texte dessine) et sa largeur."""

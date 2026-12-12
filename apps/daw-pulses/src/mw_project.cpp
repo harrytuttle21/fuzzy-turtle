@@ -346,6 +346,15 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
             now.multiFxOff.push_back (state.fxChainOff[(size_t) c]);
         }
     }
+    if (like.fxChain >= 0)                           // V6x : la voie d'effets telle qu'elle est maintenant
+    {
+        now.fxChain = like.fxChain;
+        now.fxMoveFrom = like.fxMoveTo;              // un deplacement : l'inverse
+        now.fxMoveTo = like.fxMoveFrom;
+        now.fxPath = state.fxPath[(size_t) like.fxChain];
+        now.fxBypass = state.fxBypass[(size_t) like.fxChain];
+        now.fxOff = state.fxChainOff[(size_t) like.fxChain];
+    }
     if (like.group >= 0)
         now.pattern = sequencer.patternAt (like.group, like.patternIndex);
     for (const auto& gs : like.groups)
@@ -430,6 +439,27 @@ void MainWindow::rememberClip (int track, int index, const QString& label)
     redoStack.clear();
 }
 
+void MainWindow::rememberFx (int chain, const QString& label, int moveFrom, int moveTo)
+{
+    // V6x : avant de changer les effets d'une voie (Add, Replace, Remove, Paste, Move) ;
+    // Bypass et voie coupee ne passent pas ici (gestes de jeu)
+    if (chain < 0 || chain >= session::State::kFxChains)
+        return;
+    UndoStep step;
+    step.label = label;
+    step.fxChain = chain;
+    step.fxMoveFrom = moveFrom;
+    step.fxMoveTo = moveTo;
+    step.fxPath = state.fxPath[(size_t) chain];
+    step.fxBypass = state.fxBypass[(size_t) chain];
+    step.fxOff = state.fxChainOff[(size_t) chain];
+    std::lock_guard<std::mutex> lk (undoLock);
+    undoStack.push_back (std::move (step));
+    if (undoStack.size() > 100)
+        undoStack.erase (undoStack.begin());
+    redoStack.clear();
+}
+
 void MainWindow::clearHistory()
 {
     std::lock_guard<std::mutex> lk (undoLock);
@@ -480,6 +510,23 @@ void MainWindow::undo (bool redoIt)
             songView->update();
         if (songsRefresh)
             songsRefresh();
+    }
+    if (step.fxChain >= 0)                            // V6x : effets d'une voie du mixeur
+    {
+        const size_t c = (size_t) step.fxChain;
+        if (step.fxMoveFrom >= 0)                     // deplacement : on le refait a l'envers
+            moveFx (step.fxChain, step.fxMoveTo, step.fxMoveFrom, false);
+        else
+        {
+            state.fxPath[c] = step.fxPath;
+            state.fxBypass[c] = step.fxBypass;
+            state.fxChainOff[c] = step.fxOff;
+            syncFx();
+            updateMixers();
+        }
+        statusBar()->showMessage (QString ("%1 (%2, %3)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label,
+                                                               fxChainName (step.fxChain)), 1500);
+        return;
     }
     if (step.hasMulti)                                // V6m : ajout de piste, depot de fichiers
     {

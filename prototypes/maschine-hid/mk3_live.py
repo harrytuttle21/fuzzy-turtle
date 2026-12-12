@@ -150,7 +150,7 @@ quittant (la Maschine revient au logiciel NI sans debrancher).
 Necessite mk3_probe.py et mk3_screens.py dans le meme dossier ; pip install hidapi pillow.
 """
 from __future__ import annotations
-import argparse, errno, atexit, json, math, os, queue, random, re, signal, socket, struct, subprocess, sys, threading, time
+import argparse, errno, atexit, json, math, os, queue, random, re, signal, socket, shutil, struct, subprocess, sys, threading, time
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
@@ -666,6 +666,9 @@ class State:
         self.sound_undo: list = []             # V6v7 : Undo des sons (BROWSER, PLUG-IN), 20 etapes
         self.sound_redo: list = []
         self.sound_clip = None                 # V6v7 : son copie (Shift + pad 11) : (groupe, son, etat)
+        self.fx_undo: list = []                # V6x : Undo des effets (MIXER > FX), 20 etapes
+        self.fx_redo: list = []
+        self.fx_clip = None                    # V6x : effet copie (Shift + pad 11) : {'file', 'name', 'bypass'}
         self.pad_erase_ask = None              # V6v7 : ERASE + pad a confirmer : ((groupe, son), fin)
         self.mix_groups = None                 # None : comme le mode (Pad -> sons, Keyboard -> groupes) ;
                                                # apres un appui sur 7 GROUPS : la derniere vue choisie
@@ -1387,6 +1390,9 @@ def draw_mixer_fx(st: State, half: int, img, d) -> Image.Image:
             d.text((x + 12, y + 4), name, font=f, fill=(110, 110, 118) if dim else 'white')
             d.text((x + 12, y + 22), 'BYPASS' if e['bypass'] else 'ON', font=font(11),
                    fill=(150, 150, 158) if dim else col)
+    if half == 0 and 'shift' in st.held:             # V6x : Shift tenu : les fonctions des pads
+        help_line = 'SHIFT + PAD:  1 UNDO   2 REDO   11 COPY   12 PASTE   ENC: MOVE'
+        d.text((8, 248), help_line, font=font(12), fill=(235, 190, 110))
     if half == 1:                                    # V6v1 : messages courts (EFFECT ..., REMOVE, BYPASS)
         toast_box(st, d, group_rgb(st))
     return img
@@ -1417,7 +1423,7 @@ def fx_toggle_chain(st: State, chain: str) -> None:
 def fx_move(st: State, chain: str, frm: int, to: int) -> None:
     """V5d : l'effet change de place dans sa chaine (le moteur garde le plugin et ses reglages)."""
     if frm == to or not 0 <= to < FX_SLOTS or not st.fx[chain][frm]:
-        return
+        return False
     chainlist = st.fx[chain]
     chainlist.insert(to, chainlist.pop(frm))
     SOUND.send('/fuzzy/proto/fx/move', fx_chain_index(chain), frm, to)
@@ -1425,6 +1431,133 @@ def fx_move(st: State, chain: str, frm: int, to: int) -> None:
         e = chainlist[k]
         st.sent_fx[(chain, k)] = (e['file'], e['bypass']) if e else ('', False)
     st.fx_sel = (chain, to)
+    return True
+
+
+# --- V6x : MIXER > FX, Shift + pad : 1 / 3 UNDO, 2 / 4 REDO, 11 COPY, 12 PASTE (effets) ------------
+# Une pile a part (20 etapes) : ADD / REPLACE, REMOVE, PASTE et deplacement (Shift + encodeur) ;
+# BYPASS et chaine coupee n'y vont pas (gestes de jeu). UNDO remet le bon effet dans la case, avec
+# ses derniers reglages enregistres (pas les boutons tournes depuis dans la fenetre du plugin).
+FX_UNDO_MAX = 20
+FX_COPY_TIMEOUT = 3.0                             # s d'attente du moteur pour COPY (comme DAW Pulses)
+FX_SHIFT_NAMES = {1: 'UNDO', 2: 'REDO', 3: 'UNDO', 4: 'REDO', 11: 'COPY', 12: 'PASTE'}
+
+
+def fx_chain_state(st: State, chain: str) -> dict:
+    return {'fx': json.loads(json.dumps(st.fx[chain])), 'off': st.fx_off[chain]}
+
+
+def fx_undo_push(st: State, chain: str, label: str, move: tuple = None) -> None:
+    """Avant un changement de la voie `chain` ; move=(de, vers) : un deplacement (refait a l'envers,
+    sans recharger le plugin)."""
+    step = {'label': label, 'chain': chain, 'sel': st.fx_sel}
+    if move:
+        step['move'] = move
+    else:
+        step['state'] = fx_chain_state(st, chain)
+    st.fx_undo.append(step)
+    del st.fx_undo[:-FX_UNDO_MAX]
+    st.fx_redo.clear()
+
+
+def fx_undo(st: State, redo: bool = False) -> None:
+    src, dst = (st.fx_redo, st.fx_undo) if redo else (st.fx_undo, st.fx_redo)
+    now = time.monotonic()
+    st.fx_remove_ask = None
+    if not src:
+        st.toast = ('Nothing to redo' if redo else 'Nothing to undo', now + 1.5)
+        return
+    step = src.pop()
+    chain = step['chain']
+    if 'move' in step:
+        frm, to = step['move']
+        if redo:
+            fx_move(st, chain, frm, to)
+        else:
+            fx_move(st, chain, to, frm)
+        dst.append(step)
+    else:
+        dst.append({'label': step['label'], 'chain': chain, 'sel': step['sel'],
+                    'state': fx_chain_state(st, chain)})
+        st.fx[chain] = json.loads(json.dumps(step['state']['fx']))
+        st.fx_off[chain] = step['state']['off']
+        st.fx_sel = step['sel']
+        sync_samples(st)
+    st.toast = (f"{'REDO' if redo else 'UNDO'}: {step['label']} ({chain})"[:40], now + 1.5)
+
+
+def fx_copy(st: State) -> None:
+    """COPY : les reglages du moment (le moteur les ecrit dans un fichier a part, 3 s au plus) ;
+    moteur muet ou effet pas encore charge : le fichier tel quel."""
+    import uuid
+    chain, slot = st.fx_sel
+    e = st.fx[chain][slot]
+    now = time.monotonic()
+    if not e:
+        st.toast = ('No effect to copy here', now + 2)
+        return
+    try:
+        PLUGIN_SOUNDS_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    target = str(PLUGIN_SOUNDS_DIR / f'clipboard-{uuid.uuid4()}.fzplugin')
+    ok = False
+    if st.sent_fx.get((chain, slot), ('', False))[0] == e['file']:
+        FX_SAVED.pop(target, None)
+        SOUND.send('/fuzzy/proto/fx/save', fx_chain_index(chain), slot, target)
+        for _ in range(max(1, int(FX_COPY_TIMEOUT / 0.05))):
+            if target in FX_SAVED:
+                break
+            FX_SAVED_EVENT.wait(0.05)
+            FX_SAVED_EVENT.clear()
+        ok = FX_SAVED.pop(target, False) and Path(target).is_file()
+    if not ok:
+        try:
+            shutil.copyfile(e['file'], target)
+            ok = True
+        except OSError:
+            ok = False
+    if not ok:
+        st.toast = ('The effect could not be copied', now + 3)
+        return
+    st.fx_clip = {'file': target, 'name': fx_name(e['file']), 'bypass': e['bypass']}
+    st.toast = (f"COPY: {st.fx_clip['name']}"[:40], now + 1.5)
+
+
+def fx_paste(st: State) -> None:
+    """PASTE : un nouvel effet (copie du fichier) dans la case choisie, avec le bypass copie ;
+    case pleine : remplace (UNDO le remet)."""
+    import uuid
+    now = time.monotonic()
+    clip = st.fx_clip
+    if not clip or not Path(clip['file']).is_file():
+        st.toast = ('Nothing copied: Shift + pad 11 first', now + 2)
+        return
+    chain, slot = st.fx_sel
+    target = PLUGIN_SOUNDS_DIR / f'{uuid.uuid4()}.fzplugin'
+    try:
+        PLUGIN_SOUNDS_DIR.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(clip['file'], target)
+    except OSError:
+        st.toast = ('The effect could not be pasted', now + 3)
+        return
+    fx_undo_push(st, chain, 'paste FX')
+    st.fx[chain][slot] = {'file': str(target), 'bypass': clip['bypass']}
+    st.fx_remove_ask = None
+    sync_samples(st)
+    st.toast = (f"{clip['name']} pasted on {chain} ({slot + 1})"[:40], now + 2)
+
+
+def fx_shift_pad(st: State, pad: int) -> None:
+    """Shift + pad dans MIXER > FX (les autres pads : rien ; liste des effets ouverte : rien)."""
+    if st.fxl is not None:
+        return
+    if pad in (1, 2, 3, 4):
+        fx_undo(st, redo=pad in (2, 4))
+    elif pad == 11:
+        fx_copy(st)
+    elif pad == 12:
+        fx_paste(st)
 
 
 # --- SETTINGS : 4 onglets (boutons 1-4) ---------------------------------------------
@@ -3349,6 +3482,8 @@ def shift_labels(st: State) -> dict:
         return {p: SHIFT_NAMES[p] for p in (1, 2, 3, 4)}
     if st.settings:
         return {}
+    if st.mixer and st.mix_fx:                        # V6x : fonctions des effets
+        return {} if st.fxl is not None else dict(FX_SHIFT_NAMES)
     if st.pattern_mode:                               # V6u1 : pattern_function (7, 8, 10 : rien)
         return {p: SHIFT_NAMES[p] for p in (1, 2, 3, 4, 5, 6, 9, 11, 12, 13, 14, 15, 16)}
     if st.scene_mode:                                 # V6u1 : scene_function
@@ -3670,6 +3805,9 @@ def _handle(st: State, ev: tuple) -> None:
             return
         if sound_tools_on(st) and 'shift' in st.held:   # V6v7 : UNDO / REDO / COPY / PASTE des sons
             sound_shift_pad(st, pad)
+            return
+        if st.mixer and st.mix_fx and 'shift' in st.held:   # V6x : UNDO / REDO / COPY / PASTE des effets
+            fx_shift_pad(st, pad)
             return
         if st.nr_menu and st.nr_page >= 1:           # V6s1c : pages ARP et STEPS
             if 'shift' in st.held:                   # V6s1g : Shift + pad 1 / 3 annuler, 2 / 4 refaire l'Arp ;
@@ -4356,7 +4494,10 @@ def _handle(st: State, ev: tuple) -> None:
                 g = chans[i]
                 if 'shift' in st.held:               # V5d : Shift + encodeur = changer sa place
                     if st.fx_sel[0] == g:
-                        fx_move(st, g, st.fx_sel[1], st.fx_sel[1] + (1 if n > 0 else -1))
+                        frm, to = st.fx_sel[1], st.fx_sel[1] + (1 if n > 0 else -1)
+                        if 0 <= to < FX_SLOTS and st.fx[g][frm]:   # V6x : le deplacement s'annule
+                            fx_undo_push(st, g, 'move FX', move=(frm, to))
+                        fx_move(st, g, frm, to)
                     else:
                         st.fx_sel = (g, 0)
                     return
@@ -7620,6 +7761,7 @@ def fx_list_load(st: State) -> None:
     except OSError as e:
         st.toast = (f'Cannot create the effect file ({e.strerror})', time.monotonic() + 3)
         return
+    fx_undo_push(st, chain, 'replace FX' if st.fx[chain][slot] else 'add FX')   # V6x
     st.fx[chain][slot] = {'file': path, 'bypass': False}
     st.fxl = None
     sync_samples(st)
@@ -7653,6 +7795,7 @@ def fx_button(st: State, name: str) -> None:
     elif name == 'screen_8' and e:
         ask = st.fx_remove_ask
         if ask and ask[:2] == (chain, slot) and now < ask[2]:
+            fx_undo_push(st, chain, 'remove FX')     # V6x
             st.fx[chain][slot] = None
             st.fx_remove_ask = None
             sync_samples(st)
