@@ -2284,5 +2284,110 @@ class DriverTest(unittest.TestCase):
         self.assertFalse(title.startswith('CHORDS'), title)
         self.assertLessEqual(8 + width, 244, title)
 
+    # ---- V6v5 : titre sans FUZZY TURTLE, logo au demarrage, ABOUT, noms des groupes et des plugins
+    def test_v6v5_left_title_group_name(self):
+        st = self.st
+        title, _w = self.header_title(m.draw_left)
+        self.assertEqual(title, 'Group A')
+        st.group_names['A'] = 'POLAWIND'
+        title, _w = self.header_title(m.draw_left)
+        self.assertEqual(title, 'A POLAWIND')
+        self.assertFalse(any('FUZZY' in t for t in self.drawn_texts(m.draw_left, st)))
+        m.draw_left(st).save(OUT / 'v6v5_left_title.png')
+
+    def test_v6v5_splash_logo(self):
+        """Logo sur l'ecran droit au demarrage : 3 s, ou jusqu'au 1er geste ; pas par-dessus SETTINGS."""
+        st = self.st
+        m.time = FakeTime()
+        self.addCleanup(lambda: setattr(m, 'time', self._time))
+        splash = m.draw_splash(st).tobytes()
+        normal = m.draw_right(st).tobytes()
+        self.assertNotEqual(splash, normal)
+        self.assertIsNotNone(m.logo_image(m.H - 16))  # le logo de l'appli est trouve
+        st.splash_until = m.time.monotonic() + m.SPLASH_SECONDS
+        self.assertEqual(m.draw_right(st).tobytes(), splash)
+        m.draw_right(st).save(OUT / 'v6v5_splash.png')
+        m.time.t += 2.9
+        self.assertFalse(m.splash_tick(st))
+        m.time.t += 0.2                               # 3 s : le logo s'efface
+        self.assertTrue(m.splash_tick(st))
+        self.assertEqual(m.draw_right(st).tobytes(), normal)
+        st.splash_until = m.time.monotonic() + m.SPLASH_SECONDS
+        m.handle(st, ('knob', 3, 1))                  # 1er geste : efface tout de suite
+        self.assertEqual(m.draw_right(st).tobytes(), normal)
+        st.splash_until = m.time.monotonic() + m.SPLASH_SECONDS
+        st.settings = True                            # SETTINGS ouvert (MIDI) : pas de logo dessus
+        self.assertNotEqual(m.draw_right(st).tobytes(), splash)
+        st.settings = False
+        saved = m.LOGO_FILE                           # logo absent : le nom en texte
+        m.LOGO_FILE = self.tmp / 'none.png'
+        m._logo_cache.clear()
+        try:
+            self.assertIn('DAW Pulses', self.drawn_texts(m.draw_splash, st))
+        finally:
+            m.LOGO_FILE = saved
+            m._logo_cache.clear()
+
+    def test_v6v5_settings_about(self):
+        st = self.st
+        calls = []
+        real = m.refresh_status
+        m.refresh_status = lambda st_: calls.append(1)
+        self.addCleanup(lambda: setattr(m, 'refresh_status', real))
+        st.settings, st.set_tab = True, 'STATUS'
+        press(st, 'screen_4')                         # 2e appui : ABOUT
+        self.assertEqual(st.set_tab, 'ABOUT')
+        self.assertEqual(m.button_frame(st)[1 + m.BUTTON_SLOTS['screen_4']], m.SCREEN_ACTIVE)
+        self.assertIn('ABOUT', self.drawn_texts(m.draw_left, st))
+        texts = self.drawn_texts(m.draw_right, st)
+        for want in ('fuzzyturtlesoftware@gmail.com', 'github.com/harrytuttle21/fuzzy-turtle',
+                     'Free software, GPLv3 license', f'Version {m.app_version()}  -  Maschine driver {m.DRIVER_VERSION}'):
+            self.assertIn(want, texts)
+        self.assertRegex(m.app_version(), r'^\d+\.\d+')
+        m.draw_left(st).save(OUT / 'v6v5_about_left.png')
+        m.draw_right(st).save(OUT / 'v6v5_about_right.png')
+        target = st.set_target
+        m.handle(st, ('knob', 1, 80))                 # ABOUT : les encodeurs ne reglent rien
+        self.assertEqual(st.set_target, target)
+        press(st, 'screen_4')                         # retour a STATUS (et verification)
+        self.assertEqual((st.set_tab, len(calls)), ('STATUS', 1))
+        press(st, 'screen_1')                         # autre onglet, puis 4 = STATUS
+        press(st, 'screen_4')
+        self.assertEqual(st.set_tab, 'STATUS')
+
+    def test_v6v5_group_and_plugin_names(self):
+        """Mixer : groupes « A POLAWIND » (coupes a la voie) ; son sans nom avec un plugin :
+        numero + nom du plugin, partout ; un nom donne au son reste prioritaire."""
+        st = self.st
+        plug = self.tmp / 'A-01.fzplugin'
+        plug.write_text('<?xml version="1.0" encoding="UTF-8"?><FUZZYPLUGIN name="ValhallaRoom">'
+                        '<PLUGIN name="ValhallaRoom" format="VST3"/></FUZZYPLUGIN>')
+        st.samples[('A', 1)] = str(plug)
+        self.assertEqual(st.sound_name(1), 'ValhallaRoom')
+        st.samples[('A', 2)] = str(self.tmp / 'missing.fzplugin')
+        self.assertEqual(st.sound_name(2), 'Plugin')
+        st.sound_names[('A', 2)] = 'MY PAD'
+        self.assertEqual(st.sound_name(2), 'MY PAD')
+        press(st, 'mixer')
+        self.assertEqual(m.mixer_channels(st)[0][0], '01 ValhallaRoom')
+        self.assertIn('01 ValhallaRoom', self.drawn_texts(m.draw_left, st))
+        m.draw_left(st).save(OUT / 'v6v5_mixer_sounds.png')
+        st.group_names.update({'A': 'POLAWIND', 'B': 'DRUMS LOOPS', 'C': 'EXTRAORDINARYLONG'})
+        press(st, 'screen_7')                         # vue des groupes
+        self.assertEqual([c[0] for c in m.mixer_channels(st)[:4]],
+                         ['A POLAWIND', 'B DRUMS LOOPS', 'C EXTRAORDINARYLONG', 'Group D'])
+        texts = self.drawn_texts(m.draw_left, st)
+        self.assertIn('A POLAWIND', texts)
+        self.assertIn('B DRUMS LOOPS', texts)        # police un peu plus petite : le nom tient
+        self.assertTrue(any(t.startswith('C EXTRA') and t.endswith('.') for t in texts))   # trop long : coupe
+        from PIL import Image, ImageDraw
+        dd = ImageDraw.Draw(Image.new('RGB', (10, 10)))
+        for name in ('B DRUMS LOOPS', 'C EXTRAORDINARYLONG'):
+            text, f = m.fit_label(dd, name, 110)
+            self.assertLessEqual(dd.textlength(text, font=f), 110)
+        m.draw_left(st).save(OUT / 'v6v5_mixer_groups.png')
+        press(st, 'screen_2')                         # vue FX : memes noms
+        self.assertIn('A POLAWIND', self.drawn_texts(m.draw_left, st))
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

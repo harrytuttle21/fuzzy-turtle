@@ -325,10 +325,10 @@ def fx_chain_label(st, chain: str) -> str:
     """Titre d'une chaine dans la vue FX : « Group A » ou « 05 Vocal »."""
     if '-' in chain:
         g, _, snd = chain.partition('-')
-        return f'{int(snd):02d} {st.sound_name(int(snd))}'[:12]
+        return f'{int(snd):02d} {st.sound_name(int(snd), g)}'    # V6v5 : coupe au dessin
     if chain == 'MASTER':                            # V6v1 : page MASTER de la vue FX
         return 'MASTER'
-    return f'Group {chain}'
+    return group_title(st, chain)                    # V6v5 : « A POLAWIND »
 
 
 def fx_chain_group(chain: str) -> str:
@@ -657,6 +657,7 @@ class State:
         self.fx_dirty: set = set()             # fichiers des effets ouverts par EDIT (a enregistrer)
         # V6v1b : encodeurs moins sensibles dans la vue FX ; bouton 7 GROUPS du mixeur
         self.fx_knobs = [Knob(40) for _ in range(8)]   # un cran = une case
+        self.splash_until = 0.0                # V6v5 : logo sur l'ecran droit jusqu'a cette heure
         self.mix_groups = None                 # None : comme le mode (Pad -> sons, Keyboard -> groupes) ;
                                                # apres un appui sur 7 GROUPS : la derniere vue choisie
         self.events_mode = False               # EVENTS : piano roll de la piste choisie
@@ -1015,6 +1016,8 @@ class State:
         if self.sound_names.get((g, s)):              # V6r : nom donne au son (DAW Pulses)
             return self.sound_names[(g, s)]
         path = self.samples.get((g, s))
+        if path and str(path).split('#')[0].lower().endswith('.fzplugin'):   # V6v5 : nom du plugin
+            return plugin_label(str(path))
         if path:                                     # sample d'un kit
             return sample_label(path)
         synth = self.eff_synth(g, s)
@@ -1227,9 +1230,9 @@ def mixer_channels(st: State):
     V6v1b : bouton 7 GROUPS."""
     if not mixer_groups(st):
         sounds = range(1 + 8 * st.mixer_page, 9 + 8 * st.mixer_page)
-        return [(f'{s:02d} {st.sound_name(s)}'[:10], ('sound', st.group, s)) for s in sounds]
+        return [(f'{s:02d} {st.sound_name(s)}', ('sound', st.group, s)) for s in sounds]   # V6v5 : coupe au dessin
     groups = GROUPS[8 * st.mixer_page: 8 * st.mixer_page + 8]   # page 1 : A-H, page 2 : A2-H2
-    return [(f'Group {g}', ('group', g)) for g in groups]
+    return [(group_title(st, g), ('group', g)) for g in groups]   # V6v5 : « A POLAWIND », comme l'appli
 
 
 def mix_get(st: State, key) -> int:
@@ -1302,7 +1305,8 @@ def draw_mixer(st: State, half: int) -> Image.Image:
         else:
             off = key[1] in GROUPS and not st.audible(key[1])
             tag = 'M' if off else ''
-        d.text((x + 60 - d.textlength(name, font=font(13)) / 2, 34), name, font=font(13),
+        name, nf = fit_label(d, name, 110)           # V6v5 : tient dans la largeur de la voie
+        d.text((x + 60 - d.textlength(name, font=nf) / 2, 34), name, font=nf,
                fill=(120, 120, 120) if off else 'white')        # centre au-dessus de l'encodeur
         rounded(d, (x + 40, 58, x + 80, 230), outline=(70, 70, 80), r=6)
         if st.mix_pan:                               # PAN : gauche en haut, droite en bas
@@ -1351,8 +1355,8 @@ def draw_mixer_fx(st: State, half: int, img, d) -> Image.Image:
         col = (200, 200, 210) if g == 'MASTER' else hue_rgb(st.group_hue[fx_chain_group(g)])   # V6v1
         # chaine coupee (bouton FX de la voie, V5d) : nom de la voie en rouge
         chain_off = st.fx_off[g] and any(st.fx[g])
-        title = fx_chain_label(st, g) + (' OFF' if chain_off else '')
-        d.text((x + 60 - d.textlength(title, font=font(13)) / 2, 34), title, font=font(13),
+        title, tf = fit_label(d, fx_chain_label(st, g) + (' OFF' if chain_off else ''), 110)   # V6v5
+        d.text((x + 60 - d.textlength(title, font=tf) / 2, 34), title, font=tf,
                fill=(210, 90, 80) if chain_off else 'white')
         for slot in range(FX_SLOTS):
             e = st.fx[g][slot]
@@ -1417,6 +1421,8 @@ def tab_bar(d: ImageDraw.ImageDraw, st: State) -> None:
     for k, tab in enumerate(SET_TABS):
         if tab == 'COLORS' and st.set_tab == 'KEYS':
             tab = 'KEYS'                               # bouton 3 : COLORS, 2e appui KEYS
+        if tab == 'STATUS' and st.set_tab == 'ABOUT':
+            tab = 'ABOUT'                              # V6v5 : bouton 4 : STATUS, 2e appui ABOUT
         softkey(d, st, k, tab, st.set_tab == tab)
 
 
@@ -1462,6 +1468,8 @@ def draw_settings(st: State, half: int) -> Image.Image:
         draw_set_keys(st, d, half, acc)
     elif tab == 'STATUS':
         draw_set_maschine(st, d, half, acc)
+    elif tab == 'ABOUT':                               # V6v5
+        draw_about(st, img, d, half, acc)
     elif tab == 'AUDIO':
         draw_set_audio(st, d, half, acc)
     else:
@@ -1864,6 +1872,11 @@ def settings_button(st: State, name: str) -> bool:
     """Boutons dans SETTINGS (hors YES / NO). Renvoie True si le bouton est utilise ici."""
     if name == 'screen_3' and st.set_tab in ('COLORS', 'KEYS'):
         st.set_tab = 'KEYS' if st.set_tab == 'COLORS' else 'COLORS'   # 2e appui : l'autre page
+        return True
+    if name == 'screen_4' and st.set_tab in ('STATUS', 'ABOUT'):     # V6v5 : 2e appui : ABOUT
+        st.set_tab = 'ABOUT' if st.set_tab == 'STATUS' else 'STATUS'
+        if st.set_tab == 'STATUS':
+            refresh_status(st)
         return True
     if name in ('screen_1', 'screen_2', 'screen_3', 'screen_4'):
         st.set_tab = SET_TABS[int(name[-1]) - 1]
@@ -2521,7 +2534,7 @@ def draw_left(st: State) -> Image.Image:
                  else f'KEYBOARD  {NOTES[st.root % 12]} {st.scale()[0]}')
         left_header(d, st, title[:34], f'Sound {st.sound:02d}')
     else:
-        left_header(d, st, f'FUZZY TURTLE  {st.group} {st.group_names[st.group]}'.rstrip(), f'{st.bpm} BPM')
+        left_header(d, st, group_title(st, st.group), f'{st.bpm} BPM')      # V6v5 : sans FUZZY TURTLE
     f = font(13)
     shifted = shift_labels(st) if 'shift' in st.held else {}   # V6s1g
     for i in range(16):
@@ -3078,6 +3091,8 @@ def draw_keyboard(st: State) -> Image.Image:
 
 
 def draw_right(st: State) -> Image.Image:
+    if splash_on(st) and not st.settings:            # V6v5 : logo au demarrage (3 s, ou 1er geste)
+        return draw_splash(st)
     img = _draw_right(st)
     if st.countin is not None:                         # decompte : 4 3 2 1
         d = ImageDraw.Draw(img)
@@ -3279,7 +3294,7 @@ def sound_for(st: State, pad: int) -> list:
             or (st.arranger_mode and 'select' in st.held)        # ARRANGER : SELECT + pad = scene
             or ({'mute', 'solo'} & st.held)                      # MUTE / SOLO + pad : rien ne joue
             or (st.plugin_mode and 'select' in st.held)
-            or st.settings and st.set_tab in ('COLORS', 'STATUS')):
+            or st.settings and st.set_tab in ('COLORS', 'STATUS', 'ABOUT')):
         return []                          # AUDIO / MIDI : les pads jouent (tester la sortie)
     if 'select' in st.held and not (st.pattern_mode or st.scene_mode or st.file_mode
                                     or st.plugin_mode):
@@ -3600,6 +3615,8 @@ def record(st: State, track: int, note, vel: int, pad: int | None = None) -> Non
 
 
 def handle(st: State, ev: tuple) -> None:
+    if ev[0] in ('pad_on', 'button', 'knob', 'jog'):  # V6v5 : le 1er geste efface le logo
+        st.splash_until = 0.0
     _handle(st, ev)
     browser_follow(st)                               # V6v : autre mode ouvert, autre son vise
     fx_follow(st)                                    # V6v1 : liste des effets, page MASTER, REMOVE
@@ -4279,6 +4296,8 @@ def _handle(st: State, ev: tuple) -> None:
                     st.pat_bank = (st.pat_bank + n) % PAT_BANKS
             return
         if st.settings:
+            if st.set_tab == 'ABOUT':                # V6v5 : rien a regler
+                return
             if i in st.set_knobs:
                 n = st.set_knobs[i].steps(ev[2])
                 if n and i == 0:                     # 1 : cible GROUP / PADS
@@ -6921,6 +6940,121 @@ def draw_fx_list(st: State) -> Image.Image:
     return img
 
 
+# --- V6v5 : logo au demarrage, page ABOUT (SETTINGS), noms des groupes et des plugins ---------
+DRIVER_VERSION = 'V6v5'
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+LOGO_FILE = REPO_ROOT / 'apps' / 'daw-pulses' / 'resources' / 'logo.png'
+APP_CMAKE = REPO_ROOT / 'apps' / 'daw-pulses' / 'CMakeLists.txt'
+SPLASH_SECONDS = 3.0
+CONTACT_EMAIL = 'fuzzyturtlesoftware@gmail.com'
+SOURCE_URL = 'github.com/harrytuttle21/fuzzy-turtle'
+_logo_cache: dict = {}
+
+
+def logo_image(size: int, bg=(0, 0, 0)):
+    """Logo de DAW Pulses sur la couleur du fond `bg`, size x size ; None si le fichier manque."""
+    key = (size, bg)
+    if key not in _logo_cache:
+        try:
+            src = Image.open(LOGO_FILE).convert('RGBA')
+            src.thumbnail((size, size), Image.LANCZOS)
+            img = Image.new('RGB', src.size, bg)
+            img.paste(src, mask=src.split()[3])
+            _logo_cache[key] = img
+        except (OSError, ValueError):
+            _logo_cache[key] = None
+    return _logo_cache[key]
+
+
+def app_version() -> str:
+    """Version de DAW Pulses (CMakeLists.txt de l'appli) ; '?' si introuvable."""
+    try:
+        import re
+        found = re.search(r'project\s*\(\s*\w+\s+VERSION\s+([\d.]+)', APP_CMAKE.read_text())
+        return found.group(1) if found else '?'
+    except OSError:
+        return '?'
+
+
+def group_title(st: State, g: str) -> str:
+    """Comme groupTitle de DAW Pulses : « A POLAWIND » ; « Group A » si le groupe n'a pas de nom."""
+    name = st.group_names.get(g, '')
+    return f'{g} {name}' if name else f'Group {g}'
+
+
+def plugin_label(path: str) -> str:
+    """Nom du plugin d'un son (.fzplugin), comme padName de DAW Pulses ; 16 lettres au plus."""
+    name = fx_name(path.split('#')[0])
+    return 'Plugin' if not name or name.startswith('? ') else name[:16]
+
+
+def fit_text(d: ImageDraw.ImageDraw, text: str, f, width: float) -> str:
+    """Texte coupe (avec un point) pour tenir dans `width` pixels."""
+    if d.textlength(text, font=f) <= width:
+        return text
+    while text and d.textlength(text + '.', font=f) > width:
+        text = text[:-1]
+    return text.rstrip() + '.'
+
+
+def fit_label(d: ImageDraw.ImageDraw, text: str, width: float):
+    """Nom d'une voie du mixeur : police 13, sinon 12, sinon coupe. Renvoie (texte, police)."""
+    for size in (13, 12):
+        if d.textlength(text, font=font(size)) <= width:
+            return text, font(size)
+    return fit_text(d, text, font(12), width), font(12)
+
+
+def splash_on(st: State) -> bool:
+    return time.monotonic() < st.splash_until
+
+
+def splash_tick(st: State) -> bool:
+    """Fil du lecteur : le logo s'efface au bout de SPLASH_SECONDS ; True : a redessiner."""
+    if st.splash_until and not splash_on(st):
+        st.splash_until = 0.0
+        return True
+    return False
+
+
+def draw_splash(st: State) -> Image.Image:
+    """Ecran droit au demarrage : le logo de DAW Pulses."""
+    img = Image.new('RGB', (W, H), (0, 0, 0))
+    d = ImageDraw.Draw(img)
+    logo = logo_image(H - 16)
+    if logo is not None:
+        img.paste(logo, ((W - logo.width) // 2, (H - logo.height) // 2))
+    else:
+        for y, text, size in ((90, 'FUZZY JOHN', 30), (135, 'DAW Pulses', 26)):
+            d.text(((W - d.textlength(text, font=font(size))) / 2, y), text, font=font(size), fill=(255, 128, 0))
+    return img
+
+
+def draw_about(st: State, img: Image.Image, d: ImageDraw.ImageDraw, half: int, acc) -> None:
+    """SETTINGS > ABOUT (2e appui sur le bouton 4) : logo a gauche, textes a droite."""
+    if half == 0:
+        logo = logo_image(210, (10, 10, 14))        # fond des pages SETTINGS
+        if logo is not None:
+            img.paste(logo, ((W - logo.width) // 2, 34 + (H - 34 - logo.height) // 2))
+        else:
+            d.text((140, 120), 'FUZZY JOHN DAW Pulses', font=font(18), fill=acc)
+        return
+    header(d, 'ABOUT', f'driver {DRIVER_VERSION}', acc)
+    lines = [('Fuzzy John DAW Pulses', 18, 'white'),
+             (f'Version {app_version()}  -  Maschine driver {DRIVER_VERSION}', 13, (190, 190, 190)),
+             ('Fuzzy Turtle Software', 15, 'white'),
+             ('Free software, GPLv3 license', 13, (190, 190, 190)),
+             ('Contact', 12, (140, 140, 140)),
+             (CONTACT_EMAIL, 15, 'white'),
+             ('Source code', 12, (140, 140, 140)),
+             (SOURCE_URL, 15, 'white')]
+    y = 36
+    for text, size, ink in lines:
+        d.text((14, y), text, font=font(size), fill=ink)
+        y += size + (12 if size >= 15 else 8)
+    d.text((14, 246), 'Button 4: back to STATUS', font=font(11), fill=(140, 140, 140))
+
+
 # --- EVENTS : vue piano roll de la piste choisie ---------------------------------------
 PR_ZOOMS = (16, 32, 48, 64, 128, 256)                 # lignes visibles
 PR_ROWS = 18                                          # hauteurs visibles (demi-tons)
@@ -7774,7 +7908,7 @@ def button_frame(st: State) -> bytes:
               'midi_channel': st.settings and st.set_tab == 'MIDI',
               'screen_1': st.settings and st.set_tab == SET_TABS[0],
               'screen_2': (st.set_tab == SET_TABS[1]) if st.settings else (st.mixer and st.mix_fx),
-              'screen_4': (st.set_tab == SET_TABS[3]) if st.settings else (st.mixer and st.mix_pan),
+              'screen_4': (st.set_tab in (SET_TABS[3], 'ABOUT')) if st.settings else (st.mixer and st.mix_pan),
               'note_repeat': st.nr_active or st.nr_menu, 'lock': st.nr_lock,
               'tap': st.metro or st.countin is not None,
               'screen_5': st.arranger_mode and st.arr_on,
@@ -8072,6 +8206,7 @@ def main() -> int:
         import mk3_screens
         mk3_screens.GREEN_GAMMA = mk3_screens.GREEN_GAMMAS[a.vert - 1]
     st = State()
+    st.splash_until = time.monotonic() + SPLASH_SECONDS   # V6v5 : logo au demarrage (ecran droit)
     if project_folder(st.project_name).stem in list_projects():   # rouvrir le dernier projet
         try:
             load_project(st, project_folder(st.project_name).stem)
@@ -8179,6 +8314,8 @@ def main() -> int:
                 repeat_tick(st)
                 arp_tick(st)                         # V6s1b : les arpeges des sons
                 if browser_tick(st):                 # V6v : pre-ecoute du navigateur
+                    events.put(('redraw',))
+                if splash_tick(st):                  # V6v5 : fin du logo de demarrage
                     events.put(('redraw',))
                 sync_sound_volumes(st)               # 08/12 : volume des sons
             time.sleep(0.001)

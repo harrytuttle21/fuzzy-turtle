@@ -72,9 +72,18 @@
  "groups": {
   "A": {
    "current": 7,
+   "fx": [
+    {
+     "bypass": false,
+     "file": "/Users/user/.config/fuzzy-turtle/plugin-sounds/df32dfae-0f20-4f48-aa21-3fcacd269c5c.fzplugin"
+    },
+    {},
+    {},
+    {}
+   ],
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -1978,6 +1987,15 @@
       "mode": "ADSR",
       "release": 150
      },
+     "fx": [
+      {
+       "bypass": false,
+       "file": "/Users/user/.config/fuzzy-turtle/plugin-sounds/a7477484-a3f0-4909-82d6-03947fa24353.fzplugin"
+      },
+      {},
+      {},
+      {}
+     ],
      "params": [
       100,
       64,
@@ -2039,13 +2057,13 @@
      "volume": 100
     }
    },
-   "volume": 109
+   "volume": 98
   },
   "A2": {
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -2277,7 +2295,7 @@
    "current": 1,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -2858,13 +2876,13 @@
      "volume": 100
     }
    },
-   "volume": 95
+   "volume": 59
   },
   "B2": {
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -3096,7 +3114,7 @@
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -3346,13 +3364,13 @@
      "volume": 100
     }
    },
-   "volume": 27
+   "volume": 110
   },
   "C2": {
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -3584,7 +3602,7 @@
    "current": 1,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -3919,7 +3937,7 @@
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -4151,7 +4169,7 @@
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -4402,7 +4420,7 @@
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -4634,7 +4652,7 @@
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -4884,7 +4902,7 @@
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -5116,7 +5134,7 @@
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -5364,7 +5382,7 @@
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -5596,7 +5614,7 @@
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -5844,7 +5862,7 @@
    "current": 0,
    "key": {
     "bank_idx": 2,
-    "octave": 2,
+    "octave": 3,
     "root": 2,
     "type_idx": 4
    },
@@ -6091,7 +6109,7 @@
   "H",
   "H2"
  ],
- "master": 100,
+ "master": 112,
  "name": "BEESB2",
  "scenes": [
   {
