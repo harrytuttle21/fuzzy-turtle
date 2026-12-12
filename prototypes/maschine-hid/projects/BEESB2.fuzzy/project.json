@@ -1949,7 +1949,7 @@
       "release": 150
      },
      "params": [
-      79,
+      100,
       64,
       64,
       90
@@ -1975,7 +1975,7 @@
       "release": 150
      },
      "params": [
-      70,
+      100,
       64,
       64,
       90
@@ -4317,17 +4317,18 @@
     "3": {
      "envelope": {
       "mode": "ONE-SHOT",
-      "release": 150
+      "release": 3000
      },
      "params": [
-      100,
+      119,
       64,
       64,
       90
      ],
-     "sample": "/Volumes/Nvme4TO/Sources_sons/Anarcotilk_IA/Cendres 1.1 (Cover).wav",
+     "polyphony": 2,
+     "sample": "/Volumes/Nvme4TO/Samples1/Acapella/Ciondaddy/100-ciondaddy-vamos-a-conocernos_0.wav",
      "synth": "None",
-     "volume": 100
+     "volume": 119
     },
     "4": {
      "envelope": {

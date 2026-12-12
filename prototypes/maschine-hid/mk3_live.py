@@ -606,7 +606,8 @@ class State:
         self.rec_open: dict = {}               # pad tenu en REC : (ligne, piste, compteur, grille)
         self.plugin_mode = False               # PLUG-IN : enveloppe des sons (plusieurs a la fois)
         self.plugin_sel: set[int] = set()      # sons choisis avec SELECT + pad
-        self.plugin_knobs = {0: Knob(40), 1: Knob(25), 4: Knob(40)}
+        self.plugin_knobs = {0: Knob(40), 1: Knob(25), 2: Knob(40), 4: Knob(40), 5: Knob(10), 6: Knob(40)}
+        self.plugin_vol_knob = Knob(8)         # V6v6 : encodeur 5 = Volume quand aucune liste n'est ouverte
         self.samples: dict = {}                # (groupe, son) -> fichier audio (sinon : synthese)
         self.kit_names = {g: '' for g in GROUPS}   # kit charge sur chaque groupe
         self.sent_samples: dict = {}           # ce que le moteur a deja recu
@@ -658,6 +659,11 @@ class State:
         # V6v1b : encodeurs moins sensibles dans la vue FX ; bouton 7 GROUPS du mixeur
         self.fx_knobs = [Knob(40) for _ in range(8)]   # un cran = une case
         self.splash_until = 0.0                # V6v5 : logo sur l'ecran droit jusqu'a cette heure
+        self.note_sent: dict = {}              # V6v6 : (groupe, son, note) -> note jouee (Pitch), pour la fin
+        self.sound_undo: list = []             # V6v7 : Undo des sons (BROWSER, PLUG-IN), 20 etapes
+        self.sound_redo: list = []
+        self.sound_clip = None                 # V6v7 : son copie (Shift + pad 11) : (groupe, son, etat)
+        self.pad_erase_ask = None              # V6v7 : ERASE + pad a confirmer : ((groupe, son), fin)
         self.mix_groups = None                 # None : comme le mode (Pad -> sons, Keyboard -> groupes) ;
                                                # apres un appui sur 7 GROUPS : la derniere vue choisie
         self.events_mode = False               # EVENTS : piano roll de la piste choisie
@@ -1250,6 +1256,7 @@ def mix_set(st: State, key, v: int) -> None:
             st.group_pan[key[1]] = v
     elif key[0] == 'sound':
         st.sound_vol[key[1:]] = v
+        st.params[key[1:]][0] = v                    # V6v6 : une seule valeur (Volume du son)
     else:
         st.group_vol[key[1]] = v
 
@@ -2196,8 +2203,18 @@ def play_note(st: State, group: str, snd: int, vel: int, note: int, gate: float 
     return held
 
 
+def pitched(st: State, group: str, snd: int, note: int) -> int:
+    """V6v6 : la note decalee par le Pitch du son (64 = 0, +-24 demi-tons), comme State::pitched
+    de DAW Pulses."""
+    semis = max(-24, min(24, st.params[(group, snd)][2] - 64))
+    return max(0, min(127, note + semis))
+
+
 def _play_one(st: State, group: str, snd: int, vel: int, note: int, gate: float) -> None:
     """Une note sur un son (moteur ou MIDI OUT), sans sons lies."""
+    key, note = (group, snd, note), pitched(st, group, snd, note)   # V6v6 : Pitch du son
+    if gate == 0:
+        st.note_sent[key] = note                     # la fin de note visera la note jouee
     ch = st.midi['out_ch'].get(group, 0) if st.midi['out'] else 0
     if ch:
         SOUND.send('/fuzzy/proto/midi/note', ch, note, vel, int(gate * 1000))
@@ -2235,6 +2252,7 @@ def release_notes(st: State, group: str, notes: list) -> None:
     le mode a change entre la frappe et le relachement."""
     ch = st.midi['out_ch'].get(group, 0) if st.midi['out'] else 0
     for snd, n in notes:
+        n = st.note_sent.pop((group, snd, n), pitched(st, group, snd, n))   # V6v6 : note jouee (Pitch)
         if ch:
             SOUND.send('/fuzzy/proto/midi/off', ch, n)
         else:
@@ -3293,6 +3311,7 @@ def sound_for(st: State, pad: int) -> list:
     if ('shift' in st.held or st.pattern_mode or st.scene_mode
             or (st.arranger_mode and 'select' in st.held)        # ARRANGER : SELECT + pad = scene
             or ({'mute', 'solo'} & st.held)                      # MUTE / SOLO + pad : rien ne joue
+            or (sound_tools_on(st) and 'erase' in st.held)       # V6v7 : ERASE + pad : supprimer
             or (st.plugin_mode and 'select' in st.held)
             or st.settings and st.set_tab in ('COLORS', 'STATUS', 'ABOUT')):
         return []                          # AUDIO / MIDI : les pads jouent (tester la sortie)
@@ -3328,7 +3347,9 @@ def shift_labels(st: State) -> dict:
         return {p: SHIFT_NAMES[p] for p in (1, 2, 3, 4, 5, 6, 9, 11, 12, 13, 14, 15, 16)}
     if st.scene_mode:                                 # V6u1 : scene_function
         return {p: SHIFT_NAMES[p] for p in (9, 11, 12)}
-    if st.arranger_mode or st.file_mode or st.plugin_mode:
+    if st.br_open or st.plugin_mode:                  # V6v7 : fonctions des sons
+        return dict(SOUND_SHIFT_NAMES)
+    if st.arranger_mode or st.file_mode:
         return {}
     if st.step_mode:
         return {p: SHIFT_NAMES[p] if p <= 4 else 'TRACK' for p in range(1, 17)}
@@ -3637,6 +3658,12 @@ def _handle(st: State, ev: tuple) -> None:
                 st.pad_hue.pop((st.group, pad), None)   # retour a la couleur du groupe
             else:
                 st.set_selected ^= {pad}
+            return
+        if sound_tools_on(st) and 'erase' in st.held:   # V6v7 : ERASE + pad (2 fois) : supprimer le son
+            erase_pad(st, pad)
+            return
+        if sound_tools_on(st) and 'shift' in st.held:   # V6v7 : UNDO / REDO / COPY / PASTE des sons
+            sound_shift_pad(st, pad)
             return
         if st.nr_menu and st.nr_page >= 1:           # V6s1c : pages ARP et STEPS
             if 'shift' in st.held:                   # V6s1g : Shift + pad 1 / 3 annuler, 2 / 4 refaire l'Arp ;
@@ -4395,6 +4422,8 @@ def _handle(st: State, ev: tuple) -> None:
         elif i < 4:
             vals = st.params[(st.group, st.sound)]
             vals[i] = max(0, min(127, vals[i] + n))
+            if i == 0:                               # V6v6 : Volume = le volume du son (mixeur), comme l'appli
+                st.sound_vol[(st.group, st.sound)] = vals[0]
         elif st.right_view == 'keyboard':
             if i == 4:                               # 5 : gamme (liste deroulante)
                 choose_scale(st, n)
@@ -5154,6 +5183,7 @@ def duplicate_pad(st: State, pad: int) -> None:
         return
     if (src[1], src[2]) == (st.group, pad):
         return
+    sound_undo_push(st, [(st.group, pad)], f'duplicate on {st.group} {pad:02d}')   # V6v7
     copy_sound(st, (src[1], src[2]), (st.group, pad))
     sync_samples(st)
     st.dup_src = None
@@ -5600,8 +5630,9 @@ def load_project(st: State, name: str) -> None:
         if gd.get('key'):
             st.keys[g].update(gd['key'])
         for s, sd in gd.get('sounds', {}).items():
-            st.sound_vol[(g, int(s))] = sd.get('volume', 100)
             st.params[(g, int(s))] = list(sd.get('params', st.params[(g, int(s))]))
+            st.sound_vol[(g, int(s))] = sd.get('volume', st.params[(g, int(s))][0])   # comme l'appli
+            st.params[(g, int(s))][0] = st.sound_vol[(g, int(s))]                   # V6v6 : une seule valeur
             e = sd.get('envelope', {})
             st.env[(g, int(s))] = {'mode': e.get('mode', default_env(int(s))['mode']),
                                    'release': int(e.get('release', 150))}
@@ -6050,6 +6081,8 @@ def plugin_button(st: State, name: str) -> None:
     elif name == 'screen_6' and st.browse == 'kit':  # LOAD : le kit choisi sur le groupe
         kits = list_kits()
         if kits:
+            sound_undo_push(st, [(st.group, s) for s in range(1, 17)], f'kit on group {st.group}',
+                            kits=(st.group,))        # V6v7
             load_kit(st, kits[min(st.kit_sel, len(kits) - 1)][1])
         st.browse = None
     elif name == 'screen_8' and st.browse is None:   # ouvrir la liste des synthes
@@ -6058,6 +6091,7 @@ def plugin_button(st: State, name: str) -> None:
         st.browse = 'synth'
     elif name == 'screen_8' and st.browse == 'synth':   # LOAD : ce synthe sur les sons choisis
         synth = st.synth_sel + 1 if st.synth_sel < len(SYNTHS) else 0     # 0 = None (aucun)
+        sound_undo_push(st, [(st.group, t) for t in targets], 'synth', kits=(st.group,))   # V6v7
         for snd in targets:
             st.samples.pop((st.group, snd), None)
             if synth == default_synth(snd) and not st.group.endswith('2'):
@@ -6075,17 +6109,45 @@ def plugin_button(st: State, name: str) -> None:
 
 
 def plugin_knob(st: State, i: int, delta: int) -> None:
-    """PLUG-IN : 1 = mode d'enveloppe, 2 = relachement, pour tous les sons choisis ;
-    5 = kit ou synthe dans la liste ouverte (KIT / SYNTH)."""
+    """PLUG-IN : 1 = mode d'enveloppe, 2 = relachement, 3 = polyphonie (V6v6), pour tous les sons
+    choisis ; 5 = kit ou synthe dans la liste ouverte (KIT / SYNTH), sinon Volume (V6v6) ;
+    6 = Pan, 7 = Pitch (V6v6). Plusieurs sons : ils prennent tous la valeur du premier, modifiee."""
     if i not in st.plugin_knobs:
         return
-    n = st.plugin_knobs[i].steps(delta)
+    if i == 4 and st.browse is None:                 # V6v6 : encodeur 5 = Volume
+        n = st.plugin_vol_knob.steps(delta)
+    else:
+        n = st.plugin_knobs[i].steps(delta)
     if not n:
         return
-    if i == 4:
+    if i == 4 and st.browse:
         browse_move(st, n)
         return
     targets = plugin_targets(st)
+    if i in (2, 4, 5, 6):                            # V6v6 : Poly, Volume, Pan, Pitch
+        first = (st.group, targets[0])
+        if i == 2:
+            v = max(1, min(16, st.poly.get(first, 4) + n))
+        elif i == 4:
+            v = max(0, min(127, st.sound_vol[first] + n))
+        elif i == 5:
+            v = max(0, min(127, st.params[first][1] + n))
+        else:
+            v = max(40, min(88, st.params[first][2] + n))   # +-24 demi-tons
+        for snd in targets:
+            k = (st.group, snd)
+            if i == 2:
+                if v == 4:
+                    st.poly.pop(k, None)             # 4 = valeur par defaut (pas ecrite dans le projet)
+                else:
+                    st.poly[k] = v
+            elif i == 4:
+                st.sound_vol[k] = st.params[k][0] = v
+            elif i == 5:
+                st.params[k][1] = v
+            else:
+                st.params[k][2] = v
+        return
     first = st.env[(st.group, targets[0])]
     if i == 0:
         mode = ENV_MODES[(ENV_MODES.index(first['mode']) + n) % len(ENV_MODES)]
@@ -6097,6 +6159,27 @@ def plugin_knob(st: State, i: int, delta: int) -> None:
         rel = RELEASES[max(0, min(len(RELEASES) - 1, k + n))]
         for s in targets:
             st.env[(st.group, s)]['release'] = rel
+
+
+def pan_label(v: int) -> str:
+    return 'C' if v == 64 else f'L{64 - v}' if v < 64 else f'R{v - 64}'
+
+
+def pitch_label(v: int) -> str:
+    semis = max(-24, min(24, v - 64))
+    return f'{semis:+d} st' if semis else '0 st'
+
+
+def plugin_left_labels(st: State, targets: list) -> list:
+    """V6v6 : sous les encodeurs 1-4 de PLUG-IN : Mode, Release, Poly (valeur, ou « mixed »)."""
+    def one(values):
+        values = set(values)
+        return str(values.pop()) if len(values) == 1 else 'mixed'
+    keys_ = [(st.group, s) for s in targets]
+    mode = one(st.env[k]['mode'] for k in keys_)
+    rel = one(st.env[k]['release'] for k in keys_)
+    poly = one(st.poly.get(k, 4) for k in keys_)
+    return [f'Mode {mode}', f'Release {rel}' + (' ms' if rel != 'mixed' else ''), f'Poly {poly}', '']
 
 
 def draw_plugin(st: State, half: int) -> Image.Image:
@@ -6124,7 +6207,9 @@ def draw_plugin(st: State, half: int) -> Image.Image:
                      else (90, 90, 90) if silent else (170, 170, 170))
             d.text((x + 55 - d.textlength(mode, font=font(13)) / 2, y + 25), mode, font=font(13),
                    fill=ink if chosen else color)
-        for k, t in enumerate(['Mode', 'Release', '', '']):
+            draw_shift_tags(st, d, x, y, pad, chosen, acc)   # V6v7 : Shift tenu
+        for k, t in enumerate(plugin_left_labels(st, targets)):   # V6v6 : la valeur sous l'encodeur
+            t = fit_text(d, t, font(12), 114)
             d.text((k * 120 + 60 - d.textlength(t, font=font(12)) / 2, 252), t, font=font(12), fill=(170, 170, 170))
         return img
     def keys(labels, title):                         # etiquettes des boutons 5-8, en haut
@@ -6157,14 +6242,16 @@ def draw_plugin(st: State, half: int) -> Image.Image:
             d.text((12, 40), 'Nothing found.', font=font(14), fill='white')
         d.text((12, 250), hint, font=font(11), fill=(140, 140, 140))
         return img
-    keys(['', 'KIT', '', 'SYNTH'], 'ENVELOPE')
-    modes = {st.env[(st.group, s)]['mode'] for s in targets}
-    rels = {st.env[(st.group, s)]['release'] for s in targets}
+    keys(['', 'KIT', '', 'SYNTH'], 'SOUND')
     names = ', '.join(f'{s:02d}' for s in targets)
     d.text((12, 34), short('Sounds: ' + names, 52), font=font(14), fill='white')
-    param_box(d, 0, 'Mode', modes.pop() if len(modes) == 1 else 'mixed', acc, y=60)
-    param_box(d, 1, 'Release', f'{rels.pop()} ms' if len(rels) == 1 else 'mixed', acc, y=60,
-              dim=all(st.env[(st.group, s)]['mode'] == 'ONE-SHOT' for s in targets))
+    def one(values, fmt):                            # une valeur, ou « mixed » (sons differents)
+        values = set(values)
+        return fmt(values.pop()) if len(values) == 1 else 'mixed'
+    keys_ = [(st.group, s) for s in targets]         # V6v6 : encodeurs 5-7 sous leurs cases
+    param_box(d, 0, 'Volume', one((st.sound_vol[k] for k in keys_), str), acc, y=60)
+    param_box(d, 1, 'Pan', one((st.params[k][1] for k in keys_), pan_label), acc, y=60)
+    param_box(d, 2, 'Pitch', one((st.params[k][2] for k in keys_), pitch_label), acc, y=60)
     src = st.samples.get((st.group, targets[0]))
     eff = st.eff_synth(st.group, targets[0])
     synth = SYNTHS[eff - 1] if eff else 'none (empty sound)'
@@ -6462,6 +6549,12 @@ def browser_load(st: State) -> None:
         st.toast = ('Choose an audio file', time.monotonic() + 1.5)
         return
     key = st.br_target
+    before = sound_state(st, key)                    # V6v7 : Undo (le son d'avant l'essai)
+    if key in st.br_trial:
+        before['sample'] = st.br_trial[key] or None
+    st.sound_undo.append({'label': f'load {key[0]} {key[1]:02d}', 'sounds': [(key, before)], 'kits': {}})
+    del st.sound_undo[:-SOUND_UNDO_MAX]
+    st.sound_redo.clear()
     st.br_trial.pop(key, None)                       # garde : plus rien a remettre
     st.samples[key] = str(item[1])
     st.br_due = None
@@ -6620,6 +6713,7 @@ def draw_browser(st: State, half: int) -> Image.Image:
                                                                   ('synth' if st.instrument(g, pad) else '-'))
             d.text((x + 55 - d.textlength(short(info, 14), font=font(12)) / 2, y + 26), short(info, 14),
                    font=font(12), fill=ink if chosen else (170, 170, 170))
+            draw_shift_tags(st, d, x, y, pad, chosen, acc)   # V6v7 : Shift tenu
         hint = 'Pads: choose the sound' if not st.melodic() else 'SELECT + pad: choose the sound'
         d.text((12, 244), hint, font=font(12), fill=(170, 170, 170))
         toast_box(st, d, acc)
@@ -6945,7 +7039,7 @@ DRIVER_VERSION = 'V6v5'
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 LOGO_FILE = REPO_ROOT / 'apps' / 'daw-pulses' / 'resources' / 'logo.png'
 APP_CMAKE = REPO_ROOT / 'apps' / 'daw-pulses' / 'CMakeLists.txt'
-SPLASH_SECONDS = 3.0
+SPLASH_SECONDS = 5.0                             # V6v6 : 5 s (le 1er geste l'efface)
 CONTACT_EMAIL = 'fuzzyturtlesoftware@gmail.com'
 SOURCE_URL = 'github.com/harrytuttle21/fuzzy-turtle'
 _logo_cache: dict = {}
@@ -7053,6 +7147,154 @@ def draw_about(st: State, img: Image.Image, d: ImageDraw.ImageDraw, half: int, a
         d.text((14, y), text, font=font(size), fill=ink)
         y += size + (12 if size >= 15 else 8)
     d.text((14, 246), 'Button 4: back to STATUS', font=font(11), fill=(140, 140, 140))
+
+
+# --- V6v7 : supprimer / copier / coller / annuler des sons (BROWSER et PLUG-IN) -------------------
+# ERASE + pad, puis ERASE + le meme pad dans les 3 s : le son devient vide (Undo le remet).
+# Shift + pad : 1 / 3 UNDO, 2 / 4 REDO (sons), 11 COPY (son choisi), 12 PASTE (sur le ou les sons choisis).
+SOUND_UNDO_MAX = 20
+ERASE_PAD_DELAY = 3.0
+SOUND_SHIFT_NAMES = {1: 'UNDO', 2: 'REDO', 3: 'UNDO', 4: 'REDO', 11: 'COPY', 12: 'PASTE'}
+
+
+def sound_state(st: State, key: tuple) -> dict:
+    """Tout ce qui fait un son (comme copy_sound), et ses effets."""
+    chain = sound_chain(*key)
+    return {'sample': st.samples.get(key), 'loop': json.loads(json.dumps(st.loops.get(key))),
+            'reverse': key in st.reverse, 'poly': st.poly.get(key), 'synth': st.synth.get(key),
+            'env': dict(st.env[key]), 'vol': st.sound_vol[key], 'params': list(st.params[key]),
+            'links': list(st.sound_links[key]) if key in st.sound_links else None,
+            'cuts': list(st.sound_cuts[key]) if key in st.sound_cuts else None,
+            'name': st.sound_names.get(key), 'arp': json.loads(json.dumps(st.sound_arps.get(key))),
+            'fx': json.loads(json.dumps(st.fx[chain])), 'fx_off': st.fx_off[chain]}
+
+
+def set_sound_state(st: State, key: tuple, s: dict, fx: bool = True) -> None:
+    """Remet un son tel que `sound_state` l'a garde ; fx=False : ses effets ne changent pas (PASTE,
+    comme DUPLICATE)."""
+    def put(table, value):
+        if value is None:
+            table.pop(key, None)
+        else:
+            table[key] = json.loads(json.dumps(value)) if isinstance(value, (dict, list)) else value
+    put(st.samples, s['sample'])
+    put(st.loops, s['loop'])
+    (st.reverse.add if s['reverse'] else st.reverse.discard)(key)
+    put(st.poly, s['poly'])
+    put(st.synth, s['synth'])
+    st.env[key] = dict(s['env'])
+    st.sound_vol[key] = s['vol']
+    st.params[key] = list(s['params'])
+    put(st.sound_links, s['links'])
+    put(st.sound_cuts, s['cuts'])
+    put(st.sound_names, s['name'])
+    put(st.sound_arps, s['arp'])
+    if fx:
+        chain = sound_chain(*key)
+        st.fx[chain] = json.loads(json.dumps(s['fx']))
+        st.fx_off[chain] = s['fx_off']
+
+
+def sound_undo_push(st: State, keys: list, label: str, kits: tuple = ()) -> None:
+    """Garde l'etat des sons (et des noms de kit des groupes `kits`) avant un changement."""
+    st.sound_undo.append({'label': label, 'sounds': [(k, sound_state(st, k)) for k in keys],
+                          'kits': {g: st.kit_names[g] for g in kits}})
+    del st.sound_undo[:-SOUND_UNDO_MAX]
+    st.sound_redo.clear()
+
+
+def sound_undo(st: State, redo: bool = False) -> None:
+    """Shift + pad 1 / 3 : UNDO ; 2 / 4 : REDO (sons, dans BROWSER et PLUG-IN)."""
+    src, dst = (st.sound_redo, st.sound_undo) if redo else (st.sound_undo, st.sound_redo)
+    now = time.monotonic()
+    if not src:
+        st.toast = ('Nothing to redo' if redo else 'Nothing to undo', now + 1.5)
+        return
+    if st.br_open:
+        browser_undo_trial(st)                       # un essai du navigateur n'est pas garde
+    step = src.pop()
+    dst.append({'label': step['label'], 'sounds': [(k, sound_state(st, k)) for k, _s in step['sounds']],
+                'kits': {g: st.kit_names[g] for g in step['kits']}})
+    for k, s in step['sounds']:
+        set_sound_state(st, k, s)
+    st.kit_names.update(step['kits'])
+    sync_samples(st)
+    st.toast = (f"{'REDO' if redo else 'UNDO'}: {step['label']}", now + 1.5)
+
+
+def erase_sound(st: State, key: tuple) -> None:
+    """Le son devient vide, comme un son de Delete Group (sample, plugin, nom, boucle, effets...)."""
+    g, s = key
+    for table in (st.samples, st.loops, st.poly, st.sound_links, st.sound_cuts, st.sound_names,
+                  st.sound_arps):
+        table.pop(key, None)
+    st.reverse.discard(key)
+    st.sound_muted.discard(key)
+    st.synth[key] = 0                                # aucun instrument (comme « None »)
+    st.env[key] = default_env(s)
+    st.sound_vol[key] = 100
+    st.params[key] = [100, 64, 64, 90]
+    st.fx[sound_chain(g, s)] = [None] * FX_SLOTS
+    st.fx_off[sound_chain(g, s)] = False
+
+
+def erase_pad(st: State, pad: int) -> None:
+    """ERASE + pad (BROWSER, PLUG-IN) ; le meme geste dans les 3 s confirme."""
+    now = time.monotonic()
+    key = (st.group, pad)
+    ask = st.pad_erase_ask
+    if not ask or ask[0] != key or now > ask[1]:
+        st.pad_erase_ask = (key, now + ERASE_PAD_DELAY)
+        st.toast = (f'DELETE {pad:02d} {st.sound_name(pad)}? ERASE + pad again'[:44], now + ERASE_PAD_DELAY)
+        return
+    st.pad_erase_ask = None
+    if st.br_open:
+        browser_undo_trial(st)                       # l'essai en cours est d'abord remis
+    sound_undo_push(st, [key], f'delete {key[0]} {pad:02d}')
+    erase_sound(st, key)
+    sync_samples(st)
+    sync_mutes(st)
+    st.toast = (f'Sound {key[0]} {pad:02d} deleted', now + 2)
+
+
+def sound_shift_pad(st: State, pad: int) -> None:
+    """Shift + pad dans BROWSER et PLUG-IN : fonctions des sons (les autres pads : rien)."""
+    now = time.monotonic()
+    if pad in (1, 2, 3, 4):
+        sound_undo(st, redo=pad in (2, 4))
+    elif pad == 11:                                  # COPY : le son choisi
+        if st.br_open:
+            browser_undo_trial(st)
+        st.sound_clip = (st.group, st.sound, sound_state(st, (st.group, st.sound)))
+        st.toast = (f'Copy {st.group} {st.sound:02d} {st.sound_name(st.sound)}', now + 1.5)
+    elif pad == 12:                                  # PASTE : sur le ou les sons choisis
+        if not st.sound_clip:
+            st.toast = ('Nothing copied: Shift + pad 11 first', now + 2)
+            return
+        if st.br_open:
+            browser_undo_trial(st)
+        targets = plugin_targets(st) if st.plugin_mode else [st.sound]
+        keys = [(st.group, t) for t in targets]
+        sound_undo_push(st, keys, 'paste')
+        for k in keys:
+            set_sound_state(st, k, st.sound_clip[2], fx=False)   # effets de la cible gardes (comme DUPLICATE)
+        sync_samples(st)
+        src = st.sound_clip
+        st.toast = (f'{src[0]} {src[1]:02d} pasted on ' + ', '.join(f'{t:02d}' for t in targets), now + 2)
+
+
+def sound_tools_on(st: State) -> bool:
+    return (st.br_open or st.plugin_mode) and not st.settings
+
+
+def draw_shift_tags(st: State, d: ImageDraw.ImageDraw, x: int, y: int, pad: int, dark: bool, acc) -> None:
+    """Shift tenu (BROWSER, PLUG-IN) : la fonction du pad a la place de la 2e ligne de sa case."""
+    if 'shift' not in st.held or pad not in SOUND_SHIFT_NAMES:
+        return
+    t = SOUND_SHIFT_NAMES[pad]
+    d.rectangle((x + 4, y + 22, x + 106, y + 42), fill=acc if dark else (24, 24, 32))
+    d.text((x + 55 - d.textlength(t, font=font(13)) / 2, y + 25), t, font=font(13),
+           fill='black' if dark else (235, 190, 110))
 
 
 # --- EVENTS : vue piano roll de la piste choisie ---------------------------------------
@@ -7837,7 +8079,7 @@ def available_buttons(st: State) -> set:
         return on | {'screen_5', 'screen_6'}           # YES / NO
     on.add('browser')                                  # V6v : BROWSER
     if st.br_open:                                     # 5 PREHEAR, 6 LOAD, 7 CANCEL ; SELECT + pad
-        return on | {'pattern', 'scene', 'select', 'screen_5', 'screen_6', 'screen_7', 'nav_prev'} \
+        return on | {'pattern', 'scene', 'select', 'screen_5', 'screen_6', 'screen_7', 'nav_prev', 'erase'} \
             | ({'screen_8'} if browser_pin_target(st) is not None else set())     # V6v3 : PIN
     if st.nr_menu:                                     # menu Note Repeat : tout aux encodeurs ;
         return on | ({'select'} if st.nr_page >= 1 else set()) \
@@ -7846,8 +8088,8 @@ def available_buttons(st: State) -> set:
     if st.file_mode:
         return on | {'screen_5', 'screen_6', 'screen_7', 'screen_8'}
     if st.plugin_mode:
-        return on | {None: {'select', 'screen_6', 'screen_8'}, 'kit': {'screen_6', 'screen_7'},
-                     'synth': {'screen_7', 'screen_8'}}[st.browse]
+        return on | {'erase'} | {None: {'select', 'screen_6', 'screen_8'}, 'kit': {'screen_6', 'screen_7'},
+                                'synth': {'screen_7', 'screen_8'}}[st.browse]       # V6v7 : ERASE + pad
     if st.arranger_mode:
         return on | {'screen_3', 'screen_5', 'screen_6', 'screen_7', 'nav_prev', 'nav_next', 'erase',
                      'duplicate'}
@@ -7896,7 +8138,8 @@ def button_frame(st: State) -> bytes:
               'pad_mode': not st.melodic(), 'chords': st.right_view == 'chords',
               'step': st.step_mode, 'tempo': False, 'swing': st.swing > 0, 'nav_prev': False, 'nav_next': False,
               'pattern': st.pattern_mode, 'scene': st.scene_mode, 'select': False, 'file': st.file_mode,
-              'arranger': st.arranger_mode or st.arr_on, 'plug_in': st.plugin_mode, 'events': st.events_mode, 'fixed_vel': False, 'restart': False, 'duplicate': False, 'erase': False,
+              # V6v7 : ARRANGER vif si la page est ouverte ; fermee avec SONG en marche : clignote lentement
+              'arranger': st.arranger_mode or (st.arr_on and int(time.monotonic() / 0.8) % 2 == 0), 'plug_in': st.plugin_mode, 'events': st.events_mode, 'fixed_vel': False, 'restart': False, 'duplicate': False, 'erase': False,
               'mute': bool(st.muted), 'solo': bool(st.solo),
               'mixer': st.mixer, 'volume': False,
               'screen_3': (st.set_tab in ('COLORS', 'KEYS')) if st.settings else

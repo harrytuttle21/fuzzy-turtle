@@ -182,7 +182,7 @@
  "metro_vol": 90,
  "arp_hold": false,
  "browser": {
-  "dir": "/Volumes/Nvme4TO",
+  "dir": "/Volumes/Nvme4TO/Samples1/Acapella/Ciondaddy",
   "prehear": true,
   "prehear_vol": 80,
   "pins": [

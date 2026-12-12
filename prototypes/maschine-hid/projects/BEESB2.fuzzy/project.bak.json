@@ -2057,7 +2057,7 @@
      "volume": 100
     }
    },
-   "volume": 98
+   "volume": 108
   },
   "A2": {
    "current": 0,
@@ -4316,8 +4316,8 @@
     },
     "3": {
      "envelope": {
-      "mode": "ONE-SHOT",
-      "release": 150
+      "mode": "AUDIO-SP",
+      "release": 500
      },
      "params": [
       100,
@@ -4325,7 +4325,7 @@
       64,
       90
      ],
-     "sample": "/Volumes/Nvme4TO/Sources_sons/Anarcotilk_IA/Cendres 1.1 (Cover).wav",
+     "sample": "/Volumes/Nvme4TO/Samples1/Acapella/Ciondaddy/100-ciondaddy-vamos-a-conocernos_0.wav",
      "synth": "None",
      "volume": 100
     },
