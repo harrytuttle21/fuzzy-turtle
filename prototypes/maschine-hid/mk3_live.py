@@ -508,6 +508,10 @@ def load_settings(st) -> None:
         st.pc.update({k: v for k, v in data.get('pc', {}).items() if k in DEFAULT_PC})
         st.metro_vol = int(data.get('metro_vol', st.metro_vol))
         st.arp_hold = bool(data.get('arp_hold', st.arp_hold))   # V6s1b : HOLD de l'Arp
+        br = data.get('browser', {})                            # V6v : navigateur
+        st.br_last_dir = str(br.get('dir', st.br_last_dir))
+        st.prehear = bool(br.get('prehear', st.prehear))
+        st.prehear_vol = max(0, min(100, int(br.get('prehear_vol', st.prehear_vol)) // 10 * 10))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         pass
 
@@ -529,7 +533,8 @@ def save_settings(st) -> None:
             'pad_hue': {f'{g}:{p}': h for (g, p), h in st.pad_hue.items() if h is not None},
             'keys': st.keys, 'linked': sorted(st.linked),
             'audio': st.audio, 'midi': st.midi, 'project': st.project_name, 'pc': st.pc,
-            'metro_vol': st.metro_vol, 'arp_hold': st.arp_hold},
+            'metro_vol': st.metro_vol, 'arp_hold': st.arp_hold,
+            'browser': {'dir': st.br_last_dir, 'prehear': st.prehear, 'prehear_vol': st.prehear_vol}},
             indent=1))
     except OSError as e:
         print('Sauvegarde des reglages impossible :', e)
@@ -624,6 +629,20 @@ class State:
         self.kit_sel = 0
         self.synth_sel = 0
         self.synth: dict = {}                  # (groupe, son) -> synthe choisi (1-5, sinon : celui du pad)
+        # V6v : navigateur de samples (BROWSER)
+        self.br_open = False
+        self.br_dir: Path | None = None        # dossier ouvert (None = liste des racines)
+        self.br_sel = 0
+        self.br_items: list = []               # [(nom, chemin, dossier ?)]
+        self.br_error = ''                     # dossier illisible
+        self.br_target = ('A', 1)              # son vise (groupe, son)
+        self.br_trial: dict = {}               # (groupe, son) -> son d'avant l'essai ('' = aucun)
+        self.br_due = None                     # (fichier, heure) : essai a poser
+        self.br_play_at = None                 # heure de la note de pre-ecoute
+        self.br_last_dir = ''                  # dernier dossier (reglages du pilote)
+        self.prehear = True                    # bouton 5 PREHEAR (reglages du pilote)
+        self.prehear_vol = 70                  # encodeur 6 : 0-100 % (0 = muet)
+        self.br_knobs = {4: Knob(40), 5: Knob(40)}
         self.events_mode = False               # EVENTS : piano roll de la piste choisie
         self.pr_zoom = 32
         self.pr_low = 48
@@ -2422,6 +2441,8 @@ def draw_left(st: State) -> Image.Image:
         return draw_nr_panel(st)
     if st.settings:
         return draw_settings(st, 0)
+    if st.br_open:                                   # V6v
+        return draw_browser(st, 0)
     if st.mixer:
         return draw_mixer(st, 0)
     if st.file_mode:
@@ -3023,6 +3044,8 @@ def draw_right(st: State) -> Image.Image:
 def _draw_right(st: State) -> Image.Image:
     if st.settings:
         return draw_settings(st, 1)
+    if st.br_open:                                   # V6v
+        return draw_browser(st, 1)
     if st.mixer:
         return draw_mixer(st, 1)
     if st.file_mode:
@@ -3523,6 +3546,11 @@ def record(st: State, track: int, note, vel: int, pad: int | None = None) -> Non
 
 
 def handle(st: State, ev: tuple) -> None:
+    _handle(st, ev)
+    browser_follow(st)                               # V6v : autre mode ouvert, autre son vise
+
+
+def _handle(st: State, ev: tuple) -> None:
     kind = ev[0]
     if kind == 'pad_on':
         pad, vel = ev[1], ev[2]
@@ -3697,7 +3725,9 @@ def handle(st: State, ev: tuple) -> None:
     elif kind == 'pc_key':                           # clavier de l'ordinateur
         pc_key(st, ev[1])
     elif kind == 'jog':                              # grosse molette 4D
-        if 'nav_click' in st.held and edit4d_ok(st) and drag_turn(st, ev[1]):
+        if st.br_open and not st.settings:           # V6v : navigateur : choisir
+            browser_move(st, ev[1])
+        elif 'nav_click' in st.held and edit4d_ok(st) and drag_turn(st, ev[1]):
             pass                                     # appui long + rotation : la note suit
         elif st.file_mode and not st.settings:         # FILE : choisir le projet
             st.file_sel = max(0, min(len(list_projects()) - 1, st.file_sel + ev[1]))
@@ -3767,6 +3797,12 @@ def handle(st: State, ev: tuple) -> None:
         if not pressed:
             return
         if st.settings and not st.set_confirm and settings_button(st, name):
+            return
+        if name == 'browser':                        # V6v : BROWSER ouvre / ferme le navigateur
+            if not st.settings:                      # (ignore si SETTINGS est ouvert)
+                (browser_close if st.br_open else browser_open)(st)
+            return
+        if st.br_open and not st.settings and browser_button(st, name):
             return
         if st.nr_menu and not st.settings and name.startswith('screen_'):   # V6s1b : boutons du menu NOTE REPEAT
             nr_screen_button(st, name)
@@ -4135,6 +4171,9 @@ def handle(st: State, ev: tuple) -> None:
             return
         if st.name_edit and not st.settings:         # editeur de nom
             name_knob(st, i, ev[2])
+            return
+        if st.br_open and not st.settings:           # V6v : 5 choisir, 6 volume de la pre-ecoute
+            browser_knob(st, i, ev[2])
             return
         if (st.events_mode and not st.settings and not st.nr_menu and not st.mixer
                 and not (st.pattern_mode or st.scene_mode or st.file_mode or st.arranger_mode
@@ -6048,6 +6087,384 @@ def draw_plugin(st: State, half: int) -> Image.Image:
     return img
 
 
+# --- V6v : navigateur de samples (bouton BROWSER) ----------------------------------------
+# Ecran gauche : les 16 pads (son vise en couleur) ; ecran droit : dossiers puis fichiers audio.
+# 4D tourne / encodeur 5 / 4D haut-bas : choisir ; 4D droite ou clic : entrer ; 4D gauche : remonter.
+# Pre-ecoute (bouton 5 PREHEAR, encodeur 6 = volume) : le fichier choisi est pose a l'essai sur le
+# son vise puis joue une fois. 6 LOAD : garder ; 7 CANCEL (ou BROWSER) : remettre les essais, fermer.
+BROWSER_TRY_DELAY = 0.25                    # s sur un fichier avant de le poser a l'essai
+BROWSER_PLAY_DELAY = 0.12                   # s entre l'essai et la note de pre-ecoute
+BROWSER_GATE = 1.5                          # duree de la note de pre-ecoute (s)
+INSTRUMENT_EXT = ('.fzplugin', '.sfz', '.dspreset', '.sf2', '.sf3')   # plugin / instrument sur un pad
+BROWSER_MUSIC = Path.home() / 'Music'
+# Reglages de DAW Pulses (QSettings « Fuzzy Turtle Software » / « DAW Pulses ») : Samples Folder
+APP_PLIST_DIR = Path.home() / 'Library' / 'Preferences'                    # macOS
+APP_CONF_FILE = Path.home() / '.config' / 'Fuzzy Turtle Software' / 'DAW Pulses.conf'   # Linux / Pi
+
+
+def app_samples_dir() -> Path | None:
+    """Samples Folder choisi dans DAW Pulses (cle general/samplesDir), s'il est trouve."""
+    value = None
+    try:
+        import plistlib
+        for plist in sorted(APP_PLIST_DIR.glob('*DAW Pulses*.plist')):
+            with plist.open('rb') as fh:
+                data = plistlib.load(fh)
+            value = data.get('general.samplesDir') or value
+    except Exception:                                # pas de Mac, fichier illisible : on continue
+        pass
+    if not value and APP_CONF_FILE.is_file():
+        try:
+            import configparser
+            cp = configparser.ConfigParser(interpolation=None, strict=False)
+            cp.read(APP_CONF_FILE, encoding='utf-8')
+            value = cp.get('general', 'samplesDir', fallback=None)
+        except (configparser.Error, OSError, UnicodeError):
+            value = None
+        if value:
+            value = value.strip().strip('"').replace('\\\\', '\\')
+    if value and isinstance(value, str):
+        p = Path(value).expanduser()
+        if p.is_dir():
+            return p
+    return None
+
+
+def browser_roots(st: State) -> list:
+    """[(libelle, dossier)] : seulement les dossiers qui existent, sans doublon."""
+    found, seen = [], set()
+    cands = [('Samples Folder (DAW Pulses)', app_samples_dir()),
+             (f'Project samples ({st.project_name})', project_folder(st.project_name) / 'samples'),
+             ('Fuzzy Kits', KIT_DIRS[1]), ('Test kits', KIT_DIRS[0]), ('Music', BROWSER_MUSIC)]
+    for label, p in cands:
+        try:
+            if p is None or not p.is_dir():
+                continue
+            key = p.resolve()
+        except OSError:
+            continue
+        if key not in seen:
+            seen.add(key)
+            found.append((label, p))
+    return found
+
+
+def browser_list(st: State) -> None:
+    """Remplit st.br_items : [(nom, chemin, dossier ?)] du dossier ouvert (ou les racines)."""
+    st.br_error = ''
+    if st.br_dir is None:
+        st.br_items = [(label, p, True) for label, p in browser_roots(st)]
+    else:
+        try:
+            entries = [e for e in st.br_dir.iterdir() if not e.name.startswith('.')]
+            dirs = sorted((e for e in entries if e.is_dir()), key=lambda e: e.name.lower())
+            files = sorted((e for e in entries if e.is_file() and e.suffix.lower() in AUDIO_EXT),
+                           key=lambda e: e.name.lower())
+            st.br_items = [(e.name, e, True) for e in dirs] + [(e.name, e, False) for e in files]
+        except OSError:
+            st.br_items = []
+            st.br_error = 'Cannot read this folder (macOS rights?)'
+    st.br_sel = max(0, min(st.br_sel, len(st.br_items) - 1))
+
+
+def browser_root_of(st: State, path: Path) -> Path | None:
+    """La racine qui contient ce dossier (ou None)."""
+    try:
+        p = path.resolve()
+    except OSError:
+        return None
+    for _label, root in browser_roots(st):
+        r = root.resolve()
+        if p == r or r in p.parents:
+            return root
+    return None
+
+
+def browser_open(st: State) -> None:
+    """BROWSER : ouvre le navigateur (ferme PATTERN, SCENE, FILE, PLUG-IN, MIXER, ARRANGER, EVENTS,
+    menu NOTE REPEAT) ; reprend le dernier dossier s'il existe encore."""
+    st.pattern_mode = st.scene_mode = st.file_mode = st.plugin_mode = False
+    st.mixer = st.arranger_mode = st.events_mode = st.nr_menu = False
+    st.mix_pan = st.mix_fx = False
+    st.browse = st.name_edit = None
+    st.br_open = True
+    st.br_trial.clear()
+    st.br_due = st.br_play_at = None
+    st.br_target = (st.group, st.sound)
+    last = Path(st.br_last_dir) if st.br_last_dir else None
+    st.br_dir = last if last is not None and last.is_dir() and browser_root_of(st, last) else None
+    st.br_sel = 0
+    browser_list(st)
+
+
+def browser_undo_trial(st: State) -> None:
+    """Remet les sons essayes (non gardes par LOAD)."""
+    if not st.br_trial:
+        return
+    for key, old in st.br_trial.items():
+        if old:
+            st.samples[key] = old
+        else:
+            st.samples.pop(key, None)
+    st.br_trial.clear()
+    sync_samples(st)
+
+
+def browser_close(st: State) -> None:
+    """CANCEL / BROWSER : remet les essais, ferme, garde les reglages du navigateur."""
+    browser_undo_trial(st)
+    st.br_open = False
+    st.br_due = st.br_play_at = None
+    st.br_last_dir = str(st.br_dir) if st.br_dir is not None else ''
+    save_settings(st)
+
+
+def browser_item(st: State):
+    return st.br_items[st.br_sel] if 0 <= st.br_sel < len(st.br_items) else None
+
+
+def browser_schedule(st: State) -> None:
+    """Un fichier vient d'etre choisi : essai dans BROWSER_TRY_DELAY (pre-ecoute en marche)."""
+    item = browser_item(st)
+    if item and not item[2] and st.prehear and st.prehear_vol > 0:
+        st.br_due = (item[1], time.monotonic() + BROWSER_TRY_DELAY)
+    else:
+        st.br_due = None
+
+
+def browser_move(st: State, n: int) -> None:
+    if not n or not st.br_items:
+        return
+    sel = max(0, min(len(st.br_items) - 1, st.br_sel + n))
+    if sel != st.br_sel:
+        st.br_sel = sel
+        browser_schedule(st)
+
+
+def browser_enter(st: State) -> None:
+    item = browser_item(st)
+    if item and item[2]:
+        st.br_dir, st.br_sel = item[1], 0
+        st.br_due = None
+        browser_list(st)
+
+
+def browser_back(st: State) -> None:
+    """4D a gauche : dossier du dessus ; depuis une racine : retour a la liste des racines."""
+    if st.br_dir is None:
+        return
+    came = st.br_dir
+    root = browser_root_of(st, came)
+    try:
+        at_root = root is None or came.resolve() == root.resolve()
+    except OSError:
+        at_root = True
+    st.br_dir = None if at_root else came.parent
+    browser_list(st)
+    names = [p for _n, p, _d in st.br_items]
+    st.br_sel = names.index(came) if came in names else 0
+    if at_root and root is not None and root in names:
+        st.br_sel = names.index(root)
+    st.br_due = None
+
+
+def browser_load(st: State) -> None:
+    """6 LOAD : le fichier choisi reste sur le son vise (le navigateur reste ouvert)."""
+    item = browser_item(st)
+    if not item or item[2]:
+        st.toast = ('Choose an audio file', time.monotonic() + 1.5)
+        return
+    key = st.br_target
+    st.br_trial.pop(key, None)                       # garde : plus rien a remettre
+    st.samples[key] = str(item[1])
+    st.br_due = None
+    sync_samples(st)
+    st.toast = (f'Sound {key[1]:02d}: {short(item[0], 30)}', time.monotonic() + 1.5)
+
+
+def browser_save(st: State) -> None:
+    """Shift + FILE pendant un essai : le projet est enregistre sans les essais."""
+    trial = {k: st.samples.get(k, '') for k in st.br_trial}
+    for k, old in st.br_trial.items():
+        if old:
+            st.samples[k] = old
+        else:
+            st.samples.pop(k, None)
+    try:
+        if would_overwrite(st):
+            st.toast = (f'{st.project_name} exists: use FILE > SAVE', time.monotonic() + 2)
+        else:
+            save_project(st)
+            st.toast = (f'Saved: {st.project_name}' + (' (without prehear)' if trial else ''),
+                        time.monotonic() + 2)
+    finally:
+        for k, cur in trial.items():
+            if cur:
+                st.samples[k] = cur
+
+
+def browser_button(st: State, name: str) -> bool:
+    """Boutons pendant que le navigateur est ouvert ; True si le bouton est pris."""
+    if name == 'screen_5':                           # PREHEAR marche / arret
+        st.prehear = not st.prehear
+        st.br_due = None
+        if st.prehear:
+            browser_schedule(st)
+        return True
+    if name == 'screen_6':                           # LOAD
+        browser_load(st)
+        return True
+    if name == 'screen_7':                           # CANCEL
+        browser_close(st)
+        return True
+    if name == 'screen_8':                           # 8 : rien
+        return True
+    if name in ('nav_up', 'nav_down'):
+        browser_move(st, 1 if name == 'nav_down' else -1)
+        return True
+    if name in ('nav_right', 'nav_click'):
+        browser_enter(st)
+        return True
+    if name == 'nav_left':
+        browser_back(st)
+        return True
+    if name == 'file' and 'shift' in st.held:        # enregistrer, sans les essais
+        browser_save(st)
+        return True
+    return False
+
+
+def browser_knob(st: State, i: int, delta: int) -> None:
+    """Encodeur 5 : choisir ; encodeur 6 : volume de la pre-ecoute (0-100 %, pas de 10)."""
+    if i not in st.br_knobs:
+        return
+    n = st.br_knobs[i].steps(delta)
+    if not n:
+        return
+    if i == 4:
+        browser_move(st, n)
+    else:
+        vol = max(0, min(100, st.prehear_vol + 10 * n))
+        if vol != st.prehear_vol:
+            st.prehear_vol = vol
+            if vol == 0:
+                st.br_due = st.br_play_at = None
+
+
+def browser_follow(st: State) -> None:
+    """Le navigateur se ferme si un autre mode s'ouvre ; changer de son vise (pad, groupe)
+    remet l'essai de l'ancien son."""
+    if not st.br_open:
+        return
+    if (st.pattern_mode or st.scene_mode or st.file_mode or st.plugin_mode or st.mixer
+            or st.arranger_mode or st.events_mode or st.nr_menu):
+        browser_close(st)
+        return
+    cur = (st.group, st.sound)
+    if cur != st.br_target:
+        browser_undo_trial(st)
+        st.br_target = cur
+        st.br_due = st.br_play_at = None
+
+
+def browser_tick(st: State) -> bool:
+    """Fil du lecteur : pose l'essai puis joue la note de pre-ecoute. True : a redessiner."""
+    if not st.br_open:
+        return False
+    browser_follow(st)
+    now = time.monotonic()
+    changed = False
+    if st.br_due and now >= st.br_due[1]:
+        path, st.br_due = st.br_due[0], None
+        key = st.br_target
+        orig = st.br_trial.get(key, st.samples.get(key, ''))
+        if orig and str(orig).split('#')[0].lower().endswith(INSTRUMENT_EXT):
+            st.toast = ('Plugin on this pad: LOAD to replace', now + 2)    # pas d'essai (rechargement long)
+            return True
+        if key not in st.br_trial:
+            st.br_trial[key] = st.samples.get(key, '')
+        st.samples[key] = str(path)
+        sync_samples(st)
+        st.br_play_at = now + BROWSER_PLAY_DELAY
+        changed = True
+    if st.br_play_at is not None and now >= st.br_play_at:
+        st.br_play_at = None
+        g, s = st.br_target
+        if not st.prehear or st.prehear_vol <= 0:
+            return changed
+        if not (st.sound_audible(g, s) and st.audible(g)):
+            st.toast = ('Sound muted: no prehear', now + 1.5)
+            return True
+        vel = max(1, min(127, round(127 * st.prehear_vol / 100)))
+        play_note(st, g, s, vel, default_note(s), BROWSER_GATE, chain=False)
+        st.flash[s] = now + 0.1
+        changed = True
+    return changed
+
+
+def draw_browser(st: State, half: int) -> Image.Image:
+    """BROWSER : ecran gauche = les 16 pads ; ecran droit = dossiers et fichiers audio."""
+    acc = group_rgb(st)
+    img = Image.new('RGB', (W, H), (10, 10, 14))
+    d = ImageDraw.Draw(img)
+    g, target = st.br_target
+    if half == 0:
+        header(d, f'BROWSER  Group {g}', f'Sound {target:02d}', acc)
+        for i in range(16):
+            pad = 13 + i % 4 - 4 * (i // 4)            # pad 13 en haut a gauche
+            x, y = 8 + (i % 4) * 117, 32 + (i // 4) * 52
+            chosen = pad == target
+            rounded(d, (x, y, x + 110, y + 46), fill=acc if chosen else (24, 24, 32),
+                    outline=shade(acc, 0.6))
+            silent = not st.sound_audible(g, pad) or not st.instrument(g, pad)
+            ink = 'black' if chosen else (110, 110, 110) if silent else 'white'
+            name = f'{pad:02d} {st.sound_name(pad)}'
+            d.text((x + 55 - d.textlength(name, font=font(12)) / 2, y + 5), name, font=font(12), fill=ink)
+            src = st.samples.get((g, pad))
+            info = ('TRY ' if (g, pad) in st.br_trial else '') + (Path(src).stem if src else
+                                                                  ('synth' if st.instrument(g, pad) else '-'))
+            d.text((x + 55 - d.textlength(short(info, 14), font=font(12)) / 2, y + 26), short(info, 14),
+                   font=font(12), fill=ink if chosen else (170, 170, 170))
+        hint = 'Pads: choose the sound' if not st.melodic() else 'SELECT + pad: choose the sound'
+        d.text((12, 244), hint, font=font(12), fill=(170, 170, 170))
+        toast_box(st, d, acc)
+        return img
+    softkey(d, st, 0, 'PREHEAR', st.prehear)
+    softkey(d, st, 1, 'LOAD', False)
+    softkey(d, st, 2, 'CANCEL', False)
+    path = 'Roots' if st.br_dir is None else str(st.br_dir)
+    home = str(Path.home())
+    if path == home or path.startswith(home + os.sep):  # ~/Music/... (le debut seulement)
+        path = '~' + path[len(home):]
+    d.text((8, 28), path if len(path) <= 52 else '...' + path[-49:], font=font(12), fill=acc)
+    items = st.br_items
+    top = max(0, min(st.br_sel - 4, len(items) - 9))
+    for k, (iname, p, is_dir) in enumerate(items[top:top + 9]):
+        y = 46 + k * 21
+        chosen = top + k == st.br_sel
+        if chosen:
+            d.rectangle((6, y - 1, W - 6, y + 18), fill=acc)
+        ink = 'black' if chosen else 'white' if is_dir else (210, 210, 210)
+        d.text((12, y), short(iname + ('/' if is_dir and st.br_dir is not None else ''), 44),
+               font=font(14), fill=ink)
+        info = 'folder' if is_dir else p.suffix[1:].upper()
+        d.text((W - 70, y), info, font=font(12), fill=ink if chosen else (150, 150, 150))
+    if st.br_error:
+        d.text((12, 60), st.br_error, font=font(14), fill=(230, 90, 90))
+    elif not items:
+        d.text((12, 60), 'No folder found.' if st.br_dir is None else 'No audio file here.',
+               font=font(14), fill='white')
+    vol = 'muted' if st.prehear_vol == 0 else f'{st.prehear_vol} %'
+    for k, t in enumerate(['Choose', f'Prehear {vol}', '', '']):
+        if t:
+            d.text((k * 120 + 60 - d.textlength(t, font=font(12)) / 2, 252), t, font=font(12),
+                   fill=(170, 170, 170))
+    d.text((12, 236), '4D: turn / up-down choose, right / click open, left back', font=font(11),
+           fill=(140, 140, 140))
+    toast_box(st, d, acc)
+    return img
+
+
 # --- EVENTS : vue piano roll de la piste choisie ---------------------------------------
 PR_ZOOMS = (16, 32, 48, 64, 128, 256)                 # lignes visibles
 PR_ROWS = 18                                          # hauteurs visibles (demi-tons)
@@ -6753,6 +7170,7 @@ BUTTON_SLOTS = {'swing': 21, 'fixed_vel': 45, 'plug_in': 1, 'events': 52, 'arran
                 'mute': 57, 'solo': 56,
                 'mixer': 3, 'volume': 20,  # MIXER / VOLUME : emplacements supposes (21 = SWING)
                 'screen_3': 14, 'screen_5': 16, 'screen_6': 17, 'screen_7': 18, 'screen_8': 19,
+                'browser': 4,                # V6v (voyant 4, comme libs/fuzzy-control/src/lights.cpp)
                 'midi_channel': 0, 'settings': 9, 'tap': 39, 'screen_1': 12, 'screen_2': 13, 'screen_4': 15, 'follow': 40, 'note_repeat': 22, 'lock': 24}
                 # LOCK : emplacement suppose (apres TEMPO 23) ; verifier avec --led-scan
                 # FOLLOW et NOTE REPEAT : emplacements de lumiere supposes, a confirmer   # SOLO : emplacement suppose (a cote de MUTE), a confirmer   # STEP : emplacement suppose (apres CHORDS 48), a confirmer
@@ -6827,6 +7245,9 @@ def available_buttons(st: State) -> set:
         on.add('lock')                                 # LOCK : utile quand Note Repeat tourne
     if st.set_confirm:
         return on | {'screen_5', 'screen_6'}           # YES / NO
+    on.add('browser')                                  # V6v : BROWSER
+    if st.br_open:                                     # 5 PREHEAR, 6 LOAD, 7 CANCEL ; SELECT + pad
+        return on | {'pattern', 'scene', 'select', 'screen_5', 'screen_6', 'screen_7'}
     if st.nr_menu:                                     # menu Note Repeat : tout aux encodeurs ;
         return on | ({'select'} if st.nr_page >= 1 else set()) \
             | ({'screen_1'} if st.nr_page == 2 else set())   # V6s1d/e : SELECT + pad = son ; STEPS : 1 PICK
@@ -6897,6 +7318,9 @@ def button_frame(st: State) -> bytes:
     if st.arranger_mode:
         active['screen_7'] = st.arr_loop
         active['screen_3'] = st.arr_half
+    active['browser'] = st.br_open                     # V6v
+    if st.br_open and not st.settings:
+        active.update(screen_5=st.prehear, screen_6=False, screen_7=False)
     for name in available_buttons(st):
         slot = BUTTON_SLOTS[name]
         lit = active[name] or name in st.held
@@ -7285,6 +7709,8 @@ def main() -> int:
                     events.put(('redraw',))
                 repeat_tick(st)
                 arp_tick(st)                         # V6s1b : les arpeges des sons
+                if browser_tick(st):                 # V6v : pre-ecoute du navigateur
+                    events.put(('redraw',))
                 sync_sound_volumes(st)               # 08/12 : volume des sons
             time.sleep(0.001)
 
