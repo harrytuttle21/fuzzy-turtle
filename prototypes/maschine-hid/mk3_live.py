@@ -326,6 +326,8 @@ def fx_chain_label(st, chain: str) -> str:
     if '-' in chain:
         g, _, snd = chain.partition('-')
         return f'{int(snd):02d} {st.sound_name(int(snd))}'[:12]
+    if chain == 'MASTER':                            # V6v1 : page MASTER de la vue FX
+        return 'MASTER'
     return f'Group {chain}'
 
 
@@ -648,6 +650,11 @@ class State:
         self.prehear_vol = 10                  # encodeur 6 : 0-100 % (0 = muet) ; V6v2 : 10 % au depart
         self.br_sounding = None                # V6v2 : son (groupe, son) dont la pre-ecoute peut encore jouer
         self.br_knobs = {4: Knob(40), 5: Knob(40)}
+        # V6v1 : effets depuis le pilote (MIXER > FX)
+        self.fxl = None                        # liste des effets ouverte : {'items', 'sel', 'target'}
+        self.fxl_knob = Knob(40)               # encodeur 5 dans la liste
+        self.fx_remove_ask = None              # (voie, case, fin) : REMOVE a confirmer
+        self.fx_dirty: set = set()             # fichiers des effets ouverts par EDIT (a enregistrer)
         self.events_mode = False               # EVENTS : piano roll de la piste choisie
         self.pr_zoom = 32
         self.pr_low = 48
@@ -1254,6 +1261,16 @@ def draw_mixer(st: State, half: int) -> Image.Image:
             softkey(d, st, 1, 'FX', st.mix_fx, keys)
         softkey(d, st, 2, 'TRACKER', False, keys)
         softkey(d, st, 3, 'PAN', st.mix_pan, keys)
+    elif st.mix_fx:                                  # V6v1 : 5 ADD FX / REPLACE, 6 EDIT, 8 REMOVE
+        if st.fxl is not None:
+            return draw_fx_list(st)
+        keys = None if not st.melodic() else (34, 34, 40)
+        header(d, '', '', neutral)
+        e = st.fx[st.fx_sel[0]][st.fx_sel[1]]
+        softkey(d, st, 0, 'REPLACE' if e else 'ADD FX', False, keys)
+        if e:
+            softkey(d, st, 1, 'EDIT', False, keys)
+            softkey(d, st, 3, 'SURE?' if fx_remove_pending(st) else 'REMOVE', fx_remove_pending(st), keys)
     else:
         header(d, f'MASTER {st.master}', f'page {st.mixer_page + 1}/2   < >', neutral)
     if st.mix_fx:
@@ -1298,7 +1315,10 @@ def draw_mixer(st: State, half: int) -> Image.Image:
 
 
 def fx_channels(st: State) -> list:
-    """Vue FX : les 8 sons de la page en Pad mode (V5g), sinon les 8 groupes de la page."""
+    """Vue FX : les 8 sons de la page en Pad mode (V5g), sinon les 8 groupes de la page ;
+    V6v1 : 3e page = le MASTER."""
+    if st.mixer_page >= 2:
+        return ['MASTER']
     if not st.melodic():
         return [sound_chain(st.group, s) for s in range(1 + 8 * st.mixer_page, 9 + 8 * st.mixer_page)]
     return list(GROUPS[8 * st.mixer_page: 8 * st.mixer_page + 8])
@@ -1309,11 +1329,12 @@ def draw_mixer_fx(st: State, half: int, img, d) -> Image.Image:
     if half == 1:                                    # effets du master (en bas de l'ecran droit)
         names = [fx_name(e['file']) + (' (off)' if e['bypass'] else '') for e in st.fx['MASTER'] if e]
         off = st.fx_off['MASTER']
-        d.text((8, 248), ('MASTER FX BYPASS: ' if off else 'MASTER FX: ') + (', '.join(names) if names else '-'),
-               font=font(12), fill=(210, 90, 80) if off else (170, 170, 170))
+        line = (f'page {st.mixer_page + 1}/{FX_PAGES} < >   '               # V6v1 : 3 pages
+                + ('MASTER FX BYPASS: ' if off else 'MASTER FX: ') + (', '.join(names) if names else '-'))
+        d.text((8, 248), short(line, 66), font=font(12), fill=(210, 90, 80) if off else (170, 170, 170))
     for k, g in enumerate(fx_channels(st)[half * 4: half * 4 + 4]):
         x = k * 120
-        col = hue_rgb(st.group_hue[fx_chain_group(g)])
+        col = (200, 200, 210) if g == 'MASTER' else hue_rgb(st.group_hue[fx_chain_group(g)])   # V6v1
         # chaine coupee (bouton FX de la voie, V5d) : nom de la voie en rouge
         chain_off = st.fx_off[g] and any(st.fx[g])
         title = fx_chain_label(st, g) + (' OFF' if chain_off else '')
@@ -1336,6 +1357,8 @@ def draw_mixer_fx(st: State, half: int, img, d) -> Image.Image:
             d.text((x + 12, y + 4), name, font=f, fill=(110, 110, 118) if dim else 'white')
             d.text((x + 12, y + 22), 'BYPASS' if e['bypass'] else 'ON', font=font(11),
                    fill=(150, 150, 158) if dim else col)
+    if half == 1:                                    # V6v1 : messages courts (EFFECT ..., REMOVE, BYPASS)
+        toast_box(st, d, group_rgb(st))
     return img
 
 
@@ -1344,7 +1367,7 @@ def fx_toggle_bypass(st: State) -> None:
     g, slot = st.fx_sel
     e = st.fx[g][slot]
     if not e:
-        st.toast = ('No effect here (effects are added in DAW Pulses)', time.monotonic() + 2)
+        st.toast = ('No effect here: 5 ADD FX', time.monotonic() + 2)      # V6v1
         return
     e['bypass'] = not e['bypass']
     sync_samples(st)
@@ -2306,6 +2329,9 @@ def engine_listener(st: State, events: queue.Queue, running: threading.Event) ->
                 for k in [k for k in st.sp_latched if k[:2] == (g, args[1])]:
                     st.sp_latched.pop(k, None)
                 events.put(('redraw',))
+        elif addr == '/fuzzy/proto/fx/saved' and len(args) >= 4:     # V6v1 : reglages d'un effet ecrits
+            FX_SAVED[args[2]] = bool(args[3])
+            FX_SAVED_EVENT.set()
         elif addr == '/fuzzy/proto/sample/error' and args:
             st.toast = (f'Unreadable sample: {Path(args[0]).name}', time.monotonic() + 3)
             events.put(('redraw',))
@@ -3553,6 +3579,7 @@ def record(st: State, track: int, note, vel: int, pad: int | None = None) -> Non
 def handle(st: State, ev: tuple) -> None:
     _handle(st, ev)
     browser_follow(st)                               # V6v : autre mode ouvert, autre son vise
+    fx_follow(st)                                    # V6v1 : liste des effets, page MASTER, REMOVE
 
 
 def _handle(st: State, ev: tuple) -> None:
@@ -3732,6 +3759,8 @@ def _handle(st: State, ev: tuple) -> None:
     elif kind == 'jog':                              # grosse molette 4D
         if st.br_open and not st.settings:           # V6v : navigateur : choisir
             browser_move(st, ev[1])
+        elif st.fxl is not None and st.mixer and st.mix_fx and not st.settings:   # V6v1 : liste des effets
+            fx_list_move(st, ev[1], 'shift' in st.held)
         elif 'nav_click' in st.held and edit4d_ok(st) and drag_turn(st, ev[1]):
             pass                                     # appui long + rotation : la note suit
         elif st.file_mode and not st.settings:         # FILE : choisir le projet
@@ -3809,6 +3838,12 @@ def _handle(st: State, ev: tuple) -> None:
             return
         if st.br_open and not st.settings and browser_button(st, name):
             return
+        if st.mixer and st.mix_fx and not st.settings:   # V6v1 : effets depuis le pilote
+            if st.fxl is not None and fx_list_button(st, name):
+                return
+            if st.fxl is None and name in ('screen_5', 'screen_6', 'screen_8'):
+                fx_button(st, name)
+                return
         if st.nr_menu and not st.settings and name.startswith('screen_'):   # V6s1b : boutons du menu NOTE REPEAT
             nr_screen_button(st, name)
             return
@@ -4104,7 +4139,11 @@ def _handle(st: State, ev: tuple) -> None:
                 st.nr_menu = False
                 st.browse = None
         elif name in ('nav_left', 'nav_right', 'nav_prev', 'nav_next') and st.mixer:   # page 1 / 2
-            st.mixer_page = 1 if name in ('nav_right', 'nav_next') else 0
+            if st.mix_fx:                            # V6v1 : vue FX, 3 pages (la 3e = MASTER)
+                step = 1 if name in ('nav_right', 'nav_next') else -1
+                st.mixer_page = max(0, min(FX_PAGES - 1, st.mixer_page + step))
+            else:
+                st.mixer_page = 1 if name in ('nav_right', 'nav_next') else 0
         elif name == 'screen_8' and st.right_view == 'chords' and st.chord_mode == 'USER':
             st.user_edit = not st.user_edit          # bouton 8 : EDIT ; 2e appui = sauvegarde
             if not st.user_edit:
@@ -4227,10 +4266,15 @@ def _handle(st: State, ev: tuple) -> None:
             if n:
                 nr_knob(st, i, n)
             return
+        if st.mixer and st.mix_fx and st.fxl is not None and not st.settings:   # V6v1 : liste
+            if i == 4:                               # encodeur 5 : choisir l'effet
+                fx_list_move(st, st.fxl_knob.steps(ev[2]))
+            return
         if st.mixer and st.mix_fx:                   # MIXER > FX : l'encodeur du groupe choisit son effet
             n = st.mix_knobs[i].steps(ev[2])
-            if n and i < 8:
-                g = fx_channels(st)[i]
+            chans = fx_channels(st)                  # V6v1 : page MASTER = une seule voie
+            if n and i < len(chans):
+                g = chans[i]
                 if 'shift' in st.held:               # V5d : Shift + encodeur = changer sa place
                     if st.fx_sel[0] == g:
                         fx_move(st, g, st.fx_sel[1], st.fx_sel[1] + (1 if n > 0 else -1))
@@ -5397,13 +5441,14 @@ def abs_path(path: str, folder: Path) -> str:
 
 
 def project_modified(st: State) -> bool:
-    return project_text(st) != st.saved_text
+    return project_text(st) != st.saved_text or bool(st.fx_dirty)   # V6v1 : effet regle par EDIT
 
 
 def save_project(st: State) -> str:
     """Ecrit projects/<NOM>.fuzzy/project.json (l'ancienne version devient project.bak.json)."""
     folder = project_folder(st.project_name)
     folder.mkdir(parents=True, exist_ok=True)
+    fx_save_states(st, folder)                        # V6v1 : reglages des effets ouverts par EDIT
     path = folder / 'project.json'
     text = project_text(st)
     if path.exists():
@@ -6577,6 +6622,278 @@ def draw_browser(st: State, half: int) -> Image.Image:
     return img
 
 
+# --- V6v1 : effets depuis le pilote (MIXER > FX) -------------------------------------------
+# 5 ADD FX / REPLACE : liste des effets connus (comme Add Effect de DAW Pulses) ; 6 EDIT : fenetre
+# du plugin sur l'ordinateur (ses reglages sont enregistres avec le projet) ; 8 REMOVE (2e appui).
+# Liste : 4D / encodeur 5 choisir, Shift + 4D lettre suivante / precedente, 6 LOAD, 7 CANCEL.
+# 3e page de la vue FX (< >) : le MASTER.
+PLUGINS_XML = Path.home() / '.config' / 'fuzzy-turtle' / 'plugins.xml'        # scan du moteur
+PLUGIN_SOUNDS_DIR = Path.home() / '.config' / 'fuzzy-turtle' / 'plugin-sounds'
+FX_PAGES = 3                                     # vue FX : 2 pages de voies + le MASTER
+FX_REMOVE_DELAY = 3.0                            # s pour confirmer REMOVE
+FX_SAVE_TIMEOUT = 5.0                            # s d'attente du moteur (comme DAW Pulses)
+FX_SAVED: dict = {}                              # fichier -> enregistre ? (reponses du moteur)
+FX_SAVED_EVENT = threading.Event()
+
+
+def app_settings() -> dict:
+    """Reglages de DAW Pulses : {'general.samplesDir': ..., 'plugins.disabled': [...], ...}
+    (plist sur macOS, DAW Pulses.conf sur Linux / Pi). Vide si rien n'est trouve."""
+    out: dict = {}
+    try:
+        import plistlib
+        for plist in sorted(APP_PLIST_DIR.glob('*DAW Pulses*.plist')):
+            with plist.open('rb') as fh:
+                out.update(plistlib.load(fh))
+    except Exception:                                # pas de Mac, fichier illisible : on continue
+        pass
+    if APP_CONF_FILE.is_file():
+        try:
+            import configparser
+            cp = configparser.ConfigParser(interpolation=None, strict=False)
+            cp.optionxform = str                     # garder les majuscules (useVST3)
+            cp.read(APP_CONF_FILE, encoding='utf-8')
+            for sec in cp.sections():
+                for key, val in cp.items(sec):
+                    out.setdefault(f'{sec}.{key}', val)
+        except (configparser.Error, OSError, UnicodeError):
+            pass
+    return out
+
+
+def setting_list(value) -> list:
+    """Liste de QSettings : tableau (plist) ou « a, b, "c, d" » (fichier .conf)."""
+    if isinstance(value, (list, tuple)):
+        return [str(v) for v in value]
+    if not isinstance(value, str) or not value.strip() or value.startswith('@Invalid'):
+        return []
+    import csv
+    row = next(csv.reader([value], skipinitialspace=True), [])
+    return [v.replace('\\\\', '\\') for v in row if v]
+
+
+def setting_bool(value, default: bool = True) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() not in ('false', '0', 'no', 'off', '')
+    return default if value is None else bool(value)
+
+
+def known_effects() -> list:
+    """Effets de plugins.xml (pas les instruments), sans ceux decoches ou dont le format est coupe
+    dans DAW Pulses (Settings > Plugins), tries par nom : [{'name', 'maker', 'format', 'attrs'}]."""
+    try:
+        import xml.etree.ElementTree as ET
+        root = ET.parse(PLUGINS_XML).getroot()
+    except (OSError, Exception):
+        return []
+    cfg = app_settings()
+    disabled = set(setting_list(cfg.get('plugins.disabled')))
+    found = []
+    for el in root.iter('PLUGIN'):
+        a = dict(el.attrib)
+        if a.get('isInstrument') == '1':
+            continue
+        fmt, name = a.get('format', ''), a.get('name', '')
+        if not name or not setting_bool(cfg.get(f'plugins.use{fmt}'), True):
+            continue
+        if f"{fmt}|{a.get('file', '')}|{name}" in disabled:
+            continue
+        found.append({'name': name, 'maker': a.get('manufacturer', ''), 'format': fmt,
+                      'attrs': list(el.attrib.items())})
+    return sorted(found, key=lambda p: p['name'].lower())
+
+
+def fzplugin_text(effect: dict) -> str:
+    """Contenu d'un .fzplugin neuf, comme plugins::newSound de DAW Pulses."""
+    from xml.sax.saxutils import quoteattr
+    attrs = ''.join(f' {k}={quoteattr(v, {chr(10): "&#10;", chr(13): "&#13;", chr(9): "&#9;"})}'
+                    for k, v in effect['attrs'])
+    return (f'<?xml version="1.0" encoding="UTF-8"?><FUZZYPLUGIN name={quoteattr(effect["name"])}>'
+            f'<PLUGIN{attrs}/></FUZZYPLUGIN>')
+
+
+def new_fx_file(effect: dict) -> str:
+    import uuid
+    PLUGIN_SOUNDS_DIR.mkdir(parents=True, exist_ok=True)
+    path = PLUGIN_SOUNDS_DIR / f'{uuid.uuid4()}.fzplugin'
+    path.write_text(fzplugin_text(effect), encoding='utf-8')
+    return str(path)
+
+
+def fx_list_open(st: State) -> None:
+    """5 ADD FX / REPLACE : liste des effets pour la case choisie."""
+    items = known_effects()
+    st.fxl = {'items': items, 'sel': 0, 'target': st.fx_sel}
+    e = st.fx[st.fx_sel[0]][st.fx_sel[1]]
+    if e:                                            # REPLACE : la liste s'ouvre sur l'effet en place
+        names = [p['name'] for p in items]
+        cur = fx_name(e['file'])
+        st.fxl['sel'] = names.index(cur) if cur in names else 0
+    st.fx_remove_ask = None
+
+
+def fx_list_move(st: State, n: int, letter: bool = False) -> None:
+    """Choisir dans la liste ; letter=True (Shift + 4D) : lettre suivante / precedente."""
+    items, sel = st.fxl['items'], st.fxl['sel']
+    if not items or not n:
+        return
+    if not letter:
+        st.fxl['sel'] = max(0, min(len(items) - 1, sel + n))
+        return
+    first = lambda i: items[i]['name'][:1].upper()
+    j, cur = sel, first(sel)
+    if n > 0:
+        while j < len(items) - 1 and first(j) == cur:
+            j += 1
+    else:
+        while j > 0 and first(j) == cur:             # au debut du groupe de la lettre d'avant
+            j -= 1
+        lead = first(j)
+        while j > 0 and first(j - 1) == lead:
+            j -= 1
+    st.fxl['sel'] = j
+
+
+def fx_list_load(st: State) -> None:
+    """6 LOAD : l'effet choisi dans la case (reglages de depart du plugin)."""
+    items = st.fxl['items']
+    if not items:
+        return
+    effect = items[st.fxl['sel']]
+    chain, slot = st.fxl['target']
+    try:
+        path = new_fx_file(effect)
+    except OSError as e:
+        st.toast = (f'Cannot create the effect file ({e.strerror})', time.monotonic() + 3)
+        return
+    st.fx[chain][slot] = {'file': path, 'bypass': False}
+    st.fxl = None
+    sync_samples(st)
+    st.toast = (f"EFFECT {effect['name'].upper()} ON {chain}"[:40], time.monotonic() + 2)
+
+
+def fx_list_button(st: State, name: str) -> bool:
+    """Boutons quand la liste des effets est ouverte ; True si le bouton est pris."""
+    if name == 'screen_6':
+        fx_list_load(st)
+        return True
+    if name == 'screen_7':                           # CANCEL
+        st.fxl = None
+        return True
+    # les autres boutons d'ecran et les pages restent sans effet tant que la liste est ouverte
+    return name.startswith('screen_') or name.startswith('nav_')
+
+
+def fx_button(st: State, name: str) -> None:
+    """MIXER > FX : 5 ADD FX / REPLACE, 6 EDIT, 8 REMOVE (confirme par un 2e appui)."""
+    chain, slot = st.fx_sel
+    e = st.fx[chain][slot]
+    now = time.monotonic()
+    if name == 'screen_5':
+        fx_list_open(st)
+    elif name == 'screen_6' and e:                   # EDIT : fenetre du plugin sur l'ordinateur
+        sync_samples(st)                             # l'effet doit etre charge dans le moteur
+        SOUND.send('/fuzzy/proto/fx/edit', fx_chain_index(chain), slot)
+        st.fx_dirty.add(e['file'])                   # ses reglages seront enregistres avec le projet
+        st.toast = (f"{fx_name(e['file'])}: window on the computer", now + 2)
+    elif name == 'screen_8' and e:
+        ask = st.fx_remove_ask
+        if ask and ask[:2] == (chain, slot) and now < ask[2]:
+            st.fx[chain][slot] = None
+            st.fx_remove_ask = None
+            sync_samples(st)
+            st.toast = (f"{fx_name(e['file'])} removed from {chain}", now + 2)
+        else:
+            st.fx_remove_ask = (chain, slot, now + FX_REMOVE_DELAY)
+            st.toast = (f"Press REMOVE again: {fx_name(e['file'])}"[:40], now + FX_REMOVE_DELAY)
+
+
+def fx_remove_pending(st: State) -> bool:
+    ask = st.fx_remove_ask
+    return bool(ask) and ask[:2] == st.fx_sel and time.monotonic() < ask[2]
+
+
+def fx_follow(st: State) -> None:
+    """La liste se ferme hors de MIXER > FX ; la 3e page (MASTER) n'existe que dans la vue FX ;
+    la question REMOVE tombe si la case choisie change."""
+    in_fx = st.mixer and st.mix_fx
+    if st.fxl is not None and not in_fx:
+        st.fxl = None
+    if not in_fx and st.mixer_page >= 2:
+        st.mixer_page = 1
+    if st.fx_remove_ask and (not in_fx or st.fx_remove_ask[:2] != st.fx_sel):
+        st.fx_remove_ask = None
+
+
+def fx_save_states(st: State, folder: Path) -> int:
+    """Avant d'enregistrer le projet : les effets ouverts par EDIT ecrivent leurs reglages dans
+    NOM.fuzzy/plugins/FX-<voie>-<n>.fzplugin (comme DAW Pulses). Renvoie le nombre d'echecs."""
+    todo = {}
+    for c in FX_CHAINS:
+        for k, e in enumerate(st.fx[c]):
+            if e and e['file'] in st.fx_dirty and st.sent_fx.get((c, k), ('', False))[0] == e['file']:
+                todo[str(folder / 'plugins' / f'FX-{c}-{k + 1}.fzplugin')] = (c, k, e['file'])
+    if not todo:
+        return 0
+    (folder / 'plugins').mkdir(parents=True, exist_ok=True)
+    for target, (c, k, _old) in todo.items():
+        FX_SAVED.pop(target, None)
+        SOUND.send('/fuzzy/proto/fx/save', fx_chain_index(c), k, target)
+    for _ in range(int(FX_SAVE_TIMEOUT / 0.05)):    # attente des reponses (/fuzzy/proto/fx/saved)
+        if all(t in FX_SAVED for t in todo):
+            break
+        FX_SAVED_EVENT.wait(0.05)
+        FX_SAVED_EVENT.clear()
+    failed = 0
+    for target, (c, k, old) in todo.items():
+        if FX_SAVED.pop(target, False):
+            e = st.fx[c][k]
+            e['file'] = target                       # l'effet pointe sur le fichier du projet
+            st.sent_fx[(c, k)] = (target, e['bypass'])   # deja charge : pas de rechargement
+            st.fx_dirty.discard(old)
+            _fx_names.pop(target, None)
+        else:
+            failed += 1
+    if failed:
+        st.toast = (f'Settings of {failed} effect(s) not saved', time.monotonic() + 3)
+    return failed
+
+
+def draw_fx_list(st: State) -> Image.Image:
+    """Liste des effets (ecran droit) : 6 LOAD, 7 CANCEL."""
+    acc = group_rgb(st)
+    img = Image.new('RGB', (W, H), (10, 10, 14))
+    d = ImageDraw.Draw(img)
+    chain, slot = st.fxl['target']
+    header(d, f'FX {chain} {slot + 1}', '', acc)     # titre avant la 1re legende (bouton 6)
+    softkey(d, st, 1, 'LOAD', False)
+    softkey(d, st, 2, 'CANCEL', False)
+    items, sel = st.fxl['items'], st.fxl['sel']
+    top = max(0, min(sel - 4, len(items) - 8))
+    for k, p in enumerate(items[top:top + 8]):
+        y = 34 + k * 21
+        chosen = top + k == sel
+        if chosen:
+            d.rectangle((6, y - 1, W - 6, y + 18), fill=acc)
+        ink = 'black' if chosen else 'white'
+        d.text((12, y), short(p['name'], 30), font=font(14), fill=ink)
+        info = short(f"{p['maker']} {p['format']}".strip(), 20)
+        d.text((W - 12 - d.textlength(info, font=font(12)), y + 1), info, font=font(12),
+               fill=ink if chosen else (150, 150, 150))
+    if not items:
+        d.text((12, 40), 'No effect found.', font=font(14), fill='white')
+        d.text((12, 62), 'Scan the plugins in DAW Pulses', font=font(13), fill=(170, 170, 170))
+        d.text((12, 80), '(Settings > Plugins), then come back.', font=font(13), fill=(170, 170, 170))
+    else:
+        d.text((12, 210), f'{sel + 1} / {len(items)} effects', font=font(11), fill=(140, 140, 140))
+    d.text((12, 224), '4D / encoder 5: choose.  Shift + 4D: next letter', font=font(11), fill=(140, 140, 140))
+    d.text((12, 238), 'Settings of the plugin: EDIT, after LOAD', font=font(11), fill=(140, 140, 140))
+    toast_box(st, d, acc)
+    return img
+
+
 # --- EVENTS : vue piano roll de la piste choisie ---------------------------------------
 PR_ZOOMS = (16, 32, 48, 64, 128, 256)                 # lignes visibles
 PR_ROWS = 18                                          # hauteurs visibles (demi-tons)
@@ -7389,6 +7706,13 @@ def available_buttons(st: State) -> set:
         on |= {'screen_2', 'screen_3', 'screen_4'}     # 2 FX, 3 TRACKER, 4 PAN
         if st.mix_fx:
             on.add('screen_1')                         # 1 BYPASS
+            if st.fxl is not None:                     # V6v1 : liste : 6 LOAD, 7 CANCEL seulement
+                on -= {'screen_1', 'screen_2', 'screen_3', 'screen_4', 'nav_prev', 'nav_next'}
+                on |= {'screen_6', 'screen_7'}
+            else:                                      # V6v1 : 5 ADD FX / REPLACE, 6 EDIT, 8 REMOVE
+                on.add('screen_5')
+                if st.fx[st.fx_sel[0]][st.fx_sel[1]]:
+                    on |= {'screen_6', 'screen_8'}
     if not st.mixer:
         on.add('screen_3')                             # TRACKER
         if st.right_view == 'keyboard' and not st.tracker16:
@@ -7432,6 +7756,8 @@ def button_frame(st: State) -> bytes:
         active['screen_7'] = st.arr_loop
         active['screen_3'] = st.arr_half
     active['browser'] = st.br_open                     # V6v
+    if st.mixer and st.mix_fx and not st.settings:     # V6v1 : SURE? (REMOVE a confirmer) vif
+        active.update(screen_5=False, screen_6=False, screen_7=False, screen_8=fx_remove_pending(st))
     if st.br_open and not st.settings:
         active.update(screen_5=st.prehear, screen_6=False, screen_7=False, screen_8=False)
     for name in available_buttons(st):
