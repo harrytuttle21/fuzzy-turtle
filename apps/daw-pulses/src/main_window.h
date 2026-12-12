@@ -778,6 +778,21 @@ private:
     void copySelection (bool cut, bool withFx = false);   // V6d : withFx = les effets suivent
     void paste();
     void selectAll();
+    // V6w3 : Select All d'une vue precise : Patterns / Tracker (toutes les pistes), Steps / Track
+    // (le son choisi), Roll ; Auto = la vue affichee (Ctrl / Cmd + A)
+    enum class SelectIn { Auto, Grid, Sound, Roll };
+    void selectAllIn (SelectIn where);
+    bool rollGridShown() const;                      // V6w3 : Piano Roll en Steps ou Track, visible
+    bool noteGridShown() const;                      // V6w3 : Patterns, Tracker, Steps ou Track visible
+    QPushButton* makeSelectAllButton (SelectIn where);   // V6w3 : le bouton « Select All » d'une barre
+    // V6w3 : Length : les changements qui se suivent = une seule annulation
+    qint64 lengthUndoAt = 0;
+    int lengthUndoGroup = -1, lengthUndoPattern = -1;
+    size_t lengthUndoDepth = 0;
+    int lengthUndoMs = 1500;
+    QAction* undoAction = nullptr;                   // V6w3 : Ctrl + Z meme dans une case Length
+    QAction* redoAction = nullptr;
+    bool lengthBoxFocused() const;
     void doublePattern();
     void showPatternState();                         // longueur et vue apres un changement
 

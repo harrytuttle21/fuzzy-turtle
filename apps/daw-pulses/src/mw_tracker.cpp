@@ -52,6 +52,7 @@ QWidget* MainWindow::buildTracker()
     head->addWidget (twice);
     head->addWidget (gen);
     head->addWidget (clear);
+    head->addWidget (makeSelectAllButton (SelectIn::Grid));   // V6w3
     head->addSpacing (8);
     for (const int step : { -1, 1, -12, 12 })        // transposition : selection, sinon la case
     {

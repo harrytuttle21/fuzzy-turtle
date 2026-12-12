@@ -368,9 +368,10 @@ void MainWindow::buildMenus()
 #endif
         a->setShortcuts (keys);
         connect (a, &QAction::triggered, this, slot);
+        return a;
     };
-    addEdit (tr ("Undo"), QKeySequence::Undo, "Meta+Z", [this] { undo (false); });
-    addEdit (tr ("Redo"), QKeySequence::Redo, "Meta+Shift+Z", [this] { undo (true); });
+    undoAction = addEdit (tr ("Undo"), QKeySequence::Undo, "Meta+Z", [this] { undo (false); });
+    redoAction = addEdit (tr ("Redo"), QKeySequence::Redo, "Meta+Shift+Z", [this] { undo (true); });
     editMenu->addSeparator();
     addEdit (tr ("Cut"), QKeySequence::Cut, "Meta+X", [this] { copySelection (true); });
     addEdit (tr ("Copy"), QKeySequence::Copy, "Meta+C", [this] { copySelection (false); });
@@ -960,7 +961,18 @@ QWidget* MainWindow::buildLeftPanel()
     connect (lengthBox, &QSpinBox::editingFinished, lengthBox, [this] { lengthBox->clearFocus(); });
     connect (lengthBox, &QSpinBox::valueChanged, this, [this] (int v)
     {
-        remember (state.group);
+        // V6w3 : les changements qui se suivent (moins de 1,5 s, ou la case encore active : fleches,
+        // molette, chiffres tapes) = une seule annulation (avant : une par cran, 16 -> 32 = 16 Ctrl + Z)
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const bool same = lengthUndoGroup == state.group && lengthUndoPattern == sequencer.currentPattern (state.group)
+                          && lengthUndoDepth == undoStack.size() && ! undoStack.empty()
+                          && (now - lengthUndoAt < lengthUndoMs || lengthBoxFocused());
+        if (! same)
+            remember (state.group);
+        lengthUndoAt = now;
+        lengthUndoGroup = state.group;
+        lengthUndoPattern = sequencer.currentPattern (state.group);
+        lengthUndoDepth = undoStack.size();
         sequencer.setPatternLength (state.group, v);
         patternView->update();
     });
@@ -1014,6 +1026,7 @@ QWidget* MainWindow::buildLeftPanel()
     tools->insertWidget (0, manager);
     tools->insertSpacing (1, 8);
     tools->addWidget (clear);
+    tools->addWidget (makeSelectAllButton (SelectIn::Grid));   // V6w3
     tools->addSpacing (8);
     for (const int step : { -1, 1, -12, 12 })        // transposition : selection, sinon case du curseur
     {
@@ -1913,6 +1926,19 @@ void MainWindow::refreshEngine()
 
 bool MainWindow::eventFilter (QObject* watched, QEvent* event)
 {
+    // V6w3 : Ctrl / Cmd + Z (et Redo) dans une case Length : l'annulation de l'appli, pas celle du
+    // texte de la case (avant : rien ne se passait tant que la case etait active)
+    if (event->type() == QEvent::ShortcutOverride && undoAction && lengthBoxFocused())
+    {
+        const QKeySequence key (static_cast<QKeyEvent*> (event)->keyCombination());
+        if (undoAction->shortcuts().contains (key) || redoAction->shortcuts().contains (key))
+        {
+            if (QWidget* f = QApplication::focusWidget())
+                f->clearFocus();                     // la case affiche ensuite la longueur rendue
+            event->ignore();
+            return true;                             // non accepte : le raccourci Undo / Redo part
+        }
+    }
     if (event->type() == QEvent::Resize)
         if (auto* dock = qobject_cast<QDockWidget*> (watched); dock && dock->parentWidget() == this)
             repaintDockSoon();
@@ -2447,7 +2473,9 @@ void MainWindow::copySelection (bool cut, bool withFx)
         copyGroups (groupTargets (state.group), cut, withFx);
         return;
     }
-    if (! patternShown())
+    if (! noteGridShown())                           // V6w3 : aussi Tracker, Steps, Track
+        return;
+    if (cut && ! patternShown() && ! trackerShown() && refuseRollLocked())   // V6w3 : Steps / Track, cadenas ferme
         return;
     QList<QPoint> sel = patternView->selection();
     if (sel.isEmpty())                                // rien de choisi : la case du curseur
@@ -2505,7 +2533,9 @@ void MainWindow::paste()
         return;
     }
     // Colle a partir de la ligne du curseur, chaque note dans sa piste
-    if (! patternShown() || clipboard.empty())
+    if (! noteGridShown() || clipboard.empty())       // V6w3 : aussi Tracker, Steps, Track
+        return;
+    if (! patternShown() && ! trackerShown() && refuseRollLocked())   // V6w3 : Steps / Track, cadenas ferme
         return;
     remember (state.group);
     const int base = patternView->selectedRow(), length = sequencer.patternLength (state.group);
@@ -2517,25 +2547,77 @@ void MainWindow::paste()
             pasted.append (QPoint (c.track, base + c.row));
         }
     patternView->setSelection (pasted);
+    for (QWidget* v : std::initializer_list<QWidget*> { tracker, stepView, rollTracker })   // V6w3
+        if (v)
+            v->update();
     statusBar()->showMessage (tr ("%1 note(s) pasted").arg (pasted.size()), 1200);
 }
 
 void MainWindow::selectAll()
 {
-    if (rollShown())
+    selectAllIn (SelectIn::Auto);
+}
+
+void MainWindow::selectAllIn (SelectIn where)
+{
+    // V6w3 : avant, seulement Patterns et le Roll : rien dans Tracker, Steps et Track (ils ont
+    // pourtant la meme selection que Patterns). Ctrl / Cmd + A : la vue affichee.
+    if (where == SelectIn::Auto)
+        where = rollShown() ? SelectIn::Roll : rollGridShown() ? SelectIn::Sound
+              : (patternShown() || trackerShown()) ? SelectIn::Grid : SelectIn::Auto;
+    if (where == SelectIn::Auto)
+        return;
+    if (where == SelectIn::Roll)
     {
         pianoRoll->selectAll();
+        lastNoteViewRoll = true;
         return;
     }
-    if (! patternShown())
-        return;
     const seq::Pattern p = sequencer.pattern (state.group);
     QList<QPoint> all;
     for (int r = 0; r < p.length; ++r)
         for (int t = 0; t < seq::kTracks; ++t)
-            if (! p.rows[(size_t) r][(size_t) t].empty())
+            if ((where == SelectIn::Grid || t == state.sound - 1) && ! p.rows[(size_t) r][(size_t) t].empty())
                 all.append (QPoint (t, r));
     patternView->setSelection (all);
+    lastNoteViewRoll = false;
+    lastArea = Area::Pattern;
+    for (QWidget* v : std::initializer_list<QWidget*> { tracker, stepView, rollTracker })
+        if (v)
+            v->update();
+    statusBar()->showMessage (tr ("%1 note(s) selected").arg (all.size()), 1200);
+}
+
+bool MainWindow::rollGridShown() const
+{
+    return rollDock && rollDock->isVisible() && rollStack && rollStack->currentIndex() != 0
+           && rollStack->currentWidget() && ! rollStack->currentWidget()->visibleRegion().isEmpty();
+}
+
+bool MainWindow::noteGridShown() const
+{
+    return patternShown() || trackerShown() || rollGridShown();
+}
+
+bool MainWindow::lengthBoxFocused() const
+{
+    for (const QWidget* b : { (const QWidget*) lengthBox, (const QWidget*) rollLength, (const QWidget*) trackerLength })
+        if (b && (b->hasFocus() || b->isAncestorOf (QApplication::focusWidget())))
+            return true;
+    return false;
+}
+
+QPushButton* MainWindow::makeSelectAllButton (SelectIn where)
+{
+    auto* b = new QPushButton (tr ("Select All"));
+    b->setFocusPolicy (Qt::NoFocus);
+    b->setToolTip (tr ("Select all the notes (%1+A)").arg (PatternView::copyKey()));
+    connect (b, &QPushButton::clicked, this, [this, where]
+    {
+        // Piano Roll : Roll ou, en Steps / Track, les notes du son choisi
+        selectAllIn (where != SelectIn::Roll ? where : rollStack && rollStack->currentIndex() != 0 ? SelectIn::Sound : SelectIn::Roll);
+    });
+    return b;
 }
 
 void MainWindow::doublePattern()

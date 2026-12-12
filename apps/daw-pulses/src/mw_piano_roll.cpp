@@ -287,6 +287,7 @@ QWidget* MainWindow::buildPianoRoll()
     head2->addWidget (twice);
     head2->addWidget (gen);
     head2->addWidget (clear);
+    head2->addWidget (makeSelectAllButton (SelectIn::Roll));  // V6w3 : Roll, ou le son choisi en Steps / Track
     head2->addSpacing (8);
     for (auto* t : transposes)
         head2->addWidget (t);
