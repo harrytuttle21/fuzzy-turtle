@@ -1612,10 +1612,10 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(st.samples[('A', 1)], str(app / 'b_snare.wav'))
         self.assertEqual(st.br_trial, {('A', 1): ''})
         self.assertEqual(snd.count('hit'), 0)
-        self.br_wait(0.13)                            # puis joue une fois, volume 70 %
+        self.br_wait(0.13)                            # puis joue une fois, volume 10 % (V6v2)
         hits = [h for h in snd.sent if h[0] == 'hit']
         self.assertEqual(len(hits), 1)
-        self.assertEqual(hits[0][1:4], (1, 89, m.default_note(1)))
+        self.assertEqual(hits[0][1:4], (1, 13, m.default_note(1)))
         self.br_wait(1.0)
         self.assertEqual(snd.count('hit'), 1)
         m.handle(st, ('jog', -1))                     # A_kick.WAV
@@ -1676,8 +1676,7 @@ class DriverTest(unittest.TestCase):
         self.br_wait(0.5)
         self.assertEqual((st.samples, snd.count('hit')), ({}, 0))
         press(st, 'screen_5')
-        for _ in range(7):
-            m.handle(st, ('knob', 6, -40))            # volume 0 = muet
+        m.handle(st, ('knob', 6, -40))                # volume 0 = muet (10 % au depart)
         self.assertEqual(st.prehear_vol, 0)
         m.handle(st, ('jog', -1))
         self.br_wait(0.5)
@@ -1701,13 +1700,13 @@ class DriverTest(unittest.TestCase):
         press(st, 'nav_right')                        # Project samples absent : Test kits
         self.assertEqual(st.br_dir, m.KIT_DIRS[0])
         press(st, 'screen_5')
-        m.handle(st, ('knob', 6, -40))
+        m.handle(st, ('knob', 6, 40))
         press(st, 'screen_7')
         data = json.loads(m.SETTINGS_FILE.read_text())
-        self.assertEqual(data['browser'], {'dir': str(m.KIT_DIRS[0]), 'prehear': False, 'prehear_vol': 60})
+        self.assertEqual(data['browser'], {'dir': str(m.KIT_DIRS[0]), 'prehear': False, 'prehear_vol': 20})
         st2 = m.State()
         m.load_settings(st2)
-        self.assertEqual((st2.prehear, st2.prehear_vol), (False, 60))
+        self.assertEqual((st2.prehear, st2.prehear_vol), (False, 20))
         m.browser_open(st2)
         self.assertEqual((st2.br_dir, [n for n, _p, _d in st2.br_items]), (m.KIT_DIRS[0], ['Kit1']))
         st2.br_open = False
@@ -1775,6 +1774,55 @@ class DriverTest(unittest.TestCase):
         finally:
             m.ImageDraw.ImageDraw.text = real
         return texts
+
+    def test_v6v2_prehear_default_and_cut(self):
+        """V6v2 : pre-ecoute a 10 % au depart ; la pre-ecoute qui joue encore est coupee quand on change
+        de fichier, de son vise, de groupe, avec CANCEL et BROWSER ; LOAD ne coupe rien."""
+        self.assertEqual(m.State().prehear_vol, 10)
+        self.browser_at_snare()
+        st, snd = self.st, m.SOUND
+        cut = lambda g, s: ('/fuzzy/proto/cut', s, m.GROUPS.index(g))
+        def play():                                   # essai + note de pre-ecoute
+            self.br_wait(0.3)
+            self.br_wait(0.2)
+        m.handle(st, ('jog', -1))                     # rien ne joue encore : pas de cut
+        self.assertEqual(snd.count('/fuzzy/proto/cut'), 0)
+        play()
+        self.assertEqual(snd.count('hit'), 1)
+        m.handle(st, ('jog', 1))                      # autre fichier : coupe tout de suite
+        self.assertEqual(snd.sent[-1], cut('A', 1))
+        play()
+        m.handle(st, ('knob', 5, -40))                # encodeur 5 aussi
+        self.assertEqual(snd.sent[-1], cut('A', 1))
+        play()
+        press(st, 'nav_down')                         # 4D bas aussi
+        self.assertEqual(snd.sent[-1], cut('A', 1))
+        press(st, 'nav_up')
+        play()
+        n = snd.count('/fuzzy/proto/cut')
+        press(st, 'screen_6')                         # LOAD : rien de coupe
+        self.assertEqual(snd.count('/fuzzy/proto/cut'), n)
+        m.handle(st, ('pad_on', 2, 100))              # autre pad vise : la pre-ecoute du pad 1 s'arrete
+        m.handle(st, ('pad_off', 2))
+        self.assertEqual(snd.count('/fuzzy/proto/cut'), n + 1)
+        self.assertIn(cut('A', 1), snd.sent[-6:])
+        m.handle(st, ('jog', 1))
+        play()                                        # pre-ecoute sur le pad 2
+        st.group = 'B'                                # autre groupe
+        m.browser_tick(st)
+        self.assertIn(cut('A', 2), snd.sent[-4:])
+        st.group = 'A'
+        m.browser_tick(st)
+        m.handle(st, ('jog', -1))
+        play()
+        press(st, 'screen_7')                         # CANCEL : coupe, puis remet l'ancien son
+        i = snd.sent.index(cut('A', 2), len(snd.sent) - 6)
+        self.assertEqual(snd.sent[i + 1][0], '/fuzzy/proto/sample')
+        press(st, 'browser')
+        m.handle(st, ('jog', 1))
+        play()
+        press(st, 'browser')                          # BROWSER (fermer) : pareil
+        self.assertIn(cut('A', 2), snd.sent[-6:])
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

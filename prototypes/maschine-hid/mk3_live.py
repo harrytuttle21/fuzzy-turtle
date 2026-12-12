@@ -641,7 +641,8 @@ class State:
         self.br_play_at = None                 # heure de la note de pre-ecoute
         self.br_last_dir = ''                  # dernier dossier (reglages du pilote)
         self.prehear = True                    # bouton 5 PREHEAR (reglages du pilote)
-        self.prehear_vol = 70                  # encodeur 6 : 0-100 % (0 = muet)
+        self.prehear_vol = 10                  # encodeur 6 : 0-100 % (0 = muet) ; V6v2 : 10 % au depart
+        self.br_sounding = None                # V6v2 : son (groupe, son) dont la pre-ecoute peut encore jouer
         self.br_knobs = {4: Knob(40), 5: Knob(40)}
         self.events_mode = False               # EVENTS : piano roll de la piste choisie
         self.pr_zoom = 32
@@ -6197,6 +6198,14 @@ def browser_open(st: State) -> None:
     browser_list(st)
 
 
+def browser_cut(st: State) -> None:
+    """V6v2 : coupe la pre-ecoute qui joue encore (commande « cut » du moteur, comme les pads Cuts)."""
+    if st.br_sounding:
+        g, s = st.br_sounding
+        SOUND.send('/fuzzy/proto/cut', s, GROUPS.index(g))
+        st.br_sounding = None
+
+
 def browser_undo_trial(st: State) -> None:
     """Remet les sons essayes (non gardes par LOAD)."""
     if not st.br_trial:
@@ -6211,7 +6220,8 @@ def browser_undo_trial(st: State) -> None:
 
 
 def browser_close(st: State) -> None:
-    """CANCEL / BROWSER : remet les essais, ferme, garde les reglages du navigateur."""
+    """CANCEL / BROWSER : coupe la pre-ecoute, remet les essais, ferme, garde les reglages."""
+    browser_cut(st)                                  # V6v2
     browser_undo_trial(st)
     st.br_open = False
     st.br_due = st.br_play_at = None
@@ -6238,6 +6248,7 @@ def browser_move(st: State, n: int) -> None:
     sel = max(0, min(len(st.br_items) - 1, st.br_sel + n))
     if sel != st.br_sel:
         st.br_sel = sel
+        browser_cut(st)                              # V6v2 : autre fichier : l'ancien s'arrete
         browser_schedule(st)
 
 
@@ -6362,6 +6373,7 @@ def browser_follow(st: State) -> None:
         return
     cur = (st.group, st.sound)
     if cur != st.br_target:
+        browser_cut(st)                              # V6v2 : la pre-ecoute de l'ancien son s'arrete
         browser_undo_trial(st)
         st.br_target = cur
         st.br_due = st.br_play_at = None
@@ -6397,6 +6409,7 @@ def browser_tick(st: State) -> bool:
             return True
         vel = max(1, min(127, round(127 * st.prehear_vol / 100)))
         play_note(st, g, s, vel, default_note(s), BROWSER_GATE, chain=False)
+        st.br_sounding = (g, s)                      # V6v2 : a couper au prochain changement
         st.flash[s] = now + 0.1
         changed = True
     return changed
