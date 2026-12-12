@@ -3660,7 +3660,7 @@
       64,
       90
      ],
-     "sample": "/Users/user/Music/Vous en avez assez de cette bande de racailles _.mp3",
+     "sample": "/Users/user/Music/Et ben la denre\u0301e, on est en France, hop cul sec.mp3",
      "synth": "None",
      "volume": 100
     },
@@ -3773,6 +3773,7 @@
       64,
       90
      ],
+     "sample": "/Users/user/Music/la soupe au chou ca rend meill.MP3",
      "synth": "None",
      "volume": 100
     },
@@ -3787,6 +3788,7 @@
       64,
       90
      ],
+     "sample": "/Users/user/Music/Si ya que quand on pe\u0300te ou rote que c\u0327a te dit quelque chose, on va pas causer souvent.mp3",
      "synth": "None",
      "volume": 100
     },
