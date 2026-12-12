@@ -1958,5 +1958,217 @@ class DriverTest(unittest.TestCase):
         m.browser_list(st)
         m.draw_right(st).save(OUT / 'v6v4_browser_help.png')
 
+    # ---- V6v1 : effets depuis le pilote (MIXER > FX)
+    PLUGINS = """<?xml version="1.0" encoding="UTF-8"?>
+<KNOWNPLUGINS>
+  <PLUGIN name="ValhallaRoom" format="VST3" category="Fx" manufacturer="Valhalla DSP" file="/L/VR.vst3" uniqueId="1a2b" isInstrument="0"/>
+  <PLUGIN name="AUDelay" format="AudioUnit" category="Effect" manufacturer="Apple" file="AudioUnit:Effects/aumf,dely,appl" isInstrument="0"/>
+  <PLUGIN name="Dexed" format="VST3" category="Synth" manufacturer="Digital Suburban" file="/L/Dexed.vst3" isInstrument="1"/>
+  <PLUGIN name="Bad Comp" format="VST3" category="Fx" manufacturer="X" file="/L/Bad.vst3" isInstrument="0"/>
+  <PLUGIN name="Chorus &amp; Co" format="LV2" category="Fx" manufacturer="Y" file="/L/ch.lv2" isInstrument="0"/>
+  <PLUGIN name="Echo" format="VST3" category="Fx" manufacturer="Z" file="/L/echo.vst3" isInstrument="0"/>
+  <BLACKLISTED id="/L/crash.vst3"/>
+</KNOWNPLUGINS>
+"""
+
+    def fx_setup(self):
+        """plugins.xml et reglages de DAW Pulses dans le dossier temporaire ; MIXER > FX ouvert."""
+        saved = (m.PLUGINS_XML, m.PLUGIN_SOUNDS_DIR, m.APP_PLIST_DIR, m.APP_CONF_FILE, m.time,
+                 m.FX_SAVE_TIMEOUT)
+        def restore():
+            (m.PLUGINS_XML, m.PLUGIN_SOUNDS_DIR, m.APP_PLIST_DIR, m.APP_CONF_FILE, m.time,
+             m.FX_SAVE_TIMEOUT) = saved
+            m.FX_SAVED.clear()
+        self.addCleanup(restore)
+        m.PLUGINS_XML = self.tmp / 'plugins.xml'
+        m.PLUGINS_XML.write_text(self.PLUGINS)
+        m.PLUGIN_SOUNDS_DIR = self.tmp / 'plugin-sounds'
+        m.APP_PLIST_DIR = self.tmp / 'Preferences'
+        m.APP_CONF_FILE = self.tmp / 'DAW Pulses.conf'
+        m.APP_CONF_FILE.write_text('[general]\nsamplesDir=/nowhere\n\n[plugins]\n'
+                                   'disabled=VST3|/L/Bad.vst3|Bad Comp\nuseLV2=false\n')
+        m.time = FakeTime()
+        st = self.st
+        press(st, 'mixer')
+        press(st, 'screen_2')                         # vue FX
+        self.assertTrue(st.mix_fx)
+        st.fx_sel = ('A-01', 0)
+        return st
+
+    def fx_names(self):
+        return [p['name'] for p in self.st.fxl['items']]
+
+    def test_v6v1_effect_list_filter_and_file(self):
+        """Liste comme Add Effect de l'appli : pas d'instrument, ni plugin decoche, ni format coupe ;
+        triee par nom. Fichier .fzplugin comme plugins::newSound."""
+        self.fx_setup()
+        self.assertEqual([p['name'] for p in m.known_effects()], ['AUDelay', 'Echo', 'ValhallaRoom'])
+        m.APP_CONF_FILE.unlink()                      # macOS : reglages lus dans le plist
+        import plistlib
+        m.APP_PLIST_DIR.mkdir()
+        with (m.APP_PLIST_DIR / 'com.fuzzy-turtle-software.DAW Pulses.plist').open('wb') as fh:
+            plistlib.dump({'plugins.disabled': ['VST3|/L/echo.vst3|Echo'], 'plugins.useAudioUnit': False}, fh)
+        self.assertEqual([p['name'] for p in m.known_effects()], ['Bad Comp', 'Chorus & Co', 'ValhallaRoom'])
+        self.assertEqual(m.setting_list('a|b|c, "d, e|f|g"'), ['a|b|c', 'd, e|f|g'])   # fichier .conf
+        self.assertEqual(m.setting_list('@Invalid()'), [])
+        vr = [p for p in m.known_effects() if p['name'] == 'ValhallaRoom'][0]
+        self.assertEqual(m.fzplugin_text(vr),        # ce qu'ecrit DAW Pulses (QXmlStreamWriter)
+                         '<?xml version="1.0" encoding="UTF-8"?><FUZZYPLUGIN name="ValhallaRoom">'
+                         '<PLUGIN name="ValhallaRoom" format="VST3" category="Fx" manufacturer="Valhalla DSP" '
+                         'file="/L/VR.vst3" uniqueId="1a2b" isInstrument="0"/></FUZZYPLUGIN>')
+        import xml.etree.ElementTree as ET
+        co = [p for p in m.known_effects() if p['name'] == 'Chorus & Co'][0]
+        root = ET.fromstring(m.fzplugin_text(co))     # caracteres speciaux : XML valide
+        self.assertEqual((root.get('name'), root[0].get('name')), ('Chorus & Co', 'Chorus & Co'))
+        self.assertEqual(m.fx_name(m.new_fx_file(co)), 'Chorus & Co')
+        m.PLUGINS_XML.unlink()                        # pas encore de scan : liste vide
+        self.assertEqual(m.known_effects(), [])
+
+    def test_v6v1_add_replace_remove(self):
+        st = self.fx_setup()
+        snd = m.SOUND
+        slot = lambda b: m.button_frame(st)[1 + m.BUTTON_SLOTS[b]]
+        self.assertEqual((slot('screen_5'), slot('screen_6'), slot('screen_8')), (m.SCREEN_IDLE, 0, 0))
+        self.assertIn('ADD FX', self.drawn_texts(m.draw_right, st))
+        press(st, 'screen_5')                         # ADD FX : la liste
+        self.assertEqual(self.fx_names(), ['AUDelay', 'Echo', 'ValhallaRoom'])
+        m.draw_right(st).save(OUT / 'v6v1_fx_list.png')
+        self.assertEqual((slot('screen_6'), slot('screen_7'), slot('screen_1')), (m.SCREEN_IDLE, m.SCREEN_IDLE, 0))
+        m.handle(st, ('jog', 1))                      # Echo
+        m.handle(st, ('button', 'shift', True))
+        m.handle(st, ('jog', 1))                      # Shift + 4D : lettre suivante (V)
+        self.assertEqual(self.fx_names()[st.fxl['sel']], 'ValhallaRoom')
+        m.handle(st, ('jog', -1))                     # lettre d'avant (E)
+        self.assertEqual(self.fx_names()[st.fxl['sel']], 'Echo')
+        m.handle(st, ('jog', -1))
+        self.assertEqual(st.fxl['sel'], 0)
+        m.handle(st, ('button', 'shift', False))
+        m.handle(st, ('knob', 5, 80))                 # encodeur 5 : 2 crans
+        self.assertEqual(self.fx_names()[st.fxl['sel']], 'ValhallaRoom')
+        press(st, 'screen_6')                         # LOAD
+        self.assertIsNone(st.fxl)
+        e = st.fx['A-01'][0]
+        self.assertEqual((Path(e['file']).parent, e['bypass']), (m.PLUGIN_SOUNDS_DIR, False))
+        self.assertIn('<FUZZYPLUGIN name="ValhallaRoom">', Path(e['file']).read_text())
+        self.assertIn(('/fuzzy/proto/fx/set', m.fx_chain_index('A-01'), 0, e['file']), snd.sent)
+        self.assertEqual(st.toast[0], 'EFFECT VALHALLAROOM ON A-01')
+        self.assertEqual((slot('screen_6'), slot('screen_8')), (m.SCREEN_IDLE, m.SCREEN_IDLE))
+        texts = self.drawn_texts(m.draw_right, st)
+        self.assertTrue({'REPLACE', 'EDIT', 'REMOVE'} <= set(texts))
+        m.draw_left(st).save(OUT / 'v6v1_fx_left.png')
+        m.draw_right(st).save(OUT / 'v6v1_fx_right.png')
+        press(st, 'screen_5')                         # REPLACE : la liste s'ouvre sur l'effet en place
+        self.assertEqual(self.fx_names()[st.fxl['sel']], 'ValhallaRoom')
+        m.handle(st, ('jog', -2))
+        press(st, 'screen_7')                         # CANCEL : rien ne change
+        self.assertEqual((st.fxl, st.fx['A-01'][0]), (None, e))
+        press(st, 'screen_8')                         # REMOVE : a confirmer
+        self.assertEqual(st.fx['A-01'][0], e)
+        self.assertEqual(slot('screen_8'), m.SCREEN_ACTIVE)
+        self.assertIn('SURE?', self.drawn_texts(m.draw_right, st))
+        self.assertIn('Press REMOVE again: ValhallaRoom', self.drawn_texts(m.draw_right, st))   # message visible
+        m.draw_right(st).save(OUT / 'v6v1_fx_sure.png')
+        m.time.t += 4                                 # trop tard : il faut redemander
+        press(st, 'screen_8')
+        self.assertEqual(st.fx['A-01'][0], e)
+        m.handle(st, ('knob', 2, 40))                 # autre case choisie : la question tombe
+        self.assertIsNone(st.fx_remove_ask)
+        st.fx_sel = ('A-01', 0)
+        press(st, 'screen_8')
+        press(st, 'screen_8')                         # 2e appui : retire
+        self.assertIsNone(st.fx['A-01'][0])
+        self.assertEqual(snd.sent[-2][:4], ('/fuzzy/proto/fx/set', m.fx_chain_index('A-01'), 0, ''))
+        press(st, 'screen_1')                         # BYPASS sur une case vide : nouveau message
+        self.assertEqual(st.toast[0], 'No effect here: 5 ADD FX')
+
+    def test_v6v1_list_blocks_other_controls(self):
+        """Liste ouverte : BYPASS, pages et encodeurs des voies sans effet ; MIXER la ferme ;
+        liste vide : message et LOAD sans effet."""
+        st = self.fx_setup()
+        press(st, 'screen_5')
+        press(st, 'screen_1')
+        press(st, 'nav_next')
+        m.handle(st, ('knob', 1, 80))
+        self.assertEqual((st.mixer_page, st.fx_sel), (0, ('A-01', 0)))
+        self.assertIsNotNone(st.fxl)
+        press(st, 'mixer')                            # le mixeur se ferme : la liste aussi
+        self.assertIsNone(st.fxl)
+        press(st, 'mixer')
+        press(st, 'screen_2')
+        m.PLUGINS_XML.unlink()
+        press(st, 'screen_5')
+        self.assertEqual(st.fxl['items'], [])
+        self.assertIn('No effect found.', self.drawn_texts(m.draw_right, st))
+        m.draw_right(st).save(OUT / 'v6v1_fx_list_empty.png')
+        press(st, 'screen_6')
+        self.assertIsNone(st.fx[st.fx_sel[0]][st.fx_sel[1]])
+
+    def test_v6v1_master_page(self):
+        st = self.fx_setup()
+        press(st, 'nav_next')
+        press(st, 'nav_next')                         # 3e page : le MASTER
+        self.assertEqual((st.mixer_page, m.fx_channels(st)), (2, ['MASTER']))
+        press(st, 'nav_next')
+        self.assertEqual(st.mixer_page, 2)
+        m.handle(st, ('knob', 2, 80))                 # pas de 2e voie sur cette page : rien
+        m.handle(st, ('knob', 1, 40))
+        self.assertEqual(st.fx_sel[0], 'MASTER')
+        k = st.fx_sel[1]
+        press(st, 'screen_5')
+        press(st, 'screen_6')
+        self.assertIsNotNone(st.fx['MASTER'][k])
+        self.assertIn(('/fuzzy/proto/fx/set', 16, k, st.fx['MASTER'][k]['file']), m.SOUND.sent)
+        self.assertIn('MASTER', self.drawn_texts(m.draw_left, st))
+        m.draw_left(st).save(OUT / 'v6v1_fx_master_left.png')
+        m.draw_right(st).save(OUT / 'v6v1_fx_master_right.png')
+        press(st, 'nav_prev')
+        self.assertEqual(st.mixer_page, 1)
+        press(st, 'nav_next')
+        press(st, 'screen_2')                         # hors de la vue FX : pages 1 / 2 seulement
+        self.assertEqual(st.mixer_page, 1)
+
+    def test_v6v1_edit_and_save_states(self):
+        """6 EDIT ouvre la fenetre du plugin ; a l'enregistrement, le moteur ecrit ses reglages dans
+        NOM.fuzzy/plugins/FX-<voie>-<n>.fzplugin et l'effet pointe dessus (sans rechargement)."""
+        st = self.fx_setup()
+        press(st, 'screen_5')
+        press(st, 'screen_6')
+        old = st.fx['A-01'][0]['file']
+        press(st, 'screen_6')                         # EDIT
+        self.assertIn(('/fuzzy/proto/fx/edit', m.fx_chain_index('A-01'), 0), m.SOUND.sent)
+        self.assertEqual(st.fx_dirty, {old})
+        st.project_name = 'FX1'
+        st.saved_text = m.project_text(st)
+        self.assertTrue(m.project_modified(st))      # reglages a enregistrer
+        sent = m.SOUND.sent
+        real_send = m.SOUND.send
+        def engine_reply(address, *args):            # le moteur ecrit le fichier et repond
+            real_send(address, *args)
+            if address == '/fuzzy/proto/fx/save':
+                Path(args[2]).write_text(Path(old).read_text().replace('isInstrument', 'state="ABC" isInstrument'))
+                m.FX_SAVED[args[2]] = True
+                m.FX_SAVED_EVENT.set()
+        m.SOUND.send = engine_reply
+        m.save_project(st)
+        target = self.tmp / 'FX1.fuzzy' / 'plugins' / 'FX-A-01-1.fzplugin'
+        self.assertIn(('/fuzzy/proto/fx/save', m.fx_chain_index('A-01'), 0, str(target)), sent)
+        self.assertEqual(st.fx['A-01'][0]['file'], str(target))
+        self.assertIn('state="ABC"', target.read_text())
+        self.assertEqual((st.fx_dirty, m.project_modified(st)), (set(), False))
+        n = m.SOUND.count('/fuzzy/proto/fx/set')
+        m.sync_samples(st)                           # deja charge : pas de rechargement
+        self.assertEqual(m.SOUND.count('/fuzzy/proto/fx/set'), n)
+        data = json.loads((self.tmp / 'FX1.fuzzy' / 'project.json').read_text())
+        self.assertIn('plugins/FX-A-01-1.fzplugin', json.dumps(data))
+        st2 = m.State()
+        m.load_project(st2, 'FX1')
+        self.assertEqual(st2.fx['A-01'][0]['file'], str(target))
+        m.SOUND.send = real_send                      # moteur muet : message, l'effet reste a enregistrer
+        m.FX_SAVE_TIMEOUT = 0.1
+        press(st, 'screen_6')
+        m.save_project(st)
+        self.assertEqual(st.toast[0], 'Settings of 1 effect(s) not saved')
+        self.assertEqual(st.fx_dirty, {str(target)})
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

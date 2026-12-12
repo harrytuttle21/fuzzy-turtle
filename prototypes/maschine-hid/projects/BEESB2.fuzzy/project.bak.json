@@ -4640,6 +4640,7 @@
    "kit": "",
    "name": "",
    "off": true,
+   "pad_shift": 1,
    "pan": 64,
    "patterns": [
     {
@@ -4661,6 +4662,7 @@
       64,
       90
      ],
+     "sample": "/Volumes/Nvme4TO/Samples1/Bruitages/divers/marseillaise - 1.wav",
      "synth": "None",
      "volume": 100
     },
