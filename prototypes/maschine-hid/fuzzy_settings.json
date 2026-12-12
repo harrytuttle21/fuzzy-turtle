@@ -24,97 +24,97 @@
  "keys": {
   "A": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "B": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "C": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "D": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "E": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "F": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "G": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "H": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "A2": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "B2": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "C2": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "D2": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "E2": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "F2": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "G2": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   },
   "H2": {
    "root": 2,
-   "octave": 3,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 4
   }
@@ -172,7 +172,7 @@
    "H2": 0
   }
  },
- "project": "MEMO2",
+ "project": "BEESB2",
  "pc": {
   "keys": false,
   "layout": "AZERTY",
@@ -182,8 +182,12 @@
  "metro_vol": 90,
  "arp_hold": false,
  "browser": {
-  "dir": "/Users/user/Music",
+  "dir": "/Volumes/Nvme4TO/Samples1/Acapella/Ghosthack - MMC Acapella Freebie",
   "prehear": true,
-  "prehear_vol": 10
+  "prehear_vol": 80,
+  "pins": [
+   "/Users/user/Music",
+   "/Volumes/Nvme4TO/Samples1"
+  ]
  }
 }

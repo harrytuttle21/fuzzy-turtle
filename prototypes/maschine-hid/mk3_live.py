@@ -510,6 +510,7 @@ def load_settings(st) -> None:
         st.arp_hold = bool(data.get('arp_hold', st.arp_hold))   # V6s1b : HOLD de l'Arp
         br = data.get('browser', {})                            # V6v : navigateur
         st.br_last_dir = str(br.get('dir', st.br_last_dir))
+        st.br_pins = [str(f) for f in br.get('pins', []) if isinstance(f, str) and f]   # V6v3
         st.prehear = bool(br.get('prehear', st.prehear))
         st.prehear_vol = max(0, min(100, int(br.get('prehear_vol', st.prehear_vol)) // 10 * 10))
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -534,7 +535,8 @@ def save_settings(st) -> None:
             'keys': st.keys, 'linked': sorted(st.linked),
             'audio': st.audio, 'midi': st.midi, 'project': st.project_name, 'pc': st.pc,
             'metro_vol': st.metro_vol, 'arp_hold': st.arp_hold,
-            'browser': {'dir': st.br_last_dir, 'prehear': st.prehear, 'prehear_vol': st.prehear_vol}},
+            'browser': {'dir': st.br_last_dir, 'prehear': st.prehear, 'prehear_vol': st.prehear_vol,
+                        'pins': st.br_pins}},
             indent=1))
     except OSError as e:
         print('Sauvegarde des reglages impossible :', e)
@@ -640,6 +642,8 @@ class State:
         self.br_due = None                     # (fichier, heure) : essai a poser
         self.br_play_at = None                 # heure de la note de pre-ecoute
         self.br_last_dir = ''                  # dernier dossier (reglages du pilote)
+        self.br_pins: list = []                # V6v3 : dossiers favoris (8 PIN), reglages du pilote
+        self.br_kinds: list = []               # V6v3 : sorte de chaque racine affichee
         self.prehear = True                    # bouton 5 PREHEAR (reglages du pilote)
         self.prehear_vol = 10                  # encodeur 6 : 0-100 % (0 = muet) ; V6v2 : 10 % au depart
         self.br_sounding = None                # V6v2 : son (groupe, son) dont la pre-ecoute peut encore jouer
@@ -6101,6 +6105,34 @@ BROWSER_MUSIC = Path.home() / 'Music'
 # Reglages de DAW Pulses (QSettings « Fuzzy Turtle Software » / « DAW Pulses ») : Samples Folder
 APP_PLIST_DIR = Path.home() / 'Library' / 'Preferences'                    # macOS
 APP_CONF_FILE = Path.home() / '.config' / 'Fuzzy Turtle Software' / 'DAW Pulses.conf'   # Linux / Pi
+# V6v3 : disques externes (macOS : /Volumes ; Linux / Pi : /media/<utilisateur>/..., /mnt/...)
+VOLUME_DIRS = (Path('/Volumes'), Path('/media'), Path('/mnt'))
+volume_is_mount = os.path.ismount
+
+
+def external_disks() -> list:
+    """[(nom, dossier)] des disques branches, sans le disque systeme ni les dossiers caches."""
+    found = []
+    for base in VOLUME_DIRS:
+        try:
+            entries = sorted(base.iterdir(), key=lambda e: e.name.lower())
+        except OSError:
+            continue
+        for e in entries:
+            if e.name.startswith(('.', 'com.apple')):
+                continue
+            try:
+                if not e.is_dir() or e.resolve() == Path('/').resolve():
+                    continue                           # « Macintosh HD » = le disque systeme
+                if volume_is_mount(e):
+                    found.append((e.name, e))
+                    continue
+                for sub in sorted(e.iterdir(), key=lambda x: x.name.lower()):   # /media/<utilisateur>/<disque>
+                    if not sub.name.startswith('.') and sub.is_dir() and volume_is_mount(sub):
+                        found.append((sub.name, sub))
+            except OSError:
+                continue
+    return found
 
 
 def app_samples_dir() -> Path | None:
@@ -6131,13 +6163,17 @@ def app_samples_dir() -> Path | None:
     return None
 
 
-def browser_roots(st: State) -> list:
-    """[(libelle, dossier)] : seulement les dossiers qui existent, sans doublon."""
+def browser_roots(st: State, kinds: bool = False) -> list:
+    """[(libelle, dossier)] : seulement les dossiers qui existent, sans doublon ; kinds=True :
+    [(libelle, dossier, sorte)]. V6v3 : favoris (PIN) apres le Samples Folder, disques externes."""
     found, seen = [], set()
-    cands = [('Samples Folder (DAW Pulses)', app_samples_dir()),
-             (f'Project samples ({st.project_name})', project_folder(st.project_name) / 'samples'),
-             ('Fuzzy Kits', KIT_DIRS[1]), ('Test kits', KIT_DIRS[0]), ('Music', BROWSER_MUSIC)]
-    for label, p in cands:
+    cands = [('Samples Folder (DAW Pulses)', app_samples_dir(), 'samples')]
+    cands += [(Path(f).name or f, Path(f), 'pinned') for f in st.br_pins]
+    cands += [(f'Project samples ({st.project_name})', project_folder(st.project_name) / 'samples', 'project')]
+    cands += [(f'Disk {name}', d, 'disk') for name, d in external_disks()]
+    cands += [('Fuzzy Kits', KIT_DIRS[1], 'kits'), ('Test kits', KIT_DIRS[0], 'kits'),
+              ('Music', BROWSER_MUSIC, 'music')]
+    for label, p, kind in cands:
         try:
             if p is None or not p.is_dir():
                 continue
@@ -6146,7 +6182,7 @@ def browser_roots(st: State) -> list:
             continue
         if key not in seen:
             seen.add(key)
-            found.append((label, p))
+            found.append((label, p, kind) if kinds else (label, p))
     return found
 
 
@@ -6154,7 +6190,9 @@ def browser_list(st: State) -> None:
     """Remplit st.br_items : [(nom, chemin, dossier ?)] du dossier ouvert (ou les racines)."""
     st.br_error = ''
     if st.br_dir is None:
-        st.br_items = [(label, p, True) for label, p in browser_roots(st)]
+        roots = browser_roots(st, kinds=True)
+        st.br_items = [(label, p, True) for label, p, _k in roots]
+        st.br_kinds = [k for _l, _p, k in roots]
     else:
         try:
             entries = [e for e in st.br_dir.iterdir() if not e.name.startswith('.')]
@@ -6174,11 +6212,42 @@ def browser_root_of(st: State, path: Path) -> Path | None:
         p = path.resolve()
     except OSError:
         return None
-    for _label, root in browser_roots(st):
+    roots = browser_roots(st)
+    for _label, root in roots:                       # V6v3 : une racine elle-meme d'abord (favori dans
+        if p == root.resolve():                      # un autre dossier : 4D gauche revient aux racines)
+            return root
+    for _label, root in roots:
         r = root.resolve()
-        if p == r or r in p.parents:
+        if r in p.parents:
             return root
     return None
+
+
+def browser_pin_target(st: State):
+    """V6v3 : (dossier, deja epingle ?) pour le bouton 8 ; None : le bouton n'a pas de fonction.
+    Dans un dossier : ce dossier ; dans la liste des racines : seulement un favori (UNPIN)."""
+    if st.br_dir is not None:
+        return st.br_dir, str(st.br_dir) in st.br_pins
+    item = browser_item(st)
+    if item and st.br_kinds[st.br_sel:st.br_sel + 1] == ['pinned']:
+        return item[1], True
+    return None
+
+
+def browser_pin(st: State) -> None:
+    """V6v3 : 8 PIN (dossier ouvert ajoute aux racines) / UNPIN (retire) ; garde tout de suite."""
+    target = browser_pin_target(st)
+    if target is None:
+        return
+    folder, pinned = target
+    if pinned:
+        st.br_pins = [f for f in st.br_pins if f != str(folder)]
+    else:
+        st.br_pins.append(str(folder))
+    st.toast = (f"{'Unpinned' if pinned else 'Pinned'}: {short(folder.name, 30)}", time.monotonic() + 1.5)
+    if st.br_dir is None:                            # liste des racines : elle change
+        browser_list(st)
+    save_settings(st)
 
 
 def browser_open(st: State) -> None:
@@ -6261,21 +6330,37 @@ def browser_enter(st: State) -> None:
 
 
 def browser_back(st: State) -> None:
-    """4D a gauche : dossier du dessus ; depuis une racine : retour a la liste des racines."""
+    """4D a gauche / < : dossier du dessus, meme dans un favori (V6v4) ; la liste des racines
+    seulement depuis le haut d'une racine (disque, Samples Folder, Music...) ou d'un favori isole."""
     if st.br_dir is None:
         return
     came = st.br_dir
-    root = browser_root_of(st, came)
+    inside = False                                   # dans une racine (hors favoris) : on remonte
     try:
-        at_root = root is None or came.resolve() == root.resolve()
+        here = came.resolve()
+        for _label, root, kind in browser_roots(st, kinds=True):
+            if kind != 'pinned' and root.resolve() in here.parents:
+                inside = True
+                break
     except OSError:
-        at_root = True
-    st.br_dir = None if at_root else came.parent
+        pass
+    st.br_dir = came.parent if inside else None
     browser_list(st)
     names = [p for _n, p, _d in st.br_items]
     st.br_sel = names.index(came) if came in names else 0
-    if at_root and root is not None and root in names:
-        st.br_sel = names.index(root)
+    st.br_due = None
+
+
+def browser_go_roots(st: State) -> None:
+    """V6v4 : Shift + < : retour direct a la liste des racines."""
+    came = st.br_dir
+    st.br_dir = None
+    browser_list(st)
+    names = [p for _n, p, _d in st.br_items]
+    st.br_sel = names.index(came) if came in names else 0
+    if came is not None and came not in names:       # la racine qui contenait le dossier
+        root = browser_root_of(st, came)
+        st.br_sel = names.index(root) if root in names else 0
     st.br_due = None
 
 
@@ -6328,7 +6413,8 @@ def browser_button(st: State, name: str) -> bool:
     if name == 'screen_7':                           # CANCEL
         browser_close(st)
         return True
-    if name == 'screen_8':                           # 8 : rien
+    if name == 'screen_8':                           # V6v3 : 8 PIN / UNPIN
+        browser_pin(st)
         return True
     if name in ('nav_up', 'nav_down'):
         browser_move(st, 1 if name == 'nav_down' else -1)
@@ -6338,6 +6424,11 @@ def browser_button(st: State, name: str) -> bool:
         return True
     if name == 'nav_left':
         browser_back(st)
+        return True
+    if name == 'nav_prev':                           # V6v4 : < : dossier du dessus ; Shift + < : racines
+        (browser_go_roots if 'shift' in st.held else browser_back)(st)
+        return True
+    if name == 'nav_next':                           # V6v4 : > : rien (ne transpose plus les pads)
         return True
     if name == 'file' and 'shift' in st.held:        # enregistrer, sans les essais
         browser_save(st)
@@ -6445,14 +6536,17 @@ def draw_browser(st: State, half: int) -> Image.Image:
     softkey(d, st, 0, 'PREHEAR', st.prehear)
     softkey(d, st, 1, 'LOAD', False)
     softkey(d, st, 2, 'CANCEL', False)
+    pin = browser_pin_target(st)                     # V6v3 : 8 PIN / UNPIN
+    if pin is not None:
+        softkey(d, st, 3, 'UNPIN' if pin[1] else 'PIN', False)
     path = 'Roots' if st.br_dir is None else str(st.br_dir)
     home = str(Path.home())
     if path == home or path.startswith(home + os.sep):  # ~/Music/... (le debut seulement)
         path = '~' + path[len(home):]
     d.text((8, 28), path if len(path) <= 52 else '...' + path[-49:], font=font(12), fill=acc)
     items = st.br_items
-    top = max(0, min(st.br_sel - 4, len(items) - 9))
-    for k, (iname, p, is_dir) in enumerate(items[top:top + 9]):
+    top = max(0, min(st.br_sel - 4, len(items) - 8))     # V6v4 : 8 lignes (aide sur 2 lignes)
+    for k, (iname, p, is_dir) in enumerate(items[top:top + 8]):
         y = 46 + k * 21
         chosen = top + k == st.br_sel
         if chosen:
@@ -6460,7 +6554,11 @@ def draw_browser(st: State, half: int) -> Image.Image:
         ink = 'black' if chosen else 'white' if is_dir else (210, 210, 210)
         d.text((12, y), short(iname + ('/' if is_dir and st.br_dir is not None else ''), 44),
                font=font(14), fill=ink)
-        info = 'folder' if is_dir else p.suffix[1:].upper()
+        if st.br_dir is None:                        # V6v3 : sorte de racine
+            kind = st.br_kinds[top + k] if top + k < len(st.br_kinds) else ''
+            info = {'pinned': 'pinned', 'disk': 'disk'}.get(kind, 'folder')
+        else:
+            info = 'folder' if is_dir else p.suffix[1:].upper()
         d.text((W - 70, y), info, font=font(12), fill=ink if chosen else (150, 150, 150))
     if st.br_error:
         d.text((12, 60), st.br_error, font=font(14), fill=(230, 90, 90))
@@ -6472,8 +6570,9 @@ def draw_browser(st: State, half: int) -> Image.Image:
         if t:
             d.text((k * 120 + 60 - d.textlength(t, font=font(12)) / 2, 252), t, font=font(12),
                    fill=(170, 170, 170))
-    d.text((12, 236), '4D: turn / up-down choose, right / click open, left back', font=font(11),
+    d.text((12, 222), '4D: turn / up-down choose, right / click open', font=font(11),
            fill=(140, 140, 140))
+    d.text((12, 236), '4D left or <: back.  Shift + <: roots', font=font(11), fill=(140, 140, 140))
     toast_box(st, d, acc)
     return img
 
@@ -7260,7 +7359,8 @@ def available_buttons(st: State) -> set:
         return on | {'screen_5', 'screen_6'}           # YES / NO
     on.add('browser')                                  # V6v : BROWSER
     if st.br_open:                                     # 5 PREHEAR, 6 LOAD, 7 CANCEL ; SELECT + pad
-        return on | {'pattern', 'scene', 'select', 'screen_5', 'screen_6', 'screen_7'}
+        return on | {'pattern', 'scene', 'select', 'screen_5', 'screen_6', 'screen_7', 'nav_prev'} \
+            | ({'screen_8'} if browser_pin_target(st) is not None else set())     # V6v3 : PIN
     if st.nr_menu:                                     # menu Note Repeat : tout aux encodeurs ;
         return on | ({'select'} if st.nr_page >= 1 else set()) \
             | ({'screen_1'} if st.nr_page == 2 else set())   # V6s1d/e : SELECT + pad = son ; STEPS : 1 PICK
@@ -7333,7 +7433,7 @@ def button_frame(st: State) -> bytes:
         active['screen_3'] = st.arr_half
     active['browser'] = st.br_open                     # V6v
     if st.br_open and not st.settings:
-        active.update(screen_5=st.prehear, screen_6=False, screen_7=False)
+        active.update(screen_5=st.prehear, screen_6=False, screen_7=False, screen_8=False)
     for name in available_buttons(st):
         slot = BUTTON_SLOTS[name]
         lit = active[name] or name in st.held

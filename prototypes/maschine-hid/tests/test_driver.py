@@ -1508,12 +1508,16 @@ class DriverTest(unittest.TestCase):
             (app / f).write_bytes(b'RIFF')
         (app / 'Drums' / 'Kicks' / 'k1.aif').write_bytes(b'FORM')
         (kits / 'Kit1' / '01.wav').write_bytes(b'RIFF')
-        saved = (m.KIT_DIRS, m.BROWSER_MUSIC, m.APP_PLIST_DIR, m.APP_CONF_FILE, m.time)
+        saved = (m.KIT_DIRS, m.BROWSER_MUSIC, m.APP_PLIST_DIR, m.APP_CONF_FILE, m.time,
+                 m.VOLUME_DIRS, m.volume_is_mount)
         def restore():
-            m.KIT_DIRS, m.BROWSER_MUSIC, m.APP_PLIST_DIR, m.APP_CONF_FILE, m.time = saved
+            (m.KIT_DIRS, m.BROWSER_MUSIC, m.APP_PLIST_DIR, m.APP_CONF_FILE, m.time,
+             m.VOLUME_DIRS, m.volume_is_mount) = saved
         self.addCleanup(restore)
         m.KIT_DIRS = (kits, root / 'missing Fuzzy Kits')
         m.BROWSER_MUSIC = music
+        m.VOLUME_DIRS = (root / 'Volumes', root / 'media')     # V6v3 : pas les disques de l'ordinateur
+        m.volume_is_mount = lambda p: False
         m.APP_PLIST_DIR = root / 'Preferences'
         m.APP_CONF_FILE = root / 'config' / 'DAW Pulses.conf'
         m.APP_CONF_FILE.parent.mkdir(parents=True)
@@ -1703,7 +1707,8 @@ class DriverTest(unittest.TestCase):
         m.handle(st, ('knob', 6, 40))
         press(st, 'screen_7')
         data = json.loads(m.SETTINGS_FILE.read_text())
-        self.assertEqual(data['browser'], {'dir': str(m.KIT_DIRS[0]), 'prehear': False, 'prehear_vol': 20})
+        self.assertEqual(data['browser'], {'dir': str(m.KIT_DIRS[0]), 'prehear': False, 'prehear_vol': 20,
+                                           'pins': []})       # V6v3 : favoris
         st2 = m.State()
         m.load_settings(st2)
         self.assertEqual((st2.prehear, st2.prehear_vol), (False, 20))
@@ -1823,6 +1828,135 @@ class DriverTest(unittest.TestCase):
         play()
         press(st, 'browser')                          # BROWSER (fermer) : pareil
         self.assertIn(cut('A', 2), snd.sent[-6:])
+
+    # ---- V6v3 : disques externes et favoris dans le navigateur
+    def test_v6v3_external_disks(self):
+        """Disques branches dans les racines (macOS /Volumes, Linux /media/<utilisateur>) ; ni le disque
+        systeme, ni les dossiers caches, ni un dossier qui n'est pas un disque."""
+        self.browser_setup()
+        st = self.st
+        vol, media = m.VOLUME_DIRS
+        for d in (vol / 'Nvme4TO' / 'Drums', vol / '1_EFat2G', vol / '.Spotlight', vol / 'com.apple.TimeMachine.x',
+                  vol / 'NotADisk', media / 'pi' / 'USBKEY'):
+            d.mkdir(parents=True)
+        (vol / 'Macintosh HD').symlink_to('/')
+        disks = {'Nvme4TO', '1_EFat2G', '.Spotlight', 'com.apple.TimeMachine.x', 'USBKEY', 'Macintosh HD'}
+        m.volume_is_mount = lambda p: p.name in disks
+        self.assertEqual([n for n, _d in m.external_disks()], ['1_EFat2G', 'Nvme4TO', 'USBKEY'])
+        press(st, 'browser')
+        self.assertEqual(self.browser_names(), ['Samples Folder (DAW Pulses)', 'Disk 1_EFat2G', 'Disk Nvme4TO',
+                                                'Disk USBKEY', 'Test kits', 'Music'])
+        self.assertEqual(st.br_kinds[1:4], ['disk'] * 3)
+        m.handle(st, ('jog', 2))
+        press(st, 'nav_right')
+        self.assertEqual((st.br_dir, self.browser_names()), (vol / 'Nvme4TO', ['Drums']))
+        press(st, 'nav_left')                         # depuis le disque : retour aux racines
+        self.assertIsNone(st.br_dir)
+        self.assertEqual(self.browser_names()[st.br_sel], 'Disk Nvme4TO')
+        self.assertIn('disk', self.drawn_texts(m.draw_right, st))
+        m.draw_right(st).save(OUT / 'v6v3_browser_disks.png')
+        m.VOLUME_DIRS = (self.tmp / 'nothing here',)  # aucun dossier de disques : rien, sans erreur
+        self.assertEqual(m.external_disks(), [])
+
+    def test_v6v3_pin_unpin(self):
+        """8 PIN : le dossier ouvert devient une racine (apres le Samples Folder), garde dans les reglages ;
+        8 UNPIN dans ce dossier ou sur la racine ; 8 sans fonction (ni legende, ni voyant) ailleurs."""
+        app = self.browser_setup()
+        st = self.st
+        slot8 = 1 + m.BUTTON_SLOTS['screen_8']
+        press(st, 'browser')                          # liste des racines, Samples Folder choisi
+        self.assertIsNone(m.browser_pin_target(st))
+        self.assertEqual(m.button_frame(st)[slot8], 0)
+        self.assertNotIn('PIN', self.drawn_texts(m.draw_right, st))
+        press(st, 'screen_8')                         # rien
+        self.assertEqual(st.br_pins, [])
+        press(st, 'nav_right')
+        m.handle(st, ('jog', 1))
+        press(st, 'nav_right')                        # dans Drums
+        self.assertEqual(st.br_dir, app / 'Drums')
+        self.assertEqual(m.button_frame(st)[slot8], m.SCREEN_IDLE)
+        self.assertIn('PIN', self.drawn_texts(m.draw_right, st))
+        press(st, 'screen_8')                         # PIN
+        self.assertEqual(st.br_pins, [str(app / 'Drums')])
+        self.assertEqual(st.toast[0], 'Pinned: Drums')
+        self.assertEqual(json.loads(m.SETTINGS_FILE.read_text())['browser']['pins'], [str(app / 'Drums')])
+        self.assertIn('UNPIN', self.drawn_texts(m.draw_right, st))
+        m.draw_right(st).save(OUT / 'v6v3_browser_unpin.png')
+        press(st, 'nav_left')                         # V6v4 : depuis un favori, on remonte au dossier parent
+        self.assertEqual(st.br_dir, app)
+        press(st, 'nav_left')                         # puis aux racines
+        self.assertIsNone(st.br_dir)
+        self.assertEqual(self.browser_names()[:2], ['Samples Folder (DAW Pulses)', 'Drums'])
+        m.handle(st, ('jog', 1))
+        self.assertEqual(self.browser_names()[st.br_sel], 'Drums')
+        self.assertEqual(st.br_kinds[1], 'pinned')
+        self.assertIn('pinned', self.drawn_texts(m.draw_right, st))
+        m.draw_right(st).save(OUT / 'v6v3_browser_pinned_root.png')
+        st2 = m.State()                               # garde dans les reglages du pilote
+        m.load_settings(st2)
+        self.assertEqual(st2.br_pins, [str(app / 'Drums')])
+        press(st, 'screen_8')                         # UNPIN sur la racine
+        self.assertEqual(st.br_pins, [])
+        self.assertNotIn('Drums', self.browser_names())
+        self.assertEqual(json.loads(m.SETTINGS_FILE.read_text())['browser']['pins'], [])
+        st.br_pins = [str(self.tmp / 'unplugged disk' / 'Vocals')]   # disque debranche : pas de racine
+        m.browser_list(st)
+        self.assertNotIn('Vocals', self.browser_names())
+
+    # ---- V6v4 : revenir en arriere dans le navigateur
+    def test_v6v4_back_with_prev_and_roots(self):
+        """< = dossier du dessus (comme 4D gauche), sans transposer les pads ; > ne fait rien ;
+        Shift + < = racines ; 4D gauche remonte dans un favori jusqu'au disque, puis aux racines."""
+        self.browser_setup()
+        st = self.st
+        vol = m.VOLUME_DIRS[0]
+        deep = vol / 'Nvme4TO' / 'Samples' / 'Drums' / 'Kicks'
+        deep.mkdir(parents=True)
+        (deep / 'k.wav').write_bytes(b'RIFF')
+        m.volume_is_mount = lambda p: p == vol / 'Nvme4TO'
+        lone = self.tmp / 'elsewhere' / 'Vocals'      # favori hors de toute racine
+        lone.mkdir(parents=True)
+        st.br_pins = [str(deep), str(lone)]
+        press(st, 'browser')
+        self.assertEqual(self.browser_names(), ['Samples Folder (DAW Pulses)', 'Kicks', 'Vocals', 'Disk Nvme4TO',
+                                                'Test kits', 'Music'])
+        self.assertEqual(m.button_frame(st)[1 + m.BUTTON_SLOTS['nav_prev']], m.BTN_DIM)
+        m.handle(st, ('jog', 1))
+        press(st, 'nav_right')                        # dans le favori Kicks
+        self.assertEqual(st.br_dir, deep)
+        press(st, 'nav_prev')                         # < : Drums, pads non transposes
+        self.assertEqual(st.br_dir, deep.parent)
+        self.assertEqual(self.browser_names()[st.br_sel], 'Kicks')
+        self.assertEqual(st.pad_shift, 0)
+        press(st, 'nav_next')                         # > : rien
+        self.assertEqual((st.br_dir, st.pad_shift), (deep.parent, 0))
+        press(st, 'nav_left')                         # Samples, puis le disque, puis les racines
+        press(st, 'nav_left')
+        self.assertEqual(st.br_dir, vol / 'Nvme4TO')
+        press(st, 'nav_left')
+        self.assertIsNone(st.br_dir)
+        self.assertEqual(self.browser_names()[st.br_sel], 'Disk Nvme4TO')
+        st.br_dir = deep                              # Shift + < : directement aux racines
+        m.browser_list(st)
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'nav_prev')
+        m.handle(st, ('button', 'shift', False))
+        self.assertIsNone(st.br_dir)
+        self.assertEqual(self.browser_names()[st.br_sel], 'Kicks')
+        self.assertEqual(st.pad_shift, 0)
+        m.handle(st, ('jog', 1))
+        press(st, 'nav_right')                        # favori isole : 4D gauche = racines
+        self.assertEqual(st.br_dir, lone)
+        press(st, 'nav_left')
+        self.assertIsNone(st.br_dir)
+        self.assertEqual(self.browser_names()[st.br_sel], 'Vocals')
+        texts = self.drawn_texts(m.draw_right, st)
+        self.assertIn('4D left or <: back.  Shift + <: roots', texts)
+        st.br_dir = deep.parent.parent                # 8 lignes au plus : l'aide reste lisible
+        for k in range(12):
+            (st.br_dir / f'{k:02d}.wav').write_bytes(b'RIFF')
+        m.browser_list(st)
+        m.draw_right(st).save(OUT / 'v6v4_browser_help.png')
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
