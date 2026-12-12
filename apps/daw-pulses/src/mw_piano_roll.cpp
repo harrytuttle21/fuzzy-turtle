@@ -24,6 +24,13 @@ QWidget* MainWindow::buildPianoRoll()
     gen->setFocusPolicy (Qt::NoFocus);
     gen->setToolTip (tr ("Random notes for this sound (Cmd+G)"));
     connect (gen, &QPushButton::clicked, this, [this] { if (! refuseRollLocked()) openGenerate(); });   // lot 4
+    // V6y2 : HUMANIZE : la velocite des notes choisies (sinon toutes celles du son) varie au hasard
+    auto* humanize = new QPushButton (tr ("Humanize"));
+    humanize->setObjectName ("humanizeButton");
+    humanize->setFocusPolicy (Qt::NoFocus);
+    humanize->setToolTip (tr ("Humanize: the velocity of the selected notes (or of all the notes of this sound) "
+                              "changes a little, at random (amount set in the window). Undo: Cmd+Z"));
+    connect (humanize, &QPushButton::clicked, this, [this] { openHumanize(); });
     // Edit : ajouter / effacer a la souris ; Select : choisir des notes (cadre, Shift + clic)
     rollEditButton = new QPushButton (tr ("Edit"));   // lot 4 : le cadenas (Roll, Steps, Track)
     rollSelectButton = new QPushButton (tr ("Select"));
@@ -276,6 +283,7 @@ QWidget* MainWindow::buildPianoRoll()
         modeBox->addWidget (page);
     }
     head->addWidget (modeBox);
+    head->addWidget (humanize);                      // V6y2 : 1re ligne (la 2e est pleine a 1 332 px)
     // V6w2 : 2 lignes en haut. 1re : titre, Roll / Steps / Track, Edit / Select / Snap (l'aide a droite) ;
     // 2e : la barre de Patterns / Tracker (Length, x2, Generate, Clear, SEMI / OCT), puis Zoom H / V.
     // Sur une seule ligne, SEMI +, OCT et le Zoom etaient coupes (1 332 px ; Zoom V meme a 1 625 px).
@@ -304,7 +312,7 @@ QWidget* MainWindow::buildPianoRoll()
     // Roll / Steps / Track et les boutons communs : la meme taille dans les 3 affichages
     for (auto* b : modes->buttons())
         b->setFixedWidth (70);                       // V6q2 : 78 -> 70, de la marge au bout de la barre
-    for (QWidget* w : std::initializer_list<QWidget*> { twice, gen, clear })
+    for (QWidget* w : std::initializer_list<QWidget*> { twice, gen, humanize, clear })
         w->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Fixed);
     for (auto* t : transposes)
         t->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Fixed);
@@ -684,6 +692,78 @@ void MainWindow::setRollLock (bool open)
 bool MainWindow::rollLocked() const
 {
     return rollEditButton && ! rollEditButton->isChecked();
+}
+
+// V6y2 : HUMANIZE -----------------------------------------------------------------------------
+int MainWindow::humanizeVelocity (int amount)
+{
+    // Les notes choisies (Roll : selection du Piano Roll ; Steps / Track : celle de la grille, piste du
+    // son) ; sans selection : toutes les notes du son. Velocite + un ecart au hasard (-amount..+amount),
+    // gardee entre 1 et 127 ; un seul pas d'annulation.
+    const int t = state.sound - 1;
+    seq::Pattern p = sequencer.pattern (state.group);
+    QSet<int> rows;
+    if (rollStack && rollStack->currentIndex() != 0)
+    {
+        for (const QPoint& q : patternView->selection())   // x = piste, y = ligne
+            if (q.x() == t)
+                rows.insert (q.y());
+    }
+    else
+        for (const QPoint& q : pianoRoll->selection())     // x = ligne, y = note
+            rows.insert (q.x());
+    if (rows.isEmpty())
+        for (int r = 0; r < p.length; ++r)
+            rows.insert (r);
+    QList<int> todo;
+    for (int r : rows)
+        if (r >= 0 && r < p.length && ! p.rows[(size_t) r][(size_t) t].empty())
+            todo.append (r);
+    if (todo.isEmpty() || amount <= 0)
+        return 0;
+    std::sort (todo.begin(), todo.end());
+    remember (state.group);
+    std::uniform_int_distribution<int> spread (-amount, amount);
+    for (int r : todo)
+    {
+        seq::Cell& c = p.rows[(size_t) r][(size_t) t];
+        c.velocity = std::clamp (c.velocity + spread (humanizeRng), 1, 127);
+    }
+    sequencer.setPattern (state.group, p);
+    pianoRoll->update();
+    patternView->update();
+    return (int) todo.size();
+}
+
+void MainWindow::openHumanize()
+{
+    if (refuseRollLocked())                          // comme Generate : cadenas ferme, rien
+        return;
+    QDialog dialog (this);
+    dialog.setObjectName ("humanizeDialog");
+    dialog.setWindowTitle (tr ("Humanize"));
+    auto* col = new QVBoxLayout (&dialog);
+    auto* text = new QLabel (tr ("Velocity of the selected notes (or of all the notes of this sound)\n"
+                                 "changes at random, up to this amount (1-127 kept)."));
+    auto* amount = new QSpinBox;
+    amount->setObjectName ("humanizeAmount");
+    amount->setRange (1, 64);
+    amount->setPrefix (tr ("Amount \u00B1"));
+    amount->setValue (std::clamp (QSettings().value ("roll/humanize", 10).toInt(), 1, 64));
+    amount->setMinimumWidth (140);
+    auto* buttons = new QDialogButtonBox (QDialogButtonBox::Cancel);
+    buttons->addButton (tr ("Apply"), QDialogButtonBox::AcceptRole)->setObjectName ("humanizeApply");
+    connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    col->addWidget (text);
+    col->addWidget (amount);
+    col->addWidget (buttons);
+    if (dialog.exec() != QDialog::Accepted)
+        return;
+    QSettings().setValue ("roll/humanize", amount->value());   // le reglage reste pour la fois suivante
+    const int n = humanizeVelocity (amount->value());
+    toast (n ? QString ("HUMANIZE \u00B1%1 : %2 note(s)").arg (amount->value()).arg (n) : QString ("No note to humanize"));
+    showPatternState();
 }
 
 bool MainWindow::refuseRollLocked()

@@ -1272,7 +1272,7 @@ QWidget* MainWindow::buildTransportBar()
                                 "Maschine: hold REC + press TAP. PLAY or STOP cancels."));
     connect (countInBox, &QCheckBox::toggled, this, [] (bool on) { QSettings().setValue ("countIn", on); });
     row->addWidget (countInBox);
-    row->addSpacing (8);
+    row->addSpacing (4);                             // V6y2 : 8 -> 4
     // V6o : Note Repeat : clic = marche / arret ; la fleche (V6p2) : Repeat / Arpeggiator, onglet Repeat
     repeatButton = new QToolButton;
     repeatButton->setObjectName ("repeat");
@@ -1280,7 +1280,7 @@ QWidget* MainWindow::buildTransportBar()
     repeatButton->setFocusPolicy (Qt::NoFocus);
     repeatButton->setPopupMode (QToolButton::MenuButtonPopup);
     // V6q2 : largeur fixe, juste celle du texte le plus long (« Repeat 1/32T L ») + la fleche du menu
-    repeatButton->setFixedSize (repeatButton->fontMetrics().horizontalAdvance ("Repeat 1/32T L") + 42, 30);   // V6s : plus de mode Arp
+    repeatButton->setFixedSize (repeatButton->fontMetrics().horizontalAdvance ("Repeat 1/32T L") + 34, 30);   // V6s : plus de mode Arp ; V6y2 : 42 -> 34
     repeatButton->setStyleSheet ("QToolButton#repeat { padding-left: 8px; }"
                                  "QToolButton#repeat:checked { background: #8cc8ff; color: #0b1724; font-weight: bold;"
                                  " border: 1px solid #b8ddff; border-radius: 4px; }");   // allume : bleu clair
@@ -1302,14 +1302,14 @@ QWidget* MainWindow::buildTransportBar()
     }
     refreshRepeatButton();
     row->addWidget (repeatButton);
-    row->addSpacing (8);
+    row->addSpacing (4);                             // V6y2 : 8 -> 4 (Tempo / Swing a largeur fixe)
     // V6i : temoin SOLO : jaune des qu'un solo existe (pads ou Multi) ; un clic les eteint tous
     soloLamp = new QPushButton (tr ("SOLO"));
     soloLamp->setObjectName ("soloLamp");
     soloLamp->setFocusPolicy (Qt::NoFocus);
     soloLamp->setFixedHeight (30);
     connect (soloLamp, &QPushButton::clicked, this, [this] { clearAllSolos(); });
-    row->addWidget (soloLamp);
+    row->addWidget (soloLamp);   // (espace suivant : V6y2 10 -> 6)
     {   // un solo change de partout (souris, Maschine, menus) : on le voit ici en moins de 0,2 s
         auto* watch = new QTimer (this);
         watch->setInterval (150);
@@ -1320,7 +1320,7 @@ QWidget* MainWindow::buildTransportBar()
         });
         watch->start();
     }
-    row->addSpacing (10);
+    row->addSpacing (6);
 
     bpmBox = new QSpinBox;
     bpmBox->setRange (30, 300);
@@ -1337,14 +1337,23 @@ QWidget* MainWindow::buildTransportBar()
     });
     beatLabel = new QLabel (QStringLiteral ("○ ○ ○ ○"));
     beatLabel->setObjectName ("beats");
+    // V6y2 : largeur fixe = le texte le plus long + les fleches (avant : la case suivait la place libre,
+    // donc changeait d'un projet ou d'une taille de fenetre a l'autre ; Swing pouvait etre coupe)
+    const auto fitSpin = [] (QSpinBox* box, const QString& longest)
+    {
+        box->ensurePolished();
+        box->setFixedWidth (box->fontMetrics().horizontalAdvance (longest) + 62);   // fleches + marges du style
+        box->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Fixed);
+    };
+    fitSpin (bpmBox, "300 BPM");
     row->addWidget (bpmBox);
-    row->addSpacing (6);
+    row->addSpacing (4);
     swingBox = new QSpinBox;                         // SWING : une double-croche sur deux plus tard
     swingBox->setRange (0, 100);
     swingBox->setPrefix (tr ("Swing "));
     swingBox->setSuffix (" %");
     swingBox->setValue (state.swing.load());
-    swingBox->setMinimumWidth (100);
+    fitSpin (swingBox, tr ("Swing ") + "100 %");     // V6y2 (avant : largeur minimale 100, sinon libre)
     swingBox->setToolTip (tr ("Swing for patterns and the song (0 % = straight). Maschine: SWING held + jog wheel"));
     connect (swingBox, &QSpinBox::valueChanged, this, [this] (int v)
     {
@@ -1358,7 +1367,7 @@ QWidget* MainWindow::buildTransportBar()
     metroButton->setChecked (transport->metronome());
     metroButton->setFocusPolicy (Qt::NoFocus);
     metroButton->setToolTip (tr ("Metronome (Maschine: TAP)"));
-    metroButton->setFixedSize (104, 30);
+    metroButton->setFixedSize (92, 30);              // V6y2 : 104 -> 92
     connect (metroButton, &QPushButton::toggled, this, [this] (bool on)
     {
         transport->setMetronome (on);
@@ -1390,7 +1399,7 @@ QWidget* MainWindow::buildTransportBar()
     metroBox->setSizePolicy (QSizePolicy::Maximum, QSizePolicy::Preferred);
     beatLabel->setSizePolicy (QSizePolicy::Maximum, QSizePolicy::Preferred);
     top->addWidget (metroBox);
-    top->addSpacing (8);                            // V6o1
+    top->addSpacing (4);                            // V6o1 ; V6y2 : 8 -> 4
     songTransportButton = new QPushButton (tr ("PLAY SONG"));   // la lecture suit le morceau (vue Song)
     songTransportButton->setCheckable (true);
     songTransportButton->setObjectName ("keys");
