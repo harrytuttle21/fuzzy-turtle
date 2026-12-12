@@ -24,97 +24,97 @@
  "keys": {
   "A": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "B": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "C": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "D": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "E": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "F": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "G": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "H": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "A2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "B2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "C2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "D2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "E2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "F2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "G2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   },
   "H2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
    "type_idx": 4
   }
@@ -138,7 +138,7 @@
   "H2"
  ],
  "audio": {
-  "output": "",
+  "output": "Maschine MK3",
   "maschine_audio": true,
   "rate": 0,
   "buffer": 96,

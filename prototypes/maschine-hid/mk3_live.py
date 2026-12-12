@@ -655,6 +655,10 @@ class State:
         self.fxl_knob = Knob(40)               # encodeur 5 dans la liste
         self.fx_remove_ask = None              # (voie, case, fin) : REMOVE a confirmer
         self.fx_dirty: set = set()             # fichiers des effets ouverts par EDIT (a enregistrer)
+        # V6v1b : encodeurs moins sensibles dans la vue FX ; bouton 7 GROUPS du mixeur
+        self.fx_knobs = [Knob(40) for _ in range(8)]   # un cran = une case
+        self.mix_groups = None                 # None : comme le mode (Pad -> sons, Keyboard -> groupes) ;
+                                               # apres un appui sur 7 GROUPS : la derniere vue choisie
         self.events_mode = False               # EVENTS : piano roll de la piste choisie
         self.pr_zoom = 32
         self.pr_low = 48
@@ -1212,9 +1216,16 @@ def shade(color, k: float):
     return tuple(round(c * k) for c in color)
 
 
+def mixer_groups(st: State) -> bool:
+    """V6v1b : le mixeur montre les groupes ? Comme le mode (Keyboard / Chords) tant que le bouton
+    7 GROUPS n'a pas servi ; ensuite la derniere vue choisie (gardee a la fermeture du mixeur)."""
+    return st.melodic() if st.mix_groups is None else st.mix_groups
+
+
 def mixer_channels(st: State):
-    """Les 8 voies affichees : sons du groupe en Pad Mode, groupes sinon (pages 1 / 2)."""
-    if not st.melodic():
+    """Les 8 voies affichees : sons du groupe en Pad Mode, groupes sinon (pages 1 / 2) ;
+    V6v1b : bouton 7 GROUPS."""
+    if not mixer_groups(st):
         sounds = range(1 + 8 * st.mixer_page, 9 + 8 * st.mixer_page)
         return [(f'{s:02d} {st.sound_name(s)}'[:10], ('sound', st.group, s)) for s in sounds]
     groups = GROUPS[8 * st.mixer_page: 8 * st.mixer_page + 8]   # page 1 : A-H, page 2 : A2-H2
@@ -1245,13 +1256,13 @@ def draw_mixer(st: State, half: int) -> Image.Image:
     acc = group_rgb(st)
     img = Image.new('RGB', (W, H), (10, 10, 14))
     d = ImageDraw.Draw(img)
-    what = f'{st.group} sounds' if not st.melodic() else 'Groups'
+    what = st.group if not mixer_groups(st) else 'GRP'    # V6v1b : titre court (avant la legende FX)
     # bandeau : couleur du groupe pour ses sons (Pad mode) ; neutre pour les groupes (chaque voie
     # a sa couleur, les pads montrent le groupe)
-    neutral = acc if not st.melodic() else (58, 58, 66)
+    neutral = acc if not mixer_groups(st) else (58, 58, 66)
     if half == 0:                                    # boutons 3 TRACKER, 4 PAN
-        header(d, '' if st.mix_fx else f"{'PAN' if st.mix_pan else 'MIXER'}  {what}", '', neutral)
-        keys = None if not st.melodic() else (34, 34, 40)
+        header(d, '' if st.mix_fx else f"{'PAN' if st.mix_pan else 'MIXER'} {what}", '', neutral)
+        keys = None if not mixer_groups(st) else (34, 34, 40)
         if st.mix_fx:                                # vue FX : 1 BYPASS, Shift = chaines entieres
             shifted = 'shift' in st.held
             softkey(d, st, 0, 'GRP OFF' if shifted else 'BYPASS', shifted and st.fx_off[st.fx_sel[0]], keys)
@@ -1264,15 +1275,18 @@ def draw_mixer(st: State, half: int) -> Image.Image:
     elif st.mix_fx:                                  # V6v1 : 5 ADD FX / REPLACE, 6 EDIT, 8 REMOVE
         if st.fxl is not None:
             return draw_fx_list(st)
-        keys = None if not st.melodic() else (34, 34, 40)
+        keys = None if not mixer_groups(st) else (34, 34, 40)
         header(d, '', '', neutral)
         e = st.fx[st.fx_sel[0]][st.fx_sel[1]]
         softkey(d, st, 0, 'REPLACE' if e else 'ADD FX', False, keys)
         if e:
             softkey(d, st, 1, 'EDIT', False, keys)
             softkey(d, st, 3, 'SURE?' if fx_remove_pending(st) else 'REMOVE', fx_remove_pending(st), keys)
+        softkey(d, st, 2, 'GROUPS', mixer_groups(st), keys)      # V6v1b
     else:
-        header(d, f'MASTER {st.master}', f'page {st.mixer_page + 1}/2   < >', neutral)
+        header(d, f'MASTER {st.master}', f'page {st.mixer_page + 1}/2 < >', neutral)
+        keys = None if not mixer_groups(st) else (34, 34, 40)
+        softkey(d, st, 2, 'GROUPS', mixer_groups(st), keys)      # V6v1b : 7 = sons / groupes
     if st.mix_fx:
         return draw_mixer_fx(st, half, img, d)
     chans = mixer_channels(st)[half * 4: half * 4 + 4]
@@ -1319,7 +1333,7 @@ def fx_channels(st: State) -> list:
     V6v1 : 3e page = le MASTER."""
     if st.mixer_page >= 2:
         return ['MASTER']
-    if not st.melodic():
+    if not mixer_groups(st):                         # V6v1b : bouton 7 GROUPS
         return [sound_chain(st.group, s) for s in range(1 + 8 * st.mixer_page, 9 + 8 * st.mixer_page)]
     return list(GROUPS[8 * st.mixer_page: 8 * st.mixer_page + 8])
 
@@ -2830,7 +2844,16 @@ def softkey_header(d: ImageDraw.ImageDraw, st: State, right: str) -> None:
 
 
 def left_header(d: ImageDraw.ImageDraw, st: State, title: str, right: str) -> None:
-    """Bandeau de l'ecran gauche avec l'etiquette TRACKER sous le bouton 3."""
+    """Bandeau de l'ecran gauche avec l'etiquette TRACKER sous le bouton 3 ; V6v1b : le titre
+    s'arrete avant la legende (KEYBOARD et CHORDS : le nom du mode est deja sur l'ecran droit)."""
+    for mode in ('KEYBOARD  ', 'CHORDS  '):
+        if title.startswith(mode):
+            title = title[len(mode):]
+    f = font(16)
+    if d.textlength(title, font=f) > 232:            # legende TRACKER a partir de x = 244
+        while title and d.textlength(title + '.', font=f) > 232:
+            title = title[:-1]
+        title = title.rstrip() + '.'
     header(d, title, right, group_rgb(st))
     softkey(d, st, 2, 'TRACKER', st.tracker16)
 
@@ -3855,6 +3878,10 @@ def _handle(st: State, ev: tuple) -> None:
                 open_settings(st)
             st.set_tab = 'MIDI'
             return
+        if st.mixer and not st.settings and name == 'screen_7':   # V6v1b : 7 GROUPS (sons / groupes)
+            st.mix_groups = not mixer_groups(st)
+            st.fx_remove_ask = None
+            return
         if st.mixer and not st.settings and name in ('screen_1', 'screen_2'):
             if st.mix_fx and 'shift' in st.held:     # V5d : Shift = toute la chaine
                 fx_toggle_chain(st, 'MASTER' if name == 'screen_2' else st.fx_sel[0])
@@ -4271,7 +4298,7 @@ def _handle(st: State, ev: tuple) -> None:
                 fx_list_move(st, st.fxl_knob.steps(ev[2]))
             return
         if st.mixer and st.mix_fx:                   # MIXER > FX : l'encodeur du groupe choisit son effet
-            n = st.mix_knobs[i].steps(ev[2])
+            n = st.fx_knobs[i].steps(ev[2])          # V6v1b : un cran = une case (avant : tres sensible)
             chans = fx_channels(st)                  # V6v1 : page MASTER = une seule voie
             if n and i < len(chans):
                 g = chans[i]
@@ -7704,6 +7731,7 @@ def available_buttons(st: State) -> set:
         on |= {'nav_prev', 'nav_next'}                 # < > : pages STEP ou pages du mixeur
     if st.mixer:
         on |= {'screen_2', 'screen_3', 'screen_4'}     # 2 FX, 3 TRACKER, 4 PAN
+        on.add('screen_7')                             # V6v1b : 7 GROUPS
         if st.mix_fx:
             on.add('screen_1')                         # 1 BYPASS
             if st.fxl is not None:                     # V6v1 : liste : 6 LOAD, 7 CANCEL seulement
@@ -7758,6 +7786,8 @@ def button_frame(st: State) -> bytes:
     active['browser'] = st.br_open                     # V6v
     if st.mixer and st.mix_fx and not st.settings:     # V6v1 : SURE? (REMOVE a confirmer) vif
         active.update(screen_5=False, screen_6=False, screen_7=False, screen_8=fx_remove_pending(st))
+    if st.mixer and not st.settings and st.fxl is None:  # V6v1b : 7 GROUPS vif = vue des groupes
+        active['screen_7'] = mixer_groups(st)
     if st.br_open and not st.settings:
         active.update(screen_5=st.prehear, screen_6=False, screen_7=False, screen_8=False)
     for name in available_buttons(st):

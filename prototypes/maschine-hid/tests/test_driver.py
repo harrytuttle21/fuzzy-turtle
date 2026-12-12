@@ -2170,5 +2170,119 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(st.toast[0], 'Settings of 1 effect(s) not saved')
         self.assertEqual(st.fx_dirty, {str(target)})
 
+    # ---- V6v1b : titres du mixeur, encodeurs de la vue FX, bouton 7 GROUPS, titre KEYBOARD
+    def header_title(self, draw):
+        """Le titre du bandeau (1er texte dessine) et sa largeur."""
+        texts = []
+        real = m.ImageDraw.ImageDraw.text
+        def spy(d, xy, text, *a, **k):
+            texts.append((xy, text, d.textlength(text, font=k.get('font'))))
+            return real(d, xy, text, *a, **k)
+        m.ImageDraw.ImageDraw.text = spy
+        try:
+            draw(self.st)
+        finally:
+            m.ImageDraw.ImageDraw.text = real
+        return [(t, w) for xy, t, w in texts if xy == (8, 4)][0]
+
+    def test_v6v1b_mixer_titles_short(self):
+        """Titre du mixeur avant la legende FX (x < 124) : MIXER A2, PAN A2, MIXER GRP, PAN GRP."""
+        st = self.st
+        st.group = 'A2'
+        press(st, 'mixer')
+        for pan, want in ((False, 'MIXER A2'), (True, 'PAN A2')):
+            st.mix_pan = pan
+            title, width = self.header_title(m.draw_left)
+            self.assertEqual(title, want)
+            self.assertLess(8 + width, 124)
+        press(st, 'screen_7')                         # vue des groupes
+        for pan, want in ((False, 'MIXER GRP'), (True, 'PAN GRP')):
+            st.mix_pan = pan
+            title, width = self.header_title(m.draw_left)
+            self.assertEqual(title, want)
+            self.assertLess(8 + width, 124)
+        m.draw_left(st).save(OUT / 'v6v1b_mixer_title.png')
+
+    def test_v6v1b_fx_knobs_one_notch_per_slot(self):
+        st = self.st
+        press(st, 'mixer')
+        press(st, 'screen_2')
+        st.fx_sel = ('A-01', 0)
+        m.handle(st, ('knob', 1, 10))                 # petit mouvement : rien
+        self.assertEqual(st.fx_sel, ('A-01', 0))
+        m.handle(st, ('knob', 1, 30))                 # un cran (40) : une case
+        self.assertEqual(st.fx_sel, ('A-01', 1))
+        m.handle(st, ('knob', 1, 80))                 # deux crans : deux cases
+        self.assertEqual(st.fx_sel, ('A-01', 3))
+        st.fx['A-01'][3] = {'file': '/x/a.fzplugin', 'bypass': False}
+        m.handle(st, ('button', 'shift', True))
+        m.handle(st, ('knob', 1, -20))                # Shift : deplacer, meme sensibilite
+        self.assertEqual(st.fx_sel, ('A-01', 3))
+        m.handle(st, ('knob', 1, -20))
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual((st.fx_sel, st.fx['A-01'][2]['file']), (('A-01', 2), '/x/a.fzplugin'))
+        press(st, 'screen_2')                         # volumes : vitesse inchangee
+        m.handle(st, ('knob', 1, 40))
+        self.assertEqual(st.sound_vol[('A', 1)], 110)
+
+    def test_v6v1b_groups_button(self):
+        """7 GROUPS dans les vues volumes, PAN et FX ; le mixeur se rouvre sur la derniere vue choisie,
+        meme apres un changement de mode ; liste des effets ouverte : 7 = CANCEL."""
+        st = self.st
+        slot7 = 1 + m.BUTTON_SLOTS['screen_7']
+        press(st, 'mixer')                            # Pad mode : les sons (comme avant)
+        self.assertEqual(m.mixer_channels(st)[0][1], ('sound', 'A', 1))
+        self.assertEqual(m.button_frame(st)[slot7], m.SCREEN_IDLE)
+        self.assertIn('GROUPS', self.drawn_texts(m.draw_right, st))
+        press(st, 'screen_7')
+        self.assertEqual([c[1][1] for c in m.mixer_channels(st)][:2], ['A', 'B'])
+        self.assertEqual(m.button_frame(st)[slot7], m.SCREEN_ACTIVE)
+        m.handle(st, ('knob', 2, 40))                 # encodeur 2 = groupe B
+        self.assertEqual(st.group_vol['B'], 110)
+        m.draw_right(st).save(OUT / 'v6v1b_mixer_groups_right.png')
+        press(st, 'mixer')
+        press(st, 'mixer')                            # rouvert : derniere vue choisie (groupes)
+        self.assertEqual(m.mixer_channels(st)[0][1][0], 'group')
+        press(st, 'screen_2')                         # vue FX : 7 aussi, voies = groupes
+        self.assertEqual(m.fx_channels(st)[:2], ['A', 'B'])
+        self.assertIn('GROUPS', self.drawn_texts(m.draw_right, st))
+        press(st, 'screen_7')
+        self.assertEqual(m.fx_channels(st)[:2], ['A-01', 'A-02'])
+        m.draw_right(st).save(OUT / 'v6v1b_fx_right.png')
+        press(st, 'screen_5')                         # liste ouverte : 7 = CANCEL, la vue ne change pas
+        self.assertIsNotNone(st.fxl)
+        press(st, 'screen_7')
+        self.assertIsNone(st.fxl)
+        self.assertEqual(m.fx_channels(st)[0], 'A-01')
+        press(st, 'mixer')
+        press(st, 'keyboard')                         # Keyboard : la derniere vue choisie reste (sons)
+        press(st, 'mixer')
+        self.assertEqual(m.mixer_channels(st)[0][1][0], 'sound')
+        st2 = m.State()                               # jamais choisi : comme le mode
+        press(st2, 'keyboard')
+        press(st2, 'mixer')
+        self.assertEqual(m.mixer_channels(st2)[0][1][0], 'group')
+
+    def test_v6v1b_keyboard_title_fits(self):
+        """Ecran gauche en Keyboard : la gamme sans le mot KEYBOARD (deja a droite), jamais sous TRACKER."""
+        st = self.st
+        press(st, 'keyboard')
+        st.trk_left = st.tracker16 = False
+        longest = None
+        for b, (_bank, types) in enumerate(m.BANKS):   # toutes les gammes, toutes les tonalites
+            for k in range(len(types)):
+                st.bank_idx, st.type_idx, st.root = b, k, 1
+                title, width = self.header_title(m.draw_left)
+                self.assertFalse(title.startswith('KEYBOARD'), title)
+                self.assertLessEqual(8 + width, 244, title)
+                if longest is None or len(types[k][0]) > longest[0]:
+                    longest = (len(types[k][0]), b, k)
+        st.bank_idx, st.type_idx = longest[1:]
+        m.draw_left(st).save(OUT / 'v6v1b_keyboard_title.png')
+        press(st, 'chords')                           # CHORDS : pareil
+        title, width = self.header_title(m.draw_left)
+        self.assertFalse(title.startswith('CHORDS'), title)
+        self.assertLessEqual(8 + width, 244, title)
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
