@@ -2930,6 +2930,28 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(m.cell_len(st.grid[0][st.sound - 1]), 2)
         self.assertIn('Shift + encoder 5: fine timing.  Shift + 8: pattern length.', self.drawn_texts(m.draw_right, st))
 
+    def test_v6y1_events_short_note_piece_no_crash(self):
+        """EVENTS : une note decalee qui deborde d'un poil sur le bord de la vue (fin d'une note en
+        retard au debut de la page, debut d'une note en retard au bord droit) ne fait plus planter le
+        pilote (avant : ValueError « x1 must be greater than or equal to x0 »), a tous les zooms."""
+        st = self.st
+        press(st, 'events')
+        st.length = 256
+        t = st.sound - 1
+        for zoom in m.PR_ZOOMS:
+            st.pr_zoom = zoom
+            for r, off in ((zoom - 1, 1), (zoom - 1, 3), (zoom - 1, 12), (2 * zoom - 1, 12), (zoom, -12)):
+                if r >= st.length:
+                    continue
+                st.grid[r][t] = m.make_cell(60, 100, 1, off)
+                for cursor in (0, min(zoom, st.length - 1)):
+                    st.cursor = cursor
+                    m.draw_left(st)                   # ne plante pas
+                st.grid[r][t] = None
+        st.pr_zoom, st.cursor = 32, 32                # le cas signale : derniere ligne de la 1re page
+        st.grid[31][t] = m.make_cell(60, 100, 1, 3)
+        m.draw_left(st).save(OUT / 'v6y1_events_short_piece.png')
+
     # ---- V6v8 : instruments sur un pad (.sfz, .sf2 / .sf3, .dspreset ; plugins instruments)
     def inst_files(self, folder):
         """GM.sf2 (Piano, Strings, kit Standard), One.sf2 (1 preset), Kit.sfz, Keys.sfz, Perc.dspreset."""

@@ -8343,7 +8343,9 @@ def draw_events(st: State, half: int) -> Image.Image:
                 y = y0 + (top - n) * rh
                 bright = 0.45 + 0.55 * c[1] / 127    # velocite = luminosite
                 sel = r == st.cursor
-                d.rectangle((x0 + a * cw + 1, y + 1, x0 + b * cw - 1, y + rh - 2),
+                left = x0 + a * cw + 1                   # V6y1 : un bout de note tres court (note decalee
+                right = max(left, x0 + b * cw - 1)       # au bord de la vue) : 1 pixel au moins (avant :
+                d.rectangle((left, y + 1, right, y + rh - 2),   # plantage « x1 must be greater... »)
                             fill='white' if sel else shade(acc, bright), outline=None)
         for k, label in enumerate(['Line', f'Zoom {cols}', 'View', 'Track']):
             d.text((k * 120 + 60 - d.textlength(label, font=font(12)) / 2, 252), label, font=font(12), fill=(170, 170, 170))
