@@ -150,7 +150,7 @@ quittant (la Maschine revient au logiciel NI sans debrancher).
 Necessite mk3_probe.py et mk3_screens.py dans le meme dossier ; pip install hidapi pillow.
 """
 from __future__ import annotations
-import argparse, errno, atexit, json, math, os, queue, random, signal, socket, struct, subprocess, sys, threading, time
+import argparse, errno, atexit, json, math, os, queue, random, re, signal, socket, struct, subprocess, sys, threading, time
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw
@@ -630,8 +630,10 @@ class State:
         self.sent_muted: dict = {}             # V5i : sons coupes deja envoyes au moteur
         self.sent_sound_volume: dict = {}      # 08/12 : volume des sons deja envoye au moteur
         self.next_volume_sync = 0.0
-        self.browse = None                     # PLUG-IN : liste ouverte ('kit' / 'synth' / None)
+        self.browse = None                     # PLUG-IN : liste ouverte ('kit' / 'synth' / 'plugin' / None)
         self.kit_sel = 0
+        self.inst_sel = 0                      # V6v8 : plugin instrument choisi dans la liste
+        self.inst_items: list = []             # V6v8 : plugins instruments de la liste (5 PLUGIN)
         self.synth_sel = 0
         self.synth: dict = {}                  # (groupe, son) -> synthe choisi (1-5, sinon : celui du pad)
         # V6v : navigateur de samples (BROWSER)
@@ -647,6 +649,7 @@ class State:
         self.br_last_dir = ''                  # dernier dossier (reglages du pilote)
         self.br_pins: list = []                # V6v3 : dossiers favoris (8 PIN), reglages du pilote
         self.br_kinds: list = []               # V6v3 : sorte de chaque racine affichee
+        self.br_presets = None                 # V6v8 : instruments d'un SoundFont {'file', 'items', 'sel'}
         self.prehear = True                    # bouton 5 PREHEAR (reglages du pilote)
         self.prehear_vol = 10                  # encodeur 6 : 0-100 % (0 = muet) ; V6v2 : 10 % au depart
         self.br_sounding = None                # V6v2 : son (groupe, son) dont la pre-ecoute peut encore jouer
@@ -1024,6 +1027,8 @@ class State:
         path = self.samples.get((g, s))
         if path and str(path).split('#')[0].lower().endswith('.fzplugin'):   # V6v5 : nom du plugin
             return plugin_label(str(path))
+        if path and is_instrument_file(path):        # V6v8 : instrument (preset, note d'un kit)
+            return instrument_label(str(path))
         if path:                                     # sample d'un kit
             return sample_label(path)
         synth = self.eff_synth(g, s)
@@ -2374,7 +2379,8 @@ def engine_listener(st: State, events: queue.Queue, running: threading.Event) ->
                 for k in [k for k in st.sp_latched if k[:2] == (g, args[1])]:
                     st.sp_latched.pop(k, None)
                 events.put(('redraw',))
-        elif addr == '/fuzzy/proto/fx/saved' and len(args) >= 4:     # V6v1 : reglages d'un effet ecrits
+        elif addr in ('/fuzzy/proto/fx/saved', '/fuzzy/proto/plugin/saved') and len(args) >= 4:
+            # V6v1 / V6v8 : reglages d'un effet ou d'un plugin instrument ecrits
             FX_SAVED[args[2]] = bool(args[3])
             FX_SAVED_EVENT.set()
         elif addr == '/fuzzy/proto/sample/error' and args:
@@ -3968,8 +3974,8 @@ def _handle(st: State, ev: tuple) -> None:
             st.plugin_sel.clear()
             st.browse = None
             return
-        if st.plugin_mode and not st.settings and name in ('screen_6', 'screen_7', 'screen_8'):
-            plugin_button(st, name)                  # 6 KIT / LOAD, 7 CANCEL, 8 SYNTH
+        if st.plugin_mode and not st.settings and name in ('screen_5', 'screen_6', 'screen_7', 'screen_8'):
+            plugin_button(st, name)                  # 5 PLUGIN, 6 KIT / LOAD, 7 CANCEL / EDIT, 8 SYNTH
             return
         if name == 'arranger':                       # ARRANGER : l'ordre des scenes (SONG)
             st.arranger_mode = not st.arranger_mode or st.mixer
@@ -5517,7 +5523,7 @@ def abs_path(path: str, folder: Path) -> str:
 
 
 def project_modified(st: State) -> bool:
-    return project_text(st) != st.saved_text or bool(st.fx_dirty)   # V6v1 : effet regle par EDIT
+    return project_text(st) != st.saved_text or bool(st.fx_dirty)   # V6v1 / V6v8 : plugin regle par EDIT
 
 
 def save_project(st: State) -> str:
@@ -5525,6 +5531,7 @@ def save_project(st: State) -> str:
     folder = project_folder(st.project_name)
     folder.mkdir(parents=True, exist_ok=True)
     fx_save_states(st, folder)                        # V6v1 : reglages des effets ouverts par EDIT
+    plugin_save_states(st, folder)                    # V6v8 : et des plugins instruments
     path = folder / 'project.json'
     text = project_text(st)
     if path.exists():
@@ -6060,15 +6067,51 @@ def browse_move(st: State, n: int) -> None:
         st.kit_sel = max(0, min(len(list_kits()) - 1, st.kit_sel + n))
     elif st.browse == 'synth':
         st.synth_sel = max(0, min(len(SYNTHS), st.synth_sel + n))      # + None
+    elif st.browse == 'plugin':                      # V6v8 : plugins instruments
+        st.inst_sel = max(0, min(len(st.inst_items) - 1, st.inst_sel + n))
 
 
 def plugin_button(st: State, name: str) -> None:
-    """PLUG-IN : 6 KIT (liste des kits ; 2e appui = LOAD), 8 SYNTH (liste des synthes ;
-    2e appui = LOAD), 7 CANCEL."""
+    """PLUG-IN : 5 PLUGIN (liste des plugins instruments ; 2e appui = LOAD, V6v8), 6 KIT (liste des
+    kits ; 2e appui = LOAD), 8 SYNTH (liste des synthes ; 2e appui = LOAD), 7 CANCEL ; sans liste
+    ouverte, 7 EDIT : fenetre du plugin du son choisi sur l'ordinateur (V6v8)."""
     now = time.monotonic()
     targets = plugin_targets(st)
-    if name == 'screen_7':                           # CANCEL
+    if name == 'screen_7' and st.browse is None:     # V6v8 : EDIT
+        key = plugin_sound_key(st)
+        if key:
+            sync_samples(st)                         # le plugin doit etre charge dans le moteur
+            SOUND.send('/fuzzy/proto/plugin/edit', GROUPS.index(key[0]), key[1])
+            st.fx_dirty.add(st.samples[key])         # ses reglages seront enregistres avec le projet
+            st.toast = (f'{plugin_label(st.samples[key])}: window on the computer', now + 2)
+    elif name == 'screen_7':                         # CANCEL
         st.browse = None
+    elif name == 'screen_5' and st.browse is None:   # V6v8 : ouvrir la liste des plugins instruments
+        st.inst_items = known_instruments()
+        if not st.inst_items:
+            st.toast = ('No instrument plugin: scan them in DAW Pulses (Settings > Plugins)', now + 3)
+            return
+        names = [p['name'] for p in st.inst_items]
+        cur = st.samples.get((st.group, targets[0]), '')
+        cur = fx_name(cur) if str(cur).lower().endswith('.fzplugin') else ''
+        st.inst_sel = names.index(cur) if cur in names else min(st.inst_sel, len(names) - 1)
+        st.browse = 'plugin'
+    elif name == 'screen_5' and st.browse == 'plugin':   # LOAD : un plugin par son choisi
+        if not st.inst_items:
+            st.browse = None
+            return
+        chosen = st.inst_items[min(st.inst_sel, len(st.inst_items) - 1)]
+        sound_undo_push(st, [(st.group, t) for t in targets], 'plugin')
+        try:
+            for snd in targets:
+                st.samples[(st.group, snd)] = new_fx_file(chosen)   # une instance par son
+                st.env[(st.group, snd)]['mode'] = 'ADSR'            # la note tient
+        except OSError as e:
+            st.toast = (f'Cannot create the plugin file ({e.strerror})', now + 3)
+            return
+        sync_samples(st)
+        st.browse = None
+        st.toast = (f"PLUGIN {chosen['name'].upper()}: PLAY IT WITH THE KEYBOARD"[:44], now + 2.5)
     elif name == 'screen_6' and st.browse is None:   # ouvrir la liste des kits
         kits = list_kits()
         if not kits:
@@ -6223,12 +6266,16 @@ def draw_plugin(st: State, half: int) -> Image.Image:
             items = [(kname, f'{len(kit_files(folder))} sounds') for kname, folder in list_kits()]
             sel, labels = st.kit_sel, ['', 'LOAD', 'CANCEL', '']
             hint = '4D wheel / encoder 5: choose.  Own kits: ~/Music/Fuzzy Kits'
+        elif st.browse == 'plugin':                  # V6v8 : plugins instruments
+            items = [(p['name'], short(f"{p['maker']} {p['format']}".strip(), 24)) for p in st.inst_items]
+            sel, labels = st.inst_sel, ['LOAD', '', 'CANCEL', '']
+            hint = 'LOAD: on the chosen sounds.  Settings: 7 EDIT, after LOAD'
         else:
             items = ([(name, 'drum' if k < 4 else 'notes') for k, name in enumerate(SYNTHS)]
                      + [('None', 'empty')])
             sel, labels = st.synth_sel, ['', '', 'CANCEL', 'LOAD']
             hint = '4D wheel / encoder 5: choose.  LOAD: on the chosen sounds'
-        keys(labels, 'KIT' if st.browse == 'kit' else 'SYNTH')
+        keys(labels, {'kit': 'KIT', 'plugin': ''}.get(st.browse, 'SYNTH'))
         top = max(0, min(sel - 4, len(items) - 9))
         for k, (iname, info) in enumerate(items[top:top + 9]):
             y = 34 + k * 21
@@ -6236,13 +6283,20 @@ def draw_plugin(st: State, half: int) -> Image.Image:
             if chosen:
                 d.rectangle((6, y - 1, W - 6, y + 18), fill=acc)
             ink = 'black' if chosen else 'white'
+            if st.browse == 'plugin':                # V6v8 : fabricant et format a droite
+                d.text((12, y), short(iname, 26), font=font(14), fill=ink)
+                d.text((W - 12 - d.textlength(info, font=font(12)), y + 1), info, font=font(12),
+                       fill=ink if chosen else (150, 150, 150))
+                continue
             d.text((12, y), short(iname, 40), font=font(14), fill=ink)
             d.text((W - 80, y), info, font=font(12), fill=ink if chosen else (150, 150, 150))
         if not items:
             d.text((12, 40), 'Nothing found.', font=font(14), fill='white')
+        if st.browse == 'plugin' and items:
+            d.text((12, 234), f'{sel + 1} / {len(items)} instrument plugins', font=font(11), fill=(140, 140, 140))
         d.text((12, 250), hint, font=font(11), fill=(140, 140, 140))
         return img
-    keys(['', 'KIT', '', 'SYNTH'], 'SOUND')
+    keys(['PLUGIN', 'KIT', 'EDIT' if plugin_sound_key(st) else '', 'SYNTH'], '')   # V6v8 : 5 PLUGIN, 7 EDIT
     names = ', '.join(f'{s:02d}' for s in targets)
     d.text((12, 34), short('Sounds: ' + names, 52), font=font(14), fill='white')
     def one(values, fmt):                            # une valeur, ou « mixed » (sons differents)
@@ -6255,8 +6309,13 @@ def draw_plugin(st: State, half: int) -> Image.Image:
     src = st.samples.get((st.group, targets[0]))
     eff = st.eff_synth(st.group, targets[0])
     synth = SYNTHS[eff - 1] if eff else 'none (empty sound)'
-    d.text((12, 150), short(('Sample: ' + Path(src).name) if src else f'Synth: {synth}', 52),
-           font=font(13), fill='white')
+    if src and str(src).lower().endswith('.fzplugin'):     # V6v8 : plugin instrument
+        what = f'Plugin: {plugin_label(src)}'
+    elif src and is_instrument_file(src):                  # V6v8 : instrument (.sfz, .sf2...)
+        what = f'Instrument: {instrument_label(src)}'
+    else:
+        what = ('Sample: ' + Path(src).name) if src else f'Synth: {synth}'
+    d.text((12, 150), short(what, 52), font=font(13), fill='white')
     if st.kit_names[st.group]:
         d.text((12, 168), short(f'Kit on group {st.group}: {st.kit_names[st.group]}', 52),
                font=font(12), fill=(170, 170, 170))
@@ -6264,7 +6323,7 @@ def draw_plugin(st: State, half: int) -> Image.Image:
              'then fades out with the release.',
              'AUDIO: long file played whole. AUDIO-SP: press = on / off.',
              'SELECT + pads: several sounds at once.',
-             'KIT: 16 samples on the pads.  SYNTH: a synth sound.']
+             'PLUGIN: instrument plugin.  KIT: 16 samples.  SYNTH: synth.']
     for k, line in enumerate(lines):
         d.text((12, 192 + k * 15), line, font=font(12), fill=(170, 170, 170))
     return img
@@ -6375,7 +6434,8 @@ def browser_list(st: State) -> None:
         try:
             entries = [e for e in st.br_dir.iterdir() if not e.name.startswith('.')]
             dirs = sorted((e for e in entries if e.is_dir()), key=lambda e: e.name.lower())
-            files = sorted((e for e in entries if e.is_file() and e.suffix.lower() in AUDIO_EXT),
+            files = sorted((e for e in entries if e.is_file()
+                            and (e.suffix.lower() in AUDIO_EXT or e.suffix.lower() in INST_FILE_EXT)),
                            key=lambda e: e.name.lower())
             st.br_items = [(e.name, e, True) for e in dirs] + [(e.name, e, False) for e in files]
         except OSError:
@@ -6471,6 +6531,7 @@ def browser_close(st: State) -> None:
     browser_cut(st)                                  # V6v2
     browser_undo_trial(st)
     st.br_open = False
+    st.br_presets = None                             # V6v8
     st.br_due = st.br_play_at = None
     st.br_last_dir = str(st.br_dir) if st.br_dir is not None else ''
     save_settings(st)
@@ -6483,13 +6544,17 @@ def browser_item(st: State):
 def browser_schedule(st: State) -> None:
     """Un fichier vient d'etre choisi : essai dans BROWSER_TRY_DELAY (pre-ecoute en marche)."""
     item = browser_item(st)
-    if item and not item[2] and st.prehear and st.prehear_vol > 0:
+    if (item and not item[2] and st.prehear and st.prehear_vol > 0
+            and not is_instrument_file(item[1])):    # V6v8 : pas d'essai d'un instrument (long a charger)
         st.br_due = (item[1], time.monotonic() + BROWSER_TRY_DELAY)
     else:
         st.br_due = None
 
 
 def browser_move(st: State, n: int) -> None:
+    if st.br_presets is not None:                    # V6v8 : liste des instruments d'un SoundFont
+        browser_presets_move(st, n)
+        return
     if not n or not st.br_items:
         return
     sel = max(0, min(len(st.br_items) - 1, st.br_sel + n))
@@ -6548,6 +6613,12 @@ def browser_load(st: State) -> None:
     if not item or item[2]:
         st.toast = ('Choose an audio file', time.monotonic() + 1.5)
         return
+    if is_instrument_file(item[1]):                  # V6v8 : instrument (Shift + LOAD : kit)
+        if is_soundfont(item[1]):
+            browser_presets_open(st, item[1])
+        else:
+            browser_instrument_load(st, str(item[1]))
+        return
     key = st.br_target
     before = sound_state(st, key)                    # V6v7 : Undo (le son d'avant l'essai)
     if key in st.br_trial:
@@ -6585,6 +6656,20 @@ def browser_save(st: State) -> None:
 
 def browser_button(st: State, name: str) -> bool:
     """Boutons pendant que le navigateur est ouvert ; True si le bouton est pris."""
+    if st.br_presets is not None:                    # V6v8 : instruments d'un SoundFont
+        pl = st.br_presets
+        if name == 'screen_6' and pl['items']:       # LOAD (Shift + LOAD : kit)
+            b, prog, _n = pl['items'][pl['sel']]
+            browser_instrument_load(st, f"{pl['file']}#preset={b}:{prog}")
+        elif name in ('screen_7', 'nav_left', 'nav_prev'):   # CANCEL / retour : la liste des fichiers
+            st.br_presets = None
+        elif name in ('nav_up', 'nav_down'):
+            browser_move(st, 1 if name == 'nav_down' else -1)
+        elif name == 'file' and 'shift' in st.held:
+            browser_save(st)
+        else:
+            return name.startswith(('screen_', 'nav_'))
+        return True
     if name == 'screen_5':                           # PREHEAR marche / arret
         st.prehear = not st.prehear
         st.br_due = None
@@ -6709,13 +6794,22 @@ def draw_browser(st: State, half: int) -> Image.Image:
             name = f'{pad:02d} {st.sound_name(pad)}'
             d.text((x + 55 - d.textlength(name, font=font(12)) / 2, y + 5), name, font=font(12), fill=ink)
             src = st.samples.get((g, pad))
-            info = ('TRY ' if (g, pad) in st.br_trial else '') + (Path(src).stem if src else
-                                                                  ('synth' if st.instrument(g, pad) else '-'))
+            if src and str(src).lower().endswith('.fzplugin'):   # V6v8 : plugin, fichier de l'instrument
+                what = 'plugin'
+            elif src and is_instrument_file(src):
+                what = Path(str(src).split('#')[0]).name
+            else:
+                what = Path(src).stem if src else ('synth' if st.instrument(g, pad) else '-')
+            info = ('TRY ' if (g, pad) in st.br_trial else '') + what
             d.text((x + 55 - d.textlength(short(info, 14), font=font(12)) / 2, y + 26), short(info, 14),
                    font=font(12), fill=ink if chosen else (170, 170, 170))
             draw_shift_tags(st, d, x, y, pad, chosen, acc)   # V6v7 : Shift tenu
         hint = 'Pads: choose the sound' if not st.melodic() else 'SELECT + pad: choose the sound'
         d.text((12, 244), hint, font=font(12), fill=(170, 170, 170))
+        toast_box(st, d, acc)
+        return img
+    if st.br_presets is not None:                    # V6v8 : instruments d'un SoundFont
+        draw_browser_presets(st, d, acc)
         toast_box(st, d, acc)
         return img
     softkey(d, st, 0, 'PREHEAR', st.prehear)
@@ -6743,23 +6837,635 @@ def draw_browser(st: State, half: int) -> Image.Image:
             kind = st.br_kinds[top + k] if top + k < len(st.br_kinds) else ''
             info = {'pinned': 'pinned', 'disk': 'disk'}.get(kind, 'folder')
         else:
-            info = 'folder' if is_dir else p.suffix[1:].upper()
+            info = 'folder' if is_dir else 'INST' if is_instrument_file(p) else p.suffix[1:].upper()
         d.text((W - 70, y), info, font=font(12), fill=ink if chosen else (150, 150, 150))
     if st.br_error:
         d.text((12, 60), st.br_error, font=font(14), fill=(230, 90, 90))
     elif not items:
-        d.text((12, 60), 'No folder found.' if st.br_dir is None else 'No audio file here.',
+        d.text((12, 60), 'No folder found.' if st.br_dir is None else 'No audio file or instrument here.',
                font=font(14), fill='white')
     vol = 'muted' if st.prehear_vol == 0 else f'{st.prehear_vol} %'
     for k, t in enumerate(['Choose', f'Prehear {vol}', '', '']):
         if t:
             d.text((k * 120 + 60 - d.textlength(t, font=font(12)) / 2, 252), t, font=font(12),
                    fill=(170, 170, 170))
-    d.text((12, 222), '4D: turn / up-down choose, right / click open', font=font(11),
-           fill=(140, 140, 140))
+    sel_item = browser_item(st)
+    if sel_item and not sel_item[2] and is_instrument_file(sel_item[1]):   # V6v8 : instrument choisi
+        hint = ('Instrument: LOAD lists its sounds (Shift: drum kit)' if is_soundfont(sel_item[1])
+                else 'Instrument: LOAD one sound, Shift + LOAD drum kit')
+        d.text((12, 222), hint, font=font(11), fill=(200, 200, 140))
+    else:
+        d.text((12, 222), '4D: turn / up-down choose, right / click open', font=font(11),
+               fill=(140, 140, 140))
     d.text((12, 236), '4D left or <: back.  Shift + <: roots', font=font(11), fill=(140, 140, 140))
     toast_box(st, d, acc)
     return img
+
+
+# --- V6v8 : instruments sur un pad (.sfz, .sf2 / .sf3, .dspreset ; plugins instruments) ---------
+# Lecture des fichiers comme fzinst (libs/fuzzy-core/include/fuzzy/instrument_format.h) : seulement
+# ce qu'il faut au pilote (nom, notes ou il y a un sample, relachement, presets d'un SoundFont).
+INST_FILE_EXT = ('.sfz', '.dspreset', '.sf2', '.sf3')       # instruments (fichiers) du navigateur
+_inst_cache: dict = {}                                       # chemin -> infos (fichier deja lu)
+_APP_NOTES = ('C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B')
+
+
+def app_note_name(n: int) -> str:
+    """Nom d'une note comme DAW Pulses (session::noteName) : 36 -> C2."""
+    return f'{_APP_NOTES[n % 12]}{n // 12 - 1}'
+
+
+def is_instrument_file(path) -> bool:
+    return str(path).split('#')[0].lower().endswith(INST_FILE_EXT)
+
+
+def is_soundfont(path) -> bool:
+    return str(path).split('#')[0].lower().endswith(('.sf2', '.sf3'))
+
+
+def _note_value(text: str, fallback: int) -> int:
+    """Note : nombre (60) ou nom (c4, C#4, db4 ; c4 = 60), comme fzinst::noteValue."""
+    t = str(text).strip().lower()
+    if not t:
+        return fallback
+    if t[0].isdigit() or t[0] == '-':
+        try:
+            return max(-1, min(127, int(t)))
+        except ValueError:
+            m = re.match(r'-?\d+', t)
+            return max(-1, min(127, int(m.group()))) if m else fallback
+    base = {'c': 0, 'd': 2, 'e': 4, 'f': 5, 'g': 7, 'a': 9, 'b': 11}.get(t[0])
+    if base is None:
+        return fallback
+    i = 1
+    if i < len(t) and t[i] == '#':
+        base, i = base + 1, i + 1
+    elif i + 1 < len(t) and t[i] == 'b' and (t[i + 1].isdigit() or t[i + 1] == '-'):
+        base, i = base - 1, i + 1
+    m = re.match(r'-?\d+', t[i:])
+    return max(0, min(127, base + 12 * (int(m.group()) + 1))) if m else fallback
+
+
+def _number(text, fallback: float) -> float:
+    m = re.match(r'\s*[-+]?(\d+\.?\d*|\.\d+)([eE][-+]?\d+)?', str(text))
+    return float(m.group()) if m else fallback
+
+
+def _sfz_text(file: Path, depth: int, defines: dict) -> str:
+    if depth > 8:
+        return ''
+    try:
+        raw = file.read_bytes().decode('utf-8', 'replace')
+    except OSError:
+        return ''
+    raw = re.sub(r'/\*.*?\*/', '', raw, flags=re.S)
+    raw = re.sub(r'//[^\n]*', '', raw)
+    out = []
+    for line in raw.split('\n'):
+        t = line.strip()
+        if t.startswith('#define'):
+            parts = t[7:].split(None, 1)
+            if parts:
+                defines[parts[0]] = parts[1].strip() if len(parts) > 1 else ''
+            continue
+        if t.startswith('#include'):
+            a, b = t.find('"'), t.rfind('"')
+            if a >= 0 and b > a:
+                inc = t[a + 1:b].replace('\\', '/')
+                out.append(_sfz_text(file.parent / inc, depth + 1, defines))
+            continue
+        for name in sorted(defines):                 # comme la map triee de fzinst
+            line = line.replace(name, defines[name])
+        out.append(line)
+    return '\n'.join(out)
+
+
+def _read_sfz(file: Path) -> dict:
+    info = {'name': file.stem, 'zones': [], 'release': -1.0, 'error': ''}
+    text = _sfz_text(file, 0, {})
+    if not text:
+        info['error'] = 'cannot read the file'
+        return info
+    control, glob, master, group, region = {}, {}, {}, {}, {}
+    scope, regions = '', []
+    tables = {'control': control, 'global': glob, 'master': master, 'group': group, 'region': region}
+
+    def flush():
+        if scope == 'region':
+            regions.append({**glob, **master, **group, **region})
+    i, n = 0, len(text)
+    is_name = lambda c: c.isalnum() or c == '_'
+    while i < n:
+        c = text[i]
+        if c.isspace():
+            i += 1
+            continue
+        if c == '<':
+            e = text.find('>', i)
+            if e < 0:
+                break
+            flush()
+            scope = text[i + 1:e].strip().lower()
+            if scope == 'region':
+                region.clear()
+            elif scope == 'group':
+                group.clear()
+            elif scope == 'master':
+                master.clear()
+                group.clear()
+            elif scope == 'global':
+                glob.clear()
+                master.clear()
+                group.clear()
+            i = e + 1
+            continue
+        a = i
+        while i < n and is_name(text[i]):
+            i += 1
+        if i >= n or text[i] != '=' or i == a:
+            while i < n and text[i] not in '\n<':
+                i += 1
+            continue
+        key = text[a:i].lower()
+        i += 1
+        v = end = i
+        while end < n and text[end] not in '\n\r<':
+            if text[end].isspace():
+                k = end
+                while k < n and text[k] in ' \t':
+                    k += 1
+                m = k
+                while m < n and is_name(text[m]):
+                    m += 1
+                if m > k and m < n and text[m] == '=':
+                    break
+            end += 1
+        if scope in tables:
+            tables[scope][key] = text[v:end].strip()
+        i = end
+    flush()
+    cc_default = {}
+    for k, v in control.items():
+        if k.startswith('set_cc'):
+            m = re.match(r'\d+', k[6:])
+            cc_default[int(m.group()) if m else 0] = _number(v, 0)
+    sw_default = -1
+    for r in regions:
+        if 'sw_default' in r:
+            sw_default = _note_value(r['sw_default'], -1)
+    if sw_default < 0:
+        for r in regions:
+            if 'sw_last' in r:
+                v = _note_value(r['sw_last'], -1)
+                sw_default = v if sw_default < 0 else min(sw_default, _note_value(r['sw_last'], 127))
+    for r in regions:
+        sample = r.get('sample', '')
+        if not sample or sample.startswith('*') or r.get('trigger', '').lower() == 'release':
+            continue
+        if 'sw_last' in r and _note_value(r['sw_last'], -1) != sw_default:
+            continue
+        ok = True
+        for k, v in r.items():
+            lo, hi = k.startswith('locc'), k.startswith('hicc')
+            if not lo and not hi:
+                continue
+            m = re.match(r'\d+', k[4:])
+            now = cc_default.get(int(m.group()) if m else 0, 0)
+            if (lo and now < _number(v, 0)) or (hi and now > _number(v, 127)):
+                ok = False
+        if not ok:
+            continue
+        lokey = hikey = 0
+        if 'key' in r:
+            lokey = hikey = _note_value(r['key'], 60)
+        else:
+            hikey = 127
+        lokey = _note_value(r.get('lokey', ''), lokey)
+        hikey = _note_value(r.get('hikey', ''), hikey if 'key' in r else 127)
+        if lokey < 0 or hikey < 0:
+            continue
+        if 'end' in r and int(_number(r['end'], -1)) < 0:
+            continue                                  # end=-1 : region muette
+        info['zones'].append((lokey, hikey))
+        if info['release'] < 0 and 'ampeg_release' in r:
+            info['release'] = _number(r['ampeg_release'], -1)
+    if not info['zones']:
+        info['error'] = 'no playable sample in this file'
+    return info
+
+
+def _xml_decode(s: str) -> str:
+    for e, c in (('&apos;', "'"), ('&quot;', '"'), ('&lt;', '<'), ('&gt;', '>'), ('&amp;', '&')):
+        s = s.replace(e, c)
+    return s
+
+
+def _read_decent(file: Path) -> dict:
+    info = {'name': file.stem, 'zones': [], 'release': -1.0, 'error': ''}
+    try:
+        text = file.read_bytes().decode('utf-8', 'replace')
+    except OSError:
+        info['error'] = 'cannot read the file'
+        return info
+    stack = []
+    i = text.find('<')
+    while i >= 0:
+        if text.startswith('<!--', i):
+            i = text.find('-->', i)
+            if i < 0:
+                break
+            i = text.find('<', i + 1)
+            continue
+        if text.startswith('<?', i):
+            i = text.find('<', i + 1)
+            continue
+        e = text.find('>', i)
+        if e < 0:
+            break
+        tag = text[i + 1:e]
+        i = text.find('<', i + 1)
+        if tag.startswith('/'):
+            name = tag[1:].strip().lower()
+            if stack and stack[-1][0] == name:
+                stack.pop()
+            continue
+        closed = tag.endswith('/')
+        if closed:
+            tag = tag[:-1]
+        m = re.match(r'\S*', tag)
+        name = m.group().lower()
+        attrs = {k: _xml_decode(v1 if q1 else v2)
+                 for k, q1, v1, q2, v2 in re.findall(r"""([^\s=]+)\s*=\s*(?:(")([^"]*)"|(')([^']*)')""", tag[m.end():])}
+        if name in ('groups', 'group'):
+            if not closed:
+                stack.append((name, attrs))
+            continue
+        if name != 'sample' or not any(s[0] == 'groups' for s in stack):
+            continue
+        all_: dict = {}
+        for tag_name, a in stack:
+            all_.update({k: v for k, v in a.items() if k not in ('volume', 'tuning')})
+            if tag_name == 'group' and a.get('enabled', '').lower() == 'false':
+                all_['__off'] = '1'
+        all_.update({k: v for k, v in attrs.items() if k not in ('volume', 'tuning')})
+        if '__off' in all_ or 'path' not in all_:
+            continue
+        ok = True
+        for k, v in all_.items():
+            lk = k.lower()
+            if (lk.startswith('locc') and 0 < _number(v, 0)) or (lk.startswith('hicc') and 0 > _number(v, 127)):
+                ok = False
+        if not ok or all_.get('trigger', '').lower() == 'release':
+            continue
+        info['zones'].append((_note_value(all_.get('loNote', '0'), 0), _note_value(all_.get('hiNote', '127'), 127)))
+        if info['release'] < 0 and 'release' in all_:
+            info['release'] = _number(all_['release'], -1)
+    if not info['zones']:
+        info['error'] = 'no playable sample in this file'
+    return info
+
+
+def _read_sf2(file: Path) -> dict | None:
+    """SoundFont : presets, sacs (bags) et generateurs ; None si le fichier n'est pas lisible."""
+    import struct
+    try:
+        fh = file.open('rb')
+    except OSError:
+        return None
+    with fh:
+        head = fh.read(12)
+        if len(head) < 12 or head[:4] != b'RIFF' or head[8:12] != b'sfbk':
+            return None
+        pdta, smpl = b'', False
+        while True:                                  # sans lire le chunk smpl (souvent des centaines de Mo)
+            ch = fh.read(8)
+            if len(ch) < 8:
+                break
+            cid, size = ch[:4], struct.unpack('<I', ch[4:])[0]
+            body = fh.tell()
+            if cid == b'LIST':
+                kind = fh.read(4)
+                if kind == b'sdta':
+                    p = body + 4
+                    while p + 8 <= body + size:
+                        fh.seek(p)
+                        c = fh.read(8)
+                        if len(c) < 8:
+                            break
+                        s2 = struct.unpack('<I', c[4:])[0]
+                        smpl = smpl or c[:4] == b'smpl'
+                        p += 8 + s2 + (s2 & 1)
+                elif kind == b'pdta':
+                    pdta = fh.read(size - 4)
+            fh.seek(body + size + (size & 1))
+    chunks, p = {}, 0
+    while p + 8 <= len(pdta):
+        sz = struct.unpack('<I', pdta[p + 4:p + 8])[0]
+        chunks[pdta[p:p + 4].decode('latin-1')] = (p + 8, sz)
+        p += 8 + sz + (sz & 1)
+    for cid in ('phdr', 'pbag', 'pgen', 'inst', 'ibag', 'igen', 'shdr'):
+        if cid not in chunks or sum(chunks[cid]) > len(pdta):
+            return None
+    u16 = lambda at: struct.unpack('<H', pdta[at:at + 2])[0]
+
+    def name(at):
+        return pdta[at:at + 20].split(b'\0')[0].decode('latin-1').strip()
+
+    def gens(gen_id, a, b):
+        at, sz = chunks[gen_id]
+        out = []
+        for k in range(a, b):
+            if (k + 1) * 4 > sz:
+                break
+            op, am = u16(at + k * 4), u16(at + k * 4 + 2)
+            out.append((op, am if op in (43, 44) else struct.unpack('<h', pdta[at + k * 4 + 2:at + k * 4 + 4])[0]))
+        return out
+
+    def bags(bag_id, gen_id):
+        at, sz = chunks[bag_id]
+        n = sz // 4
+        return [gens(gen_id, u16(at + k * 4), u16(at + (k + 1) * 4)) for k in range(n - 1)]
+    at, sz = chunks['phdr']
+    presets = [(name(at + k * 38), u16(at + k * 38 + 24), u16(at + k * 38 + 22), u16(at + k * 38 + 20))
+               for k in range(sz // 38)]            # (nom, premier sac, banque, numero)
+    at, sz = chunks['inst']
+    insts = [(name(at + k * 22), u16(at + k * 22 + 20)) for k in range(sz // 22)]
+    at, sz = chunks['shdr']
+    samples = [(u16(at + k * 46 + 42), u16(at + k * 46 + 44)) for k in range(sz // 46)]   # (lien, type)
+    if not smpl or len(presets) <= 1:
+        return None
+    return {'presets': presets, 'insts': insts, 'samples': samples,
+            'pbags': bags('pbag', 'pgen'), 'ibags': bags('ibag', 'igen')}
+
+
+def soundfont_presets(path) -> list:
+    """[(banque, numero, nom)] tries (comme fzinst::listPresets) ; [] si illisible."""
+    sf = _read_sf2(Path(str(path).split('#')[0]))
+    if not sf:
+        return []
+    return sorted(((b, prog, n) for n, _i, b, prog in sf['presets'][:-1]), key=lambda x: (x[0], x[1]))
+
+
+def _read_sf2_preset(path: str) -> dict:
+    file = Path(path.split('#')[0])
+    info = {'name': file.stem, 'zones': [], 'release': -1.0, 'error': ''}
+    sf = _read_sf2(file)
+    if not sf:
+        info['error'] = 'not a readable SoundFont'
+        return info
+    bank = program = -1
+    m = re.search(r'#preset=(\d+):(\d+)', path)
+    if m:
+        bank, program = int(m.group(1)), int(m.group(2))
+    presets = sf['presets']
+    which = -1
+    for k in range(len(presets) - 1):
+        if ((bank < 0 and (which < 0 or presets[k][2:] < presets[which][2:]))
+                or (presets[k][2] == bank and presets[k][3] == program)):
+            which = k
+    if which < 0:
+        info['error'] = 'preset not found in this SoundFont'
+        return info
+    info['name'] = presets[which][0]
+    find = lambda g, op, fb: next((a for o, a in g if o == op), fb)
+    has = lambda g, op: any(o == op for o, _a in g)
+
+    def merged(base, over):
+        out = dict(base)
+        out.update(dict(over))
+        return list(out.items())
+    p_first, p_last = presets[which][1], presets[which + 1][1]
+    p_global = []
+    for pb in range(p_first, min(p_last, len(sf['pbags']))):
+        pz = sf['pbags'][pb]
+        if not has(pz, 41):
+            if pb == p_first:
+                p_global = pz
+            continue
+        pg = merged(p_global, pz)
+        ii = find(pg, 41, -1)
+        if ii < 0 or ii + 1 >= len(sf['insts']):
+            continue
+        pkr, pvr = find(pg, 43, 127 << 8), find(pg, 44, 127 << 8)
+        i_first, i_last = sf['insts'][ii][1], sf['insts'][ii + 1][1]
+        i_global = []
+        for ib in range(i_first, min(i_last, len(sf['ibags']))):
+            iz = sf['ibags'][ib]
+            if not has(iz, 53):
+                if ib == i_first:
+                    i_global = iz
+                continue
+            g = merged(i_global, iz)
+            si = find(g, 53, -1)
+            if si < 0 or si >= len(sf['samples']):
+                continue
+            link, kind = sf['samples'][si]
+            if (kind & 0x7FFF & ~0x10) == 2 and link < len(sf['samples']):
+                continue                             # canal droit : lu avec le gauche
+            ikr, ivr = find(g, 43, 127 << 8), find(g, 44, 127 << 8)
+            lokey, hikey = max(ikr & 255, pkr & 255), min(ikr >> 8, pkr >> 8)
+            lovel, hivel = max(1, ivr & 255, pvr & 255), min(ivr >> 8, pvr >> 8)
+            if lokey > hikey or lovel > hivel:
+                continue
+            info['zones'].append((lokey, hikey))
+            if info['release'] < 0:
+                info['release'] = 2.0 ** (find(g, 38, -12000) / 1200.0)
+    if not info['zones']:
+        info['error'] = 'this preset has no playable sample'
+    return info
+
+
+def instrument_info(path) -> dict:
+    """{'name', 'keys' (notes avec un sample), 'release' (s, -1 : non precise), 'error'} d'un
+    instrument (sans « #key= ») ; garde en memoire tant que le fichier ne change pas."""
+    path = str(path).split('#key=')[0]
+    file = Path(path.split('#')[0])
+    try:
+        stamp = file.stat().st_mtime
+    except OSError:
+        stamp = None
+    hit = _inst_cache.get(path)
+    if hit and hit[0] == stamp:
+        return hit[1]
+    low = file.name.lower()
+    if stamp is None:
+        info = {'name': file.stem, 'zones': [], 'release': -1.0, 'error': 'cannot read the file'}
+    elif low.endswith(('.sf2', '.sf3')):
+        info = _read_sf2_preset(path)
+    elif low.endswith('.dspreset'):
+        info = _read_decent(file)
+    else:
+        info = _read_sfz(file)
+    keys = set()
+    for lo, hi in info.pop('zones'):
+        keys.update(range(max(0, lo), min(127, hi) + 1))
+    info['keys'] = sorted(keys)
+    _inst_cache[path] = (stamp, info)
+    return info
+
+
+def instrument_label(path: str) -> str:
+    """Nom d'un son instrument, comme padName de DAW Pulses : nom du fichier, du preset d'un
+    SoundFont, et la note pour un pad de kit (« C2 Standard ») ; 16 lettres au plus."""
+    name = Path(path.split('#')[0]).stem
+    if '#preset=' in path:
+        name = instrument_info(path).get('name') or name
+    m = re.search(r'#key=(\d+)', path)
+    return (f'{app_note_name(int(m.group(1)))} {name}' if m else name)[:16]
+
+
+def instrument_release_ms(info: dict) -> int:
+    """Relachement d'un son melodique, comme l'Import Instrument de DAW Pulses (300 ms par defaut)."""
+    rel = info.get('release', -1)
+    return max(20, min(5000, round(rel * 1000))) if rel > 0 else 300
+
+
+def kit_first_note(keys: list) -> int:
+    """Note du pad 1 d'un kit : C2 (36) si l'instrument en a une, sinon sa premiere note."""
+    return 36 if 36 in keys else keys[0]
+
+
+def load_instrument(st: State, key: tuple, path: str, kit: bool) -> None:
+    """Pose un instrument : un son melodique sur `key` (joue au clavier, la note tient), ou un kit
+    (une note par pad sur les 16 pads du groupe ; un pad sans sample reste tel quel)."""
+    now = time.monotonic()
+    info = instrument_info(path)
+    if info['error'] or not info['keys']:
+        st.toast = (f"{short(Path(path.split('#')[0]).name, 20)}: {info['error'] or 'no sample'}", now + 3)
+        return
+    name = info['name'].upper()
+    g = key[0]
+    if not kit:
+        sound_undo_push(st, [key], f'instrument {g} {key[1]:02d}')
+        st.samples[key] = path
+        st.env[key]['mode'] = 'ADSR'                 # la note tient tant que le pad est enfonce
+        st.env[key]['release'] = instrument_release_ms(info)
+        sync_samples(st)
+        st.toast = (f'INSTRUMENT {name}: PLAY IT WITH THE KEYBOARD'[:44], now + 2.5)
+        return
+    first = kit_first_note(info['keys'])
+    sound_undo_push(st, [(g, p) for p in range(1, 17)], f'drum kit {g}')
+    placed = 0
+    for p in range(1, 17):
+        note = first + p - 1
+        if note not in info['keys']:
+            continue                                 # pas de sample sur cette note : pad laisse tel quel
+        st.samples[(g, p)] = f'{path}#key={note}'
+        st.env[(g, p)]['mode'] = 'ONE-SHOT'
+        placed += 1
+    sync_samples(st)
+    st.toast = (f'KIT {name}: {placed} PADS (PAD 1 = {app_note_name(first)})'[:44], now + 2.5)
+
+
+def known_instruments() -> list:
+    """Plugins instruments de plugins.xml, filtres comme Load Instrument Plugin de DAW Pulses."""
+    return known_plugins(instrument=True)
+
+
+def plugin_sound_key(st: State):
+    """Le son choisi porte un plugin instrument (.fzplugin) ? -> (groupe, son), sinon None."""
+    key = (st.group, plugin_targets(st)[0])
+    path = st.samples.get(key, '')
+    return key if str(path).lower().endswith('.fzplugin') else None
+
+
+def plugin_save_states(st: State, folder: Path) -> int:
+    """Avant d'enregistrer le projet : les plugins instruments ouverts par EDIT ecrivent leurs
+    reglages dans NOM.fuzzy/plugins/A-05.fzplugin (comme DAW Pulses). Renvoie le nombre d'echecs."""
+    todo = {}
+    for key, path in st.samples.items():
+        if (str(path).lower().endswith('.fzplugin') and path in st.fx_dirty
+                and st.sent_samples.get(key, ('',))[0] == path):
+            todo[str(folder / 'plugins' / f'{key[0]}-{key[1]:02d}.fzplugin')] = (key, path)
+    if not todo:
+        return 0
+    (folder / 'plugins').mkdir(parents=True, exist_ok=True)
+    for target, (key, _old) in todo.items():
+        FX_SAVED.pop(target, None)
+        SOUND.send('/fuzzy/proto/plugin/save', GROUPS.index(key[0]), key[1], target)
+    for _ in range(int(FX_SAVE_TIMEOUT / 0.05)):    # attente des reponses (/fuzzy/proto/plugin/saved)
+        if all(t in FX_SAVED for t in todo):
+            break
+        FX_SAVED_EVENT.wait(0.05)
+        FX_SAVED_EVENT.clear()
+    failed = 0
+    for target, (key, old) in todo.items():
+        if FX_SAVED.pop(target, False):
+            st.samples[key] = target                 # le son pointe sur le fichier du projet
+            st.sent_samples[key] = (target, st.sent_samples[key][1])   # deja charge : pas de rechargement
+            st.fx_dirty.discard(old)
+            _fx_names.pop(target, None)
+        else:
+            failed += 1
+    if failed:
+        st.toast = (f'Settings of {failed} plugin(s) not saved', time.monotonic() + 3)
+    return failed
+
+
+def browser_presets_open(st: State, path: Path) -> None:
+    """LOAD sur un SoundFont : la liste de ses instruments (presets) ; un seul : charge tout de suite."""
+    presets = soundfont_presets(path)
+    if not presets:
+        st.toast = (f'{short(path.name, 24)}: not a readable SoundFont', time.monotonic() + 3)
+        return
+    if len(presets) == 1:
+        b, prog, _n = presets[0]
+        browser_instrument_load(st, f'{path}#preset={b}:{prog}')
+        return
+    st.br_presets = {'file': path, 'items': presets, 'sel': 0}
+    st.br_due = None
+
+
+def browser_presets_move(st: State, n: int) -> None:
+    """Choisir un preset ; Shift + 4D : banque suivante / precedente (Bank 128 = batteries)."""
+    pl = st.br_presets
+    items, sel = pl['items'], pl['sel']
+    if not n or not items:
+        return
+    if 'shift' not in st.held:
+        pl['sel'] = max(0, min(len(items) - 1, sel + n))
+        return
+    bank = items[sel][0]
+    if n > 0:
+        nxt = [k for k, it in enumerate(items) if it[0] > bank]
+        pl['sel'] = nxt[0] if nxt else sel
+    else:
+        before = [it[0] for it in items if it[0] < bank]
+        target = before[-1] if before else bank
+        pl['sel'] = next(k for k, it in enumerate(items) if it[0] == target)
+
+
+def browser_instrument_load(st: State, path: str) -> None:
+    """LOAD (son melodique) ou Shift + LOAD (kit) d'un instrument sur le son vise."""
+    browser_cut(st)
+    browser_undo_trial(st)                           # un essai en cours est d'abord remis
+    st.br_presets = None
+    load_instrument(st, st.br_target, path, kit='shift' in st.held)
+
+
+def draw_browser_presets(st: State, d: ImageDraw.ImageDraw, acc) -> None:
+    """Ecran droit : les instruments d'un SoundFont (comme Choose an instrument de DAW Pulses)."""
+    pl = st.br_presets
+    softkey(d, st, 1, 'LOAD', False)
+    softkey(d, st, 2, 'CANCEL', False)
+    d.text((8, 28), short(f"SoundFont {pl['file'].name}", 52), font=font(12), fill=acc)
+    items, sel = pl['items'], pl['sel']
+    top = max(0, min(sel - 4, len(items) - 8))
+    for k, (bank, prog, pname) in enumerate(items[top:top + 8]):
+        y = 46 + k * 21
+        chosen = top + k == sel
+        if chosen:
+            d.rectangle((6, y - 1, W - 6, y + 18), fill=acc)
+        ink = 'black' if chosen else 'white'
+        tag = 'Drums' if bank == 128 else f'Bank {bank}' if bank else ''
+        d.text((12, y), f'{prog + 1:03d}  {short(pname, 34)}', font=font(14), fill=ink)
+        if tag:
+            d.text((W - 12 - d.textlength(tag, font=font(12)), y + 1), tag, font=font(12),
+                   fill=ink if chosen else (150, 150, 150))
+    d.text((12, 222), f'{sel + 1} / {len(items)} instruments.  Shift + 4D: next bank', font=font(11),
+           fill=(140, 140, 140))
+    d.text((12, 236), 'LOAD: one sound.  Shift + LOAD: drum kit on 16 pads', font=font(11),
+           fill=(140, 140, 140))
 
 
 # --- V6v1 : effets depuis le pilote (MIXER > FX) -------------------------------------------
@@ -6823,6 +7529,12 @@ def setting_bool(value, default: bool = True) -> bool:
 def known_effects() -> list:
     """Effets de plugins.xml (pas les instruments), sans ceux decoches ou dont le format est coupe
     dans DAW Pulses (Settings > Plugins), tries par nom : [{'name', 'maker', 'format', 'attrs'}]."""
+    return known_plugins(instrument=False)
+
+
+def known_plugins(instrument: bool) -> list:
+    """V6v8 : effets (instrument=False) ou instruments (True) de plugins.xml, filtres et tries
+    comme dans DAW Pulses."""
     try:
         import xml.etree.ElementTree as ET
         root = ET.parse(PLUGINS_XML).getroot()
@@ -6833,7 +7545,7 @@ def known_effects() -> list:
     found = []
     for el in root.iter('PLUGIN'):
         a = dict(el.attrib)
-        if a.get('isInstrument') == '1':
+        if (a.get('isInstrument') == '1') != instrument:
             continue
         fmt, name = a.get('format', ''), a.get('name', '')
         if not name or not setting_bool(cfg.get(f'plugins.use{fmt}'), True):
@@ -7035,7 +7747,7 @@ def draw_fx_list(st: State) -> Image.Image:
 
 
 # --- V6v5 : logo au demarrage, page ABOUT (SETTINGS), noms des groupes et des plugins ---------
-DRIVER_VERSION = 'V6v5'
+DRIVER_VERSION = 'V6v8'
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 LOGO_FILE = REPO_ROOT / 'apps' / 'daw-pulses' / 'resources' / 'logo.png'
 APP_CMAKE = REPO_ROOT / 'apps' / 'daw-pulses' / 'CMakeLists.txt'
@@ -8078,6 +8790,8 @@ def available_buttons(st: State) -> set:
     if st.set_confirm:
         return on | {'screen_5', 'screen_6'}           # YES / NO
     on.add('browser')                                  # V6v : BROWSER
+    if st.br_open and st.br_presets is not None:       # V6v8 : instruments d'un SoundFont : 6 LOAD, 7 CANCEL
+        return on | {'pattern', 'scene', 'select', 'screen_6', 'screen_7', 'nav_prev', 'erase'}
     if st.br_open:                                     # 5 PREHEAR, 6 LOAD, 7 CANCEL ; SELECT + pad
         return on | {'pattern', 'scene', 'select', 'screen_5', 'screen_6', 'screen_7', 'nav_prev', 'erase'} \
             | ({'screen_8'} if browser_pin_target(st) is not None else set())     # V6v3 : PIN
@@ -8088,8 +8802,10 @@ def available_buttons(st: State) -> set:
     if st.file_mode:
         return on | {'screen_5', 'screen_6', 'screen_7', 'screen_8'}
     if st.plugin_mode:
-        return on | {'erase'} | {None: {'select', 'screen_6', 'screen_8'}, 'kit': {'screen_6', 'screen_7'},
-                                'synth': {'screen_7', 'screen_8'}}[st.browse]       # V6v7 : ERASE + pad
+        return on | {'erase'} | {None: {'select', 'screen_5', 'screen_6', 'screen_8'}
+                                 | ({'screen_7'} if plugin_sound_key(st) else set()),   # V6v8 : 5 PLUGIN, 7 EDIT
+                                 'kit': {'screen_6', 'screen_7'}, 'synth': {'screen_7', 'screen_8'},
+                                 'plugin': {'screen_5', 'screen_7'}}[st.browse]       # V6v7 : ERASE + pad
     if st.arranger_mode:
         return on | {'screen_3', 'screen_5', 'screen_6', 'screen_7', 'nav_prev', 'nav_next', 'erase',
                      'duplicate'}

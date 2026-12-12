@@ -21,6 +21,43 @@ import mk3_live as m                                  # noqa: E402
 OUT = HERE / 'out'
 
 
+# ---- V6v8 : fichiers d'instruments d'essai (SoundFont fabrique ici, comme un vrai : RIFF sfbk)
+import struct
+
+def chunk(cid, data):
+    data = bytes(data)
+    return cid + struct.pack('<I', len(data)) + data + (b'\0' if len(data) & 1 else b'')
+
+def make_sf2(path, presets):
+    """presets : [(nom, banque, numero, [(lokey, hikey), ...])] ; un instrument par preset."""
+    smpl = b'\0' * 200
+    phdr, pbag, pgen, inst, ibag, igen, shdr = b'', b'', b'', b'', b'', b'', b''
+    pb = pg = ib = ig = 0
+    for k, (name, bank, prog, zones) in enumerate(presets):
+        phdr += name.encode()[:20].ljust(20, b'\0') + struct.pack('<HHHIII', prog, bank, pb, 0, 0, 0)
+        pbag += struct.pack('<HH', pg, 0); pb += 1
+        pgen += struct.pack('<HH', 41, k); pg += 1          # instrument k
+        inst += name.encode()[:20].ljust(20, b'\0') + struct.pack('<H', ib)
+        for lo, hi in zones:
+            ibag += struct.pack('<HH', ig, 0); ib += 1
+            igen += struct.pack('<HBB', 43, lo, hi) + struct.pack('<HH', 38, 0) + struct.pack('<HH', 53, 0); ig += 3
+    phdr += b'EOP'.ljust(20, b'\0') + struct.pack('<HHHIII', 0, 0, pb, 0, 0, 0)
+    pbag += struct.pack('<HH', pg, 0)
+    pgen += struct.pack('<HH', 0, 0)
+    inst += b'EOI'.ljust(20, b'\0') + struct.pack('<H', ib)
+    ibag += struct.pack('<HH', ig, 0)
+    igen += struct.pack('<HH', 0, 0)
+    shdr += b'S1'.ljust(20, b'\0') + struct.pack('<IIIII', 0, 50, 10, 40, 44100) + struct.pack('<BbHH', 60, 0, 0, 1)
+    shdr += b'EOS'.ljust(20, b'\0') + struct.pack('<IIIII', 0, 0, 0, 0, 0) + struct.pack('<BbHH', 0, 0, 0, 0)
+    pmod = imod = b'\0' * 10
+    info = chunk(b'LIST', b'INFO' + chunk(b'ifil', struct.pack('<HH', 2, 1)))
+    sdta = chunk(b'LIST', b'sdta' + chunk(b'smpl', smpl))
+    pdta = chunk(b'LIST', b'pdta' + chunk(b'phdr', phdr) + chunk(b'pbag', pbag) + chunk(b'pmod', pmod)
+                 + chunk(b'pgen', pgen) + chunk(b'inst', inst) + chunk(b'ibag', ibag) + chunk(b'imod', imod)
+                 + chunk(b'igen', igen) + chunk(b'shdr', shdr))
+    Path(path).write_bytes(chunk(b'RIFF', b'sfbk' + info + sdta + pdta))
+
+
 class FakeSound:
     """Remplace SOUND : garde les messages au lieu de les envoyer au moteur."""
     def __init__(self):
@@ -2611,6 +2648,265 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(m.button_frame(st)[arr], m.BTN_BRIGHT)
         m.time.t = 1000.0
         self.assertEqual(m.button_frame(st)[arr], m.BTN_BRIGHT)
+
+    # ---- V6v8 : instruments sur un pad (.sfz, .sf2 / .sf3, .dspreset ; plugins instruments)
+    def inst_files(self, folder):
+        """GM.sf2 (Piano, Strings, kit Standard), One.sf2 (1 preset), Kit.sfz, Keys.sfz, Perc.dspreset."""
+        folder.mkdir(parents=True, exist_ok=True)
+        make_sf2(folder / 'GM.sf2', [('Piano', 0, 0, [(21, 108)]), ('Strings', 0, 48, [(28, 96)]),
+                                     ('Standard', 128, 0, [(36, 36), (38, 38), (40, 40), (42, 42), (46, 46)])])
+        make_sf2(folder / 'One.sf2', [('Bells', 0, 14, [(60, 84)])])
+        (folder / 'common.sfz').write_text('<group> ampeg_release=0.8\n')
+        (folder / 'Kit.sfz').write_text('// kit\n#define $KICK 36\n#include "common.sfz"\n'
+                                         '<control> default_path=samples/\n'
+                                         '<region> sample=kick.wav key=$KICK\n'
+                                         '<region> sample=snare.wav key=d2 /* caisse */\n'
+                                         '<region> sample=rel.wav key=40 trigger=release\n'
+                                         '<region> sample=hat.wav key=42 end=-1\n'
+                                         '<region> sample=*sine key=44\n'
+                                         '<region> sample=hat2.wav key=f#2\n')
+        (folder / 'Keys.sfz').write_text('<region> sample=a.wav lokey=48 hikey=59\n<region> sample=b.wav lokey=60 hikey=71\n')
+        (folder / 'Perc.dspreset').write_text(
+            '<?xml version="1.0"?>\n<DecentSampler><groups release="0.5"><group>'
+            '<sample path="k.wav" loNote="36" hiNote="36"/><sample path="s.wav" loNote="38" hiNote="38"/></group>'
+            '<group enabled="false"><sample path="x.wav" loNote="50" hiNote="50"/></group>'
+            '<!-- <sample path="y.wav" loNote="51" hiNote="51"/> -->'
+            '<group><sample path="r.wav" loNote="39" hiNote="39" trigger="release"/></group></groups></DecentSampler>\n')
+        return folder
+
+    def test_v6v8_instrument_files_read_like_app(self):
+        """Notes, nom, relachement et presets lus comme fzinst (instrument_format.h de l'appli)."""
+        d = self.inst_files(self.tmp / 'inst')
+        info = m.instrument_info(d / 'Kit.sfz')
+        self.assertEqual((info['name'], info['keys'], info['release'], info['error']), ('Kit', [36, 38, 42], 0.8, ''))
+        self.assertEqual(m.instrument_info(d / 'Keys.sfz')['keys'], list(range(48, 72)))
+        self.assertEqual(m.instrument_release_ms(m.instrument_info(d / 'Keys.sfz')), 300)   # non precise
+        self.assertEqual(m.instrument_release_ms(info), 800)
+        perc = m.instrument_info(d / 'Perc.dspreset')
+        self.assertEqual((perc['keys'], perc['release']), ([36, 38], 0.5))
+        self.assertEqual(m.soundfont_presets(d / 'GM.sf2'), [(0, 0, 'Piano'), (0, 48, 'Strings'), (128, 0, 'Standard')])
+        kit = m.instrument_info(f"{d / 'GM.sf2'}#preset=128:0")
+        self.assertEqual((kit['name'], kit['keys']), ('Standard', [36, 38, 40, 42, 46]))
+        self.assertEqual(m.instrument_info(d / 'GM.sf2')['name'], 'Piano')     # sans preset : le premier
+        self.assertEqual(m.instrument_info(f"{d / 'GM.sf2'}#preset=3:3")['error'], 'preset not found in this SoundFont')
+        (d / 'bad.sf2').write_bytes(b'RIFF0000WAVE')
+        self.assertEqual(m.soundfont_presets(d / 'bad.sf2'), [])
+        self.assertEqual(m.instrument_info(d / 'nothing.sfz')['error'], 'cannot read the file')
+        self.assertEqual((m.kit_first_note([27, 36, 38]), m.kit_first_note([40, 41])), (36, 40))
+        self.assertEqual(m.app_note_name(36), 'C2')                # comme session::noteName
+        self.assertEqual(m.instrument_label(f"{d / 'GM.sf2'}#preset=128:0#key=38"), 'D2 Standard')
+        self.assertEqual(m.instrument_label(str(d / 'Keys.sfz')), 'Keys')
+
+    def inst_browser(self):
+        """Navigateur ouvert sur un dossier d'instruments (racine epinglee), pre-ecoute en marche."""
+        self.browser_setup()
+        st = self.st
+        d = self.inst_files(self.tmp / 'roots' / 'Instruments')
+        (d / 'z_loop.wav').write_bytes(b'RIFF')
+        st.br_pins = [str(d)]
+        press(st, 'browser')
+        st.br_dir = d
+        m.browser_list(st)
+        return st, d
+
+    def br_select(self, name):
+        st = self.st
+        st.br_sel = self.browser_names().index(name)
+        m.browser_schedule(st)
+
+    def test_v6v8_browser_lists_instruments_without_trial(self):
+        st, d = self.inst_browser()
+        self.assertEqual(self.browser_names(), ['common.sfz', 'GM.sf2', 'Keys.sfz', 'Kit.sfz', 'One.sf2',
+                                                'Perc.dspreset', 'z_loop.wav'])
+        self.br_select('Keys.sfz')
+        self.assertIsNone(st.br_due)                  # pas d'essai d'un instrument (long a charger)
+        self.br_wait(1.0)
+        self.assertNotIn(('A', 1), st.br_trial)
+        texts = self.drawn_texts(m.draw_right, st)
+        self.assertIn('INST', texts)
+        self.assertIn('Instrument: LOAD one sound, Shift + LOAD drum kit', texts)
+        self.br_select('GM.sf2')
+        self.assertIn('Instrument: LOAD lists its sounds (Shift: drum kit)', self.drawn_texts(m.draw_right, st))
+        m.draw_right(st).save(OUT / 'v6v8_browser_instruments.png')
+        self.br_select('z_loop.wav')                  # un sample : essai comme avant
+        self.assertIsNotNone(st.br_due)
+
+    def test_v6v8_browser_load_sfz_one_sound_and_kit(self):
+        st, d = self.inst_browser()
+        st.samples[('A', 5)] = '/x/old.wav'
+        st.group, st.sound = 'A', 5
+        st.br_target = ('A', 5)
+        self.br_select('Keys.sfz')
+        press(st, 'screen_6')                         # LOAD : un son melodique
+        self.assertEqual(st.samples[('A', 5)], str(d / 'Keys.sfz'))
+        self.assertEqual((st.env[('A', 5)]['mode'], st.env[('A', 5)]['release']), ('ADSR', 300))
+        self.assertIn(('/fuzzy/proto/sample', 0, 5, str(d / 'Keys.sfz'), m.default_note(5), 30), m.SOUND.sent)
+        self.assertEqual(st.toast[0], 'INSTRUMENT KEYS: PLAY IT WITH THE KEYBOARD')
+        self.assertTrue(st.br_open)                   # le navigateur reste ouvert
+        self.pad(1, 'shift')                          # Shift + pad 1 : UNDO
+        self.assertEqual(st.samples[('A', 5)], '/x/old.wav')
+        st.samples[('A', 2)] = '/x/keep.wav'
+        self.br_select('Kit.sfz')
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'screen_6')                         # Shift + LOAD : kit, une note par pad
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual({p: st.samples.get(('A', p)) for p in (1, 2, 3, 7)},
+                         {1: f"{d / 'Kit.sfz'}#key=36", 2: '/x/keep.wav', 3: f"{d / 'Kit.sfz'}#key=38",
+                          7: f"{d / 'Kit.sfz'}#key=42"})
+        self.assertEqual(st.env[('A', 3)]['mode'], 'ONE-SHOT')
+        self.assertEqual(st.sound_name(3), 'D2 Kit')
+        self.assertEqual(st.toast[0], 'KIT KIT: 3 PADS (PAD 1 = C2)')
+        self.pad(1, 'shift')                          # UNDO : les 16 pads comme avant
+        self.assertEqual((st.samples.get(('A', 1)), st.samples[('A', 5)]), (None, '/x/old.wav'))
+        (d / 'Broken.sfz').write_text('nothing here')
+        m.browser_list(st)
+        self.br_select('Broken.sfz')
+        press(st, 'screen_6')
+        self.assertEqual(st.toast[0], 'Broken.sfz: no playable sample in this file')
+        self.assertEqual(st.samples[('A', 5)], '/x/old.wav')
+
+    def test_v6v8_browser_soundfont_presets(self):
+        st, d = self.inst_browser()
+        st.br_target = ('A', 1)
+        self.br_select('One.sf2')                     # un seul instrument : charge tout de suite
+        press(st, 'screen_6')
+        self.assertEqual(st.samples[('A', 1)], f"{d / 'One.sf2'}#preset=0:14")
+        self.assertEqual(st.sound_name(1), 'Bells')
+        self.br_select('GM.sf2')
+        press(st, 'screen_6')                         # la liste des instruments du SoundFont
+        self.assertEqual([it[2] for it in st.br_presets['items']], ['Piano', 'Strings', 'Standard'])
+        self.assertEqual(m.available_buttons(st) & {'screen_5', 'screen_8'}, set())   # sans legende : eteints
+        m.handle(st, ('jog', 1))
+        self.assertEqual(st.br_presets['sel'], 1)
+        m.handle(st, ('button', 'shift', True))
+        m.handle(st, ('jog', 1))                      # Shift + 4D : banque suivante (128 = batteries)
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual(st.br_presets['sel'], 2)
+        texts = self.drawn_texts(m.draw_right, st)
+        for t in ('LOAD', 'CANCEL', 'Drums', '001  Standard', 'LOAD: one sound.  Shift + LOAD: drum kit on 16 pads'):
+            self.assertIn(t, texts)
+        self.assertNotIn('PREHEAR', texts)
+        m.draw_right(st).save(OUT / 'v6v8_soundfont_presets.png')
+        press(st, 'screen_7')                         # CANCEL : retour aux fichiers, navigateur ouvert
+        self.assertIsNone(st.br_presets)
+        self.assertTrue(st.br_open)
+        press(st, 'screen_6')
+        m.handle(st, ('jog', -5))
+        self.assertEqual(st.br_presets['sel'], 0)
+        m.handle(st, ('button', 'shift', True))
+        m.handle(st, ('jog', 1))
+        press(st, 'screen_6')                         # Shift + LOAD dans la liste : kit
+        m.handle(st, ('button', 'shift', False))
+        self.assertIsNone(st.br_presets)
+        self.assertEqual([st.samples.get(('A', p), '').split('#', 1)[-1] for p in (1, 3, 5, 7, 11)],
+                         ['preset=128:0#key=36', 'preset=128:0#key=38', 'preset=128:0#key=40',
+                          'preset=128:0#key=42', 'preset=128:0#key=46'])
+        self.assertEqual(st.sound_name(11), 'A#2 Standard')
+        m.draw_left(st).save(OUT / 'v6v8_browser_kit_pads.png')
+        press(st, 'screen_6')                         # Piano : un son melodique
+        m.handle(st, ('jog', -2))
+        st.br_presets['sel'] = 0
+        press(st, 'screen_6')
+        self.assertEqual(st.samples[('A', 1)], f"{d / 'GM.sf2'}#preset=0:0")
+        press(st, 'screen_6')                         # liste ouverte puis BROWSER : tout se ferme
+        press(st, 'browser')
+        self.assertFalse(st.br_open)
+        self.assertIsNone(st.br_presets)
+
+    def test_v6v8_plugin_instrument_load_edit_save(self):
+        """PLUG-IN : 5 PLUGIN (liste des plugins instruments filtres comme dans l'appli), 5 LOAD ;
+        7 EDIT ouvre la fenetre ; a l'enregistrement, reglages dans NOM.fuzzy/plugins/A-01.fzplugin."""
+        self.fx_setup()
+        st = self.st
+        press(st, 'mixer')
+        press(st, 'plug_in')
+        self.assertTrue(st.plugin_mode)
+        texts = self.drawn_texts(m.draw_right, st)
+        self.assertIn('PLUGIN', texts)
+        self.assertNotIn('EDIT', texts)
+        self.assertNotIn('screen_7', m.available_buttons(st))   # 7 EDIT : seulement avec un plugin
+        m.PLUGINS_XML.write_text(self.PLUGINS.replace(
+            '<BLACKLISTED', '<PLUGIN name="Surge XT" format="LV2" category="Synth" manufacturer="Surge" '
+            'file="/L/surge.lv2" isInstrument="1"/>\n  <PLUGIN name="Analog" format="AudioUnit" category="Synth" '
+            'manufacturer="A" file="AudioUnit:Synths/aumu,anlg,x" isInstrument="1"/>\n  <BLACKLISTED'))
+        press(st, 'screen_5')
+        self.assertEqual(st.browse, 'plugin')
+        self.assertEqual([p['name'] for p in st.inst_items], ['Analog', 'Dexed'])   # LV2 coupe dans l'appli
+        texts = self.drawn_texts(m.draw_right, st)
+        for t in ('LOAD', 'CANCEL', 'Dexed', 'Digital Suburban VST3', '1 / 2 instrument plugins'):
+            self.assertIn(t, texts)
+        m.draw_right(st).save(OUT / 'v6v8_plugin_list.png')
+        m.handle(st, ('jog', 1))
+        press(st, 'screen_5')                         # LOAD
+        path = st.samples[('A', 1)]
+        self.assertTrue(path.startswith(str(m.PLUGIN_SOUNDS_DIR)) and path.endswith('.fzplugin'))
+        self.assertEqual(Path(path).read_text(), m.fzplugin_text(st.inst_items[1]))
+        self.assertIn('isInstrument="1"', Path(path).read_text())
+        self.assertEqual(st.env[('A', 1)]['mode'], 'ADSR')
+        self.assertIsNone(st.browse)
+        self.assertEqual(st.toast[0], 'PLUGIN DEXED: PLAY IT WITH THE KEYBOARD')
+        self.assertEqual(st.sound_name(1), 'Dexed')
+        texts = self.drawn_texts(m.draw_right, st)
+        self.assertIn('EDIT', texts)
+        self.assertIn('Plugin: Dexed', texts)
+        self.assertIn('screen_7', m.available_buttons(st))
+        m.draw_right(st).save(OUT / 'v6v8_plugin_sound.png')
+        press(st, 'screen_7')                         # EDIT
+        self.assertIn(('/fuzzy/proto/plugin/edit', 0, 1), m.SOUND.sent)
+        self.assertEqual(st.fx_dirty, {path})
+        st.project_name = 'PL1'
+        st.saved_text = m.project_text(st)
+        self.assertTrue(m.project_modified(st))
+        sent, real_send = m.SOUND.sent, m.SOUND.send
+        def engine_reply(address, *args):            # le moteur ecrit le fichier et repond
+            real_send(address, *args)
+            if address == '/fuzzy/proto/plugin/save':
+                Path(args[2]).write_text(Path(path).read_text().replace('isInstrument', 'state="XYZ" isInstrument'))
+                m.FX_SAVED[args[2]] = True           # comme la reponse /fuzzy/proto/plugin/saved
+                m.FX_SAVED_EVENT.set()
+        m.SOUND.send = engine_reply
+        m.save_project(st)
+        target = self.tmp / 'PL1.fuzzy' / 'plugins' / 'A-01.fzplugin'
+        self.assertIn(('/fuzzy/proto/plugin/save', 0, 1, str(target)), sent)
+        self.assertEqual(st.samples[('A', 1)], str(target))
+        self.assertIn('state="XYZ"', target.read_text())
+        self.assertEqual((st.fx_dirty, m.project_modified(st)), (set(), False))
+        n = m.SOUND.count('/fuzzy/proto/sample')
+        m.sync_samples(st)                            # deja charge : pas de rechargement
+        self.assertEqual(m.SOUND.count('/fuzzy/proto/sample'), n)
+        st2 = m.State()
+        m.load_project(st2, 'PL1')
+        self.assertEqual(st2.samples[('A', 1)], str(target))
+        m.SOUND.send = real_send
+        self.pad(1, 'shift')                          # UNDO : le son d'avant le plugin
+        self.assertNotIn(('A', 1), st.samples)
+        m.PLUGINS_XML.write_text(self.PLUGINS.replace('isInstrument="1"', 'isInstrument="0"'))
+        press(st, 'screen_5')                         # aucun plugin instrument : message
+        self.assertIsNone(st.browse)
+        self.assertEqual(st.toast[0], 'No instrument plugin: scan them in DAW Pulses (Settings > Plugins)')
+
+    def test_v6v8_plugin_load_on_selected_sounds_and_cancel(self):
+        self.fx_setup()
+        st = self.st
+        press(st, 'mixer')
+        press(st, 'plug_in')
+        m.handle(st, ('button', 'select', True))
+        for p in (2, 3):
+            m.handle(st, ('pad_on', p, 100))
+            m.handle(st, ('pad_off', p))
+        m.handle(st, ('button', 'select', False))
+        self.assertEqual(m.plugin_targets(st), [1, 2, 3])   # le son choisi et les pads 2, 3
+        press(st, 'screen_5')
+        press(st, 'screen_7')                         # CANCEL : rien ne change
+        self.assertIsNone(st.browse)
+        self.assertEqual({k for k in st.samples if k[0] == 'A'}, set())
+        press(st, 'screen_5')
+        press(st, 'screen_5')                         # LOAD : une instance par son choisi
+        files = {st.samples[('A', p)] for p in (1, 2, 3)}
+        self.assertEqual(len(files), 3)
+        self.assertEqual({m.plugin_label(f) for f in files}, {'Dexed'})
+        press(st, 'screen_7')                         # EDIT : le 1er son choisi
+        self.assertIn(('/fuzzy/proto/plugin/edit', 0, 1), m.SOUND.sent)
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)
