@@ -78,7 +78,7 @@
  "format": "fuzzy-proto",
  "groups": {
   "A": {
-   "current": 0,
+   "current": 2,
    "fx": [
     {
      "bypass": false,
@@ -1448,7 +1448,7 @@
    "volume": 100
   },
   "B": {
-   "current": 0,
+   "current": 1,
    "key": {
     "bank_idx": 2,
     "octave": 3,
@@ -2392,7 +2392,7 @@
    "current": 0,
    "fx": [
     {
-     "bypass": true,
+     "bypass": false,
      "file": "/Users/user/Developer/fuzzy-turtle/prototypes/maschine-hid/projects/MEMORIES.fuzzy/plugins/FX-C-1.fzplugin"
     },
     {},
@@ -5616,7 +5616,7 @@
     "A": "on",
     "A.1": "on",
     "C": "on",
-    "C.1": "off",
+    "C.1": "on",
     "MASTER": "on",
     "MASTER.1": "on"
    },
@@ -5668,7 +5668,7 @@
     "A": "on",
     "A.1": "on",
     "C": "on",
-    "C.1": "on",
+    "C.1": "off",
     "MASTER": "on",
     "MASTER.1": "on"
    },

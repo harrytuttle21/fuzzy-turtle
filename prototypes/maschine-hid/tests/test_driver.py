@@ -1497,5 +1497,284 @@ class DriverTest(unittest.TestCase):
         m.handle(st, ('button', 'shift', False))
 
 
+    # ---- V6v : navigateur de samples (BROWSER)
+    def browser_setup(self):
+        """Racines du navigateur dans le dossier temporaire ; horloge a la main."""
+        root = self.tmp / 'roots'
+        app, kits, music = root / 'app samples', root / 'kits', root / 'Music'
+        for d in (app / 'Drums' / 'Kicks', app / 'Bass', kits / 'Kit1', music):
+            d.mkdir(parents=True)
+        for f in ('b_snare.wav', 'A_kick.WAV', 'notes.txt', '.hidden.wav'):
+            (app / f).write_bytes(b'RIFF')
+        (app / 'Drums' / 'Kicks' / 'k1.aif').write_bytes(b'FORM')
+        (kits / 'Kit1' / '01.wav').write_bytes(b'RIFF')
+        saved = (m.KIT_DIRS, m.BROWSER_MUSIC, m.APP_PLIST_DIR, m.APP_CONF_FILE, m.time)
+        def restore():
+            m.KIT_DIRS, m.BROWSER_MUSIC, m.APP_PLIST_DIR, m.APP_CONF_FILE, m.time = saved
+        self.addCleanup(restore)
+        m.KIT_DIRS = (kits, root / 'missing Fuzzy Kits')
+        m.BROWSER_MUSIC = music
+        m.APP_PLIST_DIR = root / 'Preferences'
+        m.APP_CONF_FILE = root / 'config' / 'DAW Pulses.conf'
+        m.APP_CONF_FILE.parent.mkdir(parents=True)
+        m.APP_CONF_FILE.write_text('[general]\nsamplesDir=' + str(app) + '\n')
+        m.time = FakeTime()
+        return app
+
+    def browser_names(self):
+        return [n for n, _p, _d in self.st.br_items]
+
+    def br_wait(self, seconds):
+        m.time.t += seconds
+        m.browser_tick(self.st)
+
+    def test_v6v_browser_open_close_and_modes(self):
+        st = self.browser_setup() and self.st
+        press(st, 'pattern')
+        st.nr_menu = st.events_mode = True
+        press(st, 'browser')
+        self.assertTrue(st.br_open)
+        self.assertFalse(st.pattern_mode or st.events_mode or st.nr_menu)
+        self.assertEqual(m.button_frame(st)[1 + m.BUTTON_SLOTS['browser']], m.BTN_BRIGHT)
+        self.assertEqual(m.button_frame(st)[1 + m.BUTTON_SLOTS['screen_5']], m.SCREEN_ACTIVE)   # PREHEAR
+        press(st, 'browser')
+        for b in ('pattern', 'scene', 'file', 'plug_in', 'mixer', 'arranger', 'events'):
+            press(st, 'browser')
+            self.assertTrue(st.br_open, b)
+            press(st, b)
+            self.assertFalse(st.br_open, b)
+            press(st, b)                              # referme le mode
+        press(st, 'browser')
+        press(st, 'browser')                          # 2e appui : ferme
+        self.assertFalse(st.br_open)
+        self.assertEqual(m.button_frame(st)[1 + m.BUTTON_SLOTS['browser']], m.BTN_DIM)
+        st.settings = True                            # SETTINGS ouvert : BROWSER ignore
+        press(st, 'browser')
+        self.assertFalse(st.br_open)
+
+    def test_v6v_browser_roots_list_enter_back(self):
+        app = self.browser_setup()
+        st = self.st
+        (self.tmp / 'SONG01.fuzzy' / 'samples').mkdir(parents=True)
+        press(st, 'browser')
+        self.assertIsNone(st.br_dir)
+        self.assertEqual(self.browser_names(), ['Samples Folder (DAW Pulses)', 'Project samples (SONG01)',
+                                                'Test kits', 'Music'])     # Fuzzy Kits absent
+        m.handle(st, ('button', 'nav_right', True))  # entrer dans le Samples Folder
+        self.assertEqual(st.br_dir, app)
+        self.assertEqual(self.browser_names(), ['Bass', 'Drums', 'A_kick.WAV', 'b_snare.wav'])
+        m.handle(st, ('jog', 1))
+        press(st, 'nav_click')                        # clic : entrer dans Drums
+        self.assertEqual(st.br_dir, app / 'Drums')
+        press(st, 'nav_right')
+        self.assertEqual(self.browser_names(), ['k1.aif'])
+        press(st, 'nav_left')
+        self.assertEqual((st.br_dir, self.browser_names()[st.br_sel]), (app / 'Drums', 'Kicks'))
+        press(st, 'nav_left')
+        self.assertEqual((st.br_dir, self.browser_names()[st.br_sel]), (app, 'Drums'))
+        press(st, 'nav_left')                         # depuis la racine : liste des racines
+        self.assertIsNone(st.br_dir)
+        self.assertEqual(st.br_sel, 0)
+        m.handle(st, ('knob', 5, 40))                 # encodeur 5 : choisir
+        self.assertEqual(st.br_sel, 1)
+        press(st, 'nav_down')
+        press(st, 'nav_up')
+        self.assertEqual(st.br_sel, 1)
+        st.br_dir = app / 'b_snare.wav'               # dossier illisible : message
+        m.browser_list(st)
+        self.assertEqual((st.br_items, st.br_error), ([], 'Cannot read this folder (macOS rights?)'))
+        # macOS : Samples Folder lu dans le plist de DAW Pulses
+        m.APP_CONF_FILE.unlink()
+        self.assertIsNone(m.app_samples_dir())
+        import plistlib
+        m.APP_PLIST_DIR.mkdir()
+        with (m.APP_PLIST_DIR / 'com.fuzzy-turtle-software.DAW Pulses.plist').open('wb') as fh:
+            plistlib.dump({'general.samplesDir': str(app / 'Bass')}, fh)
+        self.assertEqual(m.app_samples_dir(), app / 'Bass')
+
+    def browser_at_snare(self):
+        """Navigateur ouvert dans le Samples Folder, sur b_snare.wav (essai en attente)."""
+        app = self.browser_setup()
+        st = self.st
+        press(st, 'browser')
+        press(st, 'nav_right')
+        m.handle(st, ('jog', 3))                      # Bass, Drums, A_kick, b_snare
+        self.assertEqual(self.browser_names()[st.br_sel], 'b_snare.wav')
+        return app
+
+    def test_v6v_browser_prehear_load_cancel(self):
+        app = self.browser_at_snare()
+        st, snd = self.st, m.SOUND
+        st.env[('A', 1)]['mode'] = 'ADSR'
+        self.br_wait(0.2)                             # trop tot : rien
+        self.assertNotIn(('A', 1), st.samples)
+        self.br_wait(0.06)                            # 0,26 s : l'essai est pose
+        self.assertEqual(st.samples[('A', 1)], str(app / 'b_snare.wav'))
+        self.assertEqual(st.br_trial, {('A', 1): ''})
+        self.assertEqual(snd.count('hit'), 0)
+        self.br_wait(0.13)                            # puis joue une fois, volume 70 %
+        hits = [h for h in snd.sent if h[0] == 'hit']
+        self.assertEqual(len(hits), 1)
+        self.assertEqual(hits[0][1:4], (1, 89, m.default_note(1)))
+        self.br_wait(1.0)
+        self.assertEqual(snd.count('hit'), 1)
+        m.handle(st, ('jog', -1))                     # A_kick.WAV
+        self.br_wait(0.3)
+        press(st, 'screen_6')                         # LOAD
+        self.assertEqual(st.samples[('A', 1)], str(app / 'A_kick.WAV'))
+        self.assertEqual(st.br_trial, {})
+        self.assertEqual(st.env[('A', 1)]['mode'], 'ADSR')    # mode du son inchange
+        self.assertTrue(st.br_open)                   # reste ouvert
+        m.handle(st, ('jog', 1))                      # essai de la snare, puis CANCEL
+        self.br_wait(0.3)
+        self.assertEqual(st.samples[('A', 1)], str(app / 'b_snare.wav'))
+        press(st, 'screen_7')
+        self.assertFalse(st.br_open)
+        self.assertEqual(st.samples[('A', 1)], str(app / 'A_kick.WAV'))   # celui de LOAD
+        self.assertEqual(snd.sent[-2][:4], ('/fuzzy/proto/sample', 0, 1, str(app / 'A_kick.WAV')))
+        st.samples.pop(('A', 1))                      # BROWSER ferme comme CANCEL
+        press(st, 'browser')                          # rouvre dans le dernier dossier
+        self.assertEqual(st.br_dir, app)
+        m.handle(st, ('jog', 3))
+        self.br_wait(0.3)
+        self.assertIn(('A', 1), st.samples)
+        press(st, 'browser')
+        self.assertNotIn(('A', 1), st.samples)
+
+    def test_v6v_browser_target_change_restores(self):
+        app = self.browser_at_snare()
+        st = self.st
+        st.samples[('A', 1)] = '/old/kick.wav'
+        self.br_wait(0.3)
+        self.assertEqual(st.samples[('A', 1)], str(app / 'b_snare.wav'))
+        m.handle(st, ('pad_on', 2, 100))              # Pad mode : le pad 2 devient le son vise
+        m.handle(st, ('pad_off', 2))
+        self.assertEqual(st.br_target, ('A', 2))
+        self.assertEqual(st.samples[('A', 1)], '/old/kick.wav')
+        self.assertNotIn(('A', 2), st.samples)        # pas d'essai automatique sur le nouveau son
+        m.handle(st, ('jog', -1))
+        m.handle(st, ('jog', 1))
+        self.br_wait(0.3)
+        self.assertIn(('A', 2), st.samples)
+        st.group = 'B'                                # autre groupe : l'essai est remis aussi
+        m.browser_tick(st)
+        self.assertNotIn(('A', 2), st.samples)
+        self.assertEqual(st.br_target, ('B', 2))
+        st.group = 'A'                                # Keyboard : SELECT + pad change le son vise
+        press(st, 'keyboard')
+        m.handle(st, ('button', 'select', True))
+        m.handle(st, ('pad_on', 5, 100))
+        m.handle(st, ('button', 'select', False))
+        self.assertEqual(st.br_target, ('A', 5))
+
+    def test_v6v_browser_prehear_off_and_volume(self):
+        self.browser_at_snare()
+        st, snd = self.st, m.SOUND
+        press(st, 'screen_5')                         # PREHEAR arrete : rien avant LOAD
+        self.assertFalse(st.prehear)
+        self.assertEqual(m.button_frame(st)[1 + m.BUTTON_SLOTS['screen_5']], m.SCREEN_IDLE)
+        self.br_wait(0.5)
+        self.assertEqual((st.samples, snd.count('hit')), ({}, 0))
+        press(st, 'screen_5')
+        for _ in range(7):
+            m.handle(st, ('knob', 6, -40))            # volume 0 = muet
+        self.assertEqual(st.prehear_vol, 0)
+        m.handle(st, ('jog', -1))
+        self.br_wait(0.5)
+        self.assertEqual((st.samples, snd.count('hit')), ({}, 0))
+        m.handle(st, ('knob', 6, 40))
+        m.handle(st, ('knob', 6, 40))
+        self.assertEqual(st.prehear_vol, 20)
+        m.handle(st, ('jog', 1))
+        self.br_wait(0.3)
+        self.br_wait(0.2)
+        self.assertEqual([h[2] for h in snd.sent if h[0] == 'hit'], [25])    # 20 % de 127
+        for _ in range(12):
+            m.handle(st, ('knob', 6, 40))
+        self.assertEqual(st.prehear_vol, 100)
+
+    def test_v6v_browser_settings_kept(self):
+        self.browser_at_snare()
+        st = self.st
+        press(st, 'nav_left')
+        press(st, 'nav_down')
+        press(st, 'nav_right')                        # Project samples absent : Test kits
+        self.assertEqual(st.br_dir, m.KIT_DIRS[0])
+        press(st, 'screen_5')
+        m.handle(st, ('knob', 6, -40))
+        press(st, 'screen_7')
+        data = json.loads(m.SETTINGS_FILE.read_text())
+        self.assertEqual(data['browser'], {'dir': str(m.KIT_DIRS[0]), 'prehear': False, 'prehear_vol': 60})
+        st2 = m.State()
+        m.load_settings(st2)
+        self.assertEqual((st2.prehear, st2.prehear_vol), (False, 60))
+        m.browser_open(st2)
+        self.assertEqual((st2.br_dir, [n for n, _p, _d in st2.br_items]), (m.KIT_DIRS[0], ['Kit1']))
+        st2.br_open = False
+        st2.br_last_dir = str(self.tmp)               # dossier hors des racines : liste des racines
+        m.browser_open(st2)
+        self.assertIsNone(st2.br_dir)
+
+    def test_v6v_browser_plugin_pad_and_muted(self):
+        app = self.browser_at_snare()
+        st, snd = self.st, m.SOUND
+        st.samples[('A', 1)] = '/proj/plugins/A-01.fzplugin'
+        self.br_wait(0.3)                             # pas d'essai sur un plugin (rechargement long)
+        self.assertEqual(st.samples[('A', 1)], '/proj/plugins/A-01.fzplugin')
+        self.assertEqual(st.toast[0], 'Plugin on this pad: LOAD to replace')
+        press(st, 'screen_6')                         # LOAD le remplace
+        self.assertEqual(st.samples[('A', 1)], str(app / 'b_snare.wav'))
+        st.sound_muted.add(('A', 1))                  # son coupe : message, pas de note
+        m.handle(st, ('jog', -1))
+        self.br_wait(0.3)
+        self.br_wait(0.2)
+        self.assertEqual(snd.count('hit'), 0)
+        self.assertEqual(st.toast[0], 'Sound muted: no prehear')
+
+    def test_v6v_browser_shift_file_saves_without_trial(self):
+        app = self.browser_at_snare()
+        st = self.st
+        st.samples[('A', 1)] = str(app / 'A_kick.WAV')
+        self.br_wait(0.3)
+        st.project_name = 'BR1'
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'file')
+        m.handle(st, ('button', 'shift', False))
+        self.assertTrue(st.br_open)                   # le navigateur reste ouvert, l'essai aussi
+        self.assertEqual(st.samples[('A', 1)], str(app / 'b_snare.wav'))
+        st2 = m.State()
+        m.load_project(st2, 'BR1')
+        self.assertEqual(st2.samples[('A', 1)], str(app / 'A_kick.WAV'))
+
+    def test_v6v_browser_images(self):
+        self.browser_at_snare()
+        st = self.st
+        st.samples[('A', 3)] = '/x/Snare 808.wav'
+        self.br_wait(0.3)
+        left, right = m.draw_left(st), m.draw_right(st)
+        left.save(OUT / 'v6v_browser_left.png')
+        right.save(OUT / 'v6v_browser_right.png')
+        press(st, 'screen_5')
+        off = m.draw_right(st)
+        self.assertNotEqual(list(off.getdata()), list(right.getdata()))   # legende PREHEAR eteinte
+        press(st, 'nav_left')
+        m.draw_right(st).save(OUT / 'v6v_browser_roots.png')
+        home = m.Path.home()                          # chemin affiche : ~ au debut seulement
+        st.br_dir, st.br_items = home / 'Music' / 'rooty', []
+        self.assertIn('~/Music/rooty', [t for t in self.drawn_texts(m.draw_right, st)])
+
+    def drawn_texts(self, draw, st):
+        texts = []
+        real = m.ImageDraw.ImageDraw.text
+        def spy(d, xy, text, *a, **k):
+            texts.append(text)
+            return real(d, xy, text, *a, **k)
+        m.ImageDraw.ImageDraw.text = spy
+        try:
+            draw(st)
+        finally:
+            m.ImageDraw.ImageDraw.text = real
+        return texts
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

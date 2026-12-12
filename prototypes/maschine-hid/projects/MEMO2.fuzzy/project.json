@@ -2392,7 +2392,7 @@
    "current": 0,
    "fx": [
     {
-     "bypass": false,
+     "bypass": true,
      "file": "/Users/user/Developer/fuzzy-turtle/prototypes/maschine-hid/projects/MEMORIES.fuzzy/plugins/FX-C-1.fzplugin"
     },
     {},
@@ -3660,6 +3660,7 @@
       64,
       90
      ],
+     "sample": "/Users/user/Music/Vous en avez assez de cette bande de racailles _.mp3",
      "synth": "None",
      "volume": 100
     },
