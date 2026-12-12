@@ -1,4 +1,5 @@
 {
+    "arr_loop": false,
     "arrangement": [
         {
             "repeats": 1,
@@ -3399,8 +3400,8 @@
             "name": ""
         }
     ],
-    "song_loop_from": 12,
-    "song_loop_to": 13,
+    "song_loop_from": 3,
+    "song_loop_to": 14,
     "song_mode": true,
     "version": 1
 }

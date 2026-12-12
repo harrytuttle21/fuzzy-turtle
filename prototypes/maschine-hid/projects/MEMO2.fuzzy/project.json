@@ -97,6 +97,7 @@
    "kit": "",
    "name": "DRUMS",
    "off": false,
+   "pad_shift": -5,
    "pan": 64,
    "patterns": [
     {
