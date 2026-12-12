@@ -746,3 +746,276 @@ void MainWindow::chordDropMenu (int fp, int tp, const QPoint& at)
     toast (QString ("CHORD %1 %2 %3").arg (fp).arg (picked == swap ? "<>" : ">").arg (tp));
     refreshAll();
 }
+
+// R1 : pads et clavier de l'ecran
+void MainWindow::connectPadsAndKeys()
+{
+    // --- pads et clavier de l'ecran
+    connect (pads, &PadGrid::pressed, this, [this] (int pad, int vel)
+    {
+        lastPad = pad;
+        playPad (pad, vel, true);
+        loopDialogPad (pad, true);
+        pads->flash (pad, true);
+        if (! padKeyboard)                           // KEYBOARD / CHORDS : le son joue reste le meme
+            selectSound (pad);
+    });
+    connect (pads, &PadGrid::released, this, [this] (int pad)
+    {
+        playPad (pad, 0, false);
+        loopDialogPad (pad, false);
+        pads->flash (pad, false);
+    });
+    connect (pads, &PadGrid::menuRequested, this, [this] (int pad, const QPoint& at)
+    {
+        if (padChords)                               // mode Chords : le menu des accords (User)
+        {
+            chordPadMenu (pad, at);
+            return;
+        }
+        lastPad = pad;
+        lastArea = Area::Pads;
+        // Clic droit sur un pad : Mute (rouge), Solo (jaune), puis le sample.
+        // Pads choisis (Shift / Cmd + clic) et pad clique parmi eux : le menu vaut pour tous.
+        const size_t i = (size_t) (state.group * 16 + pad - 1);
+        const int g = state.group;
+        QList<int> targets = pads->selection();
+        if (! targets.contains (pad))
+            targets = { pad };
+        const bool many = targets.size() > 1;
+        auto padList = [&targets]
+        {
+            QStringList l;
+            for (int p : targets)
+                l << QString ("%1").arg (p, 2, 10, QChar ('0'));
+            return l.join (" ");
+        };
+        QMenu menu (this);
+        if (many)
+        {
+            auto* title = menu.addAction (tr ("%1 pads: %2").arg (targets.size()).arg (padList()));
+            title->setEnabled (false);
+            menu.addSeparator();
+        }
+        auto item = [&menu] (const QString& text, const QString& color, bool on)
+        {
+            auto* button = new QPushButton ((on ? QStringLiteral ("✓ ") : QStringLiteral ("   ")) + text);
+            button->setFlat (true);
+            button->setStyleSheet (QString ("QPushButton { color: %1; text-align: left; padding: 5px 14px; border: none; font-weight: bold; }"
+                                            "QPushButton:hover { background: #2c2c36; }").arg (color));
+            auto* action = new QWidgetAction (&menu);
+            action->setDefaultWidget (button);
+            menu.addAction (action);
+            connect (button, &QPushButton::clicked, &menu, [&menu, action] { menu.setActiveAction (action); action->trigger(); menu.close(); });
+            return action;
+        };
+        const QString num = many ? tr ("%1 pads").arg (targets.size()) : QString ("%1").arg (pad, 2, 10, QChar ('0'));
+        auto* mute = item ("Mute " + num, "#6088d2", state.soundMute[i]);   // V6d1 : muet = bleu
+        auto* solo = item ("Solo " + num, "#e8c040", state.soundSolo[i]);
+        menu.addSeparator();
+        // Lecture du son : One-shot / Gate / Loop (la boucle demande un sample)
+        auto* playGroup = new QActionGroup (&menu);
+        QList<QAction*> modeActions;
+        const QStringList modeNames { tr ("One-shot"), tr ("Gate"), tr ("Loop"), tr ("Loop SP (press = on / off)"),
+                                      tr ("Audio (whole file)"), tr ("Audio SP (press = on / off)") };
+        for (int m = 0; m < session::State::kPlayModes; ++m)
+        {
+            auto* a = menu.addAction (modeNames[m]);
+            a->setCheckable (true);
+            a->setChecked (state.playMode[i] == m);
+            a->setEnabled (m < session::State::Loop || ! state.samples[i].isEmpty());
+            playGroup->addAction (a);
+            modeActions << a;
+        }
+        // Sons lies (jouer aussi, tous groupes) et coupures (couper) : un sous-menu par groupe
+        auto maskMenu = [this, &menu, g, targets] (const QString& title, bool cuts)
+        {
+            auto* sub = menu.addMenu (title);
+            const auto& first = (cuts ? state.cutMask : state.linkMask)[(size_t) state.index (g, targets.first())];
+            int count = 0;
+            for (int tg = 0; tg < kGroups; ++tg)
+            {
+                auto* gm = sub->addMenu (groupTitle (state, tg));
+                int inGroup = 0;
+                for (int tp = 1; tp <= 16; ++tp)
+                {
+                    const int j = state.index (tg, tp);
+                    const bool on = session::State::hasBit (first, j);
+                    inGroup += on;
+                    auto* a = gm->addAction (QString ("%1  %2").arg (tp, 2, 10, QChar ('0')).arg (padName (tg, tp)));
+                    a->setCheckable (true);
+                    a->setChecked (on);
+                    a->setEnabled (! (tg == g && targets.contains (tp)));   // pas lui-meme
+                    connect (a, &QAction::toggled, this, [this, g, targets, j, cuts] (bool v)
+                    {
+                        for (int p : targets)
+                            session::State::setBit ((cuts ? state.cutMask : state.linkMask)[(size_t) state.index (g, p)], j, v);
+                        projectModified = true;
+                        updateTitle();
+                        refreshAll();
+                    });
+                }
+                if (inGroup)
+                    gm->setTitle (QString ("%1  (%2)").arg (groupTitle (state, tg)).arg (inGroup));
+                count += inGroup;
+            }
+            sub->addSeparator();
+            sub->addAction (tr ("Clear"), this, [this, g, targets, cuts]
+            {
+                for (int p : targets)
+                    session::State::clearMask ((cuts ? state.cutMask : state.linkMask)[(size_t) state.index (g, p)]);
+                projectModified = true;
+                updateTitle();
+                refreshAll();
+            });
+            if (count)
+                sub->setTitle (QString ("%1 (%2)").arg (title).arg (count));
+        };
+        menu.addSeparator();
+        maskMenu (tr ("Link with (plays too)"), false);
+        maskMenu (tr ("Cuts (stops)"), true);
+        menu.addSeparator();
+        // V6s : l'Arp du son (seulement le jeu en direct, jamais les notes du pattern)
+        {
+            const int si = state.index (g, pad);
+            auto* arpAction = menu.addAction (tr ("Arp"));
+            arpAction->setCheckable (true);
+            arpAction->setChecked (state.soundArp[(size_t) si].on);
+            arpAction->setEnabled (! many);
+            connect (arpAction, &QAction::toggled, this, [this, si] (bool on) { setSoundArp (si, on); });
+            auto* arpSettings = menu.addAction (tr ("Arp Settings..."));
+            arpSettings->setEnabled (! many);
+            connect (arpSettings, &QAction::triggered, this, [this, g, pad]
+            {
+                state.group = g;
+                selectSound (pad);
+                arpDock->show();
+                arpDock->raise();
+            });
+        }
+        // V6r : renommer le son (16 lettres ; vide = nom automatique)
+        auto* renameAction = menu.addAction (tr ("Rename Sound..."));
+        renameAction->setEnabled (! many);
+        connect (renameAction, &QAction::triggered, this, [this, g, pad] { renameSound (g, pad); });
+        auto* editLoopAction = menu.addAction (tr ("Edit Loop..."));
+        editLoopAction->setEnabled (! state.samples[i].isEmpty() && ! many);
+        menu.addSeparator();
+        auto* load = menu.addAction (tr ("Load Sample..."));
+        load->setEnabled (! many);
+        auto* loadPlugin = menu.addAction (tr ("Load Instrument Plugin..."));   // VST3 / AU
+        loadPlugin->setEnabled (! many);
+        auto* pluginWindow = menu.addAction (tr ("Open Plugin Window"));
+        pluginWindow->setEnabled (! many && plugins::isPluginSound (state.samples[i]));
+        // Copier / couper / coller les sons (aussi vers un autre groupe)
+        menu.addSeparator();
+        auto* copySound = menu.addAction (many ? tr ("Copy %1 Sounds").arg (targets.size()) : tr ("Copy Sound"));
+        auto* cutSound = menu.addAction (many ? tr ("Cut %1 Sounds (move)").arg (targets.size()) : tr ("Cut Sound (move)"));
+        // V6d : le son part avec ses effets (leurs reglages du moment, et chacun son fichier)
+        auto* copySoundFx = menu.addAction (many ? tr ("Copy %1 Sounds with FX").arg (targets.size())
+                                                 : tr ("Copy Sound with FX"));
+        // V6q : le son et ses notes (pattern en cours) ; Paste les pose dans le pattern en cours d'arrivee
+        auto* copySoundNotes = menu.addAction (many ? tr ("Copy %1 Sounds with Notes").arg (targets.size())
+                                                    : tr ("Copy Sound with Notes"));
+        auto* cutSoundNotes = menu.addAction (many ? tr ("Cut %1 Sounds with Notes (move)").arg (targets.size())
+                                                   : tr ("Cut Sound with Notes (move)"));
+        const int clipFirst = soundClips.empty() ? 0 : soundClips.front().first;
+        auto* pasteSound = menu.addAction (soundClips.empty() ? tr ("Paste Sound")
+                                           : soundClips.size() > 1 ? tr ("Paste %1 Sounds (from pad %2)").arg (soundClips.size()).arg (pad, 2, 10, QChar ('0'))
+                                           : tr ("Paste Sound (%1 %2)").arg (groupName (soundClipGroup)).arg (clipFirst, 2, 10, QChar ('0')));
+        pasteSound->setEnabled (! soundClips.empty() && ! (soundClipGroup == g && soundClips.size() == 1 && clipFirst == pad));
+        // Remise a zero : tout en bas, dans un sous-menu (loin de Load Sample : pas de clic par erreur)
+        menu.addSeparator();
+        auto* reset = menu.addMenu (tr ("Remove / Reset Pad"));
+        bool anySample = false;
+        for (int p : targets)
+            anySample |= ! state.samples[(size_t) state.index (g, p)].isEmpty();
+        QAction* remove = anySample ? reset->addAction (many ? tr ("Remove Samples") : tr ("Remove Sample (%1)").arg (padName (g, pad))) : nullptr;
+        if (remove)
+            reset->addSeparator();
+        auto* emptyPad = reset->addAction (many ? tr ("Empty Pads (no sound)") : tr ("Empty Pad (no sound)"));
+        auto* defaultSound = reset->addAction (many ? tr ("Default Sounds") : tr ("Default Sound (%1)").arg (g >= 8 ? tr ("empty in A2-H2") : soundName (pad)));
+        if (! many)
+        {
+            emptyPad->setEnabled (! (state.samples[i].isEmpty() && state.effSynth (g, pad) == 0));
+            defaultSound->setEnabled (state.synth[i] != -1 || ! state.samples[i].isEmpty());
+        }
+        QAction* chosen = nullptr;
+        for (auto* a : { mute, solo })
+            connect (a, &QAction::triggered, &menu, [&chosen, a] { chosen = a; });
+        if (auto* picked = menu.exec (at))
+            chosen = picked;
+        std::vector<std::pair<int, int>> undoPads;
+        for (int p : targets)
+            undoPads.push_back ({ g, p });
+        if (chosen == mute || chosen == solo)
+        {
+            // Tous comme le pad clique (pas une bascule pad par pad)
+            const bool on = ! (chosen == solo ? state.soundSolo[i].load() : state.soundMute[i].load());
+            for (int p : targets)
+                (chosen == solo ? state.soundSolo : state.soundMute)[(size_t) state.index (g, p)] = on;
+            refreshMuteSolo();
+        }
+        else if (chosen == copySound || chosen == cutSound)
+            copySounds (targets, chosen == cutSound);
+        else if (chosen == copySoundFx)
+            copySounds (targets, false, true);
+        else if (chosen == copySoundNotes || chosen == cutSoundNotes)   // V6q
+            copySounds (targets, chosen == cutSoundNotes, false, true);
+        else if (chosen == pasteSound)
+            pasteSounds (pad);
+        else if (modeActions.contains (chosen))
+        {
+            const int m = (int) modeActions.indexOf (chosen);
+            for (int p : targets)                        // Loop : seulement les pads avec un sample
+                if (m < session::State::Loop || ! state.samples[(size_t) state.index (g, p)].isEmpty())
+                    state.playMode[(size_t) state.index (g, p)] = m;
+            syncSamples();
+            refreshAll();
+            refreshSpLoops();                        // plus en Loop SP : sa boucle s'arrete
+        }
+        else if (chosen == editLoopAction)
+            editLoop (pad);
+        else if (chosen == load)
+            loadSampleDialog (pad);
+        else if (chosen == loadPlugin)
+            loadPluginDialog (pad);
+        else if (chosen == pluginWindow)
+            openPluginWindow (g, pad);
+        else if (chosen && chosen == remove)
+        {
+            rememberSounds (undoPads, {}, "Remove sample");
+            for (int p : targets)
+                state.samples[(size_t) state.index (g, p)].clear();
+            syncSamples();
+            refreshAll();
+        }
+        else if (chosen == emptyPad || chosen == defaultSound)
+        {
+            rememberSounds (undoPads, {}, chosen == emptyPad ? QString ("Empty pad") : QString ("Default sound"));
+            for (int p : targets)
+            {
+                const size_t k = (size_t) state.index (g, p);
+                state.synth[k] = chosen == emptyPad ? 0 : -1;   // 0 = aucun instrument (« None » du pilote)
+                state.samples[k].clear();
+                state.soundLabel[k].clear();             // V6r : nom automatique
+                state.soundArp[k] = {};                  // V6s : pas d'Arp
+                noteRepeat->setArp ((int) k, {});
+            }
+            syncSamples();
+            refreshAll();
+        }
+    });
+    connect (pads, &PadGrid::midiDropped, this, &MainWindow::importMidi);
+    connect (pads, &PadGrid::soundDropped, this, &MainWindow::soundDropMenu);
+    connect (pads, &PadGrid::filesDropped, this, [this] (int pad, const QStringList& files)
+    {
+        if (session::isInstrumentPath (files.first()))   // instrument SFZ / Decent Sampler
+            return importInstrument (files.first(), pad);
+        // Un fichier = ce pad ; plusieurs = ce pad et les suivants (par ordre de nom)
+        for (int k = 0; k < files.size() && pad + k <= 16; ++k)
+            setPadSample (state.group, pad + k, files[k]);
+        selectSound (pad);
+    });
+    connect (piano, &PianoKeys::noteOn, this, [this] (int n, int v) { playKey (n, v, true); piano->setHeld (n, true); });
+    connect (piano, &PianoKeys::noteOff, this, [this] (int n) { playKey (n, 0, false); piano->setHeld (n, false); });
+}

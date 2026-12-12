@@ -658,3 +658,421 @@ void MainWindow::shiftPad (int pad)
     }
     patternView->update();
 }
+
+// R1 : Maschine (boutons, pads, ecrans)
+void MainWindow::setupMaschine()
+{
+    // --- Maschine
+    maschine = new MaschineLink (this);
+    maschine->setPadHandler ([this] (int pad, int vel, bool down) { playPad (pad, vel, down); });
+    connect (maschine, &MaschineLink::pad, this, [this] (int pad, int, bool down)
+    {
+        if (stepMode && ! patternHeld && ! sceneHeld)   // lot 4 : STEP : le pad est un pas (pas un son)
+        {
+            maschine->updateLights();
+            return;
+        }
+        loopDialogPad (pad, down);
+        pads->flash (pad, down);
+        // KEYBOARD / CHORDS : le son joue reste le meme ; V6s1d : page ARP / STEPS ouverte aussi
+        // (on regle l'Arp de ce son : SELECT + pad pour en changer)
+        if (down && ! padKeyboard && ! arpPageOpen())
+            selectSound (pad);
+        maschine->updateLights();
+    });
+    connect (maschine, &MaschineLink::button, this, &MainWindow::onMaschineButton);
+    connect (maschine, &MaschineLink::knob, this, &MainWindow::soundKnob);
+    connect (maschine, &MaschineLink::jog, this, [this] (int d)
+    {
+        if (maschine->property ("tempoHeld").toBool())
+            bpmBox->setValue (bpmBox->value() + d);
+        else if (maschine->property ("swingHeld").toBool())   // SWING tenu + molette : swing
+        {
+            swingBox->setValue (swingBox->value() + d);
+            toast (QString ("SWING %1 %").arg (swingBox->value()));
+        }
+        else if (maschine->property ("tapHeld").toBool())
+        {
+            metroVolume->setValue (metroVolume->value() + 4 * d);
+            tapTurned = true;
+        }
+        else
+            selectSound (qBound (1, state.sound + d, 16));
+    });
+    connect (maschine, &MaschineLink::statusChanged, this, [this] { setMaschineText (maschine->status()); refreshMaschineButton(); });
+    maschine->setLightPainter ([this] (fc::Mk3Lights& l)
+    {
+        const int g = state.group, hue = groupHue (g);
+        const bool gridPads = (patternHeld || sceneHeld) && gridOnScreen;   // Scene Grid : scenes / patterns
+        const seq::Scene gs = sequencer.scene (gridScene);
+        for (int p = 1; p <= 16 && gridPads; ++p)
+        {
+            if (sceneHeld)                            // la scene choisie vive, les pleines douces
+            {
+                const int i = patternBar->sceneBank * seq::kSlotsPerBank + p - 1;
+                const seq::Scene s = sequencer.scene (i);
+                l.setPad (p, seq::sceneColor (i, s.color).hsvHue(), i == gridScene ? fc::Shade::Bright : s.used ? fc::Shade::Dim : fc::Shade::Off);
+            }
+            else                                      // patterns du groupe : dans la scene = vif
+            {
+                const int i = patternBar->patternBank * seq::kSlotsPerBank + p - 1;
+                l.setPad (p, hue, gs.used && gs.pattern[(size_t) g] == i ? fc::Shade::Bright
+                                  : sequencer.hasPattern (g, i) ? fc::Shade::Dim : fc::Shade::Off);
+            }
+        }
+        const bool stepPads = noteRepeat->menu && nrPage == 2 && ! gridPads;   // V6p : page STEPS : les pas
+        if (stepPads)
+        {
+            const session::ArpPattern& ap = state.soundArp[(size_t) currentSoundIndex()].pattern;   // V6s : le son choisi
+            const int playing = noteRepeat->shownStep (currentSoundIndex());
+            for (int p = 1; p <= 16; ++p)
+            {
+                const bool inside = p <= ap.count, on = inside && ap.steps[(size_t) (p - 1)].on;
+                l.setPad (p, hue, p - 1 == playing || p - 1 == nrStep ? fc::Shade::Bright : on ? fc::Shade::Dim : fc::Shade::Off);
+            }
+        }
+        const bool seqPads = stepMode && ! gridPads && ! stepPads && ! selectHeld;   // lot 4 : mode STEP
+        if (seqPads)
+        {
+            const seq::Pattern pat = sequencer.pattern (g);
+            const int page = stepPage() * 16, t = state.sound - 1;
+            for (int p = 1; p <= 16; ++p)
+            {
+                const int r = page + stepOfPad (p);
+                if (r >= pat.length)
+                    l.setPad (p, hue, fc::Shade::Off);
+                else if (transport->playing() && r == stepPlayRow)
+                    l.setPad (p, fc::kWhiteHue, fc::Shade::Bright);
+                else
+                    l.setPad (p, hue, pat.rows[(size_t) r][(size_t) t].empty() ? fc::Shade::Off : fc::Shade::Bright);
+            }
+        }
+        for (int p = 1; p <= 16 && ! gridPads && ! stepPads && ! seqPads; ++p)   // son coupe : eteint ; solo : vif
+        {
+            const char tag = state.soundTag (g, p);
+            if (padChords)                            // mode CHORDS : pads avec accord doux, le 1er vif
+            {
+                l.setPad (p, hue, padChordKey (p) < 1 ? fc::Shade::Off : p == 1 ? fc::Shade::Bright : fc::Shade::Dim);
+                continue;
+            }
+            if (padKeyboard)                          // mode KEYBOARD : toniques vives, autres notes douces
+            {
+                const bool playable = state.hasInstrument[(size_t) state.index (g, state.sound)];
+                l.setPad (p, hue, ! playable ? fc::Shade::Off
+                                  : (padNote (p) - keySettings.root) % 12 == 0 ? fc::Shade::Bright : fc::Shade::Dim);
+                continue;
+            }
+            if (state.spLatched[(size_t) state.index (g, p)])   // Loop SP en marche : le pad clignote
+            {
+                l.setPad (p, hue, spPhase ? fc::Shade::Bright : fc::Shade::Dim);
+                continue;
+            }
+            l.setPad (p, hue, tag == 'M' || tag == 'm' || ! state.hasInstrument[(size_t) state.index (g, p)] ? fc::Shade::Off
+                              : p == state.sound || tag == 'S' ? fc::Shade::Bright : fc::Shade::Dim);
+        }
+        const int bank = g / 8 * 8;
+        for (int i = 0; i < 8; ++i)
+            l.setGroup (i, groupHue (bank + i), ! state.groupAudible (bank + i) ? fc::Shade::Off
+                                               : bank + i == g || state.groupSolo[(size_t) (bank + i)] ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("mute", muteHeld ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("solo", soloHeld ? fc::Shade::Bright : fc::Shade::Dim);
+        // Vues de l'app et nouveautes : vif = la vue affichee
+        auto shown = [] (QWidget* w) { return w && ! w->visibleRegion().isEmpty(); };
+        l.setButton ("pattern", patternHeld || shown (patternView) ? fc::Shade::Bright : fc::Shade::Dim);
+        {
+            bool anyScene = false;                   // SCENE : vif tenu ou scene en cours, doux s'il y en a
+            for (int i = 0; i < seq::kPatternSlots && ! anyScene; ++i)
+                anyScene = sequencer.scene (i).used;
+            l.setButton ("scene", sceneHeld || shown (sceneView) || sequencer.currentScene() >= 0 ? fc::Shade::Bright
+                                  : anyScene ? fc::Shade::Dim : fc::Shade::Off);
+        }
+        l.setButton ("swing", state.swing.load() > 0 ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("arranger", shown (songView) || sequencer.songMode() ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("events", shown (pianoRoll) ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("mixer", shown (mixer) ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("keyboard", padKeyboard && ! padChords ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("chords", padChords ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("pad_mode", padKeyboard ? fc::Shade::Dim : fc::Shade::Bright);
+        l.setButton ("plug_in", shown (soundUi.title) ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("variation", fc::Shade::Dim);
+        l.setButton ("sampling", fc::Shade::Dim);
+        l.setButton ("play", transport->playing() ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("stop", fc::Shade::Dim);
+        l.setButton ("restart", fc::Shade::Dim);
+        l.setButton ("rec", recButton->isChecked() ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("tap", transport->metronome() ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("tempo", fc::Shade::Dim);
+        l.setButton ("shift", fc::Shade::Dim);
+        l.setButton ("step", stepMode ? fc::Shade::Bright : fc::Shade::Dim);   // lot 4
+        // V6s1b (10/12) : NOTE REPEAT et LOCK, comme le pilote : NOTE REPEAT doux au repos, vif quand le
+        // Repeat tourne ou que le menu (REPEAT / ARP) est ouvert ; LOCK seulement quand le Repeat tourne
+        l.setButton ("note_repeat", noteRepeat->on || noteRepeat->menu ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("lock", ! noteRepeat->on ? fc::Shade::Off : noteRepeat->lock ? fc::Shade::Bright : fc::Shade::Dim);
+        // lot 7 (09/12) : SELECT eclaire quand SELECT + pad a une fonction ; vif quand il est tenu
+        l.setButton ("select", selectHeld ? fc::Shade::Bright
+                               : fc::Shade::Dim);   // V6s1e : SELECT + pad choisit le son dans tous les modes
+        if (stepMode)
+        {
+            l.setButton ("nav_prev", fc::Shade::Dim);
+            l.setButton ("nav_next", fc::Shade::Dim);
+        }
+    });
+    mainScreenPainter = [this] (fc::Canvas& left, fc::Canvas& right)
+    {
+        const QColor acc = groupColor (state.group);
+        // V6f1 : modes KEYBOARD et CHORDS : l'ecran gauche montre la note ou l'accord de chaque pad,
+        // allume tant qu'on le joue (meme disposition que les pads : 13-16 en haut)
+        if (stepMode && ! selectHeld)                // lot 4 : mode STEP : les 16 pas de la page
+            paintStepScreen (left, acc);
+        else if (padKeyboard)
+            paintKeyboardScreen (left, acc);
+        else
+        {
+        // Ecran gauche : les 16 sons du groupe, comme les pads
+        left.fill (fc::kBlack);
+        left.fillRect (0, 0, 480, 26, rgb (acc));
+        left.text (8, 5, "FUZZY JOHN  DAW PULSES", fc::kBlack);
+        const std::string groupText = ("Group " + groupTitle (state, state.group)).toStdString();
+        left.text (480 - 8 - fc::Canvas::textWidth (groupText), 5, groupText, fc::kBlack);
+        for (int p = 1; p <= 16; ++p)
+        {
+            const int x = 8 + (p - 1) % 4 * 118, y = 34 + (3 - (p - 1) / 4) * 58;
+            const bool chosen = p == state.sound;
+            left.fillRect (x, y, 110, 50, chosen ? rgb (acc) : fc::Rgb { 26, 26, 34 });
+            left.frameRect (x, y, 110, 50, rgb (acc.darker (150)));
+            // Numero du pad petit, en haut a gauche (gris) ; nom du sample centre, sur 2 lignes s'il le faut
+            const fc::Rgb ink = chosen ? fc::kBlack : fc::kWhite;
+            left.text (x + 3, y + 2, QString ("%1").arg (p, 2, 10, QChar ('0')).toStdString(),
+                       chosen ? fc::Rgb { 40, 40, 40 } : fc::Rgb { 120, 120, 130 });
+            if (const std::string sl = shiftLabel (p).toStdString(); ! sl.empty())   // V6s1g : Shift tenu : sa fonction
+                left.text (x + 110 - 3 - fc::Canvas::textWidth (sl), y + 2, sl,
+                           chosen ? fc::Rgb { 60, 50, 20 } : fc::Rgb { 235, 190, 110 });
+            else if (state.soundArp[(size_t) state.index (state.group, p)].on)   // V6s : repere ARP, en haut a droite
+                left.text (x + 110 - 3 - fc::Canvas::textWidth ("ARP"), y + 2, "ARP",
+                           chosen ? fc::Rgb { 20, 20, 20 } : fc::Rgb { 140, 200, 255 });
+            const int perLine = 13;                      // 13 caracteres de 8 px dans 110 px
+            QString name = padLabel (p).simplified();
+            QStringList lines;
+            if (name.size() <= perLine)
+                lines << name;
+            else
+            {
+                int cut = (int) name.left (perLine + 1).lastIndexOf (' ');   // couper a un espace si possible
+                if (cut <= 0)
+                    cut = perLine;
+                lines << name.left (cut).trimmed() << name.mid (cut).trimmed().left (perLine);
+            }
+            const int top = lines.size() == 1 ? y + 21 : y + 15;
+            for (int k = 0; k < lines.size(); ++k)
+            {
+                const std::string t = lines[k].toStdString();
+                left.text (x + (110 - fc::Canvas::textWidth (t)) / 2, top + k * 14, t, ink);
+            }
+        }
+        }
+        // Ecran droit, PATTERN ou SCENE tenu : les 16 noms de la banque, places comme les pads
+        if (patternHeld || sceneHeld)
+        {
+            const bool scenes = sceneHeld;
+            const int bank = scenes ? patternBar->sceneBank : patternBar->patternBank;
+            const int g = state.group;
+            right.fill (fc::kBlack);
+            right.fillRect (0, 0, 480, 26, rgb (acc));
+            const bool grid = gridOnScreen;          // Scene Grid : la scene choisie et son contenu
+            const seq::Scene gs = sequencer.scene (gridScene);
+            const std::string head = grid ? (scenes ? QString ("SCENE GRID  S%1  bank %2/4").arg (gridScene + 1).arg (bank + 1)
+                                                    : QString ("S%1 + PATTERNS %2  bank %3/4").arg (gridScene + 1).arg (groupTitle (state, g)).arg (bank + 1)).toStdString()
+                                          : scenes ? QString ("SCENES  bank %1/4").arg (bank + 1).toStdString()
+                                                   : QString ("PATTERNS %1  bank %2/4").arg (groupTitle (state, g)).arg (bank + 1).toStdString();
+            right.text (8, 5, head, fc::kBlack);
+            const int nowIndex = grid ? (scenes ? gridScene : gs.used ? gs.pattern[(size_t) g] : -1)
+                                      : scenes ? sequencer.currentScene() : (sequencer.groupOff (g) ? -1 : sequencer.currentPattern (g));
+            const int queued = scenes || grid ? -1 : sequencer.queuedPattern (g);
+            for (int k = 0; k < 16; ++k)
+            {
+                const int pad = 13 + k % 4 - 4 * (k / 4);   // pad 13 en haut a gauche
+                const int i = bank * 16 + pad - 1;
+                const int x = 4 + (k % 4) * 119, y = 32 + (k / 4) * 60;
+                const bool used = scenes ? sequencer.scene (i).used : sequencer.hasPattern (g, i);
+                const bool now = i == nowIndex;
+                right.fillRect (x, y, 112, 54, now ? rgb (acc) : used ? fc::Rgb { 44, 44, 54 } : fc::Rgb { 18, 18, 22 });
+                if (i == queued)                     // en attente : cadre blanc
+                {
+                    right.fillRect (x, y, 112, 2, fc::kWhite);
+                    right.fillRect (x, y + 52, 112, 2, fc::kWhite);
+                    right.fillRect (x, y, 2, 54, fc::kWhite);
+                    right.fillRect (x + 110, y, 2, 54, fc::kWhite);
+                }
+                const fc::Rgb ink = now ? fc::kBlack : used ? fc::kWhite : fc::Rgb { 90, 90, 100 };
+                const std::string num = (scenes ? QString ("S%1").arg (i + 1) : QString::number (i + 1)).toStdString();
+                right.text (x + 4, y + 4, num, ink);
+                if (used)
+                {
+                    QString name = scenes ? QString::fromStdString (sequencer.scene (i).name) : QString::fromStdString (sequencer.patternName (g, i));
+                    if (name.isEmpty() && ! scenes)
+                        name = QString ("Pat%1").arg (i + 1);
+                    if (scenes && sequencer.scene (i).locked)
+                        right.text (x + 112 - 4 - fc::Canvas::textWidth ("LOCK"), y + 4, "LOCK", ink);
+                    const std::string t = name.left (13).toStdString();
+                    right.text (x + (112 - fc::Canvas::textWidth (t)) / 2, y + 26, t, ink);
+                }
+            }
+            return;
+        }
+        // Ecran droit, vue Song montree (ARRANGER) : le morceau, comme le pilote
+        if (arrangerMode)
+        {
+            const auto song = sequencer.song();
+            int total = 0;
+            for (const auto& e : song)
+                total += sequencer.entryRows (e);
+            right.fill (fc::kBlack);
+            right.fillRect (0, 0, 480, 26, rgb (acc));
+            right.text (8, 5, QString ("ARRANGER  %1 bars").arg (total / double (seq::kRowsPerBar)).toStdString(), fc::kBlack);
+            right.text (8, 34, ((sequencer.songMode() ? QString ("SONG ON   ") : QString ("SONG off  "))
+                                   + (sequencer.songLoop() ? "LOOP" : "no loop") + (songHalf ? "   HALF" : "")).toStdString(), fc::kWhite);
+            if (song.empty())
+                right.text (8, 70, "Empty song: SELECT + pad = add a scene", fc::kWhite);
+            int playEntry = -1, playRow = 0;
+            if (transport->playing() && sequencer.songMode())
+                sequencer.songPosition (playEntry, playRow);
+            const int sel = std::clamp (songView->selected, 0, std::max (0, (int) song.size() - 1));
+            const int first = std::clamp (sel - 3, 0, std::max (0, (int) song.size() - 8));
+            for (int k = 0; k < 8 && first + k < (int) song.size(); ++k)
+            {
+                const int i = first + k;
+                const auto& e = song[(size_t) i];
+                const int y = 56 + k * 26;
+                if (i == sel)
+                    right.fillRect (0, y - 3, 480, 24, fc::Rgb { 60, 60, 72 });
+                const QString name = QString::fromStdString (sequencer.scene (e.scene).name);
+                const QString len = e.bars > 0 ? QString ("%1 bars").arg (e.bars) : QString ("x%1").arg (e.repeats);
+                right.text (8, y, QString ("%1%2  S%3 %4   %5").arg (i == playEntry ? "> " : "  ").arg (i + 1, 2)
+                                      .arg (e.scene + 1).arg (name).arg (len).toStdString(),
+                            i == playEntry ? rgb (acc) : fc::kWhite);
+            }
+            return;
+        }
+        // V6j : export en cours : pourcentage en grand, STOP annule
+        if (exportRun.phase > 0)
+        {
+            right.fill (fc::kBlack);
+            right.fillRect (0, 0, 480, 26, rgb (acc));
+            right.text (8, 5, "EXPORT AUDIO", fc::kBlack);
+            const std::string n = std::to_string ((int) std::lround (exportProgress() * 100)) + " %";
+            right.text (240 - fc::Canvas::textWidth (n, 6) / 2, 70, n, fc::kWhite, 6);
+            right.fillRect (40, 150, 400, 10, fc::Rgb { 40, 40, 48 });
+            right.fillRect (40, 150, (int) (400 * exportProgress()), 10, rgb (acc));
+            right.text (240 - fc::Canvas::textWidth ("STOP = CANCEL", 2) / 2, 210, "STOP = CANCEL", fc::Rgb { 230, 60, 60 }, 2);
+            return;
+        }
+        // V6g : decompte avant REC : 4 3 2 1 en grand
+        if (countInBeat >= 0)
+        {
+            right.fill (fc::kBlack);
+            right.fillRect (0, 0, 480, 26, rgb (acc));
+            right.text (8, 5, "COUNT-IN", fc::kBlack);
+            const std::string n = std::to_string (std::max (1, 5 - countInBeat));
+            right.text (240 - fc::Canvas::textWidth (n, 8) / 2, 60, n, fc::kWhite, 8);
+            right.text (240 - fc::Canvas::textWidth ("REC", 2) / 2, 210, "REC", fc::Rgb { 230, 60, 60 }, 2);
+            return;
+        }
+        // V6g : onglet Multi a l'ecran : les volumes des 8 pistes que reglent les encodeurs
+        if (multiShown())
+        {
+            const int first = maschineShift ? 8 : 0;
+            right.fill (fc::kBlack);
+            right.fillRect (0, 0, 480, 26, rgb (acc));
+            right.text (8, 5, QString ("MULTI  tracks %1-%2  (Shift: %3-%4)").arg (first + 1).arg (first + 8)
+                                  .arg (first == 0 ? 9 : 1).arg (first == 0 ? 16 : 8).toStdString(), fc::kBlack);
+            if (state.anyPadSolo() || state.multiSolo)   // V6i : temoin SOLO
+            {
+                right.fillRect (276, 3, 44, 20, fc::kBlack);
+                right.text (282, 5, "SOLO", fc::Rgb { 232, 192, 64 });
+            }
+            // V6h : mode Song : la scene qui joue (a l'arret : celle du curseur), a droite du titre
+            if (const std::vector<seq::SongEntry> song = sequencer.song(); sequencer.songMode() && ! song.empty())
+            {
+                int entry = sequencer.songFrom(), row = 0;
+                if (transport->playing())
+                    sequencer.songPosition (entry, row);
+                if (entry >= 0 && entry < (int) song.size())
+                {
+                    const int sc = song[(size_t) entry].scene;
+                    std::string name = QString ("S%1 %2").arg (sc + 1)
+                                           .arg (QString::fromStdString (sequencer.scene (sc).name).left (10)).trimmed().toStdString();
+                    const int w = fc::Canvas::textWidth (name, 1);
+                    right.fillRect (472 - w - 6, 3, w + 6, 20, fc::kBlack);
+                    right.text (472 - w - 3, 5, name, rgb (acc));
+                }
+            }
+            for (int k = 0; k < 8; ++k)
+            {
+                const int t = first + k;
+                const int y = 32 + k * 30;
+                if (t >= state.multi.size())
+                {
+                    right.text (8, y + 6, QString ("%1  -").arg (t + 1, 2).toStdString(), fc::Rgb { 70, 70, 80 });
+                    continue;
+                }
+                const session::MultiTrack& tr = state.multi[t];
+                const bool hot = t == multiKnobTrack;
+                if (hot)
+                    right.fillRect (0, y, 480, 28, fc::Rgb { 44, 44, 56 });
+                right.text (8, y + 6, QString ("%1 %2").arg (t + 1, 2).arg (tr.name.left (12)).toStdString(),
+                            tr.mute ? fc::Rgb { 96, 136, 210 } : fc::kWhite);
+                const int bx = 150, bw = 180;
+                right.fillRect (bx, y + 10, bw, 8, fc::Rgb { 40, 40, 48 });
+                right.fillRect (bx, y + 10, bw * tr.volume / 127, 8, hot ? rgb (acc) : fc::Rgb { 150, 150, 165 });
+                right.fillRect (bx + bw * 100 / 127, y + 6, 1, 16, fc::Rgb { 120, 120, 130 });   // repere 100
+                right.text (bx + bw + 10, y + 6, MultiView::volumeText (tr.volume).toStdString(), hot ? rgb (acc) : fc::kWhite);
+            }
+            return;
+        }
+        // Ecran droit : transport
+        right.fill (fc::kBlack);
+        right.fillRect (0, 0, 480, 26, rgb (acc));
+        right.text (8, 5, "TRANSPORT", fc::kBlack);
+        if (state.anyPadSolo() || state.multiSolo)       // V6i : temoin SOLO
+        {
+            right.fillRect (422, 3, 44, 20, fc::kBlack);
+            right.text (428, 5, "SOLO", fc::Rgb { 232, 192, 64 });
+        }
+        right.text (8, 50, QString ("%1 BPM").arg (transport->bpm(), 0, 'f', 0).toStdString(), fc::kWhite, 3);
+        right.text (8, 120, transport->playing() ? "PLAY" : "STOP", transport->playing() ? rgb (acc) : fc::kWhite, 2);
+        for (int i = 0; i < 4; ++i)
+            right.fillRect (200 + i * 40, 122, 28, 28, transport->playing() && i == beatShown ? rgb (acc) : fc::Rgb { 40, 40, 48 });
+        {
+            // Scene en cours et pattern du groupe choisi (noms)
+            const int sc = sequencer.currentScene();
+            const QString sceneText = sc < 0 ? QString ("-")
+                                    : QString ("S%1 %2").arg (sc + 1).arg (QString::fromStdString (sequencer.scene (sc).name));
+            right.text (8, 92, ("SCENE   " + sceneText.trimmed()).toStdString(), fc::kWhite);
+            const int g = state.group;
+            const int pi = sequencer.currentPattern (g);
+            QString pn = QString::fromStdString (sequencer.patternName (g, pi));
+            if (pn.isEmpty())
+                pn = QString ("Pat%1").arg (pi + 1);
+            const QString patText = sequencer.groupOff (g) ? QString ("off") : QString ("%1 %2").arg (pi + 1).arg (pn);
+            right.text (8, 160, QString ("PATTERN %1 : %2").arg (groupTitle (state, g), patText).toStdString(), fc::kWhite);
+        }
+        right.text (8, 180, QString ("Metronome %1  vol %2").arg (transport->metronome() ? "ON" : "OFF")
+                                .arg (transport->metronomeVolume()).toStdString(), fc::kWhite);
+        right.text (8, 204, QString ("Keyboard : sound %1, octave %2").arg (state.sound.load())
+                                .arg (state.octave.load()).toStdString(), fc::Rgb { 170, 170, 170 });
+        // Bas : message de 2 s, sinon le mode du son choisi
+        const bool showToast = QDateTime::currentMSecsSinceEpoch() < toastUntil;
+        const QString bottom = showToast ? toastText
+                             : QString ("Sound %1 : %2").arg (state.sound.load(), 2, 10, QChar ('0'))
+                                   .arg (QStringList { "ONE-SHOT", "GATE", "LOOP", "LOOP SP" }.value (state.mode (state.group, state.sound), "GATE"));
+        right.text (8, 244, bottom.toStdString(), showToast ? rgb (acc) : fc::Rgb { 140, 140, 140 }, showToast ? 2 : 1);
+    };
+    maschine->setScreenPainter ([this] (fc::Canvas& left, fc::Canvas& right)   // V6o : + Note Repeat
+    {
+        mainScreenPainter (left, right);
+        paintNoteRepeat (left, right);
+    });
+    if (opts.maschine)
+        maschine->open();
+    setMaschineText (opts.maschine ? maschine->status() : tr ("Maschine: not opened (--no-maschine)"));
+}

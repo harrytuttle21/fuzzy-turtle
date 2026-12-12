@@ -225,11 +225,20 @@ void EngineLink::loadClip (int slot, const QString& file) const
     send (fuzzy::osc::message ("/fuzzy/proto/clip/load", { slot, file }));
 }
 
+// V6w1 : les nombres OSC sont en float32 (~0,1 ms d'erreur a 20 min). On envoie en plus, a la fin du
+// message, le reste de chaque temps : float + reste = le temps exact. Un ancien moteur ignore les restes.
+static double rest (double seconds)
+{
+    return seconds - (double) (float) seconds;
+}
+
 void EngineLink::setClipSpot (int track, int index, int slot, double start, double fileIn, double keep,
                               double fadeIn, double fadeOut) const
 {
     // V6e : + entree dans le fichier et duree gardee (s) ; V6f : + fondus (s). Un ancien moteur les ignore.
-    send (fuzzy::osc::message ("/fuzzy/proto/clip/spot", { track, index, slot, start, fileIn, keep, fadeIn, fadeOut }));
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/spot", { track, index, slot, start, fileIn, keep, fadeIn, fadeOut,
+                                                           rest (start), rest (fileIn), rest (keep), rest (fadeIn),
+                                                           rest (fadeOut) }));
 }
 
 void EngineLink::clearClipSpots (int track) const
@@ -252,7 +261,7 @@ void EngineLink::setClipTrack (int track, bool mute, bool solo, int volume, int 
 
 void EngineLink::playClips (double fromSeconds) const
 {
-    send (fuzzy::osc::message ("/fuzzy/proto/clip/play", { fromSeconds }));
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/play", { fromSeconds, rest (fromSeconds) }));   // V6w1 : + reste
 }
 
 void EngineLink::stopClips() const
@@ -262,7 +271,7 @@ void EngineLink::stopClips() const
 
 void EngineLink::setClipLoop (double from, double to) const
 {
-    send (fuzzy::osc::message ("/fuzzy/proto/clip/loop", { from, to }));
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/loop", { from, to, rest (from), rest (to) }));   // V6w1 : + restes
 }
 
 void EngineLink::setLoop (int group, int sound, bool on, float start, float end) const

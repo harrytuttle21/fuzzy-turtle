@@ -73,6 +73,14 @@ protected:
 
 private:
     QWidget* buildTopBar();
+    // R1 (12/12) : les parties du constructeur, appelees dans cet ordre
+    void buildLayout();                              // main_window.cpp
+    void buildMenus();                               // main_window.cpp
+    void openStartProject();                         // mw_project.cpp
+    void connectPadsAndKeys();                       // mw_keyboard.cpp
+    void connectTransport();                         // main_window.cpp
+    void connectEngine();                            // main_window.cpp
+    void setupMaschine();                            // mw_maschine.cpp
     QWidget* buildGroupBlock();
     QWidget* buildTransportBar();
     QWidget* buildMixer();

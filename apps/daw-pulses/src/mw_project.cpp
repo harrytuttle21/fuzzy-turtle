@@ -588,3 +588,30 @@ void MainWindow::fillRecentMenu (QMenu* menu)
     });
     menu->setToolTipsVisible (true);
 }
+
+// R1 : projet au demarrage (le dernier ouvert) et « * » dans le titre
+void MainWindow::openStartProject()
+{
+    QSettings settings;
+    // --- projet : le dernier ouvert revient au demarrage ; « * » dans le titre si modifie
+    // (Settings > General : on peut demander de partir d'un projet vide)
+    const QString last = settings.value ("general/reopenLast", true).toBool() ? settings.value ("lastProject").toString() : QString();
+    if (last.isEmpty() || ! openProjectFile (last, true))
+    {
+        applyProjectKeys();                          // lot 6b : tous les groupes, la tonalite actuelle
+        project.fromApp (sequencer, state, bpmBox->value());
+        project.markSaved();
+    }
+    projectTimer.setInterval (500);
+    connect (&projectTimer, &QTimer::timeout, this, [this]
+    {
+        const bool m = project.modified (sequencer, state, bpmBox->value());
+        if (m != projectModified)
+        {
+            projectModified = m;
+            updateTitle();
+        }
+    });
+    projectTimer.start();
+    updateTitle();
+}

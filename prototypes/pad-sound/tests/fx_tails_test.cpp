@@ -1,4 +1,5 @@
 // V6u : test du moteur sans carte son : FX tails (queue des effets coupes).
+// V6w1 : + lecture des positions du Multi (float32 + reste), voir la fin de main.
 // Un faux effet « echo » (repetition toutes les 50 ms, chaque fois moitie moins fort) est pose dans la
 // chaine du groupe A ; on le coupe (bypass, bouton FX) et on regarde ce qui sort ensuite.
 // cmake -DFUZZY_ENGINE_TESTS=ON ; build/fx_tails_tests_artefacts/.../fx_tails_tests
@@ -226,6 +227,44 @@ int main()
         c.block (0.0f);
         const float two = b.blocks (4, 0.0f), one = c.blocks (4, 0.0f);
         check (one > 0.01f && std::abs (two - 2.0f * one) < 0.01f, "la queue passe dans l'effet suivant");
+    }
+    {
+        // V6w1 (12/12) : ce test voit l'interieur du moteur (private public) ; on y verifie aussi la
+        // lecture des messages du Multi. Les temps arrivent en float32 + un reste : la somme est exacte.
+        std::printf ("\n-- V6w1 : positions du Multi precises (float32 + reste)\n");
+        EventQueue q; SampleBank bank; PluginRack rack; Engine eng (q, bank, rack);
+        Requests requests;
+        MidiBridge midi ([] (const juce::OSCMessage&) {});
+        OscInput osc (q, requests, midi, eng);
+        const double start = 1234.567891, fileIn = 61.000123, keep = 95.25, fadeIn = 0.125, fadeOut = 2.0000042;
+        const auto f = [] (double t) { return (float) t; };
+        const auto r = [] (double t) { return (float) (t - (double) (float) t); };
+        juce::OSCMessage spot ("/fuzzy/proto/clip/spot");
+        spot.addInt32 (3); spot.addInt32 (1); spot.addInt32 (-1);
+        for (double t : { start, fileIn, keep, fadeIn, fadeOut }) spot.addFloat32 (f (t));
+        for (double t : { start, fileIn, keep, fadeIn, fadeOut }) spot.addFloat32 (r (t));
+        osc.oscMessageReceived (spot);
+        const auto near = [] (double a, double b) { return std::abs (a - b) < 1e-9; };
+        check (near (eng.spotStart[3][1].load(), start) && near (eng.spotIn[3][1].load(), fileIn)
+                   && near (eng.spotKeep[3][1].load(), keep) && near (eng.spotFadeIn[3][1].load(), fadeIn)
+                   && near (eng.spotFadeOut[3][1].load(), fadeOut),
+               "clip/spot : debut, entree, duree, fondus exacts (1 ns)");
+        juce::OSCMessage old ("/fuzzy/proto/clip/spot");   // ancienne appli : sans les restes
+        old.addInt32 (3); old.addInt32 (2); old.addInt32 (-1);
+        for (double t : { start, fileIn, keep, fadeIn, fadeOut }) old.addFloat32 (f (t));
+        osc.oscMessageReceived (old);
+        check (eng.spotStart[3][2].load() == (double) f (start) && std::abs (eng.spotStart[3][2].load() - start) > 1e-5,
+               "ancienne appli (sans restes) : lue comme avant (float32)");
+        juce::OSCMessage play ("/fuzzy/proto/clip/play");
+        play.addFloat32 (f (start)); play.addFloat32 (r (start));
+        osc.oscMessageReceived (play);
+        check (near (eng.clipPos.load(), start), "clip/play : position exacte");
+        juce::OSCMessage loop ("/fuzzy/proto/clip/loop");
+        loop.addFloat32 (f (600.000021)); loop.addFloat32 (f (1199.999987));
+        loop.addFloat32 (r (600.000021)); loop.addFloat32 (r (1199.999987));
+        osc.oscMessageReceived (loop);
+        check (near (eng.clipLoopFrom.load(), 600.000021) && near (eng.clipLoopTo.load(), 1199.999987),
+               "clip/loop : debut et fin exacts");
     }
     std::printf ("\n%d controles, %d echec(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;

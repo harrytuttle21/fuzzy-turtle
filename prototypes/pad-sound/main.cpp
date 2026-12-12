@@ -1643,19 +1643,23 @@ private:
         if (address.startsWith ("/fuzzy/proto/clip/") && address != "/fuzzy/proto/clip/load")
         {
             const auto flt = [&m] (int i, float d) { return i < m.size() && m[i].isFloat32() ? m[i].getFloat32() : d; };
+            // V6w1 : un temps en float32 perd ~0,1 ms a 20 min ; l'appli envoie a la fin le reste
+            // (t - (float) t), ajoute ici s'il est la (un message d'une ancienne appli n'en a pas)
+            const auto fine = [&m] (int i, float v) { return (double) v + (i < m.size() && m[i].isFloat32() ? (double) m[i].getFloat32() : 0.0); };
             if (address == "/fuzzy/proto/clip/spot")      // piste, place, emplacement (-1 = vide), debut (s)
-                engine.setSpot (num (0), num (1), num (2), flt (3, 0),   // V6e : + entree, duree gardee (s)
-                                flt (4, 0), flt (5, 0), flt (6, 0), flt (7, 0));   // V6f : + fondus (s)
+                engine.setSpot (num (0), num (1), num (2), fine (8, flt (3, 0)),   // V6e : + entree, duree gardee (s)
+                                fine (9, flt (4, 0)), fine (10, flt (5, 0)), fine (11, flt (6, 0)),
+                                fine (12, flt (7, 0)));          // V6f : + fondus (s) ; V6w1 : + 5 restes
             else if (address == "/fuzzy/proto/clip/clear")        // piste : toutes ses places videes
                 engine.clearSpots (num (0));
             else if (address == "/fuzzy/proto/clip/track")        // piste, mute, solo, volume (1 = plein), pan (lot 3 : 0-1)
                 engine.setTrack (num (0), num (1) != 0, num (2) != 0, flt (3, 1), flt (4, 0.5f));
             else if (address == "/fuzzy/proto/clip/play")         // depart a cette position (s)
-                engine.playClips (flt (0, 0));
+                engine.playClips (fine (1, flt (0, 0)));      // V6w1 : + reste
             else if (address == "/fuzzy/proto/clip/stop")
                 engine.stopClips();
             else if (address == "/fuzzy/proto/clip/loop")         // lot 3 : debut, fin (s) ; fin <= debut : aucune
-                engine.setClipLoop (flt (0, -1), flt (1, -1));
+                engine.setClipLoop (fine (2, flt (0, -1)), fine (3, flt (1, -1)));   // V6w1 : + 2 restes
             return;
         }
         // V6j : export WAV en temps reel. start : bits, puis 33 chemins (mix, 16 groupes, 16 pistes ;
