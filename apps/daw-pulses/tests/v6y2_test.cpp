@@ -51,6 +51,14 @@ FT_TEST_MAIN ("v6y2_test", {
     ft::wait (250);
     ft::check (w->bpmBox->width() == bpm0 && w->swingBox->width() == swing0, "meme largeur a 1 900 px");
     w->bpmBox->parentWidget()->grab().save ("v6y2_transport.png");
+    for (auto [box, text] : { std::pair<QSpinBox*, QString> { w->bpmBox, "300 BPM" }, { w->swingBox, "Swing 100 %" } })
+    {   // V6y3 : le texte tient, sans vide inutile (la case de texte = texte + ses marges + 6 a 12 px)
+        const QLineEdit* le = box->findChild<QLineEdit*>();
+        const QMargins tm = le->textMargins(), cm = le->contentsMargins();
+        const int need = box->fontMetrics().horizontalAdvance (text) + tm.left() + tm.right() + cm.left() + cm.right() + 4;
+        const int spare = le->width() - need;
+        ft::check (spare >= 0 && spare <= 12, QString ("%1 : texte entier, %2 px de marge en plus (0-12)").arg (text).arg (spare));
+    }
     {
         const QString keep = w->repeatButton->text();     // bouton Repeat resserre : le texte le plus long tient
         w->repeatButton->setText ("Repeat 1/32T L");

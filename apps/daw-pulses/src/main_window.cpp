@@ -1,5 +1,6 @@
 // Fuzzy John DAW Pulses — fenetre principale (squelette Qt). Licence : GPLv3.
 #include "main_window_local.h"
+#include <QStyleOptionSpinBox>
 
 MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (parent), opts (options)
 {
@@ -1339,11 +1340,29 @@ QWidget* MainWindow::buildTransportBar()
     beatLabel->setObjectName ("beats");
     // V6y2 : largeur fixe = le texte le plus long + les fleches (avant : la case suivait la place libre,
     // donc changeait d'un projet ou d'une taille de fenetre a l'autre ; Swing pouvait etre coupe)
+    // V6y3 : la place des fleches et des bords est demandee au style de la machine (Mac, Linux...) ;
+    // largeur = texte le plus long + cette place + 3 px (avant : + 62 px partout, trop large sur Mac).
+    // Calcule quand la fenetre est affichee (police et style definitifs), puis a chaque changement de style.
     const auto fitSpin = [] (QSpinBox* box, const QString& longest)
     {
-        box->ensurePolished();
-        box->setFixedWidth (box->fontMetrics().horizontalAdvance (longest) + 62);   // fleches + marges du style
         box->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Fixed);
+        const auto fit = [box, longest]
+        {
+            box->ensurePolished();
+            QStyleOptionSpinBox opt;
+            opt.initFrom (box);
+            opt.rect = QRect (0, 0, 400, std::max (box->height(), 24));
+            opt.subControls = QStyle::SC_All;
+            opt.buttonSymbols = box->buttonSymbols();
+            opt.frame = box->hasFrame();
+            const QRect edit = box->style()->subControlRect (QStyle::CC_SpinBox, &opt, QStyle::SC_SpinBoxEditField, box);
+            const QLineEdit* le = box->findChild<QLineEdit*>();
+            const QMargins tm = le->textMargins(), cm = le->contentsMargins();
+            const int inner = tm.left() + tm.right() + cm.left() + cm.right() + 4;   // QLineEdit : 2 px de chaque cote
+            box->setFixedWidth (box->fontMetrics().horizontalAdvance (longest) + (400 - edit.width()) + inner + 3);
+        };
+        fit();
+        QTimer::singleShot (0, box, fit);            // police / style definitifs (feuille de style appliquee)
     };
     fitSpin (bpmBox, "300 BPM");
     row->addWidget (bpmBox);
@@ -1367,7 +1386,7 @@ QWidget* MainWindow::buildTransportBar()
     metroButton->setChecked (transport->metronome());
     metroButton->setFocusPolicy (Qt::NoFocus);
     metroButton->setToolTip (tr ("Metronome (Maschine: TAP)"));
-    metroButton->setFixedSize (92, 30);              // V6y2 : 104 -> 92
+    metroButton->setFixedSize (88, 30);              // V6y2 : 104 -> 92 ; V6y3 : 88
     connect (metroButton, &QPushButton::toggled, this, [this] (bool on)
     {
         transport->setMetronome (on);
