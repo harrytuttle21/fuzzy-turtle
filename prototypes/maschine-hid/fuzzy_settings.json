@@ -24,99 +24,99 @@
  "keys": {
   "A": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "B": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "C": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "D": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "E": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "F": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "G": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "H": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "A2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "B2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "C2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "D2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "E2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "F2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "G2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   },
   "H2": {
    "root": 2,
-   "octave": 2,
+   "octave": 3,
    "bank_idx": 2,
-   "type_idx": 4
+   "type_idx": 0
   }
  },
  "linked": [
@@ -179,7 +179,7 @@
   "space": true,
   "length": 300
  },
- "metro_vol": 90,
+ "metro_vol": 63,
  "arp_hold": false,
  "browser": {
   "dir": "/Volumes/Nvme4TO/Samples1/Acapella/Ciondaddy",

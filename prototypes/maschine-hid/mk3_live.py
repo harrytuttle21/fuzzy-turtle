@@ -2764,7 +2764,7 @@ def length_overlay(st: State, d: ImageDraw.ImageDraw) -> None:
     d.text((110, 80), f'LENGTH  Pattern {st.pat_index[st.group] + 1:02d}', font=font(16), fill=acc)
     txt = f'{st.length} lines'
     d.text((240 - d.textlength(txt, font=font(36)) / 2, 112), txt, font=font(36), fill='white')
-    d.text((110, 172), f'= {st.length / 16:g} bar' + ('s' if st.length > 16 else '') + '  (encoder 8)',
+    d.text((110, 172), f'= {st.length / 16:g} bar' + ('s' if st.length > 16 else '') + ('  (Shift + encoder 8)' if st.events_mode else '  (encoder 8)'),
            font=font(13), fill=(170, 170, 170))
 
 
@@ -2900,8 +2900,7 @@ def draw_scenes(st: State, half: int) -> Image.Image:
                 centered('empty', y + 26, font(11))
         d.text((10, 252), f'Bank {st.scene_bank + 1}', font=font(12), fill=(170, 170, 170))
         return img
-    state = 'switching...' if waiting else ('playing' if st.playing else 'stopped')
-    header(d, f'S{cur + 1:02d} {st.scene_names[cur]}' if cur is not None else 'No scene', state, acc)   # court : FX dessous
+    header(d, f'S{cur + 1:02d} {st.scene_names[cur]}' if cur is not None else 'No scene', '', acc)   # court : FX dessous
     softkey(d, st, 1, 'FX', st.scene_fx_page)         # V6t2 : 6 : page SCENE FX
     softkey(d, st, 2, 'GRID', st.scene_grid)          # 7 : SCENE GRID (facon DAW Pulses)
     softkey(d, st, 3, 'NAME', st.name_edit is not None)
@@ -2922,8 +2921,11 @@ def draw_scenes(st: State, half: int) -> Image.Image:
                     outline=color, width=2, r=6)
             txt, ink = f'{g:3s}P{p + 1:02d}', 'black' if live else 'white'
         d.text((x + 54 - d.textlength(txt, font=font(14)) / 2, y + 4), txt, font=font(14), fill=ink)
-    d.text((12, 146), 'Choose the patterns in the PATTERN view,', font=font(13), fill=acc)
-    d.text((12, 164), 'then save them here on an empty pad.', font=font(13), fill=acc)
+    d.text((12, 146), 'Choose patterns in PATTERN, save them on an empty pad.', font=font(12), fill=acc)
+    # V6y : l'etat sur sa ligne (avant : cache sous la legende NAME)
+    state, ink = (('SWITCHING...', (240, 160, 40)) if waiting else ('> PLAYING', (60, 220, 120)) if st.playing
+                  else ('STOPPED', (150, 150, 160)))
+    d.text((12, 164), state, font=font(14), fill=ink)
     lines = ['Pad: launch.  SELECT + pad: replace.  DUPLICATE + pad: copy.',
              'ERASE + pad: erase.  < > : bank.  SCENE again: back.',
              'SELECT + group: FREE (keeps its pattern) / fixed.',
@@ -3182,14 +3184,21 @@ def draw_keyboard(st: State) -> Image.Image:
     d = ImageDraw.Draw(img)
     chords = st.right_view == 'chords'
     scale_name, scale = st.scale()
+    # V6y : plus de texte a droite du bandeau (il passait sous LINK ; la gamme est deja ecrite en bas
+    # de cet ecran et sur l'ecran gauche) ; bouton 8 EDIT si le son porte un plugin instrument
+    softkey_header(d, st, '')
     if chords:
-        softkey_header(d, st, step_label(st) + f'{st.chord_mode} {st.chord_set_label()}')
+        d.text((130, 5), f'{st.chord_mode} {st.chord_set_label()}'[:13], font=font(14), fill='black')
         if st.chord_mode != 'HARM':
             scale = ()                             # points de gamme seulement en Harmonizer
     else:
-        softkey_header(d, st, step_label(st) + f'Oct {st.octave}  {KEY_NAMES[st.root]} {scale_name}'[:24])
         softkey(d, st, 1, 'PC KEYS', st.pc['keys'])     # bouton 6 : clavier de l'ordinateur
         d.text((10, 30), link_label(st), font=font(11), fill=(150, 150, 150))
+    if step_label(st):
+        sl = step_label(st).strip()
+        d.text((W - 10 - d.textlength(sl, font=font(11)), 30), sl, font=font(11), fill=(150, 150, 150))
+    if kb_plugin_key(st):
+        softkey(d, st, 3, 'EDIT', False)
     low = 12 * (st.octave + 1)                     # 3 octaves a partir du C de l'octave
     high = low + 36
     notes = st.active_notes()
@@ -3313,6 +3322,8 @@ def draw_chords(st: State) -> Image.Image:
     d.text((130, 5), f'{st.chord_mode} {st.chord_set_label()}'[:13], font=font(14), fill='black')
     if st.chord_mode == 'USER':
         softkey(d, st, 3, 'EDIT', st.user_edit)
+    elif kb_plugin_key(st):                           # V6y : EDIT du plugin du son
+        softkey(d, st, 3, 'EDIT', False)
     if st.user_edit:
         return draw_user_edit(st, img, d)
     hints = {13: 'Shift Root-', 14: 'Shift Root+', 15: 'Shift Oct-', 16: 'Shift Oct+'}
@@ -4363,6 +4374,8 @@ def _handle(st: State, ev: tuple) -> None:
             st.user_edit = not st.user_edit          # bouton 8 : EDIT ; 2e appui = sauvegarde
             if not st.user_edit:
                 save_user_chords(st)
+        elif name == 'screen_8' and kb_plugin_key(st):   # V6y : 8 EDIT : fenetre du plugin du son
+            plugin_edit(st, kb_plugin_key(st))
         elif name == 'duplicate' and 'shift' in st.held:   # Shift + DUPLICATE : DOUBLE
             double_pattern(st)
         elif name == 'pattern':                      # PATTERN : pads = patterns du groupe
@@ -4932,9 +4945,10 @@ def nr_screen_button(st: State, name: str) -> None:
     elif b == 4 and st.nr_page == 2:                  # V6s1c : RANDOM (memes regles que l'appli)
         arp_remember(st, st.group, st.sound)
         cfg = arp_cfg(st, st.group, st.sound)
-        arp_randomize(cfg, arp_scale_transposes(st))
+        lanes, params, amount = arp_random_settings()   # V6y : les reglages RANDOM de l'appli
+        arp_randomize(cfg, arp_scale_transposes(st), lanes=lanes, params=params, amount=amount)
         arp_store(st, st.group, st.sound, cfg)
-        st.toast = ('ARP RANDOM', now + 1.5)
+        st.toast = (f'ARP RANDOM {amount}%', now + 1.5)
     elif b == 4 and st.nr_page < 2:
         st.nr_page += 1
         st.nr_step_held = None
@@ -5005,9 +5019,33 @@ def arp_scale_transposes(st: State) -> list:
     return [d for d in range(-12, 13) if d != 0 and d % 12 in degrees]
 
 
-def arp_randomize(cfg: dict, transposes: list, rng=random) -> None:
-    """RANDOM : memes regles que ArpView::randomize, avec les reglages par defaut de l'appli
-    (les 6 lignes des pas, 100 % ; ni vitesse, ni sens, ni octaves, ni nombre de pas)."""
+ARP_RANDOM_ALL_LANES = 0b111111                     # On, Velocity, Length, Transpose, Ratchet, Chance
+
+
+def arp_random_settings() -> tuple:
+    """V6y : reglages RANDOM de l'appli (menu de RANDOM : arpRandom/lane0-5, param0-3, amount) :
+    (lignes, reglages, pourcentage). Sans reglage : les 6 lignes, aucun reglage, 100 %."""
+    conf = app_settings()
+    lanes = params = 0
+    for k in range(6):
+        if setting_bool(conf.get(f'arpRandom.lane{k}'), True):
+            lanes |= 1 << k
+    for k in range(4):
+        if setting_bool(conf.get(f'arpRandom.param{k}'), False):
+            params |= 1 << k
+    return lanes, params, _clamp(_as_int(conf.get('arpRandom.amount', 100), 100), 0, 100)
+
+
+def arp_randomize(cfg: dict, transposes: list, rng=random, lanes: int = ARP_RANDOM_ALL_LANES,
+                  params: int = 0, amount: int = 100) -> None:
+    """RANDOM : memes regles que ArpView::randomize ; lanes : un bit par ligne (On ... Chance) ;
+    params : 1 vitesse, 2 sens, 4 octaves, 8 nombre de pas ; amount : chaque reglage coche change avec
+    cette probabilite (V6y : avant, toujours les reglages par defaut)."""
+    p = _clamp(amount, 0, 100) / 100
+
+    def change():
+        return rng.random() < p
+
     def pick(pairs):                                  # (valeur, poids)
         r = int(rng.random() * sum(w for _, w in pairs))
         for v, w in pairs:
@@ -5015,18 +5053,32 @@ def arp_randomize(cfg: dict, transposes: list, rng=random) -> None:
             if r < 0:
                 return v
         return pairs[0][0]
+    if params & 1 and change():
+        cfg['rate'] = pick([(3, 2), (4, 1), (5, 4), (6, 1), (7, 1)])   # 1/8 1/8T 1/16 1/16T 1/32
+    if params & 2 and change():
+        cfg['dir'] = pick([(0, 3), (1, 2), (2, 2), (3, 1), (4, 1)])
+    if params & 4 and change():
+        cfg['octaves'] = pick([(-1, 1), (0, 3), (1, 3), (2, 1)])
+    if params & 8 and change():
+        cfg['count'] = pick([(4, 1), (5, 1), (6, 1), (7, 1), (8, 3), (12, 1), (16, 3)])
     for k, step in enumerate(cfg['steps']):
-        step[0] = 1 if rng.random() < 0.75 else 0
-        step[1] = _clamp(70 + int(rng.random() * 60) + (30 if k % 4 == 0 else 0), 10, 200)   # accent sur les temps
-        step[2] = pick([(0, 30), (1, 55), (2, 15)])
-        if transposes:
+        if lanes & 1 and change():
+            step[0] = 1 if rng.random() < 0.75 else 0
+        if lanes & 2 and change():
+            step[1] = _clamp(70 + int(rng.random() * 60) + (30 if k % 4 == 0 else 0), 10, 200)   # accent sur les temps
+        if lanes & 4 and change():
+            step[2] = pick([(0, 30), (1, 55), (2, 15)])
+        if lanes & 8 and change() and transposes:
             step[3] = 0 if rng.random() < 0.5 else transposes[int(rng.random() * len(transposes)) % len(transposes)]
-        step[4] = 1 if rng.random() < 0.88 else pick([(2, 7), (3, 2), (4, 1)])
-        step[5] = 100 if rng.random() < 0.7 else pick([(25, 1), (50, 2), (75, 3), (90, 2)])
-    steps, count = cfg['steps'], cfg['count']         # jouable : le pas 1, et au moins la moitie des pas
-    steps[0][0] = 1
-    while sum(steps[k][0] for k in range(count)) < (count + 1) // 2:
-        steps[int(rng.random() * count) % count][0] = 1
+        if lanes & 16 and change():
+            step[4] = 1 if rng.random() < 0.88 else pick([(2, 7), (3, 2), (4, 1)])
+        if lanes & 32 and change():
+            step[5] = 100 if rng.random() < 0.7 else pick([(25, 1), (50, 2), (75, 3), (90, 2)])
+    if lanes & 1:                                     # jouable : le pas 1, et au moins la moitie des pas
+        steps, count = cfg['steps'], _clamp(cfg['count'], 1, 16)
+        steps[0][0] = 1
+        while sum(steps[k][0] for k in range(count)) < (count + 1) // 2:
+            steps[int(rng.random() * count) % count][0] = 1
 
 
 def nr_step_pad(st: State, pad: int, down: bool, pick: bool = False) -> None:
@@ -5360,6 +5412,9 @@ def duplicate_group(st: State, g: str) -> None:
                 table[(g, s)] = [(g if x == src[1] else x, y) for x, y in table[(g, s)]]
     st.patterns[g] = [None if p is None else json.loads(json.dumps(p)) for p in st.patterns[src[1]]]
     st.pat_index[g] = st.pat_index[src[1]]
+    st.grids[g] = st.patterns[g][st.pat_index[g]]['grid']   # V6y : la grille jouee = le pattern copie
+    if g == st.group:                                # (avant : l'ancienne grille restait jouee / modifiee)
+        st.cursor = min(st.cursor, st.length - 1)
     st.group_vol[g] = st.group_vol[src[1]]
     st.kit_names[g] = st.kit_names[src[1]]
     sync_samples(st)
@@ -6212,6 +6267,26 @@ def browse_move(st: State, n: int) -> None:
         st.inst_sel = max(0, min(len(st.inst_items) - 1, st.inst_sel + n))
 
 
+def plugin_edit(st: State, key: tuple) -> None:
+    """Fenetre du plugin instrument du son `key` sur l'ordinateur ; ses reglages seront enregistres
+    avec le projet (PLUG-IN > 7 EDIT ; V6y : aussi 8 EDIT en Keyboard / Chords)."""
+    sync_samples(st)                                 # le plugin doit etre charge dans le moteur
+    SOUND.send('/fuzzy/proto/plugin/edit', GROUPS.index(key[0]), key[1])
+    st.fx_dirty.add(st.samples[key])
+    st.toast = (f'{plugin_label(st.samples[key])}: window on the computer', time.monotonic() + 2)
+
+
+def kb_plugin_key(st: State):
+    """V6y : Keyboard / Chords (sauf Chord Set USER, ou son 8 = EDIT des accords), ecran du clavier
+    affiche : le son choisi porte un plugin instrument ? -> (groupe, son), sinon None."""
+    if (not st.melodic() or st.settings or st.br_open or st.mixer or st.file_mode or st.plugin_mode
+            or st.arranger_mode or st.scene_mode or st.pattern_mode or st.events_mode or st.tracker16
+            or (st.right_view == 'chords' and st.chord_mode == 'USER')):
+        return None
+    key = (st.group, st.sound)
+    return key if str(st.samples.get(key, '')).lower().endswith('.fzplugin') else None
+
+
 def plugin_button(st: State, name: str) -> None:
     """PLUG-IN : 5 PLUGIN (liste des plugins instruments ; 2e appui = LOAD, V6v8), 6 KIT (liste des
     kits ; 2e appui = LOAD), 8 SYNTH (liste des synthes ; 2e appui = LOAD), 7 CANCEL ; sans liste
@@ -6221,10 +6296,7 @@ def plugin_button(st: State, name: str) -> None:
     if name == 'screen_7' and st.browse is None:     # V6v8 : EDIT
         key = plugin_sound_key(st)
         if key:
-            sync_samples(st)                         # le plugin doit etre charge dans le moteur
-            SOUND.send('/fuzzy/proto/plugin/edit', GROUPS.index(key[0]), key[1])
-            st.fx_dirty.add(st.samples[key])         # ses reglages seront enregistres avec le projet
-            st.toast = (f'{plugin_label(st.samples[key])}: window on the computer', now + 2)
+            plugin_edit(st, key)
     elif name == 'screen_7':                         # CANCEL
         st.browse = None
     elif name == 'screen_5' and st.browse is None:   # V6v8 : ouvrir la liste des plugins instruments
@@ -8209,6 +8281,10 @@ def events_knob(st: State, i: int, delta: int) -> None:
     elif i in (5, 6):                                # hauteur / velocite
         edit_cell(st, i == 5, n)
         pr_follow_pitch(st)
+    elif i == 7 and 'shift' in st.held:              # V6y : Shift : longueur du pattern
+        st.length = max(1, min(ROWS, st.length + n))
+        st.cursor = min(st.cursor, st.length - 1)
+        st.len_flash = time.monotonic() + 1.2        # grand affichage LENGTH
     elif i == 7:                                     # duree (lignes)
         cell = st.grid[st.cursor][t]
         if cell:
@@ -8223,7 +8299,7 @@ def draw_events(st: State, half: int) -> Image.Image:
     t = st.sound - 1
     cell = st.grid[st.cursor][t]
     if half == 0:
-        rec = step_label(st) + ('REC  ' if st.recording else '')
+        rec = step_label(st) + ('REC  ' if st.recording else '') + f'Len {st.length}'   # V6y
         header(d, f'{pattern_title(st)}  T{st.sound:02d}', f'{rec}', acc)
         softkey(d, st, 2, 'TRACKER', False)         # bouton 3 : passer au tracker
         start, cols = pr_window(st)
@@ -8271,6 +8347,7 @@ def draw_events(st: State, half: int) -> Image.Image:
                             fill='white' if sel else shade(acc, bright), outline=None)
         for k, label in enumerate(['Line', f'Zoom {cols}', 'View', 'Track']):
             d.text((k * 120 + 60 - d.textlength(label, font=font(12)) / 2, 252), label, font=font(12), fill=(170, 170, 170))
+        length_overlay(st, d)                        # V6y : Shift + encodeur 8 : grand LENGTH
         return img
     header(d, 'NOTE', f'Line {st.cursor:02X}', acc)
     if cell:
@@ -8289,8 +8366,8 @@ def draw_events(st: State, half: int) -> Image.Image:
     lines = [f'Sound {st.sound:02d} envelope: {env} (PLUG-IN to change).',
              'Pads: play, REC: record (held = length).',
              'FIXED VEL + 4D wheel: velocity.  ERASE: delete.',
-             'Shift + encoder 5: fine timing. Stopped:',
-             'Shift + pads = Quantize / Clear / Copy...', 'EVENTS again: back.']
+             'Shift + encoder 5: fine timing.  Shift + 8: pattern length.',
+             'Stopped: Shift + pads = Quantize / Clear / Copy...', 'EVENTS again: back.']
     for k, line in enumerate(lines):
         d.text((12, 140 + k * 20), line, font=font(12), fill=(180, 180, 180))
     toast_box(st, d, acc)
@@ -8949,9 +9026,9 @@ def available_buttons(st: State) -> set:
                                  | ({'screen_7'} if plugin_sound_key(st) else set()),   # V6v8 : 5 PLUGIN, 7 EDIT
                                  'kit': {'screen_6', 'screen_7'}, 'synth': {'screen_7', 'screen_8'},
                                  'plugin': {'screen_5', 'screen_7'}}[st.browse]       # V6v7 : ERASE + pad
-    if st.arranger_mode:
+    if st.arranger_mode:                               # V6y : SELECT + pad = ajouter la scene
         return on | {'screen_3', 'screen_5', 'screen_6', 'screen_7', 'nav_prev', 'nav_next', 'erase',
-                     'duplicate'}
+                     'duplicate', 'select'}
     if st.pattern_mode or st.scene_mode:
         return on | {'nav_prev', 'nav_next', 'duplicate', 'erase', 'screen_8'} \
             | ({'screen_7'} if (st.pattern_mode or st.scene_mode) else set()) \
@@ -8982,6 +9059,8 @@ def available_buttons(st: State) -> set:
             on.add('screen_6')                         # PC KEYS
         if st.right_view == 'chords' and st.chord_mode == 'USER':
             on.add('screen_8')                         # EDIT des accords User
+        if kb_plugin_key(st):
+            on.add('screen_8')                         # V6y : EDIT du plugin du son
         if st.melodic():
             on.add('screen_7')                         # LINK des tonalites
     return on
@@ -8996,7 +9075,7 @@ def button_frame(st: State) -> bytes:
               'shift': 'shift' in st.held, 'keyboard': st.right_view == 'keyboard',
               'pad_mode': not st.melodic(), 'chords': st.right_view == 'chords',
               'step': st.step_mode, 'tempo': False, 'swing': st.swing > 0, 'nav_prev': False, 'nav_next': False,
-              'pattern': st.pattern_mode, 'scene': st.scene_mode, 'select': False, 'file': st.file_mode,
+              'pattern': st.pattern_mode, 'scene': st.scene_mode, 'select': 'select' in st.held, 'file': st.file_mode,
               # V6v7 : ARRANGER vif si la page est ouverte ; fermee avec SONG en marche : clignote lentement
               'arranger': st.arranger_mode or (st.arr_on and int(time.monotonic() / 0.8) % 2 == 0), 'plug_in': st.plugin_mode, 'events': st.events_mode, 'fixed_vel': False, 'restart': False, 'duplicate': False, 'erase': False,
               'mute': bool(st.muted), 'solo': bool(st.solo),

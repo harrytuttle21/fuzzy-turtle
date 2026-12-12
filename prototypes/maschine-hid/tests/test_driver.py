@@ -2790,6 +2790,146 @@ class DriverTest(unittest.TestCase):
         m.time.t = 1000.0
         self.assertEqual(m.button_frame(st)[arr], m.BTN_BRIGHT)
 
+    # ---- V6y : petits points du pilote
+    def test_v6y_duplicate_group_plays_the_copy(self):
+        """DUPLICATE A -> B : B joue et modifie la copie (avant : l'ancienne grille, vide, restait
+        jouee, et ce qu'on y ajoutait n'etait pas enregistre)."""
+        st = self.st
+        st.grids['A'][0][0] = (60, 100)
+        m.duplicate_group(st, 'A')
+        m.duplicate_group(st, 'B')
+        self.assertIs(st.grids['B'], st.patterns['B'][st.pat_index['B']]['grid'])
+        self.assertEqual(tuple(st.grids['B'][0][0]), (60, 100))
+        st.group = 'B'
+        st.grid[4][2] = (64, 90)                          # ajout dans B : enregistre avec le projet
+        st2, _data = self.save_and_load('DUP')
+        self.assertEqual(tuple(st2.patterns['B'][0]['grid'][4][2]), (64, 90))
+        self.assertEqual(tuple(st2.grids['B'][0][0]), (60, 100))
+        self.assertIsNone(st.grids['A'][4][2])            # A n'a pas bouge
+
+    def test_v6y_scene_state_line(self):
+        """SCENE : l'etat (PLAYING / STOPPED / SWITCHING...) sur sa ligne (avant : sous NAME)."""
+        st = self.st
+        press(st, 'scene')
+        texts = self.drawn_texts(m.draw_right, st)
+        self.assertIn('STOPPED', texts)
+        self.assertNotIn('stopped', texts)
+        st.playing = True
+        self.assertIn('> PLAYING', self.drawn_texts(m.draw_right, st))
+        m.draw_right(st).save(OUT / 'v6y_scene_right.png')
+        st.pat_queue['A'] = 1
+        self.assertIn('SWITCHING...', self.drawn_texts(m.draw_right, st))
+
+    def test_v6y_random_uses_app_settings(self):
+        """RANDOM lit les reglages RANDOM de l'appli (lignes, reglages, pourcentage) ; message
+        « ARP RANDOM n% » comme l'appli."""
+        saved = (m.APP_PLIST_DIR, m.APP_CONF_FILE)
+        self.addCleanup(lambda: (setattr(m, 'APP_PLIST_DIR', saved[0]), setattr(m, 'APP_CONF_FILE', saved[1])))
+        m.APP_PLIST_DIR = self.tmp / 'Preferences'
+        m.APP_CONF_FILE = self.tmp / 'DAW Pulses.conf'
+        self.assertEqual(m.arp_random_settings(), (0b111111, 0, 100))   # sans reglage : comme avant
+        st = self.st
+        st.nr_menu, st.nr_page = True, 2
+        before = m.arp_cfg(st, st.group, st.sound)
+        m.APP_CONF_FILE.write_text('[arpRandom]\namount=0\n')
+        m.nr_screen_button(st, 'screen_4')                # 0 % : rien ne change
+        self.assertEqual(st.toast[0], 'ARP RANDOM 0%')
+        self.assertEqual(m.arp_cfg(st, st.group, st.sound)['steps'], before['steps'])
+        m.APP_CONF_FILE.write_text('[arpRandom]\nlane0=false\nlane2=false\nlane3=false\nlane4=false\n'
+                                   'lane5=false\nparam0=true\namount=100\n')
+        self.assertEqual(m.arp_random_settings(), (0b10, 1, 100))
+        import random as rnd
+        changed_rate = False
+        for seed in range(20):                            # seulement la velocite et la vitesse
+            cfg = m.arp_cfg(st, st.group, st.sound)
+            m.arp_randomize(cfg, [2, 4], rnd.Random(seed), lanes=0b10, params=1, amount=100)
+            self.assertEqual([x[0] for x in cfg['steps']], [x[0] for x in before['steps']])
+            self.assertEqual([x[2:] for x in cfg['steps']], [x[2:] for x in before['steps']])
+            self.assertNotEqual([x[1] for x in cfg['steps']], [x[1] for x in before['steps']])
+            self.assertIn(cfg['rate'], (3, 4, 5, 6, 7))
+            self.assertEqual((cfg['dir'], cfg['octaves'], cfg['count']), (0, 0, 16))
+            changed_rate |= cfg['rate'] != 5
+        self.assertTrue(changed_rate)
+
+    def test_v6y_select_light(self):
+        """SELECT : doux en ARRANGER (SELECT + pad y ajoute une scene ; avant : eteint) ; vif quand
+        il est tenu, partout (comme l'appli)."""
+        st = self.st
+        sel = 1 + m.BUTTON_SLOTS['select']
+        self.assertEqual(m.button_frame(st)[sel], m.BTN_DIM)
+        m.handle(st, ('button', 'select', True))
+        self.assertEqual(m.button_frame(st)[sel], m.BTN_BRIGHT)
+        m.handle(st, ('button', 'select', False))
+        press(st, 'arranger')
+        self.assertEqual(m.button_frame(st)[sel], m.BTN_DIM)
+        m.handle(st, ('button', 'select', True))
+        self.assertEqual(m.button_frame(st)[sel], m.BTN_BRIGHT)
+        m.handle(st, ('button', 'select', False))
+
+    def test_v6y_keyboard_plugin_edit(self):
+        """KEYBOARD : plus de gamme a droite du bandeau (elle passait sous LINK) ; 8 EDIT si le son porte
+        un plugin instrument ; aussi en Chords, sauf USER (8 = EDIT des accords)."""
+        st = self.st
+        press(st, 'keyboard')
+        self.assertEqual(st.right_view, 'keyboard')
+        b8 = 1 + m.BUTTON_SLOTS['screen_8']
+        texts = self.drawn_texts(m.draw_right, st)
+        self.assertNotIn('EDIT', texts)
+        self.assertFalse([t for t in texts if t.startswith('Oct ')])
+        self.assertEqual(m.button_frame(st)[b8], 0)
+        n = len(m.SOUND.sent)
+        press(st, 'screen_8')                             # sans plugin : rien
+        self.assertFalse([x for x in m.SOUND.sent[n:] if x[0] == '/fuzzy/proto/plugin/edit'])
+        plug = self.tmp / 'Synth.fzplugin'
+        plug.write_text('<?xml version="1.0" encoding="UTF-8"?><FUZZYPLUGIN name="Dexed">'
+                        '<PLUGIN name="Dexed" format="VST3" category="Synth" manufacturer="D" '
+                        'file="/L/dexed.vst3" isInstrument="1"/></FUZZYPLUGIN>')
+        st.samples[(st.group, st.sound)] = str(plug)
+        self.assertIn('EDIT', self.drawn_texts(m.draw_right, st))
+        self.assertEqual(m.button_frame(st)[b8], m.SCREEN_IDLE)
+        m.draw_right(st).save(OUT / 'v6y_keyboard_edit.png')
+        press(st, 'screen_8')
+        self.assertIn(('/fuzzy/proto/plugin/edit', m.GROUPS.index(st.group), st.sound), m.SOUND.sent)
+        self.assertIn(str(plug), st.fx_dirty)
+        self.assertEqual(st.toast[0], 'Dexed: window on the computer')
+        st.right_view = 'chords'                          # Chords (Chord Set non USER) : EDIT aussi
+        st.chord_mode = 'HARM'
+        self.assertIn('EDIT', self.drawn_texts(m.draw_right, st))
+        m.draw_right(st).save(OUT / 'v6y_chords_edit.png')
+        st.chord_mode = 'USER'                            # USER : 8 = EDIT des accords
+        m.SOUND.sent.clear()
+        press(st, 'screen_8')
+        self.assertTrue(st.user_edit)
+        self.assertFalse([x for x in m.SOUND.sent if x[0] == '/fuzzy/proto/plugin/edit'])
+        press(st, 'screen_8')
+        st.right_view = 'keyboard'
+        press(st, 'mixer')                                # mixeur ouvert : pas d'EDIT du plugin
+        self.assertIsNone(m.kb_plugin_key(st))
+
+    def test_v6y_events_pattern_length(self):
+        """EVENTS : Shift + encodeur 8 = longueur du pattern (grand LENGTH) ; encodeur 8 seul : duree
+        de la note, comme avant ; longueur dans le titre."""
+        st = self.st
+        press(st, 'events')
+        self.assertTrue(st.events_mode)
+        start = st.length
+        st.cursor = 0
+        st.grid[0][st.sound - 1] = (60, 100)
+        m.handle(st, ('button', 'shift', True))
+        m.handle(st, ('knob', 8, 25))                     # encodeur 8 de cette vue : 25 = un pas
+        m.handle(st, ('knob', 8, 25))
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual(st.length, start + 2)
+        self.assertEqual(st.grid[0][st.sound - 1], (60, 100))   # la note n'a pas change
+        self.assertIn('LENGTH', ' '.join(self.drawn_texts(m.draw_left, st)).upper())
+        self.assertIn(f'Len {start + 2}', ' '.join(self.drawn_texts(m.draw_left, st)))
+        self.assertIn('(Shift + encoder 8)', ' '.join(self.drawn_texts(m.draw_left, st)))
+        m.draw_left(st).save(OUT / 'v6y_events_length.png')
+        m.handle(st, ('knob', 8, 25))                     # sans Shift : duree de la note
+        self.assertEqual(st.length, start + 2)
+        self.assertEqual(m.cell_len(st.grid[0][st.sound - 1]), 2)
+        self.assertIn('Shift + encoder 5: fine timing.  Shift + 8: pattern length.', self.drawn_texts(m.draw_right, st))
+
     # ---- V6v8 : instruments sur un pad (.sfz, .sf2 / .sf3, .dspreset ; plugins instruments)
     def inst_files(self, folder):
         """GM.sf2 (Piano, Strings, kit Standard), One.sf2 (1 preset), Kit.sfz, Keys.sfz, Perc.dspreset."""
