@@ -443,13 +443,23 @@ QRectF MultiView::fadeHandleRect (int track, int index, int side) const
     const QRectF r = clipRect (track, index);
     double fi = 0, fo = 0;
     clipFades (track, index, fi, fo);
-    const double x = side == 0 ? r.left() + fi * pxPerSecond : r.right() - fo * pxPerSecond;
-    QRectF h (x - 4, r.top() + 1, 8, 8);
-    if (h.left() < r.left() + 1)
-        h.moveLeft (r.left() + 1);
-    if (h.right() > r.right() - 1)
-        h.moveRight (r.right() - 1);
-    return h;
+    const auto place = [&r] (double x)               // une poignee de 8 px, gardee dans le bloc
+    {
+        QRectF h (x - 4, r.top() + 1, 8, 8);
+        if (h.left() < r.left() + 1)
+            h.moveLeft (r.left() + 1);
+        if (h.right() > r.right() - 1)
+            h.moveRight (r.right() - 1);
+        return h;
+    };
+    const double xIn = r.left() + fi * pxPerSecond, xOut = r.right() - fo * pxPerSecond;
+    const QRectF in = place (xIn), out = place (xOut);
+    if (out.left() - in.right() >= 2)
+        return side == 0 ? in : out;
+    // V6w : les 2 poignees se touchent (fondus qui remplissent le bloc) : cote a cote, debut a
+    // gauche du point de rencontre, fin a droite (avant : l'une sur l'autre, seul le debut se prenait)
+    const double left = std::clamp ((xIn + xOut) / 2 - 10, r.left() + 1, std::max (r.left() + 1, r.right() - 21));
+    return QRectF (side == 0 ? left : left + 12, r.top() + 1, 8, 8);   // 4 px entre les deux
 }
 
 int MultiView::fadeHandleAt (const QPointF& p, int& track, int& index) const
@@ -457,14 +467,26 @@ int MultiView::fadeHandleAt (const QPointF& p, int& track, int& index) const
     int t = -1, i = -1;
     if (! clipAt (p, t, i) || clipRect (t, i).width() < 24)
         return -1;
+    int best = -1;                                   // V6w : les 2 sous la souris : la plus proche
+    double bestDist = 1e9;
     for (int side = 0; side < 2; ++side)
-        if (fadeHandleRect (t, i, side).adjusted (-3, -3, 3, 3).contains (p))
+    {
+        const QRectF h = fadeHandleRect (t, i, side);
+        if (! h.adjusted (-3, -3, 3, 3).contains (p))
+            continue;
+        const double d = std::abs (h.center().x() - p.x());
+        if (d < bestDist)
         {
-            track = t;
-            index = i;
-            return side;
+            best = side;
+            bestDist = d;
         }
-    return -1;
+    }
+    if (best >= 0)
+    {
+        track = t;
+        index = i;
+    }
+    return best;
 }
 
 void MultiView::drawClip (QPainter& g, int track, int index, bool lifted) const

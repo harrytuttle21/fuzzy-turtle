@@ -213,7 +213,19 @@ void Sequencer::setSong (const std::vector<SongEntry>& list)
     entries = list;
     if ((int) entries.size() > kSongMax)
         entries.resize ((size_t) kSongMax);
+    const int oldStart = songStart;
     songStart = std::clamp (songStart, 0, std::max (0, (int) entries.size() - 1));
+    // V6w : le curseur ne sort pas de son bloc. Bloc raccourci (ou disparu) : debut de son bloc,
+    // comme quand on choisit un bloc (avant : le curseur restait affiche plus loin, dans le bloc
+    // suivant, alors que Play partait de la fin de son bloc).
+    const auto blockRows = [this] (int e)
+    {
+        return e >= 0 && e < (int) entries.size() ? std::max (1, entryRowsLocked (entries[(size_t) e])) : 1;
+    };
+    if (songStart != oldStart || songStartOff >= blockRows (songStart))
+        songStartOff = 0;
+    if (songJump >= 0 && songJumpSeek >= blockRows (std::min (songJump, (int) entries.size() - 1)))
+        songJumpSeek = 0;                            // saut prevu (en lecture) : pareil
     if (loopB >= (int) entries.size())               // zone de boucle hors du morceau : effacee
         loopA = loopB = -1;
     if (songPos > (int) entries.size())

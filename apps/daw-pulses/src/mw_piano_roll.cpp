@@ -132,8 +132,7 @@ QWidget* MainWindow::buildPianoRoll()
     zoomV->setRange (3, 30);
     for (auto* z : { zoomH, zoomV })
     {
-        z->setMinimumWidth (40);                     // V6q2 : 40 a 90, se reduit si la fenetre est etroite
-        z->setMaximumWidth (90);
+        z->setFixedWidth (110);                      // V6w : sur la ligne du bas, la place ne manque plus (comme Songs)
         z->setFocusPolicy (Qt::NoFocus);
     }
     zoomH->setToolTip (tr ("Horizontal zoom: time (Cmd + wheel)"));
@@ -151,8 +150,7 @@ QWidget* MainWindow::buildPianoRoll()
     zoomRow->addSpacing (8);
     zoomRow->addWidget (vLabel);
     zoomRow->addWidget (zoomV);
-    zoomBox->setSizePolicy (QSizePolicy::Preferred, QSizePolicy::Preferred);   // V6q2 : peut se reduire
-    head->insertWidget (2, zoomBox);
+    zoomBox->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Preferred);   // V6w : sur la ligne du bas
     auto syncBars = [this, hBar, vBar, zoomH, zoomV]
     {
         const QSignalBlocker b1 (hBar), b2 (vBar), b3 (zoomH), b4 (zoomV);
@@ -278,19 +276,25 @@ QWidget* MainWindow::buildPianoRoll()
         modeBox->addWidget (page);
     }
     head->addWidget (modeBox);
-    head->addSpacing (8);
-    head->addWidget (lenLabel);
-    head->addWidget (rollLength);
-    head->addWidget (twice);
-    head->addWidget (gen);
-    head->addWidget (clear);
-    head->addSpacing (8);
+    // V6w2 : 2 lignes en haut. 1re : titre, Roll / Steps / Track, Edit / Select / Snap (l'aide a droite) ;
+    // 2e : la barre de Patterns / Tracker (Length, x2, Generate, Clear, SEMI / OCT), puis Zoom H / V.
+    // Sur une seule ligne, SEMI +, OCT et le Zoom etaient coupes (1 332 px ; Zoom V meme a 1 625 px).
+    auto* head2 = new QHBoxLayout;
+    head2->setSpacing (head->spacing());
+    col->insertLayout (col->indexOf (head) + 1, head2);
+    head2->addWidget (lenLabel);
+    head2->addWidget (rollLength);
+    head2->addWidget (twice);
+    head2->addWidget (gen);
+    head2->addWidget (clear);
+    head2->addSpacing (8);
     for (auto* t : transposes)
-        head->addWidget (t);
-    head->addSpacing (8);
+        head2->addWidget (t);
+    head2->addSpacing (16);
+    head2->addWidget (zoomBox);
+    head2->addStretch (1);
     const QList<QWidget*> rollOnly { zoomBox };       // V6q2 : Edit / Select / Snap et Edit / Step : la pile modeBox
     const QList<QWidget*> trackOnly {};
-    head->addWidget (zoomBox);
     head->addWidget (hint, 1);
     head->addStretch (1);                            // V6q1 : aide cachee (ligne d'aide) : la place libre va a droite
     hint->setAlignment (Qt::AlignRight | Qt::AlignVCenter);
