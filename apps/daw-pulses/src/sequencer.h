@@ -142,6 +142,9 @@ public:
     void removePattern (int group, int index);           // le pattern choisi devient vide
     std::string patternName (int group, int index) const;
     void setPatternName (int group, int index, const std::string& name);
+    // V6y4 : nom d'une copie (Duplicate, Paste) : « NOM #2 », « #3 »... le premier libre du groupe
+    // (la case cible ne compte pas) ; sans nom : « P5 #2 » (P + case de la source) ; 8 lettres au plus
+    std::string copyName (int group, const std::string& name, int fromSlot, int toSlot) const;
     // Choisir un pattern (ou kOff) : tout de suite a l'arret, a la fin du pattern en lecture
     void selectPattern (int group, int index, bool playing);
     int queuedPattern (int group) const;                 // kNoQueue s'il n'y a rien en attente

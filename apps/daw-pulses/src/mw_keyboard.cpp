@@ -403,6 +403,17 @@ void MainWindow::applyProjectKeys()
     loadGroupKey();
 }
 
+void MainWindow::newProjectKeys()
+{
+    // V6y4 : nouveau projet (ou demarrage sans projet) : chaque groupe prend la tonalite actuelle,
+    // sans lien entre groupes (« Groups: A ») ; avant (lot 6b) : tous lies (« Groups: all »)
+    state.keysInProject = false;
+    applyProjectKeys();
+    state.keyLinked.fill (false);
+    groupSound.fill (0);                             // les sons du projet d'avant ne comptent plus
+    loadGroupKey();
+}
+
 void MainWindow::setKeyLinked (int g, bool on)
 {
     const int cur = state.group;

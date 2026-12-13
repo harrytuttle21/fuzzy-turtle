@@ -82,8 +82,7 @@ void MainWindow::newProject()
     if (const int len = QSettings().value ("general/newLength", 16).toInt(); len != sequencer.patternLength (0))
         for (int g = 0; g < kGroups; ++g)
             sequencer.setPatternLength (g, len);
-    state.keysInProject = false;                     // lot 6b : la tonalite actuelle, tous groupes lies
-    applyProjectKeys();
+    newProjectKeys();                                // V6y4 : la tonalite actuelle, groupes non lies
     for (auto& v : state.padShift)
         v = 0;
     refreshPadsSpin();
@@ -122,6 +121,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     project = loaded;
     int bpm = 120;
     project.toApp (sequencer, state, bpm);
+    groupSound.fill (0);                             // V6y4 : memoire des sons par groupe : projet neuf
     applyProjectKeys();                              // lot 6b : tonalite des groupes (ou l'actuelle)
     bpmBox->setValue (bpm);
     project.fromApp (sequencer, state, bpm);          // reference pour savoir s'il est modifie
@@ -645,7 +645,7 @@ void MainWindow::openStartProject()
     const QString last = settings.value ("general/reopenLast", true).toBool() ? settings.value ("lastProject").toString() : QString();
     if (last.isEmpty() || ! openProjectFile (last, true))
     {
-        applyProjectKeys();                          // lot 6b : tous les groupes, la tonalite actuelle
+        newProjectKeys();                            // V6y4 : projet vide : tonalite actuelle, aucun lien
         project.fromApp (sequencer, state, bpmBox->value());
         project.markSaved();
     }

@@ -1773,13 +1773,28 @@ void MainWindow::recordEnd (RecNote& slot)
 void MainWindow::selectGroup (int group)
 {
     QTimer::singleShot (0, this, [this] { if (patternManagerRefresh) patternManagerRefresh(); if (palette) palette->update(); if (soundMixRefresh) soundMixRefresh(); if (songView) songView->update(); });   // la liste suit le groupe
+    const int old = state.group;
     state.group = qBound (0, group, kGroups - 1);
+    if (old != state.group)                          // V6y4 : chaque groupe retrouve son dernier son
+    {
+        groupSound[(size_t) old] = state.sound;
+        const int g = state.group;
+        state.sound = groupSound[(size_t) g] > 0 ? groupSound[(size_t) g] : firstSoundOf (g);
+    }
     if (patternBar)
         patternBar->refresh();
     QSettings().setValue ("group", state.group.load());
     loadGroupKey();                                  // lot 6b : la tonalite du groupe
     refreshGroups();
     refreshAll();
+}
+
+int MainWindow::firstSoundOf (int g) const
+{
+    for (int s = 1; s <= 16; ++s)
+        if (state.hasInstrument[(size_t) state.index (g, s)])
+            return s;
+    return 1;
 }
 
 void MainWindow::selectSound (int sound)

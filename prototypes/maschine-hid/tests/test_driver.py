@@ -2952,6 +2952,76 @@ class DriverTest(unittest.TestCase):
         st.grid[31][t] = m.make_cell(60, 100, 1, 3)
         m.draw_left(st).save(OUT / 'v6y1_events_short_piece.png')
 
+    # ---- V6y4 : son choisi par groupe, nouveau projet sans lien, noms « #2 » des copies de patterns
+    def test_v6y4_each_group_remembers_its_sound(self):
+        """Chaque groupe retrouve son dernier son choisi (avant : le numero restait celui de l'autre
+        groupe : pad 5 dans A -> pad 5, vide, dans B) ; jamais choisi : 1er pad qui porte un son."""
+        st = self.st
+        st.sound = 5                                       # groupe A : son 5
+        for k in range(1, 17):                             # A2 (banque 2) : un seul son, pad 3
+            st.synth[('A2', k)] = 0
+        st.samples[('A2', 3)] = str(self.tmp / 'kick.wav')
+        press(st, 'group_b')
+        self.assertEqual((st.group, st.sound), ('B', 1))   # jamais choisi : 1er pad qui porte un son
+        st.sound = 2
+        m.handle(st, ('button', 'shift', True))            # Shift + groupe : autre banque (A2)
+        press(st, 'group_a')
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual((st.group, st.sound), ('A2', 3))
+        m.handle(st, ('button', 'shift', True))
+        press(st, 'group_a')                               # A2 -> A (banque 1) : son 5 retrouve
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual((st.group, st.sound), ('A', 5))
+        press(st, 'group_b')                               # B : son 2 retrouve
+        self.assertEqual((st.group, st.sound), ('B', 2))
+        press(st, 'group_b')                               # meme groupe : rien ne change
+        self.assertEqual(st.sound, 2)
+        m.new_project(st)                                  # nouveau projet : memoire effacee
+        self.assertEqual(st.group_sound, {})
+
+    def test_v6y4_new_project_groups_not_linked(self):
+        """Nouveau projet : chaque groupe prend la tonalite du groupe choisi, sans lien (avant : les
+        liens du projet d'avant restaient, souvent « tous les groupes »)."""
+        st = self.st
+        st.linked = set(m.GROUPS)
+        st.keys[st.group] = dict(st.keys[st.group], root=5)
+        m.new_project(st)
+        self.assertEqual(st.linked, set())
+        self.assertTrue(all(st.keys[g] == st.keys[st.group] for g in m.GROUPS))
+        self.assertEqual(m.link_label(st), m.link_label(st))   # pas de plantage du texte LINK
+
+    def test_v6y4_pattern_copy_names(self):
+        """DUPLICATE + pad et Paste : nom « NOM #2 », puis « #3 »... (le premier libre du groupe) ;
+        sans nom : « P1 #2 » ; 8 lettres au plus ; copier « NOM #2 » donne « NOM #3 »."""
+        st = self.st
+        press(st, 'pattern')
+        g = st.group
+        st.patterns[g][0]['name'] = 'INTRO'
+        m.handle(st, ('button', 'duplicate', True))
+        m.handle(st, ('pad_on', 2, 100))                   # DUPLICATE + pad 2
+        m.handle(st, ('pad_off', 2))
+        self.assertEqual(st.patterns[g][1]['name'], 'INTRO #2')
+        self.assertEqual(st.pat_index[g], 1)               # la copie devient le pattern choisi
+        m.handle(st, ('pad_on', 3, 100))                   # copie de « INTRO #2 » -> « INTRO #3 »
+        m.handle(st, ('pad_off', 3))
+        m.handle(st, ('button', 'duplicate', False))
+        self.assertEqual(st.patterns[g][2]['name'], 'INTRO #3')
+        self.assertEqual(m.pattern_copy_name(st, g, 'VERSE1', 0, 9), 'VERSE1#2')     # 8 lettres : sans espace
+        self.assertEqual(m.pattern_copy_name(st, g, 'VERSE12', 0, 9), 'VERSE1#2')    # 9 : nom coupe
+        self.assertEqual(m.pattern_copy_name(st, g, 'BRIDGE12', 0, 9), 'BRIDGE#2')   # coupe le nom
+        self.assertEqual(m.pattern_copy_name(st, g, '', 4, 9), 'P5 #2')            # sans nom
+        st.patterns[g][3] = m.new_pattern(16)              # Shift + pad 11 / 12 : copier / coller
+        st.pat_index[g] = 2
+        m.handle(st, ('button', 'shift', True))
+        m.handle(st, ('pad_on', 11, 100)); m.handle(st, ('pad_off', 11))
+        m.handle(st, ('button', 'shift', False))
+        st.pat_index[g] = 3
+        st.grids[g] = st.patterns[g][3]['grid']
+        m.handle(st, ('button', 'shift', True))
+        m.handle(st, ('pad_on', 12, 100)); m.handle(st, ('pad_off', 12))
+        m.handle(st, ('button', 'shift', False))
+        self.assertEqual(st.patterns[g][3]['name'], 'INTRO #4')
+
     # ---- V6v8 : instruments sur un pad (.sfz, .sf2 / .sf3, .dspreset ; plugins instruments)
     def inst_files(self, folder):
         """GM.sf2 (Piano, Strings, kit Standard), One.sf2 (1 preset), Kit.sfz, Keys.sfz, Perc.dspreset."""

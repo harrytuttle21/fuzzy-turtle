@@ -618,6 +618,48 @@ std::string Sequencer::patternName (int group, int index) const
     return index >= 0 && index < kPatternSlots ? names[(size_t) group][(size_t) index] : std::string();
 }
 
+std::string Sequencer::copyName (int group, const std::string& name, int fromSlot, int toSlot) const
+{
+    constexpr size_t kMax = 8;                       // comme le nom d'un pattern (Rename, pilote)
+    const auto trim = [] (std::string s)
+    {
+        while (! s.empty() && s.back() == ' ')
+            s.pop_back();
+        while (! s.empty() && s.front() == ' ')
+            s.erase (s.begin());
+        return s;
+    };
+    std::string base = trim (name);
+    {                                                // « NOM #3 » -> « NOM » (on renumerote)
+        size_t k = base.size();
+        while (k > 0 && base[k - 1] >= '0' && base[k - 1] <= '9')
+            --k;
+        if (k < base.size() && k > 0 && base[k - 1] == '#')
+            base = trim (base.substr (0, k - 1));
+    }
+    if (base.empty())
+        base = "P" + std::to_string (fromSlot + 1);
+    std::vector<std::string> taken;
+    {
+        std::lock_guard<std::mutex> g (lock);
+        for (int i = 0; i < kPatternSlots; ++i)
+            if (i != toSlot)
+                taken.push_back (names[(size_t) group][(size_t) i]);
+    }
+    for (int n = 2; n < 1000; ++n)
+    {
+        const std::string tag = "#" + std::to_string (n);
+        std::string s = base + " " + tag;
+        if (s.size() > kMax)
+            s = base + tag;
+        if (s.size() > kMax)
+            s = trim (base.substr (0, kMax - tag.size())) + tag;
+        if (std::find (taken.begin(), taken.end(), s) == taken.end())
+            return s;
+    }
+    return base;
+}
+
 void Sequencer::setPatternName (int group, int index, const std::string& name)
 {
     if (index < 0 || index >= kPatternSlots)

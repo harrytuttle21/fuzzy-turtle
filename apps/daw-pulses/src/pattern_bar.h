@@ -34,6 +34,7 @@ public:
     // Presse-papiers (barre du haut et listes) : un pattern, une scene
     seq::Pattern clipPattern;
     std::string clipPatternName;
+    int clipPatternSlot = 0;                         // V6y4 : case copiee (nom « P5 #2 » d'un pattern sans nom)
     bool clipPatternFull = false;
     seq::Scene clipScene;
     bool clipSceneFull = false;

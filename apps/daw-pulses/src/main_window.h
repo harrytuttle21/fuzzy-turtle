@@ -411,6 +411,9 @@ private:
     void setSoundArp (int soundIndex, bool on);      // allumer / eteindre l'Arp d'un son (menu du pad, onglet, Maschine)
     void rememberArp (int soundIndex);               // un pas d'annulation par geste (glisser, tour d'encodeur)
     int arpUndoSound = -1;
+    std::array<int, session::kGroups> groupSound {}; // V6y4 : dernier son choisi de chaque groupe (0 = jamais)
+    int firstSoundOf (int g) const;                  // V6y4 : 1er pad qui porte un son, sinon 1
+    void newProjectKeys();                           // V6y4 : nouveau projet : tonalite actuelle, aucun lien
     QElapsedTimer arpUndoClock;
     QSet<int> arpKeys;                               // touches (clavier, pads en mode clavier) jouees par un Arp
     static constexpr int kArpKeyBase = 1000;         // cles des touches pour le Note Repeat (pads : 1-16)

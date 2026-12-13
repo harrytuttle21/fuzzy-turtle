@@ -666,6 +666,7 @@ class State:
         self.sound_undo: list = []             # V6v7 : Undo des sons (BROWSER, PLUG-IN), 20 etapes
         self.sound_redo: list = []
         self.sound_clip = None                 # V6v7 : son copie (Shift + pad 11) : (groupe, son, etat)
+        self.group_sound: dict = {}            # V6y4 : dernier son choisi de chaque groupe (session)
         self.fx_undo: list = []                # V6x : Undo des effets (MIXER > FX), 20 etapes
         self.fx_redo: list = []
         self.fx_clip = None                    # V6x : effet copie (Shift + pad 11) : {'file', 'name', 'bypass'}
@@ -4192,7 +4193,7 @@ def _handle(st: State, ev: tuple) -> None:
                 else:                                # ERASE seul : trop pres de PLAY / REC, rien
                     st.toast = ('SHIFT + ERASE + group to delete it', time.monotonic() + 2)
             elif 'shift' in st.held and not ({'mute', 'solo'} & st.held) and not st.link_edit:
-                st.group = letter if g.endswith('2') else letter + '2'   # Shift + groupe : autre banque
+                set_group(st, letter if g.endswith('2') else letter + '2')   # Shift + groupe : autre banque
             elif 'duplicate' in st.held and not (st.pattern_mode or st.arranger_mode):
                 duplicate_group(st, g)               # DUPLICATE + groupe + groupe : copier le groupe
             elif 'mute' in st.held:                    # MUTE + groupe : couper / reactiver
@@ -4204,7 +4205,7 @@ def _handle(st: State, ev: tuple) -> None:
             elif st.link_edit:                       # LINK : lier / delier ce groupe
                 st.link_toggle(g)
             else:
-                st.group = g
+                set_group(st, g)                     # V6y4 : avec son dernier son choisi
                 st.plugin_sel.clear()
         elif name == 'screen_7' and st.melodic() and not st.mixer and not st.nr_menu:
             if 'shift' in st.held:                   # Shift + 7 : lier tous les groupes / aucun
@@ -5328,7 +5329,7 @@ def pattern_pad(st: State, pad: int, vel: int) -> None:
     elif 'duplicate' in st.held:
         src = st.patterns[g][st.pat_index[g]]
         st.patterns[g][idx] = {'grid': [row[:] for row in src['grid']], 'length': src['length'],
-                               'name': src.get('name', '')}
+                               'name': pattern_copy_name(st, g, src.get('name', ''), st.pat_index[g], idx)}   # V6y4
         select_pattern(st, g, idx)
     else:
         select_pattern(st, g, idx)
@@ -5389,13 +5390,46 @@ def duplicate_pad(st: State, pad: int) -> None:
     st.toast = (f'Sound {src[1]} {src[2]:02d} copied to {st.group} {pad:02d}', now + 2)
 
 
+def set_group(st: State, g: str) -> None:
+    """V6y4 : changer de groupe ; chaque groupe retrouve son dernier son choisi (jamais choisi :
+    le 1er pad qui porte un son, sinon 1). Avant : le numero du son restait celui de l'autre groupe."""
+    if g == st.group:
+        return
+    st.group_sound[st.group] = st.sound
+    st.group = g
+    st.sound = st.group_sound.get(g) or next((k for k in range(1, 17) if st.instrument(g, k)), 1)
+
+
+def pattern_copy_name(st: State, g: str, name: str, src: int, dst: int) -> str:
+    """V6y4 : nom d'une copie de pattern (DUPLICATE, Paste) : « NOM #2 », « #3 »... le premier libre
+    du groupe (la case cible ne compte pas) ; sans nom : « P5 #2 » (P + case de la source) ; NAME_LEN
+    lettres au plus. Meme regle que DAW Pulses (Sequencer::copyName)."""
+    base = (name or '').strip()
+    m = re.match(r'^(.*?)\s*#\d+$', base)
+    if m and m.group(1).strip():
+        base = m.group(1).strip()
+    if not base:
+        base = f'P{src + 1}'
+    taken = {(p or {}).get('name', '') for k, p in enumerate(st.patterns[g]) if k != dst and p}
+    for n in range(2, 1000):
+        tag = f'#{n}'
+        cand = f'{base} {tag}'
+        if len(cand) > NAME_LEN:
+            cand = base + tag
+        if len(cand) > NAME_LEN:
+            cand = base[:NAME_LEN - len(tag)].strip() + tag
+        if cand not in taken:
+            return cand
+    return base
+
+
 def duplicate_group(st: State, g: str) -> None:
     """DUPLICATE tenu : 1er groupe = la source, groupe suivant = la cible (16 sons, patterns,
     volume). Avec un son en attente (DUPLICATE + pad) : le groupe s'ouvre pour choisir le pad."""
     now = time.monotonic()
     src = st.dup_src
     if src and src[0] == 'sound':                    # son en attente : on va dans ce groupe
-        st.group = g
+        set_group(st, g)
         st.toast = (f'Copy {src[1]} {src[2]:02d} to group {g}: pad ?', now + 3)
         return
     if not src:
@@ -5482,7 +5516,7 @@ def pattern_function(st: State, pad: int) -> None:
         return
     if pad == 11:
         st.clip_pattern = {'grid': [row[:] for row in pat['grid']], 'length': pat['length'],
-                           'name': pat.get('name', '')}
+                           'name': pat.get('name', ''), 'slot': st.pat_index[g]}   # V6y4 : case copiee
         st.toast = (f'{label} copied', now + 2)
         return
     if pad == 12 and not st.clip_pattern:
@@ -5499,7 +5533,8 @@ def pattern_function(st: State, pad: int) -> None:
         clip = st.clip_pattern
         for r in range(ROWS):
             pat['grid'][r] = clip['grid'][r][:]
-        pat['length'], pat['name'] = clip['length'], clip['name']
+        pat['length'] = clip['length']
+        pat['name'] = pattern_copy_name(st, g, clip['name'], clip.get('slot', 0), st.pat_index[g])   # V6y4 : « #2 »
         st.cursor = min(st.cursor, pat['length'] - 1)
         msg = f'Pasted into {label}'
     else:                                            # transposer les pistes melodiques
@@ -5783,6 +5818,7 @@ def load_project(st: State, name: str) -> None:
     data = map_paths(data, lambda p: abs_path(p, folder))   # 08/12 : chemins relatifs -> complets
     st.project_raw = data                                    # 08/12 : garde pour l'enregistrement
     st.playing = False
+    st.group_sound.clear()                                   # V6y4 : memoire des sons : projet neuf
     st.pat_queue.clear()
     st.undo_stack.clear()
     st.redo_stack.clear()
@@ -5914,6 +5950,10 @@ def new_project(st: State) -> None:
     st.scene_current = None
     st.arrangement, st.arr_on, st.arr_sel = [], False, 0
     st.project_raw = {}                              # 08/12 : rien a garder d'un autre projet
+    st.linked = set()                                # V6y4 : tonalite actuelle, aucun groupe lie
+    for g in GROUPS:
+        st.keys[g] = dict(st.keys[st.group])
+    st.group_sound.clear()
     existing = set(list_projects())
     n = 1
     while project_folder(f'SONG{n:02d}').stem in existing:

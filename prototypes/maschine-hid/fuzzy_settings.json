@@ -23,120 +23,103 @@
  },
  "keys": {
   "A": {
-   "root": 2,
+   "root": 0,
    "octave": 3,
-   "bank_idx": 2,
+   "bank_idx": 0,
    "type_idx": 0
   },
   "B": {
-   "root": 2,
-   "octave": 3,
+   "root": 0,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 0
   },
   "C": {
-   "root": 2,
-   "octave": 3,
+   "root": 0,
+   "octave": 2,
    "bank_idx": 2,
    "type_idx": 0
   },
   "D": {
-   "root": 2,
-   "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "root": 0,
+   "octave": 2,
+   "bank_idx": 0,
+   "type_idx": 3
   },
   "E": {
-   "root": 2,
-   "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "root": 0,
+   "octave": 2,
+   "bank_idx": 0,
+   "type_idx": 3
   },
   "F": {
-   "root": 2,
-   "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "root": 0,
+   "octave": 2,
+   "bank_idx": 0,
+   "type_idx": 3
   },
   "G": {
-   "root": 2,
-   "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "root": 0,
+   "octave": 2,
+   "bank_idx": 0,
+   "type_idx": 3
   },
   "H": {
-   "root": 2,
-   "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "root": 0,
+   "octave": 2,
+   "bank_idx": 0,
+   "type_idx": 3
   },
   "A2": {
-   "root": 2,
+   "root": 0,
    "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "bank_idx": 0,
+   "type_idx": 2
   },
   "B2": {
-   "root": 2,
+   "root": 0,
    "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "bank_idx": 0,
+   "type_idx": 2
   },
   "C2": {
-   "root": 2,
+   "root": 0,
    "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "bank_idx": 0,
+   "type_idx": 2
   },
   "D2": {
-   "root": 2,
+   "root": 0,
    "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "bank_idx": 0,
+   "type_idx": 2
   },
   "E2": {
-   "root": 2,
+   "root": 0,
    "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "bank_idx": 0,
+   "type_idx": 2
   },
   "F2": {
-   "root": 2,
+   "root": 0,
    "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "bank_idx": 0,
+   "type_idx": 2
   },
   "G2": {
-   "root": 2,
+   "root": 0,
    "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "bank_idx": 0,
+   "type_idx": 2
   },
   "H2": {
-   "root": 2,
+   "root": 0,
    "octave": 3,
-   "bank_idx": 2,
-   "type_idx": 0
+   "bank_idx": 0,
+   "type_idx": 2
   }
  },
- "linked": [
-  "A",
-  "A2",
-  "B",
-  "B2",
-  "C",
-  "C2",
-  "D",
-  "D2",
-  "E",
-  "E2",
-  "F",
-  "F2",
-  "G",
-  "G2",
-  "H",
-  "H2"
- ],
+ "linked": [],
  "audio": {
   "output": "Maschine MK3",
   "maschine_audio": true,
@@ -172,7 +155,7 @@
    "H2": 0
   }
  },
- "project": "WHISPER1",
+ "project": "GORRILEA",
  "pc": {
   "keys": false,
   "layout": "AZERTY",

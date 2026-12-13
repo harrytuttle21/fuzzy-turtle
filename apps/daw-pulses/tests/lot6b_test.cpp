@@ -42,15 +42,18 @@ FT_TEST_MAIN ("lot6b_test", {
     w->selectGroup (0);
     ft::wait (100);
 
-    ft::section ("Nouveau projet : tous les groupes ont la tonalite actuelle, tous lies");
-    bool same = true, linked = true;
+    ft::section ("Nouveau projet : tous les groupes ont la tonalite actuelle, aucun lien (V6y4 ; avant : tous lies)");
+    bool same = true, unlinked = true;
     for (int g = 0; g < session::kGroups; ++g)
     {
         same &= w->state.groupKey[(size_t) g].root == w->keySettings.root && w->state.groupKey[(size_t) g].scale == w->keySettings.scale;
-        linked &= w->state.keyLinked[(size_t) g];
+        unlinked &= ! w->state.keyLinked[(size_t) g];
     }
-    ft::check (same && linked, "16 groupes, meme tonalite, lies");
-    ft::check (w->keyLinkButton->text() == "Groups: all", "bouton : « " + w->keyLinkButton->text() + " »");
+    ft::check (same && unlinked, "16 groupes, meme tonalite, aucun lien");
+    ft::check (w->keyLinkButton->text() == "Groups: A", "bouton : « " + w->keyLinkButton->text() + " »");
+    if (QAction* allOn = linkAction (*w, "All groups"))
+        allOn->trigger();                            // la suite du test : tous lies
+    ft::check (w->keyLinkButton->text() == "Groups: all", "All groups : « " + w->keyLinkButton->text() + " »");
 
     ft::section ("Lies : changer la root du groupe A change tous les groupes");
     w->rootCombo->setCurrentIndex (2);               // D
@@ -103,7 +106,7 @@ FT_TEST_MAIN ("lot6b_test", {
     w->project.fromApp (w->sequencer, w->state, w->bpmBox->value());   // rien a enregistrer : pas de boite
     w->project.markSaved();
     w->newProject();
-    ft::check (w->state.keyLinked[1], "nouveau projet : tous lies");
+    ft::check (! w->state.keyLinked[1], "nouveau projet : aucun lien (V6y4)");
     ft::check (w->openProjectFile (p.file, true), "projet rouvert");
     ft::check (w->state.groupKey[0].root == 7 && w->state.groupKey[0].scale == 5 && w->state.groupKey[0].octave == 5, "A relu");
     ft::check (w->state.groupKey[1].root == 2 && w->state.keyLinked[2] && ! w->state.keyLinked[1], "B relu, liens relus");
