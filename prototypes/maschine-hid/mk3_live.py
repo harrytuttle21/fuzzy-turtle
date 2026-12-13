@@ -698,6 +698,10 @@ class State:
         self.sfx_row = 0                         # V6t2 : voie choisie dans la page (groupe avec effets, MASTER)
         self.sfx_col = 0                         # V6t2 : case choisie : 0 = bouton FX, 1-4 = effet
         self.scene_grid = False                  # SCENE GRID (bouton 7 en mode SCENE), comme DAW Pulses
+        self.grid_level = 'scene'                # V6y7 : cadre du 4D sur les scenes ('scene') ou les patterns
+        self.grid_cur = 0                        # V6y7 : scene sous le cadre (pas encore choisie)
+        self.grid_slot: dict = {}                # V6y7 : pattern sous le cadre, par groupe
+        self.grid_knobs = {i: Knob(40) for i in range(8)}   # V6y7 : encodeurs sous les colonnes
         self.grid_scene = 0                      # la derniere scene choisie dans la grille
         self.name_edit = None                    # nom en cours d'edition : ('pattern', g, i) / ('scene', i)
         self.name_pos = 0
@@ -3991,6 +3995,8 @@ def _handle(st: State, ev: tuple) -> None:
             browser_move(st, ev[1])
         elif st.fxl is not None and st.mixer and st.mix_fx and not st.settings:   # V6v1 : liste des effets
             fx_list_move(st, ev[1], 'shift' in st.held)
+        elif grid_nav_on(st):                        # V6y7 : SCENE GRID : scene ou pattern sous le cadre
+            grid_turn(st, ev[1])
         elif 'nav_click' in st.held and edit4d_ok(st) and drag_turn(st, ev[1]):
             pass                                     # appui long + rotation : la note suit
         elif st.file_mode and not st.settings:         # FILE : choisir le projet
@@ -4067,6 +4073,9 @@ def _handle(st: State, ev: tuple) -> None:
                 (browser_close if st.br_open else browser_open)(st)
             return
         if st.br_open and not st.settings and browser_button(st, name):
+            return
+        if name in GRID_NAV and grid_nav_on(st):    # V6y7 : SCENE GRID au 4D (pousse, clic = ENTER)
+            grid_nav_button(st, name)
             return
         if st.mixer and st.mix_fx and not st.settings:   # V6v1 : effets depuis le pilote
             if st.fxl is not None and fx_list_button(st, name):
@@ -4174,7 +4183,8 @@ def _handle(st: State, ev: tuple) -> None:
             st.scene_grid = not st.scene_grid
             if st.scene_grid:
                 st.grid_scene = st.scene_current if st.scene_current is not None else st.scene_bank * 16
-            st.toast = ('SCENE GRID on: SCENE + pad = scene, PATTERN + pad = in / out' if st.scene_grid
+                st.grid_level, st.grid_cur = 'scene', st.grid_scene   # V6y7 : le cadre part de la scene
+            st.toast = ('GRID on: 4D = scene, CLICK = choose' if st.scene_grid
                         else 'SCENE GRID off', time.monotonic() + 3)
             return
         if (st.pattern_mode or st.scene_mode) and not st.settings and name == 'screen_8':   # 8 : NAME
@@ -4454,6 +4464,9 @@ def _handle(st: State, ev: tuple) -> None:
             return
         if st.br_open and not st.settings:           # V6v : 5 choisir, 6 volume de la pre-ecoute
             browser_knob(st, i, ev[2])
+            return
+        if grid_nav_on(st):                          # V6y7 : SCENE GRID : encodeur = colonne du dessus
+            grid_knob(st, i, ev[2])
             return
         if (st.events_mode and not st.settings and not st.nr_menu and not st.mixer
                 and not (st.pattern_mode or st.scene_mode or st.file_mode or st.arranger_mode
@@ -8683,7 +8696,12 @@ def grid_scene_pad(st: State, pad: int) -> None:
 def grid_pattern_pad(st: State, pad: int) -> None:
     """SCENE GRID, mode PATTERN : le pattern du groupe choisi entre dans la derniere scene choisie
     (il remplace l'ancien de ce groupe : un seul par groupe et par scene) ou en sort s'il y est."""
-    g, idx, si = st.group, st.pat_bank * 16 + pad - 1, st.grid_scene
+    grid_pattern_toggle(st, st.group, st.pat_bank * 16 + pad - 1)
+
+
+def grid_pattern_toggle(st: State, g: str, idx: int) -> None:
+    """V6y7 : le travail de grid_pattern_pad, aussi pour ENTER du 4D (inchange)."""
+    si = st.grid_scene
     now = time.monotonic()
     if st.scenes[si] and si in st.scene_locked:      # verrouillee : essai en live, la scene ne change pas
         if st.patterns[g][idx] is None:
@@ -8705,6 +8723,125 @@ def grid_pattern_pad(st: State, pad: int) -> None:
     st.toast = (f"S{si + 1:02d} {g} {'out' if out else 'in'}: {name}", now + 2)
 
 
+GRID_NAV = ('nav_up', 'nav_down', 'nav_left', 'nav_right', 'nav_click')
+
+
+def grid_nav_on(st: State) -> bool:
+    """V6y7 : la SCENE GRID est a l'ecran et prend le 4D et les encodeurs."""
+    return (st.scene_grid and (st.scene_mode or st.pattern_mode) and st.name_edit is None
+            and not st.settings and not st.mixer and not st.br_open)
+
+
+def grid_bank(st: State) -> tuple:
+    """Les 8 groupes affiches par la grille (A-H, ou A2-H2 si le groupe choisi en fait partie)."""
+    return GROUPS[8:] if st.group.endswith('2') else GROUPS[:8]
+
+
+def grid_pats(st: State, g: str) -> list:
+    """Les patterns du groupe que la grille affiche (cases non vides)."""
+    return [i for i in range(PAT_SLOTS) if st.patterns[g][i]]
+
+
+def grid_slot_of(st: State, g: str):
+    """V6y7 : pattern sous le cadre dans la colonne g : le dernier choisi, sinon celui de la scene,
+    sinon le premier ; None si le groupe n'a aucun pattern."""
+    pats = grid_pats(st, g)
+    if st.grid_slot.get(g) in pats:
+        return st.grid_slot[g]
+    sc = st.scenes[st.grid_scene]
+    member = sc.get(g) if sc else None
+    return member if member in pats else (pats[0] if pats else None)
+
+
+def grid_move_scene(st: State, n: int) -> None:
+    """V6y7 : le cadre passe a la scene suivante / precedente (S01-S64) ; la banque suit.
+    La scene n'est ni choisie ni lancee (choix 1a) : ENTER la choisit."""
+    st.grid_cur = max(0, min(len(st.scenes) - 1, st.grid_cur + n))
+    st.scene_bank = st.grid_cur // 16
+
+
+def grid_move_pattern(st: State, n: int) -> None:
+    """V6y7 : le cadre descend / monte dans les patterns du groupe choisi."""
+    g = st.group
+    pats = grid_pats(st, g)
+    s = grid_slot_of(st, g)
+    if s is None:
+        st.toast = (f'Group {g}: no pattern', time.monotonic() + 2)
+        return
+    k = max(0, min(len(pats) - 1, pats.index(s) + n))
+    st.grid_slot[g] = pats[k]
+
+
+def grid_turn(st: State, n: int) -> None:
+    """V6y7 : 4D tourne : scene (cadre sur les scenes) ou pattern (cadre sur les patterns)."""
+    if st.grid_level == 'scene':
+        grid_move_scene(st, n)
+    else:
+        grid_move_pattern(st, n)
+
+
+def grid_column(st: State, n: int) -> None:
+    """V6y7 : 4D a gauche / a droite : groupe voisin ; s'arrete au 1er et au 8e (choix 3b)."""
+    bank = grid_bank(st)
+    k = max(0, min(len(bank) - 1, bank.index(st.group) + n))
+    set_group(st, bank[k])
+
+
+def grid_enter(st: State) -> None:
+    """V6y7 : clic 4D (ENTER). Scenes : choisir la scene sous le cadre, sans la lancer (choix 1a),
+    et passer a ses patterns. Patterns : le pattern sous le cadre entre dans la scene, ou en sort
+    s'il y est (choix 2a) ; scene verrouillee : essai LIVE (grid_pattern_toggle)."""
+    now = time.monotonic()
+    if st.grid_level == 'scene':
+        st.grid_scene, st.grid_level = st.grid_cur, 'pattern'
+        st.grid_slot.clear()                         # le cadre part du pattern de la scene
+        sc = st.scenes[st.grid_scene]
+        label = f'S{st.grid_scene + 1:02d}'
+        st.toast = (f'{label} chosen: pick its patterns' if sc else f'{label} empty: pick its patterns', now + 2)
+        return
+    s = grid_slot_of(st, st.group)
+    if s is None:
+        st.toast = (f'Group {st.group}: no pattern', now + 2)
+        return
+    st.grid_slot[st.group] = s
+    grid_pattern_toggle(st, st.group, s)
+
+
+def grid_nav_button(st: State, name: str) -> None:
+    """V6y7 : 4D pousse / clic dans la SCENE GRID."""
+    if name == 'nav_click':
+        grid_enter(st)
+    elif st.grid_level == 'scene':
+        if name in ('nav_left', 'nav_right'):
+            grid_move_scene(st, 1 if name == 'nav_right' else -1)
+        elif name == 'nav_down':                     # vers les patterns de la scene deja choisie
+            st.grid_level = 'pattern'
+    elif name in ('nav_left', 'nav_right'):
+        grid_column(st, 1 if name == 'nav_right' else -1)
+    elif name == 'nav_down':
+        grid_move_pattern(st, 1)
+    else:                                            # en haut : du 1er pattern, retour aux scenes
+        pats, s = grid_pats(st, st.group), grid_slot_of(st, st.group)
+        if s is None or pats.index(s) == 0:
+            st.grid_level, st.grid_cur = 'scene', st.grid_scene
+            st.scene_bank = st.grid_cur // 16
+        else:
+            grid_move_pattern(st, -1)
+
+
+def grid_knob(st: State, i: int, delta: int) -> None:
+    """V6y7 : encodeur 1-8 = la colonne du dessus (4 par ecran) : le cadre y va et descend /
+    monte dans ses patterns ; ENTER valide."""
+    if i not in st.grid_knobs:
+        return
+    n = st.grid_knobs[i].steps(delta)
+    if not n:
+        return
+    st.grid_level = 'pattern'
+    set_group(st, grid_bank(st)[i])
+    grid_move_pattern(st, n)
+
+
 def draw_scene_grid(st: State, half: int) -> Image.Image:
     """SCENE GRID sur les 2 ecrans : en haut 8 scenes de la banque par ecran (la choisie vive),
     au milieu 4 groupes par ecran avec leurs patterns (dans la scene : couleur ; sinon gris),
@@ -8714,11 +8851,13 @@ def draw_scene_grid(st: State, half: int) -> Image.Image:
     d = ImageDraw.Draw(img)
     si = st.grid_scene
     sc = st.scenes[si]
+    on_scenes = st.grid_level == 'scene'            # V6y7 : ou est le cadre du 4D
     if half == 0:
-        header(d, f"SCENE GRID  S{si + 1:02d} {st.scene_names[si] if sc else '(empty)'}",
-               'PATTERN + pad: in / out', acc)
+        header(d, f"GRID S{si + 1:02d} {st.scene_names[si] if sc else '(empty)'}",
+               'TURN: scene  CLICK: choose' if on_scenes else 'TURN/ENC: pattern  CLICK: in/out', acc)
     else:
-        header(d, f'Bank {st.scene_bank + 1}/{PAT_BANKS}', 'SCENE + pad: scene   7: GRID off', acc)
+        header(d, f'Bank {st.scene_bank + 1}/{PAT_BANKS}',
+               '4D L/R: scene  7: GRID off' if on_scenes else '4D L/R: group  UP: scenes', acc)
     for k in range(8):                               # scenes de la banque : 8 par ecran
         idx = st.scene_bank * 16 + half * 8 + k
         x, y = 4 + k * 59, 30
@@ -8728,6 +8867,8 @@ def draw_scene_grid(st: State, half: int) -> Image.Image:
             rounded(d, (x, y, x + 55, y + 20), fill=shade(acc, 0.3), r=4)
         else:
             rounded(d, (x, y, x + 55, y + 20), outline=(50, 50, 60), r=4)
+        if on_scenes and idx == st.grid_cur:            # V6y7 : cadre du 4D
+            rounded(d, (x - 2, y - 2, x + 57, y + 22), outline='white', width=2, r=5)
         ink = 'black' if idx == si else ('white' if st.scenes[idx] else (90, 90, 100))
         txt = ('>' if idx == st.scene_current else '') + f'S{idx + 1}' + ('*' if idx in st.scene_locked else '') \
             + ('FX' if st.scenes[idx] and st.scene_fx[idx] else '')   # V6t : effets regles
@@ -8739,13 +8880,21 @@ def draw_scene_grid(st: State, half: int) -> Image.Image:
         x = 4 + c * 119
         pats = [i for i in range(PAT_SLOTS) if st.patterns[g][i]]
         member = sc.get(g) if sc else None
+        framed = not on_scenes and g == st.group        # V6y7 : le cadre du 4D est dans cette colonne
+        cur = grid_slot_of(st, g) if framed else None
+        keep = cur if cur is not None else member
         first = 0
-        if member in pats and pats.index(member) >= 8:   # le pattern de la scene reste visible
-            first = pats.index(member) - 7
+        if keep in pats and pats.index(keep) >= 8:   # le pattern de la scene (ou du cadre) reste visible
+            first = pats.index(keep) - 7
+        if framed and not pats:
+            rounded(d, (x - 2, 54, x + 115, 76), outline='white', width=2, r=5)
+            d.text((x + 5, 58), 'no pattern', font=font(12), fill=(150, 150, 160))
         for row, i in enumerate(pats[first:first + 8]):
             y = 56 + row * 21
             on = member == i
             rounded(d, (x, y, x + 113, y + 18), fill=color if on else (40, 40, 48), r=4)
+            if i == cur:
+                rounded(d, (x - 2, y - 2, x + 115, y + 20), outline='white', width=2, r=5)
             name = st.patterns[g][i].get('name') or f'Pattern {i + 1}'
             d.text((x + 5, y + 2), name[:14], font=font(12), fill='black' if on else (150, 150, 160))
         if sc and member is None:                    # libre dans cette scene : cadre pointille

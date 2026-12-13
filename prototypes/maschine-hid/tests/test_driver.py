@@ -1216,6 +1216,84 @@ class DriverTest(unittest.TestCase):
         st.scenes[1]['A'] = 1
         st.scene_fx[1] = {'A': True, 'MASTER': False}
 
+    def test_v6y7_scene_grid_4d(self):
+        """V6y7 : SCENE GRID au 4D : tourner = scene sous le cadre (ni choisie ni lancee, 1a),
+        clic = choisir puis ses patterns ; tourner / haut / bas / encodeurs = pattern, clic = entre,
+        2e clic = sort (2a) ; gauche / droite = groupe, arret a H (3b) ; haut du 1er = scenes ;
+        scene verrouillee : essai LIVE ; le 4D et les encodeurs ne font rien d'autre."""
+        st = self.st
+        self.two_scenes()
+        for k in (0, 2, 5):
+            st.patterns['B'][k] = m.new_pattern(16)
+        st.patterns['H'] = [None] * m.PAT_SLOTS     # H : aucun pattern
+        press(st, 'scene')
+        press(st, 'screen_7')                        # GRID
+        self.assertTrue(st.scene_grid)
+        self.assertEqual((st.grid_level, st.grid_cur), ('scene', 0))
+        m.handle(st, ('jog', 1))                     # S02 sous le cadre
+        self.assertEqual(st.grid_cur, 1)
+        self.assertEqual(st.grid_scene, 0)           # pas choisie
+        self.assertIsNone(st.scene_current)          # pas lancee
+        m.handle(st, ('jog', 17))                    # S19 : banque 2
+        self.assertEqual((st.grid_cur, st.scene_bank), (18, 1))
+        press(st, 'nav_left')
+        self.assertEqual(st.grid_cur, 17)
+        m.handle(st, ('jog', -17))                   # S01
+        press(st, 'nav_right')                       # S02
+        texts = self.drawn_texts(m.draw_left, st)
+        self.assertIn('TURN: scene  CLICK: choose', texts)
+        m.draw_left(st).save(OUT / 'v6y7_grid_scenes_left.png')
+        press(st, 'nav_click')                       # S02 choisie
+        self.assertEqual((st.grid_scene, st.grid_level), (1, 'pattern'))
+        self.assertIsNone(st.scene_current)
+        self.assertEqual(m.grid_slot_of(st, 'A'), 1) # le cadre part du pattern de la scene
+        press(st, 'nav_right')                       # groupe B
+        self.assertEqual(st.group, 'B')
+        self.assertEqual(m.grid_slot_of(st, 'B'), 0) # B libre dans S02 : 1er pattern
+        m.handle(st, ('jog', 1))
+        self.assertEqual(m.grid_slot_of(st, 'B'), 2)
+        press(st, 'nav_down')
+        self.assertEqual(m.grid_slot_of(st, 'B'), 5)
+        press(st, 'nav_down')                        # dernier : reste
+        self.assertEqual(m.grid_slot_of(st, 'B'), 5)
+        press(st, 'nav_click')                       # B pattern 6 entre dans S02
+        self.assertEqual(st.scenes[1]['B'], 5)
+        m.draw_left(st).save(OUT / 'v6y7_grid_patterns_left.png')
+        m.draw_right(st).save(OUT / 'v6y7_grid_patterns_right.png')
+        self.assertIn('TURN/ENC: pattern  CLICK: in/out', self.drawn_texts(m.draw_left, st))
+        press(st, 'nav_click')                       # 2e clic : sort (groupe muet)
+        self.assertEqual(st.scenes[1]['B'], m.OFF)
+        press(st, 'nav_click')
+        self.assertEqual(st.scenes[1]['B'], 5)
+        for _ in range(10):                          # arret a H (3b)
+            press(st, 'nav_right')
+        self.assertEqual(st.group, 'H')
+        self.assertIsNone(m.grid_slot_of(st, 'H'))
+        m.draw_right(st).save(OUT / 'v6y7_grid_empty_column_right.png')
+        press(st, 'nav_click')                       # aucun pattern : message, rien ne change
+        self.assertEqual(st.toast[0], 'Group H: no pattern')
+        m.handle(st, ('knob', 2, 40))                # encodeur 2 = colonne B
+        self.assertEqual(st.group, 'B')
+        self.assertEqual(m.grid_slot_of(st, 'B'), 5) # deja au dernier
+        m.handle(st, ('knob', 2, -80))
+        self.assertEqual(m.grid_slot_of(st, 'B'), 0)
+        m.handle(st, ('knob', 1, 40))                # encodeur 1 = colonne A
+        self.assertEqual((st.group, m.grid_slot_of(st, 'A')), ('A', 1))
+        self.assertEqual(st.scene_bank, 0)           # l'encodeur 1 ne change plus la banque ici
+        press(st, 'nav_up')                          # A : pas le 1er (0 et 1 existent)
+        self.assertEqual((st.grid_level, m.grid_slot_of(st, 'A')), ('pattern', 0))
+        press(st, 'nav_up')                          # 1er : retour aux scenes, cadre sur S02
+        self.assertEqual((st.grid_level, st.grid_cur), ('scene', 1))
+        st.scene_locked.add(1)                       # verrouillee : essai LIVE, scene inchangee
+        press(st, 'nav_click')
+        press(st, 'nav_right')
+        before = dict(st.scenes[1])
+        press(st, 'nav_click')
+        self.assertEqual(st.scenes[1], before)
+        self.assertIn('locked', st.toast[0])
+        press(st, 'scene')                           # hors grille : le 4D retrouve son role
+        self.assertFalse(m.grid_nav_on(st))
+
     def test_v6y6_scene_lock_gesture(self):
         """V6y6 : mode SCENE, Shift + pad 16 verrouille / deverrouille la scene en cours (message,
         legende LOCK / UNLOCK, LOCK sur l'ecran) ; verrouillee : SELECT + pad refuse ; enregistre."""
