@@ -1216,6 +1216,44 @@ class DriverTest(unittest.TestCase):
         st.scenes[1]['A'] = 1
         st.scene_fx[1] = {'A': True, 'MASTER': False}
 
+    def test_v6y6_scene_lock_gesture(self):
+        """V6y6 : mode SCENE, Shift + pad 16 verrouille / deverrouille la scene en cours (message,
+        legende LOCK / UNLOCK, LOCK sur l'ecran) ; verrouillee : SELECT + pad refuse ; enregistre."""
+        st = self.st
+        self.two_scenes()
+        press(st, 'scene')
+        st.scene_current = 0
+        self.assertEqual(m.shift_labels(st)[16], 'LOCK')
+        self.shift_pad(16)
+        self.assertIn(0, st.scene_locked)
+        self.assertEqual(st.toast[0], 'S01 locked')
+        self.assertEqual(m.shift_labels(st)[16], 'UNLOCK')
+        self.assertIn('S01 LOCK', self.drawn_texts(m.draw_left, st))
+        m.handle(st, ('button', 'shift', True))
+        m.draw_left(st).save(OUT / 'v6y6_scene_locked_shift.png')
+        m.handle(st, ('button', 'shift', False))
+        before = dict(st.scenes[0])
+        st.pat_index['A'] = 1
+        m.handle(st, ('button', 'select', True))
+        m.handle(st, ('pad_on', 1, 100))
+        m.handle(st, ('pad_off', 1))
+        m.handle(st, ('button', 'select', False))
+        self.assertEqual(st.scenes[0], before)       # verrouillee : pas remplacee
+        st2, data = self.save_and_load('LOCK1')
+        self.assertIn(0, st2.scene_locked)
+        self.assertTrue(data['scenes'][0].get('locked'))
+        st.scene_current = 0
+        self.shift_pad(16)
+        self.assertNotIn(0, st.scene_locked)
+        self.assertEqual(st.toast[0], 'S01 unlocked')
+        st2, data = self.save_and_load('LOCK2')
+        self.assertNotIn(0, st2.scene_locked)
+        self.assertNotIn('locked', data['scenes'][0])
+        st.scene_current = 5                          # scene vide : rien
+        self.shift_pad(16)
+        self.assertNotIn(5, st.scene_locked)
+        self.assertEqual(st.toast[0], 'S06 is empty')
+
     def test_v6t_scene_fx_project(self):
         """Cle « fx » de la scene (format de l'appli) : lue, ecrite, gardee ; sans reglage : pas de cle."""
         self.two_scenes()
@@ -1528,7 +1566,7 @@ class DriverTest(unittest.TestCase):
         st.scene_fx[1] = {'A': True}
         press(st, 'scene')
         st.scene_current = 1
-        self.assertEqual(m.shift_labels(st), {9: 'CLEAR', 11: 'COPY', 12: 'PASTE'})
+        self.assertEqual(m.shift_labels(st), {9: 'CLEAR', 11: 'COPY', 12: 'PASTE', 16: 'UNLOCK'})   # V6y6 : + 16
         m.handle(st, ('button', 'shift', True))
         m.draw_left(st).save(OUT / 'v6u1_shift_scenes.png')
         m.handle(st, ('button', 'shift', False))

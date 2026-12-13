@@ -43,6 +43,7 @@ Modes, comme sur Maschine :
                 groupe. Pad vide = y ranger les patterns en cours ; pad = lancer (en lecture :
                 chaque groupe change a la fin de son pattern) ; SELECT + pad = remplacer ;
                 Shift + pad 9 / 11 / 12 = effacer / copier / coller la scene choisie ;
+                Shift + pad 16 = verrouiller / deverrouiller la scene choisie (V6y6) ;
                 DUPLICATE + pad = copier la scene en cours ; ERASE + pad = effacer.
                 SELECT + groupe = ce groupe est LIBRE dans la scene en cours (il garde son
                 pattern quand on la lance, pour jouer en live) ; 2e fois = fixe.
@@ -3505,7 +3506,7 @@ def shift_labels(st: State) -> dict:
     if st.pattern_mode:                               # V6u1 : pattern_function (7, 8, 10 : rien)
         return {p: SHIFT_NAMES[p] for p in (1, 2, 3, 4, 5, 6, 9, 11, 12, 13, 14, 15, 16)}
     if st.scene_mode:                                 # V6u1 : scene_function
-        return {p: SHIFT_NAMES[p] for p in (9, 11, 12)}
+        return {**{p: SHIFT_NAMES[p] for p in (9, 11, 12)}, 16: scene_lock_label(st)}   # V6y6
     if st.br_open or st.plugin_mode:                  # V6v7 : fonctions des sons
         return dict(SOUND_SHIFT_NAMES)
     if st.arranger_mode or st.file_mode:
@@ -5556,13 +5557,28 @@ def pattern_function(st: State, pad: int) -> None:
     st.toast = (msg, now + 2)
 
 
+def scene_lock_label(st: State) -> str:
+    """V6y6 : legende de Shift + pad 16 en mode SCENE : LOCK, ou UNLOCK si la scene en cours l'est."""
+    return 'UNLOCK' if st.scene_current in st.scene_locked else 'LOCK'
+
+
 def scene_function(st: State, pad: int) -> None:
-    """Mode SCENE, Shift + pad : 9 Clear, 11 Copy, 12 Paste, sur la scene choisie."""
+    """Mode SCENE, Shift + pad : 9 Clear, 11 Copy, 12 Paste, 16 Lock (V6y6), sur la scene choisie."""
     now, cur = time.monotonic(), st.scene_current
     if cur is None:
         st.toast = ('Choose a scene first', now + 2)
         return
     label = f'S{cur + 1:02d}'
+    if pad == 16:                                    # V6y6 : verrouiller / deverrouiller (enregistre)
+        if not st.scenes[cur]:
+            st.toast = (f'{label} is empty', now + 2)
+        elif cur in st.scene_locked:
+            st.scene_locked.discard(cur)
+            st.toast = (f'{label} unlocked', now + 2)
+        else:
+            st.scene_locked.add(cur)
+            st.toast = (f'{label} locked', now + 2)
+        return
     if pad in (9, 12) and cur in st.scene_locked:     # verrouillee : ni coller, ni effacer
         st.toast = (f'{label} is locked', now + 2)
         return
