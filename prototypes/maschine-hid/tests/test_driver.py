@@ -2403,6 +2403,24 @@ class DriverTest(unittest.TestCase):
         m.handle(st, ('knob', 1, 40))
         self.assertEqual(st.sound_vol[('A', 1)], 110)
 
+    def test_v6y5_mixer_button7_label(self):
+        """V6y5 : le bouton 7 du mixeur affiche la vue ou il mene : GROUPS dans le mixeur des sons,
+        SOUNDS dans celui des groupes (vues volumes et FX)."""
+        st = self.st
+        press(st, 'mixer')
+        texts = self.drawn_texts(m.draw_right, st)
+        self.assertIn('GROUPS', texts)
+        self.assertNotIn('SOUNDS', texts)
+        press(st, 'screen_7')                         # mixeur des groupes
+        texts = self.drawn_texts(m.draw_right, st)
+        self.assertIn('SOUNDS', texts)
+        self.assertNotIn('GROUPS', texts)
+        m.draw_right(st).save(OUT / 'v6y5_mixer_groups_right.png')
+        press(st, 'screen_2')                         # vue FX des groupes
+        self.assertIn('SOUNDS', self.drawn_texts(m.draw_right, st))
+        press(st, 'screen_7')                         # vue FX des sons
+        self.assertIn('GROUPS', self.drawn_texts(m.draw_right, st))
+
     def test_v6v1b_groups_button(self):
         """7 GROUPS dans les vues volumes, PAN et FX ; le mixeur se rouvre sur la derniere vue choisie,
         meme apres un changement de mode ; liste des effets ouverte : 7 = CANCEL."""
@@ -2423,7 +2441,7 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(m.mixer_channels(st)[0][1][0], 'group')
         press(st, 'screen_2')                         # vue FX : 7 aussi, voies = groupes
         self.assertEqual(m.fx_channels(st)[:2], ['A', 'B'])
-        self.assertIn('GROUPS', self.drawn_texts(m.draw_right, st))
+        self.assertIn('SOUNDS', self.drawn_texts(m.draw_right, st))   # V6y5 : 7 mene aux sons
         press(st, 'screen_7')
         self.assertEqual(m.fx_channels(st)[:2], ['A-01', 'A-02'])
         m.draw_right(st).save(OUT / 'v6v1b_fx_right.png')

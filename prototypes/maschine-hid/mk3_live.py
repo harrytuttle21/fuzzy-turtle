@@ -1234,6 +1234,12 @@ def shade(color, k: float):
     return tuple(round(c * k) for c in color)
 
 
+def mixer_switch_label(st: State) -> str:
+    """V6y5 : legende du bouton 7 du mixeur = la vue ou il mene : SOUNDS dans le mixeur des groupes,
+    GROUPS dans celui des sons (avant : toujours GROUPS, allume dans le mixeur des groupes)."""
+    return 'SOUNDS' if mixer_groups(st) else 'GROUPS'
+
+
 def mixer_groups(st: State) -> bool:
     """V6v1b : le mixeur montre les groupes ? Comme le mode (Keyboard / Chords) tant que le bouton
     7 GROUPS n'a pas servi ; ensuite la derniere vue choisie (gardee a la fermeture du mixeur)."""
@@ -1301,11 +1307,11 @@ def draw_mixer(st: State, half: int) -> Image.Image:
         if e:
             softkey(d, st, 1, 'EDIT', False, keys)
             softkey(d, st, 3, 'SURE?' if fx_remove_pending(st) else 'REMOVE', fx_remove_pending(st), keys)
-        softkey(d, st, 2, 'GROUPS', mixer_groups(st), keys)      # V6v1b
+        softkey(d, st, 2, mixer_switch_label(st), False, keys)   # V6v1b ; V6y5 : la vue ou l'on va
     else:
         header(d, f'MASTER {st.master}', f'page {st.mixer_page + 1}/2 < >', neutral)
         keys = None if not mixer_groups(st) else (34, 34, 40)
-        softkey(d, st, 2, 'GROUPS', mixer_groups(st), keys)      # V6v1b : 7 = sons / groupes
+        softkey(d, st, 2, mixer_switch_label(st), False, keys)   # V6v1b : 7 = sons / groupes ; V6y5
     if st.mix_fx:
         return draw_mixer_fx(st, half, img, d)
     chans = mixer_channels(st)[half * 4: half * 4 + 4]
