@@ -605,7 +605,8 @@ private:
     bool tabDragging = false;                              // Song : pause (reprise au meme endroit) ; sinon arret
     void restartPressed();
     void stopSpLoops();                              // Loop SP : tout arreter
-    void refreshSpLoops();                           // pads en boucle : clignotement
+    void refreshSpLoops();
+    std::array<char, 16> padLoopKinds() const;       // V6y9 : LOOP / SP sur les pads                           // pads en boucle : clignotement
     QTimer* spBlink = nullptr;
     qint64 lastStopMs = 0;
     std::array<std::vector<links::Held>, 17> padLinkHeld;   // sons lies tenus, par pad (fin au relachement)

@@ -1621,6 +1621,35 @@ class DriverTest(unittest.TestCase):
         m.handle(st, ('button', 'shift', False))
         self.assertEqual(st.sp_latched, {})
 
+    def test_v6y9_loop_marks_and_green_pads(self):
+        """V6y9 : ecran gauche : LOOP (bleu) / SP (vert, vif s'il tourne) dans la case du pad, a
+        gauche de ARP ; pad Loop SP en marche : clignote en vert (avant : couleur du groupe)."""
+        st = self.st
+        from mk3_probe import pad_slot
+        st.loops[('A', 2)] = {'on': True, 'start': 0.0, 'end': 1.0}
+        st.loops[('A', 3)] = {'on': True, 'start': 0.0, 'end': 1.0, 'sp': True}
+        st.loops[('A', 4)] = {'on': True, 'start': 0.0, 'end': 1.0, 'sp': True}
+        for k in (2, 3, 4):
+            st.env[('A', k)]['mode'] = 'ADSR'
+        st.sound_arps[('A', 3)] = {'on': True}
+        st.sp_latched[('A', 4, 60)] = 60             # la boucle du pad 4 tourne
+        self.assertEqual([m.loop_kind(st, 'A', k) for k in (1, 2, 3, 4)], ['', 'LOOP', 'SP', 'SP'])
+        st.env[('A', 2)]['mode'] = 'ONE-SHOT'        # One-shot : pas de boucle
+        self.assertEqual(m.loop_kind(st, 'A', 2), '')
+        st.env[('A', 2)]['mode'] = 'ADSR'
+        self.assertEqual(m.loop_kind(st, 'B', 2), '')   # autre groupe : rien
+        texts = self.drawn_texts(m.draw_left, st)
+        self.assertEqual(texts.count('SP'), 2)
+        self.assertIn('LOOP', texts)
+        self.assertIn('ARP', texts)
+        m.draw_left(st).save(OUT / 'v6y9_left_loops.png')
+        green = m.hue_pair(m.LOOP_SP_HUE)
+        frame = m.led_frame(st)
+        self.assertIn(frame[1 + pad_slot(4)], green)            # vert (doux ou vif selon le moment)
+        self.assertNotIn(frame[1 + pad_slot(3)], green)         # Loop SP a l'arret : couleur du groupe
+        st.sp_latched.clear()
+        self.assertNotIn(m.led_frame(st)[1 + pad_slot(4)], green)
+
     def test_v6u1_shift_labels_pattern_scene(self):
         """Modes PATTERN et SCENE, Shift tenu : la fonction des pads en haut a droite des cases ;
         7, 8, 10 (PATTERN) et tout sauf 9, 11, 12 (SCENE) : rien ; images."""

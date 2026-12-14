@@ -2387,6 +2387,19 @@ def is_loop_sp(st: State, group: str, snd: int) -> bool:
     return bool(lp and lp.get('on') and lp.get('sp')) and st.env[(group, snd)]['mode'] != 'ONE-SHOT'
 
 
+LOOP_SP_HUE = 7                                  # V6y9 : vert de la palette NI (pad Loop SP qui tourne)
+
+
+def loop_kind(st: State, g: str, snd: int) -> str:
+    """V6y9 : 'LOOP' (boucle simple, bleu), 'SP' (Loop SP, vert) ou '' : comme les pads de l'appli."""
+    lp = st.loops.get((g, snd))
+    if any(k[0] == g and k[1] == snd for k in st.sp_latched):
+        return 'SP'                                  # une boucle tourne (Audio SP compris)
+    if not (lp and lp.get('on')) or st.env[(g, snd)]['mode'] == 'ONE-SHOT':
+        return ''
+    return 'SP' if lp.get('sp') else 'LOOP'
+
+
 def stop_sp_loops(st: State) -> None:
     """Toutes les boucles Loop SP s'arretent."""
     for (g, snd, _n), note in list(st.sp_latched.items()):
@@ -2721,9 +2734,18 @@ def draw_left(st: State) -> Image.Image:
         if sname:
             d.text((x + 107 - d.textlength(sname, font=font(9)), y + 1), sname, font=font(9),
                    fill=(60, 50, 20) if chosen or (melodic and lit) else (235, 190, 110))
-        elif not melodic and arp_cfg_on(st, st.group, pad):   # V6s1c : repere ARP, en haut a droite
-            d.text((x + 107 - d.textlength('ARP', font=font(9)), y + 1), 'ARP', font=font(9),
-                   fill=(20, 20, 20) if chosen else (140, 200, 255))
+        elif not melodic:
+            right = x + 107
+            if arp_cfg_on(st, st.group, pad):        # V6s1c : repere ARP, en haut a droite
+                right -= d.textlength('ARP', font=font(9))
+                d.text((right, y + 1), 'ARP', font=font(9), fill=(20, 20, 20) if chosen else (140, 200, 255))
+                right -= 5
+            lk = loop_kind(st, st.group, pad)        # V6y9 : LOOP bleu, SP vert (vif s'il tourne)
+            if lk:
+                running = any(k[0] == st.group and k[1] == pad for k in st.sp_latched)
+                d.text((right - d.textlength(lk, font=font(9)), y + 1), lk, font=font(9),
+                       fill=(20, 20, 20) if chosen else (100, 150, 255) if lk == 'LOOP'
+                       else (120, 240, 150) if running else (60, 135, 80))
         if melodic:                                  # V6f1 : note (Keyboard) ou accord (Chords) du pad
             label = st.chord_label(pad) if chords else note_name(st.pad_note(pad))
             tonic = not chords and (st.pad_note(pad) - st.root) % 12 == 0
@@ -9449,7 +9471,8 @@ def led_frame(st: State) -> bytes:
                 colors[p] = 0
         return pad_led_frame(colors)
     blink = int(now * 3) % 2 == 0                      # Loop SP en marche : le pad clignote
-    return pad_led_frame({p: (pad_pair(st, p)[1] if blink else pad_pair(st, p)[0])
+    sp_pair = hue_pair(LOOP_SP_HUE)                    # V6y9 : en vert (avant : couleur du groupe)
+    return pad_led_frame({p: (sp_pair[1] if blink else sp_pair[0])
                           if any(k[0] == st.group and k[1] == p for k in st.sp_latched) else
                           (pad_pair(st, p)[0] if p == st.sound else 0)     # son vide : eteint
                           if not st.instrument(st.group, p) and p not in st.down

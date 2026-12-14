@@ -2,6 +2,8 @@
 // Partie de MainWindow (etape O3 : main_window.cpp decoupe par themes). Licence : GPLv3.
 #include "main_window_local.h"
 
+static constexpr int kLoopSpHue = 7;                 // V6y9 : vert de la palette NI (pads Loop SP qui tournent)
+
 void MainWindow::paintKeyboardScreen (fc::Canvas& left, const QColor& acc) const
 {
     // V6f1 : ecran gauche de la Maschine en mode KEYBOARD (notes) ou CHORDS (accords)
@@ -763,8 +765,8 @@ void MainWindow::setupMaschine()
                 continue;
             }
             if (state.spLatched[(size_t) state.index (g, p)])   // Loop SP en marche : le pad clignote
-            {
-                l.setPad (p, hue, spPhase ? fc::Shade::Bright : fc::Shade::Dim);
+            {                                         // V6y9 : en vert (choix 3b ; avant : couleur du groupe)
+                l.setPad (p, kLoopSpHue, spPhase ? fc::Shade::Bright : fc::Shade::Dim);
                 continue;
             }
             l.setPad (p, hue, tag == 'M' || tag == 'm' || ! state.hasInstrument[(size_t) state.index (g, p)] ? fc::Shade::Off
@@ -847,9 +849,24 @@ void MainWindow::setupMaschine()
             if (const std::string sl = shiftLabel (p).toStdString(); ! sl.empty())   // V6s1g : Shift tenu : sa fonction
                 left.text (x + 110 - 3 - fc::Canvas::textWidth (sl), y + 2, sl,
                            chosen ? fc::Rgb { 60, 50, 20 } : fc::Rgb { 235, 190, 110 });
-            else if (state.soundArp[(size_t) state.index (state.group, p)].on)   // V6s : repere ARP, en haut a droite
-                left.text (x + 110 - 3 - fc::Canvas::textWidth ("ARP"), y + 2, "ARP",
-                           chosen ? fc::Rgb { 20, 20, 20 } : fc::Rgb { 140, 200, 255 });
+            else
+            {
+                int right = x + 110 - 3;
+                if (state.soundArp[(size_t) state.index (state.group, p)].on)   // V6s : repere ARP, en haut a droite
+                {
+                    right -= fc::Canvas::textWidth ("ARP");
+                    left.text (right, y + 2, "ARP", chosen ? fc::Rgb { 20, 20, 20 } : fc::Rgb { 140, 200, 255 });
+                    right -= 6;
+                }
+                const int m = state.mode (state.group, p);   // V6y9 : LOOP bleu, SP vert (vif s'il tourne)
+                const bool running = state.spLatched[(size_t) state.index (state.group, p)];
+                const std::string lt = padChords ? "" : m == session::State::Loop ? "LOOP"
+                                     : (m == session::State::LoopSP || running) ? "SP" : "";
+                if (! lt.empty())
+                    left.text (right - fc::Canvas::textWidth (lt), y + 2, lt,
+                               chosen ? fc::Rgb { 20, 20, 20 } : lt == "LOOP" ? fc::Rgb { 100, 150, 255 }
+                               : running ? fc::Rgb { 120, 240, 150 } : fc::Rgb { 60, 135, 80 });
+            }
             const int perLine = 13;                      // 13 caracteres de 8 px dans 110 px
             QString name = padLabel (p).simplified();
             QStringList lines;

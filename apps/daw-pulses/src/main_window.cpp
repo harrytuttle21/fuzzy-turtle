@@ -1861,6 +1861,7 @@ void MainWindow::refreshAll()
                                               : ! state.hasInstrument[(size_t) state.index (state.group, p)];
         pads->setEmpty (empty);
     }
+    pads->setLoops (padLoopKinds());                 // V6y9 : LOOP / SP
     piano->setColor (c);
     piano->setBaseNote (12 * (state.octave + 1));
     octaveLabel->setText (tr ("Octave %1   Velocity %2").arg (state.octave.load()).arg (state.velocity.load()));
@@ -3287,6 +3288,20 @@ void MainWindow::stopSpLoops()
     refreshSpLoops();
 }
 
+// V6y9 : mode de boucle des sons du groupe affiche : 'L' Loop, 'P' Loop SP (rien en mode Chords)
+std::array<char, 16> MainWindow::padLoopKinds() const
+{
+    std::array<char, 16> k {};
+    if (padChords)
+        return k;
+    for (int p = 1; p <= 16; ++p)
+    {
+        const int m = state.mode (state.group, p);
+        k[(size_t) p - 1] = m == session::State::Loop ? 'L' : m == session::State::LoopSP ? 'P' : 0;
+    }
+    return k;
+}
+
 void MainWindow::refreshSpLoops()
 {
     // Un son qui n'est plus en Loop SP : sa boucle s'arrete
@@ -3298,6 +3313,7 @@ void MainWindow::refreshSpLoops()
     for (int p = 1; p <= 16; ++p)
         on[(size_t) p - 1] = state.spLatched[(size_t) state.index (state.group, p)];
     pads->setLatched (on);
+    pads->setLoops (padLoopKinds());                 // V6y9 : un changement de mode passe par ici
     if (! spBlink)
     {
         spBlink = new QTimer (this);

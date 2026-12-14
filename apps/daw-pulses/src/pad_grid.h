@@ -21,6 +21,8 @@ public:
     void setColor (const QColor& c) { color = c; update(); }
     // Loop SP : pads dont la boucle tourne (cadre qui clignote, mot LOOP)
     void setLatched (const std::array<bool, 16>& on) { latched = on; update(); }
+    // V6y9 : mode de boucle du son de chaque pad : 'L' Loop (LOOP bleu), 'P' Loop SP (SP vert), 0 aucun
+    void setLoops (const std::array<char, 16>& l) { if (l != loops) { loops = l; update(); } }
     void setBlink (bool on) { blink = on; update(); }
     void setMarks (int pad, const QString& text) { marks[(size_t) pad - 1] = text; update(); }   // LINK / CUT
     void setGroup (int g) { group = g; }             // groupe affiche (pour glisser un son)
@@ -65,10 +67,15 @@ protected:
 private:
     int padAt (const QPointF& p) const;
     QRectF padRect (int pad) const;
+    QFont mainFont() const;                          // police des numeros (taille selon les pads)
+    QFont loopFont() const;                          // V6y9 : LOOP / SP
+    QString loopText (int pad) const;                // V6y9 : « LOOP », « SP » ou rien (Shift tenu : rien)
+    QRectF soloMuteRect (int pad) const;             // V6y9 : place de M / S (loin du numero)
 
     QColor color { 252, 95, 0 };
 
     std::array<bool, 16> latched {};
+    std::array<char, 16> loops {};                   // V6y9
 
     bool blink = false;
     std::array<QString, 16> marks;
