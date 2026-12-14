@@ -92,7 +92,7 @@ QWidget* MainWindow::prefGeneral()
     form->addRow (tr ("New project: pattern length"), len);
     // Vue Scenes par defaut
     auto* scenes = new QComboBox;
-    scenes->addItems ({ tr ("Grid (Maschine style)"), tr ("Alternative View (table)") });
+    scenes->addItems ({ tr ("Grid (Maschine style)"), tr ("Advanced View (table)") });
     scenes->setCurrentIndex (QSettings().value ("scenes/alternative", false).toBool() ? 1 : 0);
     connect (scenes, &QComboBox::activated, page, [this, scenes]
     {

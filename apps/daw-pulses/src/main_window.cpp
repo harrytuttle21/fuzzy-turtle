@@ -1786,6 +1786,8 @@ void MainWindow::selectGroup (int group)
     QSettings().setValue ("group", state.group.load());
     loadGroupKey();                                  // lot 6b : la tonalite du groupe
     refreshGroups();
+    if (pads)                                        // V6y8 : LOOP sur les pads du nouveau groupe seulement
+        refreshSpLoops();
     refreshAll();
 }
 

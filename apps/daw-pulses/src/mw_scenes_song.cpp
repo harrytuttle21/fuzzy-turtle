@@ -68,13 +68,13 @@ QWidget* MainWindow::buildScenes()
     listBtn->setToolTip (tr ("List of the scenes and their patterns (S1 - AP1, BP3...)"));
     connect (listBtn, &QPushButton::clicked, this, [this] { openSceneList(); });
     head->insertWidget (1, listBtn);
-    // Vue par defaut : Scene Grid (facon Maschine) ; l'ancienne vue = Alternative View
-    auto* altBtn = new QPushButton (tr ("Alternative View"));
+    // Vue par defaut : Scene Grid (facon Maschine) ; l'ancienne vue = Advanced View (V6y8 : avant « Alternative View »)
+    auto* altBtn = new QPushButton (tr ("Advanced View"));
     sceneAltBtn = altBtn;
     altBtn->setCheckable (true);
     altBtn->setFocusPolicy (Qt::NoFocus);
     altBtn->setObjectName ("keys");
-    altBtn->setToolTip (tr ("The table of scenes (one column per group); Rotate, List and Palette work there"));
+    altBtn->setToolTip (tr ("The table of scenes (one column per group); Rotate, Palette and List work there"));
     head->insertWidget (2, altBtn);
     auto* paletteBtn = new QPushButton (tr ("Palette"));
     paletteBtn->setCheckable (true);
@@ -100,11 +100,12 @@ QWidget* MainWindow::buildScenes()
     sceneGrid->globalLock = [this] { return scenesLocked(); };
     sceneView->isPlaying = [this] { return transport && transport->playing(); };
     rotate->setChecked (QSettings().value ("scenes/rotated", false).toBool());
-    // Ordre : Lock, List, Store, Alternative View, puis Rotate et Palette (Alternative View seulement).
-    // Largeur fixe ; Rotate et Palette gardent leur place cachee (rien ne bouge quand ils apparaissent)
+    // Ordre : Lock, Store, Advanced View, puis Rotate, Palette et List (Advanced View seulement ;
+    // V6y8 : List passe a la fin, avant il etait 2e et visible sans effet dans la grille).
+    // Largeur fixe ; Rotate, Palette et List gardent leur place cachee (rien ne bouge quand ils apparaissent)
     {
         int at = 1;
-        for (QPushButton* w : { lockBtn, listBtn, store, altBtn, rotate, paletteBtn })
+        for (QPushButton* w : { lockBtn, store, altBtn, rotate, paletteBtn, listBtn })
         {
             head->removeWidget (w);
             head->insertWidget (at++, w);
@@ -145,9 +146,9 @@ QWidget* MainWindow::buildScenes()
         sceneGrid->setVisible (grid);
         sceneView->setVisible (! grid);
         palette->setVisible (! grid && paletteBtn->isChecked());
-        rotate->setVisible (! grid);                 // Rotate et Palette : seulement dans l'Alternative View
+        rotate->setVisible (! grid);                 // Rotate, Palette et List : seulement dans l'Advanced View
         paletteBtn->setVisible (! grid);
-        listBtn->setEnabled (! grid);
+        listBtn->setVisible (! grid);                // V6y8 : avant, visible mais grise dans la grille
         QSettings().setValue ("scenes/alternative", ! grid);
         refreshMaschine();
     };
