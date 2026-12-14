@@ -54,6 +54,9 @@ FT_TEST_MAIN ("v6y9_test", {
         tags[2] = 'S';
         tags[3] = 'M';
         pads->setTags (tags);
+        std::array<bool, 16> arps {};
+        arps[2] = true;                              // pad 3 : ARP aussi
+        pads->setArps (arps);
         const QFontMetricsF fm (pads->mainFont()), lm (pads->loopFont());
         for (int p : { 2, 3, 4 })
         {
@@ -62,12 +65,18 @@ FT_TEST_MAIN ("v6y9_test", {
             const double lw = lm.horizontalAdvance (pads->loopText (p));
             const QRectF loop (r.right() - 8 - lw, r.top() + 6, lw, lm.height());
             const QRectF ms = pads->soloMuteRect (p);
-            const bool apart = ms.left() >= num.right() + 8 || ms.top() >= num.bottom();
+            const bool apart = ms.left() >= num.right() + 6 || ms.top() >= num.bottom();
             ft::check (apart && ! ms.intersects (loop) && r.contains (ms),
                        QString ("pads %1x%2, pad %3 : M/S a %4 px du numero, sans toucher %5")
                        .arg (size.width()).arg (size.height()).arg (p).arg (ms.left() - num.right(), 0, 'f', 0)
                        .arg (pads->loopText (p)));
         }
+        bool same = true;                            // V6y9b : meme place sur tous les pads
+        for (int p : { 3, 4 })
+            same &= pads->soloMuteRect (p).topLeft() - pads->padRect (p).topLeft()
+                    == pads->soloMuteRect (2).topLeft() - pads->padRect (2).topLeft();
+        ft::check (same, QString ("pads %1x%2 : M / S a la meme place sur LOOP, SP et SP en marche")
+                   .arg (size.width()).arg (size.height()));
         pads->grab().save (QString ("v6y9_pads_%1.png").arg (size.width()));
     }
 

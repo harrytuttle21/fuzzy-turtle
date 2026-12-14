@@ -76,27 +76,19 @@ QString PadGrid::loopText (int pad) const
     return k == 'L' ? QStringLiteral ("LOOP") : (k == 'P' || latched[(size_t) pad - 1]) ? QStringLiteral ("SP") : QString();
 }
 
-// V6y9 : M / S a gauche de LOOP / SP, a 8 px au moins du numero du pad (avant : a 48 px du bord,
-// colle au numero) ; pas la place : en bas a droite, a gauche de ARP
+// V6y9 : M / S a la meme place sur tous les pads (V6y9b : avant, en haut ou en bas selon LOOP / SP) :
+// en haut, a gauche de la place de « LOOP » (la plus large), a 6 px au moins du numero ; si les pads
+// sont trop petits : dans le coin en bas a droite (ARP passe alors a sa gauche)
 QRectF PadGrid::soloMuteRect (int pad) const
 {
     const QRectF r = padRect (pad);
     const QFontMetricsF fm (mainFont());
-    const QString ms (QChar (tags[(size_t) pad - 1] ? tags[(size_t) pad - 1] : 'M'));
-    const double msW = fm.horizontalAdvance (ms), numRight = r.left() + 8 + fm.horizontalAdvance ("00");
-    double right = r.right() - 8;
-    const QString lt = loopText (pad);
-    if (! lt.isEmpty())
-        right -= QFontMetricsF (loopFont()).horizontalAdvance (lt) + 6;
-    if (right - msW - numRight >= 8)
+    const double msW = std::max (fm.horizontalAdvance ("M"), fm.horizontalAdvance ("S"));
+    const double numRight = r.left() + 8 + fm.horizontalAdvance ("00");
+    const double right = r.right() - 8 - QFontMetricsF (loopFont()).horizontalAdvance ("LOOP") - 4;
+    if (right - msW - numRight >= 6)
         return { right - msW, r.top() + 6, msW, fm.height() };
-    QFont small = font();
-    small.setPixelSize (9);
-    small.setBold (true);
-    double br = r.right() - 7;
-    if (arps[(size_t) pad - 1])
-        br -= QFontMetricsF (small).horizontalAdvance ("ARP") + 5;
-    return { br - msW, r.bottom() - 4 - fm.height(), msW, fm.height() };
+    return { r.right() - 7 - msW, r.bottom() - 4 - fm.height(), msW, fm.height() };
 }
 
 void PadGrid::paintEvent (QPaintEvent*)
@@ -147,7 +139,9 @@ void PadGrid::paintEvent (QPaintEvent*)
             const QFont keep = g.font();
             g.setFont (small);
             g.setPen (hit ? QColor (20, 20, 20) : QColor (140, 200, 255));
-            g.drawText (r.adjusted (7, 4, -7, -4), Qt::AlignRight | Qt::AlignBottom, QStringLiteral ("ARP"));
+            const QRectF ms = soloMuteRect (pad);      // V6y9b : M / S dans le coin : ARP a sa gauche
+            const bool msBelow = (tag == 'M' || tag == 'S') && shiftLabels[(size_t) pad - 1].isEmpty() && ms.top() > r.center().y();
+            g.drawText (r.adjusted (7, 4, msBelow ? -(r.right() - ms.left() + 4) : -7, -4), Qt::AlignRight | Qt::AlignBottom, QStringLiteral ("ARP"));
             g.setFont (keep);
         }
         const QString& sname = shiftLabels[(size_t) pad - 1];   // V6s1g : Shift tenu : sa fonction, en haut a droite
@@ -182,7 +176,7 @@ void PadGrid::paintEvent (QPaintEvent*)
         if ((tag == 'M' || tag == 'S') && sname.isEmpty())   // M / S en haut a droite (V6s1g : pas sous Shift)
         {
             g.setPen (tag == 'S' ? QColor (250, 210, 60) : QColor (96, 136, 210));   // V6d1 : M bleu
-            g.drawText (soloMuteRect (pad), Qt::AlignLeft | Qt::AlignTop, QString (QChar (tag)));   // V6y9 : a gauche de LOOP / SP
+            g.drawText (soloMuteRect (pad), Qt::AlignHCenter | Qt::AlignTop, QString (QChar (tag)));   // V6y9 : a gauche de LOOP / SP
             g.setPen (hit ? QColor (20, 20, 20) : QColor (230, 230, 230));
         }
         if ((silent || empty[(size_t) pad - 1]) && ! hit)
