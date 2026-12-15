@@ -522,7 +522,7 @@ void MainWindow::connectTransport()
         rollTracker->setPlayRow (local);
         stepView->setPlayRow (local);
         stepPlayRow = local;                         // lot 4 : mode STEP de la Maschine
-        if (stepMode && maschine)
+        if ((stepMode || maschineMode != ModeNone) && maschine)   // RC4a : modes PATTERN / SCENE aussi
         {
             maschine->updateLights();
             maschine->updateScreens();
@@ -3004,7 +3004,7 @@ void MainWindow::cyclePlayMode()
 int MainWindow::currentView() const
 {
     auto shown = [] (QWidget* w) { return w && ! w->visibleRegion().isEmpty(); };
-    return shown (songView) ? 7 : shown (sceneView) ? 6 : shown (tracker) ? 5 : shown (pianoRoll) || shown (stepView) || shown (rollTracker) ? 2
+    return shown (songView) ? 7 : shown (sceneView) || shown (sceneGrid) ? 6 : shown (tracker) ? 5 : shown (pianoRoll) || shown (stepView) || shown (rollTracker) ? 2
          : shown (mixer) ? 0 : shown (patternView) ? 1 : shown (keyboardView) ? 3 : 1;
 }
 

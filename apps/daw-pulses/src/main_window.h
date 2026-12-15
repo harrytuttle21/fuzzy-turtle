@@ -33,7 +33,7 @@ class EngineLink;
 class ArpView;
 class QSpinBox;
 class MaschineLink;
-namespace fuzzy::control { class Canvas; }          // V6f1 : ecran de la Maschine
+namespace fuzzy::control { class Canvas; class Mk3Lights; }          // V6f1 : ecran de la Maschine
 class MixerView;
 class PatternView;
 class QStackedWidget;
@@ -691,6 +691,34 @@ private:
     QToolBar* patternsToolBar = nullptr;
     std::atomic<bool> patternHeld { false }, sceneHeld { false };   // Maschine : PATTERN / SCENE tenus
     bool holdUsed = false;                           // un pad a ete tape pendant l'appui
+    // RC4a : modes PATTERN et SCENE de la Maschine (mw_maschine_modes.cpp)
+    enum MaschineMode { ModeNone, ModePattern, ModeScene };
+    std::atomic<int> maschineMode { ModeNone };      // lu aussi par la tache des pads
+    void setMaschineMode (int mode, bool keepView = false);
+    void maschinePad (int pad, int velocity, bool down);   // tache des pads : le mode, sinon playPad
+    bool modeTakesPads() const;
+    std::array<std::atomic<bool>, 17> modePadDown {}, modePadSkip {};   // pads pris par le mode (son relachement, l'interface)
+    void modePad (int pad);
+    void modePatternPad (int index);
+    void modeScenePad (int index);
+    void modeChanged();                              // pattern / scene change : toutes les vues et la Maschine
+    bool sceneReadOnly (int index);                  // scene verrouillee (ou Lock) : message, et vrai
+    void sceneFreeToggle (int group);                // SELECT + groupe
+    void patternFunction (int pad);                  // Shift + pad
+    void sceneFunction (int pad);
+    QString modeShiftLabel (int pad) const;
+    bool modeButton (const QString& name);
+    enum NameEdit { NameNone, NamePattern, NameScene, NameGroup };
+    NameEdit nameEdit = NameNone;                    // boutons 7 / 8 : nom regle avec les encodeurs 5-7
+    int nameGroup = 0, nameIndex = 0, namePos = 0;
+    bool nameRemembered = false;
+    std::array<int, 4> nameKnobAcc {};
+    QString editedName() const;
+    void saveEditedName (const QString& text);
+    bool nameKnob (int index, int delta);
+    void paintModeLights (fuzzy::control::Mk3Lights& l, bool padsToo) const;
+    void paintModeLeft (fuzzy::control::Canvas& c, const QColor& acc) const;
+    void paintModeRight (fuzzy::control::Canvas& c, const QColor& acc) const;
     QDialog* openLoopDialog = nullptr;
     QSpinBox* polyBox = nullptr;                     // onglet Sound : polyphonie               // fenetre Edit Loop ouverte (SAMPLING la ferme)
     class TrackerView* rollTracker = nullptr;        // Piano Roll, affichage Tracker (une piste)

@@ -86,6 +86,7 @@ void MainWindow::maschineUnplugged()
         maschine->setProperty (p, false);
     maschineShift = muteHeld = soloHeld = patternHeld = sceneHeld = duplicateHeld = selectHeld = false;
     eraseHeld = nrPickHeld = holdUsed = tapTurned = false;
+    nameEdit = NameNone;                             // RC4a
     dupGroup = -1;
     dupPad = 0;
     eraseAskGroup = -1;
@@ -187,13 +188,15 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     }
     if (name == "erase")                             // V6d1 : tenu, pour SHIFT + ERASE + groupe
         eraseHeld = down;
+    if (down && ! patternHeld && ! sceneHeld && modeButton (name))   // RC4a : modes PATTERN / SCENE
+        return;
     if (name == "arranger")                          // ARRANGER : vue Song (2e appui : retour)
     {
         if (down)
             toggleView (7, "SONG");
         return;
     }
-    if (down && arrangerMode && arrangerButton (name))   // vue Song : ERASE, DUPLICATE, ecrans 3/5/6/7...
+    if (down && arrangerMode && maschineMode == ModeNone && arrangerButton (name))   // vue Song : ERASE, DUPLICATE, ecrans 3/5/6/7...
         return;
     if (name == "mute" || name == "solo")           // tenus : + groupe ou + pad
     {
@@ -211,10 +214,11 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
             toast (name == "pattern" ? QString ("PATTERN + pad (bank %1)").arg (patternBar->patternBank + 1)
                                      : QString ("SCENE + pad (bank %1)").arg (patternBar->sceneBank + 1));
         }
-        else if (! holdUsed && name == "pattern")    // PATTERN seul : vue Pattern (comme avant)
-            toggleView (1, "PATTERN");
-        else if (! holdUsed)                         // SCENE seul : vue Scenes (2e appui : retour)
-            toggleView (6, "SCENES");
+        else if (! holdUsed)                         // RC4a : appui court : le mode (et sa vue) ; 2e appui : retour
+        {
+            const int mode = name == "pattern" ? ModePattern : ModeScene;
+            setMaschineMode (maschineMode == mode ? ModeNone : mode);
+        }
         refreshMaschine();                           // lumieres PATTERN / SCENE
         return;
     }
@@ -224,7 +228,7 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         dupGroup = -1;
         dupPad = 0;
         if (down)
-            toast ("DUPLICATE: source, then target");
+            toast (maschineMode != ModeNone ? "DUPLICATE + pad: copy here" : "DUPLICATE: source, then target");
         return;
     }
     if (name == "rec")                               // V6g : tenu, pour REC + TAP (decompte)
@@ -323,7 +327,9 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     {
         const int i = name.at (6).toLatin1() - 'a';                // A-H ; Shift = A2-H2
         const bool bank2 = shift ? state.group < 8 : state.group >= 8;
-        if (duplicateHeld)                           // DUPLICATE + groupe + groupe : copie du groupe
+        if (maschineMode == ModeScene && selectHeld)   // RC4a : SELECT + groupe : libre / fixe dans la scene
+            sceneFreeToggle (i + (bank2 ? 8 : 0));
+        else if (duplicateHeld)                      // DUPLICATE + groupe + groupe : copie du groupe
         {
             const int g = i + (bank2 ? 8 : 0);
             if (dupGroup < 0 || dupPad != 0)
@@ -713,9 +719,14 @@ void MainWindow::setupMaschine()
 {
     // --- Maschine
     maschine = new MaschineLink (this);
-    maschine->setPadHandler ([this] (int pad, int vel, bool down) { playPad (pad, vel, down); });
+    maschine->setPadHandler ([this] (int pad, int vel, bool down) { maschinePad (pad, vel, down); });
     connect (maschine, &MaschineLink::pad, this, [this] (int pad, int, bool down)
     {
+        if (pad >= 1 && pad <= 16 && (down ? modePadSkip[(size_t) pad].load() : modePadSkip[(size_t) pad].exchange (false)))
+        {                                            // RC4a : pris par le mode PATTERN / SCENE : aucun son choisi
+            maschine->updateLights();
+            return;
+        }
         if (stepMode && ! patternHeld && ! sceneHeld)   // lot 4 : STEP : le pad est un pas (pas un son)
         {
             maschine->updateLights();
@@ -769,7 +780,8 @@ void MainWindow::setupMaschine()
                                   : sequencer.hasPattern (g, i) ? fc::Shade::Dim : fc::Shade::Off);
             }
         }
-        const bool stepPads = noteRepeat->menu && nrPage == 2 && ! gridPads;   // V6p : page STEPS : les pas
+        const bool modePads = maschineMode != ModeNone && ! gridPads;   // RC4a : modes PATTERN / SCENE
+        const bool stepPads = noteRepeat->menu && nrPage == 2 && ! gridPads && ! modePads;   // V6p : page STEPS : les pas
         if (stepPads)
         {
             const session::ArpPattern& ap = state.soundArp[(size_t) currentSoundIndex()].pattern;   // V6s : le son choisi
@@ -780,7 +792,7 @@ void MainWindow::setupMaschine()
                 l.setPad (p, hue, p - 1 == playing || p - 1 == nrStep ? fc::Shade::Bright : on ? fc::Shade::Dim : fc::Shade::Off);
             }
         }
-        const bool seqPads = stepMode && ! gridPads && ! stepPads && ! selectHeld;   // lot 4 : mode STEP
+        const bool seqPads = stepMode && ! gridPads && ! modePads && ! stepPads && ! selectHeld;   // lot 4 : mode STEP
         if (seqPads)
         {
             const seq::Pattern pat = sequencer.pattern (g);
@@ -796,7 +808,7 @@ void MainWindow::setupMaschine()
                     l.setPad (p, hue, pat.rows[(size_t) r][(size_t) t].empty() ? fc::Shade::Off : fc::Shade::Bright);
             }
         }
-        for (int p = 1; p <= 16 && ! gridPads && ! stepPads && ! seqPads; ++p)   // son coupe : eteint ; solo : vif
+        for (int p = 1; p <= 16 && ! gridPads && ! modePads && ! stepPads && ! seqPads; ++p)   // son coupe : eteint ; solo : vif
         {
             const char tag = state.soundTag (g, p);
             if (padChords)                            // mode CHORDS : pads avec accord doux, le 1er vif
@@ -860,18 +872,25 @@ void MainWindow::setupMaschine()
         // lot 7 (09/12) : SELECT eclaire quand SELECT + pad a une fonction ; vif quand il est tenu
         l.setButton ("select", selectHeld ? fc::Shade::Bright
                                : fc::Shade::Dim);   // V6s1e : SELECT + pad choisit le son dans tous les modes
+        for (const char* b : { "erase", "duplicate", "nav_prev", "nav_next", "screen_5", "screen_7", "screen_8" })
+            l.setButton (b, fc::Shade::Off);         // RC4a : eteints en sortant d'un mode (ils gardent leur etat)
         if (stepMode)
         {
             l.setButton ("nav_prev", fc::Shade::Dim);
             l.setButton ("nav_next", fc::Shade::Dim);
         }
+        if (maschineMode != ModeNone)                // RC4a : en dernier, ses boutons passent avant
+            paintModeLights (l, modePads);
     });
     mainScreenPainter = [this] (fc::Canvas& left, fc::Canvas& right)
     {
         const QColor acc = groupColor (state.group);
         // V6f1 : modes KEYBOARD et CHORDS : l'ecran gauche montre la note ou l'accord de chaque pad,
         // allume tant qu'on le joue (meme disposition que les pads : 13-16 en haut)
-        if (stepMode && ! selectHeld)                // lot 4 : mode STEP : les 16 pas de la page
+        const bool modeScreens = maschineMode != ModeNone && exportRun.phase == 0 && countInBeat < 0;
+        if (maschineMode != ModeNone)                // RC4a : modes PATTERN / SCENE
+            paintModeLeft (left, acc);
+        else if (stepMode && ! selectHeld)           // lot 4 : mode STEP : les 16 pas de la page
             paintStepScreen (left, acc);
         else if (padKeyboard)
             paintKeyboardScreen (left, acc);
@@ -984,8 +1003,13 @@ void MainWindow::setupMaschine()
             }
             return;
         }
+        if (modeScreens)                             // RC4a (l'export et le decompte passent avant)
+        {
+            paintModeRight (right, acc);
+            return;
+        }
         // Ecran droit, vue Song montree (ARRANGER) : le morceau, comme le pilote
-        if (arrangerMode)
+        if (arrangerMode && maschineMode == ModeNone)
         {
             const auto song = sequencer.song();
             int total = 0;

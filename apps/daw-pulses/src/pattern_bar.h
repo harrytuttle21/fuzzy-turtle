@@ -28,7 +28,8 @@ public:
     std::function<void()> endAudition;               // une scene lancee : tous les groupes rejouent
     std::function<void()> patternClicked;            // clic sur un pattern : Play joue les patterns (Song eteinte)
     std::function<void()> undoAction;                // lot 2b : « Undo » du menu d'un pattern (annuler de la fenetre)
-    void erasePattern (int group, int index, bool full);   // lot 2b : Clear (full = faux) ou suppression complete
+    // lot 2b : Clear (full = faux) ou suppression complete ; RC4a : ask = faux : sans question (Maschine) ; vrai si efface
+    bool erasePattern (int group, int index, bool full, bool ask = true);
     // V6y12 : deplacer un pattern (case pleine : echange) ; les scenes suivent ; annulable
     bool movePattern (int group, int from, int to);
     // Les cases a glisser : celles de la barre et de Pattern select (slot = 0-15 dans la banque) ;

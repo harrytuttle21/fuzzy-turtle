@@ -664,11 +664,11 @@ bool PatternBar::pastePattern (int g, int index)
 // lot 2b (08/12) : effacer un pattern (confirmation ; scenes prevenues ; annulable). Le pattern choisi :
 // full = faux -> il reste choisi, vide (Clear) ; full = vrai -> supprime, le pattern precedent qui existe
 // devient le pattern choisi (sinon un pattern vide a la place 1)
-void PatternBar::erasePattern (int g, int index, bool full)
+bool PatternBar::erasePattern (int g, int index, bool full, bool ask)
 {
     const int cur = sequencer.currentPattern (g);
     if (! sequencer.hasPattern (g, index))
-        return;
+        return false;
     // Confirmation (Cancel par defaut) ; les scenes qui le jouent sont nommees
     QStringList in;
     for (int k = 0; k < seq::kPatternSlots; ++k)
@@ -679,15 +679,15 @@ void PatternBar::erasePattern (int g, int index, bool full)
             if (sc.locked)
             {
                 emit message (QString ("Pattern %1 is used by locked scene S%2").arg (index + 1).arg (k + 1));
-                return;
+                return false;
             }
             in << QString ("S%1").arg (k + 1);
         }
     }
     const QString what = QString ("%1 (%2)").arg (index + 1).arg (patternName (sequencer, g, index));
-    if (! confirm (index == cur && ! full ? tr ("Clear pattern %1?").arg (what) : tr ("Delete pattern %1?").arg (what),
+    if (ask && ! confirm (index == cur && ! full ? tr ("Clear pattern %1?").arg (what) : tr ("Delete pattern %1?").arg (what),
                    in.isEmpty() ? QString() : tr ("It is used in %1: those scenes will play nothing for this group.").arg (in.join (", "))))
-        return;
+        return false;
     emit beforeEdit (g, tr ("Delete pattern"));  // annulable (tous les patterns et les scenes)
     for (int k = 0; k < seq::kPatternSlots; ++k)
     {
@@ -718,6 +718,7 @@ void PatternBar::erasePattern (int g, int index, bool full)
     sequencer.removePattern (g, index);
     emit changed();
     refresh (true);
+    return true;
 }
 
 void PatternBar::sceneMenu (int index, const QPoint& at)

@@ -1,0 +1,693 @@
+// Fuzzy John DAW Pulses — fenetre principale : modes PATTERN et SCENE de la Maschine (RC4a), comme le pilote.
+// Un appui court sur PATTERN ou SCENE ouvre le mode (2e appui : retour) : les pads sont les 16 patterns du
+// groupe, ou les 16 scenes de la banque ; ecran gauche : la liste ; ecran droit : le detail.
+// Tenir PATTERN ou SCENE + pad marche toujours, sans ouvrir le mode (mw_maschine.cpp). Licence : GPLv3.
+#include "main_window_local.h"
+
+namespace
+{
+const QString kNameChars = QStringLiteral (" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-");
+const QStringList kReadyNames { "", "INTRO", "VERSE", "CHORUS", "BRIDGE", "BUILD", "DROP", "BREAK", "FILL", "OUTRO", "MAIN", "VAR",
+                                "DRUMS", "PERC", "BASS", "GUIT", "VOX", "SYNTH", "KEYS", "PIANO", "PAD", "LEAD", "STRINGS", "BRASS",
+                                "FX", "SAMPLE", "LOOP" };
+constexpr int kNameLength = 8;
+const fc::Rgb kGrey { 90, 90, 100 }, kSoft { 170, 170, 178 }, kAmber { 235, 190, 110 };
+
+void centered (fc::Canvas& c, int x, int w, int y, const QString& t, fc::Rgb ink, int scale = 1)
+{
+    const std::string s = t.toStdString();
+    c.text (x + (w - fc::Canvas::textWidth (s, scale)) / 2, y, s, ink, scale);
+}
+
+void header (fc::Canvas& c, const QString& title, const QString& right, const QColor& acc)
+{
+    c.fill (fc::kBlack);
+    c.fillRect (0, 0, 480, 26, rgb (acc));
+    c.text (8, 5, title.left (42).toStdString(), fc::kBlack);
+    const std::string r = right.toStdString();
+    c.text (480 - 8 - fc::Canvas::textWidth (r), 5, r, fc::kBlack);
+}
+
+// Les 4 boutons au-dessus d'un ecran : « » = rien
+void softKeys (fc::Canvas& c, const QStringList& names, int active, const QColor& acc)
+{
+    for (int k = 0; k < 4; ++k)
+    {
+        if (names.value (k).isEmpty())
+            continue;
+        const bool on = active & (1 << k);
+        c.fillRect (k * 120 + 4, 29, 112, 18, on ? rgb (acc) : fc::Rgb { 34, 34, 42 });
+        centered (c, k * 120 + 4, 112, 30, names[k], on ? fc::kBlack : kSoft);
+    }
+}
+}
+
+// ------------------------------------------------------------------------------ ouvrir, fermer
+
+void MainWindow::setMaschineMode (int mode, bool keepView)
+{
+    // k1 : la vue de l'appli suit (Pattern ou Scenes) ; 2e appui : retour a la vue d'avant
+    const int before = maschineMode;
+    maschineMode = mode;
+    nameEdit = NameNone;
+    if (mode != ModeNone)
+    {
+        if (noteRepeat->menu)                        // son menu laisse l'ecran (le Repeat, lui, continue)
+        {
+            noteRepeat->menu = false;
+            refreshRepeatButton();
+        }
+        if (mode == ModePattern)
+            patternBar->patternBank = sequencer.currentPattern (state.group) / seq::kSlotsPerBank;
+        else if (sequencer.currentScene() >= 0)
+            patternBar->sceneBank = sequencer.currentScene() / seq::kSlotsPerBank;
+        patternBar->refresh (true);
+        const int view = mode == ModePattern ? 1 : 6, now = currentView();
+        if (before == ModeNone)
+            viewBefore = now == view ? -1 : now;
+        if (now != view)
+            showLeftTab (view);
+        toast (mode == ModePattern ? "PATTERN MODE" : "SCENE MODE");
+    }
+    else if (! keepView && before != ModeNone && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
+        showLeftTab (std::exchange (viewBefore, -1));
+    refreshMaschine();
+}
+
+// ------------------------------------------------------------------------------ pads
+
+bool MainWindow::modeTakesPads() const
+{
+    // MUTE / SOLO + pad, PATTERN / SCENE tenus + pad et (mode PATTERN) SELECT + pad gardent leur fonction
+    return maschineMode != ModeNone && ! patternHeld && ! sceneHeld && ! muteHeld && ! soloHeld
+           && ! (selectHeld && maschineMode == ModePattern);
+}
+
+void MainWindow::maschinePad (int pad, int velocity, bool down)
+{
+    // Tache des pads. Les pads a la souris ou au clavier, eux, jouent toujours leur son
+    if (pad >= 1 && pad <= 16)
+    {
+        if (down && modeTakesPads())
+        {
+            modePadDown[(size_t) pad] = modePadSkip[(size_t) pad] = true;
+            QMetaObject::invokeMethod (this, [this, pad] { modePad (pad); }, Qt::QueuedConnection);
+            return;
+        }
+        if (! down && modePadDown[(size_t) pad].exchange (false))
+            return;
+    }
+    playPad (pad, velocity, down);
+}
+
+void MainWindow::modePad (int pad)
+{
+    if (maschineMode == ModePattern)
+        maschineShift ? patternFunction (pad) : modePatternPad (patternBar->patternBank * seq::kSlotsPerBank + pad - 1);
+    else if (maschineMode == ModeScene)
+        maschineShift ? sceneFunction (pad) : modeScenePad (patternBar->sceneBank * seq::kSlotsPerBank + pad - 1);
+    refreshMaschine();
+}
+
+void MainWindow::modeChanged()
+{
+    patternBar->refresh (true);
+    patternsChanged();
+    refreshMaschine();
+}
+
+void MainWindow::modePatternPad (int index)
+{
+    const int g = state.group, cur = sequencer.currentPattern (g);
+    nameEdit = NameNone;
+    if (eraseHeld)
+    {
+        if (! sequencer.hasPattern (g, index))
+            toast (QString ("PATTERN %1 is empty").arg (index + 1));
+        else if (patternBar->erasePattern (g, index, false, false))
+            toast (QString ("PATTERN %1 erased (Shift + 1: undo)").arg (index + 1));
+    }
+    else if (duplicateHeld)                          // le pattern choisi est copie ici, et choisi
+    {
+        if (index == cur)
+        {
+            toast ("DUPLICATE: choose another pad");
+            return;
+        }
+        rememberPatterns (g, tr ("Duplicate pattern"));
+        const std::string name = sequencer.copyName (g, sequencer.patternName (g, cur), cur, index);
+        sequencer.setPatternAt (g, index, sequencer.patternAt (g, cur));
+        sequencer.setPatternName (g, index, name);
+        sequencer.selectPattern (g, index, transport->playing());
+        sequencer.setCurrentScene (-1);
+        toast (QString ("PATTERN %1 > %2").arg (cur + 1).arg (index + 1));
+        modeChanged();
+    }
+    else
+        patternBar->choosePattern (index);           // le choisi : eteint / rallume ; vide : nouveau pattern
+}
+
+bool MainWindow::sceneReadOnly (int index)
+{
+    const seq::Scene s = sequencer.scene (index);
+    if (s.used && s.locked)
+        toast (QString ("S%1 is locked").arg (index + 1));
+    else if (s.used && scenesLocked())
+        toast ("LOCK is on: button 5 turns it off");
+    else
+        return false;
+    return true;
+}
+
+void MainWindow::modeScenePad (int index)
+{
+    const seq::Scene s = sequencer.scene (index);
+    const int cur = sequencer.currentScene();
+    nameEdit = NameNone;
+    if ((eraseHeld || duplicateHeld || selectHeld) && sceneReadOnly (index))
+        return;
+    if (eraseHeld)
+    {
+        if (! s.used)
+            return;
+        rememberPatterns (-1, QString ("Erase S%1").arg (index + 1));
+        sequencer.setScene (index, seq::Scene());
+        if (cur == index)
+            sequencer.setCurrentScene (-1);
+        toast (QString ("S%1 erased (Shift + 1: undo)").arg (index + 1));
+        modeChanged();
+        return;
+    }
+    if (duplicateHeld)
+    {
+        if (cur < 0 || ! sequencer.scene (cur).used || cur == index)
+        {
+            toast (cur == index ? "DUPLICATE: choose another pad" : "Choose a scene first");
+            return;
+        }
+        rememberPatterns (-1, QString ("Copy S%1").arg (cur + 1));
+        seq::Scene copy = sequencer.scene (cur);
+        copy.locked = false;                         // la copie se modifie
+        sequencer.setScene (index, copy);
+        sequencer.setCurrentScene (index);
+        toast (QString ("S%1 > S%2").arg (cur + 1).arg (index + 1));
+    }
+    else if (! s.used || selectHeld)                 // vide : y ranger ce qui joue ; SELECT : remplacer
+    {
+        rememberPatterns (-1, QString ("Store S%1").arg (index + 1));
+        seq::Scene now = s;
+        now.used = true;
+        now.pattern = sequencer.currentCombo();
+        for (int g = 0; g < kGroups && s.used; ++g)
+            if (s.pattern[(size_t) g] == seq::kFree)   // les groupes libres le restent
+                now.pattern[(size_t) g] = seq::kFree;
+        sequencer.setScene (index, now);
+        sequencer.setCurrentScene (index);
+        toast (QString ("S%1 %2").arg (index + 1).arg (s.used ? "replaced" : "stored"));
+    }
+    else
+        patternBar->chooseScene (index);             // pleine : la lancer (en lecture : a la fin du pattern)
+    gridScene = index;                               // la Scene Grid de l'appli suit
+    if (sceneGrid)
+        sceneGrid->setScene (index);
+    modeChanged();
+}
+
+void MainWindow::sceneFreeToggle (int g)
+{
+    // SELECT + groupe : libre dans la scene (garde le pattern qu'il joue), ou de nouveau fixe
+    const int cur = sequencer.currentScene();
+    if (cur < 0 || ! sequencer.scene (cur).used)
+    {
+        toast ("Choose a scene first");
+        return;
+    }
+    if (sceneReadOnly (cur))
+        return;
+    rememberPatterns (-1, QString ("Free group in S%1").arg (cur + 1));
+    seq::Scene s = sequencer.scene (cur);
+    const bool free = s.pattern[(size_t) g] != seq::kFree;
+    s.pattern[(size_t) g] = free ? seq::kFree : sequencer.currentCombo()[(size_t) g];
+    sequencer.setScene (cur, s);
+    toast (QString ("S%1 %2: %3").arg (cur + 1).arg (groupName (g), free ? "FREE" : "fixed"));
+    modeChanged();
+}
+
+// ------------------------------------------------------------------------------ Shift + pad
+
+QString MainWindow::modeShiftLabel (int pad) const
+{
+    if (! maschineShift)
+        return {};
+    if (pad <= 4)
+        return pad % 2 ? "UNDO" : "REDO";
+    if (maschineMode == ModeScene)
+    {
+        const int cur = sequencer.currentScene();
+        return pad == 9 ? "CLEAR" : pad == 11 ? "COPY" : pad == 12 ? "PASTE"
+               : pad == 16 ? (cur >= 0 && sequencer.scene (cur).locked ? "UNLOCK" : "LOCK") : QString();
+    }
+    static const char* const names[17] { "", "", "", "", "", "QUANT", "Q 50%", "", "", "CLEAR", "", "COPY", "PASTE",
+                                         "-1 ST", "+1 ST", "-1 OCT", "+1 OCT" };
+    return names[pad];
+}
+
+void MainWindow::patternFunction (int pad)
+{
+    const int g = state.group, cur = sequencer.currentPattern (g);
+    const QString label = QString ("PATTERN %1").arg (cur + 1);
+    if (pad <= 4)
+    {
+        undo (pad % 2 == 0);
+        toast (pad % 2 == 0 ? "REDO" : "UNDO");
+        return;
+    }
+    if (pad == 11)
+    {
+        patternBar->copyPattern (g, cur);
+        return;
+    }
+    if (pad == 12)
+    {
+        if (! patternBar->pastePattern (g, cur))
+            toast ("Nothing to paste (Shift + 11: copy)");
+        return;
+    }
+    if (pad == 9)
+    {
+        remember (g);
+        sequencer.clear (g);
+        toast (label + " cleared");
+        modeChanged();
+        return;
+    }
+    if (pad != 5 && pad != 6 && pad < 13)
+        return;
+    // Tout le pattern : 5 / 6 Quantize (100 %, 50 %) ; 13-16 demi-ton / octave (sons 5-16, comme le pilote)
+    const bool quant = pad <= 6;
+    const int step = pad == 13 ? -1 : pad == 14 ? 1 : pad == 15 ? -12 : 12;
+    const seq::Pattern before = sequencer.pattern (g);
+    seq::Pattern p = before;
+    int moved = 0;
+    for (int r = 0; r < p.length; ++r)
+        for (int t = quant ? 0 : 4; t < seq::kTracks; ++t)
+        {
+            seq::Cell& c = p.rows[(size_t) r][(size_t) t];
+            if (c.empty() || (quant && c.offset == 0))
+                continue;
+            if (quant)
+                c.offset = pad == 5 ? 0 : c.offset / 2;
+            else
+            {
+                QList<int> notes = PianoRollView::notesOf (c);
+                bool fits = true;
+                for (int& n : notes)
+                    fits &= (n += step) >= 0 && n <= 127;
+                if (! fits)
+                    continue;
+                c = PianoRollView::withNotes (c, notes);
+            }
+            ++moved;
+        }
+    if (moved)
+    {
+        remember (g);
+        sequencer.setPattern (g, p);
+    }
+    const QString what = quant ? (pad == 5 ? "QUANTIZE" : "QUANTIZE 50%") : std::abs (step) == 12 ? (step > 0 ? "OCT +1" : "OCT -1")
+                                                                                              : (step > 0 ? "SEMI +1" : "SEMI -1");
+    toast (moved ? QString ("%1: %2 note(s)").arg (what).arg (moved)
+                 : quant ? what + ": already on the grid" : what + ": no note (sounds 5-16)");
+    modeChanged();
+}
+
+void MainWindow::sceneFunction (int pad)
+{
+    if (pad <= 4)
+    {
+        undo (pad % 2 == 0);
+        toast (pad % 2 == 0 ? "REDO" : "UNDO");
+        return;
+    }
+    if (pad != 9 && pad != 11 && pad != 12 && pad != 16)
+        return;
+    const int cur = sequencer.currentScene();
+    if (cur < 0 || ! sequencer.scene (cur).used)
+    {
+        toast ("Choose a scene first");
+        return;
+    }
+    seq::Scene s = sequencer.scene (cur);
+    const QString label = QString ("S%1").arg (cur + 1);
+    if (pad == 11)
+    {
+        patternBar->clipScene = s;
+        patternBar->clipScene.locked = false;
+        patternBar->clipSceneFull = true;
+        toast (label + " copied");
+        return;
+    }
+    if (pad == 16)
+    {
+        if (scenesLocked())                          // comme le cadenas de la Scene Grid
+        {
+            toast ("LOCK is on: button 5 turns it off");
+            return;
+        }
+        rememberPatterns (-1, "Lock " + label);
+        s.locked = ! s.locked;
+        sequencer.setScene (cur, s);
+        toast (label + (s.locked ? " locked" : " unlocked"));
+        modeChanged();
+        return;
+    }
+    if (sceneReadOnly (cur))
+        return;
+    if (pad == 12 && ! patternBar->clipSceneFull)
+    {
+        toast ("Nothing to paste (Shift + 11: copy)");
+        return;
+    }
+    rememberPatterns (-1, (pad == 9 ? "Clear " : "Paste ") + label);
+    sequencer.setScene (cur, pad == 9 ? seq::Scene() : patternBar->clipScene);
+    if (pad == 9)
+        sequencer.setCurrentScene (-1);
+    toast (pad == 9 ? label + " cleared" : "PASTE > " + label);
+    modeChanged();
+}
+
+// ------------------------------------------------------------------------------ boutons
+
+bool MainWindow::modeButton (const QString& name)
+{
+    // Appuis pendant un mode ; vrai : le bouton a servi ici
+    if (maschineMode == ModeNone)
+        return false;
+    const bool scenes = maschineMode == ModeScene;
+    if (name == "nav_prev" || name == "nav_next")
+    {
+        int& bank = scenes ? patternBar->sceneBank : patternBar->patternBank;
+        bank = std::clamp (bank + (name == "nav_next" ? 1 : -1), 0, 3);
+        patternBar->refresh (true);
+        toast (QString ("%1 BANK %2/4").arg (scenes ? "SCENES" : "PATTERNS").arg (bank + 1));
+        refreshMaschine();
+        return true;
+    }
+    if (name == "screen_5" && scenes)                // Lock de la vue Scenes (allume au lancement de l'appli)
+    {
+        if (sceneLockBtn)
+            sceneLockBtn->toggle();
+        toast (scenesLocked() ? "LOCK on: scenes are protected" : "LOCK off: scenes can be changed");
+        refreshMaschine();
+        return true;
+    }
+    if (name == "screen_8" || (name == "screen_7" && ! scenes))
+    {
+        const NameEdit kind = name == "screen_7" ? NameGroup : scenes ? NameScene : NamePattern;
+        if (nameEdit == kind)
+            nameEdit = NameNone;
+        else
+        {
+            const int scene = sequencer.currentScene();
+            if (kind == NameScene && (scene < 0 || ! sequencer.scene (scene).used))
+                toast ("Choose a scene first");
+            else if (kind != NameScene || ! sceneReadOnly (scene))
+            {
+                nameEdit = kind;
+                nameGroup = state.group;
+                nameIndex = kind == NameScene ? scene : sequencer.currentPattern (state.group);
+                namePos = 0;
+                nameRemembered = false;
+                nameKnobAcc.fill (0);
+            }
+        }
+        refreshMaschine();
+        return true;
+    }
+    if (name.startsWith ("screen_") || name == "nav_click")   // rien ici (avant : une note s'ajoutait sans la voir)
+        return true;
+    if (scenes && (name == "nav_left" || name == "nav_right"))
+        return true;
+    // Un autre mode ou une autre vue : on sort, et le bouton fait son travail
+    static const QStringList leave { "keyboard", "chords", "pad_mode", "step", "arranger", "mixer", "events", "plug_in", "note_repeat" };
+    if (leave.contains (name))
+    {
+        setMaschineMode (ModeNone, true);
+        // Ce mode etait deja dessous : on y revient, sans l'eteindre
+        if (name == "step" && stepMode)
+            return true;
+        if (! stepMode && ((name == "keyboard" && padKeyboard && ! padChords) || (name == "chords" && padChords && ! maschineShift)
+                           || (name == "pad_mode" && ! padKeyboard)))
+            return true;
+    }
+    return false;
+}
+
+// ------------------------------------------------------------------------------ noms
+
+QString MainWindow::editedName() const
+{
+    return nameEdit == NameGroup ? state.groupLabel[(size_t) nameGroup]
+           : nameEdit == NamePattern ? QString::fromStdString (sequencer.patternName (nameGroup, nameIndex))
+           : nameEdit == NameScene ? QString::fromStdString (sequencer.scene (nameIndex).name) : QString();
+}
+
+void MainWindow::saveEditedName (const QString& text)
+{
+    if (! nameRemembered)                            // une seule annulation pour tout le nom
+    {
+        if (nameEdit == NameGroup)
+            rememberSounds ({}, { nameGroup }, tr ("Rename group"));
+        else
+            rememberPatterns (nameEdit == NamePattern ? nameGroup : -1, nameEdit == NamePattern ? tr ("Rename pattern") : tr ("Rename scene"));
+        nameRemembered = true;
+    }
+    if (nameEdit == NameGroup)
+    {
+        state.groupLabel[(size_t) nameGroup] = text;
+        refreshMuteSolo();
+    }
+    else if (nameEdit == NamePattern)
+        sequencer.setPatternName (nameGroup, nameIndex, text.toStdString());
+    else
+    {
+        seq::Scene s = sequencer.scene (nameIndex);
+        s.name = text.toStdString();
+        sequencer.setScene (nameIndex, s);
+    }
+    modeChanged();
+}
+
+bool MainWindow::nameKnob (int index, int delta)
+{
+    // Encodeurs sous l'ecran droit : 5 place, 6 lettre, 7 noms tout prets (pas a pas, comme le pilote)
+    if (nameEdit == NameNone || index < 4 || index > 7)
+        return false;
+    if (index == 7)
+        return true;
+    int& acc = nameKnobAcc[(size_t) index - 4];
+    acc += delta;
+    const int n = acc / 8;
+    acc %= 8;
+    if (! n)
+        return true;
+    const QString name = editedName();
+    if (index == 4)
+        namePos = std::clamp (namePos + n, 0, kNameLength - 1);
+    else if (index == 5)
+    {
+        QString text = name.leftJustified (kNameLength, ' ', true);
+        const int k = std::max (0, (int) kNameChars.indexOf (text[namePos].toUpper())), size = (int) kNameChars.size();
+        text[namePos] = kNameChars[((k + n) % size + size) % size];
+        while (text.endsWith (' '))
+            text.chop (1);
+        saveEditedName (text);
+    }
+    else
+    {
+        const int k = std::max (0, (int) kReadyNames.indexOf (name.toUpper())), size = (int) kReadyNames.size();
+        saveEditedName (kReadyNames[((k + n) % size + size) % size]);
+        namePos = 0;
+    }
+    refreshMaschine();
+    return true;
+}
+
+// ------------------------------------------------------------------------------ lumieres
+
+void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
+{
+    const int g = state.group;
+    const bool scenes = maschineMode == ModeScene;
+    for (int p = 1; p <= 16 && padsToo; ++p)
+    {
+        if (scenes)
+        {
+            const int i = patternBar->sceneBank * seq::kSlotsPerBank + p - 1;
+            const seq::Scene s = sequencer.scene (i);
+            if (i == sequencer.queuedScene())
+                l.setPad (p, fc::kWhiteHue, fc::Shade::Bright);
+            else
+                l.setPad (p, seq::sceneColor (i, s.color).hsvHue(), i == sequencer.currentScene() ? fc::Shade::Bright
+                                                                  : s.used ? fc::Shade::Dim : fc::Shade::Off);
+        }
+        else
+        {
+            const int i = patternBar->patternBank * seq::kSlotsPerBank + p - 1;
+            if (i == sequencer.queuedPattern (g))
+                l.setPad (p, fc::kWhiteHue, fc::Shade::Bright);
+            else
+                l.setPad (p, groupHue (g), i == sequencer.currentPattern (g) && ! sequencer.groupOff (g) ? fc::Shade::Bright
+                                           : sequencer.hasPattern (g, i) ? fc::Shade::Dim : fc::Shade::Off);
+        }
+    }
+    const int bank = scenes ? patternBar->sceneBank : patternBar->patternBank;
+    l.setButton ("pattern", scenes ? fc::Shade::Dim : fc::Shade::Bright);
+    l.setButton ("scene", scenes ? fc::Shade::Bright : fc::Shade::Dim);
+    l.setButton ("pad_mode", fc::Shade::Dim);
+    l.setButton ("keyboard", fc::Shade::Dim);
+    l.setButton ("chords", fc::Shade::Dim);
+    l.setButton ("step", fc::Shade::Dim);
+    l.setButton ("nav_prev", bank > 0 ? fc::Shade::Dim : fc::Shade::Off);
+    l.setButton ("nav_next", bank < 3 ? fc::Shade::Dim : fc::Shade::Off);
+    l.setButton ("erase", eraseHeld ? fc::Shade::Bright : fc::Shade::Dim);
+    l.setButton ("duplicate", duplicateHeld ? fc::Shade::Bright : fc::Shade::Dim);
+    l.setButton ("screen_5", ! scenes ? fc::Shade::Off : scenesLocked() ? fc::Shade::Bright : fc::Shade::Dim);
+    l.setButton ("screen_7", scenes ? fc::Shade::Off : nameEdit == NameGroup ? fc::Shade::Bright : fc::Shade::Dim);
+    l.setButton ("screen_8", nameEdit == NamePattern || nameEdit == NameScene ? fc::Shade::Bright : fc::Shade::Dim);
+}
+
+// ------------------------------------------------------------------------------ ecrans
+
+void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
+{
+    const bool scenes = maschineMode == ModeScene;
+    const int g = state.group, bank = scenes ? patternBar->sceneBank : patternBar->patternBank;
+    header (c, scenes ? QString ("SCENES") : "PATTERNS  Group " + groupTitle (state, g), QString ("Bank %1/4").arg (bank + 1), acc);
+    const int now = scenes ? sequencer.currentScene() : sequencer.currentPattern (g);
+    const int queued = scenes ? sequencer.queuedScene() : sequencer.queuedPattern (g);
+    const bool silent = ! scenes && sequencer.groupOff (g);
+    for (int p = 1; p <= 16; ++p)
+    {
+        const int i = bank * seq::kSlotsPerBank + p - 1;
+        const int x = 8 + (p - 1) % 4 * 118, y = 34 + (3 - (p - 1) / 4) * 58;
+        const seq::Scene s = scenes ? sequencer.scene (i) : seq::Scene();
+        const bool used = scenes ? s.used : sequencer.hasPattern (g, i), chosen = i == now, lit = chosen && ! silent;
+        c.fillRect (x, y, 110, 50, lit ? rgb (acc) : used ? rgb (acc.darker (380)) : fc::Rgb { 14, 14, 18 });
+        c.frameRect (x, y, 110, 50, chosen ? rgb (acc) : used ? rgb (acc.darker (200)) : fc::Rgb { 44, 44, 52 }, chosen ? 2 : 1);
+        if (i == queued)                             // en attente : cadre blanc
+            c.frameRect (x - 2, y - 2, 114, 54, fc::kWhite, 2);
+        const fc::Rgb ink = lit ? fc::kBlack : used ? fc::kWhite : kGrey;
+        c.text (x + 5, y + 4, QString ("%1%2").arg (scenes ? "S" : "P").arg (i + 1, 2, 10, QChar ('0')).toStdString(), ink);
+        QString tag = modeShiftLabel (p);            // Shift tenu : la fonction du pad
+        const bool shifted = ! tag.isEmpty();
+        if (! shifted && used && scenes)
+            tag = s.locked ? (s.hasFx() ? "LOCK FX" : "LOCK") : s.hasFx() ? "FX" : "";
+        const std::string t = tag.toStdString();
+        c.text (x + 106 - fc::Canvas::textWidth (t), y + 4, t, lit ? fc::Rgb { 50, 40, 20 } : shifted ? kAmber : kSoft);
+        QString text = scenes ? QString::fromStdString (s.name) : QString::fromStdString (sequencer.patternName (g, i));
+        if (! used)
+            text = "empty";
+        else if (text.isEmpty() && ! scenes)         // sans nom : longueur et nombre de notes
+        {
+            const seq::Pattern pat = sequencer.patternAt (g, i);
+            int notes = 0;
+            for (int r = 0; r < pat.length; ++r)
+                for (const seq::Cell& cell : pat.rows[(size_t) r])
+                    notes += ! cell.empty();
+            text = QString ("%1 l  %2 n").arg (pat.length).arg (notes);
+        }
+        else if (text.isEmpty())                     // sans nom : ses premiers patterns
+        {
+            QStringList parts;
+            for (int k = 0; k < kGroups; ++k)
+                if (s.pattern[(size_t) k] >= 0)
+                    parts << QString ("%1%2%3").arg (groupName (k), k >= 8 ? ":" : "").arg (s.pattern[(size_t) k] + 1);
+            text = parts.isEmpty() ? "-" : parts.size() > 4 ? parts.mid (0, 3).join (' ') + " .." : parts.join (' ');
+        }
+        centered (c, x, 110, y + 27, text.left (13), ink);
+    }
+}
+
+void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
+{
+    const bool scenes = maschineMode == ModeScene;
+    const int g = state.group;
+    const QString playing = transport->playing() ? "PLAYING" : "STOPPED";
+    QStringList help;
+    if (! scenes)
+    {
+        const int cur = sequencer.currentPattern (g), queued = sequencer.queuedPattern (g);
+        header (c, QString ("PATTERN %1 %2").arg (cur + 1, 2, 10, QChar ('0')).arg (QString::fromStdString (sequencer.patternName (g, cur))),
+                queued == seq::kOff ? "NEXT: OFF" : queued >= 0 ? QString ("NEXT: P%1").arg (queued + 1) : sequencer.groupOff (g) ? "OFF (silent)" : playing, acc);
+        softKeys (c, { "", "", "GROUP", "NAME" }, nameEdit == NameGroup ? 4 : nameEdit == NamePattern ? 8 : 0, acc);
+        const seq::Pattern p = sequencer.pattern (g);
+        const int row = transport->playing() ? stepPlayRow : -1;
+        const int first = p.length > 64 && row >= 0 ? row / 64 * 64 : 0, count = std::clamp (p.length - first, 1, 64);
+        const int w = std::clamp (464 / count, 3, 28);
+        for (int t = 0; t < seq::kTracks; ++t)       // apercu : une ligne par son (01 en haut)
+            for (int k = 0; k < count; ++k)
+            {
+                const bool note = ! p.rows[(size_t) (first + k)][(size_t) t].empty();
+                const int x = 8 + k * w, y = 54 + t * 7;
+                if (first + k == row)
+                    c.fillRect (x, y, w - 1, 6, note ? fc::kWhite : fc::Rgb { 0, 80, 54 });
+                else if (note)
+                    c.fillRect (x, y, w - 1, 6, rgb (t == state.sound - 1 ? acc : acc.darker (160)));
+                else if ((first + k) % 4 == 0)
+                    c.fillRect (x, y + 2, 1, 2, fc::Rgb { 70, 70, 80 });
+            }
+        const QString lines = p.length > 64 ? QString ("lines %1-%2 of %3").arg (first + 1).arg (first + count).arg (p.length)
+                                            : QString ("%1 lines").arg (p.length);
+        help << lines + "   Encoder 8: length" << "Pad: choose. Same pad again: off / on." << "DUPLICATE + pad: copy here. ERASE + pad: erase."
+             << "< >: bank. Shift + pad: functions.";
+    }
+    else
+    {
+        const int cur = sequencer.currentScene();
+        const bool has = cur >= 0 && sequencer.scene (cur).used;
+        const seq::Scene s = has ? sequencer.scene (cur) : seq::Scene();
+        const auto live = sequencer.currentCombo();
+        header (c, has ? QString ("SCENE %1 %2").arg (cur + 1, 2, 10, QChar ('0')).arg (QString::fromStdString (s.name)) : QString ("NO SCENE: what plays now"),
+                sequencer.queuedScene() >= 0 ? QString ("NEXT: S%1").arg (sequencer.queuedScene() + 1) : playing, acc);
+        softKeys (c, { "LOCK", "", "", "NAME" }, (scenesLocked() ? 1 : 0) | (nameEdit == NameScene ? 8 : 0), acc);
+        for (int k = 0; k < kGroups; ++k)            // le pattern de chaque groupe dans cette scene
+        {
+            const int x = 8 + (k % 4) * 118, y = 54 + (k / 4) * 29, v = has ? s.pattern[(size_t) k] : live[(size_t) k];
+            const QColor color = groupColor (k);
+            const bool on = v >= 0 && live[(size_t) k] == v;
+            c.fillRect (x, y, 110, 24, on ? rgb (color) : fc::Rgb { 22, 22, 28 });
+            c.frameRect (x, y, 110, 24, v == seq::kOff ? fc::Rgb { 60, 60, 70 } : rgb (color));
+            centered (c, x, 110, y + 4, groupName (k).leftJustified (3) + (v == seq::kFree ? QString ("FREE") : v < 0 ? QString ("--") : QString ("P%1").arg (v + 1, 2, 10, QChar ('0'))),
+                      on ? fc::kBlack : v == seq::kOff ? kGrey : fc::kWhite);
+        }
+        help << "Pad: launch. Empty pad: store what plays." << "SELECT + pad: replace. SELECT + group: FREE." << "DUPLICATE + pad: copy here. ERASE + pad: erase."
+             << "< >: bank. Shift + pad: functions.";
+    }
+    for (int k = 0; k < help.size(); ++k)
+        c.text (8, 173 + k * 17, help[k].toStdString(), kSoft);
+    if (nameEdit != NameNone)
+    {
+        c.fillRect (12, 52, 456, 188, fc::Rgb { 14, 14, 20 });
+        c.frameRect (12, 52, 456, 188, rgb (acc), 2);
+        const QString what = nameEdit == NameGroup ? "GROUP " + groupName (nameGroup)
+                             : nameEdit == NamePattern ? QString ("PATTERN %1  %2").arg (nameIndex + 1).arg (groupName (nameGroup)) : QString ("SCENE %1").arg (nameIndex + 1);
+        c.text (28, 62, ("NAME  " + what).toStdString(), rgb (acc));
+        const QString text = editedName().leftJustified (kNameLength, ' ', true);
+        for (int k = 0; k < kNameLength; ++k)
+        {
+            const bool here = k == namePos;
+            c.fillRect (34 + k * 52, 88, 46, 56, here ? rgb (acc) : fc::Rgb { 32, 32, 42 });
+            centered (c, 34 + k * 52, 46, 92, QString (text[k]), here ? fc::kBlack : fc::kWhite, 3);
+        }
+        c.text (28, 158, "Press the same button again: done", kSoft);
+        centered (c, 12, 108, 214, "Position", rgb (acc));
+        centered (c, 120, 120, 214, "Letter", rgb (acc));
+        centered (c, 240, 120, 214, "Ready names", rgb (acc));
+    }
+    if (QDateTime::currentMSecsSinceEpoch() < toastUntil)   // message de 2 s
+    {
+        c.fillRect (0, 244, 480, 28, fc::Rgb { 30, 30, 38 });
+        c.text (8, 250, toastText.left (58).toStdString(), rgb (acc));
+    }
+}

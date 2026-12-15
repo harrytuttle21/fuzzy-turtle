@@ -603,6 +603,8 @@ void MainWindow::soundKnob (int index, int delta)
     // 5 ligne du curseur, 6 note de la case, 7 velocite de la case, 8 longueur du pattern
     // (Shift + 5 : gamme, Shift + 6 : tonique, pour le clavier)
     index -= 1;                                      // la bibliotheque numerote les encodeurs de 1 a 8
+    if (nameKnob (index, delta))                     // RC4a : un nom est en cours de reglage
+        return;
     if (noteRepeat->menu && nrPage >= 1 && index >= 0 && index < 8)   // V6s : pages ARP et STEPS (son choisi)
     {
         nrStepsKnob (index, delta);
@@ -613,12 +615,13 @@ void MainWindow::soundKnob (int index, int delta)
         nrKnob (index, delta);
         return;
     }
-    if (arrangerMode && index >= 0 && index < 4)     // vue Song : entree, scene, repetitions, longueur
+    const bool mode = maschineMode != ModeNone;      // RC4a : son ecran ne montre ni le morceau ni Multi Audio
+    if (! mode && arrangerMode && index >= 0 && index < 4)     // vue Song : entree, scene, repetitions, longueur
     {
         arrangerKnob (index, delta);
         return;
     }
-    if (! arrangerMode && index >= 0 && index < 8 && multiShown())   // V6g : Multi a l'ecran : volumes des pistes
+    if (! mode && ! arrangerMode && index >= 0 && index < 8 && multiShown())   // V6g : Multi a l'ecran : volumes des pistes
     {
         multiKnob (index, delta);
         return;
