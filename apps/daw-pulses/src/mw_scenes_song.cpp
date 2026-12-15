@@ -1869,6 +1869,7 @@ QWidget* MainWindow::buildGroupColumn()
         auto* c = new QPushButton (squares);
         c->setFocusPolicy (Qt::NoFocus);
         c->setContextMenuPolicy (Qt::CustomContextMenu);
+        patternBar->makeDraggable (c, k);            // V6y12 : glisser = deplacer le pattern
         c->setProperty ("patternSlot", k);           // lot 2b : cible des raccourcis (Cmd+C / V, Suppr)
         const int slot = k;                          // case 0-15 de la banque (rangees de 4)
         connect (c, &QPushButton::clicked, this, [this, slot]
@@ -1885,6 +1886,9 @@ QWidget* MainWindow::buildGroupColumn()
         squares->cells[(size_t) k] = c;
     }
     pcol->addWidget (squares, 1);
+    patternBar->makeBankTarget (prev, -1);           // V6y12
+    patternBar->makeBankTarget (next, 1);
+    connect (patternBar, &PatternBar::patternMoved, this, [this] (int to) { patternSelTarget = to; });   // Copy / Suppr : le pattern deplace
     connect (prev, &QPushButton::clicked, this, [this] { patternBar->patternBank = (patternBar->patternBank + 3) % 4; patternBar->refresh (true); if (groupColRefresh) groupColRefresh(); });
     connect (next, &QPushButton::clicked, this, [this] { patternBar->patternBank = (patternBar->patternBank + 1) % 4; patternBar->refresh (true); if (groupColRefresh) groupColRefresh(); });
 
@@ -1918,7 +1922,7 @@ QWidget* MainWindow::buildGroupColumn()
             const bool exists = sequencer.hasPattern (g, i);
             QString name = QString::fromStdString (sequencer.patternName (g, i));
             b->setText (exists && ! name.isEmpty() ? name.left (6) : QString::number (i + 1));
-            b->setToolTip (exists ? QString ("%1 %2").arg (i + 1).arg (PatternBar::patternName (sequencer, g, i)) : tr ("Empty: click = new pattern"));
+            b->setToolTip (exists ? tr ("%1 %2 \u00B7 drag = move").arg (i + 1).arg (PatternBar::patternName (sequencer, g, i)) : tr ("Empty: click = new pattern"));
             b->setStyleSheet (QString ("QPushButton { font-size: 11px; padding: 0; border-radius: 4px; color: %1; background: %2; border: %3; }")
                                   .arg (i == cur ? "#111" : exists ? "#f0f0f5" : "#5a5a64",
                                         i == cur ? css (c) : exists ? css (c.darker (260)) : "#141418",

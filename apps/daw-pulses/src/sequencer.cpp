@@ -612,6 +612,21 @@ void Sequencer::removePattern (int group, int index)
         queue[(size_t) group] = kNoQueue;
 }
 
+void Sequencer::swapPatterns (int group, int a, int b)
+{
+    if (a < 0 || a >= kPatternSlots || b < 0 || b >= kPatternSlots || a == b)
+        return;
+    std::lock_guard<std::mutex> g (lock);            // d'un seul coup : l'horloge ne voit jamais l'entre-deux
+    const size_t gi = (size_t) group;
+    std::swap (store[gi][(size_t) a], store[gi][(size_t) b]);
+    std::swap (names[gi][(size_t) a], names[gi][(size_t) b]);
+    const auto follow = [a, b] (int& v) { if (v == a) v = b; else if (v == b) v = a; };
+    follow (current[gi]);
+    follow (queue[gi]);
+    for (Scene& s : scenes)                          // verrouillees aussi : elles jouent toujours la meme chose
+        follow (s.pattern[gi]);
+}
+
 std::string Sequencer::patternName (int group, int index) const
 {
     std::lock_guard<std::mutex> g (lock);

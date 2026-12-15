@@ -140,6 +140,9 @@ public:
     Pattern patternAt (int group, int index) const;       // vide s'il n'existe pas
     void setPatternAt (int group, int index, const Pattern& p);   // cree ou remplace
     void removePattern (int group, int index);           // le pattern choisi devient vide
+    // V6y12 : deux emplacements d'un groupe echanges (contenu, nom) ; le pattern choisi, celui en attente
+    // et les 64 scenes suivent : ce qui joue ne change pas
+    void swapPatterns (int group, int a, int b);
     std::string patternName (int group, int index) const;
     void setPatternName (int group, int index, const std::string& name);
     // V6y4 : nom d'une copie (Duplicate, Paste) : « NOM #2 », « #3 »... le premier libre du groupe

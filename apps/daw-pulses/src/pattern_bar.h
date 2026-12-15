@@ -29,6 +29,12 @@ public:
     std::function<void()> patternClicked;            // clic sur un pattern : Play joue les patterns (Song eteinte)
     std::function<void()> undoAction;                // lot 2b : « Undo » du menu d'un pattern (annuler de la fenetre)
     void erasePattern (int group, int index, bool full);   // lot 2b : Clear (full = faux) ou suppression complete
+    // V6y12 : deplacer un pattern (case pleine : echange) ; les scenes suivent ; annulable
+    bool movePattern (int group, int from, int to);
+    // Les cases a glisser : celles de la barre et de Pattern select (slot = 0-15 dans la banque) ;
+    // un bouton de banque survole pendant le glisser change de banque (by = -1 / +1)
+    void makeDraggable (QPushButton* cell, int slot);
+    void makeBankTarget (QPushButton* button, int by);
     bool copyPattern (int group, int index);         // lot 2b : faux si le pattern n'existe pas
     bool pastePattern (int group, int index);        // lot 2b : faux si rien n'est copie
     // Presse-papiers (barre du haut et listes) : un pattern, une scene
@@ -41,6 +47,7 @@ public:
     int patternBank = 0, sceneBank = 0;
 
 signals:
+    void patternMoved (int to);                      // V6y12
     void changed();                                  // pattern ou scene change : rafraichir les vues
     void message (const QString& text);              // petit message (barre d'etat / Maschine)
     void aboutToChange (int group);                  // avant de modifier un pattern (annuler)
@@ -59,7 +66,15 @@ public:
     static QString patternName (const seq::Sequencer& s, int group, int index);   // nom, sinon « Pat3 »
     static QString sceneName (const seq::Sequencer& s, int index);                // nom, sinon « S3 »
 
+protected:
+    bool eventFilter (QObject* watched, QEvent* event) override;   // V6y12 : glisser une case
+
 private:
+    void startPatternDrag (QPushButton* cell, int index);
+    QPoint dragPress;
+    int dragIndex = -1;                              // pattern sous le clic (-1 : rien a glisser)
+    QString dropStyle;                               // style de la case visee, remis quand on la quitte
+    class QTimer* bankTimer = nullptr;
     int freeSlot (int from) const;
     bool confirm (const QString& question, const QString& detail);   // Yes / Cancel (Cancel par defaut)                   // premier emplacement libre apres `from`
     QString patternLabel (int g, int index) const;

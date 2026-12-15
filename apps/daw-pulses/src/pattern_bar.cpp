@@ -6,7 +6,14 @@
 
 #include <QAbstractItemView>
 #include <algorithm>
+#include <QApplication>
 #include <QComboBox>
+#include <QDrag>
+#include <QDropEvent>
+#include <QMimeData>
+#include <QMouseEvent>
+#include <QPainter>
+#include <QTimer>
 #include <QFontMetrics>
 #include <QGridLayout>
 #include <QHBoxLayout>
@@ -77,6 +84,7 @@ PatternBar::PatternBar (seq::Sequencer& seqr, const session::State& st, QWidget*
         sceneButtons << slotButton (true, k);
         grid->addWidget (sceneButtons.last(), 0, 1 + k);
         grid->addWidget (patButtons.last(), 1, 1 + k);
+        makeDraggable (patButtons.last(), k);        // V6y12
     }
     // Banques (4 x 16) et OFF (le groupe se tait)
     patBankButton = new QPushButton;
@@ -88,6 +96,7 @@ PatternBar::PatternBar (seq::Sequencer& seqr, const session::State& st, QWidget*
         b->setFixedWidth (80);
         b->setToolTip (tr ("Bank: 16 slots each, 4 banks"));
     }
+    makeBankTarget (patBankButton, 1);               // V6y12
     connect (patBankButton, &QPushButton::clicked, this, [this] { patternBank = (patternBank + 1) % 4; refresh (true); });
     connect (sceneBankButton, &QPushButton::clicked, this, [this] { sceneBank = (sceneBank + 1) % 4; refresh (true); });
     grid->addWidget (sceneBankButton, 0, 17);       // scenes en haut, patterns dessous
@@ -281,7 +290,7 @@ void PatternBar::refresh (bool force)
         if (waiting)                                 // en attente de la fin du pattern
             style += "QPushButton { border: 2px dashed #fc8c28; }";
         b->setStyleSheet (style);
-        b->setToolTip (exists ? tr ("Pattern %1 %2 (%3 lines) \u00B7 click = play, again = off \u00B7 right-click = more")
+        b->setToolTip (exists ? tr ("Pattern %1 %2 (%3 lines) \u00B7 click = play, again = off \u00B7 drag = move \u00B7 right-click = more")
                                     .arg (i + 1).arg (QString::fromStdString (sequencer.patternName (g, i)))
                                     .arg (sequencer.patternAt (g, i).length)
                               : tr ("Empty: click = new pattern"));
@@ -490,6 +499,140 @@ void PatternBar::patternMenu (int index, const QPoint& at)
     else if (picked == undoP && undoAction)
         undoAction();
     refresh (true);
+}
+
+// --- V6y12 : deplacer un pattern a la souris ------------------------------------------------------
+namespace { constexpr const char* kMoveMime = "application/x-fuzzy-pattern-move"; }   // « groupe,pattern »
+
+bool PatternBar::movePattern (int g, int from, int to)
+{
+    if (from == to || to < 0 || to >= seq::kPatternSlots || ! sequencer.hasPattern (g, from))
+        return false;
+    const bool full = sequencer.hasPattern (g, to);
+    emit beforeEdit (g, full ? tr ("Swap patterns") : tr ("Move pattern"));   // patterns du groupe et scenes
+    sequencer.swapPatterns (g, from, to);
+    if (int& v = clipScene.pattern[(size_t) g]; clipSceneFull)   // une scene copiee suit aussi
+        v = v == from ? to : v == to ? from : v;
+    emit patternMoved (to);
+    refresh (true);
+    emit changed();
+    emit message (QString (full ? "%1 PATTERNS %2 <> %3" : "%1 PATTERN %2 > %3").arg (groupKey (g)).arg (from + 1).arg (to + 1));
+    return true;
+}
+
+void PatternBar::makeDraggable (QPushButton* cell, int slot)
+{
+    cell->setProperty ("moveSlot", slot);
+    cell->setAcceptDrops (true);
+    cell->installEventFilter (this);
+}
+
+void PatternBar::makeBankTarget (QPushButton* button, int by)
+{
+    button->setProperty ("moveBank", by);
+    button->setAcceptDrops (true);
+    button->installEventFilter (this);
+}
+
+void PatternBar::startPatternDrag (QPushButton* cell, int index)
+{
+    auto* mime = new QMimeData;
+    mime->setData (kMoveMime, QByteArray::number (state.group.load()) + "," + QByteArray::number (index));
+    auto* drag = new QDrag (cell);
+    drag->setMimeData (mime);
+    drag->setPixmap (cell->grab());
+    drag->setHotSpot (QPoint (cell->width() / 2, cell->height() / 2));
+    drag->exec (Qt::MoveAction);
+    cell->setDown (false);                           // pas de clic a la fin du glisser
+}
+
+bool PatternBar::eventFilter (QObject* watched, QEvent* event)
+{
+    auto* b = qobject_cast<QPushButton*> (watched);
+    if (! b)
+        return QWidget::eventFilter (watched, event);
+    const QVariant slot = b->property ("moveSlot"), bank = b->property ("moveBank");
+    const auto dragged = [this] (const QMimeData* m) // pattern glisse (du groupe affiche), sinon -1
+    {
+        const QList<QByteArray> v = m->data (kMoveMime).split (',');
+        return v.size() == 2 && v[0].toInt() == state.group ? v[1].toInt() : -1;
+    };
+    switch (event->type())
+    {
+        case QEvent::MouseButtonPress:
+            if (auto* m = static_cast<QMouseEvent*> (event); slot.isValid())
+            {
+                const int i = patternBank * seq::kSlotsPerBank + slot.toInt();
+                dragIndex = m->button() == Qt::LeftButton && sequencer.hasPattern (state.group, i) ? i : -1;
+                dragPress = m->position().toPoint();
+            }
+            break;
+        case QEvent::MouseMove:
+            if (auto* m = static_cast<QMouseEvent*> (event); slot.isValid() && dragIndex >= 0 && (m->buttons() & Qt::LeftButton)
+                && (m->position().toPoint() - dragPress).manhattanLength() >= QApplication::startDragDistance() * 2)
+            {
+                startPatternDrag (b, std::exchange (dragIndex, -1));
+                return true;
+            }
+            break;
+        case QEvent::MouseButtonRelease:
+            dragIndex = -1;
+            break;
+        case QEvent::DragEnter:
+        case QEvent::DragMove:
+        {
+            auto* d = static_cast<QDropEvent*> (event);
+            if (dragged (d->mimeData()) < 0)
+            {
+                d->ignore();
+                return true;
+            }
+            d->acceptProposedAction();
+            if (event->type() == QEvent::DragEnter && slot.isValid())   // la case visee : cadre pointille
+            {
+                dropStyle = b->styleSheet();
+                b->setStyleSheet (dropStyle + "QPushButton { border: 2px dashed #ffffff; }");
+            }
+            else if (event->type() == QEvent::DragEnter && bank.isValid())
+            {
+                if (! bankTimer)
+                    bankTimer = new QTimer (this);
+                bankTimer->disconnect();
+                const int by = bank.toInt();
+                connect (bankTimer, &QTimer::timeout, this, [this, by]
+                {
+                    patternBank = (patternBank + by + 4) % 4;
+                    refresh (true);
+                    emit changed();                  // Pattern select suit
+                });
+                bankTimer->start (600);              // rester dessus : banque suivante
+            }
+            return true;
+        }
+        case QEvent::DragLeave:
+        case QEvent::Drop:
+        {
+            if (bankTimer)
+                bankTimer->stop();
+            if (slot.isValid() && ! dropStyle.isNull())
+                b->setStyleSheet (std::exchange (dropStyle, QString()));
+            if (event->type() == QEvent::Drop)
+            {
+                auto* d = static_cast<QDropEvent*> (event);
+                const int from = dragged (d->mimeData()), g = state.group;
+                if (from >= 0 && slot.isValid())
+                {
+                    d->acceptProposedAction();
+                    const int to = patternBank * seq::kSlotsPerBank + slot.toInt();
+                    QMetaObject::invokeMethod (this, [this, g, from, to] { movePattern (g, from, to); }, Qt::QueuedConnection);
+                }
+            }
+            return true;
+        }
+        default:
+            break;
+    }
+    return QWidget::eventFilter (watched, event);
 }
 
 // lot 2b (08/12) : copier / coller un pattern (menu et raccourcis de Pattern select)
