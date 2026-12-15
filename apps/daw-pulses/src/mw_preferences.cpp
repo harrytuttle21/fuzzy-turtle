@@ -468,12 +468,13 @@ void MainWindow::onMidiNote (int channel, int note, int velocity, const QString&
     {
         // V6s1b : son avec Arp : la note va a son arpege, comme le clavier de l'ecran (playKey) ;
         // la fin de note suit meme si l'Arp a ete eteint entre-temps. Loop SP : jamais d'Arp (comme le pilote)
-        if ((down && noteRepeat->arpOn (currentSoundIndex()) && ! state.latchedMode (state.group, state.sound))
-            || (! down && arpKeys.contains (note)))
+        const bool arp = (down && noteRepeat->arpOn (currentSoundIndex()) && ! state.latchedMode (state.group, state.sound))
+                         || (! down && arpKeys.contains (note));
+        if (arp)
             playKey (note, std::max (1, velocity), down, false);
         else
-            playNote (note, std::max (1, velocity), down);
-        if (keyboardView)
+            playNote (note, std::max (1, velocity), down);   // RC3b : elle allume / eteint aussi la touche (Loop SP : allumee tant que la boucle tourne)
+        if (keyboardView && arp)
             keyboardView->setActive (note, down);
     }
     if (maschine)
@@ -526,6 +527,110 @@ void MainWindow::runMidiAction (const QString& id, int value)
     refreshMaschine();
 }
 
+namespace
+{
+// RC3b : menu qui reste ouvert quand on coche
+class CheckMenu : public QMenu
+{
+public:
+    using QMenu::QMenu;
+
+protected:
+    void mouseReleaseEvent (QMouseEvent* e) override
+    {
+        if (QAction* a = actionAt (e->pos()); a && a->isCheckable())
+            a->trigger();
+        else
+            QMenu::mouseReleaseEvent (e);
+    }
+    void keyPressEvent (QKeyEvent* e) override
+    {
+        const bool toggle = e->key() == Qt::Key_Space || e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter;
+        if (toggle && activeAction() && activeAction()->isCheckable())
+            activeAction()->trigger();
+        else
+            QMenu::keyPressEvent (e);
+    }
+};
+
+// RC3b : ressemble aux autres listes deroulantes, mais chaque ligne a sa case. Ferme, il montre les noms coches
+class CheckListBox : public QComboBox
+{
+public:
+    CheckListBox() { menu = new CheckMenu (this); }
+    std::function<void()> changed;                   // une case a ete cochee / decochee a la main
+
+    void setItems (const QStringList& names, const QStringList& labels, const QStringList& checked)
+    {
+        QStringList now;
+        for (auto* a : menu->actions())
+            now << a->data().toString();
+        if (now != names)
+        {
+            menu->clear();
+            for (const QString& name : names)
+            {
+                auto* a = menu->addAction (QString());
+                a->setData (name);
+                a->setCheckable (true);
+                QObject::connect (a, &QAction::triggered, this, [this]
+                {
+                    refresh();
+                    if (changed)
+                        changed();
+                });
+            }
+        }
+        const auto actions = menu->actions();
+        for (int i = 0; i < actions.size(); ++i)
+        {
+            actions[i]->setText (QString (labels[i]).replace ("&", "&&"));
+            actions[i]->setChecked (checked.contains (names[i]));
+        }
+        refresh();
+    }
+    QStringList checkedItems() const
+    {
+        QStringList out;
+        for (auto* a : menu->actions())
+            if (a->isChecked())
+                out << a->data().toString();
+        return out;
+    }
+    QString shownText() const
+    {
+        const QStringList on = checkedItems();
+        return on.isEmpty() ? QCoreApplication::translate ("MainWindow", "None") : on.join (", ");
+    }
+    void showPopup() override
+    {
+        menu->setMinimumWidth (width());
+        menu->popup (mapToGlobal (QPoint (0, height())));
+    }
+    void hidePopup() override { menu->close(); }
+    CheckMenu* menu = nullptr;
+
+protected:
+    void paintEvent (QPaintEvent*) override
+    {
+        QStylePainter p (this);
+        QStyleOptionComboBox o;
+        initStyleOption (&o);
+        p.drawComplexControl (QStyle::CC_ComboBox, o);
+        const int room = style()->subControlRect (QStyle::CC_ComboBox, &o, QStyle::SC_ComboBoxEditField, this).width() - 6;
+        o.currentText = fontMetrics().elidedText (shownText(), Qt::ElideRight, room);
+        p.drawControl (QStyle::CE_ComboBoxLabel, o);
+    }
+
+private:
+    void refresh()
+    {
+        setToolTip (checkedItems().join ("\n"));
+        update();
+    }
+};
+}
+
 QWidget* MainWindow::prefMidi()
 {
     auto* page = new QWidget;
@@ -540,39 +645,22 @@ QWidget* MainWindow::prefMidi()
 
     // Ports (listes du moteur) ; « Fuzzy (virtual) » : port vu par les autres logiciels
     // RC3 : plusieurs entrees a la fois : une case par appareil (reglage « midi/in » : un nom par ligne)
-    auto* in = new QListWidget;
+    auto* in = new CheckListBox;                     // RC3b : menu deroulant a cases
     in->setObjectName ("midiInputs");
-    in->setHorizontalScrollBarPolicy (Qt::ScrollBarAlwaysOff);
-    in->setTextElideMode (Qt::ElideRight);
     auto* out = new QComboBox;
     auto fillPorts = [this, in, out]
     {
         const MidiState& m = engine->midiState();
         {
             const QStringList want = QSettings().value ("midi/in").toString().split ('\n', Qt::SkipEmptyParts);
-            QStringList items = m.inputs, now;
+            QStringList items = m.inputs;
             for (const QString& w : want)
                 if (! items.contains (w))
                     items << w;                      // appareil debranche : garde sa case
-            for (int i = 0; i < in->count(); ++i)
-                now << in->item (i)->data (Qt::UserRole).toString();
-            QSignalBlocker block (in);
-            if (now != items)
-            {
-                in->clear();
-                for (const QString& name : items)
-                {
-                    auto* item = new QListWidgetItem (in);
-                    item->setData (Qt::UserRole, name);
-                    item->setToolTip (name);
-                    item->setFlags (Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
-                }
-            }
-            for (int i = 0; i < items.size(); ++i)
-            {
-                in->item (i)->setText (m.inputs.contains (items[i]) ? items[i] : tr ("%1 (not connected)").arg (items[i]));
-                in->item (i)->setCheckState (want.contains (items[i]) ? Qt::Checked : Qt::Unchecked);
-            }
+            QStringList labels;
+            for (const QString& name : items)
+                labels << (m.inputs.contains (name) ? name : tr ("%1 (not connected)").arg (name));
+            in->setItems (items, labels, want);
         }
         for (auto [box, list, key] : { std::tuple { out, m.outputs, "midi/out" } })
         {
@@ -596,15 +684,11 @@ QWidget* MainWindow::prefMidi()
     };
     fillPorts();
     auto sendLater = [this] { sendMidiSetup(); };
-    connect (in, &QListWidget::itemChanged, page, [in, sendLater]
+    in->changed = [in, sendLater]
     {
-        QStringList names;
-        for (int i = 0; i < in->count(); ++i)
-            if (in->item (i)->checkState() == Qt::Checked)
-                names << in->item (i)->data (Qt::UserRole).toString();
-        QSettings().setValue ("midi/in", names.join ('\n'));
+        QSettings().setValue ("midi/in", in->checkedItems().join ('\n'));
         sendLater();
-    });
+    };
     for (auto [box, key] : { std::pair { out, "midi/out" } })
         connect (box, &QComboBox::activated, page, [box, key, sendLater]
         {
@@ -694,7 +778,6 @@ QWidget* MainWindow::prefMidi()
         for (QWidget* f : std::initializer_list<QWidget*> { in, out, notes, base, channel, clock })
             f->setFixedWidth (w);                    // un nom de port plus long est coupe (entier dans la liste)
         activity->setFixedWidth (std::max (w, activity->fontMetrics().horizontalAdvance (tr ("Received %1, sent %2").arg (99999999).arg (99999999)) + 8));
-        in->setFixedHeight (4 * (in->fontMetrics().height() + 6) + 6);   // 4 appareils, puis on fait defiler
         out->view()->setMinimumWidth (out->sizeHint().width());
     };
     fix();

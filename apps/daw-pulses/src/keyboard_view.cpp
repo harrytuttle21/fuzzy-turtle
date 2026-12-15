@@ -342,8 +342,9 @@ KeyboardView::KeyboardView (const session::State& st, const music::KeySettings& 
 
 void KeyboardView::setActive (int note, bool on)
 {
-    held[note] = std::max (0, held.value (note) + (on ? 1 : -1));
-    if (held[note] == 0)
+    if (on)
+        held.insert (note);
+    else
         held.remove (note);
     update();
 }
@@ -356,7 +357,7 @@ void KeyboardView::flash (int note, int ms)
 
 QList<int> KeyboardView::activeNotes() const
 {
-    QList<int> out = held.keys();
+    QList<int> out = held.values();
     for (auto it = flashes.begin(); it != flashes.end(); ++it)
         if (! out.contains (it.key()))
             out << it.key();

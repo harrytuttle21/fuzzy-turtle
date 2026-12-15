@@ -56,6 +56,8 @@
 #include <QDockWidget>
 #include <QToolBar>
 #include <QMenu>
+#include <QStyleOptionComboBox>
+#include <QStylePainter>
 #include <QCheckBox>
 #include <QClipboard>
 #include <QPixmap>

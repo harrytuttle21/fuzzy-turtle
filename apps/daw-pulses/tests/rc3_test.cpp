@@ -1,6 +1,6 @@
 // RC3 : MIDI : « + App sounds », « Drum notes », plusieurs entrees, pas de retour a l'appareil qui joue
 #include "harness.h"
-#include <QListWidget>
+#include <QMenu>
 
 namespace
 {
@@ -17,7 +17,7 @@ QList<QRect> places (QWidget* page)
 {
     QList<QRect> l;
     for (auto* b : page->findChildren<QWidget*>())
-        if (qobject_cast<QComboBox*> (b) || qobject_cast<QCheckBox*> (b) || qobject_cast<QListWidget*> (b) || qobject_cast<QLabel*> (b))
+        if (qobject_cast<QComboBox*> (b) || qobject_cast<QCheckBox*> (b) || qobject_cast<QLabel*> (b))
             l << b->geometry();
     return l;
 }
@@ -107,11 +107,11 @@ void run()
     page->resize (1010, 520);
     page->show();
     ft::wait (80);
-    auto* list = page->findChild<QListWidget*> ("midiInputs");
-    ft::check (list && list->count() == 3 && list->item (0)->checkState() == Qt::Checked && list->item (1)->checkState() == Qt::Unchecked,
+    auto* list = page->findChild<QComboBox*> ("midiInputs")->findChild<QMenu*>();
+    ft::check (list && list->actions().size() == 3 && list->actions()[0]->isChecked() && ! list->actions()[1]->isChecked(),
                "l'entree deja choisie reste cochee");
     fake.clear();
-    list->item (1)->setCheckState (Qt::Checked);
+    list->actions()[1]->trigger();
     ft::wait (60);
     const auto sets = fake.only ("/fuzzy/proto/midi/set");
     ft::check (sets.size() == 1 && sets[0].args[0].toString() == "M32\nMC-101", "2e case : les deux noms partent au moteur");
@@ -120,7 +120,7 @@ void run()
     w->engine->midi.inputs = QStringList { "M32", "Fuzzy (virtual)" };
     emit w->engine->midiStateChanged();
     ft::wait (60);
-    ft::check (list->count() == 3 && list->item (2)->text() == "MC-101 (not connected)" && list->item (2)->checkState() == Qt::Checked,
+    ft::check (list->actions().size() == 3 && list->actions()[2]->text() == "MC-101 (not connected)" && list->actions()[2]->isChecked(),
                "MC-101 eteinte : sa case reste, « not connected »");
     ft::check (places (page) == before, "rien ne se deplace");
     auto* plus0 = page->findChild<QCheckBox*> ("midiPlusApp0");

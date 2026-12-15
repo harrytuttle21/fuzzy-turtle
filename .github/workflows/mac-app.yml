@@ -1,0 +1,52 @@
+# RC3c : fabrique « Fuzzy DAW Pulses » pour les Mac a puce Apple (M1, M2...), prete a l'emploi : rien a installer.
+# GitHub > onglet Actions > « Mac app (Apple Silicon) » > Run workflow ; le fichier est en bas de la page du resultat.
+name: Mac app (Apple Silicon)
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Qt, libusb, hidapi
+        run: brew install qtbase libusb hidapi pkgconf cmake
+      - name: Build
+        run: |
+          cmake -S apps/daw-pulses -B apps/daw-pulses/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+          cmake --build apps/daw-pulses/build -j3
+      - name: Pack everything into the app
+        run: |
+          APP="apps/daw-pulses/build/Fuzzy DAW Pulses.app"
+          cp LICENSE "$APP/Contents/Resources/LICENSE"
+          PLUGINS="$("$(brew --prefix qtbase)/bin/qtpaths" --query QT_INSTALL_PLUGINS || true)"
+          [ -d "$PLUGINS/platforms" ] || PLUGINS="$(brew --prefix qtbase)/share/qt/plugins"
+          /usr/bin/python3 apps/daw-pulses/cmake/package_mac.py "$APP" --plugins "$PLUGINS" --lib "$(brew --prefix)/lib"
+          file "$APP"/Contents/MacOS/* "$APP"/Contents/Helpers/*
+      - name: Zip
+        run: |
+          mkdir -p out
+          ditto -c -k --keepParent "apps/daw-pulses/build/Fuzzy DAW Pulses.app" "out/Fuzzy-DAW-Pulses-AppleSilicon-${GITHUB_SHA::7}.zip"
+      - name: Try it without Homebrew (like a Mac with nothing installed)
+        run: |
+          mkdir -p /tmp/try && ditto -x -k out/*.zip /tmp/try
+          APP="/tmp/try/Fuzzy DAW Pulses.app"
+          sudo mv /opt/homebrew /opt/homebrew_hidden
+          /usr/bin/python3 apps/daw-pulses/cmake/try_mac_app.py "$APP" /tmp/try/window.png && ok=0 || ok=1
+          sudo mv /opt/homebrew_hidden /opt/homebrew
+          exit $ok
+      - name: Picture of the window
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: window
+          path: /tmp/try/window.png
+          if-no-files-found: ignore
+      - name: The app
+        uses: actions/upload-artifact@v7
+        with:
+          path: out/*.zip
+          archive: false

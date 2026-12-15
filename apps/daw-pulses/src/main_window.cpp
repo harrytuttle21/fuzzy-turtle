@@ -3386,6 +3386,8 @@ void MainWindow::stopSpLoops()
             keyboardView->setActive (it.key() % 128, false);
     }
     spKeys.clear();
+    if (keyboardView)
+        keyboardView->clearActive();                 // RC3b : Stop : aucune touche ne reste allumee
     for (int i = 0; i < session::kGroups * 16; ++i)
         if (state.spLatched[(size_t) i].exchange (false))
         {

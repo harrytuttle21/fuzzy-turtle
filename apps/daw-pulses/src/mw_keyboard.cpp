@@ -67,7 +67,11 @@ void MainWindow::releaseAllKeys()
     keyNotes.clear();
     const auto left = liveNotes;                     // et ce qui resterait (souris, Maschine...)
     for (auto it = left.begin(); it != left.end(); ++it)
+    {
         engine->noteOff (it->sound, it->sent, it->group);
+        if (keyboardView)
+            keyboardView->setActive (it.key(), false);   // RC3b : sa touche aussi
+    }
     liveNotes.clear();
     keyChords.clear();
 }

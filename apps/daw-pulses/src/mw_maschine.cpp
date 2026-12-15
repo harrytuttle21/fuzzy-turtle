@@ -106,6 +106,8 @@ void MainWindow::cutAllSounds()
     keptLoops.clear();                               // V6y11 : celles du projet d'avant aussi
     for (auto& l : state.spLatched)                  // boucles SP comprises
         l = false;
+    if (keyboardView)
+        keyboardView->clearActive();                 // RC3b : aucune touche ne reste allumee
     refreshSpLoops();
 }
 

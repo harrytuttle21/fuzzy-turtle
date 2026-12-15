@@ -5,6 +5,7 @@
 #include "session.h"
 
 #include <QHash>
+#include <QSet>
 #include <QMap>
 #include <QList>
 #include <QTimer>
@@ -54,7 +55,8 @@ class KeyboardView : public QWidget
     Q_OBJECT
 public:
     KeyboardView (const session::State& state, const music::KeySettings& keys, QWidget* parent = nullptr);
-    void setActive (int note, bool on);              // note tenue (clavier, souris, Maschine)
+    void setActive (int note, bool on);              // note tenue (clavier, souris, Maschine, MIDI) : allumee ou eteinte
+    void clearActive() { held.clear(); flashes.clear(); update(); }   // RC3b : PANIC, boucles arretees : tout s'eteint
     void flash (int note, int ms);                   // note jouee par le pattern
     void clearFlashes() { flashes.clear(); update(); }   // 03/12 : Stop : les notes du pattern s'eteignent
     void setKeyLabels (const QMap<int, QString>& labels) { keyLabels = labels; update(); }   // lettres de l'ordinateur (note -> lettre)
@@ -79,7 +81,7 @@ private:
 
     const session::State& state;
     const music::KeySettings& keys;
-    QHash<int, int> held;                            // note -> nombre de raisons de l'allumer
+    QSet<int> held;                                  // RC3b : plus un compteur (2 debuts pour 1 fin : restait allumee)
     QHash<int, qint64> flashes;                      // note -> fin d'allumage (ms)
     QTimer tick;
     int mouseNote = -1;
