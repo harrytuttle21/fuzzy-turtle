@@ -78,6 +78,42 @@ void MainWindow::refreshMaschineButton()
         maschineButton->setText (maschine && maschine->isOpen() ? tr ("Give back to NI") : tr ("Connect"));
 }
 
+// Shift + MUTE : tout couper (la lecture, elle, continue)
+void MainWindow::cutAllSounds()
+{
+    releaseAllKeys();
+    noteRepeat->releaseAll();                        // V6s4 : le Repeat et les arpeges s'arretent aussi
+    for (auto& r : padRepeat)                        //        (notes gardees par Hold comprises)
+        r = false;
+    arpKeys.clear();
+    engine->panic();                                 // tous les sons se coupent
+    for (auto& l : state.spLatched)                  // boucles SP comprises
+        l = false;
+    refreshSpLoops();
+}
+
+// V6y10 : bouton PANIC (barre du haut) : comme Shift + MUTE, et la lecture s'arrete aussi (sinon le
+// pattern ou Multi Audio rejouerait aussitot). Song : la position est gardee (Play reprend la).
+void MainWindow::panicPressed()
+{
+    cancelCountIn();
+    if (transport->playing())
+    {
+        if (sequencer.songMode() && ! sequencer.song().empty())
+            transport->pause();
+        else
+        {
+            transport->stop();
+            backToPatternCursor();
+        }
+    }
+    stopSpLoops();                                   // notes du clavier en boucle comprises
+    cutAllSounds();
+    if (songView)
+        songView->update();
+    toast ("PANIC: ALL SOUNDS OFF");
+}
+
 void MainWindow::onMaschineButton (const QString& name, bool down)
 {
     if (name == "tempo")
@@ -94,20 +130,12 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     {
         const bool solo = ! muteHeld;
         clearMultiMuteSolo (solo);
-        toast (solo ? "MULTI : ALL SOLO OFF" : "MULTI : ALL UNMUTED");
+        toast (solo ? "MULTI AUDIO: ALL SOLO OFF" : "MULTI AUDIO: ALL UNMUTED");
         return;
     }
     if (name == "mute" && down && maschine->property ("shiftHeld").toBool())   // Shift + MUTE : panique
     {
-        releaseAllKeys();
-        noteRepeat->releaseAll();                    // V6s4 : le Repeat et les arpeges s'arretent aussi
-        for (auto& r : padRepeat)                    //        (notes gardees par Hold comprises)
-            r = false;
-        arpKeys.clear();
-        engine->panic();                             // tous les sons se coupent
-        for (auto& l : state.spLatched)              // boucles SP comprises
-            l = false;
-        refreshSpLoops();
+        cutAllSounds();
         toast ("ALL SOUNDS OFF");
         return;
     }
@@ -1000,7 +1028,7 @@ void MainWindow::setupMaschine()
             const int first = maschineShift ? 8 : 0;
             right.fill (fc::kBlack);
             right.fillRect (0, 0, 480, 26, rgb (acc));
-            right.text (8, 5, QString ("MULTI  tracks %1-%2  (Shift: %3-%4)").arg (first + 1).arg (first + 8)
+            right.text (8, 5, QString ("MULTI AUDIO %1-%2 (Shift: %3-%4)").arg (first + 1).arg (first + 8)
                                   .arg (first == 0 ? 9 : 1).arg (first == 0 ? 16 : 8).toStdString(), fc::kBlack);
             if (state.anyPadSolo() || state.multiSolo)   // V6i : temoin SOLO
             {

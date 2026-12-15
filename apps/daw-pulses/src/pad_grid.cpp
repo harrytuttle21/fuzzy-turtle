@@ -120,6 +120,12 @@ void PadGrid::paintEvent (QPaintEvent*)
             g.setBrush (Qt::NoBrush);
             g.drawRoundedRect (r.adjusted (3, 3, -3, -3), 6, 6);
         }
+        if (pad == cursorPad)                        // V6y10 : cadre pointille des fleches
+        {
+            g.setPen (QPen (hit ? QColor (20, 20, 20) : QColor (255, 255, 255), 2, Qt::DotLine));
+            g.setBrush (Qt::NoBrush);
+            g.drawRoundedRect (r.adjusted (3, 3, -3, -3), 6, 6);
+        }
         if (! marks[(size_t) pad - 1].isEmpty())     // sons lies / coupures : en bas a gauche
         {
             QFont small = g.font();
@@ -238,6 +244,30 @@ void PadGrid::mousePressEvent (QMouseEvent* e)
     const int vel = qBound (20, int (127 - (e->position().y() - r.top()) / r.height() * 90), 127);
     pressPos = e->position();
     emit pressed (mousePad, vel);
+}
+
+void PadGrid::selectAll()
+{
+    for (int pad = 1; pad <= 16; ++pad)
+        chosen.insert (pad);
+    update();
+    emit selectionChanged();
+}
+
+void PadGrid::moveKeyCursor (int dx, int dy)
+{
+    const int from = (cursorPad ? cursorPad : selected) - 1;
+    const int col = std::clamp (from % 4 + dx, 0, 3), row = std::clamp (from / 4 + dy, 0, 3);
+    setKeyCursor (row * 4 + col + 1);
+}
+
+void PadGrid::toggleChosen (int pad)
+{
+    if (! chosen.remove (pad))
+        chosen.insert (pad);
+    anchor = pad;                                    // un Shift + clic ensuite part de ce pad
+    update();
+    emit selectionChanged();
 }
 
 QList<int> PadGrid::selection() const

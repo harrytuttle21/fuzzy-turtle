@@ -105,7 +105,7 @@ void MainWindow::exportAudio()
     what->addWidget (loop);
     form->addRow (tr ("What"), what);
     auto* groups = new QCheckBox (tr ("Also export each group (one file per group that plays)"));
-    auto* tracks = new QCheckBox (tr ("Also export each Multi track (one file per track that plays)"));
+    auto* tracks = new QCheckBox (tr ("Also export each Multi Audio track (one file per track that plays)"));
     groups->setChecked (set.value ("exportGroups", false).toBool());
     tracks->setChecked (set.value ("exportTracks", false).toBool());
     tracks->setEnabled (! state.multi.isEmpty());

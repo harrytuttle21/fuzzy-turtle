@@ -29,6 +29,12 @@ public:
     // Plusieurs pads choisis : Shift + clic = ligne / colonne / rectangle depuis le dernier pad,
     // Cmd (Ctrl) + clic = ajouter / retirer un pad. Un clic simple efface la selection.
     QList<int> selection() const;
+    void selectAll();                                // V6y10 : Ctrl / Cmd + A : les 16 pads
+    // V6y10 : cadre pointille deplace par les fleches (0 = aucun) ; il ne joue pas et ne choisit pas le son
+    int keyCursor() const { return cursorPad; }
+    void setKeyCursor (int pad) { if (pad != cursorPad) { cursorPad = pad; update(); } }
+    void moveKeyCursor (int dx, int dy);             // dy > 0 : vers le haut ; part du dernier pad clique
+    void toggleChosen (int pad);                     // Shift + Entree : ajoute / retire ce pad (cadre orange)
     void clearSelection() { chosen.clear(); update(); emit selectionChanged(); }
     void setSelected (int pad) { selected = pad; update(); }
     void setLabel (int pad, const QString& text) { labels[(size_t) pad - 1] = text; update(); }
@@ -79,6 +85,7 @@ private:
 
     bool blink = false;
     std::array<QString, 16> marks;
+    int cursorPad = 0;                               // V6y10
     int selected = 1, mousePad = 0;
     QPointF pressPos;
     int dropPad = 0;

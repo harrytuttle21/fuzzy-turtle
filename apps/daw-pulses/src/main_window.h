@@ -606,6 +606,8 @@ private:
     void restartPressed();
     void stopSpLoops();                              // Loop SP : tout arreter
     void refreshSpLoops();
+    void cutAllSounds();                             // Shift + MUTE de la Maschine
+    void panicPressed();                             // V6y10 : bouton PANIC
     std::array<char, 16> padLoopKinds() const;       // V6y9 : LOOP / SP sur les pads                           // pads en boucle : clignotement
     QTimer* spBlink = nullptr;
     qint64 lastStopMs = 0;
@@ -708,6 +710,7 @@ private:
     void setMaschineText (const QString& text);
     void refreshMaschineButton();
     QLabel* statsLabel = nullptr;
+    QPushButton* panicButton = nullptr;              // V6y10
     QComboBox* layoutBox = nullptr;
     QLabel* octaveLabel = nullptr;
 
@@ -791,6 +794,11 @@ private:
     void copySelection (bool cut, bool withFx = false);   // V6d : withFx = les effets suivent
     void paste();
     void selectAll();
+    // V6y10 : pads au clavier : seulement apres un clic sur un pad (un clic ailleurs rend les fleches
+    // et Ctrl / Cmd + A aux autres vues) ; pas en KEYBOARD / CHORDS (les pads y sont des notes)
+    bool padKeys = false;
+    bool padKeysOn() const;
+    bool padsKey (QKeyEvent* e);
     // V6w3 : Select All d'une vue precise : Patterns / Tracker (toutes les pistes), Steps / Track
     // (le son choisi), Roll ; Auto = la vue affichee (Ctrl / Cmd + A)
     enum class SelectIn { Auto, Grid, Sound, Roll };

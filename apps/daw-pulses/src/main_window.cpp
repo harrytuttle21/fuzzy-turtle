@@ -155,7 +155,7 @@ void MainWindow::buildLayout()
     tabifyDockWidget (soundMixDock, sceneDock);     // onglet Scenes, apres Sounds
     songDock = makeDock (tr ("Songs"), "songDock", buildSong());
     tabifyDockWidget (sceneDock, songDock);         // onglet Song, apres Scenes
-    multiDock = makeDock (tr ("Multi"), "multiDock", buildMulti());   // V6a : pistes audio
+    multiDock = makeDock (tr ("Multi Audio"), "multiDock", buildMulti());   // V6a : pistes audio
     tabifyDockWidget (songDock, multiDock);         // onglet Multi, apres Songs
     // Les grandes vues dans une zone qui defile si le panneau est trop petit : n'importe quel onglet
     // peut aller dans la barre du bas (ou du haut) sans que Qt le refuse pour sa taille minimale
@@ -697,7 +697,7 @@ void MainWindow::multiKnob (int index, int delta)
     const int t = index + (maschineShift ? 8 : 0);
     if (t < 0 || t >= state.multi.size())
     {
-        toast (QString ("MULTI : no track %1").arg (t + 1));
+        toast (QString ("MULTI AUDIO: no track %1").arg (t + 1));
         return;
     }
     session::MultiTrack& tr = state.multi[t];
@@ -809,6 +809,18 @@ QWidget* MainWindow::buildTopBar()
     row->addSpacing (18);
     row->addWidget (projectLabel);
     row->addStretch();
+    panicButton = new QPushButton (tr ("PANIC"));    // V6y10 : a gauche du CPU
+    panicButton->setObjectName ("panic");
+    panicButton->setFocusPolicy (Qt::NoFocus);       // la barre Espace reste Play
+    panicButton->setFixedHeight (24);
+    panicButton->setToolTip (tr ("Cut every sound now and stop playback (pads, loops, arpeggios, plugins, Multi Audio)"));
+    panicButton->setStyleSheet ("QPushButton#panic { color: #ff6b6b; border: 1px solid #a03030; border-radius: 5px; background: #241416;"
+                                " font-weight: bold; padding: 0 12px; }"
+                                "QPushButton#panic:hover { background: #5a1c1c; color: #ffffff; }"
+                                "QPushButton#panic:pressed { background: #e03030; color: #ffffff; }");
+    connect (panicButton, &QPushButton::clicked, this, [this] { panicPressed(); });
+    row->addWidget (panicButton);
+    row->addSpacing (12);
     row->addWidget (statsLabel);
     return bar;
 }
@@ -1998,6 +2010,14 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
             return true;
     if (event->type() == QEvent::Enter && helpLine && watched->isWidgetType())   // aide de la vue survolee
         showHelpFor (static_cast<QWidget*> (watched));
+    if (event->type() == QEvent::MouseButtonPress && watched->isWidgetType()   // V6y10 : fleches sur les pads ?
+        && ! QApplication::activePopupWidget() && ! QApplication::activeModalWidget()
+        && ! qobject_cast<QMenuBar*> (watched))      // menu Edit > Select All : garde la zone
+    {
+        padKeys = watched == pads;
+        if (pads)
+            pads->setKeyCursor (0);                  // le cadre pointille revient a la prochaine fleche
+    }
     if (event->type() == QEvent::MouseButtonPress)    // zone cliquee : la cible de Cmd+C / X / V
     {
         for (auto* w = qobject_cast<QWidget*> (watched); w; w = w->parentWidget())
@@ -2160,8 +2180,44 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
     return QMainWindow::eventFilter (watched, event);
 }
 
+bool MainWindow::padKeysOn() const
+{
+    return padKeys && pads && ! pads->visibleRegion().isEmpty() && ! padKeyboard;
+}
+
+// V6y10 : fleches = cadre pointille ; Entree = ce pad devient le son choisi (sans le jouer) ;
+// Shift + Entree = l'ajoute a la selection orange (ou le retire)
+bool MainWindow::padsKey (QKeyEvent* e)
+{
+    const int k = e->key();
+    const int dx = k == Qt::Key_Left ? -1 : k == Qt::Key_Right ? 1 : 0;
+    const int dy = k == Qt::Key_Up ? 1 : k == Qt::Key_Down ? -1 : 0;   // pad 1 en bas a gauche
+    if (dx || dy)
+    {
+        pads->moveKeyCursor (dx, dy);
+        return true;
+    }
+    if (k != Qt::Key_Return && k != Qt::Key_Enter)
+        return false;
+    if (e->isAutoRepeat())
+        return true;
+    const int pad = pads->keyCursor() ? pads->keyCursor() : state.sound.load();
+    if (e->modifiers() & Qt::ShiftModifier)
+    {
+        pads->toggleChosen (pad);
+        statusBar()->showMessage (tr ("%1 pad(s) selected").arg (pads->selection().size()), 1200);
+        return true;
+    }
+    pads->clearSelection();                          // comme un clic simple
+    lastPad = pad;                                   // cible de Copy / Paste
+    selectSound (pad);
+    return true;
+}
+
 bool MainWindow::handleKey (QKeyEvent* e, bool down)
 {
+    if (down && padKeysOn() && ! (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) && padsKey (e))
+        return true;                                 // V6y10 : fleches et Entree sur les pads
     if (e->isAutoRepeat())
         return keyNotes.contains (e->key()) || e->key() == Qt::Key_Space;   // touche tenue : on ignore
     if (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier))
@@ -2352,7 +2408,7 @@ void MainWindow::buildViewMenu (QMenu* menu)
     patternAction->setShortcut (QKeySequence ("Ctrl+P"));
     auto* scenesAction = menu->addAction (tr ("Scenes"), this, [this] { showLeftTab (6); });
     scenesAction->setShortcut (QKeySequence ("Ctrl+Shift+S"));
-    menu->addAction (tr ("Multi"), this, [this]       // lot 2a (08/12) ; raccourci : Go to Tab (Cmd+Option+8)
+    menu->addAction (tr ("Multi Audio"), this, [this]       // lot 2a (08/12) ; raccourci : Go to Tab (Cmd+Option+8)
     {
         multiDock->show();
         multiDock->raise();
@@ -2372,7 +2428,7 @@ void MainWindow::buildViewMenu (QMenu* menu)
         const std::vector<std::pair<QDockWidget*, QString>> order {
             { patternDock, tr ("Patterns") }, { rollDock, tr ("Piano Roll") }, { trackerDock, tr ("Tracker") },
             { mixerDock, tr ("Mixer") }, { soundMixDock, tr ("Mix Sounds") }, { sceneDock, tr ("Scenes") },
-            { songDock, tr ("Songs") }, { multiDock, tr ("Multi") } };
+            { songDock, tr ("Songs") }, { multiDock, tr ("Multi Audio") } };
         for (size_t k = 0; k < order.size(); ++k)
         {
             QDockWidget* d = order[k].first;
@@ -2608,6 +2664,12 @@ void MainWindow::selectAllIn (SelectIn where)
 {
     // V6w3 : avant, seulement Patterns et le Roll : rien dans Tracker, Steps et Track (ils ont
     // pourtant la meme selection que Patterns). Ctrl / Cmd + A : la vue affichee.
+    if (where == SelectIn::Auto && padKeysOn())      // V6y10 : un pad clique en dernier : les 16 pads
+    {
+        pads->selectAll();
+        statusBar()->showMessage (tr ("%1 pad(s) selected").arg (16), 1200);
+        return;
+    }
     if (where == SelectIn::Auto)
         where = rollShown() ? SelectIn::Roll : rollGridShown() ? SelectIn::Sound
               : (patternShown() || trackerShown()) ? SelectIn::Grid : SelectIn::Auto;
@@ -2798,8 +2860,8 @@ void MainWindow::refreshSoloLamp()
     soloLamp->setEnabled (pads || multi);
     soloLamp->setStyleSheet (pads || multi ? "QPushButton#soloLamp { background: #e8c040; color: #111; font-weight: bold; padding: 0 8px; }"
                                            : "QPushButton#soloLamp { color: #55555e; padding: 0 8px; }");
-    soloLamp->setToolTip (pads || multi ? tr ("Something is solo (%1). Click to clear every solo, pads and Multi.").arg (where.mid (5))
-                                        : tr ("Lights up when a group, a sound or a Multi track is solo"));
+    soloLamp->setToolTip (pads || multi ? tr ("Something is solo (%1). Click to clear every solo, pads and Multi Audio.").arg (where.mid (5))
+                                        : tr ("Lights up when a group, a sound or a Multi Audio track is solo"));
 }
 
 void MainWindow::clearAllSolos()
@@ -2808,7 +2870,7 @@ void MainWindow::clearAllSolos()
     for (auto& s : state.soundSolo) s = false;
     for (session::MultiTrack& t : state.multi) t.solo = false;
     refreshMuteSolo();
-    statusBar()->showMessage (tr ("Every solo cleared (pads and Multi)"), 2500);
+    statusBar()->showMessage (tr ("Every solo cleared (pads and Multi Audio)"), 2500);
 }
 
 QWidget* MainWindow::muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bool groups, bool vertical,

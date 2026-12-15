@@ -71,15 +71,15 @@ QWidget* MainWindow::buildMulti()
     multiLoopButton->setCheckable (true);
     multiLoopButton->setFocusPolicy (Qt::NoFocus);
     multiLoopButton->setToolTip (tr ("Same switch as the Song Loop: the audio timeline starts again at the end of the\n"
-                                     "Song loop zone (no zone: the whole Song), even when the Multi plays alone"));
+                                     "Song loop zone (no zone: the whole Song), even when Multi Audio plays alone"));
     multiLoopButton->setChecked (sequencer.songLoop());
     connect (multiLoopButton, &QPushButton::clicked, this, [this] (bool on) { setLoopOn (on); });
     head->addWidget (multiLoopButton);
     // V6i : solo commun (garde dans le projet)
     soloAllBox = new QCheckBox (tr ("Solo affects all"));
     soloAllBox->setFocusPolicy (Qt::NoFocus);
-    soloAllBox->setToolTip (tr ("Checked: a solo anywhere (group, sound or Multi track) silences everything else that is not solo.\n"
-                                "Unchecked: pads and Multi tracks have their own solos."));
+    soloAllBox->setToolTip (tr ("Checked: a solo anywhere (group, sound or Multi Audio track) silences everything else that is not solo.\n"
+                                "Unchecked: pads and Multi Audio tracks have their own solos."));
     soloAllBox->setChecked (state.soloAll);
     connect (soloAllBox, &QCheckBox::toggled, this, [this] (bool on)
     {
@@ -87,8 +87,8 @@ QWidget* MainWindow::buildMulti()
         projectModified = true;                      // reglage du projet
         updateTitle();
         refreshMuteSolo();
-        statusBar()->showMessage (on ? tr ("Solo affects all: pads and Multi share their solos")
-                                     : tr ("Pads and Multi tracks have their own solos"), 2500);
+        statusBar()->showMessage (on ? tr ("Solo affects all: pads and Multi Audio share their solos")
+                                     : tr ("Pads and Multi Audio tracks have their own solos"), 2500);
     });
     head->addWidget (soloAllBox);
     // V6i1 : A/M et A/S des pistes du Multi (comme ceux des pads, des groupes et du Mixer)
@@ -96,8 +96,8 @@ QWidget* MainWindow::buildMulti()
     multiUnsolo = new QPushButton (tr ("A/S"));
     multiUnmute->setObjectName ("unmute");
     multiUnsolo->setObjectName ("unsolo");
-    multiUnmute->setToolTip (tr ("A/M: turn every muted Multi track back on (blue = something is muted). Maschine: hold MUTE + SOLO"));
-    multiUnsolo->setToolTip (tr ("A/S: clear the solo of every Multi track (yellow = something is solo). Maschine: Shift + SOLO"));
+    multiUnmute->setToolTip (tr ("A/M: turn every muted Multi Audio track back on (blue = something is muted). Maschine: hold MUTE + SOLO"));
+    multiUnsolo->setToolTip (tr ("A/S: clear the solo of every Multi Audio track (yellow = something is solo). Maschine: Shift + SOLO"));
     for (auto* b : { multiUnmute, multiUnsolo })
     {
         b->setFocusPolicy (Qt::NoFocus);
@@ -267,7 +267,7 @@ void MainWindow::connectMulti()
             ++placed;
         }
         if (refused > 0)
-            QMessageBox::information (this, tr ("Multi"), tr ("%n file(s) not placed: the Multi plays 16 tracks at most.", "", refused));
+            QMessageBox::information (this, tr ("Multi Audio"), tr ("%n file(s) not placed: Multi Audio plays 16 tracks at most.", "", refused));
         statusBar()->showMessage (tr ("%n file(s) placed", "", placed)
                                   + (created > 0 ? tr (", %n new track(s)", "", created) : QString()), 4000);
         multiView->update();
@@ -851,5 +851,5 @@ void MainWindow::clearMultiMuteSolo (bool solo)
     for (session::MultiTrack& t : state.multi)
         (solo ? t.solo : t.mute) = false;
     refreshMuteSolo();                               // moteur, vue, temoin SOLO, boutons
-    statusBar()->showMessage (solo ? tr ("Multi: every solo cleared") : tr ("Multi: every track unmuted"), 2500);
+    statusBar()->showMessage (solo ? tr ("Multi Audio: every solo cleared") : tr ("Multi Audio: every track unmuted"), 2500);
 }

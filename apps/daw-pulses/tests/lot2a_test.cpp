@@ -112,9 +112,9 @@ FT_TEST_MAIN ("lot2a_test", {
         w->buildViewMenu (&menu);
         QAction* multi = nullptr;
         for (QAction* a : menu.actions())
-            if (a->text() == "Multi")
+            if (a->text() == "Multi Audio")
                 multi = a;
-        ft::check (multi != nullptr, "entree « Multi »");
+        ft::check (multi != nullptr, "entree « Multi Audio »");
         w->multiDock->hide();
         if (multi)
             multi->trigger();

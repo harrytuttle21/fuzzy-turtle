@@ -152,7 +152,7 @@ FT_TEST_MAIN ("lot5_test", {
             all << what + " : " + m.join ("; ");
     };
     QTabBar* top = ft::topTabs (*w);
-    const QStringList topNames { "Piano Roll", "Patterns", "Tracker", "Mixer", "Mix Sounds", "Scenes", "Songs", "Multi", "Piano Roll" };
+    const QStringList topNames { "Piano Roll", "Patterns", "Tracker", "Mixer", "Mix Sounds", "Scenes", "Songs", "Multi Audio", "Piano Roll" };
     for (int round = 0; round < 2; ++round)          // 2e tour : les tailles ont eu le temps de se poser
     {
         for (const QString& n : topNames)
