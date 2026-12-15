@@ -590,12 +590,31 @@ QWidget* MainWindow::prefMidi()
     auto showActivity = [this, activity]
     {
         const MidiState& m = engine->midiState();
-        activity->setText (tr ("Received %1, sent %2%3").arg (m.inCount).arg (m.outCount)
-                               .arg (m.clockBpm > 0 ? tr (", clock %1 BPM").arg (m.clockBpm, 0, 'f', 1) : QString()));
+        // RC2 : toujours deux lignes (avant : l'horloge apparaissait et disparaissait au bout de la ligne)
+        activity->setText (tr ("Received %1, sent %2").arg (m.inCount).arg (m.outCount) + "\n"
+                           + (m.clockBpm > 0 ? tr ("Clock received: %1 BPM").arg (m.clockBpm, 0, 'f', 1) : tr ("No clock received")));
     };
     showActivity();
     connect (engine, &EngineLink::midiStateChanged, page, [fillPorts, showActivity] { fillPorts(); showActivity(); });
     form2->addRow (tr ("Activity"), activity);
+    // RC2 : largeurs fixes : sur le Mac, les champs suivaient la longueur du texte « Activity » (et des noms de
+    // ports) et toute la page bougeait sans arret. Mesurees une fois, quand le style de la fenetre est pose.
+    for (auto* f : { form, form2 })
+    {
+        f->setFormAlignment (Qt::AlignLeft | Qt::AlignTop);
+        f->setFieldGrowthPolicy (QFormLayout::FieldsStayAtSizeHint);
+    }
+    const auto fix = [in, out, notes, base, channel, clock, activity]
+    {
+        const int w = std::max ({ 220, notes->sizeHint().width(), clock->sizeHint().width() });
+        for (QWidget* f : std::initializer_list<QWidget*> { in, out, notes, base, channel, clock })
+            f->setFixedWidth (w);                    // un nom de port plus long est coupe (entier dans la liste)
+        activity->setFixedWidth (std::max (w, activity->fontMetrics().horizontalAdvance (tr ("Received %1, sent %2").arg (99999999).arg (99999999)) + 8));
+        for (QComboBox* b : { in, out })
+            b->view()->setMinimumWidth (b->sizeHint().width());
+    };
+    fix();
+    QTimer::singleShot (0, page, fix);
 
     // Groupes joues par un instrument MIDI externe (sortie ci-dessus)
     auto* outBox = new QGroupBox (tr ("Groups played by an external instrument (MIDI output)"));
@@ -722,10 +741,15 @@ QWidget* MainWindow::prefHardware()
         connect (maschineButton, &QPushButton::clicked, this, [this]
         {
             if (maschine->isOpen())
-                maschine->close();
+            {
+                maschine->giveBack();                // RC2 : plus reprise toute seule
+                setMaschineText (tr ("Maschine given back to the NI software"));
+            }
             else
+            {
                 maschine->open();
-            setMaschineText (maschine->isOpen() ? maschine->status() : tr ("Maschine given back to the NI software"));
+                setMaschineText (maschine->status());
+            }
             refreshMaschineButton();
         });
         refreshMaschineButton();
@@ -770,6 +794,20 @@ QWidget* MainWindow::prefHardware()
     connect (curve, &QComboBox::activated, page, apply);
     connect (minVel, &QSpinBox::valueChanged, page, apply);
     connect (bright, &QComboBox::activated, page, apply);
+    // RC2 : reglage de l'ordinateur (pas du projet)
+    auto* connectBox = new QComboBox;
+    connectBox->setObjectName ("connectController");
+    connectBox->addItems ({ tr ("Auto"), tr ("Manual") });
+    connectBox->setCurrentIndex (QSettings().value ("controller/autoConnect", true).toBool() ? 0 : 1);
+    connectBox->setToolTip (tr ("Auto: the controller is used as soon as it is plugged in, and comes back if it is unplugged.\n"
+                                "Manual: only when you click Connect."));
+    connect (connectBox, &QComboBox::activated, page, [this] (int i)
+    {
+        QSettings().setValue ("controller/autoConnect", i == 0);
+        if (maschine && opts.maschine)
+            maschine->setAutoConnect (i == 0);
+    });
+    form->addRow (tr ("Connect controller"), connectBox);
     form->addRow (tr ("Pad sensitivity"), curve);
     form->addRow (tr ("Minimum velocity"), minVel);
     form->addRow (tr ("Button lights"), bright);

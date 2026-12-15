@@ -78,6 +78,22 @@ void MainWindow::refreshMaschineButton()
         maschineButton->setText (maschine && maschine->isOpen() ? tr ("Give back to NI") : tr ("Connect"));
 }
 
+// RC2 : la Maschine est debranchee en jouant. Ses pads sont deja relaches ; les boutons tenus ne doivent
+// pas rester « tenus » (sans l'action de leur relachement : PATTERN relache changerait de vue)
+void MainWindow::maschineUnplugged()
+{
+    for (const char* p : { "shiftHeld", "tempoHeld", "swingHeld", "recHeld", "tapHeld" })
+        maschine->setProperty (p, false);
+    maschineShift = muteHeld = soloHeld = patternHeld = sceneHeld = duplicateHeld = selectHeld = false;
+    eraseHeld = nrPickHeld = holdUsed = tapTurned = false;
+    dupGroup = -1;
+    dupPad = 0;
+    eraseAskGroup = -1;
+    refreshShiftLabels();
+    refreshMaschine();
+    toast ("CONTROLLER UNPLUGGED");
+}
+
 // Shift + MUTE : tout couper (la lecture, elle, continue)
 void MainWindow::cutAllSounds()
 {
@@ -1119,7 +1135,15 @@ void MainWindow::setupMaschine()
         mainScreenPainter (left, right);
         paintNoteRepeat (left, right);
     });
-    if (opts.maschine)
+    connect (maschine, &MaschineLink::unplugged, this, &MainWindow::maschineUnplugged);   // RC2
+    connect (maschine, &MaschineLink::reconnected, this, [this] { refreshMaschine(); toast ("CONTROLLER CONNECTED"); });
+    // RC2 : Settings > Hardware > Connect controller : Auto (depart) ou Manual
+    const bool automatic = QSettings().value ("controller/autoConnect", true).toBool();
+    if (opts.maschine && automatic)
+    {
+        maschine->setAutoConnect (true);
         maschine->open();
-    setMaschineText (opts.maschine ? maschine->status() : tr ("Maschine: not opened (--no-maschine)"));
+    }
+    setMaschineText (! opts.maschine ? tr ("Maschine: not opened (--no-maschine)")
+                     : automatic ? maschine->status() : tr ("Not connected (Manual): click Connect"));
 }

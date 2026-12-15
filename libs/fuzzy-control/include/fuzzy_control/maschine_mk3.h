@@ -49,6 +49,9 @@ public:
     bool open (std::string& error, Access access = Access::Shared);
     void close();
     bool isOpen() const { return hid != nullptr || claimed; }
+    // RC2 : la Maschine a ete debranchee (ou eteinte) : la lecture s'est arretee, les pads tenus ont ete
+    // relaches (PadOff deja envoyes). Il faut close(), puis open() quand elle revient.
+    bool lost() const { return gone.load(); }
     Access access() const { return mode; }
     std::string productName() const { return product; }
 
@@ -84,6 +87,22 @@ private:
     Callback onEvent;
     std::thread reader;
     std::atomic<bool> running { false };
+    std::atomic<bool> gone { false };
+};
+
+// RC2 : une Maschine est-elle branchee ? Lit seulement la liste USB du systeme (rien n'est ouvert ni
+// envoye). A garder tant qu'on cherche : la liste est ouverte une fois.
+class DeviceWatch
+{
+public:
+    DeviceWatch() = default;
+    ~DeviceWatch();
+    DeviceWatch (const DeviceWatch&) = delete;
+    DeviceWatch& operator= (const DeviceWatch&) = delete;
+    bool present();
+
+private:
+    libusb_context* context = nullptr;
 };
 
 } // namespace fuzzy::control

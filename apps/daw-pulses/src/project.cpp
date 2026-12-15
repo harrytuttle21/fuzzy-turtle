@@ -579,7 +579,13 @@ QString Project::absolutePath (const QString& path, const QString& folder)
     if (at < 0)
         return path;
     const QString moved = QDir::cleanPath (QDir (folder).filePath (path.mid (at + 7)));
-    return QFileInfo::exists (moved) ? moved : path;
+    if (QFileInfo::exists (moved))
+        return moved;
+    // RC2 : le fichier etait dans un AUTRE projet (« BEESBEE.fuzzy/plugins/B-01.fzplugin ») : si les projets ont
+    // ete deplaces ensemble, il est a cote du projet ouvert
+    const int slash = path.lastIndexOf ('/', at);
+    const QString neighbour = QDir::cleanPath (QDir (folder).filePath ("../" + path.mid (slash + 1)));
+    return QFileInfo::exists (neighbour) ? neighbour : path;
 }
 
 namespace {

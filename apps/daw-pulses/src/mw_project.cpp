@@ -187,6 +187,21 @@ bool MainWindow::saveProject()
     return true;
 }
 
+// RC2 : le nom est propose sans « .fuzzy » : si ce projet existe, NOM.fuzzy est un dossier, et la fenetre
+// s'ouvrait DEDANS, sans nom. Projet jamais enregistre : un nom libre (UNTITLED, UNTITLE2, UNTITLE3...)
+QString MainWindow::saveAsStart() const
+{
+    const QDir dir (projectsDir());
+    QString name = project.name;
+    if (project.file.isEmpty())
+        for (int n = 2; n < 100 && dir.exists (name + ".fuzzy"); ++n)
+        {
+            const QString number = QString::number (n);
+            name = project.name.left (Project::kNameLength - number.size()) + number;
+        }
+    return dir.filePath (name);
+}
+
 bool MainWindow::saveProjectAs (bool withSamples)
 {
     // Emplacement et nom au choix ; le projet est un dossier NOM.fuzzy
@@ -194,7 +209,7 @@ bool MainWindow::saveProjectAs (bool withSamples)
     const QString startDir = projectsDir();
     QDir().mkpath (startDir);
     const QString path = QFileDialog::getSaveFileName (this, withSamples ? tr ("Save Project With Samples") : tr ("Save Project As"),
-                                                       QDir (startDir).filePath (project.name + ".fuzzy"),
+                                                       saveAsStart(),
                                                        tr ("Fuzzy project (*.fuzzy)"), nullptr, QFileDialog::DontConfirmOverwrite);
     if (path.isEmpty())
         return false;

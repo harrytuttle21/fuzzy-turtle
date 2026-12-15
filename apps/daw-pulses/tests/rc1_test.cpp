@@ -51,6 +51,9 @@ FT_TEST_MAIN ("rc1_test", {
     ft::section ("3. Dossier des projets");
     const QString docs = QStandardPaths::writableLocation (QStandardPaths::DocumentsLocation) + "/Fuzzy Projects";
     ft::check (w->projectsDir() == docs && docs.startsWith (home.path()), "par defaut : " + docs);
+    // (ce dossier peut etre absent du depot : les projets ont ete ranges ailleurs le 15/12)
+    const QString old = QDir::cleanPath (here + "/../../../../prototypes/maschine-hid/projects");
+    const bool made = ! QDir (old).exists() && QDir().mkpath (old);
     ft::check (Project::repoDir().endsWith ("prototypes/maschine-hid/projects"), "anciens projets : " + Project::repoDir());
     ft::check (QSettings().value ("general/repoProjectsDir").toString() == Project::repoDir(), "leur dossier est retenu");
     ft::check (w->openStartDir() == Project::repoDir(), "Open : les anciens tant que le nouveau dossier est vide");
@@ -58,4 +61,6 @@ FT_TEST_MAIN ("rc1_test", {
     ft::check (w->openStartDir() == docs, "puis le nouveau dossier");
     QSettings().setValue ("projectsDir", home.path());
     ft::check (w->projectsDir() == home.path(), "un dossier choisi dans Preferences reste choisi");
+    if (made)
+        QDir().rmdir (old);
 })

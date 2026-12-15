@@ -2362,7 +2362,7 @@ void MainWindow::closeEvent (QCloseEvent* event)
         s.setValue ("layout/groupsBlockOpen", groupsDock->isVisible());   // bloc Groups (Maschine) : ouvert ?
     }
     transport->stop();
-    maschine->close();                               // la Maschine revient au logiciel NI
+    maschine->giveBack();                            // la Maschine revient au logiciel NI
     engine->stop();
     QMainWindow::closeEvent (event);
 }

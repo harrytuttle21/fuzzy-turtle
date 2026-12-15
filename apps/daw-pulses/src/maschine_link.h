@@ -35,6 +35,11 @@ public:
 
     bool open();                         // ouvre la Maschine (pads, lumieres, ecrans)
     void close();                        // la rend au logiciel NI
+    // RC2 : Auto : elle est prise des qu'elle est branchee (au lancement, apres, ou rebranchee) ;
+    // Manual : seulement par open() (bouton Connect). Apres giveBack(), plus reprise toute seule.
+    void setAutoConnect (bool on);
+    bool autoConnect() const { return automatic; }
+    void giveBack();                     // close(), et on la laisse au logiciel NI jusqu'au prochain open()
     bool isOpen() const { return device && device->isOpen(); }
     QString status() const { return statusText; }
     QString product() const { return productName; }
@@ -61,9 +66,16 @@ signals:
     void knob (int index, int delta);
     void jog (int delta);
     void statusChanged();
+    void unplugged();                    // RC2 : debranchee en marche (pads deja relaches)
+    void reconnected();                  // RC2 : reprise toute seule
 
 private:
     void poll();
+    bool openScreens();
+    void release();                      // ferme l'appareil (sans rendre l'agent NI)
+    void lostDevice();
+    void search();                       // toutes les 2 s tant qu'elle manque (Auto)
+    void updateSearch();
 
     std::unique_ptr<fuzzy::control::MaschineMk3> device;
     std::unique_ptr<fuzzy::control::Mk3Lights> lights;
@@ -75,7 +87,10 @@ private:
     ScreenPainter paintScreens;
     std::mutex lock;
     std::vector<fuzzy::control::Event> pending;      // evenements a passer a l'interface
-    QTimer timer;
+    QTimer timer, searchTimer;
+    std::unique_ptr<fuzzy::control::DeviceWatch> watch;   // RC2
+    bool automatic = false, givenBack = false, quiet = false;
+    int openTries = 0, screenTries = 0;
     QString statusText, productName;
     Hardware hw = loadHardware();
     std::atomic<int> minVelocity { 1 };

@@ -224,6 +224,7 @@ private:
     void saveViewAs();
     QByteArray defaultLayout, factoryLayout;                        // disposition par defaut (vue Default)
     QString projectsDir() const;
+    QString saveAsStart() const;                     // RC2 : dossier et nom proposes par Save As
     QString openStartDir() const;                    // RC1 : ou s'ouvre File > Open
     QWidget* buildKeyboardPanel();
     void applyTheme();
@@ -614,6 +615,7 @@ private:
     std::vector<KeptLoop> keptLoops;
     void loopsBeforeProject();                       // avant de remplacer le projet : couper ou garder
     void stopKeptLoops();
+    void maschineUnplugged();                        // RC2 : boutons tenus oublies ; la musique continue
     void cutAllSounds();                             // Shift + MUTE de la Maschine
     void panicPressed();                             // V6y10 : bouton PANIC
     std::array<char, 16> padLoopKinds() const;       // V6y9 : LOOP / SP sur les pads                           // pads en boucle : clignotement

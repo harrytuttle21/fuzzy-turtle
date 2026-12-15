@@ -198,4 +198,15 @@ void Mk3Decoder::expirePads (std::chrono::steady_clock::time_point now, std::chr
         }
 }
 
+void Mk3Decoder::releaseAll (std::vector<Event>& out)
+{
+    for (int pad = 1; pad <= 16; ++pad)
+        if (pads[(size_t) pad])
+        {
+            pads[(size_t) pad] = false;
+            out.push_back ({ Event::Type::PadOff, pad, 0, "" });
+        }
+    bits.reset();
+}
+
 } // namespace fuzzy::control

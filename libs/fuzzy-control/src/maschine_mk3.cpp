@@ -162,6 +162,7 @@ bool MaschineMk3::start (Callback callback, std::string& error)
     }
     stop();
     onEvent = std::move (callback);
+    gone = false;
     running = true;
     reader = std::thread ([this] { readLoop(); });
     return true;
@@ -177,6 +178,7 @@ void MaschineMk3::stop()
 void MaschineMk3::readLoop()
 {
     unsigned char buf[64];
+    bool unplugged = false;
     std::vector<Event> events;
     events.reserve (32);
     while (running)
@@ -186,7 +188,10 @@ void MaschineMk3::readLoop()
             // Lecture bloquante avec delai de 100 ms (a travers le pilote HID du systeme)
             const int got = hid_read_timeout (hid, buf, sizeof buf, 50);
             if (got < 0)                             // Maschine debranchee
+            {
+                unplugged = true;
                 break;
+            }
             events.clear();
             if (got > 0)
                 dec.parse ({ buf, (size_t) got }, events);
@@ -200,7 +205,10 @@ void MaschineMk3::readLoop()
         // Lecture bloquante avec delai de 100 ms : pas d'attente active, arret rapide
         const int rc = libusb_interrupt_transfer (handle, endpointIn, buf, sizeof buf, &n, 50);
         if (rc == LIBUSB_ERROR_NO_DEVICE)            // Maschine debranchee
+        {
+            unplugged = true;
             break;
+        }
         events.clear();
         if (rc == 0 && n > 0)
             dec.parse ({ buf, (size_t) n }, events);
@@ -209,7 +217,43 @@ void MaschineMk3::readLoop()
             if (onEvent)
                 onEvent (e);
     }
+    if (unplugged)                                   // RC2 : les pads tenus s'arretent tout de suite
+    {
+        events.clear();
+        dec.releaseAll (events);
+        for (const auto& e : events)
+            if (onEvent)
+                onEvent (e);
+        gone = true;                                 // apres les PadOff
+    }
     running = false;
+}
+
+DeviceWatch::~DeviceWatch()
+{
+    if (context != nullptr)
+        libusb_exit (context);
+}
+
+bool DeviceWatch::present()
+{
+    if (context == nullptr && libusb_init (&context) != 0)
+    {
+        context = nullptr;
+        return false;
+    }
+    libusb_device** list = nullptr;
+    const long n = (long) libusb_get_device_list (context, &list);
+    bool found = false;
+    for (long i = 0; i < n && ! found; ++i)
+    {
+        libusb_device_descriptor d {};
+        found = libusb_get_device_descriptor (list[i], &d) == 0 && d.idVendor == MaschineMk3::kVendor
+                && (d.idProduct == MaschineMk3::kProductMk3 || d.idProduct == MaschineMk3::kProductPlus);
+    }
+    if (list != nullptr)
+        libusb_free_device_list (list, 1);
+    return found;
 }
 
 bool MaschineMk3::openDisplay (std::string& error)

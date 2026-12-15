@@ -17,6 +17,8 @@ MaschineLink::MaschineLink (QObject* parent) : QObject (parent)
 {
     timer.setInterval (33);                          // 30 fois par seconde au plus
     connect (&timer, &QTimer::timeout, this, &MaschineLink::poll);
+    searchTimer.setInterval (2000);
+    connect (&searchTimer, &QTimer::timeout, this, &MaschineLink::search);
 }
 
 MaschineLink::~MaschineLink()
@@ -26,27 +28,28 @@ MaschineLink::~MaschineLink()
 
 bool MaschineLink::open()
 {
+    if (! quiet)
+        givenBack = false;                           // Connect : l'appli la reprend
     if (isOpen())
         return true;
     device = std::make_unique<MaschineMk3>();
     std::string error;
     if (! device->open (error, MaschineMk3::Access::Shared))
     {
-        statusText = tr ("Maschine: %1").arg (QString::fromStdString (error));
         device.reset();
-        emit statusChanged();
+        if (! quiet)                                 // RC2 : recherche toute seule : pas de message d'erreur
+        {
+            statusText = automatic ? tr ("No controller: it connects by itself when you plug it in")
+                                   : tr ("Maschine: %1").arg (QString::fromStdString (error));
+            emit statusChanged();
+            updateSearch();
+        }
         return false;
     }
     productName = QString::fromStdString (device->productName());
 
     // Ecrans : sur macOS l'agent NI les tient -> pause, relance a la fermeture
-    screens = device->openDisplay (error);
-    if (! screens && ni::agentRunning())
-    {
-        niPaused = ni::pauseAgent();
-        error.clear();
-        screens = device->openDisplay (error);
-    }
+    openScreens();
 
     // Calibration : valeurs du modele, puis le fichier de l'utilisateur s'il existe
     cal = std::make_unique<Calibration> (Calibration::defaultsFor (device->productName()));
@@ -79,13 +82,118 @@ bool MaschineLink::open()
     lightsDirty = screensDirty = true;
     display.forceFullRedraw();
     timer.start();
+    updateSearch();
     emit statusChanged();
     return true;
+}
+
+bool MaschineLink::openScreens()
+{
+    std::string error;
+    screens = device->openDisplay (error);
+    if (! screens && ni::agentRunning())
+    {
+        niPaused = ni::pauseAgent() || niPaused;     // RC2 : deja en pause avant le debranchement : le rester
+        screens = device->openDisplay (error);
+    }
+    return screens;
+}
+
+// ------------------------------------------------------------ RC2 : debranchee, rebranchee
+void MaschineLink::setAutoConnect (bool on)
+{
+    automatic = on;
+    if (on)
+        givenBack = false;
+    else if (! isOpen() && niPaused)                 // elle etait attendue : le logiciel NI repart
+    {
+        ni::resumeAgent();
+        niPaused = false;
+    }
+    updateSearch();
+}
+
+void MaschineLink::giveBack()
+{
+    givenBack = true;
+    close();
+    updateSearch();
+}
+
+void MaschineLink::updateSearch()
+{
+    const bool wanted = automatic && ! givenBack && (! isOpen() || (! screens && screenTries > 0));
+    if (! wanted)
+    {
+        searchTimer.stop();
+        watch.reset();
+        openTries = 0;
+    }
+    else if (! searchTimer.isActive())
+        searchTimer.start();
+}
+
+void MaschineLink::lostDevice()
+{
+    timer.stop();
+    release();                                       // (l'agent NI reste en pause : elle va revenir)
+    statusText = automatic ? tr ("%1 unplugged: it reconnects by itself").arg (productName)
+                           : tr ("%1 unplugged: plug it in, then Connect").arg (productName);
+    if (! automatic && niPaused)                     // Manual : rien ne la reprendra toute seule
+    {
+        ni::resumeAgent();
+        niPaused = false;
+    }
+    updateSearch();
+    emit unplugged();
+    emit statusChanged();
+}
+
+void MaschineLink::search()
+{
+    if (isOpen())                                    // rebranchee : ses ecrans arrivent parfois apres les pads
+    {
+        --screenTries;
+        if (openScreens())
+        {
+            statusText = tr ("%1 connected%2").arg (productName, QString());
+            display.forceFullRedraw();
+            screensDirty = true;
+            emit statusChanged();
+        }
+        updateSearch();
+        return;
+    }
+    if (! watch)
+        watch = std::make_unique<DeviceWatch>();
+    if (! watch->present())
+    {
+        openTries = 0;
+        return;
+    }
+    if (openTries >= 5)                              // la, mais impossible a ouvrir : attendre qu'on la rebranche
+        return;
+    ++openTries;
+    quiet = true;
+    screenTries = 3;
+    const bool ok = open();
+    quiet = false;
+    if (ok)
+        emit reconnected();
+}
+
+void MaschineLink::release()
+{
+    if (device)
+        device->close();
+    device.reset();
+    screens = false;
 }
 
 void MaschineLink::close()
 {
     timer.stop();
+    screenTries = 0;
     if (device)
     {
         device->stop();
@@ -100,8 +208,7 @@ void MaschineLink::close()
             display.screen (1).fill (kBlack);
             display.send (*device);
         }
-        device->close();
-        device.reset();
+        release();
     }
     if (niPaused)
         ni::resumeAgent();                           // la Maschine revient au logiciel NI
@@ -136,6 +243,20 @@ void MaschineLink::poll()
     }
     if (! device)
         return;
+    if (device->lost())                              // RC2 : debranchee (les PadOff viennent d'etre traites)
+    {
+        // un dernier passage : des PadOff ont pu arriver entre la lecture de la file et ce test
+        std::vector<Event> last;
+        {
+            std::lock_guard<std::mutex> g (lock);
+            last.swap (pending);
+        }
+        for (const auto& e : last)
+            if (e.type == Event::Type::PadOff)
+                emit pad (e.id, 0, false);
+        lostDevice();
+        return;
+    }
     if (lightsDirty && lights && paintLights)
     {
         lightsDirty = false;

@@ -36,6 +36,7 @@
 #include "fuzzy/instrument_format.h"     // libs/fuzzy-core (copie unique, O1)
 #include "plugins.h"
 
+#include <QAbstractItemView>
 #include <QAbstractSpinBox>
 #include <QApplication>
 #include <QCloseEvent>

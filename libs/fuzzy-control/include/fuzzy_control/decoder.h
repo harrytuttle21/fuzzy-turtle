@@ -53,6 +53,8 @@ public:
     // tenu, la Maschine renvoie sa pression en continu.
     void expirePads (std::chrono::steady_clock::time_point now, std::chrono::milliseconds timeout,
                      std::vector<Event>& out);
+    // RC2 : Maschine debranchee : tous les pads tenus sont relaches (PadOff) ; boutons oublies
+    void releaseAll (std::vector<Event>& out);
     int missedReleases() const { return missed; }
     // Plus grand ecart observe entre deux pressions d'un pad tenu (ms) : la garde doit etre
     // nettement plus longue, sinon elle couperait des notes vraiment tenues.
