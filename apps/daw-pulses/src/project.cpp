@@ -353,6 +353,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 sd["name"] = state.soundLabel[i];
             else
                 sd.remove ("name");
+            if (state.soundColor[i].isValid())       // V6y13 : couleur du pad (sans cle : celle du groupe)
+                sd["color"] = state.soundColor[i].name();
+            else
+                sd.remove ("color");
             if (state.soundArp[i] == session::SoundArp {})   // V6s : arpege du son (s'il a change)
                 sd.remove ("arp");
             else
@@ -652,6 +656,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             const QJsonObject sd = sounds[QString::number (s)].toObject();
             state.samples[i] = sd["sample"].toString();
             state.soundLabel[i] = sd["name"].toString().simplified().left (16);   // V6r
+            state.soundColor[i] = session::colorFrom (sd["color"].toString());   // V6y13
             state.soundArp[i] = arpFromJson (sd["arp"].toObject());   // V6s
             static const QStringList synthNames { "Kick", "Snare", "Closed HH", "Open HH", "Tone" };
             const QString syn = sd["synth"].toString();

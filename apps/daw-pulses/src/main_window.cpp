@@ -1844,6 +1844,12 @@ void MainWindow::refreshAll()
         }
     const QColor c = groupColor (state.group);
     pads->setColor (c);
+    {
+        std::array<QColor, 16> own;                  // V6y13 : couleurs des pads (KEYBOARD / CHORDS : celle du groupe)
+        for (int p = 1; p <= 16 && ! padKeyboard; ++p)
+            own[(size_t) p - 1] = state.soundColor[(size_t) state.index (state.group, p)];
+        pads->setPadColors (own);
+    }
     pads->setGroup (state.group);
     if (tracker)                                     // en-tete du Tracker : noms des sons
     {

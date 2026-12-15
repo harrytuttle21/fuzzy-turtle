@@ -235,6 +235,54 @@ QStringList MainWindow::listKits()
     return kits;
 }
 
+// --- V6y13 : couleur par pad ---------------------------------------------------------------------
+void MainWindow::setPadColors (int g, const QList<int>& targets, const QColor& c)
+{
+    std::vector<std::pair<int, int>> undoPads;
+    for (int p : targets)
+        undoPads.push_back ({ g, p });
+    rememberSounds (undoPads, {}, tr ("Pad color"));
+    for (int p : targets)
+        state.soundColor[(size_t) state.index (g, p)] = c;
+    refreshAll();
+    refreshMaschine();
+}
+
+void MainWindow::fillColorMenu (QMenu* menu, const QList<int>& targets)
+{
+    const int g = state.group;
+    const QColor now = state.soundColor[(size_t) state.index (g, targets.first())];
+    const auto add = [&] (const QString& text, const QColor& shown, const QColor& value, bool chosen)
+    {
+        QPixmap pix (16, 16);
+        pix.fill (shown);
+        auto* a = menu->addAction (QIcon (pix), (chosen ? QStringLiteral ("\u2713 ") : QString()) + text, this,
+                                   [this, g, targets, value] { setPadColors (g, targets, value); });
+        a->setIconVisibleInMenu (true);              // Mac : les carres de couleur restent visibles
+    };
+    add (tr ("Group Color"), groupColor (g), QColor(), ! now.isValid());
+    menu->addSeparator();
+    const QStringList names { tr ("Red"), tr ("Orange"), tr ("Yellow"), tr ("Turquoise"), tr ("Blue"), tr ("Violet"), tr ("Magenta"), tr ("Crimson") };
+    bool listed = ! now.isValid();
+    for (int k = 0; k < names.size(); ++k)
+    {
+        const QColor c = kGroupColors[(size_t) k];
+        const bool on = now.isValid() && now.rgb() == c.rgb();
+        listed |= on;
+        add (names[k], c, c, on);
+    }
+    menu->addSeparator();
+    menu->addAction ((listed ? QString() : QStringLiteral ("\u2713 ")) + tr ("Other Color..."), this, [this, g, targets]
+    {
+        QTimer::singleShot (0, this, [this, g, targets]  // apres la fermeture du menu
+        {
+            const QColor c = QColorDialog::getColor (state.padColor (g, targets.first()), this, tr ("Pad Color"));
+            if (c.isValid())
+                setPadColors (g, targets, c);
+        });
+    });
+}
+
 void MainWindow::fillKitMenu (QMenu* menu)
 {
     menu->clear();
@@ -277,6 +325,8 @@ void MainWindow::loadKit (const QString& folder)
         state.synth[i] = filled ? -1 : 0;                // pad sans fichier : vide (pas de son de synthese)
         state.playMode[i] = session::State::OneShot;     // une batterie joue jusqu'au bout
         state.soundLabel[i].clear();                     // le nom du fichier s'affiche
+        if (! filled)
+            state.soundColor[i] = QColor();              // V6y13 : pad vide : couleur du groupe
         state.loopStart[i] = 0.0f;                       // zone et sens : ceux de l'ancien sample
         state.loopEnd[i] = 1.0f;
         state.soundReverse[i] = false;
@@ -733,6 +783,7 @@ MainWindow::SoundCopy MainWindow::takeSound (int g, int p) const
         s.cuts[w] = state.cutMask[i][w];
     }
     s.label = state.soundLabel[i];                   // V6r
+    s.color = state.soundColor[i];                   // V6y13
     s.arp = state.soundArp[i];                       // V6s
     return s;
 }
@@ -760,6 +811,7 @@ void MainWindow::putSound (int g, int p, const SoundCopy& s)
         state.cutMask[i][w] = s.cuts[w];
     }
     state.soundLabel[i] = s.label;                   // V6r
+    state.soundColor[i] = s.color;                   // V6y13 : la couleur suit le son
     state.soundArp[i] = s.arp;                       // V6s : l'Arp suit le son
     noteRepeat->setArp ((int) i, s.arp);
 }
@@ -1468,6 +1520,8 @@ bool MainWindow::exportGroupTo (const QString& path, bool copy)
             sd["arp"] = soundArpToJson (s.arp);
         if (! s.label.isEmpty())                      // V6u1 : nom donne au son (V6r), relu a l'import
             sd["label"] = s.label;
+        if (s.color.isValid())                        // V6y13
+            sd["color"] = s.color.name();
         if (! s.sample.isEmpty())
         {
             QString where = s.sample;
@@ -1582,6 +1636,7 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
             return out.simplified().left (kSoundLabelMax).trimmed();
         };
         s.label = sd.contains ("label") ? clean (sd["label"].toString()) : QString();
+        s.color = session::colorFrom (sd["color"].toString());   // V6y13
         putSound (g, p, s);
         if (! sd.contains ("label"))
         {

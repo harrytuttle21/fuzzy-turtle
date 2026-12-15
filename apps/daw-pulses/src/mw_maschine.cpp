@@ -798,7 +798,7 @@ void MainWindow::setupMaschine()
                 l.setPad (p, kLoopSpHue, spPhase ? fc::Shade::Bright : fc::Shade::Dim);
                 continue;
             }
-            l.setPad (p, hue, tag == 'M' || tag == 'm' || ! state.hasInstrument[(size_t) state.index (g, p)] ? fc::Shade::Off
+            l.setPad (p, state.padHue (g, p), tag == 'M' || tag == 'm' || ! state.hasInstrument[(size_t) state.index (g, p)] ? fc::Shade::Off
                               : p == state.sound || tag == 'S' ? fc::Shade::Bright : fc::Shade::Dim);
         }
         const int bank = g / 8 * 8;
@@ -869,8 +869,9 @@ void MainWindow::setupMaschine()
         {
             const int x = 8 + (p - 1) % 4 * 118, y = 34 + (3 - (p - 1) / 4) * 58;
             const bool chosen = p == state.sound;
-            left.fillRect (x, y, 110, 50, chosen ? rgb (acc) : fc::Rgb { 26, 26, 34 });
-            left.frameRect (x, y, 110, 50, rgb (acc.darker (150)));
+            const QColor own = padKeyboard ? acc : state.padColor (state.group, p);   // V6y13 : couleur du pad
+            left.fillRect (x, y, 110, 50, chosen ? rgb (own) : fc::Rgb { 26, 26, 34 });
+            left.frameRect (x, y, 110, 50, rgb (own.darker (150)));
             // Numero du pad petit, en haut a gauche (gris) ; nom du sample centre, sur 2 lignes s'il le faut
             const fc::Rgb ink = chosen ? fc::kBlack : fc::kWhite;
             left.text (x + 3, y + 2, QString ("%1").arg (p, 2, 10, QChar ('0')).toStdString(),

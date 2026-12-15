@@ -3,6 +3,7 @@
 // Licence : GPLv3.
 #pragma once
 #include <QColor>
+#include <QRegularExpression>
 #include <QString>
 #include <QUrl>
 #include <QList>
@@ -70,6 +71,30 @@ inline QColor groupColor (int g)
 {
     const QColor& c = customGroupColors()[(size_t) (g & 15)];
     return c.isValid() ? c : factoryGroupColor (g);
+}
+
+// V6y13 : « #rrggbb » du projet -> couleur (vide ou illisible : non valide)
+inline QColor colorFrom (const QString& text)
+{
+    static const QRegularExpression hex ("^#[0-9a-fA-F]{6}$");
+    return hex.match (text).hasMatch() ? QColor (text) : QColor();
+}
+
+// V6y13 : teinte de la palette NI (0-15) la plus proche d'une couleur de pad, d'apres les teintes calibrees
+// du pilote (HUE_RGB de mk3_live.py) ; les couleurs d'usine donnent la lumiere de leur groupe. Gris : blanc (16).
+inline int soundHueOf (const QColor& c)
+{
+    static constexpr std::array<int, 16> angle { 351, 3, 23, 33, 42, 49, 170, 154, 193, 222, 240, 250, 256, 302, 330, 346 };
+    if (c.hsvSaturation() < 40)
+        return 16;
+    int best = 0, dist = 999;
+    for (int i = 0; i < 16; ++i)
+        if (const int d = std::abs (c.hsvHue() - angle[(size_t) i]); std::min (d, 360 - d) < dist)
+        {
+            dist = std::min (d, 360 - d);
+            best = i;
+        }
+    return best;
 }
 
 // Hauteur par defaut d'un son : 1-4 batterie (C4), 5-16 C mineur pentatonique des C3
@@ -297,6 +322,10 @@ struct State
 
     // Sample de chaque son (chemin du fichier ; vide = son de synthese). Interface seulement.
     std::array<QString, kGroups * 16> samples;
+    // V6y13 : couleur donnee au son (non valide = celle du groupe) ; elle suit le son (copier, deplacer)
+    std::array<QColor, kGroups * 16> soundColor;
+    QColor padColor (int g, int sound) const { const QColor& c = soundColor[(size_t) index (g, sound)]; return c.isValid() ? c : groupColor (g); }
+    int padHue (int g, int sound) const { const QColor& c = soundColor[(size_t) index (g, sound)]; return c.isValid() ? soundHueOf (c) : groupHue (g); }
     std::array<QString, kGroups * 16> soundLabel;    // V6r : nom donne au son (vide = nom automatique), 16 lettres max
 
     // Comment joue chaque son : One-shot (va au bout), Gate (s'arrete au relachement),
@@ -391,6 +420,7 @@ struct State
     }
     void resetSoundSettings (size_t i)
     {
+        soundColor[i] = QColor();                    // V6y13 : couleur du groupe
         soundLabel[i].clear();                       // V6r : pad vide / son par defaut : nom automatique
         soundArp[i] = {};                            // V6s : pas d'arpege
         soundVolume[i] = 100;

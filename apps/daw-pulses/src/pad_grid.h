@@ -19,6 +19,8 @@ public:
     explicit PadGrid (QWidget* parent = nullptr);
 
     void setColor (const QColor& c) { color = c; update(); }
+    // V6y13 : couleur propre a chaque pad (non valide = celle du groupe)
+    void setPadColors (const std::array<QColor, 16>& c) { if (c != padColors) { padColors = c; update(); } }
     // Loop SP : pads dont la boucle tourne (cadre qui clignote, mot LOOP)
     void setLatched (const std::array<bool, 16>& on) { latched = on; update(); }
     // V6y9 : mode de boucle du son de chaque pad : 'L' Loop (LOOP bleu), 'P' Loop SP (SP vert), 0 aucun
@@ -79,6 +81,7 @@ private:
     QRectF soloMuteRect (int pad) const;             // V6y9 : place de M / S (loin du numero)
 
     QColor color { 252, 95, 0 };
+    std::array<QColor, 16> padColors;                // V6y13
 
     std::array<bool, 16> latched {};
     std::array<char, 16> loops {};                   // V6y9

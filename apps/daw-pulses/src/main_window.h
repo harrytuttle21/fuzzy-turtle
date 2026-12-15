@@ -316,6 +316,7 @@ private:
         int poly = 4;
         std::array<std::uint64_t, 4> links {}, cuts {};   // sons lies et coupures (suivent le son)
         QString label;                               // V6r : nom donne au son (suit le son)
+        QColor color;                                // V6y13 : couleur donnee au son (suit le son)
         session::SoundArp arp;                       // V6s : arpege du son (suit le son)
     };
     void remapSoundRefs (int from, int to, bool swap);   // deplacer / echanger : les liens des autres suivent
@@ -875,6 +876,9 @@ private:
     // V6y11 : kits du pilote (un dossier = jusqu'a 16 fichiers audio, par ordre de nom)
     static QStringList kitFiles (const QString& folder);
     static QStringList listKits();                   // dossiers : prototypes/kits, puis ~/Music/Fuzzy Kits
+    // V6y13 : couleur des pads (clic droit > Pad Color) ; couleur non valide = celle du groupe
+    void fillColorMenu (QMenu* menu, const QList<int>& targets);
+    void setPadColors (int group, const QList<int>& targets, const QColor& c);
     void fillKitMenu (QMenu* menu);
     void loadKit (const QString& folder);            // sur les 16 pads du groupe choisi
     QString padName (int group, int sound) const;

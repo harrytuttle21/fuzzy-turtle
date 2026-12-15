@@ -103,15 +103,17 @@ void PadGrid::paintEvent (QPaintEvent*)
     {
         const QRectF r = padRect (pad);
         const bool hit = down[(size_t) pad - 1];
+        const QColor& own = padColors[(size_t) pad - 1];  // V6y13
+        const QColor base = own.isValid() ? own : color;
         const char tag = tags[(size_t) pad - 1];          // 'M' coupe, 'S' solo, 'm' hors solo
         const bool silent = tag == 'M' || tag == 'm';
-        QColor fill = hit ? color : color.darker (pad == selected ? 260 : 420);
+        QColor fill = hit ? base : base.darker (pad == selected ? 260 : 420);
         if (silent && ! hit)
             fill = QColor (34, 34, 38);                   // son coupe : gris
         if (empty[(size_t) pad - 1] && ! hit)
             fill = QColor (22, 22, 26);                   // son vide : presque noir
         g.setPen (pad == dropPad ? QPen (Qt::white, 2, Qt::DashLine)
-                  : pad == selected ? QPen (Qt::white, 2) : QPen (color.darker (200), 1));
+                  : pad == selected ? QPen (Qt::white, 2) : QPen (base.darker (200), 1));
         g.setBrush (fill);
         g.drawRoundedRect (r, 8, 8);
         if (chosen.contains (pad))                   // pad choisi : cadre orange en plus

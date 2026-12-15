@@ -908,6 +908,8 @@ void MainWindow::connectPadsAndKeys()
         auto* renameAction = menu.addAction (tr ("Rename Sound..."));
         renameAction->setEnabled (! many);
         connect (renameAction, &QAction::triggered, this, [this, g, pad] { renameSound (g, pad); });
+        auto* colorMenu = menu.addMenu (many ? tr ("Pad Color (%1 pads)").arg (targets.size()) : tr ("Pad Color"));   // V6y13
+        fillColorMenu (colorMenu, targets);
         auto* editLoopAction = menu.addAction (tr ("Edit Loop..."));
         editLoopAction->setEnabled (! state.samples[i].isEmpty() && ! many);
         menu.addSeparator();
@@ -1011,6 +1013,7 @@ void MainWindow::connectPadsAndKeys()
                 state.synth[k] = chosen == emptyPad ? 0 : -1;   // 0 = aucun instrument (« None » du pilote)
                 state.samples[k].clear();
                 state.soundLabel[k].clear();             // V6r : nom automatique
+                state.soundColor[k] = QColor();          // V6y13 : couleur du groupe
                 state.soundArp[k] = {};                  // V6s : pas d'Arp
                 noteRepeat->setArp ((int) k, {});
             }
