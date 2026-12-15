@@ -10,6 +10,8 @@ class QTabWidget;
 
 bool fxTailsRingOut();                            // V6u : reglage FX tails (Ring out par defaut)
 
+bool keepLoopsOnOpen();                           // V6y11 : boucles gardees quand un projet s'ouvre (non par defaut)
+
 class SettingsDialog : public QDialog
 {
     Q_OBJECT
@@ -30,6 +32,7 @@ private:
     QComboBox* rate = nullptr;
     QComboBox* buffer = nullptr;
     QComboBox* fxTails = nullptr;                 // V6u : FX tails Ring out / Cut
+    QComboBox* projectLoops = nullptr;            // V6y11 : Stop / Keep playing
     QLabel* info = nullptr;
     QTabWidget* tabs = nullptr;
 };

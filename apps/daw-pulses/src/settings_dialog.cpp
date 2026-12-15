@@ -63,6 +63,18 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
         engine.setFxTails (i == 0);
     });
     form->addRow (tr ("FX tails"), fxTails);
+    // V6y11 : boucles (Loop SP, Audio SP) encore en marche quand on ouvre un projet ou un nouveau
+    projectLoops = new QComboBox;
+    projectLoops->setObjectName ("projectLoops");
+    projectLoops->addItems ({ tr ("Stop"), tr ("Keep playing") });
+    projectLoops->setMinimumWidth (140);
+    projectLoops->setCurrentIndex (keepLoopsOnOpen() ? 1 : 0);
+    projectLoops->setToolTip (tr ("When a project opens (Open, Open Recent, New):\n"
+                                  "Stop = every sound is cut.\n"
+                                  "Keep playing = running SP loops go on, for a transition; STOP or PANIC stops them.\n"
+                                  "(a loop played by a plugin can stop: its plugin is replaced)"));
+    connect (projectLoops, &QComboBox::activated, this, [] (int i) { QSettings().setValue ("audio/keepLoops", i == 1); });
+    form->addRow (tr ("Loops when a project opens"), projectLoops);
     tabs->addTab (audioPage, tr ("Audio"));
 
     // Les autres pages (General, Layout, Colors, Keys, MIDI, Hardware) : ajoutees par la fenetre principale
@@ -82,6 +94,11 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
 bool fxTailsRingOut()
 {
     return QSettings().value ("audio/fxTails", true).toBool();
+}
+
+bool keepLoopsOnOpen()
+{
+    return QSettings().value ("audio/keepLoops", false).toBool();
 }
 
 void SettingsDialog::refresh()

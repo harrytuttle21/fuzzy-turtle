@@ -606,6 +606,12 @@ private:
     void restartPressed();
     void stopSpLoops();                              // Loop SP : tout arreter
     void refreshSpLoops();
+    // V6y11 : boucles qui continuent apres l'ouverture d'un projet (Settings > Audio : Keep playing) :
+    // elles n'ont plus de pad dans le nouveau projet ; STOP, PANIC ou Shift + MUTE les arretent
+    struct KeptLoop { int sound = 0, note = -1, group = 0; };   // note -1 : son lie (coupe)
+    std::vector<KeptLoop> keptLoops;
+    void loopsBeforeProject();                       // avant de remplacer le projet : couper ou garder
+    void stopKeptLoops();
     void cutAllSounds();                             // Shift + MUTE de la Maschine
     void panicPressed();                             // V6y10 : bouton PANIC
     std::array<char, 16> padLoopKinds() const;       // V6y9 : LOOP / SP sur les pads                           // pads en boucle : clignotement
@@ -866,6 +872,11 @@ private:
     void syncSamples (bool all = false);
     void refreshInstruments();                       // V6s1b : hasInstrument (instrument ou MIDI OUT)
     void loadSampleDialog (int pad);
+    // V6y11 : kits du pilote (un dossier = jusqu'a 16 fichiers audio, par ordre de nom)
+    static QStringList kitFiles (const QString& folder);
+    static QStringList listKits();                   // dossiers : prototypes/kits, puis ~/Music/Fuzzy Kits
+    void fillKitMenu (QMenu* menu);
+    void loadKit (const QString& folder);            // sur les 16 pads du groupe choisi
     QString padName (int group, int sound) const;
     static constexpr int kSoundLabelMax = 16;        // V6r
     void renameSound (int group, int pad);           // V6r : « Rename Sound... »    // nom du fichier, sinon nom du son

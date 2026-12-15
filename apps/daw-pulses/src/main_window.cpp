@@ -3293,6 +3293,7 @@ void MainWindow::stopPressed()
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
     const bool doubleStop = now - lastStopMs < 1500;
     lastStopMs = doubleStop ? 0 : now;
+    stopKeptLoops();                                 // V6y11 : boucles gardees du projet d'avant
     // Song : Stop = pause (Play reprend au meme endroit ; RESTART = debut) ; Patterns : arret
     if (sequencer.songMode() && ! sequencer.song().empty())
     {
@@ -3328,6 +3329,45 @@ void MainWindow::stopPressed()
     backToPatternCursor();
     stopSpLoops();
     engine->panic();
+}
+
+// V6y11 : un projet s'ouvre (ou New) : avant, les boucles continuaient sans pad pour les arreter
+void MainWindow::loopsBeforeProject()
+{
+    if (! maschine || ! pads)                        // projet du demarrage : rien ne joue encore
+        return;
+    if (! keepLoopsOnOpen())
+    {
+        stopSpLoops();
+        cutAllSounds();
+        return;
+    }
+    const size_t before = keptLoops.size();
+    for (auto it = spKeys.cbegin(); it != spKeys.cend(); ++it)   // notes du clavier en boucle
+    {
+        keptLoops.push_back ({ it->sound, it->sent, it->group });
+        if (keyboardView)
+            keyboardView->setActive (it.key() % 128, false);
+    }
+    spKeys.clear();
+    for (int i = 0; i < session::kGroups * 16; ++i)
+        if (state.spLatched[(size_t) i].exchange (false))
+        {
+            keptLoops.push_back ({ i % 16 + 1, state.spNote[(size_t) i], i / 16 });
+            for (int j = 0; j < session::kGroups * 16; ++j)   // et ses sons lies
+                if (session::State::hasBit (state.linkMask[(size_t) i], j))
+                    keptLoops.push_back ({ j % 16 + 1, -1, j / 16 });
+        }
+    refreshSpLoops();
+    if (keptLoops.size() > before)
+        toast ("LOOP KEPT: STOP OR PANIC = CUT");
+}
+
+void MainWindow::stopKeptLoops()
+{
+    for (const KeptLoop& k : keptLoops)
+        k.note < 0 ? engine->cut (k.sound, k.group) : engine->noteOff (k.sound, k.note, k.group);
+    keptLoops.clear();
 }
 
 void MainWindow::stopSpLoops()

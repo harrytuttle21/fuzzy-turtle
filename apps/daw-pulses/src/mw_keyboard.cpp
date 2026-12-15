@@ -915,6 +915,8 @@ void MainWindow::connectPadsAndKeys()
         load->setEnabled (! many);
         auto* loadPlugin = menu.addAction (tr ("Load Instrument Plugin..."));   // VST3 / AU
         loadPlugin->setEnabled (! many);
+        auto* kitMenu = menu.addMenu (tr ("Load Kit (16 pads of %1)").arg (groupName (g)));   // V6y11
+        connect (kitMenu, &QMenu::aboutToShow, this, [this, kitMenu] { fillKitMenu (kitMenu); });
         auto* pluginWindow = menu.addAction (tr ("Open Plugin Window"));
         pluginWindow->setEnabled (! many && plugins::isPluginSound (state.samples[i]));
         // Copier / couper / coller les sons (aussi vers un autre groupe)

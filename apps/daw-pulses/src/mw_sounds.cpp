@@ -199,6 +199,94 @@ void MainWindow::loadSampleDialog (int pad)
     selectSound (pad);
 }
 
+// --- V6y11 : kits de batterie du pilote : un dossier = un kit, fichiers par ordre de nom ---------
+QStringList MainWindow::kitFiles (const QString& folder)
+{
+    static const QStringList exts { "wav", "aif", "aiff", "flac", "ogg", "mp3", "m4a" };   // comme le pilote
+    QStringList out;
+    for (const QFileInfo& f : QDir (folder).entryInfoList (QDir::Files))
+        if (exts.contains (f.suffix().toLower()) && ! f.fileName().startsWith ('.'))
+            out << f.absoluteFilePath();
+    std::sort (out.begin(), out.end(), [] (const QString& a, const QString& b)
+               { return QFileInfo (a).fileName().toLower() < QFileInfo (b).fileName().toLower(); });
+    return out.mid (0, 16);
+}
+
+QStringList MainWindow::listKits()
+{
+    QStringList bases;
+    QDir up (QCoreApplication::applicationDirPath());   // l'appli est dans le depot : on remonte
+    for (int i = 0; i < 10; ++i)
+    {
+        if (QDir (up.filePath ("prototypes/kits")).exists())
+        {
+            bases << QDir::cleanPath (up.filePath ("prototypes/kits"));
+            break;
+        }
+        if (! up.cdUp())
+            break;
+    }
+    bases << QDir::homePath() + "/Music/Fuzzy Kits";
+    QStringList kits;
+    for (const QString& base : bases)
+        for (const QFileInfo& d : QDir (base).entryInfoList (QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase))
+            if (! kitFiles (d.absoluteFilePath()).isEmpty())
+                kits << d.absoluteFilePath();
+    return kits;
+}
+
+void MainWindow::fillKitMenu (QMenu* menu)
+{
+    menu->clear();
+    const QStringList kits = listKits();
+    for (const QString& k : kits)
+        menu->addAction (QFileInfo (k).fileName().replace ("&", "&&"), this, [this, k] { loadKit (k); });
+    if (kits.isEmpty())
+        menu->addAction (tr ("(no kit in Music/Fuzzy Kits)"))->setEnabled (false);
+    menu->addSeparator();
+    menu->addAction (tr ("Other Folder..."), this, [this]   // un dossier de samples ailleurs (disque externe)
+    {
+        QTimer::singleShot (0, this, [this]              // apres la fermeture du menu
+        {
+            const QString dir = QFileDialog::getExistingDirectory (this, tr ("Load Kit: choose a folder of samples"), sampleStartDir ("sampleDir"));
+            if (! dir.isEmpty())
+                loadKit (dir);
+        });
+    });
+}
+
+void MainWindow::loadKit (const QString& folder)
+{
+    const QStringList files = kitFiles (folder);
+    const QString name = QFileInfo (folder).fileName();
+    if (files.isEmpty())
+    {
+        QMessageBox::information (this, tr ("Load Kit"), tr ("No audio file in this folder:\n%1").arg (folder));
+        return;
+    }
+    const int g = state.group;
+    std::vector<std::pair<int, int>> all;
+    for (int p = 1; p <= 16; ++p)
+        all.push_back ({ g, p });
+    rememberSounds (all, {}, tr ("Load kit"));
+    for (int p = 1; p <= 16; ++p)
+    {
+        const size_t i = (size_t) session::State::index (g, p);
+        const bool filled = p <= files.size();
+        state.samples[i] = filled ? files[p - 1] : QString();
+        state.synth[i] = filled ? -1 : 0;                // pad sans fichier : vide (pas de son de synthese)
+        state.playMode[i] = session::State::OneShot;     // une batterie joue jusqu'au bout
+        state.soundLabel[i].clear();                     // le nom du fichier s'affiche
+        state.loopStart[i] = 0.0f;                       // zone et sens : ceux de l'ancien sample
+        state.loopEnd[i] = 1.0f;
+        state.soundReverse[i] = false;
+    }
+    refreshSpLoops();                                    // une boucle SP de ce groupe s'arrete
+    syncSamples();
+    refreshAll();
+    toast (QString ("KIT %1: %2 PADS").arg (name.toUpper()).arg (files.size()));
+}
+
 void MainWindow::editLoop (int pad)
 {
     LoopDialog dialog (*engine, state, state.group, pad, padName (state.group, pad), groupColor (state.group), this);

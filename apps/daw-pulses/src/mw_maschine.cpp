@@ -87,6 +87,7 @@ void MainWindow::cutAllSounds()
         r = false;
     arpKeys.clear();
     engine->panic();                                 // tous les sons se coupent
+    keptLoops.clear();                               // V6y11 : celles du projet d'avant aussi
     for (auto& l : state.spLatched)                  // boucles SP comprises
         l = false;
     refreshSpLoops();

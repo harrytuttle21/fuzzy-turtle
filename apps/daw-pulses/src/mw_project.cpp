@@ -39,6 +39,7 @@ void MainWindow::newProject()
     if (! maybeSave())
         return;
     transport->stop();
+    loopsBeforeProject();                            // V6y11
     project.reset();
     sequencer.reset();                               // patterns, scenes : tout repart de zero
     if (songsRefresh)
@@ -118,6 +119,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
         return false;
     }
     transport->stop();
+    loopsBeforeProject();                            // V6y11 : couper les boucles, ou les garder
     project = loaded;
     int bpm = 120;
     project.toApp (sequencer, state, bpm);
