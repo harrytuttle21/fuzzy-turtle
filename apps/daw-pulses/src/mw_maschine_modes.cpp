@@ -141,7 +141,7 @@ void MainWindow::startModeBlink()
         });
     }
     modeBlink = true;
-    modeBlinkTimer->start (250);
+    modeBlinkTimer->start (500);                     // RC4a3 : plus lent (avant : 250)
 }
 
 void MainWindow::modePatternPad (int index)

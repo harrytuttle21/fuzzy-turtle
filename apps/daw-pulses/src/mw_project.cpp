@@ -163,6 +163,10 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     rememberRecent (project.file);   // dernier projet + File > Open Recent
     if (projectLabel)
         projectChanged();
+    if (missingDialog)
+        missingDialog->close();                      // la liste de l'ancien projet
+    if (! quiet)                                     // RC4b : fichiers introuvables : proposer de les chercher
+        QTimer::singleShot (0, this, [this] { offerMissingFiles (false); });
     return true;
 }
 
@@ -675,6 +679,8 @@ void MainWindow::openStartProject()
         project.fromApp (sequencer, state, bpmBox->value());
         project.markSaved();
     }
+    else
+        QTimer::singleShot (900, this, [this] { offerMissingFiles (false); });   // RC4b : fenetre deja affichee
     projectTimer.setInterval (500);
     connect (&projectTimer, &QTimer::timeout, this, [this]
     {

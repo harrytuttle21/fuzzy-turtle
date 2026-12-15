@@ -691,6 +691,21 @@ private:
     QToolBar* patternsToolBar = nullptr;
     std::atomic<bool> patternHeld { false }, sceneHeld { false };   // Maschine : PATTERN / SCENE tenus
     bool holdUsed = false;                           // un pad a ete tape pendant l'appui
+    // RC4b : fichiers introuvables du projet (mw_missing.cpp)
+    struct MissingFile
+    {
+        QString path;                                // l'ancien chemin
+        QStringList where;                           // qui s'en sert (« A 01 », « Multi Audio: Voice »...)
+        QString found;                               // le nouveau (vide : toujours introuvable)
+        bool several = false;                        // d'autres fichiers ont le meme nom : a verifier
+    };
+    QList<MissingFile> missingFiles() const;
+    static int sameEnd (const QString& a, const QString& b);
+    static int searchMissing (QList<MissingFile>& list, const QString& folder, const std::function<bool (int files)>& keepGoing = {});
+    static void locateMissing (QList<MissingFile>& list, int index, const QString& file);
+    int applyFound (const QList<MissingFile>& list);
+    void offerMissingFiles (bool asked);             // asked : demande par le menu (le dit si rien ne manque)
+    QPointer<QDialog> missingDialog;
     // RC4a : modes PATTERN et SCENE de la Maschine (mw_maschine_modes.cpp)
     enum MaschineMode { ModeNone, ModePattern, ModeScene };
     std::atomic<int> maschineMode { ModeNone };      // lu aussi par la tache des pads

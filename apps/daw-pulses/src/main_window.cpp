@@ -322,6 +322,7 @@ void MainWindow::buildMenus()
     addFile (tr ("Save"), QKeySequence::Save, [this] { saveProject(); });
     addFile (tr ("Save As..."), QKeySequence::SaveAs, [this] { saveProjectAs(); });
     fileMenu->addAction (tr ("Save With Samples..."), this, [this] { saveProjectAs (true); });
+    fileMenu->addAction (tr ("Find Missing Files..."), this, [this] { offerMissingFiles (true); });   // RC4b
     fileMenu->addSeparator();
     fileMenu->addAction (tr ("Export Group..."), this, [this] { exportGroup(); });   // un groupe entier dans un fichier
     fileMenu->addAction (tr ("Export Audio..."), this, [this] { exportAudio(); });   // V6j : le morceau en WAV
@@ -535,7 +536,7 @@ void MainWindow::connectTransport()
         rollTracker->setPlayRow (local);
         stepView->setPlayRow (local);
         stepPlayRow = local;                         // lot 4 : mode STEP de la Maschine
-        modeBlink = r % 4 < 2;                       // RC4a2 : blanc sur le temps, couleur ensuite
+        modeBlink = r % 8 < 4;                       // RC4a3 : blanc un temps, sa couleur le temps suivant
         if ((stepMode || maschineMode != ModeNone) && maschine)   // RC4a : modes PATTERN / SCENE aussi
         {
             maschine->updateLights();
@@ -2511,22 +2512,39 @@ void MainWindow::applyView (const QString& name)
 {
     if (kBuiltInViews.contains (name))
     {
-        restoreState (defaultLayout, kLayoutVersion);
+        // RC4a3 : vues d'apres les captures du 15/12. Default : Piano Roll, Keyboard et Pads (ou la disposition
+        // enregistree par « Save as Default », telle quelle). Live et Mix partent toujours de la vue d'usine :
+        // barre PATTERNS / SCENES, Mixer en bas a la place du clavier, Songs (Live) ou Mix Sounds (Mix) en haut
+        const bool own = name == "Default" && QSettings().contains ("layout/default");
+        restoreState (own ? defaultLayout : factoryLayout, kLayoutVersion);
         placeTracker();
+        if (name != "Default")
+        {
+            patternsToolBar->show();
+            tabifyDockWidget (keysTabDock, mixerDock);   // en bas : Mixer, Sound, Repeat
+            tabifyDockWidget (mixerDock, soundDock);
+            tabifyDockWidget (soundDock, arpDock);
+            keysTabDock->hide();
+            mixerDock->show();
+            mixerDock->raise();
+            auto* front = name == "Live" ? songDock : soundMixDock;
+            front->show();
+            front->raise();
+            QTimer::singleShot (60, this, [this]         // Mixer assez haut pour ses 4 effets
+            {
+                const int both = soundMixDock->height() + mixerDock->height();
+                auto* area = qobject_cast<QScrollArea*> (mixerDock->widget());
+                const int need = (area && area->widget() ? area->widget()->minimumSizeHint().height() : 330) + mixerDock->height() - mixerDock->widget()->height() + 6;
+                const int low = std::min (both * 56 / 100, need);
+                resizeDocks ({ songDock, mixerDock }, { both - low, low }, Qt::Vertical);
+            });
+        }
+        else if (! own)
+        {
+            showLeftTab (2);
+            keysTabDock->raise();
+        }
         QTimer::singleShot (50, this, [this] { fixSeparators(); });
-        if (name == "Live")                          // jouer : pattern, pads, groupes (sans clavier)
-        {
-            keysTabDock->hide();
-            showLeftTab (1);
-        }
-        else if (name == "Mix")                      // mixer : mixeur en grand, groupes
-        {
-            padsDock->hide();
-            keysTabDock->hide();
-            showLeftTab (0);
-        }
-        else
-            showLeftTab (1);
     }
     else
     {
