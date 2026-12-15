@@ -37,7 +37,8 @@ public:
     static QString relativePath (const QString& path, const QString& folder);
     static QString absolutePath (const QString& path, const QString& folder);
     static QString folderFor (const QString& projectsDir, const QString& name);
-    static QString defaultDir();                      // projets du prototype, sinon ~/Documents
+    static QString defaultDir();                      // RC1 : ~/Documents/Fuzzy Projects
+    static QString repoDir();                         // anciens projets (depot, partages avec le pilote) ; vide si absents
     // Une case de pattern en JSON ([ligne, piste, note(s), velocite, duree, decalage]) : aussi
     // pour les fichiers de groupe (.fzgroup)
     static QJsonArray cellToJson (int row, int track, const seq::Cell& c);

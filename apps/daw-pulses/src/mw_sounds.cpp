@@ -212,6 +212,32 @@ QStringList MainWindow::kitFiles (const QString& folder)
     return out.mid (0, 16);
 }
 
+QString MainWindow::bundledKitsDir()
+{
+    const QDir dir (QCoreApplication::applicationDirPath());
+    for (const char* inside : { "../Resources/kits", "kits" })
+        if (const QString own = QDir::cleanPath (dir.filePath (inside)); QDir (own).exists())
+            return own;
+    return QStringLiteral ("/nonexistent");
+}
+
+// Un kit range dans l'appli est copie une fois dans les donnees de l'utilisateur : les projets y pointent,
+// ils ne perdent pas leurs sons si l'appli est deplacee, remplacee ou effacee
+QString MainWindow::stableKit (const QString& folder)
+{
+    const QString own = bundledKitsDir() + "/";
+    if (! folder.startsWith (own))
+        return folder;
+    const QString target = QStandardPaths::writableLocation (QStandardPaths::GenericDataLocation)
+                         + "/Fuzzy Turtle Software/kits/" + folder.mid (own.size());
+    if (! QDir().mkpath (target))
+        return folder;
+    for (const QString& f : kitFiles (folder))
+        if (const QString copy = target + "/" + QFileInfo (f).fileName(); ! QFile::exists (copy) && ! QFile::copy (f, copy))
+            return folder;
+    return target;
+}
+
 QStringList MainWindow::listKits()
 {
     QStringList bases;
@@ -226,6 +252,8 @@ QStringList MainWindow::listKits()
         if (! up.cdUp())
             break;
     }
+    if (bases.isEmpty())                             // RC1 : appli hors du depot : le kit range dedans
+        bases << bundledKitsDir();
     bases << QDir::homePath() + "/Music/Fuzzy Kits";
     QStringList kits;
     for (const QString& base : bases)
@@ -303,8 +331,9 @@ void MainWindow::fillKitMenu (QMenu* menu)
     });
 }
 
-void MainWindow::loadKit (const QString& folder)
+void MainWindow::loadKit (const QString& chosen)
 {
+    const QString folder = stableKit (chosen);       // RC1
     const QStringList files = kitFiles (folder);
     const QString name = QFileInfo (folder).fileName();
     if (files.isEmpty())
@@ -1864,8 +1893,8 @@ void MainWindow::scanPlugins (std::function<void (const QString&)> progress, std
     const QString program = EngineLink::findEngine();
     if (program.isEmpty())
     {
-        done (tr ("The sound engine (fuzzy_pad_sound) was not found: is it compiled? "
-                  "(cmake --build prototypes/pad-sound/build)"));
+        done (tr ("The audio engine was not found in the app: build DAW Pulses again "
+                  "(cmake --build apps/daw-pulses/build)"));
         return;
     }
     QDir().mkpath (QFileInfo (plugins::listFile()).absolutePath());

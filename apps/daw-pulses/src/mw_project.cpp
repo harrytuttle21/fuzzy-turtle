@@ -7,6 +7,14 @@ QString MainWindow::projectsDir() const
     return QSettings().value ("projectsDir", Project::defaultDir()).toString();
 }
 
+// RC1 : tant que le dossier des projets n'en contient aucun, File > Open s'ouvre sur les anciens (depot)
+QString MainWindow::openStartDir() const
+{
+    const QString dir = projectsDir(), old = Project::repoDir();
+    const bool any = ! QDir (dir).entryList ({ "*.fuzzy" }, QDir::Dirs | QDir::NoDotAndDotDot).isEmpty();
+    return any || old.isEmpty() ? dir : old;
+}
+
 void MainWindow::updateTitle()
 {
     setWindowTitle (QString ("%1%2 — Fuzzy John DAW Pulses").arg (project.name, projectModified ? " *" : ""));
@@ -101,7 +109,7 @@ void MainWindow::openProject()
     // Un projet = un dossier NOM.fuzzy ; on choisit le project.json qu'il contient
     QDir().mkpath (projectsDir());
     const QString path = QFileDialog::getOpenFileName (this, tr ("Open Project (choose project.json in a .fuzzy folder)"),
-                                                       projectsDir(), tr ("Fuzzy project (project.json)"));
+                                                       openStartDir(), tr ("Fuzzy project (project.json)"));
     if (! path.isEmpty())
         openProjectFile (path);
 }
@@ -641,6 +649,7 @@ void MainWindow::fillRecentMenu (QMenu* menu)
 // R1 : projet au demarrage (le dernier ouvert) et « * » dans le titre
 void MainWindow::openStartProject()
 {
+    Project::repoDir();                              // RC1 : retenir ou sont les anciens projets
     QSettings settings;
     // --- projet : le dernier ouvert revient au demarrage ; « * » dans le titre si modifie
     // (Settings > General : on peut demander de partir d'un projet vide)

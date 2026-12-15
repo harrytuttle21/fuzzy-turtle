@@ -3,7 +3,8 @@
 Licence : GPLv3. Premiere vraie fenetre de DAW Pulses sur l'ordinateur. Elle reprend :
 
 - `libs/fuzzy-control` : la Maschine MK3 / Maschine+ (pads, lumieres, ecrans), en mode partage, sans sudo ;
-- `prototypes/pad-sound` : le moteur audio JUCE, demarre automatiquement et pilote en OSC
+- `prototypes/pad-sound` : le moteur audio JUCE, compile avec l'appli et range dedans (RC1, `Contents/Helpers`),
+  demarre automatiquement et pilote en OSC
   (ports 57390 / 57391, les memes que le prototype).
 
 ## Disposition (inspiree de la Maschine)
@@ -44,7 +45,8 @@ Une seule fois, Qt 6 avec Homebrew (libusb et hidapi sont deja la avec MacPorts)
 brew install qt
 ```
 
-Compiler (le moteur audio du prototype doit etre compile aussi : `prototypes/pad-sound/build`) :
+Compiler (le moteur audio est compile en meme temps et range dans l'appli ; la premiere fois, JUCE est
+telecharge ; `-DFUZZY_BUNDLE_ENGINE=OFF` : l'appli seule) :
 
 ```
 cd ~/Developer/fuzzy-turtle/apps/daw-pulses

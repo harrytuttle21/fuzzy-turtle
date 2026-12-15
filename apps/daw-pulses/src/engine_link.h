@@ -43,8 +43,8 @@ public:
     explicit EngineLink (QObject* parent = nullptr);
     ~EngineLink() override;
 
-    // Cherche le moteur : variable FUZZY_ENGINE, sinon prototypes/pad-sound/build/...
-    // en remontant depuis l'application. Chaine vide si introuvable.
+    // Cherche le moteur : variable FUZZY_ENGINE, sinon dans l'application (RC1), sinon
+    // prototypes/pad-sound/build/... en remontant depuis l'application. Chaine vide si introuvable.
     static QString findEngine();
 
     bool start (const QString& output = {});    // demarre le moteur (s'il n'est pas deja la)

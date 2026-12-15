@@ -3,7 +3,7 @@
 #
 # Utilise :
 #   - libs/fuzzy-control  : la Maschine MK3 / Maschine+ (pads, lumieres, ecrans)
-#   - prototypes/pad-sound : le moteur audio JUCE (programme a part, pilote en OSC)
+#   - prototypes/pad-sound : le moteur audio JUCE (programme a part, pilote en OSC), range dans l'appli (RC1)
 cmake_minimum_required(VERSION 3.22)
 project(FuzzyDawPulses VERSION 0.2.0 LANGUAGES CXX)
 
@@ -71,6 +71,33 @@ target_link_libraries(fuzzy-daw-pulses PRIVATE Qt6::Widgets Qt6::Network fuzzy_c
 target_include_directories(fuzzy-daw-pulses PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-core/include)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(fuzzy-daw-pulses PRIVATE -Wall -Wextra)
+endif()
+
+# RC1 : le moteur audio est compile avec l'appli puis range dedans (Mac : Contents/Helpers) ; l'appli peut
+# donc etre deplacee. Il reste un programme a part : un plugin qui plante ne ferme pas l'appli.
+# -DFUZZY_BUNDLE_ENGINE=OFF : l'appli seule (elle cherche alors le moteur dans le depot).
+option(FUZZY_BUNDLE_ENGINE "Compiler le moteur audio et le ranger dans l'application" ON)
+if(FUZZY_BUNDLE_ENGINE)
+    include(ProcessorCount)
+    ProcessorCount(FUZZY_JOBS)
+    if(FUZZY_JOBS LESS 1)
+        set(FUZZY_JOBS 2)
+    endif()
+    if(APPLE)
+        set(helpers "$<TARGET_BUNDLE_CONTENT_DIR:fuzzy-daw-pulses>/Helpers")
+        set(kits "$<TARGET_BUNDLE_CONTENT_DIR:fuzzy-daw-pulses>/Resources/kits")
+    else()
+        set(helpers "$<TARGET_FILE_DIR:fuzzy-daw-pulses>/helpers")
+        set(kits "$<TARGET_FILE_DIR:fuzzy-daw-pulses>/kits")
+    endif()
+    # (sans MAKEFLAGS : le moteur a son propre outil de compilation, make ou ninja)
+    add_custom_target(engine_in_app ALL
+        COMMAND ${CMAKE_COMMAND} -E env --unset=MAKEFLAGS --unset=MFLAGS --unset=MAKELEVEL
+                ${CMAKE_COMMAND} -DENGINE_SRC=${CMAKE_CURRENT_SOURCE_DIR}/../../prototypes/pad-sound "-DDEST=${helpers}"
+                -DKITS_SRC=${CMAKE_CURRENT_SOURCE_DIR}/../../prototypes/kits "-DKITS_DEST=${kits}" -DJOBS=${FUZZY_JOBS}
+                -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/bundle_engine.cmake
+        COMMENT "Audio engine" VERBATIM)
+    add_dependencies(engine_in_app fuzzy-daw-pulses)
 endif()
 
 # Version affichee dans About ; logo (About et icone) si resources/logo.png existe

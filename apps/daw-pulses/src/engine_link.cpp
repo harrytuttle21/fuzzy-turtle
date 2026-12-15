@@ -58,8 +58,11 @@ QString EngineLink::findEngine()
     const QString env = qEnvironmentVariable ("FUZZY_ENGINE");
     if (! env.isEmpty() && QFileInfo (env).isExecutable())
         return env;
-    // L'app est dans apps/daw-pulses/build/... (ou dans un .app) : on remonte jusqu'au depot.
     QDir dir (QCoreApplication::applicationDirPath());
+    for (const char* inside : { "../Helpers/fuzzy_pad_sound", "helpers/fuzzy_pad_sound" })   // RC1 : range dans l'appli (Mac, Linux)
+        if (const QString own = QDir::cleanPath (dir.filePath (inside)); QFileInfo (own).isExecutable())
+            return own;
+    // Sinon (appli compilee sans lui) : dans le depot, en remontant depuis l'appli
     for (int i = 0; i < 10; ++i)
     {
         const QString candidate = dir.filePath (kEngineRelative);
@@ -78,7 +81,7 @@ bool EngineLink::start (const QString& output)
     const QString program = findEngine();
     if (program.isEmpty())
     {
-        lastError = tr ("Audio engine not found: build prototypes/pad-sound (cmake --build build)");
+        lastError = tr ("Audio engine not found in the app: build DAW Pulses again (cmake --build apps/daw-pulses/build)");
         return false;
     }
     QStringList args { "--osc", "--quiet" };

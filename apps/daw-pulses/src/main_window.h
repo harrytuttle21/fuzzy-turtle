@@ -224,6 +224,7 @@ private:
     void saveViewAs();
     QByteArray defaultLayout, factoryLayout;                        // disposition par defaut (vue Default)
     QString projectsDir() const;
+    QString openStartDir() const;                    // RC1 : ou s'ouvre File > Open
     QWidget* buildKeyboardPanel();
     void applyTheme();
 
@@ -875,6 +876,8 @@ private:
     void loadSampleDialog (int pad);
     // V6y11 : kits du pilote (un dossier = jusqu'a 16 fichiers audio, par ordre de nom)
     static QStringList kitFiles (const QString& folder);
+    static QString bundledKitsDir();                 // RC1 : kits ranges dans l'appli
+    static QString stableKit (const QString& folder);
     static QStringList listKits();                   // dossiers : prototypes/kits, puis ~/Music/Fuzzy Kits
     // V6y13 : couleur des pads (clic droit > Pad Color) ; couleur non valide = celle du groupe
     void fillColorMenu (QMenu* menu, const QList<int>& targets);

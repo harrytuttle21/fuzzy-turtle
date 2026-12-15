@@ -10,6 +10,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QSettings>
 #include <QStandardPaths>
 
 #include <algorithm>
@@ -888,16 +889,28 @@ QString Project::folderFor (const QString& projectsDir, const QString& name)
 
 QString Project::defaultDir()
 {
-    // Les projets du prototype (prototypes/maschine-hid/projects), en remontant jusqu'au depot
+    // RC1 (choix j2) : avant, les projets du prototype (dans le depot)
+    return QStandardPaths::writableLocation (QStandardPaths::DocumentsLocation) + "/Fuzzy Projects";
+}
+
+QString Project::repoDir()
+{
+    // prototypes/maschine-hid/projects, en remontant depuis l'appli ; retenu pour l'appli deplacee hors du depot
+    QSettings settings;
     QDir dir (QCoreApplication::applicationDirPath());
     for (int i = 0; i < 10; ++i)
     {
-        if (dir.exists ("prototypes/maschine-hid"))
-            return dir.filePath ("prototypes/maschine-hid/projects");
+        if (dir.exists ("prototypes/maschine-hid/projects"))
+        {
+            const QString found = QDir::cleanPath (dir.filePath ("prototypes/maschine-hid/projects"));
+            settings.setValue ("general/repoProjectsDir", found);
+            return found;
+        }
         if (! dir.cdUp())
             break;
     }
-    return QStandardPaths::writableLocation (QStandardPaths::DocumentsLocation) + "/Fuzzy Projects";
+    const QString kept = settings.value ("general/repoProjectsDir").toString();
+    return ! kept.isEmpty() && QDir (kept).exists() ? kept : QString();
 }
 
 QJsonArray Project::cellToJson (int row, int track, const seq::Cell& c) { return ::cellToJson (row, track, c); }
