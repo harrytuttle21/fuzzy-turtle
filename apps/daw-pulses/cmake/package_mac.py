@@ -58,6 +58,13 @@ def rpaths(file):
     return out
 
 
+def make_writable(folder):
+    """Homebrew et CMake livrent des fichiers en lecture seule (dont Info.plist) : il faut pouvoir les changer et les signer"""
+    for p in [folder, *folder.rglob('*')]:
+        if not p.is_symlink():
+            p.chmod(p.stat().st_mode | 0o200)
+
+
 class Packer:
     def __init__(self, app, libs):
         self.app = app
@@ -136,6 +143,7 @@ class Packer:
 
     def pack(self, plugins):
         contents = self.app / 'Contents'
+        make_writable(self.app)
         programs = [p for d in ('MacOS', 'Helpers') if (contents / d).is_dir() for p in sorted((contents / d).iterdir()) if p.is_file()]
         for kind in PLUGIN_KINDS:
             for plugin in sorted((plugins / kind).glob('*.dylib')) if (plugins / kind).is_dir() else []:
@@ -159,6 +167,7 @@ class Packer:
             info['LSMinimumSystemVersion'] = os.environ['MACOSX_DEPLOYMENT_TARGET']
         info['NSHighResolutionCapable'] = True
         plist.write_bytes(plistlib.dumps(info))
+        make_writable(self.app)                                   # ce qui vient d'etre copie aussi
         return programs
 
     def check(self, programs):
