@@ -115,7 +115,9 @@ private:
     void loadMidi();
     void saveMidiMap();
     void sendMidiSetup();
-    void onMidiNote (int channel, int note, int velocity);
+    void onMidiNote (int channel, int note, int velocity, const QString& from = {});   // from : appareil (RC3)
+    void reopenMidi();                               // RC3 : un appareil choisi vient d'arriver : l'ouvrir
+    qint64 midiReopened = 0;
     void onMidiCc (int channel, int number, int value);
     void midiLearned (bool cc, int channel, int number);
     void runMidiAction (const QString& id, int value);

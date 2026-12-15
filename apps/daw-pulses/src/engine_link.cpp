@@ -141,15 +141,30 @@ void EngineLink::send (const QByteArray& packet) const
     qWarning ("[moteur] message perdu (%d en tout) : envois trop nombreux", n);
 }
 
+// RC3 : notes d'un kit de batterie (General MIDI, et celles des pads de la MC-101 / MC-707).
+// Pads 1-4 = Kick, Snare, Closed HH, Open HH, comme les sons 1-4 de l'appli
+int EngineLink::drumNote (int sound)
+{
+    static constexpr int notes[16] = { 36, 38, 42, 46, 37, 39, 41, 45, 48, 49, 51, 54, 56, 62, 63, 64 };
+    return notes[std::clamp (sound, 1, 16) - 1];
+}
+
+static thread_local int noMidiSound = -1;             // groupe x 16 + son - 1 (-1 : aucun)
+EngineLink::NoMidiOut::NoMidiOut (int group, int sound) { noMidiSound = group * 16 + sound - 1; }
+EngineLink::NoMidiOut::~NoMidiOut() { noMidiSound = -1; }
+
 void EngineLink::hit (int sound, int velocity, int note, int group, bool adsr, int releaseMs,
                       int gateMs, int synth, int pan, int poly) const
 {
     if (const int ch = midiOutChannel (group); ch > 0)   // groupe joue par un instrument MIDI externe
     {
-        if (velocity > 0)
+        const int index = group * 16 + sound - 1;
+        if (velocity > 0 && noMidiSound != index)
             send (fuzzy::osc::message ("/fuzzy/proto/midi/note",
-                                       { ch, note >= 0 ? note : 35 + sound, velocity, gateMs > 0 ? gateMs : adsr ? 0 : 200 }));
-        return;
+                                       { ch, midiOutNote (group, sound, note), velocity, gateMs > 0 ? gateMs : adsr ? 0 : 200 }));
+        // RC3 : « + App sounds » : le son interne joue aussi, s'il y en a un
+        if (! midiPlusAppOn (group) || index < 0 || index >= 256 || ! appSound[(size_t) index])
+            return;
     }
     send (fuzzy::osc::message ("/fuzzy/proto/hit",
                                { sound, velocity, note, group, adsr ? 1 : 0, releaseMs, gateMs, synth, pan, poly }));
@@ -164,8 +179,9 @@ void EngineLink::noteOff (int sound, int note, int group) const
 {
     if (const int ch = midiOutChannel (group); ch > 0)
     {
-        send (fuzzy::osc::message ("/fuzzy/proto/midi/off", { ch, note >= 0 ? note : 35 + sound }));
-        return;
+        if (noMidiSound != group * 16 + sound - 1)
+            send (fuzzy::osc::message ("/fuzzy/proto/midi/off", { ch, midiOutNote (group, sound, note) }));
+        // (la fin de note va aussi aux sons internes, meme si « + App sounds » vient d'etre decoche)
     }
     send (fuzzy::osc::message ("/fuzzy/proto/off", { sound, note, group }));
 }
@@ -297,9 +313,9 @@ void EngineLink::setOutput (const QString& output) const
     send (fuzzy::osc::message ("/fuzzy/proto/audio/set", { output, QString(), 0, 0 }));
 }
 
-void EngineLink::setMidi (const QString& input, const QString& output, int clock, bool startStop, bool thru) const
+void EngineLink::setMidi (const QString& input, const QString& output, int clock, bool startStop, bool thru, bool noEcho) const
 {
-    send (fuzzy::osc::message ("/fuzzy/proto/midi/set", { input, output, clock, startStop ? 1 : 0, thru ? 1 : 0 }));
+    send (fuzzy::osc::message ("/fuzzy/proto/midi/set", { input, output, clock, startStop ? 1 : 0, thru ? 1 : 0, noEcho ? 1 : 0 }));
 }
 
 void EngineLink::editPlugin (int group, int sound) const
@@ -426,7 +442,7 @@ void EngineLink::readReplies()
             emit instrumentLoaded (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toDouble(),
                                    a[4].toString().split ('\n', Qt::SkipEmptyParts), a[5].toString());
         else if (address == "/fuzzy/proto/midi/in" && a.size() >= 3)
-            emit midiNote (a[0].toInt(), a[1].toInt(), a[2].toInt());
+            emit midiNote (a[0].toInt(), a[1].toInt(), a[2].toInt(), a.value (3).toString());
         else if (address == "/fuzzy/proto/midi/cc" && a.size() >= 3)
             emit midiCc (a[0].toInt(), a[1].toInt(), a[2].toInt());
         else if (address == "/fuzzy/proto/clock/in" && ! a.isEmpty())

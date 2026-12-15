@@ -62,6 +62,14 @@ if(FUZZY_ENGINE_TESTS)
     target_link_libraries(fx_tails_tests
         PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_audio_processors juce::juce_events juce::juce_osc PkgConfig::HIDAPI
         PUBLIC juce::juce_recommended_config_flags)
+    # RC3 : plusieurs entrees MIDI (appareil, horloge) : midi_in_tests
+    juce_add_console_app(midi_in_tests PLUGINHOST_AU TRUE PRODUCT_NAME "MIDI In Tests")
+    target_sources(midi_in_tests PRIVATE tests/midi_in_test.cpp)
+    target_compile_definitions(midi_in_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+    JUCE_USE_MP3AUDIOFORMAT=1 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(midi_in_tests
+        PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_audio_processors juce::juce_events juce::juce_osc PkgConfig::HIDAPI
+        PUBLIC juce::juce_recommended_config_flags)
     # Sons plugins : plugin_tests Plugin.vst3
     juce_add_console_app(plugin_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Plugin Tests")
     target_sources(plugin_tests PRIVATE tests/plugin_test.cpp)

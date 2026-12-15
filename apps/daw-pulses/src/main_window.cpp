@@ -604,6 +604,7 @@ void MainWindow::connectEngine()
     connect (engine, &EngineLink::stateChanged, this, [this] { if (! midiSetupSent) sendMidiSetup(); });
     connect (engine, &EngineLink::stopped, this, [this] { midiSetupSent = false; });
     connect (engine, &EngineLink::midiNote, this, &MainWindow::onMidiNote);
+    connect (engine, &EngineLink::midiStateChanged, this, &MainWindow::reopenMidi);
     connect (engine, &EngineLink::pluginLoaded, this, [this] (int g, int snd, const QString& name, const QString& error)
     {
         const int slot = g * 16 + snd - 1;

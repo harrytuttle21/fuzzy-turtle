@@ -16,7 +16,7 @@ void MainWindow::openSettings (int page)
     dialog.addPage (prefMidiLearn(), tr ("MIDI Learn"));
     dialog.addPage (prefHardware(), tr ("Hardware"));
     dialog.addPage (prefPlugins(), tr ("Plugins"));
-    dialog.resize (880, 560);
+    dialog.resize (1030, 600);
     // Menu Settings : Audio..., MIDI..., Colors..., Keys...
     dialog.showPage (QStringList { tr ("Audio"), tr ("MIDI"), tr ("Colors"), tr ("Keys"), tr ("Hardware"), tr ("Plugins") }.value (page, tr ("General")));
     if (page < 0)
@@ -357,7 +357,11 @@ void MainWindow::loadMidi()
     midiPadBase = s.value ("midi/padBase", 36).toInt();
     midiChannel = s.value ("midi/channel", 0).toInt();
     for (int g = 0; g < kGroups; ++g)
+    {
         engine->setMidiOutChannel (g, s.value (QString ("midi/outCh%1").arg (g), 0).toInt());
+        engine->setMidiPlusApp (g, s.value (QString ("midi/plusApp%1").arg (g), false).toBool());
+        engine->setMidiDrums (g, s.value (QString ("midi/drums%1").arg (g), false).toBool());
+    }
     refreshInstruments();                            // V6s1b : un groupe au MIDI OUT joue meme ses sons vides
     midiMap.clear();
     for (const QString& line : s.value ("midi/learn").toStringList())
@@ -380,9 +384,28 @@ void MainWindow::sendMidiSetup()
 {
     QSettings s;
     engine->setMidi (s.value ("midi/in").toString(), s.value ("midi/out").toString(), s.value ("midi/clock", 0).toInt(),
-                     s.value ("midi/startStop", true).toBool(), s.value ("midi/thru", false).toBool());
+                     s.value ("midi/startStop", true).toBool(), s.value ("midi/thru", false).toBool(), s.value ("midi/noEcho", false).toBool());
     engine->setTransport (transport->playing(), bpmBox->value());
     midiSetupSent = true;
+}
+
+void MainWindow::reopenMidi()
+{
+    // RC3 : un appareil choisi (entree ou sortie) est allume ou rebranche apres coup : le moteur le voit dans
+    // sa liste mais ne l'a pas ouvert. On redemande, au plus toutes les 3 s (port pris par un autre logiciel)
+    if (! midiSetupSent)
+        return;
+    const MidiState& m = engine->midiState();
+    const QStringList open = m.input.split ('\n', Qt::SkipEmptyParts);
+    const QString out = QSettings().value ("midi/out").toString();
+    bool missing = ! out.isEmpty() && m.output != out && m.outputs.contains (out);
+    for (const QString& in : QSettings().value ("midi/in").toString().split ('\n', Qt::SkipEmptyParts))
+        missing |= ! open.contains (in) && m.inputs.contains (in);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (! missing || now - midiReopened < 3000)
+        return;
+    midiReopened = now;
+    sendMidiSetup();
 }
 
 void MainWindow::midiLearned (bool cc, int channel, int number)
@@ -401,7 +424,7 @@ void MainWindow::midiLearned (bool cc, int channel, int number)
         midiLearnDone();
 }
 
-void MainWindow::onMidiNote (int channel, int note, int velocity)
+void MainWindow::onMidiNote (int channel, int note, int velocity, const QString& from)
 {
     const bool down = velocity > 0;
     if (! midiLearning.isEmpty() && down)
@@ -415,6 +438,21 @@ void MainWindow::onMidiNote (int channel, int note, int velocity)
         }
     if (midiChannel > 0 && channel != midiChannel)
         return;
+    // RC3 : « No echo » : une note venue du port de sortie (MC-101 branchee dans les deux sens, en USB ou par
+    // une carte son) ne lui est pas renvoyee : l'appareil l'a deja jouee. Au choix, car sur les prises MIDI
+    // d'une carte son, l'entree et la sortie peuvent etre deux appareils differents
+    std::optional<EngineLink::NoMidiOut> noReturn;
+    if (! from.isEmpty() && from == engine->midiState().output && QSettings().value ("midi/noEcho", false).toBool())
+    {
+        const int pad = note - midiPadBase + 1;
+        if (midiPadsMode && pad >= 1 && pad <= 16)
+            noReturn.emplace (down ? state.group : padGroup[(size_t) pad], pad);
+        else if (! midiPadsMode)
+        {
+            const LiveNote live = ! down && liveNotes.contains (note) ? liveNotes.value (note) : LiveNote { state.sound, note, state.group };
+            noReturn.emplace (live.group, live.sound);
+        }
+    }
     if (midiPadsMode)                                // pads : comme les pads de la Maschine
     {
         const int pad = note - midiPadBase + 1;
@@ -501,12 +539,42 @@ QWidget* MainWindow::prefMidi()
     col->addLayout (top);
 
     // Ports (listes du moteur) ; « Fuzzy (virtual) » : port vu par les autres logiciels
-    auto* in = new QComboBox;
+    // RC3 : plusieurs entrees a la fois : une case par appareil (reglage « midi/in » : un nom par ligne)
+    auto* in = new QListWidget;
+    in->setObjectName ("midiInputs");
+    in->setHorizontalScrollBarPolicy (Qt::ScrollBarAlwaysOff);
+    in->setTextElideMode (Qt::ElideRight);
     auto* out = new QComboBox;
     auto fillPorts = [this, in, out]
     {
         const MidiState& m = engine->midiState();
-        for (auto [box, list, key] : { std::tuple { in, m.inputs, "midi/in" }, std::tuple { out, m.outputs, "midi/out" } })
+        {
+            const QStringList want = QSettings().value ("midi/in").toString().split ('\n', Qt::SkipEmptyParts);
+            QStringList items = m.inputs, now;
+            for (const QString& w : want)
+                if (! items.contains (w))
+                    items << w;                      // appareil debranche : garde sa case
+            for (int i = 0; i < in->count(); ++i)
+                now << in->item (i)->data (Qt::UserRole).toString();
+            QSignalBlocker block (in);
+            if (now != items)
+            {
+                in->clear();
+                for (const QString& name : items)
+                {
+                    auto* item = new QListWidgetItem (in);
+                    item->setData (Qt::UserRole, name);
+                    item->setToolTip (name);
+                    item->setFlags (Qt::ItemIsEnabled | Qt::ItemIsUserCheckable);
+                }
+            }
+            for (int i = 0; i < items.size(); ++i)
+            {
+                in->item (i)->setText (m.inputs.contains (items[i]) ? items[i] : tr ("%1 (not connected)").arg (items[i]));
+                in->item (i)->setCheckState (want.contains (items[i]) ? Qt::Checked : Qt::Unchecked);
+            }
+        }
+        for (auto [box, list, key] : { std::tuple { out, m.outputs, "midi/out" } })
         {
             const QString want = QSettings().value (key).toString();
             QStringList items { tr ("None") };
@@ -528,13 +596,22 @@ QWidget* MainWindow::prefMidi()
     };
     fillPorts();
     auto sendLater = [this] { sendMidiSetup(); };
-    for (auto [box, key] : { std::pair { in, "midi/in" }, std::pair { out, "midi/out" } })
+    connect (in, &QListWidget::itemChanged, page, [in, sendLater]
+    {
+        QStringList names;
+        for (int i = 0; i < in->count(); ++i)
+            if (in->item (i)->checkState() == Qt::Checked)
+                names << in->item (i)->data (Qt::UserRole).toString();
+        QSettings().setValue ("midi/in", names.join ('\n'));
+        sendLater();
+    });
+    for (auto [box, key] : { std::pair { out, "midi/out" } })
         connect (box, &QComboBox::activated, page, [box, key, sendLater]
         {
             QSettings().setValue (key, box->currentIndex() == 0 ? QString() : box->currentText());
             sendLater();
         });
-    form->addRow (tr ("Input"), in);
+    form->addRow (tr ("Inputs"), in);
     form->addRow (tr ("Output"), out);
 
     auto* notes = new QComboBox;
@@ -585,6 +662,13 @@ QWidget* MainWindow::prefMidi()
     form2->addRow (tr ("Clock"), clock);
     form2->addRow (QString(), startStop);
     form2->addRow (QString(), thru);
+    auto* noEcho = new QCheckBox (tr ("No echo (to the port a note comes from)"));
+    noEcho->setObjectName ("midiNoEcho");
+    noEcho->setToolTip (tr ("For an instrument connected both ways: the notes you play on it are not sent back to it.\n"
+                            "Leave it off if another instrument is plugged into the same MIDI interface."));
+    noEcho->setChecked (QSettings().value ("midi/noEcho", false).toBool());
+    connect (noEcho, &QCheckBox::toggled, page, [sendLater] (bool on) { QSettings().setValue ("midi/noEcho", on); sendLater(); });
+    form2->addRow (QString(), noEcho);
     auto* activity = new QLabel;
     activity->setObjectName ("hint");
     auto showActivity = [this, activity]
@@ -610,8 +694,8 @@ QWidget* MainWindow::prefMidi()
         for (QWidget* f : std::initializer_list<QWidget*> { in, out, notes, base, channel, clock })
             f->setFixedWidth (w);                    // un nom de port plus long est coupe (entier dans la liste)
         activity->setFixedWidth (std::max (w, activity->fontMetrics().horizontalAdvance (tr ("Received %1, sent %2").arg (99999999).arg (99999999)) + 8));
-        for (QComboBox* b : { in, out })
-            b->view()->setMinimumWidth (b->sizeHint().width());
+        in->setFixedHeight (4 * (in->fontMetrics().height() + 6) + 6);   // 4 appareils, puis on fait defiler
+        out->view()->setMinimumWidth (out->sizeHint().width());
     };
     fix();
     QTimer::singleShot (0, page, fix);
@@ -626,8 +710,31 @@ QWidget* MainWindow::prefMidi()
         for (int c = 1; c <= 16; ++c)
             ch->addItem (tr ("MIDI ch %1").arg (c));
         ch->setCurrentIndex (engine->midiOutChannel (g));
-        connect (ch, &QComboBox::activated, page, [this, g, ch]
+        // RC3 : entendre aussi les sons de l'appli ; notes d'un kit de batterie
+        auto* plus = new QCheckBox;
+        plus->setObjectName (QString ("midiPlusApp%1").arg (g));
+        plus->setToolTip (tr ("Play the app sounds too, together with the external instrument"));
+        plus->setChecked (engine->midiPlusAppOn (g));
+        auto* drums = new QCheckBox;
+        drums->setObjectName (QString ("midiDrums%1").arg (g));
+        drums->setToolTip (tr ("Each pad sends its own drum note: pad 1 = Kick (36), 2 = Snare (38), 3 = Closed HH (42), 4 = Open HH (46)..."));
+        drums->setChecked (engine->midiDrumsOn (g));
+        for (auto* b : { plus, drums })
+            b->setEnabled (ch->currentIndex() > 0);
+        connect (plus, &QCheckBox::toggled, page, [this, g] (bool on)
         {
+            engine->setMidiPlusApp (g, on);
+            QSettings().setValue (QString ("midi/plusApp%1").arg (g), on);
+        });
+        connect (drums, &QCheckBox::toggled, page, [this, g] (bool on)
+        {
+            engine->setMidiDrums (g, on);
+            QSettings().setValue (QString ("midi/drums%1").arg (g), on);
+        });
+        connect (ch, &QComboBox::activated, page, [this, g, ch, plus, drums]
+        {
+            for (auto* b : { plus, drums })
+                b->setEnabled (ch->currentIndex() > 0);
             engine->setMidiOutChannel (g, ch->currentIndex());
             QSettings().setValue (QString ("midi/outCh%1").arg (g), ch->currentIndex());
             refreshInstruments();                    // V6s1b : sons du groupe jouables (ou plus) ; pads a jour
@@ -635,10 +742,29 @@ QWidget* MainWindow::prefMidi()
         });
         auto* label = new QLabel (groupName (g));
         label->setStyleSheet (QString ("color: %1; font-weight: bold;").arg (groupColor (g).name()));
-        const int row = g % 4, c = (g / 4) * 2;
-        outGrid->addWidget (label, row, c);
+        // RC3 : la lettre colle a son menu ; la place en trop va a droite de la grille. 5 colonnes par bloc :
+        // lettre, menu, + App, Drums, espace
+        const int row = g % 4 + 1, c = (g / 4) * 5;
+        if (g % 4 == 0)
+            for (auto [text, at] : { std::pair { tr ("+ App"), c + 2 }, std::pair { tr ("Drums"), c + 3 } })
+            {
+                auto* head = new QLabel (text);
+                head->setObjectName ("hint");
+                outGrid->addWidget (head, 0, at, Qt::AlignCenter);
+            }
+        outGrid->addWidget (label, row, c, Qt::AlignRight | Qt::AlignVCenter);
         outGrid->addWidget (ch, row, c + 1);
+        outGrid->addWidget (plus, row, c + 2, Qt::AlignCenter);
+        outGrid->addWidget (drums, row, c + 3, Qt::AlignCenter);
+        if (g >= 4)
+            outGrid->setColumnMinimumWidth (c - 1, 14);
     }
+    outGrid->setColumnStretch (20, 1);
+    outGrid->setHorizontalSpacing (5);
+    auto* outHint = new QLabel (tr ("+ App: the app sounds play too.   Drums: each pad sends its own drum note (1 = Kick 36, 2 = Snare 38, 3 = Closed HH 42, 4 = Open HH 46...)."));
+    outHint->setObjectName ("hint");
+    outHint->setWordWrap (true);
+    outGrid->addWidget (outHint, 5, 0, 1, 21);
     col->addWidget (outBox);
 
     col->addStretch (1);

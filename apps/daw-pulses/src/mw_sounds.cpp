@@ -120,8 +120,11 @@ QString MainWindow::sampleKey (int group, int sound, const QString& path) const
 void MainWindow::refreshInstruments()
 {
     for (int i = 0; i < kGroups * 16; ++i)
-        state.hasInstrument[(size_t) i] = ! state.samples[(size_t) i].isEmpty() || state.effSynth (i / 16, i % 16 + 1) != 0
-                                          || engine->midiOutChannel (i / 16) > 0;
+    {
+        const bool own = ! state.samples[(size_t) i].isEmpty() || state.effSynth (i / 16, i % 16 + 1) != 0;
+        engine->setAppSound (i, own);                // RC3 : « + App sounds »
+        state.hasInstrument[(size_t) i] = own || engine->midiOutChannel (i / 16) > 0;
+    }
 }
 
 void MainWindow::syncSamples (bool all)

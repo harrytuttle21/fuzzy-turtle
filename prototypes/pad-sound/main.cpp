@@ -1552,7 +1552,7 @@ void readPads (hid_device* dev, EventQueue& queue)
 // ----------------------------------------------------------------------------
 // Reglages demandes par l'interface : appliques par le fil principal (ouverture de peripheriques)
 struct AudioRequest { juce::String output, input; int sampleRate = 0, buffer = 0; };
-struct MidiRequest { juce::String input, output; int clock = 0; bool transport = false, thru = false; };
+struct MidiRequest { juce::String input, output; int clock = 0; bool transport = false, thru = false, noEcho = false; };
 
 // --- Blocs audio de l'onglet Multi (V6a) ------------------------------------------------
 
@@ -1622,7 +1622,7 @@ private:
         if (address == "/fuzzy/proto/midi/set")
         {
             std::lock_guard<std::mutex> g (requests.lock);
-            requests.midi = MidiRequest { str (0), str (1), num (2), num (3) != 0, num (4) != 0 };
+            requests.midi = MidiRequest { str (0), str (1), num (2), num (3) != 0, num (4) != 0, m.size() > 5 && num (5) != 0 };
             return;
         }
         if (address == "/fuzzy/proto/sample/loop")    // groupe, son, boucle (0/1), debut, fin (0-1)
@@ -2371,7 +2371,7 @@ int main (int argc, char* argv[])
         }
         if (midiReq)
         {
-            midi.configure (midiReq->input, midiReq->output, midiReq->clock, midiReq->transport, midiReq->thru);
+            midi.configure (midiReq->input, midiReq->output, midiReq->clock, midiReq->transport, midiReq->thru, midiReq->noEcho);
             loops = 9;
         }
 
@@ -2446,6 +2446,7 @@ int main (int argc, char* argv[])
             sendUi (a);
 
             juce::OSCMessage m ("/fuzzy/proto/midi/state");
+            midi.closeMissing();
             m.addString (MidiBridge::inputNames().joinIntoString ("\n"));
             m.addString (MidiBridge::outputNames().joinIntoString ("\n"));
             m.addString (midi.inputName());

@@ -29,7 +29,7 @@ struct AudioState
 struct MidiState                                  // Settings > MIDI : ports vus par le moteur
 {
     QStringList inputs, outputs;
-    QString input, output;                        // ports ouverts
+    QString input, output;                        // ports ouverts (RC3 : entrees, une par ligne)
     int inCount = 0, outCount = 0;                // messages recus / envoyes (temoins)
     double clockBpm = 0;                          // tempo de l'horloge recue
 };
@@ -89,7 +89,7 @@ public:
     // Reglages audio complets (vide / 0 = garder la valeur actuelle)
     void setAudio (const QString& output, const QString& input, int rate, int buffer) const;
     // MIDI (Settings > MIDI) : ports, horloge (0 non, 1 envoyer, 2 recevoir), Start / Stop, Thru
-    void setMidi (const QString& input, const QString& output, int clock, bool startStop, bool thru) const;
+    void setMidi (const QString& input, const QString& output, int clock, bool startStop, bool thru, bool noEcho = false) const;
     void setTransport (bool playing, double bpm) const;   // horloge MIDI envoyee
     // Plugins (V5a) : fenetre du plugin, etat enregistre dans son fichier .fzplugin
     void editPlugin (int group, int sound) const;
@@ -105,6 +105,24 @@ public:
     // Groupe joue par un instrument MIDI externe : canal 1-16 (0 = sons de l'app)
     void setMidiOutChannel (int group, int channel) { if (group >= 0 && group < 16) midiOutCh[(size_t) group] = channel; }
     int midiOutChannel (int group) const { return group >= 0 && group < 16 ? midiOutCh[(size_t) group].load() : 0; }
+    // RC3 : groupe envoye en MIDI : ses sons internes jouent aussi (« + App sounds ») ; pads envoyes avec
+    // les notes d'un kit de batterie (« Drum notes »)
+    void setMidiPlusApp (int group, bool on) { if (group >= 0 && group < 16) midiPlusApp[(size_t) group] = on; }
+    bool midiPlusAppOn (int group) const { return group >= 0 && group < 16 && midiPlusApp[(size_t) group]; }
+    void setMidiDrums (int group, bool on) { if (group >= 0 && group < 16) midiDrums[(size_t) group] = on; }
+    bool midiDrumsOn (int group) const { return group >= 0 && group < 16 && midiDrums[(size_t) group]; }
+    // Ce son a un vrai instrument dans l'appli (sans lui, « + App sounds » n'a rien a jouer)
+    void setAppSound (int index, bool on) { if (index >= 0 && index < 256) appSound[(size_t) index] = on; }
+    static int drumNote (int sound);              // pad 1-16 -> note de batterie (General MIDI)
+    // Note MIDI envoyee pour ce son
+    int midiOutNote (int group, int sound, int note) const { return midiDrumsOn (group) ? drumNote (sound) : note >= 0 ? note : 35 + sound; }
+    // RC3 : tant qu'il existe, ce son n'est pas envoye en MIDI depuis cette tache : la note vient de
+    // l'appareil de sortie, qui l'a deja jouee
+    struct NoMidiOut
+    {
+        NoMidiOut (int group, int sound);
+        ~NoMidiOut();
+    };
     const MidiState& midiState() const { return midi; }
 
 signals:
@@ -122,7 +140,7 @@ signals:
     // V6a : bloc charge — emplacement, fichier, duree (s), erreur, 256 crêtes
     void clipLoaded (int slot, const QString& file, double seconds, const QString& error, const QVector<float>& peaks);
     void midiStateChanged();
-    void midiNote (int channel, int note, int velocity);   // velocite 0 = relachee
+    void midiNote (int channel, int note, int velocity, const QString& from);   // velocite 0 = relachee ; from : appareil
     void midiCc (int channel, int number, int value);
     void midiClock (double bpm);                  // horloge recue
     void midiTransport (bool play);               // Start / Stop recu
@@ -146,5 +164,7 @@ private:
     bool stopping = false;                        // arret demande (pas un plantage)
     MidiState midi;
     std::array<std::atomic<int>, 16> midiOutCh {};
+    std::array<std::atomic<bool>, 16> midiPlusApp {}, midiDrums {};
+    std::array<std::atomic<bool>, 256> appSound {};
     QString lastError;
 };
