@@ -33,23 +33,22 @@ inline QString groupName (int g) { return QString (QChar ('A' + g % 8)) + (g >= 
 inline std::array<QColor, 16>& customGroupColors() { static std::array<QColor, 16> c; return c; }
 inline QColor factoryGroupColor (int g) { return g < 8 ? kGroupColors[(size_t) g] : kGroupColors[(size_t) (15 - g)]; }
 inline int factoryGroupHue (int g) { return g < 8 ? kGroupHues[(size_t) g] : kGroupHues[(size_t) (15 - g)]; }
-// Teinte NI (1-16) la plus proche d'une couleur (lumieres de la Maschine)
+// Teinte de la palette NI (0-15) la plus proche d'une couleur (lumieres de la Maschine), d'apres les
+// teintes calibrees du pilote (HUE_RGB de mk3_live.py) ; les couleurs d'usine donnent la lumiere de leur
+// groupe. Gris et blanc : 16 (blanc). V6y14 : une seule fonction pour les groupes et les pads ; avant,
+// les teintes des groupes personnalises etaient decalees (un fuchsia s'allumait en blanc).
 inline int niHueOf (const QColor& c)
 {
-    // teintes NI : 1 rouge, 2 orange, 3 orange clair, 4 jaune chaud, 5 jaune, 6 citron vert, 7 vert,
-    // 8 menthe, 9 cyan, 10 turquoise, 11 bleu, 12 prune, 13 violet, 14 pourpre, 15 magenta, 16 fuchsia
-    static constexpr std::array<int, 16> angle { 0, 20, 30, 40, 55, 75, 120, 150, 180, 195, 220, 250, 270, 285, 300, 330 };
-    const int h = c.hsvHue() < 0 ? 0 : c.hsvHue();
-    int best = 1, dist = 999;
+    static constexpr std::array<int, 16> angle { 351, 3, 23, 33, 42, 49, 170, 154, 193, 222, 240, 250, 256, 302, 330, 346 };
+    if (c.hsvSaturation() < 40)
+        return 16;
+    int best = 0, dist = 999;
     for (int i = 0; i < 16; ++i)
-    {
-        const int d = std::min (std::abs (h - angle[(size_t) i]), 360 - std::abs (h - angle[(size_t) i]));
-        if (d < dist)
+        if (const int d = std::abs (c.hsvHue() - angle[(size_t) i]); std::min (d, 360 - d) < dist)
         {
-            dist = d;
-            best = i + 1;
+            dist = std::min (d, 360 - d);
+            best = i;
         }
-    }
     return best;
 }
 inline int groupHue (int g)
@@ -78,23 +77,6 @@ inline QColor colorFrom (const QString& text)
 {
     static const QRegularExpression hex ("^#[0-9a-fA-F]{6}$");
     return hex.match (text).hasMatch() ? QColor (text) : QColor();
-}
-
-// V6y13 : teinte de la palette NI (0-15) la plus proche d'une couleur de pad, d'apres les teintes calibrees
-// du pilote (HUE_RGB de mk3_live.py) ; les couleurs d'usine donnent la lumiere de leur groupe. Gris : blanc (16).
-inline int soundHueOf (const QColor& c)
-{
-    static constexpr std::array<int, 16> angle { 351, 3, 23, 33, 42, 49, 170, 154, 193, 222, 240, 250, 256, 302, 330, 346 };
-    if (c.hsvSaturation() < 40)
-        return 16;
-    int best = 0, dist = 999;
-    for (int i = 0; i < 16; ++i)
-        if (const int d = std::abs (c.hsvHue() - angle[(size_t) i]); std::min (d, 360 - d) < dist)
-        {
-            dist = std::min (d, 360 - d);
-            best = i;
-        }
-    return best;
 }
 
 // Hauteur par defaut d'un son : 1-4 batterie (C4), 5-16 C mineur pentatonique des C3
@@ -325,7 +307,7 @@ struct State
     // V6y13 : couleur donnee au son (non valide = celle du groupe) ; elle suit le son (copier, deplacer)
     std::array<QColor, kGroups * 16> soundColor;
     QColor padColor (int g, int sound) const { const QColor& c = soundColor[(size_t) index (g, sound)]; return c.isValid() ? c : groupColor (g); }
-    int padHue (int g, int sound) const { const QColor& c = soundColor[(size_t) index (g, sound)]; return c.isValid() ? soundHueOf (c) : groupHue (g); }
+    int padHue (int g, int sound) const { const QColor& c = soundColor[(size_t) index (g, sound)]; return c.isValid() ? niHueOf (c) : groupHue (g); }
     std::array<QString, kGroups * 16> soundLabel;    // V6r : nom donne au son (vide = nom automatique), 16 lettres max
 
     // Comment joue chaque son : One-shot (va au bout), Gate (s'arrete au relachement),

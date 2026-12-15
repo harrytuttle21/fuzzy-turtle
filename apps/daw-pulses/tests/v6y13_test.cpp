@@ -51,9 +51,9 @@ FT_TEST_MAIN ("v6y13_test", {
     ft::screens (*w).save ("v6y13_maschine.png");
     w->grab().save ("v6y13_window.png");
     ft::check (light (9) == 7, "autre couleur (vert) : lumiere verte");
-    ft::check (session::soundHueOf (QColor (200, 200, 205)) == fc::kWhiteHue, "gris : lumiere blanche");
+    ft::check (session::niHueOf (QColor (200, 200, 205)) == fc::kWhiteHue, "gris : lumiere blanche");
     for (int k = 0; k < 8; ++k)
-        ft::check (session::soundHueOf (session::kGroupColors[(size_t) k]) == session::kGroupHues[(size_t) k], QString ("couleur %1 : lumiere du groupe").arg (k + 1));
+        ft::check (session::niHueOf (session::kGroupColors[(size_t) k]) == session::kGroupHues[(size_t) k], QString ("couleur %1 : lumiere du groupe").arg (k + 1));
 
     ft::section ("2. Modes");
     w->setPadKeyboard (true);

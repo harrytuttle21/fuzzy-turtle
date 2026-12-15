@@ -1598,6 +1598,10 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
 {
     const int g = state.group;
     rememberSounds ({}, { g }, "Import group");
+    for (int p = 1; p <= 16; ++p)                    // V6y14 : les boucles SP des sons remplaces s'arretent
+        if (const size_t i = (size_t) state.index (g, p); state.spLatched[i].exchange (false))
+            engine->noteOff (p, state.spNote[i], g);
+    refreshSpLoops();
     const QDir base = QFileInfo (path).absoluteDir();
     const QJsonObject sounds = doc["sounds"].toObject();
     int missing = 0;
@@ -1606,7 +1610,7 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
         const QJsonObject sd = sounds[QString::number (p)].toObject();
         SoundCopy s;
         s.valid = true;
-        s.mode = std::clamp (sd["mode"].toInt (session::State::defaultMode (p)), 0, 2);
+        s.mode = std::clamp (sd["mode"].toInt (session::State::defaultMode (p)), 0, session::State::kPlayModes - 1);   // V6y14 : Loop SP, Audio, Audio SP aussi
         s.release = std::clamp (sd["release"].toInt (150), 5, 5000);
         s.synth = std::clamp (sd["synth"].toInt (-1), -1, 5);
         s.volume = std::clamp (sd["volume"].toInt (100), 0, 127);
