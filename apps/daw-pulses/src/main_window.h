@@ -701,6 +701,10 @@ private:
     void modePad (int pad);
     void modePatternPad (int index);
     void modeScenePad (int index);
+    bool modeBlinks() const;                         // RC4a2 : le pad de ce qui joue (ou sera copie) clignote
+    void startModeBlink();
+    bool modeBlink = false;                          // vrai : blanc ; faux : sa couleur
+    QTimer* modeBlinkTimer = nullptr;
     void modeChanged();                              // pattern / scene change : toutes les vues et la Maschine
     bool sceneReadOnly (int index);                  // scene verrouillee (ou Lock) : message, et vrai
     void sceneFreeToggle (int group);                // SELECT + groupe

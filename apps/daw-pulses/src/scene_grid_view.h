@@ -8,7 +8,7 @@
 
 // Vue SCENE GRID (bouton Grid de l'onglet Scenes), facon Maschine :
 //  - en haut : les scenes S1, S2... (clic = la choisir ; avec Play, elle se lance) ;
-//  - au milieu : une colonne par groupe (8 a la fois, la banque du groupe choisi) avec tous ses
+//  - au milieu : une colonne par groupe (RC4a2 : les 16, A a H2 ; avant : 8 a la fois) avec tous ses
 //    patterns ; ceux de la scene choisie en couleur, les autres grises (clic = entre / sort) ;
 //  - en bas : les groupes et leur nom (clic = choisir le groupe).
 // Licence : GPLv3.
@@ -42,9 +42,8 @@ protected:
 
 private:
     static constexpr int kHeadH = 30, kFootH = 44, kRowH = 24, kSceneW = 104;
-    int bank() const { return state.group >= 8 ? 8 : 0; }
     int sceneCount() const;                          // scenes montrees : les pleines + 1 vide (8 au moins)
-    double colW() const { return width() / 8.0; }
+    double colW() const { return width() / (double) session::kGroups; }
     int visibleRows() const { return std::max (1, (height() - kHeadH - kFootH - 8) / kRowH); }
     std::vector<int> patternsOf (int group) const;   // les patterns qui existent, dans l'ordre
     QRectF sceneRect (int scene) const;

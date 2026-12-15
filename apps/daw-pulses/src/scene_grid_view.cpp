@@ -72,8 +72,8 @@ bool SceneGridView::hit (const QPointF& p, int& scene, int& group, int& pattern,
             scene = i;
         return scene >= 0;
     }
-    const int column = std::clamp ((int) (p.x() / colW()), 0, 7);
-    group = bank() + column;
+    const int column = std::clamp ((int) (p.x() / colW()), 0, kGroups - 1);
+    group = column;
     if (p.y() >= height() - kFootH)
     {
         foot = true;
@@ -165,9 +165,9 @@ void SceneGridView::paintEvent (QPaintEvent*)
 
     // --- Au milieu : une colonne par groupe, tous ses patterns
     g.setFont (f);
-    for (int k = 0; k < 8; ++k)
+    for (int k = 0; k < kGroups; ++k)
     {
-        const int grp = bank() + k;
+        const int grp = k;
         const QColor gc = groupColor (grp);
         const int inScene = sc.used ? sc.pattern[(size_t) grp] : seq::kFree;
         if (k % 2 == 1)
@@ -184,7 +184,7 @@ void SceneGridView::paintEvent (QPaintEvent*)
             g.drawRoundedRect (r, 3, 3);
             QString name = QString::fromStdString (sequencer.patternName (grp, idx));
             if (name.isEmpty())
-                name = QString ("Pattern %1").arg (idx + 1);
+                name = QString (r.width() < 100 ? "P%1" : "Pattern %1").arg (idx + 1);
             // Ce qui joue vraiment (essai en live compris) : petit triangle ; en attente : pointilles orange
             const bool nowOn = ! sequencer.groupOff (grp) && sequencer.currentPattern (grp) == idx;
             const bool queued = sequencer.queuedPattern (grp) == idx;
@@ -204,8 +204,15 @@ void SceneGridView::paintEvent (QPaintEvent*)
                 g.fillPath (tri, member ? QColor (17, 17, 17) : QColor (235, 235, 240));
             }
             g.setPen (member ? QColor (17, 17, 17) : nowOn ? QColor (235, 235, 240) : QColor (138, 138, 148));
-            g.drawText (r.adjusted (nowOn ? 15 : 6, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
-                        g.fontMetrics().elidedText (name, Qt::ElideRight, (int) r.width() - (nowOn ? 19 : 10)));
+            // Colonnes etroites (portable) : marges reduites, et texte un peu plus petit si le nom ne tient pas
+            const int left = nowOn ? 14 : r.width() < 100 ? 4 : 6, room = (int) r.width() - left - 2;
+            QFont fit = f;
+            for (int px = 11; px >= 9 && QFontMetrics (fit).horizontalAdvance (name) > room; --px)
+                fit.setPixelSize (px);
+            g.setFont (fit);
+            g.drawText (r.adjusted (left, 0, -2, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                        g.fontMetrics().elidedText (name, Qt::ElideRight, room));
+            g.setFont (f);
         }
         if (sc.used && inScene == seq::kFree)        // groupe libre dans cette scene : pointilles
         {
@@ -216,8 +223,8 @@ void SceneGridView::paintEvent (QPaintEvent*)
     }
     // Plus de patterns que de place : indication
     int most = 0;
-    for (int k = 0; k < 8; ++k)
-        most = std::max (most, (int) patternsOf (bank() + k).size());
+    for (int k = 0; k < kGroups; ++k)
+        most = std::max (most, (int) patternsOf (k).size());
     if (most > firstRow + visibleRows() || firstRow > 0)
     {
         g.setPen (QColor (140, 140, 150));
@@ -226,9 +233,9 @@ void SceneGridView::paintEvent (QPaintEvent*)
     }
 
     // --- En bas : les groupes
-    for (int k = 0; k < 8; ++k)
+    for (int k = 0; k < kGroups; ++k)
     {
-        const int grp = bank() + k;
+        const int grp = k;
         const QRectF r = footRect (k);
         const QColor gc = state.groupAudible (grp) ? groupColor (grp) : QColor (90, 90, 98);
         const bool isGroup = grp == state.group;
@@ -240,8 +247,13 @@ void SceneGridView::paintEvent (QPaintEvent*)
         g.drawText (r.adjusted (6, 3, -4, 0), Qt::AlignTop | Qt::AlignLeft, groupName (grp));
         g.setFont (f);
         g.setPen (isGroup ? QColor (17, 17, 17) : QColor (210, 210, 216));
-        g.drawText (r.adjusted (6, 0, -4, -4), Qt::AlignBottom | Qt::AlignLeft,
-                    g.fontMetrics().elidedText (state.groupLabel[(size_t) grp], Qt::ElideRight, (int) r.width() - 10));
+        QFont fit = f;
+        for (int px = 11; px >= 9 && QFontMetrics (fit).horizontalAdvance (state.groupLabel[(size_t) grp]) > r.width() - 8; --px)
+            fit.setPixelSize (px);
+        g.setFont (fit);
+        g.drawText (r.adjusted (6, 0, -2, -4), Qt::AlignBottom | Qt::AlignLeft,
+                    g.fontMetrics().elidedText (state.groupLabel[(size_t) grp], Qt::ElideRight, (int) r.width() - 8));
+        g.setFont (f);
     }
     if (! sc.used)                                   // scene vide : comment la remplir
     {
@@ -300,8 +312,8 @@ void SceneGridView::wheelEvent (QWheelEvent* e)
     else
     {
         int most = 0;
-        for (int k = 0; k < 8; ++k)
-            most = std::max (most, (int) patternsOf (bank() + k).size());
+        for (int k = 0; k < kGroups; ++k)
+            most = std::max (most, (int) patternsOf (k).size());
         firstRow = std::clamp (firstRow + step, 0, std::max (0, most - visibleRows()));
     }
     update();

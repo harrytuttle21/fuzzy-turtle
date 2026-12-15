@@ -191,26 +191,26 @@ void MainWindow::buildLayout()
         auto* row = new QHBoxLayout;
         row->setContentsMargins (0, 0, 0, 0);
         // Trois boutons, comme PAD MODE / KEYBOARD / CHORDS de la Maschine : le mode actif est orange
-        padsOnlyButton = new QPushButton (tr ("Pad mode"));
-        padModeButton = new QPushButton (tr ("Keyboard mode"));
-        chordsModeButton = new QPushButton (tr ("Chords mode"));
+        padsOnlyButton = new QPushButton (tr ("Pad\nmode"));
+        padModeButton = new QPushButton (tr ("Keyboard\nmode"));
+        chordsModeButton = new QPushButton (tr ("Chords\nmode"));
         padsOnlyButton->setToolTip (tr ("Pads play their 16 sounds (Maschine: PAD MODE)"));
         padModeButton->setToolTip (tr ("Pads play the chosen sound on 16 notes of the scale (Maschine: KEYBOARD)"));
         chordsModeButton->setToolTip (tr ("Each pad plays a chord of the Chords menu (Maschine: CHORDS)"));
         connect (padsOnlyButton, &QPushButton::clicked, this, [this] { setPadKeyboard (false); });
         connect (padModeButton, &QPushButton::clicked, this, [this] { setPadKeyboard (true); });
         connect (chordsModeButton, &QPushButton::clicked, this, [this] { setPadChords (true); });
-        int widest = 0;
+        // RC4a2 : texte sur 2 lignes : le panneau Pads peut etre bien plus etroit (ecran de portable),
+        // la place va a l'onglet Keyboard
         for (auto* b : { padsOnlyButton, padModeButton, chordsModeButton })
         {
             b->setFocusPolicy (Qt::NoFocus);
             b->setObjectName ("keys");
             b->setCheckable (true);
             b->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Fixed);
-            widest = std::max (widest, b->fontMetrics().horizontalAdvance (b->text()));
+            b->setStyleSheet ("padding: 3px 6px;");
             row->addWidget (b);
         }
-        Q_UNUSED (widest);
         QTimer::singleShot (0, this, [this]           // meme taille, mesuree avec le style de l'app
         {
             int w = 0;
@@ -434,13 +434,15 @@ void MainWindow::buildMenus()
                 resizeDocks ({ groupColDock, patternSelDock }, { total - lower, lower }, Qt::Vertical);
         }
         // Pads : panneau resserre a droite, juste la largeur des 16 carres + la colonne des modes
+        const auto fitPads = [this]
         {
             const int both = keysTabDock->width() + padsDock->width();
             // carres (hauteur = largeur) ; au moins la largeur des 3 boutons de mode + A/M A/S dessous
             const int padsW = std::max (pads->height() * 135 / 100, padsOnlyButton->width() * 3 + 90) + 16;
             if (both - padsW > 400)
                 resizeDocks ({ keysTabDock, padsDock }, { both - padsW, padsW }, Qt::Horizontal);
-        }
+        };
+        fitPads();
         QTimer::singleShot (150, this, [this]
         {
             resizeDocks ({ groupColDock }, { 210 }, Qt::Horizontal);   // Qt garde 210 en memoire
@@ -465,6 +467,17 @@ void MainWindow::buildMenus()
         if (! s.value ("layout/groupsBlockOpen", false).toBool())
             groupsDock->hide();                      // tout de suite : pas d'apparition avant l'interface
         placeTracker();                              // disposition d'avant le Tracker : on l'ajoute
+        // RC4a2 : une disposition enregistree avant garde les Pads larges : resserres une fois, si l'onglet
+        // Keyboard n'a pas la place de tout montrer (ensuite, la largeur choisie est respectee)
+        if (! s.value ("layout/narrowPads", false).toBool())
+            QTimer::singleShot (300, this, [this, fitPads]
+            {
+                auto* area = qobject_cast<QScrollArea*> (keysTabDock->widget());
+                if (area && area->widget() && ! keysTabDock->isFloating() && ! padsDock->isFloating()
+                    && area->widget()->minimumSizeHint().width() > area->width())
+                    fitPads();
+                QSettings().setValue ("layout/narrowPads", true);
+            });
         // et une 2e fois quand les onglets sont dessines (sur Mac, ils arrivent un peu apres)
         QTimer::singleShot (250, this, [this]
         {
@@ -522,6 +535,7 @@ void MainWindow::connectTransport()
         rollTracker->setPlayRow (local);
         stepView->setPlayRow (local);
         stepPlayRow = local;                         // lot 4 : mode STEP de la Maschine
+        modeBlink = r % 4 < 2;                       // RC4a2 : blanc sur le temps, couleur ensuite
         if ((stepMode || maschineMode != ModeNone) && maschine)   // RC4a : modes PATTERN / SCENE aussi
         {
             maschine->updateLights();

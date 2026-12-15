@@ -112,8 +112,36 @@ void MainWindow::modePad (int pad)
 void MainWindow::modeChanged()
 {
     patternBar->refresh (true);
-    patternsChanged();
+    emit patternBar->changed();                      // RC4a2 : patternsChanged, et la colonne des groupes / Pattern select
     refreshMaschine();
+}
+
+// RC4a2 : pads qui clignotent : ce qui joue (blanc / sa couleur, au tempo) ; DUPLICATE tenu : ce qui sera copie
+bool MainWindow::modeBlinks() const
+{
+    return maschineMode != ModeNone && (transport->playing() || duplicateHeld);
+}
+
+void MainWindow::startModeBlink()
+{
+    // En lecture, c'est l'horloge qui donne le rythme (signal row) ; a l'arret, ce minuteur
+    if (! modeBlinkTimer)
+    {
+        modeBlinkTimer = new QTimer (this);
+        connect (modeBlinkTimer, &QTimer::timeout, this, [this]
+        {
+            if (! modeBlinks() || transport->playing())
+            {
+                modeBlinkTimer->stop();
+                return;
+            }
+            modeBlink = ! modeBlink;
+            if (maschine)
+                maschine->updateLights();
+        });
+    }
+    modeBlink = true;
+    modeBlinkTimer->start (250);
 }
 
 void MainWindow::modePatternPad (int index)
@@ -518,23 +546,23 @@ bool MainWindow::nameKnob (int index, int delta)
 void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
 {
     const int g = state.group;
-    const bool scenes = maschineMode == ModeScene;
+    const bool scenes = maschineMode == ModeScene, white = modeBlinks() && modeBlink;
     for (int p = 1; p <= 16 && padsToo; ++p)
     {
         if (scenes)
         {
             const int i = patternBar->sceneBank * seq::kSlotsPerBank + p - 1;
             const seq::Scene s = sequencer.scene (i);
-            if (i == sequencer.queuedScene())
+            if (i == sequencer.queuedScene() || (i == sequencer.currentScene() && white))
                 l.setPad (p, fc::kWhiteHue, fc::Shade::Bright);
-            else
-                l.setPad (p, seq::sceneColor (i, s.color).hsvHue(), i == sequencer.currentScene() ? fc::Shade::Bright
+            else                                     // RC4a2 : teinte 0-15 de la Maschine (avant : 0-359, pads eteints)
+                l.setPad (p, session::niHueOf (seq::sceneColor (i, s.color)), i == sequencer.currentScene() ? fc::Shade::Bright
                                                                   : s.used ? fc::Shade::Dim : fc::Shade::Off);
         }
         else
         {
             const int i = patternBar->patternBank * seq::kSlotsPerBank + p - 1;
-            if (i == sequencer.queuedPattern (g))
+            if (i == sequencer.queuedPattern (g) || (i == sequencer.currentPattern (g) && white && (duplicateHeld || ! sequencer.groupOff (g))))
                 l.setPad (p, fc::kWhiteHue, fc::Shade::Bright);
             else
                 l.setPad (p, groupHue (g), i == sequencer.currentPattern (g) && ! sequencer.groupOff (g) ? fc::Shade::Bright

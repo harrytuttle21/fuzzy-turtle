@@ -229,6 +229,10 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         dupPad = 0;
         if (down)
             toast (maschineMode != ModeNone ? "DUPLICATE + pad: copy here" : "DUPLICATE: source, then target");
+        if (down && maschineMode != ModeNone && ! transport->playing())
+            startModeBlink();                        // RC4a2 : ce qui sera copie clignote
+        else if (! down)
+            refreshMaschine();
         return;
     }
     if (name == "rec")                               // V6g : tenu, pour REC + TAP (decompte)
@@ -771,7 +775,7 @@ void MainWindow::setupMaschine()
             {
                 const int i = patternBar->sceneBank * seq::kSlotsPerBank + p - 1;
                 const seq::Scene s = sequencer.scene (i);
-                l.setPad (p, seq::sceneColor (i, s.color).hsvHue(), i == gridScene ? fc::Shade::Bright : s.used ? fc::Shade::Dim : fc::Shade::Off);
+                l.setPad (p, session::niHueOf (seq::sceneColor (i, s.color)), i == gridScene ? fc::Shade::Bright : s.used ? fc::Shade::Dim : fc::Shade::Off);
             }
             else                                      // patterns du groupe : dans la scene = vif
             {
