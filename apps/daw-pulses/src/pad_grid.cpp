@@ -84,7 +84,8 @@ QRectF PadGrid::soloMuteRect (int pad) const
     const QRectF r = padRect (pad);
     const QFontMetricsF fm (mainFont());
     const double msW = std::max (fm.horizontalAdvance ("M"), fm.horizontalAdvance ("S"));
-    const double numRight = r.left() + 8 + fm.horizontalAdvance ("00");
+    const double numRight = r.left() + 8 + fm.horizontalAdvance ("00")
+                          + (keyLabels[(size_t) pad - 1].isEmpty() ? 0 : 4 + fm.horizontalAdvance ("W"));   // RC4b2 : et la touche
     const double right = r.right() - 8 - QFontMetricsF (loopFont()).horizontalAdvance ("LOOP") - 4;
     if (right - msW - numRight >= 6)
         return { right - msW, r.top() + 6, msW, fm.height() };
@@ -181,6 +182,13 @@ void PadGrid::paintEvent (QPaintEvent*)
         }
         g.setPen (hit ? QColor (20, 20, 20) : QColor (230, 230, 230));
         g.drawText (r.adjusted (8, 6, -8, -6), Qt::AlignLeft | Qt::AlignTop, QString ("%1").arg (pad, 2, 10, QChar ('0')));
+        if (const QString& kl = keyLabels[(size_t) pad - 1]; ! kl.isEmpty() && sname.isEmpty())   // RC4b2 : sa touche (PC KEYS > Pads)
+        {
+            const QPen keep = g.pen();
+            g.setPen (hit ? QColor (20, 20, 20) : QColor (252, 150, 50));
+            g.drawText (r.adjusted (8 + fm.horizontalAdvance ("00") + 4, 6, -8, -6), Qt::AlignLeft | Qt::AlignTop, kl);
+            g.setPen (keep);
+        }
         if ((tag == 'M' || tag == 'S') && sname.isEmpty())   // M / S en haut a droite (V6s1g : pas sous Shift)
         {
             g.setPen (tag == 'S' ? QColor (250, 210, 60) : QColor (96, 136, 210));   // V6d1 : M bleu

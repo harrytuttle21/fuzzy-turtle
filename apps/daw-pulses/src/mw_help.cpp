@@ -1,0 +1,68 @@
+// Fuzzy John DAW Pulses — fenetre principale : Help > How To... (RC4b2) : reponses aux questions courantes.
+// Licence : GPLv3.
+#include "main_window_local.h"
+
+#include <QTextBrowser>
+
+QString MainWindow::howToText() const
+{
+#ifdef Q_OS_MACOS
+    const QString mod = "Cmd", viewKeys = "Ctrl + Option + 1, 2, 3";
+#else
+    const QString mod = "Ctrl", viewKeys = "Meta + Alt + 1, 2, 3";
+#endif
+    return QString (
+        "<h3>Play a drum kit with a MIDI keyboard</h3>"
+        "<ol><li><b>Settings &gt; MIDI</b>: check your keyboard in <b>Inputs</b>.</li>"
+        "<li>Set <b>Notes received</b> to <b>Play the pads (like the Maschine)</b>.</li>"
+        "<li>Set <b>First pad</b> to <b>36</b> (C2).</li>"
+        "<li>Under the pads, keep <b>Pad mode</b> on.</li></ol>"
+        "<p>The notes C2 to D#3 (36 to 51) now play the pads 1 to 16 of the selected group.</p>"
+
+        "<h3>Play a drum kit with the computer keyboard</h3>"
+        "<ol><li>In the <b>Keyboard</b> tab, turn <b>PC KEYS</b> on and choose <b>Pads</b> next to it "
+        "(also in Settings &gt; Keys).</li>"
+        "<li>Under the pads, keep <b>Pad mode</b> on.</li></ol>"
+        "<table cellspacing=6><tr><td></td><td><b>AZERTY</b></td><td><b>QWERTY</b></td></tr>"
+        "<tr><td>Pads 13 to 16</td><td>1 2 3 4</td><td>1 2 3 4</td></tr>"
+        "<tr><td>Pads 9 to 12</td><td>A Z E R</td><td>Q W E R</td></tr>"
+        "<tr><td>Pads 5 to 8</td><td>Q S D F</td><td>A S D F</td></tr>"
+        "<tr><td>Pads 1 to 4</td><td>W X C V</td><td>Z X C V</td></tr></table>"
+        "<p>With <b>Pads</b>, these keys no longer change the octave or the velocity: use the boxes of the Keyboard tab. "
+        "Choose <b>Notes</b> to play the selected sound like a piano, or to type notes in the Tracker.</p>"
+
+        "<h3>Use a plugin again after a crash</h3>"
+        "<p><b>⚠ Window crashed</b>: in <b>Settings &gt; Plugins &gt; Manager</b>, check the plugin again. "
+        "When you open its window, choose <b>Open and forget the warning</b>.</p>"
+        "<p><b>The engine restarted without the plugins</b> (two crashes in a minute): "
+        "replace the plugin that causes the problem, then open the project again.</p>"
+        "<p><b>⛔ Crashed during scan</b>: Rescan skips this plugin. To test it again:</p>"
+        "<ol><li>Quit DAW Pulses.</li>"
+        "<li>In the Finder, press <b>Cmd + Shift + G</b> and go to <b>~/.config/fuzzy-turtle</b></li>"
+        "<li>Move <b>plugins.xml</b> to the Trash (and <b>plugins.xml.dead</b> if it is there).</li>"
+        "<li>Open DAW Pulses, then <b>Settings &gt; Plugins &gt; Rescan</b>. All the plugins are checked again: "
+        "it can take a few minutes.</li></ol>"
+
+        "<h3>Change a volume, the tempo or the swing with the wheel or the touchpad</h3>"
+        "<p>Hold <b>%1</b> and scroll over the volume, the BPM or the Swing box. Without %1, scrolling never changes them.</p>"
+
+        "<h3>Default, Live and Mix views</h3>"
+        "<p><b>View</b> menu, or <b>%2</b>.</p>").arg (mod, viewKeys);
+}
+
+void MainWindow::showHowTo()
+{
+    auto* d = new QDialog (this);
+    d->setObjectName ("howTo");
+    d->setAttribute (Qt::WA_DeleteOnClose);
+    d->setWindowTitle (tr ("How To"));
+    d->resize (680, 620);
+    auto* col = new QVBoxLayout (d);
+    auto* text = new QTextBrowser;
+    text->setHtml (howToText());
+    col->addWidget (text, 1);
+    auto* buttons = new QDialogButtonBox (QDialogButtonBox::Close);
+    connect (buttons, &QDialogButtonBox::rejected, d, &QDialog::reject);
+    col->addWidget (buttons);
+    d->open();
+}

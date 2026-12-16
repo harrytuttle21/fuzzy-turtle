@@ -1,5 +1,6 @@
 // Fuzzy John DAW Pulses — fenetre principale (squelette Qt). Licence : GPLv3.
 #include "main_window_local.h"
+#include "wheel_steps.h"
 #include <QStyleOptionSpinBox>
 
 MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (parent), opts (options)
@@ -346,6 +347,7 @@ void MainWindow::buildMenus()
     auto* aboutMenu = menuBar()->addMenu (tr ("&Help"));
     auto* aboutAction = aboutMenu->addAction (tr ("About Fuzzy John DAW Pulses..."), this, [this] { showAbout(); });
     aboutMenu->addAction (tr ("Keyboard shortcuts..."), this, [this] { showShortcuts(); });
+    aboutMenu->addAction (tr ("How To..."), this, [this] { showHowTo(); });   // RC4b2
     aboutMenu->addAction (tr ("Fuzzy Turtle on GitHub"), this, []
     {
         QDesktopServices::openUrl (QUrl ("https://github.com/harrytuttle21/fuzzy-turtle"));
@@ -623,10 +625,13 @@ void MainWindow::connectEngine()
     connect (engine, &EngineLink::pluginLoaded, this, [this] (int g, int snd, const QString& name, const QString& error)
     {
         const int slot = g * 16 + snd - 1;
+        pluginErrors.remove (slot);                  // RC4b2 : la raison, pour la liste a l'enregistrement
         if (! error.isEmpty())
         {
+            pluginErrors.insert (slot, error);
+            const QString shown = name.isEmpty() ? plugins::nameOf (state.samples[(size_t) slot]) : name;   // RC4b2
             QMessageBox::warning (this, tr ("Plugin"), tr ("%1 (%2 %3) could not be opened:\n%4")
-                                      .arg (name.isEmpty() ? tr ("The plugin") : name, groupName (g)).arg (snd, 2, 10, QChar ('0')).arg (error));
+                                      .arg (shown.isEmpty() ? tr ("The plugin") : shown, groupName (g)).arg (snd, 2, 10, QChar ('0')).arg (error));
             pendingPluginWindow = -1;
             return;
         }
@@ -937,7 +942,7 @@ QWidget* MainWindow::buildSoundMixer()
     auto* head = new QHBoxLayout;
     auto* title = new QLabel;
     title->setObjectName ("hint");
-    auto* hint = new QLabel (tr ("click a name = play it on the keyboard \u00B7 drag = volume \u00B7 double-click = 100"));
+    auto* hint = new QLabel (tr ("click a name = play it on the keyboard \u00B7 drag = volume \u00B7 double-click = 100 \u00B7 Cmd + wheel = volume"));
     hint->setObjectName ("hint");
     head->addWidget (title);
     head->addStretch();
@@ -1213,6 +1218,10 @@ void MainWindow::placeTracker()
                 placed = true;
             if (mix >= 0)
                 front = bar->tabText (bar->currentIndex());
+            // RC4b2 : vues Live et Mix : le Mixer est en bas, a la place du Keyboard : Mix Sounds reste en haut
+            // (avant, il le rejoignait en bas a chaque lancement)
+            if (snd >= 0 && mix < 0 && (titles.contains (rollDock->windowTitle()) || titles.contains (patternDock->windowTitle())))
+                placed = true;
         }
         if (! placed && (soundMixDock->isVisible() || ! soundMixDock->property ("closedByUser").toBool()))
         {
@@ -1355,7 +1364,7 @@ QWidget* MainWindow::buildTransportBar()
     bpmBox->setRange (30, 300);
     bpmBox->setValue ((int) transport->bpm());
     bpmBox->setSuffix (" BPM");
-    bpmBox->setToolTip (tr ("Tempo (Maschine: hold TEMPO + turn the 4D wheel)"));
+    bpmBox->setToolTip (tr ("Tempo. Cmd (Ctrl) + wheel = change it. Maschine: hold TEMPO + turn the 4D wheel"));
     bpmBox->setFocusPolicy (Qt::ClickFocus);         // le clavier reste au clavier musical
     connect (bpmBox, &QSpinBox::editingFinished, bpmBox, [this] { bpmBox->clearFocus(); });
     connect (bpmBox, &QSpinBox::valueChanged, this, [this] (int v)
@@ -1401,7 +1410,7 @@ QWidget* MainWindow::buildTransportBar()
     swingBox->setSuffix (" %");
     swingBox->setValue (state.swing.load());
     fitSpin (swingBox, tr ("Swing ") + "100 %");     // V6y2 (avant : largeur minimale 100, sinon libre)
-    swingBox->setToolTip (tr ("Swing for patterns and the song (0 % = straight). Maschine: SWING held + jog wheel"));
+    swingBox->setToolTip (tr ("Swing for patterns and the song (0 % = straight). Cmd (Ctrl) + wheel = change it. Maschine: SWING held + jog wheel"));
     connect (swingBox, &QSpinBox::valueChanged, this, [this] (int v)
     {
         state.swing = v;
@@ -2019,6 +2028,16 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
             return true;                             // non accepte : le raccourci Undo / Redo part
         }
     }
+    if (event->type() == QEvent::Wheel && bpmBox && (watched == bpmBox || watched == swingBox))
+    {   // RC4b2 : tempo et Swing : seulement avec Cmd (Ctrl), un pas par cran
+        auto* e = static_cast<QWheelEvent*> (event);
+        auto* box = static_cast<QSpinBox*> (watched);
+        if (wheelChangesValue (e))
+            if (const int n = wheelSteps (e, box == bpmBox ? bpmWheel : swingWheel, 1, 10))
+                box->setValue (box->value() + n);
+        e->accept();
+        return true;
+    }
     if (event->type() == QEvent::Resize)
         if (auto* dock = qobject_cast<QDockWidget*> (watched); dock && dock->parentWidget() == this)
             repaintDockSoon();
@@ -2180,6 +2199,11 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
         // Une touche qui joue une note : son relachement passe toujours (Cmd, Alt, menu ouvert,
         // champ de saisie...), sinon la note resterait tenue jusqu'a la securite du moteur (30 s)
         auto* k = static_cast<QKeyEvent*> (event);
+        if (const int pad = k->isAutoRepeat() ? 0 : padOfPcKey (k); pad > 0 && pcPadDown[(size_t) pad])
+        {
+            pcPad (pad, false);                      // RC4b2
+            return true;
+        }
         if (! k->isAutoRepeat() && keyNotes.contains (k->key()))
         {
             const int note = keyNotes.take (k->key());
@@ -2241,7 +2265,7 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
     if (down && padKeysOn() && ! (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) && padsKey (e))
         return true;                                 // V6y10 : fleches et Entree sur les pads
     if (e->isAutoRepeat())
-        return keyNotes.contains (e->key()) || e->key() == Qt::Key_Space;   // touche tenue : on ignore
+        return keyNotes.contains (e->key()) || e->key() == Qt::Key_Space || (pcPadsOn() && padOfPcKey (e) > 0);   // touche tenue : on ignore
     if (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier))
         return false;                                // raccourcis du systeme
     if (! down)
@@ -2264,6 +2288,17 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
         }
         return true;
     }
+    if (const int pad = pcPadsOn() ? padOfPcKey (e) : 0)
+    {   // RC4b2 : PC KEYS > Pads. Tracker, colonne velocite ou longueur : les chiffres restent des valeurs
+        auto* tv = activeTracker();
+        if (! (pad >= 13 && tv && tv->field() != TrackerView::Note))
+        {
+            pcPad (pad, true);
+            return true;
+        }
+    }
+    if (pcPadsOn() && e->key() >= Qt::Key_A && e->key() <= Qt::Key_Z)
+        return true;                                 // RC4b2 : les autres lettres ne jouent pas de notes
     if (activeTracker() && trackerKey (e))
         return true;
     if (lastArea == Area::Song && songView && ! songView->visibleRegion().isEmpty() && songKey (e))
@@ -2315,7 +2350,7 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
             return true;
         }
     }
-    if (! keysButton->isChecked())                   // jeu au clavier coupe (bouton PC KEYS)
+    if (! keysButton->isChecked() || pcPads)         // jeu au clavier coupe (bouton PC KEYS), ou sur les pads
         return false;
     char c = 0;
     if (e->key() >= Qt::Key_A && e->key() <= Qt::Key_Z)
@@ -2352,7 +2387,8 @@ void MainWindow::updateKeyLabels()
 {
     const KeyLayout& lay = layoutBox->currentText() == "QWERTY" ? kQwerty : kAzerty;
     QMap<int, QString> labels;
-    for (int i = 0; keysButton->isChecked() && lay.notes[i]; ++i)
+    updatePcPadLabels();                             // RC4b2 : en Pads, les lettres sont sur les pads
+    for (int i = 0; keysButton->isChecked() && ! pcPads && lay.notes[i]; ++i)
         labels.insert (i, QString (QChar (lay.notes[i])).toUpper());
     piano->setKeyLabels (labels);
     if (keyboardView)                                // les lettres sur le grand clavier aussi
@@ -2479,7 +2515,13 @@ void MainWindow::buildViewMenu (QMenu* menu)
     {
         auto* a = menu->addAction ("   " + name, this, [this, name] { applyView (name); });
         if (n < 9)
-            a->setShortcut (QKeySequence (QString ("Ctrl+Alt+%1").arg (++n)));
+        {   // RC4b2 : Ctrl + Option + 1 a 9 (sur Mac, Meta = la touche Ctrl) ; avant : Cmd + Option, deja pris par
+            // Go to Tab : les deux s'annulaient. En AZERTY, la rangee du haut donne & é " ' : acceptes aussi
+            static const QString azerty = QString::fromUtf8 ("&é\"'(§è!ç");
+            a->setShortcuts ({ QKeySequence (Qt::MetaModifier | Qt::AltModifier | Qt::Key (Qt::Key_1 + n)),
+                               QKeySequence (Qt::MetaModifier | Qt::AltModifier | Qt::Key (azerty[n].toUpper().unicode())) });
+            ++n;
+        }
     }
     menu->addAction (tr ("Save View As..."), this, [this] { saveViewAs(); });
     menu->addAction (tr ("Save as Default"), this, [this]  // la disposition actuelle devient « Default »
@@ -3315,8 +3357,10 @@ void MainWindow::showShortcuts()
         "<tr><td><b>C / V</b></td><td>Velocity - / + (PC keys)</td></tr>"
         "<tr><td><b>Enter</b></td><td>Edit a cell (Pattern, Tracker)</td></tr>"
         "<tr><td><b>Del</b></td><td>Erase the selection</td></tr>"
-        "<tr><td><b>%1 + wheel</b></td><td>Zoom (Song) / value (Tracker)</td></tr>"
-        "</table>").arg (mod));
+        "<tr><td><b>%1 + wheel</b></td><td>Zoom (Song) / value (Tracker) / volume (Mixer) / tempo / swing</td></tr>"
+        "<tr><td><b>%2</b></td><td>Views: Default, Live, Mix</td></tr>"
+        "<tr><td><b>%3</b></td><td>Go to a tab</td></tr>"
+        "</table>").arg (mod, mod == "Cmd" ? "Ctrl+Option+1 / 2 / 3" : "Meta+Alt+1 / 2 / 3", mod == "Cmd" ? "Cmd+Option+1 to 8" : "Ctrl+Alt+1 to 8"));
     box.exec();
 }
 

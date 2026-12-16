@@ -2014,6 +2014,7 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
     // Chaque son plugin : son etat actuel dans NOM.fuzzy/plugins/A-05.fzplugin (le moteur l'ecrit)
     if (! engine->running())
         return true;
+    unsavedPlugins.clear();                          // RC4b2
     const bool fxOk = saveFxStates (projectFolder);  // effets en insert (V5b) : FX-A-1.fzplugin...
     QHash<QString, int> waiting;                     // fichier -> son
     for (int g = 0; g < kGroups; ++g)
@@ -2028,7 +2029,11 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
             engine->savePlugin (g, p, target);
         }
     if (waiting.isEmpty())
+    {
+        showUnsavedPlugins();
         return fxOk;
+    }
+    const auto place = [] (int i) { return tr ("Group %1, pad %2").arg (groupName (i / 16)).arg (i % 16 + 1, 2, 10, QChar ('0')); };
     QEventLoop loop;
     QTimer timeout;
     timeout.setSingleShot (true);
@@ -2045,15 +2050,19 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
             sentSamples[(size_t) i] = sampleKey ((int) i / 16, (int) i % 16 + 1, file);   // deja charge
         }
         else
+        {
             ++failed;
+            addUnsaved (state.samples[(size_t) i], place (i), pluginErrors.value (i), true);
+        }
         if (waiting.isEmpty())
             loop.quit();
     });
     timeout.start (5000);
     loop.exec();
     disconnect (conn);
-    if (failed || ! waiting.isEmpty())
-        QMessageBox::warning (this, tr ("Save Project"), tr ("The settings of %1 plugin(s) could not be saved.").arg (failed + waiting.size()));
+    for (int i : std::as_const (waiting))
+        addUnsaved (state.samples[(size_t) i], place (i), pluginErrors.value (i), false);
+    showUnsavedPlugins();                            // instruments et effets, dans une seule fenetre
     return fxOk && failed == 0 && waiting.isEmpty();
 }
 

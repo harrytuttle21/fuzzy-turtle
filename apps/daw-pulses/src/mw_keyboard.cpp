@@ -15,18 +15,22 @@ QWidget* MainWindow::buildKeyboardPanel()
     layoutBox->setCurrentText (QSettings().value ("layout", "AZERTY").toString());
     connect (layoutBox, &QComboBox::currentTextChanged, this, [this] (const QString& t)
     {
+        releasePcPads();                             // RC4b2
         QSettings().setValue ("layout", t);
         updateKeyLabels();
     });
     keysButton = new QPushButton (QStringLiteral ("\u2328  PC KEYS"));
     keysButton->setCheckable (true);
     keysButton->setChecked (QSettings().value ("pcKeys", true).toBool());
+    pcPads = QSettings().value ("pcKeysPads", false).toBool();   // RC4b2
     keysButton->setFocusPolicy (Qt::NoFocus);
     keysButton->setToolTip (tr ("Play with the computer keyboard (on / off)"));
     connect (keysButton, &QPushButton::toggled, this, [this] (bool on)
     {
         QSettings().setValue ("pcKeys", on);
         updateKeyLabels();                           // lettres sur les touches seulement si actif
+        if (! on)
+            releasePcPads();                         // RC4b2
         if (! on)                                    // couper : relacher les notes tenues
             for (auto it = keyNotes.begin(); it != keyNotes.end(); it = keyNotes.erase (it))
             {
@@ -59,6 +63,7 @@ QWidget* MainWindow::buildKeyboardPanel()
 
 void MainWindow::releaseAllKeys()
 {
+    releasePcPads();                                 // RC4b2
     for (auto it = keyNotes.begin(); it != keyNotes.end(); ++it)
     {
         playKey (it.value(), 0, false);
@@ -272,14 +277,27 @@ QWidget* MainWindow::buildKeyboardTab()
         row->addSpacing (8);
     }
     row->addWidget (octaveSpin);
-    row->addWidget (keyHint ("W / X"));
+    auto* octHint = keyHint ("W / X");
+    row->addWidget (octHint);
     row->addSpacing (10);
     row->addWidget (velocitySpin);
-    row->addWidget (keyHint ("C / V"));
+    auto* velHint = keyHint ("C / V");
+    row->addWidget (velHint);
     row->addSpacing (10);
     row->addWidget (makePluginButton (2, false));     // V6a3 : apres « C / V »
     row->addStretch (1);
     row->addWidget (pcKeys);
+    row->addWidget (makePcModeBox());                // RC4b2 : Notes / Pads
+    {   // en Pads, ces touches jouent les pads : leurs reperes s'eteignent (la place reste)
+        const auto dim = [octHint, velHint] (bool on) { octHint->setText (on ? " " : "W / X"); velHint->setText (on ? " " : "C / V"); };
+        for (auto* h : { octHint, velHint })
+        {
+            h->ensurePolished();
+            h->setMinimumWidth (h->sizeHint().width());
+        }
+        dim (pcPads);
+        connect (this, &MainWindow::pcPadsChanged, octHint, dim);
+    }
     row->addWidget (layout2);
     col->addLayout (row);
     auto* row2 = new QHBoxLayout;

@@ -14,6 +14,7 @@
 #include "settings_dialog.h"                // V6u : fxTailsRingOut
 
 #include <QDateTime>
+#include <QTreeWidget>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -40,8 +41,18 @@ QString MainWindow::fxChainName (int chain) const
         return QStringLiteral ("MASTER");
     if (chain < State::kMasterFx)
         return session::groupName (chain);
+    if (chain >= State::kMultiFxBase)                    // RC4b2 (avant : « A2-01 », comme un son du groupe A2)
+        return tr ("Multi Audio %1").arg (chain - State::kMultiFxBase + 1);
     const int i = chain - State::kSoundFxBase;           // V5g : un son, « A-05 »
     return QString ("%1-%2").arg (session::groupName (i / 16)).arg (i % 16 + 1, 2, 10, QChar ('0'));
+}
+
+// RC4b2 : nom du fichier des reglages (FX-<nom>-1.fzplugin). Avant, la piste 1 de Multi Audio et le son 01 du
+// groupe A2 ecrivaient le meme fichier : l'un effacait les reglages de l'autre.
+QString MainWindow::fxFileName (int chain) const
+{
+    return chain >= State::kMultiFxBase ? QString ("MULTI-%1").arg (chain - State::kMultiFxBase + 1, 2, 10, QChar ('0'))
+                                        : fxChainName (chain);
 }
 
 void MainWindow::updateMixers()
@@ -94,12 +105,15 @@ void MainWindow::connectFx()
         if (chain < 0 || chain >= State::kFxChains || slot < 0 || slot >= State::kFxSlots)
             return;
         updateMixers();
+        fxErrors.remove (chain * State::kFxSlots + slot);
         if (state.fxPath[(size_t) chain][(size_t) slot].isEmpty())
             return;                                  // effet retire
         if (! error.isEmpty())
         {
+            fxErrors.insert (chain * State::kFxSlots + slot, error);   // RC4b2
+            const QString shown = name.isEmpty() ? plugins::nameOf (state.fxPath[(size_t) chain][(size_t) slot]) : name;   // RC4b2
             QMessageBox::warning (this, tr ("Effect"), tr ("%1 (%2, effect %3) could not be opened:\n%4")
-                                      .arg (name.isEmpty() ? tr ("The effect") : name, fxChainName (chain)).arg (slot + 1).arg (error));
+                                      .arg (shown.isEmpty() ? tr ("The effect") : shown, fxChainName (chain)).arg (slot + 1).arg (error));
             pendingFxWindow = -1;
             return;
         }
@@ -406,7 +420,7 @@ bool MainWindow::saveFxStates (const QString& projectFolder)
         {
             if (state.fxPath[(size_t) c][(size_t) k].isEmpty() || sentFx[(size_t) c][(size_t) k].isEmpty())
                 continue;                            // pas charge dans le moteur : le fichier reste tel quel
-            const QString target = projectFolder + QString ("/plugins/FX-%1-%2.fzplugin").arg (fxChainName (c)).arg (k + 1);
+            const QString target = projectFolder + QString ("/plugins/FX-%1-%2.fzplugin").arg (fxFileName (c)).arg (k + 1);
             QDir().mkpath (projectFolder + "/plugins");
             waiting.insert (target, { c, k });
             engine->saveFx (c, k, target);
@@ -429,14 +443,86 @@ bool MainWindow::saveFxStates (const QString& projectFolder)
             sentFx[(size_t) c][(size_t) k] = file;         // deja charge : pas de rechargement
         }
         else
+        {
             ++failed;
+            addUnsaved (state.fxPath[(size_t) c][(size_t) k], fxPlace (c, k), fxErrors.value (c * State::kFxSlots + k), true);
+        }
         if (waiting.isEmpty())
             loop.quit();
     });
     timeout.start (5000);
     loop.exec();
     disconnect (conn);
-    if (failed || ! waiting.isEmpty())
-        QMessageBox::warning (this, tr ("Save Project"), tr ("The settings of %1 effect(s) could not be saved.").arg (failed + waiting.size()));
+    for (const auto& [c, k] : std::as_const (waiting))   // pas de reponse (la fenetre : savePluginStates)
+        addUnsaved (state.fxPath[(size_t) c][(size_t) k], fxPlace (c, k), fxErrors.value (c * State::kFxSlots + k), false);
     return failed == 0 && waiting.isEmpty();
+}
+
+// --- RC4b2 : reglages de plugins non enregistres : la liste ------------------------------------------------
+QString MainWindow::fxPlace (int chain, int slot) const
+{
+    QString place;
+    if (chain == State::kMasterFx)
+        place = tr ("Master");
+    else if (chain < State::kMasterFx)
+        place = tr ("Group %1").arg (session::groupName (chain));
+    else if (chain >= State::kMultiFxBase)
+    {
+        const int t = chain - State::kMultiFxBase;
+        place = fxChainName (chain);
+        if (t < state.multi.size() && ! state.multi[t].name.isEmpty())
+            place += " (" + state.multi[t].name + ")";
+    }
+    else
+    {
+        const int i = chain - State::kSoundFxBase;
+        place = tr ("Group %1, pad %2").arg (session::groupName (i / 16)).arg (i % 16 + 1, 2, 10, QChar ('0'));
+    }
+    return tr ("%1, effect %2").arg (place).arg (slot + 1);
+}
+
+void MainWindow::addUnsaved (const QString& file, const QString& where, const QString& error, bool answered)
+{
+    QString name = plugins::nameOf (file);
+    if (name.isEmpty())
+        name = QFileInfo (file).fileName();
+    if (const QString format = plugins::keyOf (file).section ('|', 0, 0); ! format.isEmpty())
+        name += format == "AudioUnit" ? " (AU)" : " (" + format + ")";
+    const QString why = pluginsSuspended ? tr ("Plugins are off since the audio engine crashed: open the project again")
+                      : ! error.isEmpty() ? tr ("Not opened: %1").arg (error)
+                      : ! answered ? tr ("No answer after 5 seconds")
+                      : tr ("Not open in the audio engine, or its file could not be written");
+    unsavedPlugins.append ({ name, where, why });
+}
+
+void MainWindow::showUnsavedPlugins()
+{
+    if (unsavedPlugins.isEmpty())
+        return;
+    const auto list = std::exchange (unsavedPlugins, {});
+    QDialog d (this);
+    d.setObjectName ("unsavedPlugins");
+    d.setWindowTitle (tr ("Plugin Settings Not Saved"));
+    d.resize (820, 340);
+    auto* col = new QVBoxLayout (&d);
+    auto* text = new QLabel (tr ("The settings of %1 plugin(s) could not be saved. The rest of the project is saved as usual, "
+                                 "and the last saved settings of these plugins are kept.").arg (list.size()));
+    text->setWordWrap (true);
+    col->addWidget (text);
+    auto* tree = new QTreeWidget;
+    tree->setRootIsDecorated (false);
+    tree->setHeaderLabels ({ tr ("Plugin"), tr ("Where"), tr ("Why") });
+    for (const auto& u : list)
+    {
+        auto* item = new QTreeWidgetItem (tree, { u.name, u.where, u.why });
+        for (int c = 0; c < 3; ++c)
+            item->setToolTip (c, item->text (c));
+    }
+    tree->setColumnWidth (0, 210);
+    tree->setColumnWidth (1, 230);
+    col->addWidget (tree, 1);
+    auto* buttons = new QDialogButtonBox (QDialogButtonBox::Ok);
+    connect (buttons, &QDialogButtonBox::accepted, &d, &QDialog::accept);
+    col->addWidget (buttons);
+    d.exec();
 }

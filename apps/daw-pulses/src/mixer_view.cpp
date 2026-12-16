@@ -7,6 +7,8 @@
 #include <QPainter>
 #include <QWheelEvent>
 
+#include "wheel_steps.h"
+
 #include <cmath>
 
 using namespace session;
@@ -634,12 +636,24 @@ void MixerView::mouseDoubleClickEvent (QMouseEvent* e)
 
 void MixerView::wheelEvent (QWheelEvent* e)
 {
+    // RC4b2 : seulement avec Cmd (Ctrl), comme les pistes de Multi Audio : un doigt qui glisse sur la souris ou
+    // le touchpad ne change plus un volume. Sans Cmd : le panneau defile, s'il depasse
+    if (! wheelChangesValue (e))
+    {
+        e->ignore();
+        return;
+    }
     if (e->position().y() > meterRect (0).bottom() + (soundsMode ? 44 : 56))   // boutons, pan, effets
         return;
     const int s = stripAt (e->position().x());
     if (s < 0)
         return;
-    const int step = e->angleDelta().y() > 0 ? 2 : -2;
+    if (s != wheelStrip)                                 // une autre voie : on repart de zero
+        wheelRest = 0;
+    wheelStrip = s;
+    const int step = wheelSteps (e, wheelRest, 2, 4);
+    if (step == 0)
+        return;
     volumeOf (s) = std::clamp (volumeOf (s) + step, 0, 127);
     emit volumeChanged();
     update();

@@ -49,6 +49,8 @@ protected:
     void wheelEvent (QWheelEvent*) override;
 
 private:
+    double wheelRest = 0;                            // RC4b2 : Cmd + molette
+    int wheelStrip = -1;
     int stripAt (double x) const;                           // 0-7 voies, 8 = master, -1 = rien
     QRectF meterRect (int strip) const;
     // Boutons sous la voie : 0 = M (mute), 1 = S (solo), 2 = FX (V5d : toute la chaine d'effets).

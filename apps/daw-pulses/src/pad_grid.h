@@ -48,6 +48,8 @@ public:
     void setArps (const std::array<bool, 16>& a) { if (a != arps) { arps = a; update(); } }   // V6s : repere ARP
     // V6s1g : fonction Shift de chaque pad, en petit en haut a droite (vide : rien)
     void setShiftLabels (const std::array<QString, 16>& l) { if (l != shiftLabels) { shiftLabels = l; update(); } }
+    // RC4b2 : touche de l'ordinateur qui joue ce pad, a cote du numero (vide : rien)
+    void setKeyLabels (const std::array<QString, 16>& l) { if (l != keyLabels) { keyLabels = l; update(); } }
     void setEmpty (const std::array<bool, 16>& e) { empty = e; update(); }  // sons sans instrument
     bool hasHeightForWidth() const override { return true; }
     int heightForWidth (int w) const override { return w; }
@@ -101,4 +103,5 @@ private:
     std::array<bool, 16> arps {};
     std::array<QString, 16> shiftLabels {};          // V6s1g
     std::array<bool, 16> empty {};
+    std::array<QString, 16> keyLabels {};            // RC4b2
 };

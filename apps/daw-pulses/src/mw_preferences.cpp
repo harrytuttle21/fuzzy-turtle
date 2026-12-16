@@ -230,6 +230,7 @@ QWidget* MainWindow::prefKeys()
         QSettings().setValue ("layout", lay->currentText());
     });
     form->addRow (tr ("Computer keyboard (to play notes)"), lay);
+    form->addRow (tr ("Computer keys play"), makePcModeBox());   // RC4b2
     col->addLayout (form);
     // Tous les raccourcis des menus (lecture seule pour l'instant)
     auto* list = new QTreeWidget;

@@ -67,6 +67,9 @@ public:
     explicit MainWindow (const Options& options, QWidget* parent = nullptr);
     ~MainWindow() override;
 
+signals:
+    void pcPadsChanged (bool on);                    // RC4b2 : PC KEYS : Notes / Pads
+
 protected:
     bool eventFilter (QObject* watched, QEvent* event) override;
     void closeEvent (QCloseEvent* event) override;
@@ -136,6 +139,13 @@ private:
     QWidget* prefPlugins();
     // done (erreur) : "" = la recherche est allee au bout
     void scanPlugins (std::function<void (const QString&)> progress, std::function<void (const QString&)> done);
+    // RC4b2 : plugins dont les reglages n'ont pas pu etre enregistres : une fenetre avec leur nom, place et raison
+    struct UnsavedPlugin { QString name, where, why; };
+    QList<UnsavedPlugin> unsavedPlugins;
+    QHash<int, QString> pluginErrors, fxErrors;      // son, ou voie x 4 + effet -> raison donnee par le moteur
+    void addUnsaved (const QString& file, const QString& where, const QString& error, bool answered);
+    void showUnsavedPlugins();
+    QString fxPlace (int chain, int slot) const;     // « Group A, pad 05, effect 1 »
     bool savePluginStates (const QString& projectFolder);   // etats des plugins -> NOM.fuzzy/plugins
     int pendingPluginWindow = -1;
     // Moteur qui plante (souvent un plugin) : relance automatique ; 2e plantage rapproche : sans plugins
@@ -858,6 +868,20 @@ private:
     bool padKeys = false;
     bool padKeysOn() const;
     bool padsKey (QKeyEvent* e);
+    // RC4b2 : PC KEYS « Notes / Pads » : les 16 pads avec le clavier de l'ordinateur (mw_pc_pads.cpp)
+    bool pcPads = false;
+    std::array<bool, 17> pcPadDown {};               // pads tenus par une touche
+    bool pcPadsOn() const;
+    int padOfPcKey (const QKeyEvent* e) const;       // 0 = pas un pad
+    void pcPad (int pad, bool down);
+    void releasePcPads();
+    void setPcPads (bool on);
+    void updatePcPadLabels();                        // lettres sur les pads de l'ecran
+    QComboBox* makePcModeBox();
+    double bpmWheel = 0, swingWheel = 0;             // RC4b2 : Cmd + molette (reste du touchpad)
+    QString fxFileName (int chain) const;            // RC4b2 : « A-05 », « MULTI-01 » (fichiers FX-...)
+    QString howToText() const;                       // Help > How To (mw_help.cpp)
+    void showHowTo();
     // V6w3 : Select All d'une vue precise : Patterns / Tracker (toutes les pistes), Steps / Track
     // (le son choisi), Roll ; Auto = la vue affichee (Ctrl / Cmd + A)
     enum class SelectIn { Auto, Grid, Sound, Roll };
