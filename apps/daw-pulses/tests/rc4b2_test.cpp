@@ -16,10 +16,22 @@ namespace
 using S = session::State;
 constexpr int kLayout = 12;
 bool front (QDockWidget* d) { return d->isVisible() && ! d->widget()->visibleRegion().isEmpty(); }
+QString bottomTabs (MainWindow& w)
+{
+    for (auto* b : w.findChildren<QTabBar*> (QString(), Qt::FindDirectChildrenOnly))
+    {
+        QStringList l;
+        for (int k = 0; k < b->count(); ++k)
+            l << b->tabText (k);
+        if (b->isVisible() && l.contains ("Repeat"))
+            return l.join (' ');
+    }
+    return {};
+}
 bool viewOk (MainWindow& w, const QString& v)
 {
     auto* top = v == "Mix" ? w.soundMixDock : w.songDock;
-    return front (top) && front (w.mixerDock) && ! w.keysTabDock->isVisible() && w.patternsToolBar->isVisible()
+    return front (top) && front (w.mixerDock) && bottomTabs (w) == (v == "Mix" ? "Mixer Keyboard Sound Repeat" : "Mixer Sound Repeat") && w.patternsToolBar->isVisible()
         && w.tabifiedDockWidgets (w.rollDock).contains (w.soundMixDock) && ! w.tabifiedDockWidgets (w.rollDock).contains (w.mixerDock)
         && w.tabifiedDockWidgets (w.mixerDock).contains (w.soundDock);
 }
@@ -68,6 +80,27 @@ void views()
         ft::check (viewOk (*w, v), v + " : pareil apres relance de l'appli");
         w->grab().save ("rc4b2_relance_" + v + ".png");
     }
+}
+
+// RC4b2b : un onglet glisse a la main vers l'autre barre (moveTab)
+void dragTab()
+{
+    ft::section ("1b. Onglet glisse vers l'autre barre");
+    auto w = ft::makeWindow (true, 1470, 870);
+    ft::wait (600);
+    QTabBar* from = nullptr;
+    for (auto* b : w->findChildren<QTabBar*> (QString(), Qt::FindDirectChildrenOnly))
+        for (int k = 0; k < b->count(); ++k)
+            if (b->isVisible() && b->tabText (k) == "Songs")
+                from = b;
+    if (! ft::check (from != nullptr, "barre du haut"))
+        return;
+    w->moveTab (w->keysTabDock, w->songDock);
+    ft::wait (200);
+    ft::check (bottomTabs (*w) == "Keyboard Sound Repeat Songs", bottomTabs (*w));
+    w->applyView ("Default");
+    ft::wait (300);
+    ft::check (bottomTabs (*w) == "Keyboard Sound Repeat", "Default : tout revient a sa place");
 }
 
 void effects()
@@ -324,4 +357,4 @@ void help()
 }
 }
 
-FT_TEST_MAIN ("rc4b2_test", { views(); effects(); wheels(); pcPads(); help(); unsaved(); })
+FT_TEST_MAIN ("rc4b2_test", { std::printf ("Qt %s\n", qVersion()); views(); dragTab(); effects(); wheels(); pcPads(); help(); unsaved(); })

@@ -233,6 +233,7 @@ private:
     QDockWidget* makeDock (const QString& title, const QString& name, QWidget* content);
     void buildViewMenu (QMenu* menu);
     void applyView (const QString& name);
+    void moveTab (QDockWidget* after, QDockWidget* dock);   // RC4b2b : change un onglet de barre (ou de place)
     void saveViewAs();
     QByteArray defaultLayout, factoryLayout;                        // disposition par defaut (vue Default)
     QString projectsDir() const;

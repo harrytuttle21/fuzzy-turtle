@@ -108,6 +108,9 @@ inline void wait (int ms)
     do
     {
         QApplication::processEvents (QEventLoop::AllEvents, 5);
+        // objets a effacer (deleteLater) : processEvents ne le fait pas hors d'une vraie boucle ; sans cela,
+        // Qt 6.12 laisse ses anciennes barres d'onglets a l'ecran (seulement dans les tests)
+        QCoreApplication::sendPostedEvents (nullptr, QEvent::DeferredDelete);
         QThread::msleep (2);
     } while (t.elapsed() < ms);
 }

@@ -1150,18 +1150,15 @@ void MainWindow::placeTracker()
     // Ordre des onglets du haut (V6s2) : Piano Roll, Pattern, Tracker, Mixer.
     if (! trackerDock->isVisible() && ! trackerDock->isFloating())
     {
-        tabifyDockWidget (patternDock, trackerDock);
-        trackerDock->show();
+        moveTab (patternDock, trackerDock);
     }
     if (! sceneDock->isVisible() && ! sceneDock->isFloating())   // disposition d'avant l'onglet Scenes
     {
-        tabifyDockWidget (mixerDock, sceneDock);
-        sceneDock->show();
+        moveTab (mixerDock, sceneDock);
     }
     if (! songDock->isVisible() && ! songDock->isFloating())     // disposition d'avant l'onglet Song
     {
-        tabifyDockWidget (sceneDock, songDock);
-        songDock->show();
+        moveTab (sceneDock, songDock);
     }
     for (auto* bar : findChildren<QTabBar*>())
     {
@@ -2550,6 +2547,17 @@ void MainWindow::buildViewMenu (QMenu* menu)
     }
 }
 
+// RC4b2b : depuis Qt 6.12 (MacPorts), tabifyDockWidget ne deplace plus un panneau qui est deja un onglet
+// ailleurs : il faut d'abord le retirer. Avant, les vues Live et Mix laissaient le Mixer en haut sur le Mac.
+void MainWindow::moveTab (QDockWidget* after, QDockWidget* dock)
+{
+    if (! after || ! dock || after == dock)
+        return;
+    removeDockWidget (dock);
+    tabifyDockWidget (after, dock);
+    dock->show();
+}
+
 void MainWindow::applyView (const QString& name)
 {
     if (kBuiltInViews.contains (name))
@@ -2563,11 +2571,12 @@ void MainWindow::applyView (const QString& name)
         if (name != "Default")
         {
             patternsToolBar->show();
-            tabifyDockWidget (keysTabDock, mixerDock);   // en bas : Mixer, Sound, Repeat
-            tabifyDockWidget (mixerDock, soundDock);
-            tabifyDockWidget (soundDock, arpDock);
-            keysTabDock->hide();
-            mixerDock->show();
+            moveTab (keysTabDock, mixerDock);            // en bas : Mixer, (Mix : Keyboard), Sound, Repeat
+            moveTab (mixerDock, keysTabDock);
+            moveTab (keysTabDock, soundDock);
+            moveTab (soundDock, arpDock);
+            if (name == "Live")
+                keysTabDock->hide();
             mixerDock->raise();
             auto* front = name == "Live" ? songDock : soundMixDock;
             front->show();
@@ -3650,8 +3659,7 @@ bool MainWindow::tabDrag (QTabBar* bar, QEvent* event)
         {
             if (! moved || ! target)
                 return;
-            tabifyDockWidget (target, moved);
-            moved->show();
+            moveTab (target, moved);                 // RC4b2b
             moved->raise();
             QTimer::singleShot (0, this, [this, moved]
             {
