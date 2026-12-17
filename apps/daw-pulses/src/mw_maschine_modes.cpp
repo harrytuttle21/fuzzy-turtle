@@ -29,6 +29,13 @@ void header (fc::Canvas& c, const QString& title, const QString& right, const QC
     c.text (480 - 8 - fc::Canvas::textWidth (r), 5, r, fc::kBlack);
 }
 
+// « SCENE 01 Dm Bb » ; View > Names Only : « SCENE Dm Bb » (RC4b2d)
+QString titleOf (const char* what, int index, const QString& name)
+{
+    return PatternBar::namesOnly && ! name.trimmed().isEmpty() ? QString ("%1 %2").arg (what, name)
+                                                               : QString ("%1 %2 %3").arg (what).arg (index + 1, 2, 10, QChar ('0')).arg (name);
+}
+
 // Les 4 boutons au-dessus d'un ecran : « » = rien
 void softKeys (fc::Canvas& c, const QStringList& names, int active, const QColor& acc)
 {
@@ -664,7 +671,7 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
     if (! scenes)
     {
         const int cur = sequencer.currentPattern (g), queued = sequencer.queuedPattern (g);
-        header (c, QString ("PATTERN %1 %2").arg (cur + 1, 2, 10, QChar ('0')).arg (QString::fromStdString (sequencer.patternName (g, cur))),
+        header (c, titleOf ("PATTERN", cur, QString::fromStdString (sequencer.patternName (g, cur))),
                 queued == seq::kOff ? "NEXT: OFF" : queued >= 0 ? QString ("NEXT: P%1").arg (queued + 1) : sequencer.groupOff (g) ? "OFF (silent)" : playing, acc);
         softKeys (c, { "", "", "GROUP", "NAME" }, nameEdit == NameGroup ? 4 : nameEdit == NamePattern ? 8 : 0, acc);
         const seq::Pattern p = sequencer.pattern (g);
@@ -694,8 +701,8 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
         const bool has = cur >= 0 && sequencer.scene (cur).used;
         const seq::Scene s = has ? sequencer.scene (cur) : seq::Scene();
         const auto live = sequencer.currentCombo();
-        header (c, has ? QString ("SCENE %1 %2").arg (cur + 1, 2, 10, QChar ('0')).arg (QString::fromStdString (s.name)) : QString ("NO SCENE: what plays now"),
-                sequencer.queuedScene() >= 0 ? QString ("NEXT: S%1").arg (sequencer.queuedScene() + 1) : playing, acc);
+        header (c, has ? titleOf ("SCENE", cur, QString::fromStdString (s.name)) : QString ("NO SCENE: what plays now"),
+                sequencer.queuedScene() >= 0 ? "NEXT: " + PatternBar::sceneLabel (sequencer, sequencer.queuedScene()) : playing, acc);
         softKeys (c, { "LOCK", "", "", "NAME" }, (scenesLocked() ? 1 : 0) | (nameEdit == NameScene ? 8 : 0), acc);
         for (int k = 0; k < kGroups; ++k)            // le pattern de chaque groupe dans cette scene
         {
@@ -704,7 +711,8 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
             const bool on = v >= 0 && live[(size_t) k] == v;
             c.fillRect (x, y, 110, 24, on ? rgb (color) : fc::Rgb { 22, 22, 28 });
             c.frameRect (x, y, 110, 24, v == seq::kOff ? fc::Rgb { 60, 60, 70 } : rgb (color));
-            centered (c, x, 110, y + 4, groupName (k).leftJustified (3) + (v == seq::kFree ? QString ("FREE") : v < 0 ? QString ("--") : QString ("P%1").arg (v + 1, 2, 10, QChar ('0'))),
+            const QString pn = v >= 0 && PatternBar::namesOnly ? QString::fromStdString (sequencer.patternName (k, v)).trimmed() : QString();
+            centered (c, x, 110, y + 4, ! pn.isEmpty() ? groupName (k) + " " + pn.left (12 - (int) groupName (k).size()) : groupName (k).leftJustified (3) + (v == seq::kFree ? QString ("FREE") : v < 0 ? QString ("--") : QString ("P%1").arg (v + 1, 2, 10, QChar ('0'))),
                       on ? fc::kBlack : v == seq::kOff ? kGrey : fc::kWhite);
         }
         help << "Pad: launch. Empty pad: store what plays." << "SELECT + pad: replace. SELECT + group: FREE." << "DUPLICATE + pad: copy here. ERASE + pad: erase."

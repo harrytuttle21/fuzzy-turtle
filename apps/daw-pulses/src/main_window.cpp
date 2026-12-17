@@ -2505,6 +2505,12 @@ void MainWindow::buildViewMenu (QMenu* menu)
         PatternBar::namesOnly = on;
         QSettings().setValue ("names/only", on);
         patternBar->refresh (true);
+        if (songSceneListRefresh)                    // RC4b2d : Songs, Scenes, Scene Grid
+            songSceneListRefresh();
+        for (QWidget* v : { (QWidget*) songView, (QWidget*) sceneView, (QWidget*) sceneGrid })
+            if (v)
+                v->update();
+        refreshCounter (counterRow);
         refreshMaschine();
     });
     namesAction->setCheckable (true);

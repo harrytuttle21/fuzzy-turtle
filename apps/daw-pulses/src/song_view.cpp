@@ -1,5 +1,6 @@
 // Vue Song (morceau) : voir song_view.h
 #include "song_view.h"
+#include "pattern_bar.h"
 
 #include <QContextMenuEvent>
 #include <QDragEnterEvent>
@@ -377,7 +378,7 @@ void SongView::paintEvent (QPaintEvent*)
         p.setBrush (now ? c : c.darker (170));
         p.drawRoundedRect (r, 5, 5);
         p.setPen (now ? QColor (15, 15, 18) : QColor (240, 240, 245));
-        const QString name = QString ("S%1 %2").arg (e.scene + 1).arg (QString::fromStdString (sc.name)).trimmed();
+        const QString name = PatternBar::sceneLabel (sequencer, e.scene);   // RC4b2d : Names Only
         const QString len = e.bars > 0 ? QString ("%1 bars").arg (e.bars) : QString::fromUtf8 ("×%1").arg (e.repeats);
         p.drawText (r.adjusted (6, 2, -4, -r.height() / 2), Qt::AlignLeft | Qt::AlignVCenter,
                     p.fontMetrics().elidedText (sc.used ? name : name + tr (" (empty)"), Qt::ElideRight, (int) r.width() - 10));
@@ -454,7 +455,7 @@ void SongView::paintEvent (QPaintEvent*)
                 if (s == a)
                 {
                     QString label = QString::fromStdString (sequencer.patternName (g, v));
-                    label = label.isEmpty() ? shortPattern (g, v) : shortPattern (g, v) + " " + label;
+                    label = label.isEmpty() ? shortPattern (g, v) : PatternBar::namesOnly ? label : shortPattern (g, v) + " " + label;
                     p.setPen (QColor (240, 240, 245));
                     p.drawText (r.adjusted (4, 0, -2, 0), Qt::AlignVCenter | Qt::AlignLeft,
                                 p.fontMetrics().elidedText (label, Qt::ElideRight, (int) r.width() - 6));

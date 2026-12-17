@@ -1036,20 +1036,32 @@ void MainWindow::setupMaschine()
             if (transport->playing() && sequencer.songMode())
                 sequencer.songPosition (playEntry, playRow);
             const int sel = std::clamp (songView->selected, 0, std::max (0, (int) song.size() - 1));
-            const int first = std::clamp (sel - 3, 0, std::max (0, (int) song.size() - 8));
-            for (int k = 0; k < 8 && first + k < (int) song.size(); ++k)
+            // RC4b2d : 4 colonnes, chacune au-dessus de son encodeur (5 a 8)
+            const int first = std::clamp (sel - 3, 0, std::max (0, (int) song.size() - 7));
+            const auto mid = [&right] (int x, int w, int y, const QString& t, fc::Rgb ink)
+            {
+                const std::string s = t.toStdString();
+                right.text (x + (w - fc::Canvas::textWidth (s)) / 2, y, s, ink);
+            };
+            for (int k = 0; k < 7 && first + k < (int) song.size(); ++k)
             {
                 const int i = first + k;
                 const auto& e = song[(size_t) i];
-                const int y = 56 + k * 26;
+                const int y = 58 + k * 26;
                 if (i == sel)
                     right.fillRect (0, y - 3, 480, 24, fc::Rgb { 60, 60, 72 });
-                const QString name = QString::fromStdString (sequencer.scene (e.scene).name);
-                const QString len = e.bars > 0 ? QString ("%1 bars").arg (e.bars) : QString ("x%1").arg (e.repeats);
-                right.text (8, y, QString ("%1%2  S%3 %4   %5").arg (i == playEntry ? "> " : "  ").arg (i + 1, 2)
-                                      .arg (e.scene + 1).arg (name).arg (len).toStdString(),
-                            i == playEntry ? rgb (acc) : fc::kWhite);
+                const fc::Rgb ink = i == playEntry ? rgb (acc) : fc::kWhite;
+                const double bars = e.bars > 0 ? e.bars : sequencer.entryRows (e) / double (seq::kRowsPerBar);
+                mid (0, 110, y, QString (bars == 1 ? "%1 bar" : "%1 bars").arg (bars), e.bars > 0 ? ink : fc::Rgb { 140, 140, 150 });   // gris : longueur automatique
+                mid (110, 90, y, QString ("%1%2").arg (i == playEntry ? "> " : "").arg (i + 1), ink);
+                mid (200, 190, y, PatternBar::sceneLabel (sequencer, e.scene), ink);
+                mid (390, 90, y, e.bars > 0 ? QString ("-") : QString ("x%1").arg (e.repeats), ink);
             }
+            right.fillRect (0, 246, 480, 26, fc::Rgb { 30, 30, 38 });
+            mid (0, 110, 251, "Length", rgb (acc));
+            mid (110, 90, 251, "Block", rgb (acc));
+            mid (200, 190, 251, "Scene", rgb (acc));
+            mid (390, 90, 251, "Repeats", rgb (acc));
             return;
         }
         // V6j : export en cours : pourcentage en grand, STOP annule
@@ -1098,8 +1110,7 @@ void MainWindow::setupMaschine()
                 if (entry >= 0 && entry < (int) song.size())
                 {
                     const int sc = song[(size_t) entry].scene;
-                    std::string name = QString ("S%1 %2").arg (sc + 1)
-                                           .arg (QString::fromStdString (sequencer.scene (sc).name).left (10)).trimmed().toStdString();
+                    std::string name = PatternBar::sceneLabel (sequencer, sc).left (14).trimmed().toStdString();
                     const int w = fc::Canvas::textWidth (name, 1);
                     right.fillRect (472 - w - 6, 3, w + 6, 20, fc::kBlack);
                     right.text (472 - w - 3, 5, name, rgb (acc));
@@ -1145,14 +1156,15 @@ void MainWindow::setupMaschine()
             // Scene en cours et pattern du groupe choisi (noms)
             const int sc = sequencer.currentScene();
             const QString sceneText = sc < 0 ? QString ("-")
-                                    : QString ("S%1 %2").arg (sc + 1).arg (QString::fromStdString (sequencer.scene (sc).name));
+                                    : PatternBar::sceneLabel (sequencer, sc);
             right.text (8, 92, ("SCENE   " + sceneText.trimmed()).toStdString(), fc::kWhite);
             const int g = state.group;
             const int pi = sequencer.currentPattern (g);
             QString pn = QString::fromStdString (sequencer.patternName (g, pi));
-            if (pn.isEmpty())
+            const bool named = ! pn.isEmpty();
+            if (! named)
                 pn = QString ("Pat%1").arg (pi + 1);
-            const QString patText = sequencer.groupOff (g) ? QString ("off") : QString ("%1 %2").arg (pi + 1).arg (pn);
+            const QString patText = sequencer.groupOff (g) ? QString ("off") : PatternBar::namesOnly && named ? pn : QString ("%1 %2").arg (pi + 1).arg (pn);
             right.text (8, 160, QString ("PATTERN %1 : %2").arg (groupTitle (state, g), patText).toStdString(), fc::kWhite);
         }
         right.text (8, 180, QString ("Metronome %1  vol %2").arg (transport->metronome() ? "ON" : "OFF")

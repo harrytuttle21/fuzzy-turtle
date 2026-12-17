@@ -1,5 +1,6 @@
 // Fuzzy John DAW Pulses — vue Scene Grid (facon Maschine). Licence : GPLv3.
 #include "scene_grid_view.h"
+#include "pattern_bar.h"
 
 #include <QMouseEvent>
 #include <QPainter>
@@ -123,10 +124,8 @@ void SceneGridView::paintEvent (QPaintEvent*)
         }
         g.setFont (bold);
         g.setPen (s.used ? c.lighter (isChosen ? 140 : 110) : QColor (90, 90, 100));
-        QString label = (i == playing ? QStringLiteral ("▶ ") : QString()) + QString ("S%1").arg (i + 1);
-        if (s.used && ! s.name.empty())
-            label += " " + QString::fromStdString (s.name);
-        else if (! s.used)
+        QString label = (i == playing ? QStringLiteral ("▶ ") : QString()) + (s.used ? PatternBar::sceneLabel (sequencer, i) : QString ("S%1").arg (i + 1));   // RC4b2d
+        if (! s.used)
             label += " +";
         const int fxW = s.used && s.hasFx() ? 18 : 0;   // V6t : repere « FX » a gauche du cadenas
         g.drawText (r.adjusted (6, 2, s.used ? -20 - fxW : -4, 0), Qt::AlignVCenter | Qt::AlignLeft,

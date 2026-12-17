@@ -177,6 +177,12 @@ QString PatternBar::listName (int index, const QString& given, const QString& au
                                           : QString ("%1  %2").arg (index + 1, 2).arg (given.isEmpty() ? automatic : given);
 }
 
+QString PatternBar::sceneLabel (const seq::Sequencer& s, int index)
+{
+    const QString name = QString::fromStdString (s.scene (index).name).trimmed();
+    return namesOnly && ! name.isEmpty() ? name : QString ("S%1 %2").arg (index + 1).arg (name).trimmed();
+}
+
 QStringList PatternBar::nameLines (const QString& name, int width)
 {
     const QString s = name.simplified();

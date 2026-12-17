@@ -829,7 +829,7 @@ QWidget* MainWindow::buildSong()
                 continue;
             QPixmap swatch (10, 18);
             swatch.fill (seq::sceneColor (i, sc.color));
-            auto* item = new QListWidgetItem (QIcon (swatch), QString ("S%1 %2").arg (i + 1).arg (QString::fromStdString (sc.name)));
+            auto* item = new QListWidgetItem (QIcon (swatch), PatternBar::sceneLabel (sequencer, i));   // RC4b2d : Names Only
             item->setData (Qt::UserRole, i);
             songSceneList->addItem (item);
         }
@@ -1273,7 +1273,7 @@ void MainWindow::songSceneMenu (const QPoint& at, const std::function<void (int)
         for (int g = 0; g < kGroups; ++g)
             if (sc.pattern[(size_t) g] >= 0)
                 parts << groupName (g) + QString ("P%1").arg (sc.pattern[(size_t) g] + 1);
-        auto* a = menu.addAction (QString ("S%1 %2   %3").arg (i + 1).arg (QString::fromStdString (sc.name)).arg (parts.join (", ")));
+        auto* a = menu.addAction (QString ("%1   %2").arg (PatternBar::sceneLabel (sequencer, i), parts.join (", ")));
         connect (a, &QAction::triggered, this, [picked, i] { picked (i); });
         ++count;
     }
@@ -1331,7 +1331,8 @@ bool MainWindow::arrangerButton (const QString& name)
 
 void MainWindow::arrangerKnob (int index, int delta)
 {
-    // 1 bloc choisi, 2 sa scene, 3 repetitions, 4 longueur en mesures (pas a pas, comme le pilote)
+    // index : 0 bloc choisi, 1 sa scene, 2 repetitions, 3 longueur en mesures (pas a pas). RC4b2d : encodeurs 6, 7,
+    // 8 et 5, sous l'ecran droit qui montre le morceau (avant : 1 a 4 ; le pilote, lui, le montre a gauche)
     int& acc = songKnobAcc[(size_t) index];
     acc += delta;
     const int steps = acc / 8;
@@ -1344,7 +1345,7 @@ void MainWindow::arrangerKnob (int index, int delta)
     if (index == 0)
     {
         songView->selectOnly (std::clamp (sel + steps, 0, (int) song.size() - 1));
-        toast (QString ("BLOCK %1  S%2").arg (songView->selected + 1).arg (song[(size_t) songView->selected].scene + 1));
+        toast (QString ("BLOCK %1  %2").arg (songView->selected + 1).arg (PatternBar::sceneLabel (sequencer, song[(size_t) songView->selected].scene)));
     }
     else if (index == 1)                             // scene suivante / precedente (faites seulement)
     {
@@ -1360,7 +1361,7 @@ void MainWindow::arrangerKnob (int index, int delta)
                 }
             }
         songEdit (tr ("Block scene"), [sel, sc] (std::vector<seq::SongEntry>& s) { s[(size_t) sel].scene = sc; });
-        toast (QString ("BLOCK %1 = S%2").arg (sel + 1).arg (sc + 1));
+        toast (QString ("BLOCK %1 = %2").arg (sel + 1).arg (PatternBar::sceneLabel (sequencer, sc)));
     }
     else if (index == 2)
     {
@@ -1959,6 +1960,10 @@ QWidget* MainWindow::buildGroupColumn()
 
 void MainWindow::refreshCounter (int row)
 {
+    const auto number = [this] (int scene)           // RC4b2d : Names Only : pas de numero s'il y a un nom
+    {
+        return PatternBar::namesOnly && ! sequencer.scene (scene).name.empty() ? QString() : QString ("%1").arg (scene + 1, 2, 10, QChar ('0'));
+    };
     // Position : mesure.temps (16 lignes = 1 mesure), temps ecoule ; en Song : dans le morceau
     if (! counterLabel)
         return;
@@ -2003,7 +2008,7 @@ void MainWindow::refreshCounter (int row)
         text += QString ("&nbsp;&nbsp;<span style='color:#f5c9a0'>SONG <b>%1</b> %2 / %3 \u00B7 Block %4/%5 \u00B7 SCENE %6%7</span>")
                     .arg (cut (songName, 12), clock (std::min (total, before + inEntry), false), clock (total, false))
                     .arg (std::min (entry + 1, (int) song.size())).arg (song.size())
-                    .arg (sc + 1, 2, 10, QChar ('0')).arg (scName.isEmpty() ? QString() : " " + scName);
+                    .arg (number (sc)).arg (scName.isEmpty() ? QString() : " " + scName);
     }
     else if (const int q = sequencer.queuedScene(); q >= 0)   // scene en attente (fin des patterns) : orange
     {
@@ -2011,7 +2016,7 @@ void MainWindow::refreshCounter (int row)
         if (now >= 0)
             text += QString ("&nbsp;&nbsp;<span style='color:#9a9aa6'>S%1</span>").arg (now + 1, 2, 10, QChar ('0'));
         text += QString ("&nbsp;&nbsp;<span style='color:#fc8c28'>\u2192 SCENE %1%2</span>")
-                    .arg (q + 1, 2, 10, QChar ('0'))
+                    .arg (number (q))
                     .arg (cut (QString::fromStdString (sequencer.scene (q).name), 12).isEmpty() ? QString()
                           : " " + cut (QString::fromStdString (sequencer.scene (q).name), 12));
     }
@@ -2021,7 +2026,7 @@ void MainWindow::refreshCounter (int row)
         const QString scName = cut (QString::fromStdString (sequencer.scene (sc).name), 16);
         text += QString ("&nbsp;&nbsp;<span style='color:%1'>SCENE %2%3</span>")
                     .arg (css (seq::sceneColor (sc, sequencer.scene (sc).color).lighter (140)))
-                    .arg (sc + 1, 2, 10, QChar ('0')).arg (scName.isEmpty() ? QString() : " " + scName);
+                    .arg (number (sc)).arg (scName.isEmpty() ? QString() : " " + scName);
     }
     counterLabel->setText (text);
     // Largeur fixe selon le mode (mesuree sur un texte modele, police a chasse fixe)

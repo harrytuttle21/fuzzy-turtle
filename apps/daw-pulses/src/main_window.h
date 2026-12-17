@@ -669,7 +669,7 @@ private:
     int freeScene() const;                           // premiere case de scene libre (-1 : aucune)
     int newScene (bool fromPlaying);                 // nouvelle scene vide (ou ce qui joue), -1 si plein
     std::atomic<bool> arrangerMode { false };        // Maschine : vue Song montree (pads = ajouter la scene)
-    std::array<int, 4> songKnobAcc {};               // encodeurs 1-4 en mode ARRANGER (pas a pas)
+    std::array<int, 4> songKnobAcc {};               // encodeurs 6, 7, 8 et 5 en mode ARRANGER (pas a pas)
     bool songHalf = false;                           // ARRANGER : repetitions / longueur par demi
     bool arrangerButton (const QString& name);       // boutons de la Maschine quand la vue Song est montree
     void arrangerKnob (int index, int delta);

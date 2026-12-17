@@ -616,9 +616,9 @@ void MainWindow::soundKnob (int index, int delta)
         return;
     }
     const bool mode = maschineMode != ModeNone;      // RC4a : son ecran ne montre ni le morceau ni Multi Audio
-    if (! mode && arrangerMode && index >= 0 && index < 4)     // vue Song : entree, scene, repetitions, longueur
+    if (! mode && arrangerMode && index >= 4 && index < 8)     // vue Song, sous l'ecran droit : 5 longueur, 6 bloc, 7 scene, 8 repetitions
     {
-        arrangerKnob (index, delta);
+        arrangerKnob (index == 4 ? 3 : index - 5, delta);      // RC4b2d (avant : encodeurs 1-4)
         return;
     }
     if (! mode && ! arrangerMode && index >= 0 && index < 8 && multiShown())   // V6g : Multi a l'ecran : volumes des pistes

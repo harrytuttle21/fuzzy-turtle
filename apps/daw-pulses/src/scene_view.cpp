@@ -1,5 +1,6 @@
 // Vue SCENES : voir scene_view.h
 #include "scene_view.h"
+#include "pattern_bar.h"
 
 #include <QMenu>
 #include <QMimeData>
@@ -221,7 +222,7 @@ void SceneView::paintEvent (QPaintEvent*)
             p.drawRoundedRect (QRectF (nameBox.left() + 2, nameBox.top() + 3, 4, nameBox.height() - 6), 2, 2);
         }
         p.setPen (i == now && matches ? QColor (15, 15, 18) : sc.used ? QColor (235, 235, 242) : QColor (80, 80, 90));
-        const QString label = QString ("S%1").arg (i + 1) + (sc.name.empty() ? QString() : " " + QString::fromStdString (sc.name));
+        const QString label = PatternBar::sceneLabel (sequencer, i);   // RC4b2d : Names Only
         const int fxW = sc.used && sc.hasFx() ? 18 : 0;  // V6t : repere « FX » a gauche du cadenas
         p.drawText (nameBox.adjusted (6, 0, sc.used ? -22 - fxW : -4, 0), Qt::AlignVCenter | (rotated ? Qt::AlignHCenter : Qt::AlignLeft),
                     p.fontMetrics().elidedText (sc.used ? QString::fromUtf8 ("▶ ") + label : label, Qt::ElideRight, (int) nameBox.width() - (sc.used ? 28 + fxW : 10)));

@@ -67,6 +67,7 @@ public:
     // RC4b2c : View > Names Only : les noms sans leur numero (listes, ecrans de la Maschine) ; sans nom : le numero
     static inline bool namesOnly = false;
     static QString listName (int index, const QString& given, const QString& automatic);   // ligne d'une liste
+    static QString sceneLabel (const seq::Sequencer& s, int index);   // « S1 Dm Bb » ; Names Only : « Dm Bb » (RC4b2d)
     static QStringList nameLines (const QString& name, int width);   // 1 ou 2 lignes, coupees aux espaces
     static QString patternName (const seq::Sequencer& s, int group, int index);   // nom, sinon « Pat3 »
     static QString sceneName (const seq::Sequencer& s, int index);                // nom, sinon « S3 »

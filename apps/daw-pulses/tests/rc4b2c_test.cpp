@@ -178,6 +178,86 @@ void names()
     p.toApp (sq, w->state, bpm);
     ft::check (w->state.groupLabel[0] == "Bassd#m" && sq.patternName (0, 1) == "Dm Bb Gm A7", "relus du projet tels quels");
 }
+
+// RC4b2d : Names Only dans Songs, Scenes et les ecrans ; ARRANGER : encodeurs sous l'ecran droit
+void songs()
+{
+    ft::section ("3. Songs / ARRANGER");
+    auto w = ft::makeWindow (true, 1470, 870);
+    auto& sq = w->sequencer;
+    const char* n[] = { "Dm Bb", "Dm Bb Gm refrain", "", "Am7" };
+    for (int i = 0; i < 4; ++i)
+    {
+        sq.setPatternAt (0, i, sq.patternAt (0, 0));
+        sq.setPatternName (0, i, n[i]);
+        seq::Scene s = sq.scene (i);
+        s.used = true;
+        s.name = n[i];
+        s.pattern[0] = i;
+        sq.setScene (i, s);
+    }
+    std::vector<seq::SongEntry> song (9);
+    for (int i = 0; i < 9; ++i)
+        song[(size_t) i].scene = i % 4;
+    song[2].bars = 6;
+    sq.setSong (song);
+    w->showLeftTab (7);
+    w->songDock->show();
+    w->songDock->raise();
+    ft::wait (300);
+    w->songSceneListRefresh();
+    w->refreshMaschine();
+    ft::check (w->arrangerMode, "Songs devant");
+    ft::check (w->songSceneList->item (0)->text() == "S1 Dm Bb" && PatternBar::sceneLabel (sq, 2) == "S3", "avec numeros : " + w->songSceneList->item (0)->text());
+    ft::screens (*w).save ("rc4b2d_arranger_numeros.png");
+    QAction* names = nullptr;
+    for (QAction* a : w->findChildren<QAction*>())
+        if (a->text().startsWith ("Names Only"))
+            names = a;
+    if (! names)                                     // le menu View se remplit a l'ouverture
+        for (QMenu* m : w->findChildren<QMenu*>())
+        {
+            emit m->aboutToShow();
+            for (QAction* a : m->actions())
+                if (a->text().startsWith ("Names Only"))
+                    names = a;
+            if (names)
+                break;
+        }
+    if (! ft::check (names != nullptr, "menu View > Names Only"))
+        return;
+    names->trigger();
+    ft::wait (100);
+    ft::check (PatternBar::namesOnly && w->songSceneList->item (0)->text() == "Dm Bb" && w->songSceneList->item (2)->text() == "S3",
+               "Names Only, liste de Songs : « " + w->songSceneList->item (0)->text() + " », sans nom : S3");
+    w->grab().save ("rc4b2d_songs.png");
+    ft::screens (*w).save ("rc4b2d_arranger_noms.png");
+
+    const auto knob = [&] (int k, int steps) { w->soundKnob (k, steps * 8); ft::wait (10); };
+    w->songView->selectOnly (0);
+    const int vol = w->state.soundVolume[(size_t) w->state.index (0, w->state.sound)];
+    knob (6, 2);
+    ft::check (w->songView->selected == 2, "encodeur 6 : bloc choisi");
+    knob (7, 1);
+    ft::check (sq.song()[2].scene == 3, "encodeur 7 : sa scene");
+    knob (8, 3);
+    ft::check (sq.song()[2].repeats == 4 && sq.song()[2].bars == 0, "encodeur 8 : repetitions");
+    knob (5, 1);
+    ft::check (sq.song()[2].bars == 5, QString ("encodeur 5 : longueur en mesures (%1)").arg (sq.song()[2].bars));
+    const auto before = sq.song();
+    knob (2, 1);
+    knob (1, -2);
+    ft::check (sq.song().size() == before.size() && sq.song()[2].scene == 3 && w->songView->selected == 2
+                   && w->state.soundVolume[(size_t) w->state.index (0, w->state.sound)] != vol, "encodeurs 1-2 : le son choisi, plus le morceau");
+
+    sq.setCurrentScene (1);
+    ft::press (*w, "scene");
+    ft::wait (100);
+    ft::screens (*w).save ("rc4b2d_scene_noms.png");
+    ft::press (*w, "scene");
+    names->trigger();
+    ft::check (! PatternBar::namesOnly, "decoche : les numeros reviennent");
+}
 }
 
-FT_TEST_MAIN ("rc4b2c_test", { modes(); names(); })
+FT_TEST_MAIN ("rc4b2c_test", { modes(); names(); songs(); })
