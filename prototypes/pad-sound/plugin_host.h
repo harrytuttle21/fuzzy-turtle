@@ -96,6 +96,16 @@ public:
         return {};
     }
 
+    // RC4b3 : load, et si le plugin ne s'ouvre pas l'emplacement est vide. Avant, l'ancien plugin restait : il jouait
+    // a la place, et l'enregistrement du projet ecrivait SES reglages dans le fichier du plugin absent.
+    juce::String replace (int slot, const juce::File& file, double sampleRate, int maxBlock, juce::String& name)
+    {
+        const auto error = load (slot, file, sampleRate, maxBlock, name);
+        if (error.isNotEmpty())
+            clear (slot);
+        return error;
+    }
+
     void clear (int slot)
     {
         if (slot < 0 || slot >= kSlots || slots[(size_t) slot].load() == nullptr) return;

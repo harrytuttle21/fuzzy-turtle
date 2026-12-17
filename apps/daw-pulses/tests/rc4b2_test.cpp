@@ -323,6 +323,8 @@ void unsaved()
     ft::check (rows.value (0) == "Valhalla (VST3) | Multi Audio 1 (Voices), effect 1 | Not opened: Unable to load VST-3 plug-in file", rows.value (0));
     ft::check (rows.value (1).startsWith ("Dexed (VST3) | Group A, pad 05 | Not opened"), rows.value (1));
     rows.clear();
+    emit w->engine->fxLoaded (multi, 0, "Valhalla", {});     // RC4b3 : seuls les plugins ouverts sont demandes au moteur
+    emit w->engine->pluginLoaded (0, 5, "Dexed", {});
     QTimer::singleShot (100, w.get(), [&] { emit w->engine->fxSaved (multi, 0, proj + "/plugins/FX-MULTI-01-1.fzplugin", true); });
     QTimer::singleShot (400, w.get(), [&]
     {
@@ -349,7 +351,7 @@ void help()
     if (! ft::check (t != nullptr, "la fenetre s'ouvre"))
         return;
     const QString s = t->toPlainText();
-    ft::check (s.contains ("plugins.xml.dead") && s.contains ("First pad") && s.contains ("W X C V") && ! s.contains ("%1") && ! s.contains ("%2"), "les reponses y sont");
+    ft::check (s.contains ("Try Again") && ! s.contains ("plugins.xml") && s.contains ("First pad") && s.contains ("W X C V") && ! s.contains ("%1") && ! s.contains ("%2"), "les reponses y sont");
     d->resize (680, 1150);
     ft::wait (100);
     d->grab().save ("rc4b2_howto.png");

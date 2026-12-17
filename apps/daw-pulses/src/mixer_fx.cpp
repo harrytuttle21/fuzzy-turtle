@@ -111,12 +111,22 @@ void MainWindow::connectFx()
         if (! error.isEmpty())
         {
             fxErrors.insert (chain * State::kFxSlots + slot, error);   // RC4b2
-            const QString shown = name.isEmpty() ? plugins::nameOf (state.fxPath[(size_t) chain][(size_t) slot]) : name;   // RC4b2
-            QMessageBox::warning (this, tr ("Effect"), tr ("%1 (%2, effect %3) could not be opened:\n%4")
-                                      .arg (shown.isEmpty() ? tr ("The effect") : shown, fxChainName (chain)).arg (slot + 1).arg (error));
             pendingFxWindow = -1;
+            const QString path = state.fxPath[(size_t) chain][(size_t) slot];
+            const QString next = afterPluginError (path, error, tr ("%1, effect %2").arg (fxChainName (chain)).arg (slot + 1), tr ("Effect"));
+            if (next != path && state.fxPath[(size_t) chain][(size_t) slot] == path)   // RC4b3 (le bypass est garde)
+            {
+                state.fxPath[(size_t) chain][(size_t) slot] = next;
+                if (triedPlugins.contains (next))
+                    syncFx();
+                else
+                    sentFx[(size_t) chain][(size_t) slot] = next;
+                updateMixers();
+            }
             return;
         }
+        if (triedPlugins.remove (state.fxPath[(size_t) chain][(size_t) slot]))
+            toast (tr ("%1: opened from another place. Save the project to keep it").arg (name));
         statusBar()->showMessage (tr ("Effect %1 loaded on %2 (%3)").arg (name, fxChainName (chain)).arg (slot + 1), 3000);
         if (pendingFxWindow == chain * State::kFxSlots + slot)   // nouvel effet : sa fenetre s'ouvre
         {
@@ -195,6 +205,13 @@ void MainWindow::moveFx (int chain, int from, int to, bool rememberIt)
     shift (state.fxBypass[(size_t) chain]);
     shift (sentFx[(size_t) chain]);
     shift (sentFxBypass[(size_t) chain]);
+    std::array<QString, State::kFxSlots> errors;     // RC4b3 : la raison suit l'effet
+    for (int k = 0; k < State::kFxSlots; ++k)
+        errors[(size_t) k] = fxErrors.take (chain * State::kFxSlots + k);
+    shift (errors);
+    for (int k = 0; k < State::kFxSlots; ++k)
+        if (! errors[(size_t) k].isEmpty())
+            fxErrors.insert (chain * State::kFxSlots + k, errors[(size_t) k]);
     engine->moveFx (chain, from, to);
     updateMixers();
 }
@@ -412,26 +429,54 @@ void MainWindow::openFxWindow (int chain, int slot, bool askIfRisky)
 bool MainWindow::saveFxStates (const QString& projectFolder)
 {
     // Chaque effet : son etat actuel dans NOM.fuzzy/plugins/FX-A-1.fzplugin (le moteur l'ecrit)
-    if (! engine->running())
-        return true;
+    // RC4b3 : d'abord lire les fichiers des effets (l'un peut etre la cible d'un autre), puis questionner le moteur
+    // pour ceux qui sont ouverts ; les autres : leur dernier reglage est copie dans le projet
     QHash<QString, QPair<int, int>> waiting;         // fichier -> chaine, effet
+    QHash<QString, PluginFile> files;
+    QList<QPair<int, int>> closed;
+    const auto targetOf = [&] (int c, int k) { return projectFolder + QString ("/plugins/FX-%1-%2.fzplugin").arg (fxFileName (c)).arg (k + 1); };
+    for (int c = 0; c < State::kFxChains; ++c)
+        for (int k = 0; k < State::kFxSlots; ++k)
+            if (const QString& path = state.fxPath[(size_t) c][(size_t) k]; ! path.isEmpty())
+                files.insert (targetOf (c, k), readPluginFile (path, targetOf (c, k)));
+    const auto keep = [&] (int c, int k)
+    {
+        const QString target = targetOf (c, k), path = writePluginFile (files.value (target), target);
+        state.fxPath[(size_t) c][(size_t) k] = path;
+        if (! sentFx[(size_t) c][(size_t) k].isEmpty())
+            sentFx[(size_t) c][(size_t) k] = path;   // rien a recharger
+    };
     for (int c = 0; c < State::kFxChains; ++c)
         for (int k = 0; k < State::kFxSlots; ++k)
         {
-            if (state.fxPath[(size_t) c][(size_t) k].isEmpty() || sentFx[(size_t) c][(size_t) k].isEmpty())
-                continue;                            // pas charge dans le moteur : le fichier reste tel quel
-            const QString target = projectFolder + QString ("/plugins/FX-%1-%2.fzplugin").arg (fxFileName (c)).arg (k + 1);
+            if (state.fxPath[(size_t) c][(size_t) k].isEmpty())
+                continue;
+            if (! engine->running() || pluginsSuspended || sentFx[(size_t) c][(size_t) k].isEmpty() || fxErrors.contains (c * State::kFxSlots + k))
+            {
+                closed.append ({ c, k });            // pas ouvert dans le moteur
+                continue;
+            }
+            const QString target = targetOf (c, k);
             QDir().mkpath (projectFolder + "/plugins");
             waiting.insert (target, { c, k });
             engine->saveFx (c, k, target);
         }
+    int failed = 0;
+    for (const auto& [c, k] : std::as_const (closed))
+    {
+        if (engine->running())
+        {
+            ++failed;
+            addUnsaved (state.fxPath[(size_t) c][(size_t) k], fxPlace (c, k), fxErrors.value (c * State::kFxSlots + k), true);
+        }
+        keep (c, k);
+    }
     if (waiting.isEmpty())
-        return true;
+        return failed == 0;
     QEventLoop loop;
     QTimer timeout;
     timeout.setSingleShot (true);
     connect (&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
-    int failed = 0;
     auto conn = connect (engine, &EngineLink::fxSaved, &loop, [&] (int, int, const QString& file, bool ok)
     {
         if (! waiting.contains (file))
@@ -439,6 +484,8 @@ bool MainWindow::saveFxStates (const QString& projectFolder)
         const auto [c, k] = waiting.take (file);
         if (ok)
         {
+            keepOldFormat (files.value (file), file);
+            plugins::forgetName (file);
             state.fxPath[(size_t) c][(size_t) k] = file;   // l'effet pointe sur le fichier du projet
             sentFx[(size_t) c][(size_t) k] = file;         // deja charge : pas de rechargement
         }
@@ -446,6 +493,7 @@ bool MainWindow::saveFxStates (const QString& projectFolder)
         {
             ++failed;
             addUnsaved (state.fxPath[(size_t) c][(size_t) k], fxPlace (c, k), fxErrors.value (c * State::kFxSlots + k), true);
+            keep (c, k);
         }
         if (waiting.isEmpty())
             loop.quit();
@@ -454,7 +502,10 @@ bool MainWindow::saveFxStates (const QString& projectFolder)
     loop.exec();
     disconnect (conn);
     for (const auto& [c, k] : std::as_const (waiting))   // pas de reponse (la fenetre : savePluginStates)
+    {
         addUnsaved (state.fxPath[(size_t) c][(size_t) k], fxPlace (c, k), fxErrors.value (c * State::kFxSlots + k), false);
+        keep (c, k);
+    }
     return failed == 0 && waiting.isEmpty();
 }
 
@@ -489,7 +540,7 @@ void MainWindow::addUnsaved (const QString& file, const QString& where, const QS
     if (const QString format = plugins::keyOf (file).section ('|', 0, 0); ! format.isEmpty())
         name += format == "AudioUnit" ? " (AU)" : " (" + format + ")";
     const QString why = pluginsSuspended ? tr ("Plugins are off since the audio engine crashed: open the project again")
-                      : ! error.isEmpty() ? tr ("Not opened: %1").arg (error)
+                      : ! error.isEmpty() ? tr ("Not opened: %1").arg (plugins::whyNotOpened (file, error).replace ("\n", ". "))
                       : ! answered ? tr ("No answer after 5 seconds")
                       : tr ("Not open in the audio engine, or its file could not be written");
     unsavedPlugins.append ({ name, where, why });
@@ -506,7 +557,7 @@ void MainWindow::showUnsavedPlugins()
     d.resize (820, 340);
     auto* col = new QVBoxLayout (&d);
     auto* text = new QLabel (tr ("The settings of %1 plugin(s) could not be saved. The rest of the project is saved as usual, "
-                                 "and the last saved settings of these plugins are kept.").arg (list.size()));
+                                 "and the last saved settings of these plugins are kept in it.").arg (list.size()));
     text->setWordWrap (true);
     col->addWidget (text);
     auto* tree = new QTreeWidget;

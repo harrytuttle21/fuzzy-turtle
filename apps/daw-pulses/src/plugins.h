@@ -5,16 +5,19 @@
 
 #include <QList>
 #include <QString>
+#include <QSysInfo>
 
 namespace plugins
 {
 struct Info
 {
     QString name, maker, format, category, file, xml;   // xml : l'element <PLUGIN .../> du moteur
+    QString version, uid;                              // RC4b3
     bool instrument = false;
     QString key() const { return format + "|" + file + "|" + name; }   // identifiant (cases a cocher)
 };
 
+inline QString thisCpu() { return QSysInfo::buildCpuArchitecture(); }
 QString listFile();                                // ~/.config/fuzzy-turtle/plugins.xml
 QList<Info> load();                                // plugins trouves par la derniere recherche
 QString newSound (const Info& plugin);             // nouveau .fzplugin (sans reglages) ; "" si erreur
@@ -24,6 +27,19 @@ QString copySound (const QString& soundFile);
 QString nameOf (const QString& soundFile);         // nom du plugin d'un .fzplugin
 QString keyOf (const QString& soundFile);         // identifiant du plugin d'un .fzplugin
 QStringList scanCrashed();                        // fichiers qui ont plante pendant la recherche
+// --- RC4b3 : plugins qui ne s'ouvrent pas
+bool forgetCrash (const QString& id);              // « Try Again » : enleve un plugin de la liste noire
+void forgetName (const QString& soundFile);        // le fichier a change : nameOf le relira
+Info infoOf (const QString& soundFile);            // le plugin d'un .fzplugin (name vide si illisible)
+QString missingDisk (const QString& path);         // nom du disque externe (Mac) s'il n'est pas branche
+QStringList cpusOf (const QString& bundle);        // processeurs d'un plugin Mac : "x86_64", "arm64" (vide : inconnu)
+QString shortFormat (const QString& format);       // "AudioUnit" -> "AU"
+// Pourquoi ce plugin ne s'ouvre pas, en clair ; engineError : le message du moteur si on ne sait pas mieux
+QString whyNotOpened (const QString& soundFile, const QString& engineError, const QString& cpu = thisCpu());
+// Le meme plugin, ailleurs sur cet ordinateur (plugins.xml) ; sameFormat : meme format, ou seulement un autre
+Info findElsewhere (const Info& wanted, bool sameFormat, const QString& cpu = thisCpu());
+// Nouveau .fzplugin : le plugin trouve, avec les reglages de l'ancien fichier ; "" si erreur
+QString withSettingsOf (const Info& plugin, const QString& soundFile);
 // Settings > Plugins > Manager : plugins decoches, formats utilises, dossiers en plus
 QStringList disabled();
 void setDisabled (const QStringList& keys);

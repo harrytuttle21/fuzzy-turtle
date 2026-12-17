@@ -627,15 +627,27 @@ void MainWindow::connectEngine()
     {
         const int slot = g * 16 + snd - 1;
         pluginErrors.remove (slot);                  // RC4b2 : la raison, pour la liste a l'enregistrement
+        const QString path = state.samples[(size_t) slot];
         if (! error.isEmpty())
         {
+            if (! plugins::isPluginSound (path))
+                return;                              // remplace entre-temps
             pluginErrors.insert (slot, error);
-            const QString shown = name.isEmpty() ? plugins::nameOf (state.samples[(size_t) slot]) : name;   // RC4b2
-            QMessageBox::warning (this, tr ("Plugin"), tr ("%1 (%2 %3) could not be opened:\n%4")
-                                      .arg (shown.isEmpty() ? tr ("The plugin") : shown, groupName (g)).arg (snd, 2, 10, QChar ('0')).arg (error));
             pendingPluginWindow = -1;
+            const QString next = afterPluginError (path, error, QString ("%1 %2").arg (groupName (g)).arg (snd, 2, 10, QChar ('0')), tr ("Plugin"));
+            if (next != path && state.samples[(size_t) slot] == path)   // RC4b3
+            {
+                state.samples[(size_t) slot] = next;
+                if (triedPlugins.contains (next))
+                    syncSamples();                   // a essayer
+                else
+                    sentSamples[(size_t) slot] = sampleKey (g, snd, next);   // retour au fichier du projet : deja essaye
+                refreshAll();
+            }
             return;
         }
+        if (triedPlugins.remove (path))
+            toast (tr ("%1: opened from another place. Save the project to keep it").arg (name));
         statusBar()->showMessage (tr ("Plugin %1 loaded on %2 %3").arg (name, groupName (g)).arg (snd, 2, 10, QChar ('0')), 3000);
         if (slot == pendingPluginWindow)             // nouveau plugin : sa fenetre s'ouvre (sauf s'il est marque)
         {

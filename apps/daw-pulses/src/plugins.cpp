@@ -1,18 +1,42 @@
 #include "plugins.h"
 
+#include <QCoreApplication>
 #include <QDir>
 #include <QSettings>
 #include <QFile>
 #include <QHash>
+#include <QSaveFile>
 #include <QUuid>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
+#include <QtEndian>
+
+#include <algorithm>
 
 namespace plugins
 {
 QString listFile()
 {
     return QDir::homePath() + "/.config/fuzzy-turtle/plugins.xml";
+}
+
+static Info readInfo (const QXmlStreamAttributes& a)
+{
+    Info info;
+    info.name = a.value ("name").toString();
+    info.maker = a.value ("manufacturer").toString();
+    info.format = a.value ("format").toString();
+    info.category = a.value ("category").toString();
+    info.file = a.value ("file").toString();
+    info.version = a.value ("version").toString();
+    info.uid = a.value ("uid").toString();
+    info.instrument = a.value ("isInstrument").toString() == "1";
+    QXmlStreamWriter w (&info.xml);                  // l'element tel quel (pour recreer le plugin)
+    w.writeStartElement ("PLUGIN");
+    for (const auto& attr : a)
+        w.writeAttribute (attr.qualifiedName().toString(), attr.value().toString());
+    w.writeEndElement();
+    return info;
 }
 
 QList<Info> load()
@@ -26,25 +50,8 @@ QList<Info> load()
     {
         if (xml.name() == QLatin1String ("KNOWNPLUGINS"))
             continue;                                // on descend dans la liste
-        if (xml.name() != QLatin1String ("PLUGIN"))
-        {
-            xml.skipCurrentElement();
-            continue;
-        }
-        const auto a = xml.attributes();
-        Info info;
-        info.name = a.value ("name").toString();
-        info.maker = a.value ("manufacturer").toString();
-        info.format = a.value ("format").toString();
-        info.category = a.value ("category").toString();
-        info.file = a.value ("file").toString();
-        info.instrument = a.value ("isInstrument").toString() == "1";
-        QXmlStreamWriter w (&info.xml);              // l'element tel quel (pour recreer le plugin)
-        w.writeStartElement ("PLUGIN");
-        for (const auto& attr : a)
-            w.writeAttribute (attr.qualifiedName().toString(), attr.value().toString());
-        w.writeEndElement();
-        out << info;
+        if (xml.name() == QLatin1String ("PLUGIN"))
+            out << readInfo (xml.attributes());
         xml.skipCurrentElement();
     }
     std::sort (out.begin(), out.end(), [] (const Info& x, const Info& y) { return x.name.compare (y.name, Qt::CaseInsensitive) < 0; });
@@ -90,9 +97,16 @@ QString newSound (const Info& plugin)
     return path;
 }
 
-QString nameOf (const QString& soundFile)
+static QHash<QString, QString>& names()
 {
     static QHash<QString, QString> cache;
+    return cache;
+}
+void forgetName (const QString& soundFile) { names().remove (soundFile); }
+
+QString nameOf (const QString& soundFile)
+{
+    auto& cache = names();
     if (auto it = cache.constFind (soundFile); it != cache.constEnd())
         return *it;
     QFile f (soundFile);
@@ -145,6 +159,180 @@ QStringList scanCrashed()
         xml.skipCurrentElement();
     }
     return out;
+}
+
+// --- RC4b3 : plugins qui ne s'ouvrent pas ------------------------------------------------------------
+bool forgetCrash (const QString& id)
+{
+    QFile f (listFile());
+    if (! f.open (QIODevice::ReadOnly))
+        return false;
+    const QByteArray before = f.readAll();
+    f.close();
+    QByteArray after;
+    bool found = false;
+    QXmlStreamReader xml (before);
+    QXmlStreamWriter w (&after);
+    while (! xml.atEnd())
+    {
+        if (xml.readNext() == QXmlStreamReader::StartElement && xml.name() == QLatin1String ("BLACKLISTED")
+            && xml.attributes().value ("id") == id)
+        {
+            found = true;
+            xml.skipCurrentElement();
+            continue;
+        }
+        if (xml.tokenType() != QXmlStreamReader::Invalid)
+            w.writeCurrentToken (xml);
+    }
+    if (! found || xml.hasError())
+        return false;                                // liste illisible : on n'y touche pas
+    QSaveFile out (listFile());
+    return out.open (QIODevice::WriteOnly) && out.write (after) == after.size() && out.commit();
+}
+
+Info infoOf (const QString& soundFile)
+{
+    QFile f (soundFile);
+    if (! f.open (QIODevice::ReadOnly))
+        return {};
+    QXmlStreamReader xml (&f);
+    while (xml.readNextStartElement())
+    {
+        if (xml.name() == QLatin1String ("PLUGIN"))
+            return readInfo (xml.attributes());
+        if (xml.name() != QLatin1String ("FUZZYPLUGIN"))
+            xml.skipCurrentElement();
+    }
+    return {};
+}
+
+QString missingDisk (const QString& path)
+{
+    const QString name = path.startsWith ("/Volumes/") ? path.section ('/', 2, 2) : QString();
+    return name.isEmpty() || QDir ("/Volumes/" + name).exists() ? QString() : name;
+}
+
+QString shortFormat (const QString& format) { return format == "AudioUnit" ? QStringLiteral ("AU") : format; }
+
+QStringList cpusOf (const QString& bundle)
+{
+    // Debut du programme dans Contents/MacOS : un seul processeur, ou une table (« universal »)
+    QStringList out;
+    const auto files = QDir (bundle + "/Contents/MacOS").entryInfoList (QDir::Files);
+    for (const auto& info : files)
+    {
+        QFile f (info.absoluteFilePath());
+        if (! f.open (QIODevice::ReadOnly))
+            continue;
+        const QByteArray head = f.read (4096);
+        if (head.size() < 8)
+            continue;
+        const auto big = [&head] (qsizetype at) { return at + 4 <= head.size() ? qFromBigEndian<quint32> (head.constData() + at) : 0u; };
+        const auto add = [&out] (quint32 type)
+        {
+            const QString cpu = type == 0x01000007u ? "x86_64" : type == 0x0100000cu ? "arm64" : type == 7u ? "i386" : QString();
+            if (! cpu.isEmpty() && ! out.contains (cpu))
+                out << cpu;
+        };
+        const quint32 magic = big (0);
+        if (magic == 0xcffaedfeu || magic == 0xcefaedfeu)     // un seul processeur
+            add (qFromLittleEndian<quint32> (head.constData() + 4));
+        else if (magic == 0xcafebabeu || magic == 0xcafebabfu)   // plusieurs
+            for (quint32 i = 0; i < std::min (big (4), 16u); ++i)
+                add (big (8 + (qsizetype) i * (magic == 0xcafebabeu ? 20 : 32)));
+    }
+    return out;
+}
+
+static bool wrongCpu (const QString& bundle, const QString& cpu)
+{
+    const QStringList cpus = cpusOf (bundle);
+    return ! cpus.isEmpty() && ! cpus.contains (cpu);
+}
+
+static bool samePlugin (const Info& a, const Info& b)
+{
+    const auto same = [] (const QString& x, const QString& y) { return x.compare (y, Qt::CaseInsensitive) == 0; };
+    return same (a.name, b.name) && a.instrument == b.instrument && (a.maker.isEmpty() || b.maker.isEmpty() || same (a.maker, b.maker));
+}
+
+QString whyNotOpened (const QString& soundFile, const QString& engineError, const QString& cpu)
+{
+    const auto tell = [] (const char* text) { return QCoreApplication::translate ("plugins", text); };
+    if (! QFile::exists (soundFile))
+    {
+        const QString disk = missingDisk (soundFile);
+        return disk.isEmpty() ? tell ("its settings file was not found: %1").arg (soundFile)
+                              : tell ("disk \"%1\" not connected").arg (disk);
+    }
+    const Info p = infoOf (soundFile);
+    const bool path = QDir::isAbsolutePath (p.file);     // (un AU n'a pas de chemin)
+    if (p.format == "VST")
+        return tell ("VST2: not supported. Use its VST3 or AU version");
+    if (path && ! missingDisk (p.file).isEmpty())
+        return tell ("disk \"%1\" not connected").arg (missingDisk (p.file));
+    const QList<Info> known = load();
+    QString here;                                    // version trouvee sur cet ordinateur
+    bool listed = false;
+    for (const Info& k : known)
+        if (k.format == p.format && samePlugin (k, p))
+        {
+            listed = true;
+            if (here.isEmpty() || k.file == p.file)
+                here = k.version;
+        }
+    QString why = engineError;
+    if (path && ! QFile::exists (p.file))
+        why = tell ("not installed on this computer (%1)").arg (p.file);
+    else if (path && wrongCpu (p.file, cpu))
+        why = cpusOf (p.file).contains ("arm64") ? tell ("Apple silicon only: this Mac has an Intel processor")
+                                                 : tell ("Intel only: this Mac needs its Apple silicon version");
+    else if (p.format == "AudioUnit" && ! known.isEmpty() && ! listed)
+        why = tell ("not installed on this computer (AU)");
+    if (! p.version.isEmpty())                       // choix 2a : la version, seulement dans ce message
+        why += "\n" + (! here.isEmpty() && here != p.version ? tell ("Saved with version %1, this computer has %2").arg (p.version, here)
+                                                             : tell ("Saved with version %1").arg (p.version));
+    return why;
+}
+
+Info findElsewhere (const Info& wanted, bool sameFormat, const QString& cpu)
+{
+    if (wanted.name.isEmpty())
+        return {};
+    const auto all = load();
+    for (const Info& k : all)
+        if ((k.format == wanted.format) == sameFormat && k.file != wanted.file && samePlugin (k, wanted) && usable (k)
+            && (! QDir::isAbsolutePath (k.file) || (QFile::exists (k.file) && ! wrongCpu (k.file, cpu))))
+            return k;
+    return {};
+}
+
+QString withSettingsOf (const Info& plugin, const QString& soundFile)
+{
+    QFile in (soundFile);
+    if (! in.open (QIODevice::ReadOnly))
+        return {};
+    QString state;
+    QXmlStreamReader xml (&in);
+    while (xml.readNextStartElement())
+    {
+        if (xml.name() == QLatin1String ("STATE"))
+            state = xml.readElementText();
+        else if (xml.name() != QLatin1String ("FUZZYPLUGIN"))
+            xml.skipCurrentElement();
+    }
+    const QString path = newSound (plugin);
+    if (path.isEmpty() || state.isEmpty())
+        return path;
+    QFile f (path);
+    if (! f.open (QIODevice::ReadOnly))
+        return {};
+    QString text = QString::fromUtf8 (f.readAll());
+    f.close();
+    text.replace ("</FUZZYPLUGIN>", "<STATE>" + state.toHtmlEscaped() + "</STATE></FUZZYPLUGIN>");
+    const QByteArray bytes = text.toUtf8();
+    return f.open (QIODevice::WriteOnly) && f.write (bytes) == bytes.size() ? path : QString();
 }
 
 QStringList disabled() { return QSettings().value ("plugins/disabled").toStringList(); }

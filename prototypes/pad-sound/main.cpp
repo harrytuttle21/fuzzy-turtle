@@ -2171,12 +2171,9 @@ int main (int argc, char* argv[])
             if (r.path.endsWithIgnoreCase (".fzplugin"))   // son plugin (VST3 / AU)
             {
                 juce::String name;
-                const auto error = rack.load (pslot, juce::File (r.path), engine.sampleRate, std::max (4096, engine.bufferSize), name);
-                if (error.isEmpty())
-                {
-                    bank.set (r.tag, r.pad, nullptr);
-                    bank.setZones (r.tag, r.pad, nullptr);
-                }
+                const auto error = rack.replace (pslot, juce::File (r.path), engine.sampleRate, std::max (4096, engine.bufferSize), name);
+                bank.set (r.tag, r.pad, nullptr);          // (RC4b3 : l'ancien son aussi si le plugin ne s'ouvre pas)
+                bank.setZones (r.tag, r.pad, nullptr);
                 std::printf ("Plugin %s : %s\n", name.toRawUTF8(), error.isEmpty() ? "ok" : error.toRawUTF8());
                 juce::OSCMessage info ("/fuzzy/proto/plugin/loaded");   // groupe, son, nom, erreur
                 info.addInt32 (r.tag);
@@ -2282,7 +2279,7 @@ int main (int argc, char* argv[])
             if (r.path.isEmpty())
                 rack.clear (slot);
             else
-                error = rack.load (slot, juce::File (r.path), engine.sampleRate, std::max (4096, engine.bufferSize), name);
+                error = rack.replace (slot, juce::File (r.path), engine.sampleRate, std::max (4096, engine.bufferSize), name);
             if (r.path.isNotEmpty())
                 std::printf ("Effet %s %d %s : %s\n", chainName (r.tag).toRawUTF8(), r.pad + 1,
                              name.toRawUTF8(), error.isEmpty() ? "ok" : error.toRawUTF8());

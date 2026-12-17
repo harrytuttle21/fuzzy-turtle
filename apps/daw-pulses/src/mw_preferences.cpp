@@ -1080,7 +1080,8 @@ QWidget* MainWindow::prefPlugins()
         {
             auto* item = new QTreeWidgetItem ({ QFileInfo (f).completeBaseName(), QFileInfo (f).suffix().toUpper(), QString(), QString(),
                                                 QString::fromUtf8 ("⛔ ") + tr ("Crashed during scan") });
-            item->setDisabled (true);
+            item->setData (0, Qt::UserRole + 1, f);      // RC4b3 : Try Again
+            item->setToolTip (0, f);
             list->addTopLevelItem (item);
         }
         list->sortItems (0, Qt::AscendingOrder);
@@ -1140,6 +1141,16 @@ QWidget* MainWindow::prefPlugins()
     checkRow->addWidget (all);
     checkRow->addWidget (none);
     checkRow->addStretch (1);
+    auto* tryAgain = new QPushButton (tr ("Try Again"));
+    tryAgain->setObjectName ("tryAgain");
+    tryAgain->setToolTip (tr ("Choose a plugin marked \342\233\224 in the list: it is checked again"));
+    tryAgain->setEnabled (false);
+    checkRow->addWidget (tryAgain);
+    const auto crashedId = [list]
+    {
+        const auto chosen = list->selectedItems();
+        return chosen.isEmpty() ? QString() : chosen.first()->data (0, Qt::UserRole + 1).toString();
+    };
     mcol->addLayout (checkRow);
     auto* useVst3 = new QCheckBox (tr ("Use VST3 plugins"));
     auto* useAu = new QCheckBox (tr ("Use Audio Units (Mac)"));
@@ -1220,19 +1231,43 @@ QWidget* MainWindow::prefPlugins()
     fill();
     QPointer<QLabel> statusPtr (status);
     QPointer<QPushButton> scanPtr (scan);
-    connect (scan, &QPushButton::clicked, page, [this, scan, status, fill, statusPtr, scanPtr]
+    connect (list, &QTreeWidget::itemSelectionChanged, page, [tryAgain, scan, crashedId] { tryAgain->setEnabled (scan->isEnabled() && ! crashedId().isEmpty()); });
+    // RC4b3 : again = le plugin ⛔ a verifier de nouveau ("" : Rescan)
+    const auto runScan = [this, scan, status, fill, statusPtr, scanPtr, tryAgain] (const QString& again)
     {
         scan->setEnabled (false);
+        tryAgain->setEnabled (false);
         status->setText (tr ("Searching... (this can take a few minutes the first time)"));
         scanPlugins ([statusPtr] (const QString& text) { if (statusPtr) statusPtr->setText (text); },
-                     [statusPtr, scanPtr, fill] (const QString& error)
+                     [statusPtr, scanPtr, fill, again] (const QString& error)
                      {
                          if (! statusPtr) return;
                          fill();
                          if (! error.isEmpty())
                              statusPtr->setText (error);
+                         else if (! again.isEmpty())
+                         {
+                             bool works = false;
+                             for (const auto& p : plugins::load())
+                                 works |= p.file == again;
+                             const QString name = QFileInfo (again).completeBaseName();
+                             statusPtr->setText (plugins::scanCrashed().contains (again) ? tr ("%1 crashed again: it stays off.").arg (name)
+                                                 : works ? tr ("%1 works now: it is in the list.").arg (name)
+                                                         : tr ("%1 did not crash, but it could not be read (removed, Intel only or damaged?).").arg (name));
+                         }
                          scanPtr->setEnabled (true);
                      });
+    };
+    connect (scan, &QPushButton::clicked, page, [runScan] { runScan ({}); });
+    connect (tryAgain, &QPushButton::clicked, page, [runScan, crashedId, status]
+    {
+        const QString id = crashedId();
+        if (id.isEmpty())
+            return;
+        if (plugins::forgetCrash (id))
+            runScan (id);
+        else
+            status->setText (tr ("The list of plugins could not be changed (%1).").arg (plugins::listFile()));
     });
     return page;
 }

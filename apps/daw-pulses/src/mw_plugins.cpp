@@ -1,0 +1,120 @@
+// Fuzzy John DAW Pulses — fenetre principale : plugins qui ne s'ouvrent pas (RC4b3).
+// Le meme plugin est cherche ailleurs sur l'ordinateur ; ses reglages ne se perdent pas a l'enregistrement.
+// Licence : GPLv3.
+#include "main_window_local.h"
+
+#include <QSaveFile>
+
+QString MainWindow::afterPluginError (const QString& file, const QString& error, const QString& place, const QString& title)
+{
+    QString path = file;
+    const bool second = triedPlugins.contains (file);   // celui essaye a la place ne s'ouvre pas non plus
+    if (second)
+    {
+        path = triedPlugins.take (file);
+        otherFormat.remove (file);
+    }
+    const plugins::Info wanted = plugins::infoOf (path);
+    if (! second)
+        if (const auto same = plugins::findElsewhere (wanted, true); ! same.name.isEmpty())
+            if (const QString made = plugins::withSettingsOf (same, path); ! made.isEmpty())
+            {   // meme format, range ailleurs : tout de suite, avec ses reglages
+                triedPlugins.insert (made, path);
+                return made;
+            }
+    const QString name = plugins::nameOf (path);
+    QMessageBox box (QMessageBox::Warning, title,
+                     tr ("%1 (%2) could not be opened:\n%3").arg (name.isEmpty() ? tr ("The plugin") : name, place, plugins::whyNotOpened (path, error)),
+                     QMessageBox::NoButton, this);
+    const auto other = second ? plugins::Info() : plugins::findElsewhere (wanted, false);
+    if (other.name.isEmpty())
+    {
+        box.addButton (QMessageBox::Ok);
+        box.exec();
+        return path;
+    }
+    // Choix 1a : un autre format n'a pas les memes reglages : on demande
+    const QString format = plugins::shortFormat (other.format);
+    box.setInformativeText (tr ("Its %1 version is installed. Use it instead? It starts with its default settings: "
+                                "the %2 settings cannot be used by another format. They are kept in the project (plugins/old).")
+                                .arg (format, plugins::shortFormat (wanted.format)));
+    auto* use = box.addButton (tr ("Use the %1 Version").arg (format), QMessageBox::AcceptRole);
+    auto* no = box.addButton (tr ("Keep As Is"), QMessageBox::RejectRole);
+    box.setDefaultButton (no);
+    box.setEscapeButton (no);
+    box.exec();
+    const QString made = box.clickedButton() == use ? plugins::newSound (other) : QString();
+    if (made.isEmpty())
+        return path;
+    triedPlugins.insert (made, path);
+    otherFormat.insert (made, path);
+    return made;
+}
+
+void MainWindow::retryClosedPlugins()
+{
+    for (auto it = pluginErrors.cbegin(); it != pluginErrors.cend(); ++it)
+        sentSamples[(size_t) it.key()] = "?";
+    for (auto it = fxErrors.cbegin(); it != fxErrors.cend(); ++it)
+        sentFx[(size_t) (it.key() / session::State::kFxSlots)][(size_t) (it.key() % session::State::kFxSlots)] = "?";
+    pluginErrors.clear();
+    fxErrors.clear();
+    triedPlugins.clear();
+    otherFormat.clear();
+}
+
+// --- Enregistrer : les fichiers sont lus avant que le moteur n'en ecrive un seul ---------------------------
+MainWindow::PluginFile MainWindow::readPluginFile (const QString& file, const QString& target) const
+{
+    PluginFile out;
+    out.from = file;
+    const auto read = [] (const QString& path)
+    {
+        QFile f (path);
+        return f.open (QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    if (QDir::cleanPath (file) != QDir::cleanPath (target))   // deja a sa place : rien a copier
+        out.data = read (file);
+    if (const QString old = otherFormat.value (file); ! old.isEmpty())
+    {
+        out.keep = old;
+        out.keepData = read (old);
+        out.keepFormat = plugins::shortFormat (plugins::infoOf (old).format);   // maintenant : ce fichier peut etre la cible
+    }
+    return out;
+}
+
+QString MainWindow::writePluginFile (const PluginFile& file, const QString& target)
+{
+    keepOldFormat (file, target);
+    if (file.data.isEmpty())
+        return file.from;                            // deja a sa place, ou illisible : le chemin ne change pas
+    QDir().mkpath (QFileInfo (target).absolutePath());
+    QSaveFile f (target);
+    if (! f.open (QIODevice::WriteOnly) || f.write (file.data) != file.data.size() || ! f.commit())
+        return file.from;
+    plugins::forgetName (target);
+    return target;
+}
+
+void MainWindow::keepOldFormat (const PluginFile& file, const QString& target)
+{
+    // Plugin remplace par un autre format : l'ancien fichier va dans plugins/old (« A-05 VST3.fzplugin »)
+    if (file.keepData.isEmpty())
+        return;
+    const QString dir = QFileInfo (target).absolutePath() + "/old", base = QFileInfo (target).completeBaseName();
+    QDir().mkpath (dir);
+    QString path = dir + "/" + base + " " + file.keepFormat + ".fzplugin";
+    for (int n = 2; QFile::exists (path); ++n)
+    {
+        QFile same (path);
+        if (same.open (QIODevice::ReadOnly) && same.readAll() == file.keepData)
+            break;
+        path = dir + "/" + base + " " + file.keepFormat + QString (" %1.fzplugin").arg (n);
+    }
+    QSaveFile f (path);
+    if (! f.open (QIODevice::WriteOnly) || f.write (file.keepData) != file.keepData.size() || ! f.commit())
+        return;
+    otherFormat.remove (file.from);
+    otherFormat.insert (target, path);               // Save As ensuite : il est copie aussi
+}

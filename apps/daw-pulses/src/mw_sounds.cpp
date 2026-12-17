@@ -2025,33 +2025,60 @@ void MainWindow::loadPluginDialog (int pad)
 bool MainWindow::savePluginStates (const QString& projectFolder)
 {
     // Chaque son plugin : son etat actuel dans NOM.fuzzy/plugins/A-05.fzplugin (le moteur l'ecrit)
-    if (! engine->running())
-        return true;
     unsavedPlugins.clear();                          // RC4b2
     const bool fxOk = saveFxStates (projectFolder);  // effets en insert (V5b) : FX-A-1.fzplugin...
     QHash<QString, int> waiting;                     // fichier -> son
+    // RC4b3 : comme les effets : lire d'abord, puis questionner le moteur pour les plugins ouverts seulement
+    QHash<QString, PluginFile> files;
+    QList<int> closed;
+    const auto targetOf = [&] (int i) { return projectFolder + QString ("/plugins/%1-%2.fzplugin").arg (groupName (i / 16)).arg (i % 16 + 1, 2, 10, QChar ('0')); };
+    for (int i = 0; i < kGroups * 16; ++i)
+        if (plugins::isPluginSound (state.samples[(size_t) i]))
+            files.insert (targetOf (i), readPluginFile (state.samples[(size_t) i], targetOf (i)));
+    const auto keep = [&] (int i)
+    {
+        const QString target = targetOf (i), path = writePluginFile (files.value (target), target);
+        const bool sent = sentSamples[(size_t) i] == sampleKey (i / 16, i % 16 + 1, state.samples[(size_t) i]);
+        state.samples[(size_t) i] = path;
+        if (sent)
+            sentSamples[(size_t) i] = sampleKey (i / 16, i % 16 + 1, path);   // rien a recharger
+    };
     for (int g = 0; g < kGroups; ++g)
         for (int p = 1; p <= 16; ++p)
         {
             const size_t i = (size_t) session::State::index (g, p);
             if (! plugins::isPluginSound (state.samples[i]))
                 continue;
-            const QString target = projectFolder + QString ("/plugins/%1-%2.fzplugin").arg (groupName (g)).arg (p, 2, 10, QChar ('0'));
+            if (! engine->running() || pluginsSuspended || pluginErrors.contains ((int) i))
+            {
+                closed << (int) i;                   // pas ouvert dans le moteur
+                continue;
+            }
+            const QString target = targetOf ((int) i);
             QDir().mkpath (projectFolder + "/plugins");
             waiting.insert (target, (int) i);
             engine->savePlugin (g, p, target);
         }
+    const auto place = [] (int i) { return tr ("Group %1, pad %2").arg (groupName (i / 16)).arg (i % 16 + 1, 2, 10, QChar ('0')); };
+    int failed = 0;
+    for (int i : std::as_const (closed))
+    {
+        if (engine->running())
+        {
+            ++failed;
+            addUnsaved (state.samples[(size_t) i], place (i), pluginErrors.value (i), true);
+        }
+        keep (i);
+    }
     if (waiting.isEmpty())
     {
         showUnsavedPlugins();
-        return fxOk;
+        return fxOk && failed == 0;
     }
-    const auto place = [] (int i) { return tr ("Group %1, pad %2").arg (groupName (i / 16)).arg (i % 16 + 1, 2, 10, QChar ('0')); };
     QEventLoop loop;
     QTimer timeout;
     timeout.setSingleShot (true);
     connect (&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
-    int failed = 0;
     auto conn = connect (engine, &EngineLink::pluginSaved, &loop, [&] (int, int, const QString& file, bool ok)
     {
         if (! waiting.contains (file))
@@ -2059,6 +2086,8 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
         const int i = waiting.take (file);
         if (ok)
         {
+            keepOldFormat (files.value (file), file);
+            plugins::forgetName (file);
             state.samples[(size_t) i] = file;        // le son pointe sur le fichier du projet
             sentSamples[(size_t) i] = sampleKey ((int) i / 16, (int) i % 16 + 1, file);   // deja charge
         }
@@ -2066,6 +2095,7 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
         {
             ++failed;
             addUnsaved (state.samples[(size_t) i], place (i), pluginErrors.value (i), true);
+            keep (i);
         }
         if (waiting.isEmpty())
             loop.quit();
@@ -2074,7 +2104,10 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
     loop.exec();
     disconnect (conn);
     for (int i : std::as_const (waiting))
+    {
         addUnsaved (state.samples[(size_t) i], place (i), pluginErrors.value (i), false);
+        keep (i);
+    }
     showUnsavedPlugins();                            // instruments et effets, dans une seule fenetre
     return fxOk && failed == 0 && waiting.isEmpty();
 }

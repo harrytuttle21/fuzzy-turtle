@@ -70,6 +70,13 @@ if(FUZZY_ENGINE_TESTS)
     target_link_libraries(midi_in_tests
         PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_audio_processors juce::juce_events juce::juce_osc PkgConfig::HIDAPI
         PUBLIC juce::juce_recommended_config_flags)
+    # RC4b3 : plugin qui ne s'ouvre pas : l'emplacement est vide : plugin_replace_tests
+    juce_add_console_app(plugin_replace_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Plugin Replace Tests")
+    target_sources(plugin_replace_tests PRIVATE tests/plugin_replace_test.cpp)
+    target_compile_definitions(plugin_replace_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(plugin_replace_tests
+        PRIVATE juce::juce_audio_processors juce::juce_events
+        PUBLIC juce::juce_recommended_config_flags)
     # Sons plugins : plugin_tests Plugin.vst3
     juce_add_console_app(plugin_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Plugin Tests")
     target_sources(plugin_tests PRIVATE tests/plugin_test.cpp)

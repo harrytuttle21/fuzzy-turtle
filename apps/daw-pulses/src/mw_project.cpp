@@ -135,6 +135,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     applyProjectKeys();                              // lot 6b : tonalite des groupes (ou l'actuelle)
     bpmBox->setValue (bpm);
     project.fromApp (sequencer, state, bpm);          // reference pour savoir s'il est modifie
+    retryClosedPlugins();                            // RC4b3 : disque rebranche, plugin installe entre-temps
     syncSamples();
     syncClips (true);                                // onglet Multi (V6a) : les blocs du projet (tous recharges)
     if (multiView)

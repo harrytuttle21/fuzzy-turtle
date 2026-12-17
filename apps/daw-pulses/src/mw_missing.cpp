@@ -16,13 +16,6 @@ bool isFile (const QString& path) { return QFileInfo::exists (path); }
 
 // Memes lettres, meme forme : le Mac range « é » en deux signes
 QString key (const QString& name) { return name.normalized (QString::NormalizationForm_C).toLower(); }
-
-// Le disque externe d'un chemin, s'il n'est pas branche (Mac)
-QString missingDisk (const QString& path)
-{
-    const QString name = path.startsWith ("/Volumes/") ? path.section ('/', 2, 2) : QString();
-    return name.isEmpty() || QDir ("/Volumes/" + name).exists() ? QString() : name;
-}
 }
 
 int MainWindow::sameEnd (const QString& a, const QString& b)
@@ -214,7 +207,7 @@ void MainWindow::offerMissingFiles (bool asked)
         {
             found += ! m.found.isEmpty();
             several += m.several;
-            if (const QString disk = missingDisk (m.path); m.found.isEmpty() && ! disk.isEmpty() && ! disks.contains (disk))
+            if (const QString disk = plugins::missingDisk (m.path); m.found.isEmpty() && ! disk.isEmpty() && ! disks.contains (disk))
                 disks << disk;
             auto* item = new QTreeWidgetItem (tree, { QFileInfo (m.path).fileName(),
                                                       m.where.size() > 4 ? m.where.mid (0, 4).join (", ") + "..." : m.where.join (", "),

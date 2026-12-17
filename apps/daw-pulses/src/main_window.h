@@ -143,6 +143,16 @@ private:
     struct UnsavedPlugin { QString name, where, why; };
     QList<UnsavedPlugin> unsavedPlugins;
     QHash<int, QString> pluginErrors, fxErrors;      // son, ou voie x 4 + effet -> raison donnee par le moteur
+    // RC4b3 (mw_plugins.cpp) : un plugin ne s'ouvre pas : le meme ailleurs sur cet ordinateur, sinon la raison.
+    // Renvoie le fichier a utiliser (le meme : rien de plus a faire)
+    QString afterPluginError (const QString& file, const QString& error, const QString& place, const QString& title);
+    QHash<QString, QString> triedPlugins;            // fichier essaye a la place -> fichier du projet
+    QHash<QString, QString> otherFormat;             // pareil, si le format change : l'ancien fichier est garde
+    void retryClosedPlugins();                       // projet (re)ouvert : essayer de nouveau ceux qui ont echoue
+    struct PluginFile { QString from; QByteArray data; QString keep, keepFormat; QByteArray keepData; };
+    PluginFile readPluginFile (const QString& file, const QString& target) const;
+    QString writePluginFile (const PluginFile& file, const QString& target);   // chemin a garder dans le projet
+    void keepOldFormat (const PluginFile& file, const QString& target);
     void addUnsaved (const QString& file, const QString& where, const QString& error, bool answered);
     void showUnsavedPlugins();
     QString fxPlace (int chain, int slot) const;     // « Group A, pad 05, effect 1 »
