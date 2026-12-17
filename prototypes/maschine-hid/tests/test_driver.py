@@ -118,6 +118,193 @@ class DriverTest(unittest.TestCase):
         m.load_project(st2, name)
         return st2, json.loads((self.tmp / f'{name}.fuzzy' / 'project.json').read_text())
 
+    # ---- RC4b2e : mode des pads par groupe, ARRANGER sous l'ecran de droite, FILE dans tous les dossiers
+    def test_rc4b2e_pad_mode_per_group(self):
+        st = self.st
+        m.set_group(st, 'B')
+        press(st, 'keyboard')
+        m.set_group(st, 'C')
+        self.assertEqual(st.right_view, 'tracker')             # jamais regle : Pad Mode
+        press(st, 'chords')
+        st.chord_mode, st.chord_set, st.position = 'SET', 5, 1
+        m.set_group(st, 'D')
+        press(st, 'chords')
+        st.chord_mode, st.harm_type, st.position = 'HARM', 4, 0
+        for g, view in (('A', 'tracker'), ('B', 'keyboard'), ('C', 'chords'), ('D', 'chords')):
+            m.set_group(st, g)
+            self.assertEqual(st.right_view, view, g)
+        self.assertEqual((st.chord_mode, st.harm_type), ('HARM', 4))
+        m.set_group(st, 'C')
+        self.assertEqual((st.chord_mode, st.chord_set, st.position), ('SET', 5, 1))
+        st2, data = self.save_and_load('PADS')                 # dans le projet, au format de DAW Pulses
+        self.assertNotIn('app_pads', data['groups']['A'])
+        self.assertEqual(data['groups']['B']['app_pads'], {'mode': 'KEYBOARD'})
+        c = data['groups']['C']['app_pads']
+        self.assertEqual((c['mode'], c['chords'], c['last'], c['set']), ('CHORDS', 2, 2, 5))
+        self.assertEqual(st2.right_view, 'tracker')            # groupe A
+        m.set_group(st2, 'D')
+        self.assertEqual((st2.right_view, st2.chord_mode, st2.harm_type), ('chords', 'HARM', 4))
+        self.assertFalse(m.project_modified(st2))              # regarder un groupe ne change pas le projet
+
+    def test_rc4b2e_pad_mode_with_app_values(self):
+        """Accords perso de DAW Pulses (3) : le pilote ne les joue pas mais les garde ; copie et effacement."""
+        st = self.st
+        st.group_pads['B'] = {'mode': 'CHORDS', 'chords': 3, 'last': 3, 'harmony': 2, 'set': 0, 'custom': 4, 'user': 0}
+        st.group_pads['C'] = {'mode': 'KEYBOARD', 'chords': 1, 'last': 1, 'harmony': 6, 'set': 0, 'custom': 0, 'user': 0}
+        before = json.dumps(st.group_pads, sort_keys=True)
+        for g in 'BCA':
+            m.set_group(st, g)
+        self.assertEqual(json.dumps(st.group_pads, sort_keys=True), before)
+        m.duplicate_group(st, 'C')
+        m.duplicate_group(st, 'D')
+        m.set_group(st, 'D')
+        self.assertEqual((st.right_view, st.harm_type), ('keyboard', 6))
+        m.erase_group(st, 'D')
+        m.erase_group(st, 'D')
+        self.assertEqual(st.right_view, 'tracker')
+        self.assertNotIn('D', st.group_pads)
+        m.new_project(st)
+        self.assertEqual(st.group_pads, {})
+        self.assertEqual(m.read_group_pads('x'), {})
+
+    def test_rc4b2e_tracker_view_stays(self):
+        st = self.st
+        m.set_group(st, 'B')
+        press(st, 'keyboard')
+        m.set_group(st, 'A')
+        press(st, 'screen_3')                                  # tracker 16 pistes
+        self.assertTrue(st.tracker16)
+        m.set_group(st, 'B')
+        self.assertTrue(st.tracker16 and st.melodic())
+        for half in (0, 1):
+            m.draw_left(st) if half == 0 else m.draw_right(st)
+
+    def test_rc4b2e_arranger_knobs(self):
+        st = self.st
+        st.scenes[0], st.scenes[1] = {'A': 0}, {'A': 0}
+        st.arrangement = [{'scene': 0, 'repeats': 1}, {'scene': 0, 'repeats': 1}]
+        press(st, 'arranger')
+        before = json.dumps(st.arrangement)
+        for n in (1, 2, 3, 4):                                 # 1-4 : plus rien
+            m.handle(st, ('knob', n, 200))
+        self.assertEqual((json.dumps(st.arrangement), st.arr_sel), (before, 0))
+        m.handle(st, ('knob', 6, 40))
+        self.assertEqual(st.arr_sel, 1)
+        m.handle(st, ('knob', 7, 40))
+        m.handle(st, ('knob', 8, 70))
+        self.assertEqual((st.arrangement[1]['scene'], st.arrangement[1]['repeats']), (1, 2))
+        m.handle(st, ('knob', 5, 70))
+        self.assertEqual(st.arrangement[1]['bars'], 5)       # 2 mesures x 2, + 1
+        right = self.drawn_texts(lambda s: m.draw_arranger(s, 1), st)
+        for t in ('Length', 'Block', 'Scene', 'Repeats', '5 bars', 'x2'):
+            self.assertIn(t, right)
+        self.assertNotIn('Repeats', self.drawn_texts(lambda s: m.draw_arranger(s, 0), st))
+
+    def _file_setup(self):
+        """Dossier du pilote, projets de l'appli et un disque, avec un projet dans un sous-dossier."""
+        self._places = m.external_disks, m.app_settings, m.Path.home
+        drv, app, disk = self.tmp / 'driver', self.tmp / 'app', self.tmp / 'LIVE'
+        for d in (drv, app, disk / 'Sets' / 'Deep', self.tmp / 'home'):
+            d.mkdir(parents=True)
+        m.PROJECTS_DIR = drv
+        for name, base, bpm in (('APPSONG', app, 101), ('GIG 1', disk / 'Sets', 102), ('HERE', drv, 103)):
+            st = m.State()
+            st.project_name, st.bpm = name, bpm
+            m.save_project(st)
+            if base != drv:
+                (drv / f"{name.replace(' ', '_')}.fuzzy").rename(base / f'{name}.fuzzy')
+        m.external_disks = lambda: [('LIVE', disk)] if disk.is_dir() else []
+        m.app_settings = lambda: {'projectsDir': str(app),
+                                  'recentProjects': [str(disk / 'Sets' / 'GIG 1.fuzzy' / 'project.json'), '/no/X.fuzzy']}
+        home = self.tmp / 'home'
+        m.Path.home = classmethod(lambda cls: home)
+        def back():
+            m.external_disks, m.app_settings, m.Path.home = self._places
+        self.addCleanup(back)
+        return drv, app, disk
+
+    def _choose(self, label):
+        self.st.file_sel = [it[1] for it in self.st.file_items].index(label)
+
+    def test_rc4b2e_file_browse_disk(self):
+        drv, app, disk = self._file_setup()
+        st = self.st
+        st.saved_text = m.project_text(st)
+        press(st, 'file')
+        self.assertEqual([it[1] for it in st.file_items], ['HERE'])
+        press(st, 'nav_left')
+        self.assertEqual([it[1] for it in st.file_items],
+                         ['GIG 1', 'Driver projects', 'DAW Pulses projects', 'LIVE', 'My folders'])
+        self._choose('LIVE')
+        press(st, 'nav_right')
+        self._choose('Sets')
+        press(st, 'screen_6')                                  # LOAD sur un dossier : on y entre
+        self.assertEqual([(it[0], it[1]) for it in st.file_items], [('project', 'GIG 1'), ('dir', 'Deep')])
+        press(st, 'nav_right')                                 # 4D sur un projet : rien (LOAD l'ouvre)
+        self.assertNotEqual(st.bpm, 102)
+        press(st, 'screen_6')
+        self.assertEqual((st.bpm, st.project_name), (102, 'GIG 1'))
+        st.bpm = 90                                            # SAVE : la ou il a ete ouvert
+        self.st.held.add('shift'); press(st, 'file'); self.st.held.discard('shift')
+        self.assertEqual(json.loads((disk / 'Sets' / 'GIG 1.fuzzy' / 'project.json').read_text())['bpm'], 90)
+        self.assertEqual(sorted(p.name for p in drv.iterdir()), ['HERE.fuzzy'])
+        press(st, 'nav_left')                                  # remonter : le dossier quitte reste choisi
+        self.assertEqual(m.file_item(st)[1], 'Sets')
+        press(st, 'nav_left')
+        self.assertEqual(m.file_item(st)[1], 'LIVE')
+        self._choose('DAW Pulses projects')
+        press(st, 'nav_click')
+        st.bpm = 91                                            # non enregistre : question
+        press(st, 'screen_6')
+        self.assertEqual(st.file_ask[0], 'LOAD')
+        press(st, 'screen_7')                                  # sans nom a l'ecran : rien
+        self.assertTrue(st.file_ask)
+        press(st, 'screen_5')
+        self.assertEqual((st.bpm, st.project_dir), (101, app))
+
+    def test_rc4b2e_file_delete_only_driver_projects(self):
+        drv, app, disk = self._file_setup()
+        st = self.st
+        press(st, 'file')
+        st.file_dir = app
+        m.file_refresh(st)
+        st.held.add('shift')
+        press(st, 'screen_7')
+        self.assertIsNone(st.file_ask)
+        self.assertTrue((app / 'APPSONG.fuzzy').is_dir())
+        press(st, 'screen_6')                                  # COPY : dans le meme dossier
+        st.held.discard('shift')
+        self.assertTrue((app / 'APPSONG-2.fuzzy' / 'project.json').is_file())
+        st.file_dir = drv
+        m.file_refresh(st)
+        st.held.add('shift')
+        press(st, 'screen_7')
+        st.held.discard('shift')
+        press(st, 'screen_5')
+        self.assertFalse((drv / 'HERE.fuzzy').exists())
+
+    def test_rc4b2e_disk_unplugged(self):
+        drv, app, disk = self._file_setup()
+        st = self.st
+        m.load_project(st, 'GIG 1', disk / 'Sets')
+        m.save_settings(st)
+        st2 = m.State()                                        # demarrage : le dernier projet du disque
+        m.open_last_project(st2)
+        self.assertEqual((st2.bpm, st2.project_file), (102, 'GIG 1'))
+        shutil.rmtree(disk)
+        press(st, 'file')
+        self.assertIsNone(st.file_dir)                         # disque absent : la liste des lieux
+        st.bpm = 77
+        m.quick_save(st)
+        self.assertIn('NOT saved', st.toast[0])
+        path = Path(m.save_on_quit(st))                        # en quittant : copie dans le dossier du pilote
+        self.assertEqual(path.parent.parent, drv)
+        self.assertEqual(json.loads(path.read_text())['bpm'], 77)
+        st3 = m.State()
+        m.open_last_project(st3)
+        self.assertIsNone(st3.project_dir)
+        self.assertIn('not found', st3.toast[0])
+
     # ---- V6s3 : vitesses
     def test_rates_start_with_half(self):
         names = [r[0] for r in m.NR_RATES]

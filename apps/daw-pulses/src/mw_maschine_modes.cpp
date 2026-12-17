@@ -2,7 +2,9 @@
 // Un appui court sur PATTERN ou SCENE ouvre le mode (2e appui : retour) : les pads sont les 16 patterns du
 // groupe, ou les 16 scenes de la banque ; ecran gauche : la liste ; ecran droit : le detail.
 // Tenir PATTERN ou SCENE + pad marche toujours, sans ouvrir le mode (mw_maschine.cpp). Licence : GPLv3.
-#include "main_window_local.h"
+#include "maschine_draw.h"
+
+using namespace maschinedraw;
 
 namespace
 {
@@ -12,41 +14,12 @@ const QStringList kReadyNames { "", "INTRO", "VERSE", "CHORUS", "BRIDGE", "BUILD
                                 "DRUMS", "PERC", "BASS", "GUIT", "VOX", "SYNTH", "KEYS", "PIANO", "PAD", "LEAD", "STRINGS", "BRASS",
                                 "FX", "SAMPLE", "LOOP" };
 constexpr int kGroupNameLength = 8;
-const fc::Rgb kGrey { 90, 90, 100 }, kSoft { 170, 170, 178 }, kAmber { 235, 190, 110 };
-
-void centered (fc::Canvas& c, int x, int w, int y, const QString& t, fc::Rgb ink, int scale = 1)
-{
-    const std::string s = t.toStdString();
-    c.text (x + (w - fc::Canvas::textWidth (s, scale)) / 2, y, s, ink, scale);
-}
-
-void header (fc::Canvas& c, const QString& title, const QString& right, const QColor& acc)
-{
-    c.fill (fc::kBlack);
-    c.fillRect (0, 0, 480, 26, rgb (acc));
-    c.text (8, 5, title.left (42).toStdString(), fc::kBlack);
-    const std::string r = right.toStdString();
-    c.text (480 - 8 - fc::Canvas::textWidth (r), 5, r, fc::kBlack);
-}
 
 // « SCENE 01 Dm Bb » ; View > Names Only : « SCENE Dm Bb » (RC4b2d)
 QString titleOf (const char* what, int index, const QString& name)
 {
     return PatternBar::namesOnly && ! name.trimmed().isEmpty() ? QString ("%1 %2").arg (what, name)
                                                                : QString ("%1 %2 %3").arg (what).arg (index + 1, 2, 10, QChar ('0')).arg (name);
-}
-
-// Les 4 boutons au-dessus d'un ecran : « » = rien
-void softKeys (fc::Canvas& c, const QStringList& names, int active, const QColor& acc)
-{
-    for (int k = 0; k < 4; ++k)
-    {
-        if (names.value (k).isEmpty())
-            continue;
-        const bool on = active & (1 << k);
-        c.fillRect (k * 120 + 4, 29, 112, 18, on ? rgb (acc) : fc::Rgb { 34, 34, 42 });
-        centered (c, k * 120 + 4, 112, 30, names[k], on ? fc::kBlack : kSoft);
-    }
 }
 }
 
@@ -58,6 +31,8 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
     const int before = maschineMode;
     maschineMode = mode;
     nameEdit = NameNone;
+    if (mode != ModeFile)
+        fileAsk.clear();
     if (mode != ModeNone)
     {
         if (noteRepeat->menu)                        // son menu laisse l'ecran (le Repeat, lui, continue)
@@ -65,19 +40,25 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             noteRepeat->menu = false;
             refreshRepeatButton();
         }
+        if (mode == ModeFile)                        // RC4b2e : la vue de l'appli ne change pas
+        {
+            viewBefore = -1;
+            refreshMaschine();
+            return;
+        }
         if (mode == ModePattern)
             patternBar->patternBank = sequencer.currentPattern (state.group) / seq::kSlotsPerBank;
         else if (sequencer.currentScene() >= 0)
             patternBar->sceneBank = sequencer.currentScene() / seq::kSlotsPerBank;
         patternBar->refresh (true);
         const int view = mode == ModePattern ? 1 : 6, now = currentView();
-        if (before == ModeNone)
+        if (before == ModeNone || before == ModeFile)
             viewBefore = now == view ? -1 : now;
         if (now != view)
             showLeftTab (view);
         toast (mode == ModePattern ? "PATTERN MODE" : "SCENE MODE");
     }
-    else if (! keepView && before != ModeNone && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
+    else if (! keepView && before != ModeNone && before != ModeFile && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
         showLeftTab (std::exchange (viewBefore, -1));
     refreshMaschine();
 }
@@ -87,7 +68,7 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
 bool MainWindow::modeTakesPads() const
 {
     // MUTE / SOLO + pad, PATTERN / SCENE tenus + pad et (mode PATTERN) SELECT + pad gardent leur fonction
-    return maschineMode != ModeNone && ! patternHeld && ! sceneHeld && ! muteHeld && ! soloHeld
+    return padMode() && ! patternHeld && ! sceneHeld && ! muteHeld && ! soloHeld
            && ! (selectHeld && maschineMode == ModePattern);
 }
 
@@ -127,7 +108,7 @@ void MainWindow::modeChanged()
 // RC4a2 : pads qui clignotent : ce qui joue (blanc / sa couleur, au tempo) ; DUPLICATE tenu : ce qui sera copie
 bool MainWindow::modeBlinks() const
 {
-    return maschineMode != ModeNone && (transport->playing() || duplicateHeld);
+    return padMode() && (transport->playing() || duplicateHeld);
 }
 
 void MainWindow::startModeBlink()
@@ -419,6 +400,8 @@ bool MainWindow::modeButton (const QString& name)
     // Appuis pendant un mode ; vrai : le bouton a servi ici
     if (maschineMode == ModeNone)
         return false;
+    if (maschineMode == ModeFile && fileModeButton (name))   // RC4b2e
+        return true;
     const bool scenes = maschineMode == ModeScene;
     if (name == "nav_prev" || name == "nav_next")
     {
@@ -563,6 +546,11 @@ bool MainWindow::nameKnob (int index, int delta)
 
 void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
 {
+    if (maschineMode == ModeFile)                    // RC4b2e : les pads jouent toujours leur son
+    {
+        paintFileLights (l);
+        return;
+    }
     const int g = state.group;
     const bool scenes = maschineMode == ModeScene, white = modeBlinks() && modeBlink;
     for (int p = 1; p <= 16 && padsToo; ++p)
@@ -607,6 +595,11 @@ void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
 
 void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
 {
+    if (maschineMode == ModeFile)
+    {
+        paintFileLeft (c, acc);
+        return;
+    }
     const bool scenes = maschineMode == ModeScene;
     const int g = state.group, bank = scenes ? patternBar->sceneBank : patternBar->patternBank;
     header (c, scenes ? QString ("SCENES") : "PATTERNS  Group " + groupTitle (state, g), QString ("Bank %1/4").arg (bank + 1), acc);
@@ -664,6 +657,11 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
 
 void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
 {
+    if (maschineMode == ModeFile)
+    {
+        paintFileRight (c, acc);
+        return;
+    }
     const bool scenes = maschineMode == ModeScene;
     const int g = state.group;
     const QString playing = transport->playing() ? "PLAYING" : "STOPPED";

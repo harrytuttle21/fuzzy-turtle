@@ -87,6 +87,7 @@ void MainWindow::maschineUnplugged()
     maschineShift = muteHeld = soloHeld = patternHeld = sceneHeld = duplicateHeld = selectHeld = false;
     eraseHeld = nrPickHeld = holdUsed = tapTurned = false;
     nameEdit = NameNone;                             // RC4a
+    fileAsk.clear();                                 // RC4b2e
     dupGroup = -1;
     dupPad = 0;
     eraseAskGroup = -1;
@@ -188,6 +189,12 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     }
     if (name == "erase")                             // V6d1 : tenu, pour SHIFT + ERASE + groupe
         eraseHeld = down;
+    if (name == "file")                              // RC4b2e : FILE : ouvrir un projet ; Shift + FILE : enregistrer
+    {
+        if (down)
+            filePressed();
+        return;
+    }
     if (down && ! patternHeld && ! sceneHeld && modeButton (name))   // RC4a : modes PATTERN / SCENE
         return;
     if (name == "arranger")                          // ARRANGER : vue Song (2e appui : retour)
@@ -228,8 +235,8 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         dupGroup = -1;
         dupPad = 0;
         if (down)
-            toast (maschineMode != ModeNone ? "DUPLICATE + pad: copy here" : "DUPLICATE: source, then target");
-        if (down && maschineMode != ModeNone && ! transport->playing())
+            toast (padMode() ? "DUPLICATE + pad: copy here" : "DUPLICATE: source, then target");
+        if (down && padMode() && ! transport->playing())
             startModeBlink();                        // RC4a2 : ce qui sera copie clignote
         else if (! down)
             refreshMaschine();
@@ -760,6 +767,8 @@ void MainWindow::setupMaschine()
             metroVolume->setValue (metroVolume->value() + 4 * d);
             tapTurned = true;
         }
+        else if (maschineMode == ModeFile)            // RC4b2e
+            fileMove (d);
         else
             selectSound (qBound (1, state.sound + d, 16));
     });
@@ -784,7 +793,7 @@ void MainWindow::setupMaschine()
                                   : sequencer.hasPattern (g, i) ? fc::Shade::Dim : fc::Shade::Off);
             }
         }
-        const bool modePads = maschineMode != ModeNone && ! gridPads;   // RC4a : modes PATTERN / SCENE
+        const bool modePads = padMode() && ! gridPads;   // RC4a : modes PATTERN / SCENE
         const bool stepPads = noteRepeat->menu && nrPage == 2 && ! gridPads && ! modePads;   // V6p : page STEPS : les pas
         if (stepPads)
         {
@@ -876,7 +885,8 @@ void MainWindow::setupMaschine()
         // lot 7 (09/12) : SELECT eclaire quand SELECT + pad a une fonction ; vif quand il est tenu
         l.setButton ("select", selectHeld ? fc::Shade::Bright
                                : fc::Shade::Dim);   // V6s1e : SELECT + pad choisit le son dans tous les modes
-        for (const char* b : { "erase", "duplicate", "nav_prev", "nav_next", "screen_5", "screen_7", "screen_8" })
+        l.setButton ("file", fc::Shade::Dim);         // RC4b2e : ouvrir un projet
+        for (const char* b : { "erase", "duplicate", "nav_prev", "nav_next", "screen_5", "screen_6", "screen_7", "screen_8" })
             l.setButton (b, fc::Shade::Off);         // RC4a : eteints en sortant d'un mode (ils gardent leur etat)
         if (stepMode)
         {

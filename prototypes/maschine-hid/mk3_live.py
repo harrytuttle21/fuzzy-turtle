@@ -2,7 +2,8 @@
 """Fuzzy Turtle - prototype 3 : pads + encodeurs + ecrans ensemble (mini DAW Pulses).
 
 Modes, comme sur Maschine :
-  PAD MODE      chaque pad joue un son du groupe (mode par defaut)
+  PAD MODE      chaque pad joue un son du groupe (mode par defaut). Chaque groupe retient son mode
+                (PAD MODE / KEYBOARD / CHORDS) et ses accords, enregistres dans le projet
                 ecran gauche : les 16 sons et 4 reglages ; ecran droit : la piste du son choisi
   Bouton 3      (au-dessus de l'ecran gauche, tous les modes sauf MIXER) : vue TRACKER 16 pistes
                 sur les deux ecrans ; un 2e appui revient a la vue precedente
@@ -52,10 +53,14 @@ Modes, comme sur Maschine :
                 confirmer : SAVE sur un autre projet du meme nom (overwrite), LOAD / NEW non
                 enregistre, DELETE. Shift + FILE = enregistrer tout de suite. En quittant, le projet est
                 enregistre (l'ancienne version reste en project.bak.json) ; au demarrage, le
-                dernier projet est rouvert.
+                dernier projet est rouvert. Dossiers : 4D a droite (ou clic, ou LOAD) = entrer, 4D a
+                gauche ou < = remonter, Shift + < = les lieux (projets du pilote, projets de DAW Pulses,
+                disques externes, dossier personnel, projets recents de DAW Pulses). SAVE enregistre
+                la ou le projet a ete ouvert ; NEW dans le dossier du pilote
   ARRANGER      le morceau : liste de scenes jouees dans l'ordre. SELECT + pad = ajouter la scene apres
-                l'entree choisie (< > banque) ; encodeur 1 / molette = entree, 2 = scene,
-                3 = repetitions, 4 = longueur en mesures (sinon : plus long pattern x repetitions),
+                l'entree choisie (< > banque) ; la liste est a droite : encodeur 5 = longueur en
+                mesures (sinon : plus long pattern x repetitions), 6 / molette = entree, 7 = scene,
+                8 = repetitions,
                 par pas de 1 ; bouton 3 (HALF) = par pas de 0,5 ; ERASE = enlever, DUPLICATE = doubler l'entree ; bouton 5 SONG (la
                 lecture suit le morceau), 6 GO (jouer depuis l'entree choisie), 7 LOOP. Chaque
                 entree dure son plus long pattern x repetitions ; tous les groupes changent
@@ -505,6 +510,8 @@ def load_settings(st) -> None:
             st.pad_hue[(g, int(p))] = int(h)
         st.audio.update({k: v for k, v in data.get('audio', {}).items() if k in DEFAULT_AUDIO})
         st.project_name = data.get('project', st.project_name)
+        st.project_dir = Path(data['project_dir']) if data.get('project_dir') else None   # RC4b2e
+        st.last_file = data.get('project_file') or None
         midi = data.get('midi', {})
         st.midi.update({k: v for k, v in midi.items() if k in DEFAULT_MIDI})
         st.midi['out_ch'].update({g: int(c) for g, c in midi.get('out_ch', {}).items() if g in GROUPS})
@@ -537,6 +544,8 @@ def save_settings(st) -> None:
             'pad_hue': {f'{g}:{p}': h for (g, p), h in st.pad_hue.items() if h is not None},
             'keys': st.keys, 'linked': sorted(st.linked),
             'audio': st.audio, 'midi': st.midi, 'project': st.project_name, 'pc': st.pc,
+            'project_dir': str(st.project_dir) if st.project_dir else '',   # RC4b2e
+            'project_file': st.project_file or '',
             'metro_vol': st.metro_vol, 'arp_hold': st.arp_hold,
             'browser': {'dir': st.br_last_dir, 'prehear': st.prehear, 'prehear_vol': st.prehear_vol,
                         'pins': st.br_pins}},
@@ -566,6 +575,67 @@ def cell_label(note) -> str:
     if not isinstance(note, tuple):
         return note_name(note)
     return (chord_name(note) or note_name(min(note)) + '+')[:4].ljust(3)
+
+
+def chord_choice(st) -> tuple:
+    """Reglages d'accords en cours : (mode, harmonie, Chord Set, banque User, position)."""
+    return st.chord_mode, st.harm_type, st.chord_set, st.user_bank, st.position
+
+
+# Numeros de DAW Pulses (menu Chords) : 0 arret, 1 Harmonizer, 2 Chord Set, 3 accords perso, 4 User
+PADS_CHORDS = {'HARM': 1, 'SET': 2, 'USER': 4}
+
+
+def group_pads_now(st) -> dict:
+    """RC4b2e : mode des pads et accords du groupe choisi, au format de DAW Pulses ({} = Pad Mode,
+    jamais regle). Ce que le pilote ne connait pas (accords perso de l'appli) est garde."""
+    e = dict(st.group_pads.get(st.group, {}))
+    was = e.get('mode', 'PAD')
+    e['mode'] = {'keyboard': 'KEYBOARD', 'chords': 'CHORDS'}.get(st.right_view, 'PAD')
+    chords = e['mode'] == 'CHORDS'
+    if chord_choice(st) != st.pads_chord or (chords and not e.get('chords')):
+        e['last'] = PADS_CHORDS[st.chord_mode]
+        e.update(harmony=st.harm_type, set=st.chord_set, user=st.user_bank, position=st.position)
+        e['chords'] = e['last'] if chords else e.get('chords', 0)
+    if was == 'CHORDS' and not chords:
+        e['chords'] = 0
+    return {} if e == {'mode': 'PAD'} else e
+
+
+def store_group_pads(st) -> None:
+    e = group_pads_now(st)
+    if e:
+        st.group_pads[st.group] = e
+    else:
+        st.group_pads.pop(st.group, None)
+    st.pads_chord = chord_choice(st)
+
+
+def apply_group_pads(st) -> None:
+    """RC4b2e : le groupe choisi retrouve son Pad Mode / Keyboard / Chords et ses accords. Les vues
+    (tracker, STEP...) ne changent pas ; les notes tenues finissent normalement."""
+    e = st.group_pads.get(st.group, {})
+    if e.get('last'):
+        st.chord_mode = {2: 'SET', 4: 'USER'}.get(e['last'], 'HARM')
+        st.harm_type = max(0, min(len(HARM_TYPES) - 1, int(e.get('harmony', 0))))
+        st.chord_set = max(0, min(len(CHORD_SETS) - 1, int(e.get('set', 0))))
+        st.user_bank = max(0, min(USER_BANKS - 1, int(e.get('user', 0))))
+        st.position = max(-3, min(3, int(e.get('position', 0))))
+    st.pads_chord = chord_choice(st)
+    view = {'KEYBOARD': 'keyboard', 'CHORDS': 'chords'}.get(e.get('mode'), 'tracker')
+    if view != st.right_view:
+        st.right_view = view
+        st.held_notes.clear()
+    if st.user_edit and not (view == 'chords' and st.chord_mode == 'USER'):
+        st.user_edit = False                         # EDIT des accords User : range et enregistre
+        save_user_chords(st)
+
+
+def read_group_pads(value) -> dict:
+    """Cle « app_pads » d'un groupe du projet, verifiee."""
+    if not isinstance(value, dict) or value.get('mode') not in ('PAD', 'KEYBOARD', 'CHORDS'):
+        return {}
+    return {k: v for k, v in value.items() if k == 'mode' or (isinstance(v, int) and not isinstance(v, bool))}
 
 
 class Knob:
@@ -727,9 +797,16 @@ class State:
         self.arr_pos = 0                         # entree qui joue
         self.arr_rows = 0                        # lignes deja jouees dans cette entree
         self.arr_len = 0                         # lignes de cette entree (repetitions comprises)
-        self.arr_knobs = {0: Knob(40), 1: Knob(40), 2: Knob(70), 3: Knob(70)}   # 3-4 moins sensibles
+        # RC4b2e : encodeurs 5-8, sous l'ecran de droite (comme l'appli) : 5 longueur, 6 bloc, 7 scene,
+        # 8 repetitions ; avant : 1-4. Longueur et repetitions moins sensibles
+        self.arr_knobs = {4: Knob(70), 5: Knob(40), 6: Knob(40), 7: Knob(70)}
         self.arr_half = False                    # bouton 3 HALF : repetitions / longueur par 0,5
         self.file_sel = 0
+        self.file_dir = None                     # RC4b2e : dossier montre par FILE (None = liste des lieux)
+        self.file_items: list = []               # RC4b2e : [(sorte, texte, chemin)] : 'project' / 'dir' / 'place'
+        self.file_error = ''
+        self.last_file = None                    # RC4b2e : fichier du dernier projet (demarrage)
+        self.project_dir = None                  # RC4b2e : dossier du projet ouvert (None = PROJECTS_DIR)
         self.file_ask = None                     # question YES / NO en cours (action, projet)
         self.file_moved = False                  # la liste a ete parcourue : SAVE vise ce projet
         self.project_name = 'SONG01'
@@ -754,6 +831,9 @@ class State:
         self.user_chords = load_user_chords()                  # [banque][pad 0-11] = intervalles
         self.user_edit = False                                 # Shift + bouton 7 en USER
         self.user_slot = 1
+        # RC4b2e : Pad Mode / Keyboard / Chords et accords de chaque groupe (cle « app_pads » du projet,
+        # la meme que DAW Pulses) ; un groupe absent = Pad Mode
+        self.group_pads: dict = {}
         # Mixeur (bouton MIXER) : volumes 0-127, 100 = niveau normal
         self.mixer = False
         self.mixer_page = 0
@@ -858,6 +938,7 @@ class State:
         load_settings(self)                                   # couleurs, tonalites, liens
         self.held_notes: dict[int, list[tuple[int, int]]] = {}   # pad -> [(note, velocite)]
         self.chord_set = 0                                    # mode CHORDS : Chord Set choisi
+        self.pads_chord = chord_choice(self)                  # RC4b2e : accords quand le groupe s'est ouvert
         self.note_flash: dict[int, tuple[float, int]] = {}   # note -> (fin, velocite)
         self.held: set[str] = set()
         self.flash: dict[int, float] = {}            # pad -> fin de l'allumage
@@ -4022,8 +4103,7 @@ def _handle(st: State, ev: tuple) -> None:
         elif 'nav_click' in st.held and edit4d_ok(st) and drag_turn(st, ev[1]):
             pass                                     # appui long + rotation : la note suit
         elif st.file_mode and not st.settings:         # FILE : choisir le projet
-            st.file_sel = max(0, min(len(list_projects()) - 1, st.file_sel + ev[1]))
-            st.file_moved = True
+            file_move(st, ev[1])
         elif st.plugin_mode and st.browse and not st.settings:   # PLUG-IN > KIT / SYNTH : choisir
             browse_move(st, ev[1])
         elif st.scene_mode and st.scene_fx_page and not st.settings:   # V6t2 : SCENE FX : — / ON / OFF
@@ -4174,22 +4254,20 @@ def _handle(st: State, ev: tuple) -> None:
         if st.file_mode and not st.settings and name in ('screen_5', 'screen_6', 'screen_7', 'screen_8'):
             file_button(st, name)                    # FILE : SAVE / LOAD / NEW / NAME
             return
+        if st.file_mode and not st.settings and name in ('nav_up', 'nav_down', 'nav_left', 'nav_right',
+                                                         'nav_click', 'nav_prev'):
+            file_nav(st, name)                       # RC4b2e : dossiers et disques
+            return
         if name == 'file':
             if 'shift' in st.held:                   # Shift + FILE : enregistrer tout de suite
-                if would_overwrite(st):
-                    st.toast = (f'{st.project_name} exists: use FILE > SAVE', time.monotonic() + 2)
-                else:
-                    save_project(st)
-                    st.toast = (f'Saved: {st.project_name}', time.monotonic() + 2)
+                quick_save(st)
             else:
                 st.file_mode = not st.file_mode or st.mixer
                 st.mixer = st.nr_menu = False
                 st.pattern_mode = st.scene_mode = st.arranger_mode = st.plugin_mode = False
                 st.name_edit = None
-                names = list_projects()
-                cur = project_folder(st.project_name).stem
-                st.file_sel = names.index(cur) if cur in names else 0
-                st.file_moved = False
+                if st.file_mode:
+                    file_open(st)
             return
         if st.pattern_mode and not st.settings and name == 'screen_7':   # 7 : nom du GROUPE
             if st.name_edit and st.name_edit[0] == 'group':
@@ -4498,14 +4576,12 @@ def _handle(st: State, ev: tuple) -> None:
         if st.plugin_mode and not st.settings and not st.nr_menu:     # PLUG-IN : 1 mode, 2 relachement
             plugin_knob(st, i, ev[2])
             return
-        if st.arranger_mode and not st.settings and not st.nr_menu:   # 1 entree, 2 repet., 3 scene
+        if st.arranger_mode and not st.settings and not st.nr_menu:   # 5 longueur, 6 bloc, 7 scene, 8 repet.
             arranger_knob(st, i, ev[2])
             return
         if st.file_mode and not st.settings:         # FILE : encodeur 1 = projet choisi
             if i == 0:
-                n = st.scene_knobs[0].steps(ev[2])
-                st.file_sel = max(0, min(len(list_projects()) - 1, st.file_sel + n))
-                st.file_moved = st.file_moved or bool(n)
+                file_move(st, st.scene_knobs[0].steps(ev[2]))
             return
         if st.scene_mode and not st.settings and not st.mixer and not st.nr_menu:     # 1 banque
             if i in st.scene_knobs:
@@ -5438,7 +5514,12 @@ def set_group(st: State, g: str) -> None:
     if g == st.group:
         return
     st.group_sound[st.group] = st.sound
+    if st.user_edit:                                 # RC4b2e : EDIT des accords : range avant de changer
+        st.user_edit = False
+        save_user_chords(st)
+    store_group_pads(st)                             # RC4b2e : Pad Mode / Keyboard / Chords par groupe
     st.group = g
+    apply_group_pads(st)
     st.sound = st.group_sound.get(g) or next((k for k in range(1, 17) if st.instrument(g, k)), 1)
 
 
@@ -5493,6 +5574,11 @@ def duplicate_group(st: State, g: str) -> None:
         st.cursor = min(st.cursor, st.length - 1)
     st.group_vol[g] = st.group_vol[src[1]]
     st.kit_names[g] = st.kit_names[src[1]]
+    store_group_pads(st)                             # RC4b2e : la copie se joue comme la source
+    st.group_pads.pop(g, None)
+    if st.group_pads.get(src[1]):
+        st.group_pads[g] = dict(st.group_pads[src[1]])
+    apply_group_pads(st)
     sync_samples(st)
     st.dup_src = None
     st.toast = (f'Group {src[1]} copied to {g}', now + 2)
@@ -5530,6 +5616,9 @@ def erase_group(st: State, g: str) -> None:
     st.pat_queue.pop(g, None)
     st.group_vol[g] = 100
     st.kit_names[g] = ''
+    store_group_pads(st)
+    st.group_pads.pop(g, None)                       # RC4b2e : comme un groupe neuf : Pad Mode
+    apply_group_pads(st)
     st.muted.discard(g)
     st.solo.discard(g)
     if g == st.group:
@@ -5653,21 +5742,33 @@ PROJECTS_DIR = Path(__file__).with_name('projects')
 PROJECT_VERSION = 1
 
 
-def project_folder(name: str) -> Path:
+def project_folder(name: str, base: Path | None = None) -> Path:
+    """Dossier NOM.fuzzy ; base (RC4b2e) : ailleurs que dans le dossier du pilote."""
     safe = ''.join(c if c.isalnum() or c in '-_' else '_' for c in name.strip()) or 'UNTITLED'
-    return PROJECTS_DIR / f'{safe}.fuzzy'
+    return (base or PROJECTS_DIR) / f'{safe}.fuzzy'
 
 
-def list_projects() -> list:
-    if not PROJECTS_DIR.is_dir():
+def list_projects(base: Path | None = None) -> list:
+    folder = base or PROJECTS_DIR
+    try:
+        return sorted(p.stem for p in folder.glob('*.fuzzy') if (p / 'project.json').exists())
+    except OSError:
         return []
-    return sorted(p.stem for p in PROJECTS_DIR.glob('*.fuzzy') if (p / 'project.json').exists())
+
+
+def opened_folder(st: State) -> Path:
+    """RC4b2e : dossier du projet ouvert. Un nom venu de DAW Pulses (accents, espaces) garde son dossier."""
+    base = st.project_dir or PROJECTS_DIR
+    if st.project_file and project_folder(st.project_name).stem == project_folder(st.project_file).stem:
+        return base / f'{st.project_file}.fuzzy'
+    return project_folder(st.project_name, st.project_dir)
 
 
 def project_data(st: State) -> dict:
     """Tout ce qui fait le morceau (pas les reglages de l'appareil : ceux-la restent dans
     fuzzy_settings.json)."""
     groups = {}
+    pads = {**st.group_pads, st.group: group_pads_now(st)}   # RC4b2e
     for g in GROUPS:
         pats = []
         for idx, pat in enumerate(st.patterns[g]):
@@ -5685,6 +5786,7 @@ def project_data(st: State) -> dict:
                      **({'fx_off': True} if any(st.fx[g]) and st.fx_off[g] else {}),
                      'volume': st.group_vol[g], 'pan': st.group_pan[g], 'key': st.keys[g],
                      **({'pad_shift': st.pad_shifts[g]} if st.pad_shifts.get(g) else {}),   # lot 6
+                     **({'app_pads': pads[g]} if pads.get(g) else {}),                      # RC4b2e
                      'kit': st.kit_names[g],
                      'sounds': {str(s): {'volume': st.sound_vol[(g, s)], 'params': st.params[(g, s)],
                                          'envelope': st.env[(g, s)],
@@ -5728,7 +5830,8 @@ def project_text(st: State) -> str:
 # geree absente = effacee par le pilote, elle ne revient pas).
 TOP_KEYS = {'format', 'version', 'name', 'bpm', 'swing', 'master', 'linked', 'groups', 'scenes',
             'master_fx', 'master_fx_off', 'arrangement', 'arr_loop', 'song_mode'}
-GROUP_KEYS = {'patterns', 'current', 'off', 'name', 'fx', 'fx_off', 'volume', 'pan', 'key', 'kit', 'sounds', 'pad_shift'}
+GROUP_KEYS = {'patterns', 'current', 'off', 'name', 'fx', 'fx_off', 'volume', 'pan', 'key', 'kit', 'sounds', 'pad_shift',
+              'app_pads'}
 SOUND_KEYS = {'volume', 'params', 'envelope', 'sample', 'name', 'arp', 'loop', 'reverse', 'polyphony',
               'links', 'cuts', 'synth', 'fx', 'fx_off'}
 SCENE_KEYS = {'index', 'name', 'groups', 'locked', 'fx'}   # V6t : fx
@@ -5816,7 +5919,9 @@ def project_modified(st: State) -> bool:
 
 def save_project(st: State) -> str:
     """Ecrit projects/<NOM>.fuzzy/project.json (l'ancienne version devient project.bak.json)."""
-    folder = project_folder(st.project_name)
+    if st.project_dir and not st.project_dir.is_dir():   # RC4b2e : disque debranche
+        raise OSError(f'{st.project_dir} not found')
+    folder = opened_folder(st)
     folder.mkdir(parents=True, exist_ok=True)
     fx_save_states(st, folder)                        # V6v1 : reglages des effets ouverts par EDIT
     plugin_save_states(st, folder)                    # V6v8 : et des plugins instruments
@@ -5834,12 +5939,40 @@ def save_project(st: State) -> str:
 
 def would_overwrite(st: State) -> bool:
     """Enregistrer ecraserait un AUTRE projet (meme nom) que celui qu'on a ouvert ?"""
-    stem = project_folder(st.project_name).stem
-    return stem in list_projects() and stem != st.project_file
+    stem = opened_folder(st).stem
+    return stem in list_projects(st.project_dir) and stem != st.project_file
 
 
-def unique_name(base: str) -> str:
-    names = set(list_projects())
+def quick_save(st: State, note: str = '') -> None:
+    """Shift + FILE : enregistrer tout de suite, avec un message (RC4b2e : disque debranche aussi)."""
+    if would_overwrite(st):
+        st.toast = (f'{st.project_name} exists: use FILE > SAVE', time.monotonic() + 2)
+        return
+    try:
+        save_project(st)
+        st.toast = (f'Saved: {st.project_name}{note}', time.monotonic() + 2)
+    except OSError as e:
+        st.toast = ('NOT saved: disk or folder not found', time.monotonic() + 4)
+        print('Projet NON enregistre :', e)
+
+
+def save_on_quit(st: State) -> str:
+    """En quittant : le morceau est toujours enregistre. RC4b2e : son disque n'est plus la : une copie
+    dans le dossier du pilote, sous un nom libre."""
+    if would_overwrite(st):                          # jamais par-dessus un autre projet
+        st.project_name = unique_name(st.project_name, st.project_dir)
+    try:
+        return save_project(st)
+    except OSError:
+        if st.project_dir is None:
+            raise
+        st.project_dir, st.project_file = None, None
+        st.project_name = unique_name(st.project_name)
+        return save_project(st)
+
+
+def unique_name(base: str, folder: Path | None = None) -> str:
+    names = set(list_projects(folder))
     if project_folder(base).stem not in names:
         return base
     n = 2
@@ -5848,12 +5981,12 @@ def unique_name(base: str) -> str:
     return f'{base}-{n}'
 
 
-def copy_project(name: str) -> str:
-    """Copie le projet `name` sous un nouveau nom (NOM-2, NOM-3...)."""
+def copy_project(name: str, base: Path | None = None) -> str:
+    """Copie le projet `name` sous un nouveau nom (NOM-2, NOM-3...), dans le meme dossier."""
     import shutil
-    new = unique_name(name)
-    shutil.copytree(PROJECTS_DIR / f'{name}.fuzzy', project_folder(new))
-    path = project_folder(new) / 'project.json'
+    new = unique_name(name, base)
+    shutil.copytree((base or PROJECTS_DIR) / f'{name}.fuzzy', project_folder(new, base))
+    path = project_folder(new, base) / 'project.json'
     data = json.loads(path.read_text())
     data['name'] = new
     path.write_text(json.dumps(data, indent=1, sort_keys=True))
@@ -5868,9 +6001,11 @@ def delete_project(name: str) -> None:
         shutil.rmtree(folder)
 
 
-def load_project(st: State, name: str) -> None:
-    """Ouvre projects/<name>.fuzzy : la lecture s'arrete, tout le morceau est remplace."""
-    folder = PROJECTS_DIR / f'{name}.fuzzy'
+def load_project(st: State, name: str, base: Path | None = None) -> None:
+    """Ouvre projects/<name>.fuzzy (RC4b2e : ou <base>/<name>.fuzzy) : la lecture s'arrete, tout le
+    morceau est remplace."""
+    base = base or PROJECTS_DIR
+    folder = base / f'{name}.fuzzy'
     data = json.loads((folder / 'project.json').read_text())
     data = map_paths(data, lambda p: abs_path(p, folder))   # 08/12 : chemins relatifs -> complets
     st.project_raw = data                                    # 08/12 : garde pour l'enregistrement
@@ -5884,7 +6019,9 @@ def load_project(st: State, name: str) -> None:
     st.swing = max(0, min(100, int(data.get('swing', 0))))
     st.master = int(data.get('master', st.master))
     st.linked = set(data.get('linked', [])) & set(GROUPS)
-    st.project_name = data.get('name', name)
+    st.project_name = str(data.get('name') or name)
+    if project_folder(st.project_name).stem != project_folder(name).stem:
+        st.project_name = name                       # RC4b2e : dossier renomme : SAVE reste dans ce dossier
     st.fx['MASTER'] = read_fx(data.get('master_fx'))   # effets du master (V5b)
     st.fx_off['MASTER'] = bool(data.get('master_fx_off', False))   # V5d
     for g in GROUPS:
@@ -5909,6 +6046,7 @@ def load_project(st: State, name: str) -> None:
         st.group_vol[g] = gd.get('volume', 100)
         st.group_pan[g] = gd.get('pan', 64)
         st.pad_shifts[g] = max(-48, min(48, int(gd.get('pad_shift', 0) or 0)))   # lot 6
+        st.group_pads[g] = read_group_pads(gd.get('app_pads'))   # RC4b2e
         st.group_names[g] = gd.get('name', '')
         if isinstance(gd.get('hue'), int) and 1 <= gd['hue'] <= 16:   # couleur choisie dans DAW Pulses
             st.group_hue[g] = gd['hue']
@@ -5981,9 +6119,11 @@ def load_project(st: State, name: str) -> None:
     st.arr_on = bool(data.get('song_mode', False))
     st.arr_sel = 0
     st.cursor = 0
+    apply_group_pads(st)                             # RC4b2e
     sync_samples(st)
     st.saved_text = project_text(st)
     st.project_file = name
+    st.project_dir = None if base.resolve() == PROJECTS_DIR.resolve() else base
 
 
 def new_project(st: State) -> None:
@@ -6011,6 +6151,9 @@ def new_project(st: State) -> None:
     for g in GROUPS:
         st.keys[g] = dict(st.keys[st.group])
     st.group_sound.clear()
+    st.group_pads.clear()                            # RC4b2e : tous les groupes en Pad Mode
+    apply_group_pads(st)
+    st.project_dir = None                            # un nouveau projet va dans le dossier du pilote
     existing = set(list_projects())
     n = 1
     while project_folder(f'SONG{n:02d}').stem in existing:
@@ -6021,19 +6164,136 @@ def new_project(st: State) -> None:
     st.project_file = None
 
 
+# RC4b2e : FILE montre un dossier (projets d'abord, puis sous-dossiers) ou la liste des lieux : projets recents
+# de DAW Pulses (5), dossier du pilote, dossier Projects de DAW Pulses, disques externes, dossier personnel.
+# 4D tourne / encodeur 1 : choisir ; 4D droite ou clic : entrer dans le dossier ; 4D gauche ou < : remonter ;
+# Shift + < : liste des lieux. 6 LOAD ouvre le projet (ou le dossier).
+def app_projects_dir(conf: dict) -> Path:
+    """Dossier des projets de DAW Pulses (cle projectsDir, sinon Documents/Fuzzy Projects)."""
+    value = conf.get('projectsDir') or conf.get('General.projectsDir')
+    return Path(str(value).strip('"')).expanduser() if value else Path.home() / 'Documents' / 'Fuzzy Projects'
+
+
+def file_places() -> list:
+    """[(sorte, texte, chemin, info)] : les lieux qui existent, sans doublon."""
+    conf = app_settings()
+    cands = []
+    for f in setting_list(conf.get('recentProjects') or conf.get('General.recentProjects')):
+        p = Path(f)
+        p = p.parent if p.name == 'project.json' else p
+        if p.suffix == '.fuzzy' and len(cands) < 5 and (p / 'project.json').exists():
+            cands.append(('project', p.stem, p, 'recent'))
+    cands += [('place', 'Driver projects', PROJECTS_DIR, 'folder'),
+              ('place', 'DAW Pulses projects', app_projects_dir(conf), 'folder')]
+    cands += [('place', name, d, 'disk') for name, d in external_disks()]
+    cands.append(('place', 'My folders', Path.home(), 'folder'))
+    found, seen = [], set()
+    for kind, label, p, info in cands:
+        try:
+            if not (p / 'project.json').exists() if kind == 'project' else not p.is_dir():
+                continue
+            key = p.resolve()
+        except OSError:
+            continue
+        if key not in seen:
+            seen.add(key)
+            found.append((kind, label, p, info))
+    return found
+
+
+def file_refresh(st: State, select: Path | None = None) -> None:
+    """Relit la liste (pas a chaque image : un disque externe peut etre lent) ; select : le choisir."""
+    st.file_error = ''
+    if st.file_dir is None:
+        st.file_items = file_places()
+    else:
+        try:
+            dirs = sorted((e for e in st.file_dir.iterdir() if not e.name.startswith('.') and e.is_dir()),
+                          key=lambda e: e.name.lower())
+            projects = [e for e in dirs if e.suffix == '.fuzzy' and (e / 'project.json').exists()]
+            st.file_items = [('project', e.stem, e, '') for e in projects] \
+                + [('dir', e.name, e, 'folder') for e in dirs if e not in projects
+                   and e.suffix not in ('.fuzzy', '.app')]
+        except OSError:
+            st.file_items = []
+            if st.file_dir != PROJECTS_DIR:          # dossier du pilote : cree au premier SAVE
+                st.file_error = 'Cannot read this folder (macOS rights?)'
+    paths = [it[2] for it in st.file_items]
+    st.file_sel = paths.index(select) if select in paths else max(0, min(st.file_sel, len(paths) - 1))
+    st.file_moved = False
+
+
+def file_open(st: State) -> None:
+    """Bouton FILE : le dossier du projet ouvert, ce projet choisi (disque debranche : les lieux)."""
+    st.file_dir = st.project_dir or PROJECTS_DIR
+    st.file_ask = None
+    st.file_sel = 0
+    if st.project_dir and not st.project_dir.is_dir():
+        st.file_dir = None
+    file_refresh(st, opened_folder(st))
+
+
+def file_item(st: State):
+    return st.file_items[st.file_sel] if 0 <= st.file_sel < len(st.file_items) else None
+
+
+def file_move(st: State, n: int) -> None:
+    if n and not st.file_ask and st.file_items:
+        st.file_sel = max(0, min(len(st.file_items) - 1, st.file_sel + n))
+        st.file_moved = True
+
+
+def file_enter(st: State) -> None:
+    item = file_item(st)
+    if item and item[0] != 'project':
+        st.file_dir, st.file_sel = item[2], 0
+        file_refresh(st)
+
+
+def file_back(st: State, places: bool = False) -> None:
+    """4D gauche / < : dossier du dessus ; depuis le haut d'un lieu (ou Shift + <) : les lieux."""
+    came = st.file_dir
+    if came is None:
+        return
+    inside = False
+    try:
+        here = came.resolve()
+        inside = any(k == 'place' and p.resolve() in here.parents for k, _l, p, _i in file_places())
+        top = any(k == 'place' and p.resolve() == here for k, _l, p, _i in file_places())
+        inside = inside and not top                  # un lieu revient toujours a la liste des lieux
+    except OSError:
+        pass
+    st.file_dir = came.parent if inside and not places else None
+    st.file_sel = 0
+    file_refresh(st, came)
+
+
+def file_nav(st: State, name: str) -> None:
+    """Poussees de la molette 4D et < dans FILE (pas pendant une question ou le nom)."""
+    if st.file_ask or st.name_edit:
+        return
+    if name in ('nav_up', 'nav_down'):
+        file_move(st, 1 if name == 'nav_down' else -1)
+    elif name in ('nav_right', 'nav_click'):
+        file_enter(st)
+    else:
+        file_back(st, places=name == 'nav_prev' and 'shift' in st.held)
+
+
 def file_button(st: State, name: str) -> None:
     """Mode FILE : 5 SAVE, 6 LOAD, 7 NEW, 8 NAME ; Shift + 6 COPY, Shift + 7 DELETE (projet
     choisi). Question YES (bouton 5) / NO (bouton 6) : SAVE sur un projet qui existe deja,
     LOAD / NEW avec des changements non enregistres, DELETE."""
     now = time.monotonic()
-    names = list_projects()
-    selected = names[st.file_sel % len(names)] if names else None
+    item = file_item(st)
+    selected = item[2] if item and item[0] == 'project' else None
     if st.file_ask:                                  # une question est posee : YES / NO
         action, target = st.file_ask
-        st.file_ask = None
         if name == 'screen_5':
+            st.file_ask = None
             file_do(st, action, target)
-        else:
+        elif name == 'screen_6':                     # RC4b2e : 7 et 8 (sans nom) ne repondent plus NO
+            st.file_ask = None
             st.toast = ('Cancelled', now + 2)
         return
     shift = 'shift' in st.held
@@ -6043,12 +6303,18 @@ def file_button(st: State, name: str) -> None:
         st.name_edit, st.name_pos = (None, 0) if st.name_edit else (('project',), 0)
         st.file_moved = False                        # SAVE : sous le nouveau nom
         return
-    if action in ('LOAD', 'COPY', 'DELETE') and selected is None:
-        st.toast = ('No project yet: SAVE first', now + 2)
+    if action == 'LOAD' and item and selected is None:   # RC4b2e : un dossier : on y entre
+        file_enter(st)
         return
-    if action == 'SAVE' and st.file_moved and selected and selected != project_folder(st.project_name).stem:
+    if action in ('LOAD', 'COPY', 'DELETE') and selected is None:
+        st.toast = ('Choose a project first' if item else 'No project here', now + 2)
+        return
+    if action == 'DELETE' and selected.parent.resolve() != PROJECTS_DIR.resolve():
+        st.toast = ('DELETE: only in Driver projects', now + 3)   # jamais ailleurs sur l'ordinateur
+        return
+    if action == 'SAVE' and st.file_moved and selected and selected != opened_folder(st):
         st.file_ask = ('SAVE', selected)             # projet choisi dans la liste : on ecrase lui
-    elif action == 'SAVE' and project_folder(st.project_name).stem in names:
+    elif action == 'SAVE' and (opened_folder(st) / 'project.json').exists():
         st.file_ask = ('SAVE', None)                 # le fichier existe : on demande
     elif action in ('LOAD', 'NEW') and project_modified(st):
         st.file_ask = (action, selected)
@@ -6060,70 +6326,96 @@ def file_button(st: State, name: str) -> None:
 
 def file_question(st: State) -> str:
     action, target = st.file_ask
-    return {'SAVE': f'Overwrite {target or st.project_name}?',
+    name = short(target.stem, 24) if target else st.project_name
+    return {'SAVE': f'Overwrite {name}?',
             'LOAD': 'Not saved! Load anyway?', 'NEW': 'Not saved! New project anyway?',
-            'DELETE': f'Delete {target}?'}[action]
+            'DELETE': f'Delete {name}?'}[action]
 
 
-def file_do(st: State, action: str, selected) -> None:
+def file_do(st: State, action: str, selected: Path | None) -> None:
     now = time.monotonic()
-    if action == 'SAVE':
-        if selected:                                 # enregistrer sous le nom choisi dans la liste
-            st.project_name = selected
-        path = save_project(st)
-        st.toast = (f'Saved: {st.project_name}', now + 2)
-        print(f'Projet enregistre : {path}')
-    elif action == 'LOAD':
-        load_project(st, selected)
-        st.toast = (f'Loaded: {st.project_name}', now + 2)
-    elif action == 'NEW':
-        new_project(st)
-        st.toast = (f'New project: {st.project_name}', now + 2)
-    elif action == 'COPY':
-        new = copy_project(selected)
-        st.toast = (f'Copy: {new}', now + 2)
-        print(f'Projet copie : {selected} -> {new}')
-        selected = new
-    elif action == 'DELETE':
-        delete_project(selected)
-        if selected == st.project_file:              # le projet ouvert n'a plus de fichier
-            st.project_file, st.saved_text = None, ''
-        st.toast = (f'Deleted: {selected}', now + 2)
-        print(f'Projet supprime : {selected}')
-        selected = None
-    names = list_projects()
-    cur = selected if selected in names else project_folder(st.project_name).stem
-    st.file_sel = names.index(cur) if cur in names else min(st.file_sel, max(0, len(names) - 1))
-    st.file_moved = False
+    show = selected
+    before = st.project_name, st.project_file, st.project_dir
+    try:
+        if action == 'SAVE':
+            if selected:                             # enregistrer sous le nom choisi dans la liste
+                st.project_name = st.project_file = selected.stem
+                st.project_dir = None if selected.parent.resolve() == PROJECTS_DIR.resolve() else selected.parent
+            path = save_project(st)
+            show = opened_folder(st)
+            st.toast = (f'Saved: {st.project_name}', now + 2)
+            print(f'Projet enregistre : {path}')
+        elif action == 'LOAD':
+            load_project(st, selected.stem, selected.parent)
+            st.toast = (f'Loaded: {st.project_name}', now + 2)
+        elif action == 'NEW':
+            new_project(st)
+            show = None
+            st.toast = (f'New project: {st.project_name}', now + 2)
+        elif action == 'COPY':
+            new = copy_project(selected.stem, selected.parent)
+            st.toast = (f'Copy: {new}', now + 2)
+            print(f'Projet copie : {selected.stem} -> {new}')
+            show = selected.with_name(f'{new}.fuzzy')
+        elif action == 'DELETE':
+            opened = st.project_file and opened_folder(st) == selected
+            delete_project(selected.stem)
+            if opened:                               # le projet ouvert n'a plus de fichier
+                st.project_file, st.saved_text = None, ''
+            st.toast = (f'Deleted: {selected.stem}', now + 2)
+            print(f'Projet supprime : {selected.stem}')
+            show = opened_folder(st)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:   # RC4b2e : disque debranche...
+        st.toast = ({'SAVE': 'NOT saved: disk or folder not found', 'LOAD': 'Cannot read this project',
+                     'COPY': 'Copy failed'}.get(action, f'{action} failed'), now + 4)
+        print(f'FILE {action} : {e}')
+        if action == 'SAVE':
+            st.project_name, st.project_file, st.project_dir = before
+    file_refresh(st, show)
 
 
 def draw_file(st: State, half: int) -> Image.Image:
     acc = group_rgb(st)
     img = Image.new('RGB', (W, H), (10, 10, 14))
     d = ImageDraw.Draw(img)
-    names = list_projects()
     if half == 0:
-        header(d, 'PROJECTS', f'{len(names)} saved', acc)
-        if not names:
-            d.text((12, 50), 'No project yet.', font=font(16), fill='white')
-            d.text((12, 76), 'Button 5 (SAVE) saves this one.', font=font(13), fill=(170, 170, 170))
-        sel = st.file_sel % len(names) if names else 0
-        top = max(0, min(sel - 4, len(names) - 9))
-        current = project_folder(st.project_name).stem
-        for k, n in enumerate(names[top:top + 9]):
+        items = st.file_items
+        n = sum(1 for it in items if it[0] == 'project')
+        place = ('Places' if st.file_dir is None else 'Driver projects' if st.file_dir == PROJECTS_DIR
+                 else st.file_dir.name or str(st.file_dir))
+        header(d, f'FILE  {short(place, 28)}', f'{n} project' + ('s' if n != 1 else ''), acc)
+        if st.file_error:
+            d.text((12, 50), st.file_error, font=font(14), fill=(230, 90, 90))
+        elif not items:
+            d.text((12, 50), 'No project and no folder here.', font=font(16), fill='white')
+            d.text((12, 76), 'Button 5 (SAVE) saves the open project.', font=font(13), fill=(170, 170, 170))
+        top = max(0, min(st.file_sel - 4, len(items) - 8))
+        current = opened_folder(st)
+        for k, (kind, label, p, info) in enumerate(items[top:top + 8]):
             y = 34 + k * 24
-            i = top + k
-            if i == sel:
+            chosen = top + k == st.file_sel
+            if chosen:
                 d.rectangle((4, y - 2, W - 4, y + 20), fill=shade(acc, 0.5))
-            d.text((14, y), ('> ' if n == current else '  ') + n, font=font(15),
-                   fill='white' if i == sel else (190, 190, 190))
-        d.text((10, 252), 'Encoder 1 / 4D wheel: choose', font=font(12), fill=(170, 170, 170))
+            ink = 'white' if chosen else (190, 190, 190)
+            if kind != 'project':                    # petit dossier dessine
+                d.rectangle((14, y + 3, 21, y + 6), fill=ink)
+                d.rectangle((14, y + 6, 30, y + 15), fill=ink)
+            elif p == current:
+                d.text((16, y), '>', font=font(15), fill=(40, 220, 90))
+            d.text((38, y), short(label, 36), font=font(15), fill=ink)
+            if info:
+                d.text((W - 12 - d.textlength(info, font=font(12)), y + 2), info, font=font(12), fill=ink)
+        d.text((10, 232), 'Encoder 1 / 4D wheel: choose.  4D right: open the folder',
+               font=font(12), fill=(170, 170, 170))
+        d.text((10, 250), '4D left or < : folder above.  Shift + < : places, disks',
+               font=font(12), fill=(170, 170, 170))
         return img
     modified = project_modified(st)
     header(d, '', '', acc)
     shift = 'shift' in st.held
     labels = (('YES', 'NO', '', '') if st.file_ask else
-              ('SAVE', 'COPY', 'DELETE', 'NAME') if shift else ('SAVE', 'LOAD', 'NEW', 'NAME'))
+              ('SAVE', 'COPY', 'DELETE', 'NAME') if shift else
+              ('SAVE', 'OPEN' if (file_item(st) or ('project',))[0] != 'project' else 'LOAD', 'NEW', 'NAME'))
     for k, label in enumerate(labels):
         if label:
             softkey(d, st, k, label, label == 'NAME' and st.name_edit is not None)
@@ -6133,8 +6425,11 @@ def draw_file(st: State, half: int) -> Image.Image:
     d.text((12, 34), st.project_name, font=font(22), fill='white')
     d.text((12, 64), 'not saved' if modified else 'everything is saved', font=font(14),
            fill=(240, 160, 30) if modified else (40, 200, 90))
-    lines = [f'{pats} patterns with notes, {scenes} scenes, {len(st.arrangement)} song entries',
-             f'{st.bpm} BPM', '',
+    where = 'Driver projects' if st.project_dir is None else str(st.project_dir)
+    if st.project_dir and where.startswith(str(Path.home()) + os.sep):
+        where = '~' + where[len(str(Path.home())):]
+    lines = [f'{pats} patterns with notes, {scenes} scenes, {len(st.arrangement)} song blocks',
+             f'{st.bpm} BPM', 'in ' + (where if len(where) <= 54 else '...' + where[-51:]),
              'SAVE: under the name chosen in the list (if moved).',
              'SHIFT: copy or delete the selected project.',
              'SHIFT + FILE: quick save from any mode.',
@@ -6257,21 +6552,22 @@ def arranger_button(st: State, name: str) -> bool:
 
 
 def arranger_knob(st: State, i: int, delta: int) -> None:
-    """1 entree choisie, 2 scene de l'entree, 3 repetitions, 4 longueur en mesures."""
+    """Encodeurs sous l'ecran de droite (RC4b2e, comme l'appli) : 5 longueur en mesures, 6 bloc choisi,
+    7 sa scene, 8 repetitions."""
     if i not in st.arr_knobs:
         return
     n = st.arr_knobs[i].steps(delta)
     if not n or not st.arrangement:
         return
-    if i == 0:
+    if i == 5:
         st.arr_sel = max(0, min(len(st.arrangement) - 1, st.arr_sel + n))
         return
     e = st.arrangement[st.arr_sel]
     step = 0.5 if st.arr_half else 1                # bouton 3 (HALF) : par demi
-    if i == 2:                                       # repetitions : longueur auto
+    if i == 7:                                       # repetitions : longueur auto
         e['repeats'] = max(0.5, min(16, e['repeats'] + n * step))
         e.pop('bars', None)
-    elif i == 3:                                     # longueur choisie, en mesures
+    elif i == 4:                                     # longueur choisie, en mesures
         auto = scene_rows(st, e['scene']) * e['repeats'] / 16
         bars = (e.get('bars') or auto) + n * step
         bars = round(bars * 2) / 2                   # toujours un multiple de 0,5
@@ -6292,59 +6588,60 @@ def draw_arranger(st: State, half: int) -> Image.Image:
     d = ImageDraw.Draw(img)
     arr = st.arrangement
     playing_entry = st.arr_pos if st.arr_on and st.playing else None
-    if half == 0:
+    if half == 0:                                    # RC4b2e : a gauche : lecture et aide ; a droite : la liste
         total = sum(entry_rows(st, e) for e in arr)
         header(d, f'ARRANGER  {total / 16:g} bars', '', acc)      # a droite : bouton HALF
-        softkey(d, st, 2, 'HALF', st.arr_half)       # bouton 3 (au-dessus de Repeats) : par demi
-        if not arr:
-            d.text((12, 50), 'Empty song.', font=font(16), fill='white')
-            d.text((12, 76), 'Tap pads (scenes) to add them in order.', font=font(13), fill=(170, 170, 170))
-        top = max(0, min(st.arr_sel - 4, len(arr) - 9))
-        for k, e in enumerate(arr[top:top + 9]):
-            i, y = top + k, 32 + k * 24
-            if i == st.arr_sel:
-                d.rectangle((4, y - 2, W - 4, y + 20), fill=shade(acc, 0.5))
-            if i == playing_entry:
-                d.text((0, y), '>', font=font(15), fill=(40, 220, 90))
-            name = st.scene_names[e['scene']] if st.scenes[e['scene']] else '(empty)'
-            bars = entry_rows(st, e) / 16
-            ink = 'white' if i == st.arr_sel else (190, 190, 190)
-            # colonnes alignees sur les encodeurs 1-4 (Entry / Scene / Repeats / duree)
-            d.text((14, y), f'{i + 1:2d}', font=font(15), fill=ink)
-            d.text((130, y), f"S{e['scene'] + 1:02d} {name}", font=font(15), fill=ink)
-            d.text((250, y), f"x{e['repeats']:g}", font=font(15), fill=ink)
-            d.text((370, y), f'{bars:g} bar' + ('s' if bars != 1 else ''), font=font(15),
-                   fill=ink if e.get('bars') else (150, 150, 150))   # blanc : longueur choisie
-        for k, t in enumerate(['Entry', 'Scene', 'Repeats', 'Length']):
-            d.text((k * 120 + 60 - d.textlength(t, font=font(12)) / 2, 252), t, font=font(12), fill=(170, 170, 170))
+        softkey(d, st, 2, 'HALF', st.arr_half)       # bouton 3 : repetitions et longueur par demi
+        if playing_entry is not None and playing_entry < len(arr):
+            e = arr[playing_entry]
+            rows = scene_rows(st, e['scene'])
+            rep_now = st.arr_rows // max(1, rows) + 1
+            d.text((12, 34), f"Playing {playing_entry + 1}/{len(arr)}: S{e['scene'] + 1:02d} "
+                             f"{st.scene_names[e['scene']]}", font=font(16), fill='white')
+            d.text((12, 58), f"repeat {min(rep_now, max(1, round(e['repeats'] + 0.49)))}/{e['repeats']:g}",
+                   font=font(14), fill=acc)
+            frac = st.arr_rows / max(1, st.arr_len)
+            d.rectangle((12, 80, 468, 90), outline=(70, 70, 80))
+            d.rectangle((12, 80, 12 + round(456 * frac), 90), fill=acc)
+        else:
+            d.text((12, 34), 'SONG mode ON: PLAY follows the song' if st.arr_on
+                   else 'SONG mode OFF: scenes are played by hand', font=font(14), fill='white')
+        lines = ['SELECT + pad: add a scene after the selected block',
+                 '(< > : scene bank).  ERASE: remove the block.',
+                 'DUPLICATE: double the block.',
+                 'SONG: on / off.  GO: play from the selected block.',
+                 'LOOP: start again at the end (otherwise stop).']
+        for k, line in enumerate(lines):
+            d.text((12, 104 + k * 20), line, font=font(13), fill=(180, 180, 180))
+        d.text((12, 210), 'Block length: longest pattern x repeats, or set', font=font(12), fill=(140, 140, 140))
+        d.text((12, 226), 'with encoder 5 (Length, in bars).', font=font(12), fill=(140, 140, 140))
+        toast_box(st, d, acc)
         return img
     header(d, '', '', acc)
     softkey(d, st, 0, 'SONG', st.arr_on)
     softkey(d, st, 1, 'GO', False)
     softkey(d, st, 2, 'LOOP', st.arr_loop)
-    if playing_entry is not None and playing_entry < len(arr):
-        e = arr[playing_entry]
-        rows = scene_rows(st, e['scene'])
-        rep_now = st.arr_rows // max(1, rows) + 1
-        d.text((12, 34), f"Playing {playing_entry + 1}/{len(arr)}: S{e['scene'] + 1:02d} "
-                         f"{st.scene_names[e['scene']]}", font=font(16), fill='white')
-        d.text((12, 58), f"repeat {min(rep_now, max(1, round(e['repeats'] + 0.49)))}/{e['repeats']:g}",
-               font=font(14), fill=acc)
-        frac = st.arr_rows / max(1, st.arr_len)
-        d.rectangle((12, 80, 468, 90), outline=(70, 70, 80))
-        d.rectangle((12, 80, 12 + round(456 * frac), 90), fill=acc)
-    else:
-        d.text((12, 34), 'SONG mode ON: PLAY follows the song' if st.arr_on
-               else 'SONG mode OFF: scenes are played by hand', font=font(14), fill='white')
-    lines = ['SELECT + pad: add a scene after the selected entry',
-             '(< > : scene bank).  ERASE: remove the entry.',
-             'DUPLICATE: double the entry.',
-             'SONG: on / off.  GO: play from the selected entry.',
-             'LOOP: start again at the end (otherwise stop).']
-    for k, line in enumerate(lines):
-        d.text((12, 104 + k * 20), line, font=font(13), fill=(180, 180, 180))
-    d.text((12, 210), 'Entry length: longest pattern x repeats, or set', font=font(12), fill=(140, 140, 140))
-    d.text((12, 226), 'with encoder 4 (Length, in bars).', font=font(12), fill=(140, 140, 140))
+    if not arr:
+        d.text((12, 50), 'Empty song.', font=font(16), fill='white')
+        d.text((12, 76), 'SELECT + pad: add a scene, in order.', font=font(13), fill=(170, 170, 170))
+    top = max(0, min(st.arr_sel - 4, len(arr) - 9))
+    for k, e in enumerate(arr[top:top + 9]):
+        i, y = top + k, 32 + k * 24
+        if i == st.arr_sel:
+            d.rectangle((4, y - 2, W - 4, y + 20), fill=shade(acc, 0.5))
+        name = st.scene_names[e['scene']] if st.scenes[e['scene']] else '(empty)'
+        bars = entry_rows(st, e) / 16
+        ink = 'white' if i == st.arr_sel else (190, 190, 190)
+        # colonnes au-dessus des encodeurs 5-8 (Length / Block / Scene / Repeats)
+        d.text((14, y), f'{bars:g} bar' + ('s' if bars != 1 else ''), font=font(15),
+               fill=ink if e.get('bars') else (150, 150, 150))   # blanc : longueur choisie
+        if i == playing_entry:
+            d.text((146, y), '>', font=font(15), fill=(40, 220, 90))
+        d.text((164, y), f'{i + 1:2d}', font=font(15), fill=ink)
+        d.text((220, y), fit_text(d, f"S{e['scene'] + 1:02d} {name}", font(15), 170), font=font(15), fill=ink)
+        d.text((402, y), f"x{e['repeats']:g}", font=font(15), fill=ink)
+    for k, t in enumerate(['Length', 'Block', 'Scene', 'Repeats']):
+        d.text((k * 120 + 60 - d.textlength(t, font=font(12)) / 2, 252), t, font=font(12), fill=(170, 170, 170))
     toast_box(st, d, acc)
     return img
 
@@ -6716,7 +7013,7 @@ def browser_roots(st: State, kinds: bool = False) -> list:
     found, seen = [], set()
     cands = [('Samples Folder (DAW Pulses)', app_samples_dir(), 'samples')]
     cands += [(Path(f).name or f, Path(f), 'pinned') for f in st.br_pins]
-    cands += [(f'Project samples ({st.project_name})', project_folder(st.project_name) / 'samples', 'project')]
+    cands += [(f'Project samples ({st.project_name})', opened_folder(st) / 'samples', 'project')]
     cands += [(f'Disk {name}', d, 'disk') for name, d in external_disks()]
     cands += [('Fuzzy Kits', KIT_DIRS[1], 'kits'), ('Test kits', KIT_DIRS[0], 'kits'),
               ('Music', BROWSER_MUSIC, 'music')]
@@ -6952,12 +7249,7 @@ def browser_save(st: State) -> None:
         else:
             st.samples.pop(k, None)
     try:
-        if would_overwrite(st):
-            st.toast = (f'{st.project_name} exists: use FILE > SAVE', time.monotonic() + 2)
-        else:
-            save_project(st)
-            st.toast = (f'Saved: {st.project_name}' + (' (without prehear)' if trial else ''),
-                        time.monotonic() + 2)
+        quick_save(st, ' (without prehear)' if trial else '')
     finally:
         for k, cur in trial.items():
             if cur:
@@ -9031,7 +9323,7 @@ def name_overlay(st: State, d: ImageDraw.ImageDraw) -> None:
     d.rectangle((20, 40, 460, 230), fill=(15, 15, 20), outline=acc, width=3)
     d.text((40, 50), f'NAME  {what}', font=font(16), fill=acc)
     text = target[0].ljust(NAME_LEN)
-    for k, ch in enumerate(text):
+    for k, ch in enumerate(text[:NAME_LEN]):         # RC4b2e : nom plus long (DAW Pulses) : le debut
         x = 60 + k * 46
         d.rectangle((x, 90, x + 40, 140), fill=acc if k == st.name_pos else (30, 30, 40))
         d.text((x + 20 - d.textlength(ch, font=font(30)) / 2, 96), ch, font=font(30),
@@ -9255,7 +9547,7 @@ def available_buttons(st: State) -> set:
             | ({'screen_1'} if st.nr_page == 2 else set())   # V6s1d/e : SELECT + pad = son ; STEPS : 1 PICK
     on |= {'pattern', 'scene'}                         # PATTERN / SCENE
     if st.file_mode:
-        return on | {'screen_5', 'screen_6', 'screen_7', 'screen_8'}
+        return on | {'screen_5', 'screen_6', 'nav_prev'} | (set() if st.file_ask else {'screen_7', 'screen_8'})
     if st.plugin_mode:
         return on | {'erase'} | {None: {'select', 'screen_5', 'screen_6', 'screen_8'}
                                  | ({'screen_7'} if plugin_sound_key(st) else set()),   # V6v8 : 5 PLUGIN, 7 EDIT
@@ -9601,6 +9893,25 @@ def palette_mode(dev, screens, dec) -> int:
     return 0
 
 
+def open_last_project(st: State) -> None:
+    """Demarrage : le dernier projet, ou qu'il soit (RC4b2e). Son disque n'est pas branche : un projet
+    vide, sous un nom libre, dans le dossier du pilote (jamais un autre projet du meme nom)."""
+    stem = st.last_file or project_folder(st.project_name).stem
+    if st.project_dir and stem not in list_projects(st.project_dir):
+        print(f'Projet {st.project_name} introuvable dans {st.project_dir} (disque branche ?) : projet vide')
+        st.toast = (f'{short(st.project_name, 20)}: disk or folder not found', time.monotonic() + SPLASH_SECONDS + 5)
+        st.project_dir = None
+        st.project_name = unique_name(st.project_name)
+        return
+    if stem in list_projects(st.project_dir):
+        try:
+            load_project(st, stem, st.project_dir)
+            print(f'Projet ouvert : {st.project_name}')
+            return
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            print(f'Projet {st.project_name} illisible ({e}) : projet vide')
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description='Fuzzy Turtle - mini DAW Pulses sur Maschine MK3')
     ap.add_argument('--preview', action='store_true', help='sans Maschine : enregistrer des PNG')
@@ -9624,12 +9935,7 @@ def main() -> int:
         mk3_screens.GREEN_GAMMA = mk3_screens.GREEN_GAMMAS[a.vert - 1]
     st = State()
     st.splash_until = time.monotonic() + SPLASH_SECONDS   # V6v5 : logo au demarrage (ecran droit)
-    if project_folder(st.project_name).stem in list_projects():   # rouvrir le dernier projet
-        try:
-            load_project(st, project_folder(st.project_name).stem)
-            print(f'Projet ouvert : {st.project_name}')
-        except (OSError, ValueError, KeyError, TypeError) as e:
-            print(f'Projet {st.project_name} illisible ({e}) : projet vide')
+    open_last_project(st)                            # rouvrir le dernier projet
 
     if a.preview:
         st.recording, st.cursor = True, 4
@@ -9819,9 +10125,10 @@ def main() -> int:
         stop_engine(engine)
         save_settings(st)                              # tonalites et liens des groupes
         if project_modified(st):                       # le morceau est enregistre en quittant
-            if would_overwrite(st):                    # jamais par-dessus un autre projet
-                st.project_name = unique_name(st.project_name)
-            print('Projet enregistre :', save_project(st))
+            try:
+                print('Projet enregistre :', save_on_quit(st))
+            except OSError as e:
+                print('Projet NON enregistre :', e)
         try:
             dev.write(pad_led_frame({}))
             dev.write(bytes([0x80]) + bytes(62))       # eteindre les boutons

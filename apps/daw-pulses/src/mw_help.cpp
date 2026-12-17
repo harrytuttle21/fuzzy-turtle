@@ -46,6 +46,13 @@ QString MainWindow::howToText() const
         "<h3>Change a volume, the tempo or the swing with the wheel or the touchpad</h3>"
         "<p>Hold <b>%1</b> and scroll over the volume, the BPM or the Swing box. Without %1, scrolling never changes them.</p>"
 
+        "<h3>Open a project from the Maschine</h3>"
+        "<ul><li>Press <b>FILE</b>: the left screen lists the recent projects, the Projects folder, the external disks "
+        "and your own folders.</li>"
+        "<li>Turn the <b>4D wheel</b> (or encoder 1) to choose. Push it <b>right</b> to open a folder, <b>left</b> to go back up.</li>"
+        "<li><b>LOAD</b> (button 6) opens the project: the music stops. If the open project is not saved, "
+        "the Maschine asks first.</li>"
+        "<li><b>Shift + FILE</b> saves the project, from any mode.</li></ul>"
         "<h3>Default, Live and Mix views</h3>"
         "<p><b>View</b> menu, or <b>%2</b>.</p>").arg (mod, viewKeys);
 }

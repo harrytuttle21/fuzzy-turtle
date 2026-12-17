@@ -720,9 +720,31 @@ private:
     void offerMissingFiles (bool asked);             // asked : demande par le menu (le dit si rien ne manque)
     QPointer<QDialog> missingDialog;
     // RC4a : modes PATTERN et SCENE de la Maschine (mw_maschine_modes.cpp)
-    enum MaschineMode { ModeNone, ModePattern, ModeScene };
+    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile };
     std::atomic<int> maschineMode { ModeNone };      // lu aussi par la tache des pads
+    bool padMode() const { return maschineMode == ModePattern || maschineMode == ModeScene; }   // les pads sont des patterns / scenes
     void setMaschineMode (int mode, bool keepView = false);
+    // RC4b2e : mode FILE de la Maschine (mw_maschine_file.cpp) : choisir et ouvrir un projet, dans tous les dossiers
+    enum FileKind { FileProject, FileFolder, FilePlace };
+    struct FileItem { FileKind kind = FileProject; QString label, path, info; };   // projet : path = son dossier .fuzzy
+    static QStringList mountedDisks();
+    std::function<QStringList()> diskList = &MainWindow::mountedDisks;   // les tests mettent un faux disque
+    QString fileDir, fileError, fileAsk;             // dossier montre (vide : les lieux), erreur, projet a ouvrir apres la question
+    QList<FileItem> fileItems;
+    int fileSel = 0, fileKnobAcc = 0;
+    QList<FileItem> filePlaces() const;
+    void fileRefresh (const QString& select = {});
+    void fileMove (int n);
+    void fileEnter();
+    void fileBack (bool places);
+    void filePressed();
+    bool fileSave();
+    void fileLoad (const QString& folder);
+    bool fileModeButton (const QString& name);
+    bool fileKnob (int index, int delta);
+    void paintFileLights (fuzzy::control::Mk3Lights& l) const;
+    void paintFileLeft (fuzzy::control::Canvas& c, const QColor& acc) const;
+    void paintFileRight (fuzzy::control::Canvas& c, const QColor& acc) const;
     void maschinePad (int pad, int velocity, bool down);   // tache des pads : le mode, sinon playPad
     bool modeTakesPads() const;
     std::array<std::atomic<bool>, 17> modePadDown {}, modePadSkip {};   // pads pris par le mode (son relachement, l'interface)
