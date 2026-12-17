@@ -309,6 +309,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             if (k.scale < 0)
                 kd["app_scale"] = k.scale;
             gd["key"] = kd;
+            if (const auto& p = state.groupPads[(size_t) g]; p != session::State::GroupPads {})   // RC4b2c (cle de l'appli)
+                gd["app_pads"] = Project::padsToJson (p);
+            else
+                gd.remove ("app_pads");
         }
         if (state.padShift[(size_t) g] != 0)          // lot 6 : decalage des notes des pads (meme cle que le pilote)
             gd["pad_shift"] = state.padShift[(size_t) g].load();
@@ -650,11 +654,12 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
                 k.scale = kd["app_scale"].toInt();
             state.keysInProject = true;
         }
+        state.groupPads[(size_t) g] = Project::padsFromJson (gd["app_pads"].toObject());   // RC4b2c
         state.keyLinked[(size_t) g] = linked.contains (QJsonValue (key (g)));
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
         state.groupPan[(size_t) g] = std::clamp (gd["pan"].toInt (64), 0, 127);
         state.padShift[(size_t) g] = std::clamp (gd["pad_shift"].toInt (0), -48, 48);   // lot 6
-        state.groupLabel[(size_t) g] = gd["name"].toString().trimmed().left (8).toUpper();
+        state.groupLabel[(size_t) g] = gd["name"].toString().trimmed().left (8);   // RC4b2c : minuscules gardees
         readFx (gd, "fx", state, g);                   // effets du groupe (V5b)
         const QJsonObject sounds = gd["sounds"].toObject();
         for (int s = 1; s <= 16; ++s)
@@ -874,6 +879,30 @@ bool Project::save (const QString& projectsDir, QString& error)
     file = path;
     markSaved();
     return true;
+}
+
+QJsonObject Project::padsToJson (const session::State::GroupPads& p)
+{
+    QJsonObject o { { "mode", p.mode == 2 ? "CHORDS" : p.mode == 1 ? "KEYBOARD" : "PAD" } };
+    if (p.lastChord > 0)
+        for (const auto& [k, v] : { std::pair { "chords", p.chordMode }, { "last", p.lastChord }, { "harmony", p.harmony },
+                                    { "set", p.chordSet }, { "custom", p.customChord }, { "user", p.userBank } })
+            o[k] = v;
+    return o;
+}
+
+session::State::GroupPads Project::padsFromJson (const QJsonObject& o)
+{
+    session::State::GroupPads p;
+    const QString mode = o["mode"].toString();
+    p.mode = mode == "CHORDS" ? 2 : mode == "KEYBOARD" ? 1 : 0;
+    p.chordMode = std::clamp (o["chords"].toInt (0), 0, 4);
+    p.lastChord = std::clamp (o["last"].toInt (0), 0, 4);
+    p.harmony = std::max (0, o["harmony"].toInt (0));    // les autres bornes : a l'utilisation (applyGroupPads)
+    p.chordSet = std::max (0, o["set"].toInt (0));
+    p.customChord = std::max (0, o["custom"].toInt (0));
+    p.userBank = std::max (0, o["user"].toInt (0));
+    return p;
 }
 
 QString Project::cleanName (const QString& raw)

@@ -635,7 +635,7 @@ std::string Sequencer::patternName (int group, int index) const
 
 std::string Sequencer::copyName (int group, const std::string& name, int fromSlot, int toSlot) const
 {
-    constexpr size_t kMax = 8;                       // comme le nom d'un pattern (Rename, pilote)
+    constexpr size_t kMax = kNameMax;                       // comme le nom d'un pattern (Rename, pilote)
     const auto trim = [] (std::string s)
     {
         while (! s.empty() && s.back() == ' ')

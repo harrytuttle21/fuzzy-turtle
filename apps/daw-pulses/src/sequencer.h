@@ -143,6 +143,7 @@ public:
     // V6y12 : deux emplacements d'un groupe echanges (contenu, nom) ; le pattern choisi, celui en attente
     // et les 64 scenes suivent : ce qui joue ne change pas
     void swapPatterns (int group, int a, int b);
+    static constexpr int kNameMax = 16;              // RC4b2c : noms des patterns et des scenes (avant : 8)
     std::string patternName (int group, int index) const;
     void setPatternName (int group, int index, const std::string& name);
     // V6y4 : nom d'une copie (Duplicate, Paste) : « NOM #2 », « #3 »... le premier libre du groupe

@@ -209,6 +209,7 @@ QWidget* MainWindow::buildKeyboardTab()
     auto save = [this, scaleButton, chordButton]
     {
         storeGroupKey();                             // lot 6b : root / gamme du groupe (et des groupes lies)
+        storeGroupPads();                            // RC4b2c : accords du groupe
         QSettings s;
         s.setValue ("keys/root", keySettings.root);
         s.setValue ("keys/scale", keySettings.scale);
@@ -390,6 +391,42 @@ void MainWindow::storeGroupKey()
             state.groupKey[(size_t) i] = k;
 }
 
+void MainWindow::storeGroupPads()
+{
+    if (loadingKey)
+        return;
+    auto& p = state.groupPads[(size_t) state.group];
+    p.mode = padChords ? 2 : padKeyboard ? 1 : 0;
+    p.chordMode = keySettings.chordMode;
+    if (keySettings.chordMode != 0)
+    {
+        p.lastChord = keySettings.chordMode;
+        p.harmony = keySettings.harmony;
+        p.chordSet = keySettings.chordSet;
+        p.customChord = keySettings.customChord;
+        p.userBank = keySettings.userBank;
+    }
+}
+
+void MainWindow::applyGroupPads()
+{
+    // Un groupe jamais regle : Pad mode, accords off (choix a1 du 17/12). Les notes tenues par les pads gardent
+    // leur hauteur et leur fin (padKey, keyChords)
+    const auto p = state.groupPads[(size_t) state.group];
+    if (p.lastChord > 0)                             // accords personnalises : ceux de cet ordinateur
+    {
+        keySettings.harmony = std::clamp (p.harmony, 0, (int) music::harmonies().size() - 1);
+        keySettings.chordSet = std::clamp (p.chordSet, 0, (int) music::chordSets().size() - 1);
+        keySettings.customChord = std::clamp (p.customChord, 0, std::max (0, (int) music::customChords().size() - 1));
+        keySettings.userBank = std::clamp (p.userBank, 0, music::kUserBanks - 1);
+    }
+    keySettings.chordMode = p.chordMode == 3 && music::customChords().empty() ? 0 : std::clamp (p.chordMode, 0, 4);
+    const bool chords = p.mode == 2 && keySettings.chordMode != 0;
+    padChords = chords;
+    padKeyboard = chords || p.mode == 1;
+    refreshPadModeButtons();
+}
+
 void MainWindow::loadGroupKey()
 {
     const session::State::GroupKey k = state.groupKey[(size_t) state.group];
@@ -397,6 +434,7 @@ void MainWindow::loadGroupKey()
     keySettings.root = k.root;
     keySettings.scale = k.scale;
     state.octave = k.octave;
+    applyGroupPads();                                // RC4b2c
     if (rootCombo)
     {
         const QSignalBlocker block (rootCombo);
@@ -433,6 +471,7 @@ void MainWindow::newProjectKeys()
     applyProjectKeys();
     state.keyLinked.fill (false);
     groupSound.fill (0);                             // les sons du projet d'avant ne comptent plus
+    state.groupPads.fill ({});                       // RC4b2c : Pad mode partout
     loadGroupKey();
 }
 
@@ -557,7 +596,8 @@ void MainWindow::setPadChords (bool on)
     {
         // Pas d'accord choisi : le dernier reglage d'accords, sinon Harmonizer « Oct +1 »
         QSettings s;
-        const int last = s.value ("keys/lastChordMode", 0).toInt();
+        const int own = state.groupPads[(size_t) state.group].lastChord;   // RC4b2c : d'abord celui du groupe
+        const int last = own > 0 ? own : s.value ("keys/lastChordMode", 0).toInt();
         if (last >= 1 && last <= 4 && ! (last == 3 && music::customChords().empty()))
             keySettings.chordMode = last;
         else
@@ -572,6 +612,7 @@ void MainWindow::setPadChords (bool on)
     }
     padChords = on;
     padKeyboard = on;                                // lot 7 : le son choisi reste choisi
+    storeGroupPads();                                // RC4b2c
     refreshPadModeButtons();
     refreshAll();
     refreshMaschine();
@@ -671,6 +712,7 @@ void MainWindow::setPadKeyboard (bool on)
         leaveChords();
     padKeyboard = on;
     padChords = false;                               // lot 7 : le son choisi reste choisi (meme une batterie de synthese)
+    storeGroupPads();                                // RC4b2c
     refreshPadModeButtons();
     refreshAll();
     refreshMaschine();

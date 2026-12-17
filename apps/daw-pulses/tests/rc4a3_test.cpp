@@ -24,7 +24,7 @@ void run()
             ft::check (front (name == "Mix" ? w.soundMixDock : name == "Live" ? w.songDock : w.rollDock), qPrintable (name + " : le bon onglet en haut"));
             ft::check (front (def ? w.keysTabDock : w.mixerDock) && together (w, def ? w.keysTabDock : w.mixerDock, w.soundDock)
                            && together (w, w.soundDock, w.arpDock), qPrintable (name + " : le bon onglet en bas"));
-            ft::check (w.keysTabDock->isVisible() == (name != "Live") && w.patternsToolBar->isVisible() == ! def && together (w, w.rollDock, w.mixerDock) == def,
+            ft::check (w.keysTabDock->isVisible() && w.patternsToolBar->isVisible() == ! def && together (w, w.rollDock, w.mixerDock) == def,
                        qPrintable (name + " : barre PATTERNS / SCENES, Keyboard, place du Mixer"));
             ft::check (front (w.padsDock) && front (w.groupColDock) && front (w.patternSelDock), qPrintable (name + " : Groups, Pattern select et Pads"));
             ft::check (w.width() == size.width(), qPrintable (QString ("%1 : la fenetre garde sa largeur (%2)").arg (name).arg (w.width())));

@@ -31,7 +31,7 @@ QString bottomTabs (MainWindow& w)
 bool viewOk (MainWindow& w, const QString& v)
 {
     auto* top = v == "Mix" ? w.soundMixDock : w.songDock;
-    return front (top) && front (w.mixerDock) && bottomTabs (w) == (v == "Mix" ? "Mixer Keyboard Sound Repeat" : "Mixer Sound Repeat") && w.patternsToolBar->isVisible()
+    return front (top) && front (w.mixerDock) && bottomTabs (w) == "Mixer Keyboard Sound Repeat" && w.patternsToolBar->isVisible()
         && w.tabifiedDockWidgets (w.rollDock).contains (w.soundMixDock) && ! w.tabifiedDockWidgets (w.rollDock).contains (w.mixerDock)
         && w.tabifiedDockWidgets (w.mixerDock).contains (w.soundDock);
 }

@@ -203,6 +203,16 @@ struct State
     std::array<GroupKey, kGroups> groupKey {};
     std::array<bool, kGroups> keyLinked {};
     bool keysInProject = false;                      // le projet lu avait des tonalites
+    // RC4b2c : mode des pads de chaque groupe (0 Pad, 1 Keyboard, 2 Chords) et son reglage d'accords
+    struct GroupPads
+    {
+        int mode = 0;
+        int chordMode = 0;                           // menu Chords (0 = off)
+        int lastChord = 0;                           // dernier menu Chords choisi (0 = jamais : reglages en cours)
+        int harmony = 0, chordSet = 0, customChord = 0, userBank = 0;
+        bool operator== (const GroupPads&) const = default;
+    };
+    std::array<GroupPads, kGroups> groupPads {};
     std::atomic<int> swing { 0 };                        // 0-100 % : une double-croche sur deux plus tard      // mixeur : stereo du groupe (0 G, 64 centre, 127 D)
     std::atomic<int> masterVolume { 100 };
 

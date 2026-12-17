@@ -109,6 +109,7 @@ void MainWindow::buildLayout()
     patternsToolBar = new QToolBar (tr ("Patterns / Scenes"));
     patternsToolBar->setObjectName ("patternsBar");
     patternsToolBar->setMovable (false);
+    PatternBar::namesOnly = QSettings().value ("names/only", false).toBool();   // RC4b2c
     patternBar = new PatternBar (sequencer, state);
     patternBar->isPlaying = [this] { return transport && transport->playing(); };
     patternsToolBar->addWidget (patternBar);
@@ -2499,6 +2500,15 @@ void MainWindow::buildViewMenu (QMenu* menu)
     auto* bankAction = menu->addAction (tr ("Switch Group Bank (A-H / A2-H2)"), this, [this] { switchBank(); });
     bankAction->setShortcut (QKeySequence ("Ctrl+B"));
 
+    auto* namesAction = menu->addAction (tr ("Names Only (no pattern / scene numbers)"), this, [this] (bool on)   // RC4b2c
+    {
+        PatternBar::namesOnly = on;
+        QSettings().setValue ("names/only", on);
+        patternBar->refresh (true);
+        refreshMaschine();
+    });
+    namesAction->setCheckable (true);
+    namesAction->setChecked (PatternBar::namesOnly);
     // Vues : toutes faites, puis celles qu'on a enregistrees
     menu->addSeparator();
     auto* title = menu->addAction (tr ("Views"));
@@ -2571,12 +2581,10 @@ void MainWindow::applyView (const QString& name)
         if (name != "Default")
         {
             patternsToolBar->show();
-            moveTab (keysTabDock, mixerDock);            // en bas : Mixer, (Mix : Keyboard), Sound, Repeat
+            moveTab (keysTabDock, mixerDock);            // en bas : Mixer, Keyboard, Sound, Repeat
             moveTab (mixerDock, keysTabDock);
             moveTab (keysTabDock, soundDock);
             moveTab (soundDock, arpDock);
-            if (name == "Live")
-                keysTabDock->hide();
             mixerDock->raise();
             auto* front = name == "Live" ? songDock : soundMixDock;
             front->show();

@@ -64,11 +64,17 @@ public:
     void storeScene (int index);                     // ranger ce qui joue dans la scene
     void renamePattern (int group, int index);
     void renameScene (int index);
+    // RC4b2c : View > Names Only : les noms sans leur numero (listes, ecrans de la Maschine) ; sans nom : le numero
+    static inline bool namesOnly = false;
+    static QString listName (int index, const QString& given, const QString& automatic);   // ligne d'une liste
+    static QStringList nameLines (const QString& name, int width);   // 1 ou 2 lignes, coupees aux espaces
     static QString patternName (const seq::Sequencer& s, int group, int index);   // nom, sinon « Pat3 »
     static QString sceneName (const seq::Sequencer& s, int index);                // nom, sinon « S3 »
 
 protected:
     bool eventFilter (QObject* watched, QEvent* event) override;   // V6y12 : glisser une case
+    void resizeEvent (class QResizeEvent* e) override;             // RC4b2c : les noms suivent la largeur
+    void showEvent (class QShowEvent* e) override;
 
 private:
     void startPatternDrag (QPushButton* cell, int index);
@@ -78,6 +84,7 @@ private:
     class QTimer* bankTimer = nullptr;
     int freeSlot (int from) const;
     bool confirm (const QString& question, const QString& detail);   // Yes / Cancel (Cancel par defaut)                   // premier emplacement libre apres `from`
+    QString fitName (QPushButton* b, const QString& text, bool bold);   // RC4b2c
     QString patternLabel (int g, int index) const;
 
     seq::Sequencer& sequencer;

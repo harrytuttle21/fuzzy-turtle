@@ -1,5 +1,7 @@
 // Barre PATTERNS / SCENES : voir pattern_bar.h
 #include "pattern_bar.h"
+
+#include <QResizeEvent>
 #include "plugins.h"
 
 #include <QFileInfo>
@@ -63,7 +65,7 @@ PatternBar::PatternBar (seq::Sequencer& seqr, const session::State& st, QWidget*
         b->setFocusPolicy (Qt::NoFocus);
         b->setMinimumWidth (34);
         b->setFixedHeight (24);
-        b->setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Fixed);
+        b->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Fixed);   // RC4b2c : cases egales, quel que soit le nom
         b->setContextMenuPolicy (Qt::CustomContextMenu);
         connect (b, &QPushButton::clicked, this, [this, scene, k]
         {
@@ -86,6 +88,9 @@ PatternBar::PatternBar (seq::Sequencer& seqr, const session::State& st, QWidget*
         grid->addWidget (patButtons.last(), 1, 1 + k);
         makeDraggable (patButtons.last(), k);        // V6y12
     }
+    for (int k = 0; k < seq::kSlotsPerBank; ++k)     // RC4b2c : elles se partagent toute la place, a parts egales
+        grid->setColumnStretch (1 + k, 1);
+    setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Preferred);
     // Banques (4 x 16) et OFF (le groupe se tait)
     patBankButton = new QPushButton;
     sceneBankButton = new QPushButton;
@@ -163,7 +168,55 @@ PatternBar::PatternBar (seq::Sequencer& seqr, const session::State& st, QWidget*
 QString PatternBar::patternLabel (int g, int index) const
 {
     const QString name = QString::fromStdString (sequencer.patternName (g, index));
-    return name.isEmpty() ? QString::number (index + 1) : name.left (6);
+    return name.isEmpty() ? QString::number (index + 1) : name;
+}
+
+QString PatternBar::listName (int index, const QString& given, const QString& automatic)
+{
+    return namesOnly && ! given.isEmpty() ? given
+                                          : QString ("%1  %2").arg (index + 1, 2).arg (given.isEmpty() ? automatic : given);
+}
+
+QStringList PatternBar::nameLines (const QString& name, int width)
+{
+    const QString s = name.simplified();
+    if (s.size() <= width)
+        return { s };
+    int cut = (int) s.lastIndexOf (' ', width);      // au dernier espace qui laisse une 1re ligne entiere
+    if (cut <= 0)
+        cut = width;
+    return { s.left (cut).trimmed(), s.mid (cut).trimmed().left (width) };
+}
+
+// RC4b2c : le nom le plus entier possible dans la case : police normale, sinon plus petite, sinon coupe
+QString PatternBar::fitName (QPushButton* b, const QString& text, bool bold)
+{
+    if (b->width() < 34 || ! isVisible())
+        return {};
+    QFont f = b->font();
+    f.setBold (bold);
+    const int room = b->width() - 10;
+    if (QFontMetrics (f).horizontalAdvance (text) <= room)
+    {
+        b->setText (text);
+        return {};
+    }
+    f.setPixelSize (10);
+    b->setText (QFontMetrics (f).elidedText (text, Qt::ElideRight, room));
+    return "QPushButton { font-size: 10px; }";
+}
+
+void PatternBar::resizeEvent (QResizeEvent* e)
+{
+    QWidget::resizeEvent (e);
+    if (e->oldSize().width() != e->size().width())
+        QTimer::singleShot (0, this, [this] { refresh (true); });
+}
+
+void PatternBar::showEvent (QShowEvent* e)
+{
+    QWidget::showEvent (e);
+    QTimer::singleShot (0, this, [this] { refresh (true); });
 }
 
 QString PatternBar::patternName (const seq::Sequencer& s, int g, int index)
@@ -195,11 +248,11 @@ void PatternBar::renamePattern (int g, int index)
     if (! sequencer.hasPattern (g, index))
         return;
     bool ok = false;
-    const QString name = QInputDialog::getText (this, tr ("Pattern name"), tr ("Name of pattern %1 (8 letters):").arg (index + 1),
+    const QString name = QInputDialog::getText (this, tr ("Pattern name"), tr ("Name of pattern %1 (16 letters):").arg (index + 1),
                                                 QLineEdit::Normal, QString::fromStdString (sequencer.patternName (g, index)), &ok);
     if (! ok)
         return;
-    sequencer.setPatternName (g, index, name.trimmed().left (8).toStdString());
+    sequencer.setPatternName (g, index, name.trimmed().left (seq::Sequencer::kNameMax).toStdString());
     refresh (true);
     emit changed();
 }
@@ -215,11 +268,11 @@ void PatternBar::renameScene (int index)
         return;
     }
     bool ok = false;
-    const QString name = QInputDialog::getText (this, tr ("Scene name"), tr ("Name of scene %1 (8 letters):").arg (index + 1),
+    const QString name = QInputDialog::getText (this, tr ("Scene name"), tr ("Name of scene %1 (16 letters):").arg (index + 1),
                                                 QLineEdit::Normal, QString::fromStdString (sc.name), &ok);
     if (! ok)
         return;
-    sc.name = name.trimmed().left (8).toStdString();
+    sc.name = name.trimmed().left (seq::Sequencer::kNameMax).toStdString();
     sequencer.setScene (index, sc);
     refresh (true);
     emit changed();
@@ -289,6 +342,7 @@ void PatternBar::refresh (bool force)
                  "QToolTip { color: #f0f0f5; background: #202028; border: 1px solid #555; }";   // infobulle lisible
         if (waiting)                                 // en attente de la fin du pattern
             style += "QPushButton { border: 2px dashed #fc8c28; }";
+        style += fitName (b, exists ? patternLabel (g, i) : QString::number (i + 1), playingNow || chosenOff);
         b->setStyleSheet (style);
         b->setToolTip (exists ? tr ("Pattern %1 %2 (%3 lines) \u00B7 click = play, again = off \u00B7 drag = move \u00B7 right-click = more")
                                     .arg (i + 1).arg (QString::fromStdString (sequencer.patternName (g, i)))
@@ -303,7 +357,7 @@ void PatternBar::refresh (bool force)
         for (int i = 0; i < seq::kPatternSlots; ++i)
             if (sequencer.hasPattern (g, i))
             {
-                patList->addItem (QString ("%1  %2").arg (i + 1, 2).arg (patternName (sequencer, g, i)), i);
+                patList->addItem (listName (i, QString::fromStdString (sequencer.patternName (g, i)), patternName (sequencer, g, i)), i);
                 if (i == cur)
                     patList->setCurrentIndex (patList->count() - 1);
             }
@@ -312,7 +366,7 @@ void PatternBar::refresh (bool force)
         for (int i = 0; i < seq::kPatternSlots; ++i)
             if (sequencer.scene (i).used)
             {
-                sceneList->addItem (QString ("%1  %2").arg (i + 1, 2).arg (sceneName (sequencer, i)), i);
+                sceneList->addItem (listName (i, QString::fromStdString (sequencer.scene (i).name), sceneName (sequencer, i)), i);
                 if (i == sceneNow)
                     sceneList->setCurrentIndex (sceneList->count() - 1);
             }
@@ -323,13 +377,14 @@ void PatternBar::refresh (bool force)
         const int i = sceneBank * seq::kSlotsPerBank + k;
         auto* b = sceneButtons[k];
         const seq::Scene sc = sequencer.scene (i);
-        b->setText (sc.used ? (sc.name.empty() ? QString ("S%1").arg (i + 1) : QString::fromStdString (sc.name).left (6))
-                            : QString ("S%1").arg (i + 1));
+        const QString label = sc.used && ! sc.name.empty() ? QString::fromStdString (sc.name) : QString ("S%1").arg (i + 1);
+        b->setText (label);
         // Scene en cours : tant que ce qui joue lui correspond (sinon : cadre seulement)
         bool matches = sc.used;
         for (int gg = 0; sc.used && gg < session::kGroups; ++gg)
             matches &= sc.pattern[(size_t) gg] == seq::kFree || sc.pattern[(size_t) gg] == combo[(size_t) gg];
-        b->setStyleSheet (QString (i == sceneNow && matches ? "QPushButton { background: #e8e8f0; color: #111; font-weight: bold; }"
+        const QString fit = fitName (b, label, i == sceneNow && matches);   // RC4b2c
+        b->setStyleSheet (fit + QString (i == sceneNow && matches ? "QPushButton { background: #e8e8f0; color: #111; font-weight: bold; }"
                                  : i == sceneNow ? "QPushButton { background: #2c2c36; color: #e8e8f0; border: 2px solid #e8e8f0; }"
                                  : sc.used ? "QPushButton { background: #2c2c36; color: #e8e8f0; border: 1px solid #555; }"
                                            : "QPushButton { background: #16161b; color: #555; border: 1px solid #2a2a32; }")

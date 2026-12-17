@@ -6,11 +6,12 @@
 
 namespace
 {
-const QString kNameChars = QStringLiteral (" ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-");
+// RC4b2c : minuscules, # et / (accords : F#m, C/E) ; un nom de groupe sert aussi de nom de fichier : pas de /
+const QString kNameChars = QStringLiteral (" ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-#/");
 const QStringList kReadyNames { "", "INTRO", "VERSE", "CHORUS", "BRIDGE", "BUILD", "DROP", "BREAK", "FILL", "OUTRO", "MAIN", "VAR",
                                 "DRUMS", "PERC", "BASS", "GUIT", "VOX", "SYNTH", "KEYS", "PIANO", "PAD", "LEAD", "STRINGS", "BRASS",
                                 "FX", "SAMPLE", "LOOP" };
-constexpr int kNameLength = 8;
+constexpr int kGroupNameLength = 8;
 const fc::Rgb kGrey { 90, 90, 100 }, kSoft { 170, 170, 178 }, kAmber { 235, 190, 110 };
 
 void centered (fc::Canvas& c, int x, int w, int y, const QString& t, fc::Rgb ink, int scale = 1)
@@ -480,6 +481,11 @@ QString MainWindow::editedName() const
            : nameEdit == NameScene ? QString::fromStdString (sequencer.scene (nameIndex).name) : QString();
 }
 
+int MainWindow::nameLength() const
+{
+    return nameEdit == NameGroup ? kGroupNameLength : seq::Sequencer::kNameMax;
+}
+
 void MainWindow::saveEditedName (const QString& text)
 {
     if (! nameRemembered)                            // une seule annulation pour tout le nom
@@ -521,12 +527,17 @@ bool MainWindow::nameKnob (int index, int delta)
         return true;
     const QString name = editedName();
     if (index == 4)
-        namePos = std::clamp (namePos + n, 0, kNameLength - 1);
+        namePos = std::clamp (namePos + n, 0, nameLength() - 1);
     else if (index == 5)
     {
-        QString text = name.leftJustified (kNameLength, ' ', true);
-        const int k = std::max (0, (int) kNameChars.indexOf (text[namePos].toUpper())), size = (int) kNameChars.size();
-        text[namePos] = kNameChars[((k + n) % size + size) % size];
+        QString text = name.leftJustified (nameLength(), ' ', true);
+        if (maschineShift)                           // RC4b2c : Shift + Letter : a droite minuscule, a gauche majuscule
+            text[namePos] = n > 0 ? text[namePos].toLower() : text[namePos].toUpper();
+        else
+        {
+            const int k = std::max (0, (int) kNameChars.indexOf (text[namePos])), size = (int) kNameChars.size() - (nameEdit == NameGroup ? 1 : 0);
+            text[namePos] = kNameChars[((k + n) % size + size) % size];
+        }
         while (text.endsWith (' '))
             text.chop (1);
         saveEditedName (text);
@@ -606,7 +617,10 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
         if (i == queued)                             // en attente : cadre blanc
             c.frameRect (x - 2, y - 2, 114, 54, fc::kWhite, 2);
         const fc::Rgb ink = lit ? fc::kBlack : used ? fc::kWhite : kGrey;
-        c.text (x + 5, y + 4, QString ("%1%2").arg (scenes ? "S" : "P").arg (i + 1, 2, 10, QChar ('0')).toStdString(), ink);
+        const bool bare = PatternBar::namesOnly && used   // son nom suffit
+                          && ! (scenes ? QString::fromStdString (s.name) : QString::fromStdString (sequencer.patternName (g, i))).trimmed().isEmpty();
+        if (! bare)
+            c.text (x + 5, y + 4, QString ("%1%2").arg (scenes ? "S" : "P").arg (i + 1, 2, 10, QChar ('0')).toStdString(), ink);
         QString tag = modeShiftLabel (p);            // Shift tenu : la fonction du pad
         const bool shifted = ! tag.isEmpty();
         if (! shifted && used && scenes)
@@ -633,7 +647,11 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
                     parts << QString ("%1%2%3").arg (groupName (k), k >= 8 ? ":" : "").arg (s.pattern[(size_t) k] + 1);
             text = parts.isEmpty() ? "-" : parts.size() > 4 ? parts.mid (0, 3).join (' ') + " .." : parts.join (' ');
         }
-        centered (c, x, 110, y + 27, text.left (13), ink);
+        // RC4b2c : le nom sur 2 lignes s'il est long ; View > Names Only : sans le numero
+        const QStringList lines = used ? PatternBar::nameLines (text, 13) : QStringList { text };
+        const int top = bare && t.empty() ? (lines.size() > 1 ? 9 : 17) : lines.size() > 1 ? 16 : 27;
+        for (int k = 0; k < lines.size(); ++k)
+            centered (c, x, 110, y + top + k * 15, lines[k], ink);
     }
 }
 
@@ -701,14 +719,17 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
         const QString what = nameEdit == NameGroup ? "GROUP " + groupName (nameGroup)
                              : nameEdit == NamePattern ? QString ("PATTERN %1  %2").arg (nameIndex + 1).arg (groupName (nameGroup)) : QString ("SCENE %1").arg (nameIndex + 1);
         c.text (28, 62, ("NAME  " + what).toStdString(), rgb (acc));
-        const QString text = editedName().leftJustified (kNameLength, ' ', true);
-        for (int k = 0; k < kNameLength; ++k)
+        const int count = nameLength(), step = count > 8 ? 27 : 52, boxW = count > 8 ? 24 : 46, scale = count > 8 ? 2 : 3;
+        const QString text = editedName().leftJustified (count, ' ', true);
+        for (int k = 0; k < count; ++k)
         {
+            const int x = count > 8 ? 25 + k * step : 34 + k * step;
             const bool here = k == namePos;
-            c.fillRect (34 + k * 52, 88, 46, 56, here ? rgb (acc) : fc::Rgb { 32, 32, 42 });
-            centered (c, 34 + k * 52, 46, 92, QString (text[k]), here ? fc::kBlack : fc::kWhite, 3);
+            c.fillRect (x, 88, boxW, 56, here ? rgb (acc) : fc::Rgb { 32, 32, 42 });
+            centered (c, x, boxW, count > 8 ? 100 : 92, QString (text[k]), here ? fc::kBlack : fc::kWhite, scale);
         }
-        c.text (28, 158, "Press the same button again: done", kSoft);
+        c.text (28, 156, "Press the same button again: done", kSoft);
+        c.text (28, 176, "Shift + Letter: right = a, left = A", kSoft);
         centered (c, 12, 108, 214, "Position", rgb (acc));
         centered (c, 120, 120, 214, "Letter", rgb (acc));
         centered (c, 240, 120, 214, "Ready names", rgb (acc));

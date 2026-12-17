@@ -993,7 +993,9 @@ void MainWindow::setupMaschine()
                 }
                 const fc::Rgb ink = now ? fc::kBlack : used ? fc::kWhite : fc::Rgb { 90, 90, 100 };
                 const std::string num = (scenes ? QString ("S%1").arg (i + 1) : QString::number (i + 1)).toStdString();
-                right.text (x + 4, y + 4, num, ink);
+                const QString given = ! used ? QString() : scenes ? QString::fromStdString (sequencer.scene (i).name) : QString::fromStdString (sequencer.patternName (g, i));
+                if (! PatternBar::namesOnly || given.trimmed().isEmpty())   // RC4b2c
+                    right.text (x + 4, y + 4, num, ink);
                 if (used)
                 {
                     QString name = scenes ? QString::fromStdString (sequencer.scene (i).name) : QString::fromStdString (sequencer.patternName (g, i));
@@ -1001,8 +1003,12 @@ void MainWindow::setupMaschine()
                         name = QString ("Pat%1").arg (i + 1);
                     if (scenes && sequencer.scene (i).locked)
                         right.text (x + 112 - 4 - fc::Canvas::textWidth ("LOCK"), y + 4, "LOCK", ink);
-                    const std::string t = name.left (13).toStdString();
-                    right.text (x + (112 - fc::Canvas::textWidth (t)) / 2, y + 26, t, ink);
+                    const QStringList lines = PatternBar::nameLines (name, 13);   // RC4b2c : 2 lignes
+                    for (int k = 0; k < lines.size(); ++k)
+                    {
+                        const std::string t = lines[k].toStdString();
+                        right.text (x + (112 - fc::Canvas::textWidth (t)) / 2, y + (lines.size() > 1 ? 20 : 26) + k * 15, t, ink);
+                    }
                 }
             }
             return;

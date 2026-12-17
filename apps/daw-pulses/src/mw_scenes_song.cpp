@@ -1921,7 +1921,19 @@ QWidget* MainWindow::buildGroupColumn()
             auto* b = (*cells)[(size_t) k];
             const bool exists = sequencer.hasPattern (g, i);
             QString name = QString::fromStdString (sequencer.patternName (g, i));
-            b->setText (exists && ! name.isEmpty() ? name.left (6) : QString::number (i + 1));
+            if (exists && ! name.isEmpty())          // RC4b2c : 2 lignes dans la case
+            {
+                QFont small = b->font();
+                small.setPixelSize (11);
+                QStringList lines = PatternBar::nameLines (name, 6);
+                if (b->height() < 30)
+                    lines = { name };
+                for (QString& l : lines)
+                    l = QFontMetrics (small).elidedText (l, Qt::ElideRight, std::max (36, b->width() - 4));
+                b->setText (lines.join ('\n'));
+            }
+            else
+                b->setText (QString::number (i + 1));
             b->setToolTip (exists ? tr ("%1 %2 \u00B7 drag = move").arg (i + 1).arg (PatternBar::patternName (sequencer, g, i)) : tr ("Empty: click = new pattern"));
             b->setStyleSheet (QString ("QPushButton { font-size: 11px; padding: 0; border-radius: 4px; color: %1; background: %2; border: %3; }")
                                   .arg (i == cur ? "#111" : exists ? "#f0f0f5" : "#5a5a64",

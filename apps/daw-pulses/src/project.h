@@ -32,6 +32,8 @@ public:
     bool modified (const seq::Sequencer& sequencer, const session::State& state, int bpm) const;
     void markSaved() { savedText = text(); }
 
+    static QJsonObject padsToJson (const session::State::GroupPads& p);       // RC4b2c : mode des pads d'un groupe
+    static session::State::GroupPads padsFromJson (const QJsonObject& o);
     static QString cleanName (const QString& name);   // A-Z 0-9 - _, 8 caracteres
     // 08/12 : chemin d'un fichier du projet, relatif au dossier du projet (s'il y est rangé) / complet
     static QString relativePath (const QString& path, const QString& folder);

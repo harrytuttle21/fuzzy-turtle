@@ -928,6 +928,7 @@ void MainWindow::transferGroup (int from, int to, Transfer how)
     const seq::GroupPatterns pa = sequencer.groupPatterns (from), pb = sequencer.groupPatterns (to);   // tous les patterns
     const int va = state.groupVolume[(size_t) from], vb = state.groupVolume[(size_t) to];
     const QString la = state.groupLabel[(size_t) from], lb = state.groupLabel[(size_t) to];   // noms des groupes
+    const auto ma = state.groupPads[(size_t) from], mb = state.groupPads[(size_t) to];        // RC4b2c : mode des pads
     rememberSounds ({}, how == Transfer::Copy ? std::vector<int> { to } : std::vector<int> { from, to },
                     how == Transfer::Copy ? "Copy group" : how == Transfer::Move ? "Move group" : "Swap groups");
     for (int p = 1; p <= 16; ++p)
@@ -935,6 +936,7 @@ void MainWindow::transferGroup (int from, int to, Transfer how)
     sequencer.setGroupPatterns (to, pa);
     state.groupVolume[(size_t) to] = va;
     state.groupLabel[(size_t) to] = la;
+    state.groupPads[(size_t) to] = ma;
     if (how != Transfer::Copy)
     {
         for (int p = 1; p <= 16; ++p)
@@ -945,7 +947,9 @@ void MainWindow::transferGroup (int from, int to, Transfer how)
             sequencer.clearGroupPatterns (from, sequencer.patternLength (from));
         state.groupVolume[(size_t) from] = how == Transfer::Swap ? vb : 100;
         state.groupLabel[(size_t) from] = how == Transfer::Swap ? lb : QString();
+        state.groupPads[(size_t) from] = how == Transfer::Swap ? mb : session::State::GroupPads {};
     }
+    loadGroupKey();                                  // le mode du groupe choisi a pu changer
     // Liens et coupures : un son du groupe copie qui visait son propre groupe vise le nouveau
     // (B1 joue B5, comme A1 jouait A5) ; deplacer / echanger : ceux des autres sons suivent
     auto inGroup = [this] (int g, int src, int dst)
@@ -1320,9 +1324,11 @@ bool MainWindow::deleteGroups (const QList<int>& list, bool ask)
         sequencer.clearGroupPatterns (g, sequencer.patternLength (g));
         state.groupVolume[(size_t) g] = 100;
         state.groupLabel[(size_t) g].clear();
+        state.groupPads[(size_t) g] = {};            // RC4b2c
         state.groupMute[(size_t) g] = false;
         state.groupSolo[(size_t) g] = false;
     }
+    loadGroupKey();
     groupChosen.clear();
     syncFx();
     updateMixers();
@@ -1361,7 +1367,7 @@ void MainWindow::pasteGroups (int target)
         refreshFxFiles (chains);
     }
     struct Save { int from, to; std::array<SoundCopy, 16> sounds; seq::GroupPatterns patterns; int volume; QString label;
-                  FxChainCopy fx; };
+                  FxChainCopy fx; session::State::GroupPads pads; };
     std::vector<Save> saves;
     QStringList what;
     for (int from : groupClips)
@@ -1370,7 +1376,7 @@ void MainWindow::pasteGroups (int target)
         if (to < 0 || to >= kGroups || (to == from && ! groupClipCut))
             continue;
         Save s { from, to, {}, sequencer.groupPatterns (from), state.groupVolume[(size_t) from].load(),
-                 state.groupLabel[(size_t) from], groupClipFx ? takeChain (from) : FxChainCopy {} };
+                 state.groupLabel[(size_t) from], groupClipFx ? takeChain (from) : FxChainCopy {}, state.groupPads[(size_t) from] };
         for (int p = 1; p <= 16; ++p)
         {
             s.sounds[(size_t) p - 1] = takeSound (from, p);
@@ -1408,6 +1414,7 @@ void MainWindow::pasteGroups (int target)
             sequencer.clearGroupPatterns (s.from, sequencer.patternLength (s.from));
             state.groupVolume[(size_t) s.from] = 100;
             state.groupLabel[(size_t) s.from].clear();
+            state.groupPads[(size_t) s.from] = {};   // RC4b2c
         }
     for (const auto& s : saves)
     {
@@ -1423,7 +1430,9 @@ void MainWindow::pasteGroups (int target)
         sequencer.setGroupPatterns (s.to, s.patterns);
         state.groupVolume[(size_t) s.to] = s.volume;
         state.groupLabel[(size_t) s.to] = s.label;
+        state.groupPads[(size_t) s.to] = s.pads;
     }
+    loadGroupKey();
     if (groupClipFx)
     {
         if (groupClipCut)                            // deplacement : le depart perd ses effets
@@ -1451,13 +1460,13 @@ void MainWindow::renameGroup (int g)
     // La lettre reste (A, B... A2) ; on ajoute un nom court, lisible sur l'ecran de la Maschine
     bool ok = false;
     const QString text = QInputDialog::getText (this, tr ("Group name"),
-                                                tr ("Name of group %1 (8 characters: A-Z, 0-9, -, space; empty = letter only):").arg (groupName (g)),
+                                                tr ("Name of group %1 (8 characters: letters, 0-9, -, #, space; empty = letter only):").arg (groupName (g)),
                                                 QLineEdit::Normal, state.groupLabel[(size_t) g], &ok);
     if (! ok)
         return;
     QString clean;
-    for (const QChar c : text.toUpper())             // les memes lettres que l'editeur de la Maschine
-        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == ' ')
+    for (const QChar c : text)                       // les memes lettres que l'editeur de la Maschine (RC4b2c : minuscules, #)
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '#' || (c >= '0' && c <= '9') || c == '-' || c == ' ')
             clean += c;
     clean = clean.simplified().left (8).trimmed();
     if (clean == state.groupLabel[(size_t) g])
@@ -1591,7 +1600,8 @@ bool MainWindow::exportGroupTo (const QString& path, bool copy)
     }
     const QJsonObject doc { { "format", "fuzzy-group" }, { "version", 1 }, { "group", groupName (g) }, { "name", state.groupLabel[(size_t) g] },
                             { "volume", state.groupVolume[(size_t) g].load() }, { "current", sequencer.currentPattern (g) },
-                            { "sounds", sounds }, { "patterns", patterns } };
+                            { "sounds", sounds }, { "patterns", patterns },
+                            { "app_pads", Project::padsToJson (state.groupPads[(size_t) g]) } };   // RC4b2c
     QSaveFile out (path);
     if (! out.open (QIODevice::WriteOnly) || out.write (QJsonDocument (doc).toJson (QJsonDocument::Indented)) < 0 || ! out.commit())
     {
@@ -1709,7 +1719,10 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
     }
     sequencer.setGroupPatterns (g, gp);
     state.groupVolume[(size_t) g] = std::clamp (doc["volume"].toInt (100), 0, 127);
-    state.groupLabel[(size_t) g] = doc["name"].toString().trimmed().left (8).toUpper();
+    state.groupLabel[(size_t) g] = doc["name"].toString().trimmed().left (8);
+    if (doc["app_pads"].isObject())                  // RC4b2c
+        state.groupPads[(size_t) g] = Project::padsFromJson (doc["app_pads"].toObject());
+    loadGroupKey();
     syncSamples();
     patternsChanged();
     refreshMuteSolo();

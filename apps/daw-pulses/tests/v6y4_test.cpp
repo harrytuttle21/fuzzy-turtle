@@ -72,6 +72,11 @@ FT_TEST_MAIN ("v6y4_test", {
     sq.setPatternAt (g, 7, p);
     w->patternBar->copyPattern (g, 7);
     w->patternBar->pastePattern (g, 8);
-    ft::check (sq.patternName (g, 8) == "VERSE1#2", "8 lettres au plus : VERSE1#2 (" + QString::fromStdString (sq.patternName (g, 8)) + ")");
+    ft::check (sq.patternName (g, 8) == "VERSE12 #2", "VERSE12 #2 (" + QString::fromStdString (sq.patternName (g, 8)) + ")");
+    sq.setPatternName (g, 9, "Dm Bb Gm refrain");
+    sq.setPatternAt (g, 9, p);
+    w->patternBar->copyPattern (g, 9);
+    w->patternBar->pastePattern (g, 10);             // RC4b2c : 16 lettres au plus (avant : 8)
+    ft::check (sq.patternName (g, 10) == "Dm Bb Gm refra#2", "16 lettres au plus (" + QString::fromStdString (sq.patternName (g, 10)) + ")");
     return ft::finish ("v6y4_test");
 })

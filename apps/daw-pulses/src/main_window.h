@@ -474,6 +474,8 @@ private:
     QPushButton* keyLinkButton = nullptr;
     QSpinBox* padsSpin = nullptr;
     bool loadingKey = false;
+    void storeGroupPads();                           // RC4b2c : mode des pads + accords -> le groupe choisi
+    void applyGroupPads();                           // le groupe choisi -> mode des pads + accords
     void storeGroupKey();                            // la tonalite affichee -> le groupe (et les groupes lies)
     void loadGroupKey();                             // le groupe choisi -> la tonalite affichee
     void applyProjectKeys();                         // apres lecture / nouveau projet
@@ -744,6 +746,7 @@ private:
     bool nameRemembered = false;
     std::array<int, 4> nameKnobAcc {};
     QString editedName() const;
+    int nameLength() const;                          // RC4b2c : 8 (groupe) ou 16
     void saveEditedName (const QString& text);
     bool nameKnob (int index, int delta);
     void paintModeLights (fuzzy::control::Mk3Lights& l, bool padsToo) const;
@@ -800,7 +803,7 @@ private:
 
     // Annuler / refaire : le pattern d'un groupe tel qu'il etait avant chaque modification
     // Un pas d'annulation : un pattern, et / ou des sons (copier, deplacer, charger...) et des groupes
-    struct GroupSave { int group; seq::GroupPatterns patterns; int volume; QString label; };   // tous ses patterns
+    struct GroupSave { int group; seq::GroupPatterns patterns; int volume; QString label; session::State::GroupPads pads; };   // tous ses patterns
     struct UndoStep
     {
         int group = -1;                              // pattern d'un groupe (-1 = aucun)
