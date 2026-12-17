@@ -4166,6 +4166,8 @@ def _handle(st: State, ev: tuple) -> None:
         print(f'[diag] bouton inconnu : bit {ev[1]} ({"appuye" if ev[2] else "relache"})')
     elif kind == 'button':
         name, pressed = ev[1], ev[2]
+        if name == 'nav_touch':                      # RC4b2i : doigt pose sur la molette 4D : rien a faire
+            return
         (st.held.add if pressed else st.held.discard)(name)
         if name == 'tap' and not pressed and not st.tap_turned:   # TAP relache : metronome
             st.metro = not st.metro

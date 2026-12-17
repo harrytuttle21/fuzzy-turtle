@@ -137,6 +137,8 @@ void MainWindow::panicPressed()
 
 void MainWindow::onMaschineButton (const QString& name, bool down)
 {
+    if (name == "nav_touch")                         // RC4b2i : doigt pose sur la molette 4D : pas un bouton
+        return;
     if (name == "tempo")
         maschine->setProperty ("tempoHeld", down);
     if (name == "swing")                             // tenu + molette : swing

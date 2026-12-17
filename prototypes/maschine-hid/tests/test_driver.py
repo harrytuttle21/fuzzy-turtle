@@ -367,6 +367,20 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertIs(m.font(16), mk3_screens.font(16))
 
+    def test_rc4b2i_wheel_touch(self):
+        """Bit 71 = doigt pose sur la molette 4D : ni « bouton inconnu », ni action."""
+        import mk3_probe
+        dec = mk3_probe.Decoder()
+        report = bytearray(42)
+        report[0] = 1
+        dec.parse(bytes(report))
+        report[1 + 71 // 8] |= 1 << (71 % 8)
+        self.assertEqual(dec.parse(bytes(report)), [('button', 'nav_touch', True)])
+        before = m.project_text(self.st), self.st.right_view, set(self.st.held)
+        m.handle(self.st, ('button', 'nav_touch', True))
+        m.handle(self.st, ('button', 'nav_touch', False))
+        self.assertEqual((m.project_text(self.st), self.st.right_view, set(self.st.held)), before)
+
     # ---- V6s3 : vitesses
     def test_rates_start_with_half(self):
         names = [r[0] for r in m.NR_RATES]

@@ -29,7 +29,8 @@ constexpr ButtonDef kMk3Buttons[] = {
     { "notes", 16 }, { "variation", 33 }, { "duplicate", 34 }, { "select", 35 }, { "perf_fx", 40 },
     { "events", 31 }, { "erase", 42 }, { "fixed_vel", 28 },
     { "screen_1", 64 }, { "screen_2", 65 }, { "screen_3", 66 }, { "screen_4", 67 },
-    { "screen_5", 68 }, { "screen_6", 69 }, { "screen_7", 70 }, { "screen_8", 7 }, { "screen_8", 71 },   // bouton 8 : bit 7 (20/11) ; 71 garde au cas ou
+    { "screen_5", 68 }, { "screen_6", 69 }, { "screen_7", 70 }, { "screen_8", 7 },   // bouton 8 : bit 7 (20/11)
+    { "nav_touch", 71 },                             // RC4b2i : doigt pose sur la molette 4D (avant : pris pour le bouton 8)
 };
 } // namespace
 
@@ -73,7 +74,7 @@ void Mk3Decoder::applyCalibration (const Calibration& c)
     for (const auto& [name, list] : c.buttons)
         for (const int bit : list)
             if (bit >= 0 && bit < kButtonBits)
-                names[(size_t) bit] = name;
+                names[(size_t) bit] = bit == 71 && name == "screen_8" ? "nav_touch" : name;   // fichier de calibration d'avant la RC4b2i
     exponent = c.velocityExponent;
 }
 

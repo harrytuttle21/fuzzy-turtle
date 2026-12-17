@@ -34,6 +34,7 @@ CONTROL_BITS = {**{f'group_{chr(97+i)}': 8+i for i in range(8)},
                 'screen_5': 68, 'screen_6': 69, 'screen_7': 70, 'screen_8': 7,   # bouton 8 : bit 7 (20/11)
                 'volume': 17, 'note_repeat': 20, 'lock': 21, 'follow': 44,     # VOLUME : bit suppose (avant TEMPO 19), a confirmer
                 # Molette 4D poussee dans une direction / cliquee (octet 1, pilote r22yb3m)
+                'nav_touch': 71,      # RC4b2i : doigt pose sur la molette (avant : « bouton inconnu »)
                 'nav_click': 0, 'nav_up': 2, 'nav_right': 3, 'nav_down': 4, 'nav_left': 5,
                 'step': 27,
                 # nommes le 20/11/2026
