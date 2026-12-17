@@ -53,7 +53,7 @@ Modes, comme sur Maschine :
                 confirmer : SAVE sur un autre projet du meme nom (overwrite), LOAD / NEW non
                 enregistre, DELETE. Shift + FILE = enregistrer tout de suite. En quittant, le projet est
                 enregistre (l'ancienne version reste en project.bak.json) ; au demarrage, le
-                dernier projet est rouvert. Dossiers : 4D a droite (ou clic, ou LOAD) = entrer, 4D a
+                dernier projet est rouvert. FILE montre d'abord les lieux (disques compris). Dossiers : 4D a droite (ou clic, ou LOAD) = entrer, 4D a
                 gauche ou < = remonter, Shift + < = les lieux (projets du pilote, projets de DAW Pulses,
                 disques externes, dossier personnel, projets recents de DAW Pulses). SAVE enregistre
                 la ou le projet a ete ouvert ; NEW dans le dossier du pilote
@@ -167,8 +167,10 @@ from mk3_screens import Screens, Preview, MK3Error, W, H, font, header
 
 ROWS, VISIBLE = 256, 11         # ROWS = longueur maximale d'un pattern (16 mesures, comme le XM)
 PAT_SLOTS, PAT_BANKS = 64, 4    # 64 patterns par groupe : 4 banques de 16 (mode PATTERN)
-NAME_LEN = 8                    # noms courts des patterns et des scenes
-NAME_CHARS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-'
+NAME_LEN = 16                   # RC4b2f : noms des patterns et des scenes, comme DAW Pulses (avant : 8)
+SHORT_NAME_LEN = 8              # groupes et projets : 8, comme DAW Pulses
+NAME_CHARS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-#/'   # accords : F#m, C/E
+PROJECT_CHARS = ' ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-'     # nom de dossier
 NAME_PRESETS = ('', 'INTRO', 'VERSE', 'CHORUS', 'BRIDGE', 'BUILD', 'DROP', 'BREAK', 'FILL',
                 'OUTRO', 'MAIN', 'VAR', 'DRUMS', 'PERC', 'BASS', 'GUIT', 'VOX', 'SYNTH', 'KEYS',
                 'PIANO', 'PAD', 'LEAD', 'STRINGS', 'BRASS', 'FX', 'SAMPLE', 'LOOP')
@@ -2929,7 +2931,9 @@ def draw_patterns(st: State, half: int) -> Image.Image:
             centered(f'P{idx + 1:02d}', y + 5, font(15))
             cell_shift_label(d, st, pad, x, y, idx == cur and not off)
             if pat and pat.get('name'):
-                centered(pat['name'], y + 26, font(12))       # nom court
+                lines = name_lines(pat['name'])              # RC4b2f : 2 lignes s'il est long
+                for k, line in enumerate(lines):
+                    centered(line, y + (26 if len(lines) == 1 else 19 + 13 * k), font(12))
             elif pat:
                 notes = sum(1 for r in range(pat['length']) for c in pat['grid'][r] if c)
                 centered(f"{pat['length']} lin  {notes} n", y + 26, font(11))
@@ -2942,7 +2946,8 @@ def draw_patterns(st: State, half: int) -> Image.Image:
     pat = st.patterns[g][cur]
     state = ('next: none' if queued == OFF else f'next: P{queued + 1:02d}' if queued is not None
              else 'NO PATTERN' if g in st.pat_off else 'playing' if st.playing else 'stopped')
-    header(d, f"Pattern {cur + 1:02d} {pat.get('name', '')}  {g}", state, acc)
+    long_name = len(pat.get('name', '')) > 8         # RC4b2f : nom long : « P01 NOM » (avant les boutons 7 et 8)
+    header(d, f"{'P' if long_name else 'Pattern '}{cur + 1:02d} {pat.get('name', '')}  {g}", state, acc)
     softkey(d, st, 2, 'GROUP', st.name_edit is not None and st.name_edit[0] == 'group')
     softkey(d, st, 3, 'NAME', st.name_edit is not None and st.name_edit[0] == 'pattern')
     length = pat['length']
@@ -3002,7 +3007,9 @@ def draw_scenes(st: State, half: int) -> Image.Image:
                      + (' FX' if sc and st.scene_fx[idx] else ''), y + 5, font(15))   # V6t : effets regles
             cell_shift_label(d, st, pad, x, y, idx == cur)
             if sc and st.scene_names[idx]:
-                centered(st.scene_names[idx], y + 26, font(12))   # nom court
+                lines = name_lines(st.scene_names[idx])      # RC4b2f : 2 lignes s'il est long
+                for k, line in enumerate(lines):
+                    centered(line, y + (26 if len(lines) == 1 else 19 + 13 * k), font(12))
             elif sc:                                   # groupes dont le pattern n'est pas le 1er
                 used = [f"{g}{':' if len(g) > 1 else ''}{p + 1}" for g, p in sc.items()
                         if p is not None and p != OFF and (p or (
@@ -3015,7 +3022,8 @@ def draw_scenes(st: State, half: int) -> Image.Image:
                 centered('empty', y + 26, font(11))
         d.text((10, 252), f'Bank {st.scene_bank + 1}', font=font(12), fill=(170, 170, 170))
         return img
-    header(d, f'S{cur + 1:02d} {st.scene_names[cur]}' if cur is not None else 'No scene', '', acc)   # court : FX dessous
+    header(d, fit_text(d, f'S{cur + 1:02d} {st.scene_names[cur]}', font(16), 116) if cur is not None
+           else 'No scene', '', acc)   # court : FX dessous
     softkey(d, st, 1, 'FX', st.scene_fx_page)         # V6t2 : 6 : page SCENE FX
     softkey(d, st, 2, 'GRID', st.scene_grid)          # 7 : SCENE GRID (facon DAW Pulses)
     softkey(d, st, 3, 'NAME', st.name_edit is not None)
@@ -6165,7 +6173,8 @@ def new_project(st: State) -> None:
 
 
 # RC4b2e : FILE montre un dossier (projets d'abord, puis sous-dossiers) ou la liste des lieux : projets recents
-# de DAW Pulses (5), dossier du pilote, dossier Projects de DAW Pulses, disques externes, dossier personnel.
+# de DAW Pulses (5), dossier du pilote (RC4b2f : FILE commence par les lieux, puis revient au dernier dossier ;
+# 1re ligne d'un dossier : retour), dossier Projects de DAW Pulses, disques externes, dossier personnel.
 # 4D tourne / encodeur 1 : choisir ; 4D droite ou clic : entrer dans le dossier ; 4D gauche ou < : remonter ;
 # Shift + < : liste des lieux. 6 LOAD ouvre le projet (ou le dossier).
 def app_projects_dir(conf: dict) -> Path:
@@ -6211,24 +6220,27 @@ def file_refresh(st: State, select: Path | None = None) -> None:
             dirs = sorted((e for e in st.file_dir.iterdir() if not e.name.startswith('.') and e.is_dir()),
                           key=lambda e: e.name.lower())
             projects = [e for e in dirs if e.suffix == '.fuzzy' and (e / 'project.json').exists()]
-            st.file_items = [('project', e.stem, e, '') for e in projects] \
+            st.file_items = [('up', '', None, '')] + [('project', e.stem, e, '') for e in projects] \
                 + [('dir', e.name, e, 'folder') for e in dirs if e not in projects
                    and e.suffix not in ('.fuzzy', '.app')]
         except OSError:
-            st.file_items = []
+            st.file_items = [('up', '', None, '')]
             if st.file_dir != PROJECTS_DIR:          # dossier du pilote : cree au premier SAVE
                 st.file_error = 'Cannot read this folder (macOS rights?)'
     paths = [it[2] for it in st.file_items]
-    st.file_sel = paths.index(select) if select in paths else max(0, min(st.file_sel, len(paths) - 1))
+    if select is not None and select in paths:
+        st.file_sel = paths.index(select)
+    else:                                            # dossier : la 1re ligne apres « retour »
+        st.file_sel = max(int(st.file_dir is not None and len(paths) > 1), min(st.file_sel, len(paths) - 1), 0)
     st.file_moved = False
 
 
 def file_open(st: State) -> None:
-    """Bouton FILE : le dossier du projet ouvert, ce projet choisi (disque debranche : les lieux)."""
-    st.file_dir = st.project_dir or PROJECTS_DIR
+    """Bouton FILE. RC4b2f : comme l'appli : la 1re fois, les lieux (disques, dossiers) ; ensuite le
+    dernier dossier montre (avant : le dossier du pilote, sans aucun autre dossier a voir)."""
     st.file_ask = None
     st.file_sel = 0
-    if st.project_dir and not st.project_dir.is_dir():
+    if st.file_dir is not None and not st.file_dir.is_dir():   # disque debranche
         st.file_dir = None
     file_refresh(st, opened_folder(st))
 
@@ -6245,7 +6257,9 @@ def file_move(st: State, n: int) -> None:
 
 def file_enter(st: State) -> None:
     item = file_item(st)
-    if item and item[0] != 'project':
+    if item and item[0] == 'up':                     # RC4b2f : 1re ligne : dossier du dessus
+        file_back(st)
+    elif item and item[0] != 'project':
         st.file_dir, st.file_sel = item[2], 0
         file_refresh(st)
 
@@ -6385,10 +6399,9 @@ def draw_file(st: State, half: int) -> Image.Image:
                  else st.file_dir.name or str(st.file_dir))
         header(d, f'FILE  {short(place, 28)}', f'{n} project' + ('s' if n != 1 else ''), acc)
         if st.file_error:
-            d.text((12, 50), st.file_error, font=font(14), fill=(230, 90, 90))
-        elif not items:
-            d.text((12, 50), 'No project and no folder here.', font=font(16), fill='white')
-            d.text((12, 76), 'Button 5 (SAVE) saves the open project.', font=font(13), fill=(170, 170, 170))
+            d.text((12, 66), st.file_error, font=font(14), fill=(230, 90, 90))
+        elif all(it[0] == 'up' for it in items):
+            d.text((12, 66), 'No project and no folder here.', font=font(14), fill=(170, 170, 170))
         top = max(0, min(st.file_sel - 4, len(items) - 8))
         current = opened_folder(st)
         for k, (kind, label, p, info) in enumerate(items[top:top + 8]):
@@ -6397,6 +6410,10 @@ def draw_file(st: State, half: int) -> Image.Image:
             if chosen:
                 d.rectangle((4, y - 2, W - 4, y + 20), fill=shade(acc, 0.5))
             ink = 'white' if chosen else (190, 190, 190)
+            if kind == 'up':                         # RC4b2f : retour
+                d.text((16, y), '<', font=font(15), fill=ink)
+                d.text((38, y), 'Back (folder above, disks)', font=font(15), fill=ink)
+                continue
             if kind != 'project':                    # petit dossier dessine
                 d.rectangle((14, y + 3, 21, y + 6), fill=ink)
                 d.rectangle((14, y + 6, 30, y + 15), fill=ink)
@@ -6416,6 +6433,8 @@ def draw_file(st: State, half: int) -> Image.Image:
     labels = (('YES', 'NO', '', '') if st.file_ask else
               ('SAVE', 'COPY', 'DELETE', 'NAME') if shift else
               ('SAVE', 'OPEN' if (file_item(st) or ('project',))[0] != 'project' else 'LOAD', 'NEW', 'NAME'))
+    if labels[1] == 'OPEN' and file_item(st)[0] == 'up':
+        labels = ('SAVE', 'BACK', 'NEW', 'NAME')
     for k, label in enumerate(labels):
         if label:
             softkey(d, st, k, label, label == 'NAME' and st.name_edit is not None)
@@ -6638,7 +6657,9 @@ def draw_arranger(st: State, half: int) -> Image.Image:
         if i == playing_entry:
             d.text((146, y), '>', font=font(15), fill=(40, 220, 90))
         d.text((164, y), f'{i + 1:2d}', font=font(15), fill=ink)
-        d.text((220, y), fit_text(d, f"S{e['scene'] + 1:02d} {name}", font(15), 170), font=font(15), fill=ink)
+        label = f"S{e['scene'] + 1:02d} {name}"       # nom long : lettres un peu plus petites
+        size = 15 if d.textlength(label, font=font(15)) <= 172 else 13
+        d.text((220, y + (15 - size) / 2), fit_text(d, label, font(size), 178), font=font(size), fill=ink)
         d.text((402, y), f"x{e['repeats']:g}", font=font(15), fill=ink)
     for k, t in enumerate(['Length', 'Block', 'Scene', 'Repeats']):
         d.text((k * 120 + 60 - d.textlength(t, font=font(12)) / 2, 252), t, font=font(12), fill=(170, 170, 170))
@@ -6950,7 +6971,9 @@ BROWSER_MUSIC = Path.home() / 'Music'
 APP_PLIST_DIR = Path.home() / 'Library' / 'Preferences'                    # macOS
 APP_CONF_FILE = Path.home() / '.config' / 'Fuzzy Turtle Software' / 'DAW Pulses.conf'   # Linux / Pi
 # V6v3 : disques externes (macOS : /Volumes ; Linux / Pi : /media/<utilisateur>/..., /mnt/...)
-VOLUME_DIRS = (Path('/Volumes'), Path('/media'), Path('/mnt'))
+# RC4b2f : /run/media : Maschine+ (sa carte SD : /run/media/mmcblk0p1) et d'autres Linux
+VOLUME_DIRS = (Path('/Volumes'), Path('/media'), Path('/mnt'), Path('/run/media'))
+SD_CARD = 'mmcblk0p1'                        # carte SD de la Maschine+
 volume_is_mount = os.path.ismount
 
 
@@ -6969,7 +6992,7 @@ def external_disks() -> list:
                 if not e.is_dir() or e.resolve() == Path('/').resolve():
                     continue                           # « Macintosh HD » = le disque systeme
                 if volume_is_mount(e):
-                    found.append((e.name, e))
+                    found.append(('SD card' if e.name == SD_CARD else e.name, e))
                     continue
                 for sub in sorted(e.iterdir(), key=lambda x: x.name.lower()):   # /media/<utilisateur>/<disque>
                     if not sub.name.startswith('.') and sub.is_dir() and volume_is_mount(sub):
@@ -9167,7 +9190,8 @@ def draw_scene_grid(st: State, half: int) -> Image.Image:
     sc = st.scenes[si]
     on_scenes = st.grid_level == 'scene'            # V6y7 : ou est le cadre du 4D
     if half == 0:
-        header(d, f"GRID S{si + 1:02d} {st.scene_names[si] if sc else '(empty)'}",
+        header(d, ('' if len(st.scene_names[si]) > 8 else 'GRID ')
+               + f"S{si + 1:02d} {st.scene_names[si] if sc else '(empty)'}",
                'TURN: scene  CLICK: choose' if on_scenes else 'TURN/ENC: pattern  CLICK: in/out', acc)
     else:
         header(d, f'Bank {st.scene_bank + 1}/{PAT_BANKS}',
@@ -9286,6 +9310,26 @@ def name_target(st: State):
     return st.scene_names[t[1]], lambda v: st.scene_names.__setitem__(t[1], v)
 
 
+def name_limits(st: State) -> tuple:
+    """(longueur, lettres) du nom en cours de reglage (RC4b2f), comme DAW Pulses."""
+    kind = st.name_edit[0] if st.name_edit else ''
+    if kind == 'project':                            # DAW Pulses coupe et met en majuscules : pareil ici
+        return SHORT_NAME_LEN, PROJECT_CHARS
+    if kind == 'group':
+        return SHORT_NAME_LEN, NAME_CHARS.replace('/', '')
+    return NAME_LEN, NAME_CHARS
+
+
+def name_lines(text: str, width: int = 14) -> list:
+    """Nom sur 2 lignes s'il est long, coupe a un espace si possible (RC4b2f)."""
+    text = ' '.join(text.split())
+    if len(text) <= width:
+        return [text]
+    cut = text[:width + 1].rfind(' ')
+    cut = cut if cut > 0 else width
+    return [text[:cut].strip(), text[cut:].strip()[:width]]
+
+
 def name_knob(st: State, i: int, delta: int) -> None:
     """Editeur de nom (encodeurs sous l'ecran droit) : 5 position, 6 lettre, 7 noms tout prets."""
     target = name_target(st)
@@ -9295,18 +9339,22 @@ def name_knob(st: State, i: int, delta: int) -> None:
     if not n:
         return
     text, save = target
-    chars = list(text.ljust(NAME_LEN))
+    size, letters = name_limits(st)
+    chars = list(text.ljust(size))
     names_knob = 7 if st.name_edit[0] == 'project' else 6     # projet : noms sur l'encodeur 8
     if i in (6, 7) and i != names_knob:
         return
     if i == 4:
-        st.name_pos = max(0, min(NAME_LEN - 1, st.name_pos + n))
+        st.name_pos = max(0, min(size - 1, st.name_pos + n))
     elif i == 5:
-        k = NAME_CHARS.find(chars[st.name_pos])
-        chars[st.name_pos] = NAME_CHARS[(max(k, 0) + n) % len(NAME_CHARS)]
+        if 'shift' in st.held and letters != PROJECT_CHARS:   # RC4b2f : Shift : a droite minuscule, a gauche majuscule
+            chars[st.name_pos] = chars[st.name_pos].lower() if n > 0 else chars[st.name_pos].upper()
+        else:
+            k = letters.find(chars[st.name_pos])
+            chars[st.name_pos] = letters[(max(k, 0) + n) % len(letters)]
         save(''.join(chars).rstrip())
     else:
-        k = NAME_PRESETS.index(text) if text in NAME_PRESETS else 0
+        k = NAME_PRESETS.index(text.upper()) if text.upper() in NAME_PRESETS else 0
         save(NAME_PRESETS[(k + n) % len(NAME_PRESETS)])
         st.name_pos = 0
 
@@ -9322,14 +9370,19 @@ def name_overlay(st: State, d: ImageDraw.ImageDraw) -> None:
             else f'Group {t[1]}' if t[0] == 'group' else f'Scene {t[1] + 1:02d}')
     d.rectangle((20, 40, 460, 230), fill=(15, 15, 20), outline=acc, width=3)
     d.text((40, 50), f'NAME  {what}', font=font(16), fill=acc)
-    text = target[0].ljust(NAME_LEN)
-    for k, ch in enumerate(text[:NAME_LEN]):         # RC4b2e : nom plus long (DAW Pulses) : le debut
-        x = 60 + k * 46
-        d.rectangle((x, 90, x + 40, 140), fill=acc if k == st.name_pos else (30, 30, 40))
-        d.text((x + 20 - d.textlength(ch, font=font(30)) / 2, 96), ch, font=font(30),
+    size, letters = name_limits(st)
+    text = target[0].ljust(size)
+    step, box, big = (46, 40, 30) if size <= 8 else (27, 24, 20)
+    left = 60 if size <= 8 else 24
+    for k, ch in enumerate(text[:size]):
+        x = left + k * step
+        d.rectangle((x, 90, x + box, 140), fill=acc if k == st.name_pos else (30, 30, 40))
+        d.text((x + box / 2 - d.textlength(ch, font=font(big)) / 2, 96 if size <= 8 else 102), ch, font=font(big),
                fill='black' if k == st.name_pos else 'white')
     d.text((40, 160), 'Encoders below: position / letter / ready names', font=font(13), fill=(180, 180, 180))
-    d.text((40, 184), 'Press the same button again: done', font=font(13), fill=acc)
+    if letters != PROJECT_CHARS:
+        d.text((40, 180), 'Shift + Letter: right = a, left = A', font=font(13), fill=(180, 180, 180))
+    d.text((40, 202), 'Press the same button again: done', font=font(13), fill=acc)
     d.rectangle((0, 248, W, H), fill=(15, 15, 20))
     labels = (('Position', 'Letter', '', 'Names') if st.name_edit[0] == 'project'
               else ('Position', 'Letter', 'Names'))

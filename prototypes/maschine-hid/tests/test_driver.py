@@ -230,16 +230,15 @@ class DriverTest(unittest.TestCase):
         drv, app, disk = self._file_setup()
         st = self.st
         st.saved_text = m.project_text(st)
-        press(st, 'file')
-        self.assertEqual([it[1] for it in st.file_items], ['HERE'])
-        press(st, 'nav_left')
+        press(st, 'file')                                      # RC4b2f : les lieux d'abord, disques compris
         self.assertEqual([it[1] for it in st.file_items],
                          ['GIG 1', 'Driver projects', 'DAW Pulses projects', 'LIVE', 'My folders'])
         self._choose('LIVE')
         press(st, 'nav_right')
         self._choose('Sets')
         press(st, 'screen_6')                                  # LOAD sur un dossier : on y entre
-        self.assertEqual([(it[0], it[1]) for it in st.file_items], [('project', 'GIG 1'), ('dir', 'Deep')])
+        self.assertEqual([(it[0], it[1]) for it in st.file_items], [('up', ''), ('project', 'GIG 1'), ('dir', 'Deep')])
+        self.assertEqual(m.file_item(st)[1], 'GIG 1')
         press(st, 'nav_right')                                 # 4D sur un projet : rien (LOAD l'ouvre)
         self.assertNotEqual(st.bpm, 102)
         press(st, 'screen_6')
@@ -248,6 +247,14 @@ class DriverTest(unittest.TestCase):
         self.st.held.add('shift'); press(st, 'file'); self.st.held.discard('shift')
         self.assertEqual(json.loads((disk / 'Sets' / 'GIG 1.fuzzy' / 'project.json').read_text())['bpm'], 90)
         self.assertEqual(sorted(p.name for p in drv.iterdir()), ['HERE.fuzzy'])
+        press(st, 'file'); press(st, 'file')                   # RC4b2f : FILE revient au dernier dossier
+        self.assertEqual((st.file_dir, m.file_item(st)[1]), (disk / 'Sets', 'GIG 1'))
+        m.handle(st, ('jog', -1))                              # 1re ligne « retour » : LOAD remonte
+        self.assertEqual(m.file_item(st)[0], 'up')
+        self.assertIn('BACK', self.drawn_texts(lambda s: m.draw_file(s, 1), st))
+        press(st, 'screen_6')
+        self.assertEqual(m.file_item(st)[1], 'Sets')
+        press(st, 'nav_right')
         press(st, 'nav_left')                                  # remonter : le dossier quitte reste choisi
         self.assertEqual(m.file_item(st)[1], 'Sets')
         press(st, 'nav_left')
@@ -304,6 +311,42 @@ class DriverTest(unittest.TestCase):
         m.open_last_project(st3)
         self.assertIsNone(st3.project_dir)
         self.assertIn('not found', st3.toast[0])
+
+    # ---- RC4b2f : noms comme DAW Pulses, carte SD de la Maschine+
+    def test_rc4b2f_names(self):
+        st = self.st
+        st.name_edit, st.name_pos = ('pattern', 'A', 0), 0
+        self.assertEqual(m.name_limits(st)[0], 16)
+        st.patterns['A'][0]['name'] = 'Refrain explosif'
+        m.handle(st, ('knob', 5, 40 * 15))                     # 16e lettre
+        self.assertEqual(st.name_pos, 15)
+        m.handle(st, ('knob', 6, 25))
+        self.assertEqual(st.patterns['A'][0]['name'], 'Refrain explosig')   # rien n'est coupe
+        st.held.add('shift')
+        m.handle(st, ('knob', 6, -25))
+        self.assertEqual(st.patterns['A'][0]['name'], 'Refrain explosiG')
+        m.handle(st, ('knob', 6, 25))
+        st.held.discard('shift')
+        self.assertEqual(st.patterns['A'][0]['name'], 'Refrain explosig')
+        st.name_edit = ('group', 'A')
+        self.assertEqual(m.name_limits(st)[0], 8)
+        self.assertNotIn('/', m.name_limits(st)[1])
+        st.name_edit = ('project',)                            # DAW Pulses : 8 majuscules
+        self.assertEqual(m.name_limits(st), (8, m.PROJECT_CHARS))
+        self.assertEqual(m.name_lines('Refrain explosif'), ['Refrain', 'explosif'])
+        self.assertEqual(m.name_lines('ABCDEFGHIJKLMNOP'), ['ABCDEFGHIJKLMN', 'OP'])
+        self.assertEqual(m.name_lines('INTRO'), ['INTRO'])
+
+    def test_rc4b2f_sd_card(self):
+        real = m.VOLUME_DIRS, m.volume_is_mount
+        base = self.tmp / 'media'
+        (base / 'mmcblk0p1').mkdir(parents=True)
+        (base / 'sda1').mkdir()
+        m.VOLUME_DIRS, m.volume_is_mount = (base,), lambda p: True
+        try:
+            self.assertEqual([n for n, _p in m.external_disks()], ['SD card', 'sda1'])
+        finally:
+            m.VOLUME_DIRS, m.volume_is_mount = real
 
     # ---- V6s3 : vitesses
     def test_rates_start_with_half(self):
@@ -3356,9 +3399,9 @@ class DriverTest(unittest.TestCase):
         m.handle(st, ('pad_off', 3))
         m.handle(st, ('button', 'duplicate', False))
         self.assertEqual(st.patterns[g][2]['name'], 'INTRO #3')
-        self.assertEqual(m.pattern_copy_name(st, g, 'VERSE1', 0, 9), 'VERSE1#2')     # 8 lettres : sans espace
-        self.assertEqual(m.pattern_copy_name(st, g, 'VERSE12', 0, 9), 'VERSE1#2')    # 9 : nom coupe
-        self.assertEqual(m.pattern_copy_name(st, g, 'BRIDGE12', 0, 9), 'BRIDGE#2')   # coupe le nom
+        self.assertEqual(m.pattern_copy_name(st, g, 'VERSE1', 0, 9), 'VERSE1 #2')
+        self.assertEqual(m.pattern_copy_name(st, g, 'ABCDEFGHIJKLMN', 0, 9), 'ABCDEFGHIJKLMN#2')   # 16 lettres (RC4b2f) : sans espace
+        self.assertEqual(m.pattern_copy_name(st, g, 'ABCDEFGHIJKLMNOP', 0, 9), 'ABCDEFGHIJKLMN#2')   # coupe le nom
         self.assertEqual(m.pattern_copy_name(st, g, '', 4, 9), 'P5 #2')            # sans nom
         st.patterns[g][3] = m.new_pattern(16)              # Shift + pad 11 / 12 : copier / coller
         st.pat_index[g] = 2

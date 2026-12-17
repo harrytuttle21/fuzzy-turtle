@@ -68,7 +68,7 @@ QList<MainWindow::FileItem> MainWindow::filePlaces() const
             add (FileProject, QFileInfo (QFileInfo (file).absolutePath()).completeBaseName(), QFileInfo (file).absolutePath(), "recent");
     add (FilePlace, "Projects folder", projectsDir(), "folder");
     for (const QString& d : diskList())
-        add (FilePlace, QDir (d).dirName(), d, "disk");
+        add (FilePlace, QDir (d).dirName() == "mmcblk0p1" ? QString ("SD card") : QDir (d).dirName(), d, "disk");   // RC4b2f : carte SD de la Maschine+
     add (FilePlace, "Driver projects", Project::repoDir(), "folder");
     add (FilePlace, "My folders", QDir::homePath(), "folder");
     return out;
