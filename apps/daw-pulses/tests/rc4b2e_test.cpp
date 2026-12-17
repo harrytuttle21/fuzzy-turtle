@@ -68,8 +68,8 @@ int main (int argc, char** argv)
     choose (*w, "Sets");
     ft::press (*w, "screen_6");
     ft::check (names (*w) == QStringList { "GIG", "Vieux" } && fileName (*w) == "GIG", "LOAD sur un dossier : on y entre, projets d'abord");
-    ft::press (*w, "nav_click");
-    ft::check (w->maschineMode == MainWindow::ModeFile && w->bpmBox->value() != 102, "clic sur un projet : rien");
+    ft::press (*w, "nav_right");
+    ft::check (w->maschineMode == MainWindow::ModeFile && w->bpmBox->value() != 102, "4D a droite sur un projet : rien");
     const int sound = w->state.sound;
     w->soundKnob (1, 12);
     ft::check (fileName (*w) == "Vieux" && w->state.sound == sound, "encodeur 1 : choisir");
@@ -93,7 +93,9 @@ int main (int argc, char** argv)
 
     ft::section ("2. Ouvrir un projet");
     choose (*w, "GIG");
-    ft::press (*w, "screen_6", 200);
+    ft::press (*w, "nav_click", 200);                // RC4b2g : clic 4D = LOAD
+    ft::press (*w, "nav_click");                     // double clic : le 2e ne fait rien
+    ft::check (! w->project.modified (w->sequencer, w->state, w->bpmBox->value()), "double clic : aucune note ajoutee");
     ft::check (w->bpmBox->value() == 102 && w->project.file == gig + "/project.json" && w->maschineMode == MainWindow::ModeNone,
                "LOAD : le projet du disque est ouvert, retour a l'ecran normal");
     w->bpmBox->setValue (90);
@@ -105,6 +107,7 @@ int main (int argc, char** argv)
     ft::check (w->fileAsk == one && w->bpmBox->value() == 90, "pas enregistre : question, rien n'est ouvert");
     ft::screens (*w).save ("/tmp/rc4b2e_ask.png");
     ft::press (*w, "nav_left");
+    ft::press (*w, "nav_click");
     ft::press (*w, "screen_7");
     ft::check (w->fileAsk == one && w->fileDir == projects, "pendant la question : seuls 5, 6 et 8 repondent");
     ft::press (*w, "screen_6");

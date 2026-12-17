@@ -732,6 +732,7 @@ private:
     QString fileDir, fileError, fileAsk;             // dossier montre (vide : les lieux), erreur, projet a ouvrir apres la question
     QList<FileItem> fileItems;
     int fileSel = 0, fileKnobAcc = 0;
+    qint64 fileLoadedMs = 0;                         // RC4b2g : un double clic 4D n'ajoute pas de note au projet ouvert
     QList<FileItem> filePlaces() const;
     void fileRefresh (const QString& select = {});
     void fileMove (int n);

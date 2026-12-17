@@ -241,7 +241,9 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(m.file_item(st)[1], 'GIG 1')
         press(st, 'nav_right')                                 # 4D sur un projet : rien (LOAD l'ouvre)
         self.assertNotEqual(st.bpm, 102)
-        press(st, 'screen_6')
+        st.held.add('shift'); press(st, 'nav_click'); st.held.discard('shift')   # RC4b2g : pas de COPY par erreur
+        self.assertEqual(len(st.file_items), 3)
+        press(st, 'nav_click')                                 # RC4b2g : clic 4D = LOAD
         self.assertEqual((st.bpm, st.project_name), (102, 'GIG 1'))
         st.bpm = 90                                            # SAVE : la ou il a ete ouvert
         self.st.held.add('shift'); press(st, 'file'); self.st.held.discard('shift')
@@ -264,6 +266,8 @@ class DriverTest(unittest.TestCase):
         st.bpm = 91                                            # non enregistre : question
         press(st, 'screen_6')
         self.assertEqual(st.file_ask[0], 'LOAD')
+        press(st, 'nav_click')                                 # RC4b2g : 2e clic : ne repond pas YES
+        self.assertTrue(st.file_ask)
         press(st, 'screen_7')                                  # sans nom a l'ecran : rien
         self.assertTrue(st.file_ask)
         press(st, 'screen_5')

@@ -1,7 +1,7 @@
 // Fuzzy John DAW Pulses — fenetre principale : mode FILE de la Maschine (RC4b2e, choix 2 du 17/12) : ouvrir un
 // projet sans toucher l'ordinateur. Ecran gauche : les lieux (projets recents, dossier Projects, disques externes,
 // dossier personnel), puis le contenu d'un dossier ; ecran droit : le projet ouvert et les boutons.
-// 4D tourne / encodeur 1 : choisir ; 4D droite ou clic : entrer ; 4D gauche ou < : remonter ; Shift + < : les lieux.
+// 4D tourne / encodeur 1 : choisir ; clic : LOAD (RC4b2g) ; 4D droite : entrer ; 4D gauche ou < : remonter ; Shift + < : les lieux.
 // Shift + FILE : enregistrer. Memes gestes que le pilote (mk3_live.py). Licence : GPLv3.
 #include "maschine_draw.h"
 #include <QStorageInfo>
@@ -187,6 +187,7 @@ void MainWindow::fileLoad (const QString& folder)
         return;
     }
     setMaschineMode (ModeNone, true);
+    fileLoadedMs = QDateTime::currentMSecsSinceEpoch();
     const int missing = (int) missingFiles().size();
     toast ("LOADED: " + plain (project.name) + (missing > 0 ? QString ("  (%1 file%2 missing)").arg (missing).arg (missing > 1 ? "s" : "") : QString()));
     if (missing > 0)                                 // la liste s'ouvre sur l'ordinateur, sans bloquer
@@ -213,7 +214,9 @@ bool MainWindow::fileModeButton (const QString& name)
     }
     else if (name == "nav_up" || name == "nav_down")
         fileMove (name == "nav_down" ? 1 : -1);
-    else if (name == "nav_right" || name == "nav_click")   // sur un projet : rien (LOAD l'ouvre)
+    else if (name == "nav_click")                    // RC4b2g : clic = LOAD (la question, elle, ignore le clic)
+        return fileModeButton ("screen_6");
+    else if (name == "nav_right")                    // sur un projet : rien
         fileEnter();
     else if (name == "nav_left" || name == "nav_prev")
         fileBack (name == "nav_prev" && maschineShift);
@@ -297,7 +300,7 @@ void MainWindow::paintFileLeft (fc::Canvas& c, const QColor& acc) const
         const std::string info = item.info.toStdString();
         c.text (468 - fc::Canvas::textWidth (info), y + 1, info, soft);
     }
-    c.text (8, 234, "Encoder 1 / 4D wheel: choose. 4D right: open the folder", kSoft);
+    c.text (8, 234, "4D wheel / encoder 1: choose. 4D click: LOAD / open", kSoft);
     c.text (8, 252, "4D left or < : folder above. Shift + < : places, disks", kSoft);
 }
 

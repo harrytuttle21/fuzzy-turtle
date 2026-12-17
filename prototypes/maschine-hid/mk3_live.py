@@ -53,7 +53,7 @@ Modes, comme sur Maschine :
                 confirmer : SAVE sur un autre projet du meme nom (overwrite), LOAD / NEW non
                 enregistre, DELETE. Shift + FILE = enregistrer tout de suite. En quittant, le projet est
                 enregistre (l'ancienne version reste en project.bak.json) ; au demarrage, le
-                dernier projet est rouvert. FILE montre d'abord les lieux (disques compris). Dossiers : 4D a droite (ou clic, ou LOAD) = entrer, 4D a
+                dernier projet est rouvert. FILE montre d'abord les lieux (disques compris). Dossiers : clic 4D = LOAD (projet ou dossier), 4D a droite = entrer, 4D a
                 gauche ou < = remonter, Shift + < = les lieux (projets du pilote, projets de DAW Pulses,
                 disques externes, dossier personnel, projets recents de DAW Pulses). SAVE enregistre
                 la ou le projet a ete ouvert ; NEW dans le dossier du pilote
@@ -6288,8 +6288,11 @@ def file_nav(st: State, name: str) -> None:
         return
     if name in ('nav_up', 'nav_down'):
         file_move(st, 1 if name == 'nav_down' else -1)
-    elif name in ('nav_right', 'nav_click'):
+    elif name == 'nav_right':
         file_enter(st)
+    elif name == 'nav_click':                        # RC4b2g : clic = LOAD (Shift + clic : rien, pas COPY)
+        if 'shift' not in st.held:
+            file_button(st, 'screen_6')
     else:
         file_back(st, places=name == 'nav_prev' and 'shift' in st.held)
 
@@ -6422,7 +6425,7 @@ def draw_file(st: State, half: int) -> Image.Image:
             d.text((38, y), short(label, 36), font=font(15), fill=ink)
             if info:
                 d.text((W - 12 - d.textlength(info, font=font(12)), y + 2), info, font=font(12), fill=ink)
-        d.text((10, 232), 'Encoder 1 / 4D wheel: choose.  4D right: open the folder',
+        d.text((10, 232), '4D wheel / encoder 1: choose.  4D click: LOAD / open',
                font=font(12), fill=(170, 170, 170))
         d.text((10, 250), '4D left or < : folder above.  Shift + < : places, disks',
                font=font(12), fill=(170, 170, 170))

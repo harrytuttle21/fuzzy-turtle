@@ -50,7 +50,7 @@ QString MainWindow::howToText() const
         "<ul><li>Press <b>FILE</b>: the left screen lists the recent projects, the Projects folder, the external disks "
         "and your own folders.</li>"
         "<li>Turn the <b>4D wheel</b> (or encoder 1) to choose. Push it <b>right</b> to open a folder, <b>left</b> to go back up.</li>"
-        "<li><b>LOAD</b> (button 6) opens the project: the music stops. If the open project is not saved, "
+        "<li><b>LOAD</b> (button 6), or a <b>click</b> on the 4D wheel, opens the project: the music stops. If the open project is not saved, "
         "the Maschine asks first.</li>"
         "<li><b>Shift + FILE</b> saves the project, from any mode.</li></ul>"
         "<h3>Default, Live and Mix views</h3>"

@@ -189,6 +189,8 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     }
     if (name == "erase")                             // V6d1 : tenu, pour SHIFT + ERASE + groupe
         eraseHeld = down;
+    if (name == "nav_click" && down && maschineMode == ModeNone && QDateTime::currentMSecsSinceEpoch() - fileLoadedMs < 700)
+        return;                                      // RC4b2g : double clic sur un projet dans FILE
     if (name == "file")                              // RC4b2e : FILE : ouvrir un projet ; Shift + FILE : enregistrer
     {
         if (down)
