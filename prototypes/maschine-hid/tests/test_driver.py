@@ -352,6 +352,21 @@ class DriverTest(unittest.TestCase):
         finally:
             m.VOLUME_DIRS, m.volume_is_mount = real
 
+    def test_rc4b2h_font_loaded_once(self):
+        """Police gardee en memoire (avant : relue sur le disque a chaque texte dessine)."""
+        calls = []
+        import mk3_screens
+        m.draw_left(self.st), m.draw_right(self.st)
+        real = mk3_screens.ImageFont.truetype
+        mk3_screens.ImageFont.truetype = lambda *a, **k: calls.append(a) or real(*a, **k)
+        try:
+            for _ in range(3):
+                m.draw_left(self.st), m.draw_right(self.st)
+        finally:
+            mk3_screens.ImageFont.truetype = real
+        self.assertEqual(calls, [])
+        self.assertIs(m.font(16), mk3_screens.font(16))
+
     # ---- V6s3 : vitesses
     def test_rates_start_with_half(self):
         names = [r[0] for r in m.NR_RATES]

@@ -22,6 +22,7 @@ Prerequis : pip install pillow ; libusb (MacPorts : sudo port install libusb) ;
 quitter les logiciels Native Instruments (Maschine, NI Hardware Agent).
 """
 from __future__ import annotations
+import functools
 import argparse, ctypes as C, ctypes.util, os, struct, sys, time
 
 from PIL import Image, ImageChops, ImageDraw, ImageFont
@@ -183,7 +184,8 @@ class Preview:
 
 
 # --- Dessin ------------------------------------------------------------------
-def font(size: int):
+@functools.lru_cache(maxsize=None)                # RC4b2h : une seule fois par taille (avant : a chaque texte,
+def font(size: int):                             # recherchee sur le disque : 50-100 ms par image)
     for name in ('Menlo.ttc', '/System/Library/Fonts/Menlo.ttc',
                  'DejaVuSansMono.ttf', '/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf'):
         try:
