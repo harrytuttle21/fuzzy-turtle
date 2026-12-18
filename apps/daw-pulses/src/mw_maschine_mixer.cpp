@@ -40,7 +40,9 @@ void MainWindow::mixerPressed()
 
 void MainWindow::mixerShowView()
 {
-    // La vue de l'ordinateur suit : Mixer (groupes) ou Mix Sounds (sons)
+    // La vue de l'ordinateur suit : Mixer (groupes) ou Mix Sounds (sons) ; RC5e : sauf reglage No
+    if (! viewFollowsMaschine())
+        return;
     QDockWidget* dock = mixerGroups() ? mixerDock : soundMixDock;
     dock->show();
     dock->raise();

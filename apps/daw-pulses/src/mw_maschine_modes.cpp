@@ -3,6 +3,8 @@
 // groupe, ou les 16 scenes de la banque ; ecran gauche : la liste ; ecran droit : le detail.
 // Tenir PATTERN ou SCENE + pad marche toujours, sans ouvrir le mode (mw_maschine.cpp). Licence : GPLv3.
 #include "maschine_draw.h"
+#include <QComboBox>
+#include <QSettings>
 
 using namespace maschinedraw;
 
@@ -55,7 +57,7 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             }
             else
             {
-                showLeftTab (5);
+                maschineShowTab (5);
                 trackerSyncCursor();                 // RC5d : plus de message : la legende TRACKER s'allume
             }
             refreshMaschine();
@@ -76,13 +78,13 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
         if (before == ModeNone || before == ModeFile || before == ModeNotes)
             viewBefore = now == view ? -1 : now;
         if (now != view)
-            showLeftTab (view);
+            maschineShowTab (view);
         toast (mode == ModePattern ? "PATTERN MODE" : "SCENE MODE");
     }
     else if (! keepView && (before == ModeMixer || before == ModeTracker) && viewBefore >= 0)
-        showLeftTab (std::exchange (viewBefore, -1));
+        maschineShowTab (std::exchange (viewBefore, -1));
     else if (! keepView && before != ModeMixer && before != ModeTracker && before != ModeNone && before != ModeFile && before != ModeNotes && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
-        showLeftTab (std::exchange (viewBefore, -1));
+        maschineShowTab (std::exchange (viewBefore, -1));
     refreshMaschine();
 }
 
@@ -860,4 +862,28 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
         c.fillRect (0, 244, 480, 28, fc::Rgb { 30, 30, 38 });
         c.text (8, 250, toastText.left (58).toStdString(), rgb (acc));
     }
+}
+
+// RC5e : reglage « Computer view follows the Maschine » ---------------------------------------------
+bool MainWindow::viewFollowsMaschine()
+{
+    return QSettings().value ("maschine/viewFollows", true).toBool();
+}
+
+void MainWindow::setViewFollowsMaschine (bool on)
+{
+    if (! on && viewFollowsMaschine())
+        arrangerOn = arrangerMode;                   // la Maschine garde son mode ARRANGER du moment
+    QSettings().setValue ("maschine/viewFollows", on);
+    if (! on)
+        viewBefore = -1;                             // rien a remettre sur l'ordinateur
+    if (viewFollowsCombo && viewFollowsCombo->currentIndex() != (on ? 0 : 1))
+        viewFollowsCombo->setCurrentIndex (on ? 0 : 1);
+    refreshMaschine();
+}
+
+void MainWindow::maschineShowTab (int index)
+{
+    if (index >= 0 && viewFollowsMaschine())
+        showLeftTab (index);
 }

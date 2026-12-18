@@ -57,7 +57,8 @@ void MainWindow::paintKeyboardScreen (fc::Canvas& left, const QColor& acc) const
 
 void MainWindow::refreshMaschine()
 {
-    arrangerMode = songView && ! songView->visibleRegion().isEmpty();   // la vue Song est devant
+    arrangerMode = viewFollowsMaschine() ? songView && ! songView->visibleRegion().isEmpty()   // la vue Song est devant
+                                         : arrangerOn;   // RC5e : reglage No : le bouton ARRANGER seul
     gridOnScreen = gridShown();                      // Scene Grid devant : PATTERN / SCENE + pad la modifient
     if (! maschine)
         return;
@@ -267,8 +268,21 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         return;
     if (name == "arranger")                          // ARRANGER : vue Song (2e appui : retour)
     {
-        if (down)
+        if (! down)
+            return;
+        if (maschine->property ("shiftHeld").toBool())   // RC5e : Shift + ARRANGER : l'ordinateur suit ou non
+        {
+            setViewFollowsMaschine (! viewFollowsMaschine());
+            toast (viewFollowsMaschine() ? "VIEW FOLLOWS ON" : "VIEW FOLLOWS OFF");
+        }
+        else if (viewFollowsMaschine())
             toggleView (7, "SONG");
+        else
+        {
+            arrangerOn = ! arrangerOn;               // RC5e : la Maschine seule, l'ordinateur ne bouge pas
+            toast (arrangerOn ? "ARRANGER" : "ARRANGER OFF");
+            refreshMaschine();
+        }
         return;
     }
     if (down && arrangerMode && maschineMode == ModeNone && arrangerButton (name))   // vue Song : ERASE, DUPLICATE, ecrans 3/5/6/7...
@@ -505,12 +519,12 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     else if (name == "nav_left" || name == "nav_right")   // case du pattern : ligne (Shift = piste)
     {
         const int step = name == "nav_right" ? 1 : -1;
-        showLeftTab (1);
+        maschineShowTab (1);
         shift ? patternView->moveCursor (0, step) : patternView->moveCursor (step, 0);
     }
     else if (name == "nav_click")                    // appui molette : la note du son choisi (mode EDIT)
     {
-        showLeftTab (1);
+        maschineShowTab (1);
         if (editMode)
             addNoteAtCursor();
         else
@@ -741,7 +755,7 @@ void MainWindow::shiftPad (int pad)
     if (maschineMode == ModeTracker)                 // RC5t : sur la piste choisie, l'onglet Tracker reste devant
         trackerSyncCursor();
     else
-        showLeftTab (1);
+        maschineShowTab (1);
     const seq::Pattern p = sequencer.pattern (state.group);
     QList<QPoint> targets = patternView->selection();
     if (twice || targets.isEmpty())
@@ -955,7 +969,8 @@ void MainWindow::setupMaschine()
         l.setButton ("mute", muteHeld ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("solo", soloHeld ? fc::Shade::Bright : fc::Shade::Dim);
         // Vues de l'app et nouveautes : vif = la vue affichee
-        auto shown = [] (QWidget* w) { return w && ! w->visibleRegion().isEmpty(); };
+        const bool follows = viewFollowsMaschine();   // RC5e : No : les voyants suivent la Maschine, pas l'ordinateur
+        auto shown = [follows] (QWidget* w) { return follows && w && ! w->visibleRegion().isEmpty(); };
         l.setButton ("pattern", patternHeld || shown (patternView) ? fc::Shade::Bright : fc::Shade::Dim);
         {
             bool anyScene = false;                   // SCENE : vif tenu ou scene en cours, doux s'il y en a
@@ -965,8 +980,8 @@ void MainWindow::setupMaschine()
                                   : anyScene ? fc::Shade::Dim : fc::Shade::Off);
         }
         l.setButton ("swing", state.swing.load() > 0 ? fc::Shade::Bright : fc::Shade::Dim);
-        l.setButton ("arranger", shown (songView) || sequencer.songMode() ? fc::Shade::Bright : fc::Shade::Dim);
-        l.setButton ("events", shown (pianoRoll) ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("arranger", arrangerMode || sequencer.songMode() ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("events", pianoRoll && ! pianoRoll->visibleRegion().isEmpty() ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("mixer", shown (mixer) ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("keyboard", padKeyboard && ! padChords ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("chords", padChords ? fc::Shade::Bright : fc::Shade::Dim);

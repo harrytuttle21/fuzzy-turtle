@@ -109,6 +109,17 @@ QWidget* MainWindow::prefGeneral()
     notesOn->setMinimumWidth (notesOn->sizeHint().width());
     connect (notesOn, &QComboBox::activated, page, [notesOn] { QSettings().setValue ("notes/showOn", notesOn->currentIndex()); });
     form->addRow (tr ("Show notes on"), notesOn);
+    // RC5e : la vue de l'ordinateur suit les modes de la Maschine (Shift + ARRANGER change aussi ce reglage)
+    auto* follows = viewFollowsCombo = new QComboBox;
+    follows->setObjectName ("viewFollowsMaschine");
+    follows->addItems ({ tr ("Yes"), tr ("No") });
+    follows->setCurrentIndex (viewFollowsMaschine() ? 0 : 1);
+    follows->setMinimumWidth (follows->sizeHint().width());
+    follows->setToolTip (tr ("No: PATTERN, SCENE, MIXER, TRACKER, ARRANGER and the jog wheel change the Maschine screens only;\n"
+                             "the computer keeps its view (Shift + ARRANGER switches this setting)"));
+    connect (follows, &QComboBox::activated, page, [this] (int i) { setViewFollowsMaschine (i == 0); });
+    connect (follows, &QObject::destroyed, this, [this] { viewFollowsCombo = nullptr; });
+    form->addRow (tr ("Computer view follows the Maschine"), follows);
     return page;
 }
 

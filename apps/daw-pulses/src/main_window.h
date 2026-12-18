@@ -818,6 +818,13 @@ private:
     class QPushButton* trackerFollowButton = nullptr;
     class QPushButton* songFollowButton = nullptr;
     int multiMasterSent = -1;
+    // RC5e : reglage « Computer view follows the Maschine » (Settings > General, Shift + ARRANGER) ; avec No,
+    // la Maschine change ses ecrans mais plus l'onglet de l'ordinateur, et ARRANGER a son propre etat
+    static bool viewFollowsMaschine();
+    void setViewFollowsMaschine (bool on);
+    void maschineShowTab (int index);                // showLeftTab, seulement si l'ordinateur suit
+    bool arrangerOn = false;                         // mode ARRANGER de la Maschine (reglage No)
+    class QComboBox* viewFollowsCombo = nullptr;
     // RC5d2 : Shift + MUTE tenu : Multi Audio en Mute ; MUTE relache : chaque piste retrouve son Mute d'avant
     bool multiKillHeld = false;
     QList<bool> multiMuteBefore;
