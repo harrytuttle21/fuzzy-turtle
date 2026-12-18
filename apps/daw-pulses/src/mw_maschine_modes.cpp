@@ -13,7 +13,7 @@ const QString kNameChars = QStringLiteral (" ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghi
 const QStringList kReadyNames { "", "INTRO", "VERSE", "CHORUS", "BRIDGE", "BUILD", "DROP", "BREAK", "FILL", "OUTRO", "MAIN", "VAR",
                                 "DRUMS", "PERC", "BASS", "GUIT", "VOX", "SYNTH", "KEYS", "PIANO", "PAD", "LEAD", "STRINGS", "BRASS",
                                 "FX", "SAMPLE", "LOOP" };
-constexpr int kGroupNameLength = 8;
+constexpr int kGroupNameLength = session::kGroupLabelMax;   // RC5a : 16 (avant : 8)
 
 // « SCENE 01 Dm Bb » ; View > Names Only : « SCENE Dm Bb » (RC4b2d)
 QString titleOf (const char* what, int index, const QString& name)
@@ -40,6 +40,15 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             noteRepeat->menu = false;
             refreshRepeatButton();
         }
+        if (mode == ModeMixer)                       // RC5a : Mixer ou Mix Sounds de l'ordinateur ; 2e appui : retour
+        {
+            if (before == ModeNone || before == ModeFile || before == ModeNotes)
+                viewBefore = currentView() == 0 ? -1 : currentView();
+            mixerShowView();
+            toast (mixerGroups() ? "MIXER GROUPS" : "MIXER SOUNDS");
+            refreshMaschine();
+            return;
+        }
         if (mode == ModeFile || mode == ModeNotes)   // RC4b2e, RC4b4 : la vue de l'appli ne change pas
         {
             viewBefore = -1;
@@ -58,7 +67,9 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             showLeftTab (view);
         toast (mode == ModePattern ? "PATTERN MODE" : "SCENE MODE");
     }
-    else if (! keepView && before != ModeNone && before != ModeFile && before != ModeNotes && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
+    else if (! keepView && before == ModeMixer && viewBefore >= 0)
+        showLeftTab (std::exchange (viewBefore, -1));
+    else if (! keepView && before != ModeMixer && before != ModeNone && before != ModeFile && before != ModeNotes && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
         showLeftTab (std::exchange (viewBefore, -1));
     refreshMaschine();
 }
@@ -405,6 +416,8 @@ bool MainWindow::modeButton (const QString& name)
         return true;
     if (maschineMode == ModeNotes && notesModeButton (name))   // RC4b4
         return true;
+    if (maschineMode == ModeMixer && mixerModeButton (name))   // RC5a
+        return true;
     const bool scenes = maschineMode == ModeScene;
     if (name == "nav_prev" || name == "nav_next")
     {
@@ -559,6 +572,11 @@ void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
         paintNotesLights (l);
         return;
     }
+    if (maschineMode == ModeMixer)                   // RC5a : pareil
+    {
+        paintMixerLights (l);
+        return;
+    }
     const int g = state.group;
     const bool scenes = maschineMode == ModeScene, white = modeBlinks() && modeBlink;
     for (int p = 1; p <= 16 && padsToo; ++p)
@@ -606,6 +624,11 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeFile)
     {
         paintFileLeft (c, acc);
+        return;
+    }
+    if (maschineMode == ModeMixer)
+    {
+        paintMixerHalf (c, acc, 0);
         return;
     }
     const bool scenes = maschineMode == ModeScene;
@@ -673,6 +696,11 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeNotes)
     {
         paintNotesRight (c, acc);
+        return;
+    }
+    if (maschineMode == ModeMixer)
+    {
+        paintMixerHalf (c, acc, 1);
         return;
     }
     const bool scenes = maschineMode == ModeScene;

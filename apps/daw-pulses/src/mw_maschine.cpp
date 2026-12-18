@@ -424,8 +424,8 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         else
             toast ("NO PLUGIN ON THIS SOUND");
     }
-    else if (name == "mixer")
-        toggleView (0, "MIXER");
+    else if (name == "mixer")                        // RC5a : le mixeur sur les ecrans (la vue de l'appli suit)
+        mixerPressed();
     else if (name == "variation")                    // nouveau tirage ; Shift = la fenetre Generate
         shift ? openGenerate() : quickVariation();
     else if (name == "sampling")                     // mode du son ; Shift = Edit Loop

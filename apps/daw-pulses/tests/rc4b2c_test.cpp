@@ -160,8 +160,8 @@ void names()
     ft::screens (*w).save ("rc4b2c_editeur.png");
     ft::press (*w, "screen_8");
     ft::press (*w, "screen_7");
-    w->nameKnob (4, 8 * 30);
-    ft::check (w->namePos == 7, "groupe : 8 places");
+    w->nameKnob (4, 16 * 30);
+    ft::check (w->namePos == 15, "groupe : 16 places (RC5a ; avant : 8)");
     w->nameKnob (4, -8 * 30);
     w->nameKnob (5, -8 * 2);                         // B -> A -> espace ; encore un : le dernier signe
     w->nameKnob (5, -8);

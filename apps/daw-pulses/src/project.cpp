@@ -692,7 +692,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
         state.groupPan[(size_t) g] = std::clamp (gd["pan"].toInt (64), 0, 127);
         state.padShift[(size_t) g] = std::clamp (gd["pad_shift"].toInt (0), -48, 48);   // lot 6
-        state.groupLabel[(size_t) g] = gd["name"].toString().trimmed().left (8);   // RC4b2c : minuscules gardees
+        state.groupLabel[(size_t) g] = gd["name"].toString().trimmed().left (session::kGroupLabelMax);   // RC5a : 16   // RC4b2c : minuscules gardees
         readFx (gd, "fx", state, g);                   // effets du groupe (V5b)
         const QJsonObject sounds = gd["sounds"].toObject();
         for (int s = 1; s <= 16; ++s)

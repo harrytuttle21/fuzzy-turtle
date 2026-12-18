@@ -730,7 +730,7 @@ private:
     void offerMissingFiles (bool asked);             // asked : demande par le menu (le dit si rien ne manque)
     QPointer<QDialog> missingDialog;
     // RC4a : modes PATTERN et SCENE de la Maschine (mw_maschine_modes.cpp)
-    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes };
+    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer };
     std::atomic<int> maschineMode { ModeNone };      // lu aussi par la tache des pads
     bool padMode() const { return maschineMode == ModePattern || maschineMode == ModeScene; }   // les pads sont des patterns / scenes
     void setMaschineMode (int mode, bool keepView = false);
@@ -773,6 +773,17 @@ private:
     void notesMove (int d);
     void paintNotesLights (fuzzy::control::Mk3Lights& l) const;
     void paintNotesRight (fuzzy::control::Canvas& c, const QColor& acc) const;
+    // RC5a (mw_maschine_mixer.cpp) : mode MIXER de la Maschine, comme le pilote
+    int mixShowGroups = -1, mixPage = 0;             // -1 : comme le mode des pads ; 0 sons, 1 groupes ; page 0 / 1
+    bool mixPan = false;                             // 4 PAN : les encodeurs reglent le pan
+    bool mixerGroups() const;
+    void mixerPressed();
+    void mixerShowView();
+    std::atomic<int>* mixerValue (int channel);
+    bool mixerKnob (int index, int delta);
+    bool mixerModeButton (const QString& name);
+    void paintMixerLights (fuzzy::control::Mk3Lights& l) const;
+    void paintMixerHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
     void maschinePad (int pad, int velocity, bool down);   // tache des pads : le mode, sinon playPad
     bool modeTakesPads() const;
     std::array<std::atomic<bool>, 17> modePadDown {}, modePadSkip {};   // pads pris par le mode (son relachement, l'interface)

@@ -31,7 +31,8 @@ void run()
     for (const char* b : { "mixer", "keyboard" })
     {
         ft::press (w, b);
-        ft::check (w.maschineMode == MainWindow::ModeNone, qPrintable (QString (b) + " : quitte le mode"));
+        // RC5a : MIXER quitte PATTERN et ouvre le mixeur de la Maschine
+        ft::check (w.maschineMode == (QString (b) == "mixer" ? MainWindow::ModeMixer : MainWindow::ModeNone), qPrintable (QString (b) + " : quitte le mode"));
         ft::press (w, "pattern");
     }
     ft::check (w.padKeyboard, "KEYBOARD en est sorti, et s'est allume");

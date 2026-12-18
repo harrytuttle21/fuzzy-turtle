@@ -475,6 +475,8 @@ struct State
 };
 
 // « A » ou « A DRUMS » : la lettre reste, le nom s'ajoute
+constexpr int kGroupLabelMax = 16;   // RC5a : nom d'un groupe (avant : 8)
+
 inline QString groupTitle (const State& s, int g)
 {
     const QString& l = s.groupLabel[(size_t) g];

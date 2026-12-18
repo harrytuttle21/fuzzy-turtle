@@ -603,7 +603,7 @@ void MainWindow::soundKnob (int index, int delta)
     // 5 ligne du curseur, 6 note de la case, 7 velocite de la case, 8 longueur du pattern
     // (Shift + 5 : gamme, Shift + 6 : tonique, pour le clavier)
     index -= 1;                                      // la bibliotheque numerote les encodeurs de 1 a 8
-    if (nameKnob (index, delta) || fileKnob (index, delta) || notesKnob (index, delta))   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
+    if (nameKnob (index, delta) || fileKnob (index, delta) || notesKnob (index, delta) || mixerKnob (index, delta))   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
         return;
     if (noteRepeat->menu && nrPage >= 1 && index >= 0 && index < 8)   // V6s : pages ARP et STEPS (son choisi)
     {
@@ -1460,7 +1460,7 @@ void MainWindow::renameGroup (int g)
     // La lettre reste (A, B... A2) ; on ajoute un nom court, lisible sur l'ecran de la Maschine
     bool ok = false;
     const QString text = QInputDialog::getText (this, tr ("Group name"),
-                                                tr ("Name of group %1 (8 characters: letters, 0-9, -, #, space; empty = letter only):").arg (groupName (g)),
+                                                tr ("Name of group %1 (16 characters: letters, 0-9, -, #, space; empty = letter only):").arg (groupName (g)),
                                                 QLineEdit::Normal, state.groupLabel[(size_t) g], &ok);
     if (! ok)
         return;
@@ -1468,7 +1468,7 @@ void MainWindow::renameGroup (int g)
     for (const QChar c : text)                       // les memes lettres que l'editeur de la Maschine (RC4b2c : minuscules, #)
         if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '#' || (c >= '0' && c <= '9') || c == '-' || c == ' ')
             clean += c;
-    clean = clean.simplified().left (8).trimmed();
+    clean = clean.simplified().left (kGroupLabelMax).trimmed();   // RC5a : 16 (avant : 8)
     if (clean == state.groupLabel[(size_t) g])
         return;
     rememberSounds ({}, { g }, tr ("Rename group"));
@@ -1719,7 +1719,7 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
     }
     sequencer.setGroupPatterns (g, gp);
     state.groupVolume[(size_t) g] = std::clamp (doc["volume"].toInt (100), 0, 127);
-    state.groupLabel[(size_t) g] = doc["name"].toString().trimmed().left (8);
+    state.groupLabel[(size_t) g] = doc["name"].toString().trimmed().left (kGroupLabelMax);
     if (doc["app_pads"].isObject())                  // RC4b2c
         state.groupPads[(size_t) g] = Project::padsFromJson (doc["app_pads"].toObject());
     loadGroupKey();
