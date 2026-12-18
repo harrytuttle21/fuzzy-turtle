@@ -82,7 +82,7 @@ void MainWindow::refreshMaschineButton()
 // pas rester « tenus » (sans l'action de leur relachement : PATTERN relache changerait de vue)
 void MainWindow::maschineUnplugged()
 {
-    for (const char* p : { "shiftHeld", "tempoHeld", "swingHeld", "recHeld", "tapHeld" })
+    for (const char* p : { "shiftHeld", "tempoHeld", "swingHeld", "recHeld", "tapHeld", "volumeHeld" })
         maschine->setProperty (p, false);
     maschineShift = muteHeld = soloHeld = patternHeld = sceneHeld = duplicateHeld = selectHeld = false;
     eraseHeld = nrPickHeld = holdUsed = tapTurned = false;
@@ -141,6 +141,14 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         return;
     if (name == "tempo")
         maschine->setProperty ("tempoHeld", down);
+    if (name == "volume")                            // RC5d : tenu + molette : volume master (comme le pilote)
+    {
+        maschine->setProperty ("volumeHeld", down);
+        if (down)
+            toast (QString ("MASTER %1 (turn the jog wheel)").arg (state.masterVolume.load()));
+        refreshMaschine();
+        return;
+    }
     if (name == "swing")                             // tenu + molette : swing
     {
         maschine->setProperty ("swingHeld", down);
@@ -220,7 +228,7 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     }
     if (down && arrangerMode && maschineMode == ModeNone && arrangerButton (name))   // vue Song : ERASE, DUPLICATE, ecrans 3/5/6/7...
         return;
-    if (name == "screen_3" && maschineMode == ModeNone && ! stepMode && ! noteRepeat->menu)   // RC5t : 3 TRACKER
+    if (name == "screen_3" && maschineMode == ModeNone && ! noteRepeat->menu)   // RC5t : 3 TRACKER (RC5d : aussi en STEP)
     {
         if (down)
             trackerPressed();
@@ -561,10 +569,13 @@ void MainWindow::paintStepScreen (fuzzy::control::Canvas& left, const QColor& ac
     left.fill (fc::kBlack);
     left.fillRect (0, 0, 480, 26, rgb (acc));
     const std::string head = QString ("STEP %1/%2  %3 %4").arg (page + 1).arg (pages)
-                                 .arg (state.sound.load(), 2, 10, QChar ('0')).arg (padLabel (state.sound)).left (40).toStdString();
+                                 .arg (state.sound.load(), 2, 10, QChar ('0')).arg (padLabel (state.sound)).left (arrangerMode ? 40 : 28).toStdString();
     left.text (8, 5, head, fc::kBlack);
     const std::string lockText = rollLocked() ? "LOCKED" : "EDIT";
-    left.text (480 - 8 - fc::Canvas::textWidth (lockText), 5, lockText, fc::kBlack);
+    if (arrangerMode)
+        left.text (480 - 8 - fc::Canvas::textWidth (lockText), 5, lockText, fc::kBlack);
+    else                                             // RC5d : 3 TRACKER aussi en STEP
+        trackerLegend (left, acc, maschineMode == ModeTracker, QString::fromStdString (lockText));
     for (int k = 0; k < 16; ++k)                     // 4 x 4, pas 1 en haut a gauche (comme les pads)
     {
         const int row = page * 16 + k;
@@ -786,7 +797,9 @@ void MainWindow::setupMaschine()
     connect (maschine, &MaschineLink::knob, this, &MainWindow::soundKnob);
     connect (maschine, &MaschineLink::jog, this, [this] (int d)
     {
-        if (maschine->property ("tempoHeld").toBool())
+        if (maschine->property ("volumeHeld").toBool())   // RC5d : VOLUME tenu : le master
+            masterTurn (2 * d);
+        else if (maschine->property ("tempoHeld").toBool())
             bpmBox->setValue (bpmBox->value() + d);
         else if (maschine->property ("swingHeld").toBool())   // SWING tenu + molette : swing
         {
@@ -808,6 +821,13 @@ void MainWindow::setupMaschine()
             sfxTurn (d);
         else if (maschineMode == ModeTracker)         // RC5t : la ligne (ou la note tenue)
             trackerTurn (d);
+        else if (maschineMode == ModeMixer && mixFx && mixFxList)   // RC5d : liste des effets : choisir
+        {
+            fxListSel = std::clamp (fxListSel + d, 0, (int) fxItems.size() - 1);
+            refreshMaschine();
+        }
+        else if (maschineMode == ModeMixer)           // RC5d : MIXER : le master (comme le pilote)
+            masterTurn (2 * d);
         else
             selectSound (qBound (1, state.sound + d, 16));
     });
@@ -926,7 +946,8 @@ void MainWindow::setupMaschine()
                                : fc::Shade::Dim);   // V6s1e : SELECT + pad choisit le son dans tous les modes
         l.setButton ("file", fc::Shade::Dim);         // RC4b2e : ouvrir un projet
         l.setButton ("notes", fc::Shade::Dim);        // RC4b4 : fiche et memo
-        l.setButton ("screen_3", ! arrangerMode && ! stepMode ? fc::Shade::Dim : fc::Shade::Off);   // RC5t : TRACKER
+        l.setButton ("screen_3", ! arrangerMode ? fc::Shade::Dim : fc::Shade::Off);   // RC5t : TRACKER (RC5d : aussi en STEP)
+        l.setButton ("volume", maschine->property ("volumeHeld").toBool() ? fc::Shade::Bright : fc::Shade::Dim);   // RC5d : + 4D = master
         for (const char* b : { "erase", "duplicate", "nav_prev", "nav_next", "screen_5", "screen_6", "screen_7", "screen_8" })
             l.setButton (b, fc::Shade::Off);         // RC4a : eteints en sortant d'un mode (ils gardent leur etat)
         if (stepMode)

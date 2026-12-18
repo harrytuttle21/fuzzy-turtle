@@ -52,6 +52,8 @@ std::atomic<int>* MainWindow::mixerValue (int channel)
     const int n = mixPage * 8 + channel;
     if (channel < 0 || channel > 7 || n > 15)
         return nullptr;
+    if (mixMaster && channel == 4)                   // RC5d : 5 MASTER : l'encodeur 5 regle le master
+        return &state.masterVolume;
     if (mixerGroups())
         return mixPan ? &state.groupPan[(size_t) n] : &state.groupVolume[(size_t) n];
     const size_t i = (size_t) state.index (state.group, n + 1);
@@ -76,6 +78,16 @@ bool MainWindow::mixerKnob (int index, int delta)
     return true;
 }
 
+void MainWindow::masterTurn (int delta)
+{
+    // RC5d : volume master (4D en MIXER, VOLUME tenu + 4D) ; le Mixer de l'ordinateur suit et le garde
+    state.masterVolume = std::clamp (state.masterVolume.load() + delta, 0, 127);
+    emit mixer->volumeChanged();
+    mixer->update();
+    toast (QString ("MASTER %1").arg (state.masterVolume.load()));
+    refreshMaschine();
+}
+
 bool MainWindow::mixerModeButton (const QString& name)
 {
     if (name == "mixer")
@@ -86,6 +98,15 @@ bool MainWindow::mixerModeButton (const QString& name)
     }
     if (mixFx && fxModeButton (name))               // RC5b : vue FX
         return true;
+    if (name == "screen_5" && ! mixFx)               // RC5d : 5 MASTER : l'encodeur 5 regle le master
+    {
+        mixMaster = ! mixMaster;
+        const int n = mixPage * 8 + 4;
+        toast (mixMaster ? QString ("ENCODER 5: MASTER") : mixerGroups() ? "ENCODER 5: GROUP " + groupTitle (state, n)
+                                                         : QString ("ENCODER 5: SOUND %1").arg (n + 1));
+        refreshMaschine();
+        return true;
+    }
     if (name == "screen_2" && ! mixFx)               // RC5b : 2 FX
     {
         fxSetView (true);
@@ -145,6 +166,7 @@ void MainWindow::paintMixerLights (fc::Mk3Lights& l) const
     l.setButton ("screen_3", fc::Shade::Dim);
     l.setButton ("screen_4", mixPan ? fc::Shade::Bright : fc::Shade::Dim);
     l.setButton ("screen_7", fc::Shade::Dim);
+    l.setButton ("screen_5", mixMaster ? fc::Shade::Bright : fc::Shade::Dim);   // RC5d : MASTER
     l.setButton ("nav_prev", mixPage == 1 ? fc::Shade::Dim : fc::Shade::Off);
     l.setButton ("nav_next", mixPage == 0 ? fc::Shade::Dim : fc::Shade::Off);
 }
@@ -165,8 +187,8 @@ void MainWindow::paintMixerHalf (fc::Canvas& c, const QColor& acc, int half) con
     }
     else
     {
-        bar (c, QString ("MASTER %1").arg (state.masterVolume.load()), QString ("page %1/2 < >").arg (mixPage + 1),
-             { "", "", groups ? "SOUNDS" : "GROUPS", "" }, 0, band);   // la vue ou l'on va (comme le pilote)
+        bar (c, "", QString ("page %1/2 < >").arg (mixPage + 1),
+             { QString ("MASTER %1").arg (state.masterVolume.load()), "", groups ? "SOUNDS" : "GROUPS", "" }, mixMaster ? 1 : 0, band);   // RC5d : 5 MASTER
     }
     for (int k = 0; k < 4; ++k)
     {
@@ -178,7 +200,14 @@ void MainWindow::paintMixerHalf (fc::Canvas& c, const QColor& acc, int half) con
         QColor col = acc;
         bool off = false;
         char tag = 0;
-        if (groups)
+        const bool master = mixMaster && ch == 4;    // RC5d : la voie 5 devient le master (blanc)
+        const bool pan = mixPan && ! master;
+        if (master)
+        {
+            name = "MASTER";
+            col = QColor (235, 235, 240);
+        }
+        else if (groups)
         {
             name = groupTitle (state, n);
             col = groupColor (n);
@@ -199,7 +228,7 @@ void MainWindow::paintMixerHalf (fc::Canvas& c, const QColor& acc, int half) con
         c.frameRect (x + 40, 52, 40, 160, fc::Rgb { 70, 70, 80 }, 1);
         const int v = value->load();
         const fc::Rgb fill = off ? fc::Rgb { 90, 90, 90 } : rgb (col);
-        if (mixPan)                                  // PAN : gauche en haut, droite en bas (comme le pilote)
+        if (pan)                                     // PAN : gauche en haut, droite en bas (comme le pilote)
         {
             const int mid = 132, pos = 54 + 156 * v / 127;
             c.fillRect (x + 43, std::min (mid, pos), 34, std::abs (pos - mid) + 1, fill);

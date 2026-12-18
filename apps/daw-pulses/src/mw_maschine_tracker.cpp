@@ -28,7 +28,7 @@ QString cellText (const seq::Cell& c)
 
 bool MainWindow::trackerFull() const
 {
-    return ! padKeyboard;                            // Pad mode : les 2 ecrans ; Keyboard / Chords : l'ecran droit
+    return ! padKeyboard && ! stepMode;              // Pad mode : les 2 ecrans ; Keyboard / Chords / STEP (RC5d) : l'ecran droit
 }
 
 void MainWindow::trackerPressed()
@@ -130,7 +130,7 @@ bool MainWindow::trackerModeButton (const QString& name)
         trackerMoveTrack (name == "nav_right" ? 1 : -1);
     else
     {
-        static const QStringList leave { "step", "arranger", "events", "plug_in", "note_repeat", "mixer" };
+        static const QStringList leave { "arranger", "events", "plug_in", "note_repeat", "mixer" };   // RC5d : STEP garde le tracker
         if (leave.contains (name))
             setMaschineMode (ModeNone, name != "mixer");
         return false;

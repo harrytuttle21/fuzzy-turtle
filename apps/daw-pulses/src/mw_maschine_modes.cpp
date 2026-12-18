@@ -56,8 +56,7 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             else
             {
                 showLeftTab (5);
-                trackerSyncCursor();
-                toast ("TRACKER");
+                trackerSyncCursor();                 // RC5d : plus de message : la legende TRACKER s'allume
             }
             refreshMaschine();
             return;
@@ -677,6 +676,8 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
     {
         if (trackerFull())
             paintTrackerPage (c, acc, 0, true);
+        else if (stepMode)                           // RC5d : STEP : les 16 pas restent a gauche
+            paintStepScreen (c, acc);
         else
         {
             paintKeyboardScreen (c, acc);

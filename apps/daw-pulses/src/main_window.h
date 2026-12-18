@@ -812,6 +812,9 @@ private:
     bool gridPad (int pad);
     void paintGridLights (fuzzy::control::Mk3Lights& l) const;
     void paintGridHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
+    // RC5d : volume master a la Maschine : MIXER > 5 MASTER (encodeur 5), 4D en MIXER, VOLUME tenu + 4D
+    bool mixMaster = false;                          // MIXER : l'encodeur 5 regle le master
+    void masterTurn (int delta);
     // RC5c (mw_maschine_scenefx.cpp) : page SCENE FX (mode SCENE, bouton 6), comme le pilote
     bool sfxOn = false;
     int sfxRow = 0, sfxCol = 0;                      // voie (parmi celles qui ont des effets), case (0 = bouton FX)
