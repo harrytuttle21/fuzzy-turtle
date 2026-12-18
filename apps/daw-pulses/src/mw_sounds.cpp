@@ -603,7 +603,7 @@ void MainWindow::soundKnob (int index, int delta)
     // 5 ligne du curseur, 6 note de la case, 7 velocite de la case, 8 longueur du pattern
     // (Shift + 5 : gamme, Shift + 6 : tonique, pour le clavier)
     index -= 1;                                      // la bibliotheque numerote les encodeurs de 1 a 8
-    if (nameKnob (index, delta) || fileKnob (index, delta) || notesKnob (index, delta) || mixerKnob (index, delta) || gridKnob (index, delta))   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
+    if (nameKnob (index, delta) || fileKnob (index, delta) || notesKnob (index, delta) || mixerKnob (index, delta) || gridKnob (index, delta) || trackerKnob (index, delta))   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
         return;
     if (noteRepeat->menu && nrPage >= 1 && index >= 0 && index < 8)   // V6s : pages ARP et STEPS (son choisi)
     {

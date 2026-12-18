@@ -62,6 +62,8 @@ bool MainWindow::mixerKnob (int index, int delta)
 {
     if (maschineMode != ModeMixer)
         return false;
+    if (mixFx)                                       // RC5b : vue FX
+        return fxKnob (index, delta);
     if (auto* v = mixerValue (index))
     {
         *v = std::clamp (v->load() + delta, 0, 127);
@@ -78,30 +80,49 @@ bool MainWindow::mixerModeButton (const QString& name)
 {
     if (name == "mixer")
     {
+        mixFx = mixFxList = false;                   // RC5b : la prochaine fois, les volumes
         setMaschineMode (ModeNone);
+        return true;
+    }
+    if (mixFx && fxModeButton (name))               // RC5b : vue FX
+        return true;
+    if (name == "screen_2" && ! mixFx)               // RC5b : 2 FX
+    {
+        fxSetView (true);
+        refreshMaschine();
         return true;
     }
     if (name == "nav_prev" || name == "nav_next")
     {
-        mixPage = name == "nav_next" ? 1 : 0;
-        toast (mixerGroups() ? (mixPage ? "GROUPS A2-H2" : "GROUPS A-H") : (mixPage ? "SOUNDS 9-16" : "SOUNDS 1-8"));
+        mixPage = std::clamp (mixPage + (name == "nav_next" ? 1 : -1), 0, mixFx ? 2 : 1);   // RC5b : page 3 = MASTER (FX)
+        toast (mixPage == 2 ? "MASTER" : mixerGroups() ? (mixPage ? "GROUPS A2-H2" : "GROUPS A-H") : (mixPage ? "SOUNDS 9-16" : "SOUNDS 1-8"));
+        if (mixFx)
+            fxSel = QPoint (fxChainOf (0), 0);
     }
-    else if (name == "screen_3")                     // TRACKER : l'onglet Tracker de l'ordinateur (la vue Maschine viendra)
+    else if (name == "screen_3")                     // RC5t : 3 TRACKER : la vue tracker de la Maschine
     {
-        setMaschineMode (ModeNone, true);
-        showLeftTab (5);
-        toast ("TRACKER");
+        setMaschineMode (ModeTracker);
         return true;
     }
     else if (name == "screen_4")
     {
-        mixPan = ! mixPan;
+        if (mixFx)                                   // RC5b : depuis la vue FX : les pans
+        {
+            mixFx = false;
+            mixPan = true;
+            if (mixPage > 1)
+                mixPage = 0;
+        }
+        else
+            mixPan = ! mixPan;
         toast (mixPan ? "PAN" : "VOLUME");
     }
     else if (name == "screen_7")
     {
         mixShowGroups = mixerGroups() ? 0 : 1;
         mixerShowView();
+        if (mixFx)
+            fxSel = QPoint (fxChainOf (0), 0);
         toast (mixerGroups() ? "MIXER GROUPS" : "MIXER SOUNDS");
     }
     else if (! name.startsWith ("screen_") && ! name.startsWith ("nav_"))
@@ -112,6 +133,14 @@ bool MainWindow::mixerModeButton (const QString& name)
 
 void MainWindow::paintMixerLights (fc::Mk3Lights& l) const
 {
+    if (mixFx)                                       // RC5b
+    {
+        l.setButton ("mixer", fc::Shade::Bright);
+        l.setButton ("screen_3", fc::Shade::Dim);
+        paintFxLights (l);
+        return;
+    }
+    l.setButton ("screen_2", fc::Shade::Dim);        // RC5b : 2 FX
     l.setButton ("mixer", fc::Shade::Bright);
     l.setButton ("screen_3", fc::Shade::Dim);
     l.setButton ("screen_4", mixPan ? fc::Shade::Bright : fc::Shade::Dim);
@@ -122,12 +151,17 @@ void MainWindow::paintMixerLights (fc::Mk3Lights& l) const
 
 void MainWindow::paintMixerHalf (fc::Canvas& c, const QColor& acc, int half) const
 {
+    if (mixFx)                                       // RC5b
+    {
+        paintFxHalf (c, acc, half);
+        return;
+    }
     const bool groups = mixerGroups();
     const QColor band = groups ? QColor (58, 58, 66) : acc;   // groupes : chaque voie a sa couleur
     if (half == 0)
     {
         bar (c, QString ("%1 %2").arg (mixPan ? "PAN" : "MIXER", groups ? QString ("GROUPS") : "Group " + groupTitle (state, state.group)), "",
-             { "", "", "TRACKER", "PAN" }, mixPan ? 8 : 0, band);   // RC5a1 : legendes dans le bandeau
+             { "", "FX", "TRACKER", "PAN" }, mixPan ? 8 : 0, band);   // RC5a1 : legendes dans le bandeau ; RC5b : 2 FX
     }
     else
     {

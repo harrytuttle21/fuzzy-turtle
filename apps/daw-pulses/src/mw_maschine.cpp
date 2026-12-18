@@ -205,6 +205,11 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
             notesPressed();
         return;
     }
+    if (name == "nav_click" && maschineMode == ModeTracker)   // RC5t : appui et relache (glisser, double appui)
+    {
+        trackerClick (down);
+        return;
+    }
     if (down && ! patternHeld && ! sceneHeld && modeButton (name))   // RC4a : modes PATTERN / SCENE
         return;
     if (name == "arranger")                          // ARRANGER : vue Song (2e appui : retour)
@@ -215,6 +220,12 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     }
     if (down && arrangerMode && maschineMode == ModeNone && arrangerButton (name))   // vue Song : ERASE, DUPLICATE, ecrans 3/5/6/7...
         return;
+    if (name == "screen_3" && maschineMode == ModeNone && ! stepMode && ! noteRepeat->menu)   // RC5t : 3 TRACKER
+    {
+        if (down)
+            trackerPressed();
+        return;
+    }
     if (name == "mute" || name == "solo")           // tenus : + groupe ou + pad
     {
         (name == "mute" ? muteHeld : soloHeld) = down;
@@ -491,6 +502,11 @@ void MainWindow::setStepMode (bool on)
 
 void MainWindow::stepPad (int pad, int velocity)
 {
+    if (maschineShift && fxShiftPad (pad))           // RC5b : MIXER > FX, meme en mode STEP
+    {
+        refreshMaschine();
+        return;
+    }
     if (selectHeld || (maschineShift && pad > 4))    // SELECT + pad, Shift + pad 5-16 : le son du pad
     {
         selectSound (pad);
@@ -600,6 +616,8 @@ void MainWindow::refreshShiftLabels()
 
 void MainWindow::shiftPad (int pad)
 {
+    if (fxShiftPad (pad))                            // RC5b : MIXER > FX
+        return;
     // Shift + pad, comme la serigraphie de la Maschine (et le pilote) :
     // 1/3 Undo, 2/4 Redo, 5 Quantize, 6 Quantize 50 %, 7/8 Nudge, 9 Clear, 11 Copy, 12 Paste,
     // 13/14 demi-ton, 15/16 octave. Cible : la selection, sinon la case du curseur ;
@@ -664,7 +682,10 @@ void MainWindow::shiftPad (int pad)
         refreshMaschine();
         return;
     }
-    showLeftTab (1);
+    if (maschineMode == ModeTracker)                 // RC5t : sur la piste choisie, l'onglet Tracker reste devant
+        trackerSyncCursor();
+    else
+        showLeftTab (1);
     const seq::Pattern p = sequencer.pattern (state.group);
     QList<QPoint> targets = patternView->selection();
     if (twice || targets.isEmpty())
@@ -783,6 +804,8 @@ void MainWindow::setupMaschine()
             notesMove (d);
         else if (gridActive())                        // RC4c : SCENE GRID
             gridTurn (d);
+        else if (maschineMode == ModeTracker)         // RC5t : la ligne (ou la note tenue)
+            trackerTurn (d);
         else
             selectSound (qBound (1, state.sound + d, 16));
     });
@@ -901,6 +924,7 @@ void MainWindow::setupMaschine()
                                : fc::Shade::Dim);   // V6s1e : SELECT + pad choisit le son dans tous les modes
         l.setButton ("file", fc::Shade::Dim);         // RC4b2e : ouvrir un projet
         l.setButton ("notes", fc::Shade::Dim);        // RC4b4 : fiche et memo
+        l.setButton ("screen_3", ! arrangerMode && ! stepMode ? fc::Shade::Dim : fc::Shade::Off);   // RC5t : TRACKER
         for (const char* b : { "erase", "duplicate", "nav_prev", "nav_next", "screen_5", "screen_6", "screen_7", "screen_8" })
             l.setButton (b, fc::Shade::Off);         // RC4a : eteints en sortant d'un mode (ils gardent leur etat)
         if (stepMode)
@@ -922,7 +946,11 @@ void MainWindow::setupMaschine()
         else if (stepMode && ! selectHeld)           // lot 4 : mode STEP : les 16 pas de la page
             paintStepScreen (left, acc);
         else if (padKeyboard)
+        {
             paintKeyboardScreen (left, acc);
+            if (! arrangerMode)                       // RC5t : 3 TRACKER
+                trackerLegend (left, acc, false, QString ("%1").arg (state.sound.load(), 2, 10, QChar ('0')));
+        }
         else
         {
         // Ecran gauche : les 16 sons du groupe, comme les pads
@@ -931,6 +959,8 @@ void MainWindow::setupMaschine()
         left.text (8, 5, "FUZZY JOHN  DAW PULSES", fc::kBlack);
         const std::string groupText = ("Group " + groupTitle (state, state.group)).toStdString();
         left.text (480 - 8 - fc::Canvas::textWidth (groupText), 5, groupText, fc::kBlack);
+        if (! arrangerMode)                           // RC5t : 3 TRACKER
+            trackerLegend (left, acc, false, groupTitle (state, state.group));
         for (int p = 1; p <= 16; ++p)
         {
             const int x = 8 + (p - 1) % 4 * 118, y = 34 + (3 - (p - 1) / 4) * 58;

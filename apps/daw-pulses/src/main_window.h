@@ -2,6 +2,7 @@
 // Disposition inspiree de la Maschine : deux "ecrans" en haut, groupes a gauche avec le
 // transport en dessous, pads a droite, clavier en bas. Licence : GPLv3.
 #pragma once
+#include "plugins.h"
 #include "generate_dialog.h"
 #include "keyboard_view.h"
 #include "project.h"
@@ -730,7 +731,7 @@ private:
     void offerMissingFiles (bool asked);             // asked : demande par le menu (le dit si rien ne manque)
     QPointer<QDialog> missingDialog;
     // RC4a : modes PATTERN et SCENE de la Maschine (mw_maschine_modes.cpp)
-    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer };
+    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer, ModeTracker };
     std::atomic<int> maschineMode { ModeNone };      // lu aussi par la tache des pads
     bool padMode() const { return maschineMode == ModePattern || maschineMode == ModeScene; }   // les pads sont des patterns / scenes
     void setMaschineMode (int mode, bool keepView = false);
@@ -773,6 +774,25 @@ private:
     void notesMove (int d);
     void paintNotesLights (fuzzy::control::Mk3Lights& l) const;
     void paintNotesRight (fuzzy::control::Canvas& c, const QColor& acc) const;
+    // RC5t (mw_maschine_tracker.cpp) : vue TRACKER sur les ecrans de la Maschine (bouton 3)
+    std::array<int, 4> trkKnobAcc {};
+    qint64 trkEditMs = 0, trkLastClick = 0;
+    QPoint trkEditCell, trkLastCell;
+    struct TrkPress { bool down = false, drag = false, copy = false; qint64 t0 = 0; int row = 0, track = 0; seq::Cell cell; QList<seq::Cell> column; };
+    TrkPress trkPress;                               // appui sur le 4D (glisser une note, double appui)
+    bool trackerFull() const;
+    void trackerPressed();
+    void trackerSyncCursor();
+    void trackerMoveLine (int n);
+    void trackerMoveTrack (int n);
+    void trackerEdit (bool note, int delta);
+    bool trackerKnob (int index, int delta);
+    bool trackerModeButton (const QString& name);
+    void trackerTurn (int d);
+    void trackerClick (bool down);
+    void paintTrackerLights (fuzzy::control::Mk3Lights& l) const;
+    void trackerLegend (fuzzy::control::Canvas& c, const QColor& acc, bool on, const QString& right) const;
+    void paintTrackerPage (fuzzy::control::Canvas& c, const QColor& acc, int first, bool leftScreen) const;
     // RC4c (mw_maschine_grid.cpp) : SCENE GRID sur les ecrans de la Maschine (bouton 7 en mode SCENE)
     bool gridOn = false;                             // la grille est montree en modes PATTERN / SCENE
     int gridLevel = 0, gridCur = 0;                  // cadre : 0 scenes, 1 patterns ; scene sous le cadre
@@ -792,6 +812,24 @@ private:
     bool gridPad (int pad);
     void paintGridLights (fuzzy::control::Mk3Lights& l) const;
     void paintGridHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
+    // RC5b (mw_maschine_fx.cpp) : MIXER > FX sur la Maschine
+    bool mixFx = false, mixFxList = false;           // vue FX du mixeur ; liste des effets ouverte
+    QPoint fxSel { -1, 0 }, fxRemoveAt;              // effet choisi (x = chaine, y = case)
+    qint64 fxRemoveMs = 0;                           // REMOVE : 1er appui
+    QList<plugins::Info> fxItems;
+    int fxListSel = 0;
+    std::array<int, 8> fxKnobAcc {};
+    int fxChainOf (int channel) const;
+    QString fxSlotName (int chain, int slot) const;
+    QString fxChainLabel (int chain) const;
+    void fxSetView (bool on);
+    void fxListOpen();
+    void fxListLoad();
+    bool fxModeButton (const QString& name);
+    bool fxKnob (int index, int delta);
+    bool fxShiftPad (int pad);
+    void paintFxLights (fuzzy::control::Mk3Lights& l) const;
+    void paintFxHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
     // RC5a (mw_maschine_mixer.cpp) : mode MIXER de la Maschine, comme le pilote
     int mixShowGroups = -1, mixPage = 0;             // -1 : comme le mode des pads ; 0 sons, 1 groupes ; page 0 / 1
     bool mixPan = false;                             // 4 PAN : les encodeurs reglent le pan

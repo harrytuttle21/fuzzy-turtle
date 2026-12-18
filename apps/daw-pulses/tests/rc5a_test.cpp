@@ -81,7 +81,7 @@ FT_TEST_MAIN ("rc5a_test", {
     ft::check (w->mixerGroups(), "le choix GROUPS est garde");
     ft::press (*w, "screen_3");
     ft::wait (50);
-    ft::check (w->maschineMode == MainWindow::ModeNone && w->currentView() == 5, "3 TRACKER : l'onglet Tracker");
+    ft::check (w->maschineMode == MainWindow::ModeTracker && w->currentView() == 5, "3 TRACKER : la vue tracker (RC5t), l'onglet Tracker");
     ft::press (*w, "mixer");
     ft::press (*w, "keyboard");
     ft::check (w->maschineMode == MainWindow::ModeNone, "KEYBOARD : sort du mixeur");

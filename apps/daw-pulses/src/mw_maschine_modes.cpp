@@ -40,12 +40,24 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             noteRepeat->menu = false;
             refreshRepeatButton();
         }
-        if (mode == ModeMixer)                       // RC5a : Mixer ou Mix Sounds de l'ordinateur ; 2e appui : retour
+        if (mode == ModeMixer || mode == ModeTracker)   // RC5a, RC5t : la vue de l'ordinateur suit ; 2e appui : retour
         {
+            const int view = mode == ModeMixer ? 0 : 5;
             if (before == ModeNone || before == ModeFile || before == ModeNotes)
-                viewBefore = currentView() == 0 ? -1 : currentView();
-            mixerShowView();
-            toast (mixerGroups() ? "MIXER GROUPS" : "MIXER SOUNDS");
+                viewBefore = currentView() == view ? -1 : currentView();
+            else if (before == ModeMixer && mode == ModeTracker && viewBefore == 5)
+                viewBefore = -1;
+            if (mode == ModeMixer)
+            {
+                mixerShowView();
+                toast (mixerGroups() ? "MIXER GROUPS" : "MIXER SOUNDS");
+            }
+            else
+            {
+                showLeftTab (5);
+                trackerSyncCursor();
+                toast ("TRACKER");
+            }
             refreshMaschine();
             return;
         }
@@ -67,9 +79,9 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             showLeftTab (view);
         toast (mode == ModePattern ? "PATTERN MODE" : "SCENE MODE");
     }
-    else if (! keepView && before == ModeMixer && viewBefore >= 0)
+    else if (! keepView && (before == ModeMixer || before == ModeTracker) && viewBefore >= 0)
         showLeftTab (std::exchange (viewBefore, -1));
-    else if (! keepView && before != ModeMixer && before != ModeNone && before != ModeFile && before != ModeNotes && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
+    else if (! keepView && before != ModeMixer && before != ModeTracker && before != ModeNone && before != ModeFile && before != ModeNotes && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
         showLeftTab (std::exchange (viewBefore, -1));
     refreshMaschine();
 }
@@ -423,6 +435,8 @@ bool MainWindow::modeButton (const QString& name)
         return true;
     if (maschineMode == ModeMixer && mixerModeButton (name))   // RC5a
         return true;
+    if (maschineMode == ModeTracker)                 // RC5t : ses boutons ; le reste fait son travail habituel
+        return trackerModeButton (name);
     if (gridNavButton (name))                        // RC4c : 4D dans la SCENE GRID
         return true;
     if (name == "screen_7" && maschineMode == ModeScene && nameEdit == NameNone)   // RC4c : 7 GRID
@@ -589,6 +603,11 @@ void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
         paintMixerLights (l);
         return;
     }
+    if (maschineMode == ModeTracker)                 // RC5t : pareil
+    {
+        paintTrackerLights (l);
+        return;
+    }
     const int g = state.group;
     const bool scenes = maschineMode == ModeScene, white = modeBlinks() && modeBlink;
     if (gridActive() && padsToo)                     // RC4c : pads de la grille
@@ -646,6 +665,17 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeMixer)
     {
         paintMixerHalf (c, acc, 0);
+        return;
+    }
+    if (maschineMode == ModeTracker)                 // RC5t : Keyboard / Chords : le clavier reste a gauche
+    {
+        if (trackerFull())
+            paintTrackerPage (c, acc, 0, true);
+        else
+        {
+            paintKeyboardScreen (c, acc);
+            trackerLegend (c, acc, true, QString ("%1").arg (state.sound.load(), 2, 10, QChar ('0')));
+        }
         return;
     }
     if (gridActive())                                // RC4c
@@ -723,6 +753,11 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeMixer)
     {
         paintMixerHalf (c, acc, 1);
+        return;
+    }
+    if (maschineMode == ModeTracker)                 // RC5t
+    {
+        paintTrackerPage (c, acc, trackerFull() ? 8 : (state.sound - 1) / 8 * 8, false);
         return;
     }
     if (gridActive())                                // RC4c
