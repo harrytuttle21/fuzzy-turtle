@@ -277,7 +277,7 @@ void MainWindow::paintTrackerPage (fc::Canvas& c, const QColor& acc, int first, 
         c.text (x + 2, 30, label.left (6).toStdString(), sel ? fc::kBlack : silent ? fc::Rgb { 120, 120, 120 } : fc::kWhite);
     }
     const int length = std::max (1, p.length);
-    const int center = playing && stepPlayRow >= 0 ? stepPlayRow : row;
+    const int center = trackerCenter (playing);      // RC5d1 : FOLLOW off : le curseur
     const int top = std::clamp (center - kRows / 2, 0, std::max (0, length - kRows));
     const bool wide = length > 99;
     for (int k = 0; k < kRows && top + k < length; ++k)

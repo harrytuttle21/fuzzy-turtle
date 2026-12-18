@@ -809,6 +809,7 @@ void MainWindow::syncMultiTimeline()
     // Moteur relance : les deux tableaux sont vides (signal stopped), donc tout repart.
     if (! engine->running())
         return;
+    multiMasterSent = state.masterVolume.load();
     for (int t = 0; t < session::State::kMultiFxTracks; ++t)
     {
         int index = 0;
@@ -816,7 +817,8 @@ void MainWindow::syncMultiTimeline()
         if (t < state.multi.size())
         {
             const session::MultiTrack& track = state.multi[t];
-            const SentClipTrack now { true, track.mute || state.multiSilencedByPads(), track.solo, track.volume, track.pan };
+            const int volume = (int) std::lround (track.volume * state.masterVolume.load() / 100.0);   // RC5d1 : x master
+            const SentClipTrack now { true, track.mute || state.multiSilencedByPads(), track.solo, volume, track.pan };
             if (! (now == sentClipTracks[(size_t) t]))
             {
                 engine->setClipTrack (t, now.mute, now.solo, now.volume, now.pan);   // V6i ; lot 3 : pan

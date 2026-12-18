@@ -812,6 +812,15 @@ private:
     bool gridPad (int pad);
     void paintGridLights (fuzzy::control::Mk3Lights& l) const;
     void paintGridHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
+    // RC5d1 : un seul Follow (Tracker et Song, ordinateur et Maschine), bouton FOLLOW de la Maschine ;
+    // le master agit aussi sur les pistes du Multi (multiMasterSent : dernier master envoye avec elles)
+    bool viewFollow = true;
+    class QPushButton* trackerFollowButton = nullptr;
+    class QPushButton* songFollowButton = nullptr;
+    int multiMasterSent = -1;
+    static bool followSetting();
+    void setViewFollow (bool on);
+    int trackerCenter (bool playing) const;
     // RC5d : volume master a la Maschine : MIXER > 5 MASTER (encodeur 5), 4D en MIXER, VOLUME tenu + 4D
     bool mixMaster = false;                          // MIXER : l'encodeur 5 regle le master
     void masterTurn (int delta);

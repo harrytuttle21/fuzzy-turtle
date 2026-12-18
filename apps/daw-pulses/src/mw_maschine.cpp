@@ -167,7 +167,24 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     if (name == "mute" && down && maschine->property ("shiftHeld").toBool())   // Shift + MUTE : panique
     {
         cutAllSounds();
-        toast ("ALL SOUNDS OFF");
+        if (state.multi.isEmpty())
+            toast ("ALL SOUNDS OFF");
+        else                                         // RC5d1 : les pistes Multi Audio passent en Mute
+        {                                            //         (MUTE + SOLO dans la vue Multi Audio : toutes reprennent)
+            for (session::MultiTrack& t : state.multi)
+                t.mute = true;
+            refreshMuteSolo();
+            toast ("ALL OFF, MULTI AUDIO MUTED");
+        }
+        return;
+    }
+    if (name == "follow")                            // RC5d1 : FOLLOW : les vues Tracker et Song suivent la lecture
+    {
+        if (down)
+        {
+            setViewFollow (! viewFollow);
+            toast (viewFollow ? "FOLLOW ON" : "FOLLOW OFF");
+        }
         return;
     }
     if (name == "note_repeat" && down)               // V6o : Note Repeat (menu sur l'ecran gauche)
@@ -934,6 +951,7 @@ void MainWindow::setupMaschine()
         l.setButton ("restart", fc::Shade::Dim);
         l.setButton ("rec", recButton->isChecked() ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("tap", transport->metronome() ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("follow", viewFollow ? fc::Shade::Bright : fc::Shade::Dim);   // RC5d1
         l.setButton ("tempo", fc::Shade::Dim);
         l.setButton ("shift", fc::Shade::Dim);
         l.setButton ("step", stepMode ? fc::Shade::Bright : fc::Shade::Dim);   // lot 4
@@ -1115,7 +1133,8 @@ void MainWindow::setupMaschine()
                 sequencer.songPosition (playEntry, playRow);
             const int sel = std::clamp (songView->selected, 0, std::max (0, (int) song.size() - 1));
             // RC4b2d : 4 colonnes, chacune au-dessus de son encodeur (5 a 8)
-            const int first = std::clamp (sel - 3, 0, std::max (0, (int) song.size() - 7));
+            const int anchor = viewFollow && playEntry >= 0 ? playEntry : sel;   // RC5d1 : FOLLOW : la partie qui joue
+            const int first = std::clamp (anchor - 3, 0, std::max (0, (int) song.size() - 7));
             const auto mid = [&right] (int x, int w, int y, const QString& t, fc::Rgb ink)
             {
                 const std::string s = t.toStdString();

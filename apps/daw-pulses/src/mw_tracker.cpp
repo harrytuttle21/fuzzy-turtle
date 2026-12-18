@@ -69,7 +69,7 @@ QWidget* MainWindow::buildTracker()
     trackerStep->setToolTip (tr ("Lines the cursor goes down after each note (0 = stays)"));
     head->addWidget (stepLabel);
     head->addWidget (trackerStep);
-    auto* followButton = new QPushButton (tr ("Follow"));
+    auto* followButton = trackerFollowButton = new QPushButton (tr ("Follow"));
     followButton->setCheckable (true);
     followButton->setFocusPolicy (Qt::NoFocus);
     followButton->setObjectName ("keys");
@@ -92,7 +92,8 @@ QWidget* MainWindow::buildTracker()
     QSettings s;
     trackerEditButton->setChecked (s.value ("tracker/edit", true).toBool());
     trackerStep->setValue (s.value ("tracker/step", 1).toInt());
-    followButton->setChecked (s.value ("tracker/follow", true).toBool());
+    viewFollow = followSetting();                    // RC5d1 : un seul Follow (Tracker et Song)
+    followButton->setChecked (viewFollow);
     tracker->setEditMode (trackerEditButton->isChecked());
     tracker->setFollow (followButton->isChecked());
     connect (trackerEditButton, &QPushButton::toggled, this, [this] (bool on)
@@ -101,11 +102,7 @@ QWidget* MainWindow::buildTracker()
         QSettings().setValue ("tracker/edit", on);
     });
     connect (trackerStep, &QSpinBox::valueChanged, this, [] (int v) { QSettings().setValue ("tracker/step", v); });
-    connect (followButton, &QPushButton::toggled, this, [this] (bool on)
-    {
-        tracker->setFollow (on);
-        QSettings().setValue ("tracker/follow", on);
-    });
+    connect (followButton, &QPushButton::toggled, this, [this] (bool on) { setViewFollow (on); });
     connect (tracker, &TrackerView::cellMenu, this, &MainWindow::patternMenu);
     connect (tracker, &TrackerView::trackClicked, this, [this] (int track, bool solo) { toggleSound (state.group, track + 1, solo); });
     connect (tracker, &TrackerView::cellClicked, this, [this] (int track)
@@ -374,4 +371,41 @@ bool MainWindow::trackerKey (QKeyEvent* e)
     piano->setHeld (note, true);
     advance();
     return true;
+}
+
+// RC5d1 : un seul Follow pour la vue Tracker et la vue Song (ordinateur et ecrans de la Maschine).
+// Avant : deux reglages (tracker/follow, oui au depart ; song/follow, non au depart) ; on part de celui du Tracker.
+bool MainWindow::followSetting()
+{
+    QSettings s;
+    return s.value ("view/follow", s.value ("tracker/follow", true)).toBool();
+}
+
+void MainWindow::setViewFollow (bool on)
+{
+    viewFollow = on;
+    QSettings s;
+    s.setValue ("view/follow", on);
+    s.setValue ("tracker/follow", on);
+    s.setValue ("song/follow", on);
+    for (QPushButton* b : { trackerFollowButton, songFollowButton })
+        if (b && b->isChecked() != on)
+        {
+            const QSignalBlocker block (b);
+            b->setChecked (on);
+        }
+    if (tracker)
+        tracker->setFollow (on);
+    if (songView)
+    {
+        songView->follow = on;
+        songView->followPlayhead();
+    }
+    refreshMaschine();
+}
+
+int MainWindow::trackerCenter (bool playing) const
+{
+    // Page TRACKER de la Maschine : la ligne qui joue (Follow) ou celle du curseur
+    return playing && viewFollow && stepPlayRow >= 0 ? stepPlayRow : patternView->selectedRow();
 }

@@ -767,7 +767,7 @@ QWidget* MainWindow::buildSong()
     stepBox->setToolTip (tr ("Length step when dragging the right edge of a block (1/3 bar is rounded to 5 or 6 lines)"));
     stepBox->setFocusPolicy (Qt::NoFocus);
     head->addWidget (stepBox);
-    auto* followBtn = button (tr ("Follow"), tr ("The view follows the playhead"), true);
+    auto* followBtn = songFollowButton = button (tr ("Follow"), tr ("The view follows the playhead"), true);
     head->addStretch();
     auto* foot = new QHBoxLayout;                    // en bas : l'aide, puis les zooms
     // Zoom H / V : un curseur chacun, comme dans le Piano Roll
@@ -878,13 +878,9 @@ QWidget* MainWindow::buildSong()
     {
         songView->step = i == 0 ? 1.0 : i == 1 ? 0.5 : i == 2 ? 1.0 / 3.0 : 0.25;
     });
-    followBtn->setChecked (QSettings().value ("song/follow", false).toBool());
+    followBtn->setChecked (followSetting());         // RC5d1 : un seul Follow (Tracker et Song)
     songView->follow = followBtn->isChecked();
-    connect (followBtn, &QPushButton::toggled, this, [this] (bool on)
-    {
-        songView->follow = on;
-        QSettings().setValue ("song/follow", on);
-    });
+    connect (followBtn, &QPushButton::toggled, this, [this] (bool on) { setViewFollow (on); });
     connect (songView, &SongView::loopRegion, this, [this] (int a, int b)
     {
         sequencer.setSongLoopRange (a, b);
