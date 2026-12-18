@@ -84,6 +84,7 @@ void MainWindow::maschineUnplugged()
 {
     for (const char* p : { "shiftHeld", "tempoHeld", "swingHeld", "recHeld", "tapHeld", "volumeHeld" })
         maschine->setProperty (p, false);
+    multiKill (false);                               // RC5d2 : les pistes Multi Audio reprennent
     maschineShift = muteHeld = soloHeld = patternHeld = sceneHeld = duplicateHeld = selectHeld = false;
     eraseHeld = nrPickHeld = holdUsed = tapTurned = false;
     nameEdit = NameNone;                             // RC4a
@@ -111,6 +112,28 @@ void MainWindow::cutAllSounds()
     if (keyboardView)
         keyboardView->clearActive();                 // RC3b : aucune touche ne reste allumee
     refreshSpLoops();
+}
+
+// RC5d2 : Shift + MUTE tenu coupe aussi Multi Audio (les pistes avancent sans son) ; au relachement de MUTE,
+// chaque piste retrouve son Mute d'avant (une piste deja coupee le reste)
+void MainWindow::multiKill (bool on)
+{
+    if (on == multiKillHeld)
+        return;
+    multiKillHeld = on;
+    if (on)
+    {
+        multiMuteBefore.clear();
+        for (session::MultiTrack& t : state.multi)
+        {
+            multiMuteBefore.push_back (t.mute);
+            t.mute = true;
+        }
+    }
+    else
+        for (int i = 0; i < state.multi.size() && i < multiMuteBefore.size(); ++i)
+            state.multi[i].mute = multiMuteBefore[i];
+    refreshMuteSolo();
 }
 
 // V6y10 : bouton PANIC (barre du haut) : comme Shift + MUTE, et la lecture s'arrete aussi (sinon le
@@ -164,16 +187,21 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         toast (solo ? "MULTI AUDIO: ALL SOLO OFF" : "MULTI AUDIO: ALL UNMUTED");
         return;
     }
+    if (name == "mute" && ! down && multiKillHeld)   // RC5d2 : MUTE relache : Multi Audio reprend
+    {
+        multiKill (false);
+        muteHeld = false;
+        refreshMaschine();
+        return;
+    }
     if (name == "mute" && down && maschine->property ("shiftHeld").toBool())   // Shift + MUTE : panique
     {
         cutAllSounds();
         if (state.multi.isEmpty())
             toast ("ALL SOUNDS OFF");
-        else                                         // RC5d1 : les pistes Multi Audio passent en Mute
-        {                                            //         (MUTE + SOLO dans la vue Multi Audio : toutes reprennent)
-            for (session::MultiTrack& t : state.multi)
-                t.mute = true;
-            refreshMuteSolo();
+        else                                         // RC5d1, RC5d2 : Multi Audio en Mute tant que MUTE est tenu
+        {
+            multiKill (true);
             toast ("ALL OFF, MULTI AUDIO MUTED");
         }
         return;

@@ -818,6 +818,10 @@ private:
     class QPushButton* trackerFollowButton = nullptr;
     class QPushButton* songFollowButton = nullptr;
     int multiMasterSent = -1;
+    // RC5d2 : Shift + MUTE tenu : Multi Audio en Mute ; MUTE relache : chaque piste retrouve son Mute d'avant
+    bool multiKillHeld = false;
+    QList<bool> multiMuteBefore;
+    void multiKill (bool on);
     static bool followSetting();
     void setViewFollow (bool on);
     int trackerCenter (bool playing) const;

@@ -1,6 +1,6 @@
 // RC5d1 (18/12) : bouton FOLLOW de la Maschine = un seul Follow pour les vues Tracker et Song (ordinateur et
 // ecrans de la Maschine, choix A b) ; le master agit aussi sur les pistes Multi Audio ; Shift + MUTE met
-// aussi toutes les pistes Multi Audio en Mute (choix B c).
+// aussi toutes les pistes Multi Audio en Mute (choix B c) ; RC5d2 : seulement tant que MUTE est tenu.
 #include "harness.h"
 #include <QPushButton>
 
@@ -77,14 +77,24 @@ FT_TEST_MAIN ("rc5d1_test", {
     ft::wait (100);
     ft::check (std::abs (lastTrackGain (fake, 1) - 0.8) < 1e-3, "master 100 : piste 2 revient a 0.8");
 
-    ft::section ("4. Shift + MUTE : pistes Multi Audio en Mute");
+    ft::section ("4. Shift + MUTE tenu : pistes Multi Audio en Mute, retour au relachement (RC5d2)");
+    w->state.multi[1].mute = true;                    // deja coupee avant le geste
+    w->refreshMuteSolo();
     ft::shift (*w, true);
-    ft::press (*w, "mute");
-    ft::shift (*w, false);
-    ft::check (w->state.multi[0].mute && w->state.multi[1].mute, "toutes les pistes Multi Audio en Mute");
+    ft::button (*w, "mute", true);
+    ft::check (w->state.multi[0].mute && w->state.multi[1].mute, "MUTE tenu : toutes les pistes Multi Audio en Mute");
     ft::check (w->toastText == "ALL OFF, MULTI AUDIO MUTED", "message : " + w->toastText);
-    w->clearMultiMuteSolo (false);                    // MUTE + SOLO dans la vue Multi Audio
-    ft::check (! w->state.multi[0].mute && ! w->state.multi[1].mute, "MUTE + SOLO (vue Multi Audio) : toutes reprennent");
+    ft::shift (*w, false);                            // Shift relache d'abord : MUTE compte
+    ft::check (w->state.multi[0].mute, "Shift relache, MUTE tenu : toujours en Mute");
+    ft::button (*w, "mute", false);
+    ft::check (! w->state.multi[0].mute, "MUTE relache : la piste 1 reprend");
+    ft::check (w->state.multi[1].mute, "la piste 2, deja coupee avant, le reste");
+    ft::check (! w->muteHeld, "MUTE n'est plus tenu");
+    w->state.multi[1].mute = false;
+    ft::shift (*w, true);
+    ft::button (*w, "mute", true);
+    w->maschineUnplugged();
+    ft::check (! w->state.multi[0].mute, "Maschine debranchee pendant le geste : les pistes reprennent");
     w->state.multi.clear();
     ft::shift (*w, true);
     ft::press (*w, "mute");
