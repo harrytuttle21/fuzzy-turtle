@@ -80,13 +80,22 @@ FT_TEST_MAIN ("roll_menu_test", {
                    "menu : " + texts.join (" | "));
     }
 
-    ft::section ("Mode Edit : le clic droit sur une note l'efface toujours");
+    ft::section ("Mode Edit : le clic droit sur une note ouvre Note options (RC5e1 ; avant : il l'effacait)");
     roll->setEditMode (true);
     {
+        bool dialog = false;
+        QTimer::singleShot (200, [&]
+        {
+            if (QWidget* d = QApplication::activeModalWidget())
+            {
+                dialog = true;
+                d->close();
+            }
+        });
         const QPoint at ((int) roll->xOfRow (8) + 3, (int) roll->yOfPitch (60) + 3);
         QContextMenuEvent ev (QContextMenuEvent::Mouse, at, roll->mapToGlobal (at));
         QApplication::sendEvent (roll, &ev);
         ft::wait (80);
-        ft::check (! noteAt (*w, 8, 60), "note effacee (pas de menu)");
+        ft::check (dialog && noteAt (*w, 8, 60), "fenetre Note options, la note reste (l'effacer : double-clic)");
     }
 })

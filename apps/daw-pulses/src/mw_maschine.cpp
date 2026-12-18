@@ -62,6 +62,19 @@ void MainWindow::refreshMaschine()
     gridOnScreen = gridShown();                      // Scene Grid devant : PATTERN / SCENE + pad la modifient
     if (! maschine)
         return;
+    const bool blink = sequencer.songMode() && ! arrangerMode && maschine->isOpen();   // RC5e1 : voyant ARRANGER
+    if (blink && ! arrangerBlink)
+    {
+        arrangerBlink = new QTimer (this);
+        arrangerBlink->setInterval (400);
+        connect (arrangerBlink, &QTimer::timeout, this, [this]
+        {
+            arrangerPhase = ! arrangerPhase;
+            refreshMaschine();
+        });
+    }
+    if (arrangerBlink && blink != arrangerBlink->isActive())
+        blink ? arrangerBlink->start() : arrangerBlink->stop();
     maschine->updateLights();
     maschine->updateScreens();
 }
@@ -980,7 +993,7 @@ void MainWindow::setupMaschine()
                                   : anyScene ? fc::Shade::Dim : fc::Shade::Off);
         }
         l.setButton ("swing", state.swing.load() > 0 ? fc::Shade::Bright : fc::Shade::Dim);
-        l.setButton ("arranger", arrangerMode || sequencer.songMode() ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("arranger", arrangerMode || (sequencer.songMode() && arrangerPhase) ? fc::Shade::Bright : fc::Shade::Dim);   // RC5e1
         l.setButton ("events", pianoRoll && ! pianoRoll->visibleRegion().isEmpty() ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("mixer", shown (mixer) ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("keyboard", padKeyboard && ! padChords ? fc::Shade::Bright : fc::Shade::Dim);

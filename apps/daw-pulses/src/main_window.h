@@ -824,6 +824,9 @@ private:
     void setViewFollowsMaschine (bool on);
     void maschineShowTab (int index);                // showLeftTab, seulement si l'ordinateur suit
     bool arrangerOn = false;                         // mode ARRANGER de la Maschine (reglage No)
+    // RC5e1 : voyant ARRANGER : vif = mode ARRANGER ; PLAY SONG active ailleurs = il clignote (comme le pilote)
+    class QTimer* arrangerBlink = nullptr;
+    bool arrangerPhase = false;
     class QComboBox* viewFollowsCombo = nullptr;
     // RC5d2 : Shift + MUTE tenu : Multi Audio en Mute ; MUTE relache : chaque piste retrouve son Mute d'avant
     bool multiKillHeld = false;

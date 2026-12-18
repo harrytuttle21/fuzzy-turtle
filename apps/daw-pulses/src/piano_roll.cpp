@@ -118,7 +118,8 @@ bool PianoRollView::noteAt (const QPointF& p, int& row, int& pitch, bool& edge) 
         const seq::Cell& c = pat.rows[(size_t) r][(size_t) track()];
         if (! notesOf (c).contains (y))
             continue;
-        const double x0 = xOfRow (r + c.offset / double (seq::kTiming)), x1 = xOfRow (r + c.length);
+        // RC5e1 : une note qui deborde du pattern s'attrape au bord qu'on voit (la fin du pattern)
+        const double x0 = xOfRow (r + c.offset / double (seq::kTiming)), x1 = xOfRow (std::min (r + c.length, pat.length));
         if (p.x() >= x0 && p.x() <= x1)
         {
             row = r;
@@ -779,12 +780,9 @@ void PianoRollView::contextMenuEvent (QContextMenuEvent* e)
 {
     int row = 0, pitch = 0;
     bool edge = false;
-    if (editOn && ! locked && noteAt (e->pos(), row, pitch, edge))   // clic droit sur une note : l'effacer (mode Edit)
-    {
-        emit aboutToEdit();
-        removeNote (row, pitch);
-        emit edited();
-        update();
+    if (editOn && ! locked && noteAt (e->pos(), row, pitch, edge))   // RC5e1 : clic droit sur une note : Note options
+    {                                                // (l'effacer : double-clic)
+        emit noteOptionsRequested (row);
         return;
     }
     // lot 2a (08/12) : le menu (Copy, Cut, Paste here, Delete, Quantize), avec la ligne et la note cliquees

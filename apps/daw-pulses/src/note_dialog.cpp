@@ -61,6 +61,7 @@ NoteDialog::NoteDialog (const seq::Cell& c, int row, int track, int maxLength, Q
     length->setRange (1, std::max (1, maxLength));
     length->setValue (c.empty() ? 1 : c.length);
     length->setSuffix (tr (" line(s)"));
+    length->setToolTip (tr ("Past the end of the pattern, the note goes on into the next loop"));   // RC5e1
     form->addRow (tr ("Length"), length);
     timing = new QSpinBox;
     timing->setRange (-seq::kTiming / 2, seq::kTiming / 2);

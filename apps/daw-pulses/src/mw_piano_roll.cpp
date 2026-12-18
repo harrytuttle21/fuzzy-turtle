@@ -11,7 +11,7 @@ QWidget* MainWindow::buildPianoRoll()
     rollTitle = new QLabel;
     rollTitle->setObjectName ("section");
     rollTitle->setFixedWidth (150);                  // V6q2 : « SND » au lieu de « SOUND »                  // largeur fixe : la barre ne bouge plus (nom raccourci)
-    auto* hint = new QLabel (tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 bottom bars = velocity")
+    auto* hint = new QLabel (tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 right-click a note = options \u00B7 bottom bars = velocity")
                                  .arg (PatternView::copyKey()));
     hint->setObjectName ("hint");
     registerHint (hint, "PIANO ROLL");
@@ -88,6 +88,7 @@ QWidget* MainWindow::buildPianoRoll()
     connect (pianoRoll, &PianoRollView::aboutToEdit, this, [this] { remember (state.group); });
     connect (pianoRoll, &PianoRollView::edited, this, [this] { patternView->update(); });
     connect (pianoRoll, &PianoRollView::keyPressed, this, [this] (int pitch) { rollKeyHeld = true; playNote (pitch, state.velocity, true); });
+    connect (pianoRoll, &PianoRollView::noteOptionsRequested, this, [this] (int row) { noteOptions (row, state.sound - 1); });   // RC5e1
     connect (pianoRoll, &PianoRollView::menuRequested, this, [this] (const QPoint& at, int row, int pitch)   // clic droit
     {
         lastNoteViewRoll = true;
@@ -325,7 +326,7 @@ QWidget* MainWindow::buildPianoRoll()
         for (auto* w : trackOnly)
             w->setVisible (id == 2);
         hint->setText (rollLocked() ? tr ("Locked: click = choose \u00B7 drag = frame \u00B7 right-click = Copy \u00B7 open the lock (Edit) to change notes")
-                     : id == 0 ? tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 bottom bars = velocity").arg (PatternView::copyKey())
+                     : id == 0 ? tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 right-click a note = options \u00B7 bottom bars = velocity").arg (PatternView::copyKey())
                      : id == 1 ? tr ("click an empty step = add \u00B7 click a step = remove \u00B7 drag in empty space = frame \u00B7 Cmd + click = choose \u00B7 wheel = velocity \u00B7 Del = erase")
                                : tr ("keys = notes \u00B7 digits = velocity / length \u00B7 Del = erase \u00B7 %1 + wheel = value").arg (PatternView::copyKey()));
     };
@@ -601,13 +602,17 @@ void MainWindow::noteOptions (int row, int track)
 {
     const seq::Cell c = sequencer.pattern (state.group).rows[(size_t) row][(size_t) track];
     const int length = sequencer.patternLength (state.group);
+    // RC5e1 : jusqu'a la longueur d'un pattern entier (une note peut deborder sur la boucle suivante ;
+    // avant : la fin du pattern, et OK coupait une note qui debordait)
     NoteDialog dialog (c.empty() ? seq::Cell { defaultNote (track + 1), state.velocity.load(), 1, 0 } : c,
-                       row, track, length - row, this);
+                       row, track, std::max (length, c.length), this);
     if (dialog.exec() != QDialog::Accepted)
         return;
     remember (state.group);
     sequencer.setCell (state.group, row, track, dialog.cell());
     patternView->update();
+    if (pianoRoll)
+        pianoRoll->update();
 }
 
 void MainWindow::transposePattern (int step)
