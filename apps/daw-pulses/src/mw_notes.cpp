@@ -141,7 +141,6 @@ QWidget* MainWindow::buildNotesTab()
     {
         chords[(size_t) k] = new QLineEdit;
         chords[(size_t) k]->setObjectName (QString ("notesChords%1").arg (k));
-        chords[(size_t) k]->setPlaceholderText (k == 0 ? tr ("Am  F  C  G") : QString());
         grid->addWidget (new QLabel (tr (kParts[k])), k + 1, 0);
         grid->addWidget (chords[(size_t) k], k + 1, 1);
         connect (chords[(size_t) k], &QLineEdit::textEdited, page, [this, k] (const QString& t) { state.notes.chords[(size_t) k] = t; refreshMaschine(); });

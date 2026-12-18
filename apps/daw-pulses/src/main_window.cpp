@@ -1,5 +1,8 @@
 // Fuzzy John DAW Pulses — fenetre principale (squelette Qt). Licence : GPLv3.
 #include "main_window_local.h"
+
+#include <QPlainTextEdit>
+#include <QTextEdit>
 #include "wheel_steps.h"
 #include <QStyleOptionSpinBox>
 
@@ -2233,6 +2236,7 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
         // Pas de notes quand on tape dans un champ (tempo...)
         QWidget* focus = QApplication::focusWidget();
         const bool typing = qobject_cast<QLineEdit*> (focus) || qobject_cast<QAbstractSpinBox*> (focus)
+                         || qobject_cast<QPlainTextEdit*> (focus) || qobject_cast<QTextEdit*> (focus)   // RC4b4b : champ Notes
                          || QApplication::activePopupWidget() || QApplication::activeModalWidget();   // menu, dialogue
         if (! typing && handleKey (static_cast<QKeyEvent*> (event), event->type() == QEvent::KeyPress))
             return true;
