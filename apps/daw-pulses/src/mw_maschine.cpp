@@ -915,7 +915,7 @@ void MainWindow::setupMaschine()
         // V6f1 : modes KEYBOARD et CHORDS : l'ecran gauche montre la note ou l'accord de chaque pad,
         // allume tant qu'on le joue (meme disposition que les pads : 13-16 en haut)
         const bool modeScreens = maschineMode != ModeNone && exportRun.phase == 0 && countInBeat < 0;
-        if (maschineMode != ModeNone)                // RC4a : modes PATTERN / SCENE
+        if (maschineMode != ModeNone && maschineMode != ModeNotes)   // RC4a : modes PATTERN / SCENE (RC4b4c : NOTES = ecran droit seul)
             paintModeLeft (left, acc);
         else if (stepMode && ! selectHeld)           // lot 4 : mode STEP : les 16 pas de la page
             paintStepScreen (left, acc);

@@ -40,6 +40,9 @@ public:
     // Texte ASCII, police 8 x 16, agrandie `scale` fois. Renvoie la largeur dessinee.
     int text (int x, int y, std::string_view s, Rgb c, int scale = 1);
     static int textWidth (std::string_view s, int scale = 1) { return (int) s.size() * 8 * scale; }
+    // RC4b4c : taille une fois et demie (lettres de 12 x 24), entre text (.., 1) et text (.., 2)
+    int textLarge (int x, int y, std::string_view s, Rgb c);
+    static int textWidthLarge (std::string_view s) { return (int) s.size() * 12; }
 
     Rgb at (int x, int y) const { return px[(size_t) (y * kWidth + x)]; }
     const std::vector<Rgb>& pixels() const { return px; }

@@ -155,6 +155,15 @@ int main()
     check (pkt.size() == 16 + 4 + 4 + 480 * 3 * 2 + 12 && pkt[0] == 0x84 && pkt[2] == 1
            && pkt[11] == 50 && pkt[12] == 1 && pkt[13] == 0xE0, "paquet d'image : en-tete et taille");
     check (Canvas::textWidth ("ABC", 2) == 48 && a.text (0, 100, "A", kWhite) == 8, "texte 8 x 16");
+    {   // RC4b4c : taille 12 x 24, dans son cadre
+        Canvas l;
+        int minX = 99, maxX = -1, minY = 99, maxY = -1;
+        check (l.textLarge (10, 10, "W", kWhite) == 12 && Canvas::textWidthLarge ("AB") == 24, "texte 12 x 24 : largeur");
+        for (int y = 0; y < 60; ++y)
+            for (int x = 0; x < 60; ++x)
+                if (l.at (x, y) == kWhite) { minX = std::min (minX, x); maxX = std::max (maxX, x); minY = std::min (minY, y); maxY = std::max (maxY, y); }
+        check (minX >= 10 && maxX < 22 && minY >= 10 && maxY < 34 && maxY - minY >= 12, "texte 12 x 24 : dans 12 x 24");
+    }
 
     // --- Calibration ---
     {

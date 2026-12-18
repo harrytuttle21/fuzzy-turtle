@@ -70,6 +70,27 @@ int Canvas::text (int x, int y, std::string_view s, Rgb c, int scale)
     return cx - x;
 }
 
+int Canvas::textLarge (int x, int y, std::string_view s, Rgb c)
+{
+    // Chaque point de la police 8 x 16 devient 1 ou 2 points (1 2 1 2...) : 12 x 24
+    static constexpr int kStart[17] { 0, 1, 3, 4, 6, 7, 9, 10, 12, 13, 15, 16, 18, 19, 21, 22, 24 };
+    int cx = x;
+    for (const char ch : s)
+    {
+        const int code = (unsigned char) ch;
+        if (code >= 32 && code <= 126)
+        {
+            const auto& glyph = detail::kFont8x16[code - 32];
+            for (int row = 0; row < 16; ++row)
+                for (int col = 0; col < 8; ++col)
+                    if (glyph[row] & (0x80 >> col))
+                        fillRect (cx + kStart[col], y + kStart[row], kStart[col + 1] - kStart[col], kStart[row + 1] - kStart[row], c);
+        }
+        cx += 12;
+    }
+    return cx - x;
+}
+
 Rect changedArea (const Canvas& a, const Canvas& b)
 {
     // On renvoie des LIGNES ENTIERES (x = 0, largeur 480) : les zones etroites a une

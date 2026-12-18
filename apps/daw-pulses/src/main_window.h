@@ -765,14 +765,13 @@ private:
     QString notesKeyText() const;                    // « A Minor » : tonalite du groupe choisi
     static int notesShowOn();                        // Settings > General : 0 Maschine, 1 App, 2 les deux
     void notesPressed();
-    int notesPart = 0, notesSource = 0, notesKnobAcc = 0;   // partie surlignee ; 0 auto, 1 projet, 2 scene, 3 pattern
+    int notesPart = 0, notesSource = 0, notesKnobAcc = 0, notesScroll = 0;   // partie ; 0 auto, 1 projet, 2 scene, 3 pattern ; 1re ligne des notes
     struct NotesMemo { QString where, important, notes; };
     NotesMemo notesMemo() const;                     // ce que montre l'ecran droit (choix b3 en auto)
     bool notesModeButton (const QString& name);
     bool notesKnob (int index, int delta);
     void notesMove (int d);
     void paintNotesLights (fuzzy::control::Mk3Lights& l) const;
-    void paintNotesLeft (fuzzy::control::Canvas& c, const QColor& acc) const;
     void paintNotesRight (fuzzy::control::Canvas& c, const QColor& acc) const;
     void maschinePad (int pad, int velocity, bool down);   // tache des pads : le mode, sinon playPad
     bool modeTakesPads() const;

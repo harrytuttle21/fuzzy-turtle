@@ -152,7 +152,6 @@ QWidget* MainWindow::buildNotesTab()
     col->addWidget (importantLabel);
     auto* important = new QLineEdit;
     important->setObjectName ("notesImportant");
-    important->setPlaceholderText (tr ("Bell sample on pad A 12 at bar 17 of the chorus"));
     important->setStyleSheet ("QLineEdit { background: #3a2c10; color: #f0c060; border: 1px solid #b08020; font-weight: bold; }");
     col->addWidget (important);
     col->addWidget (new QLabel (tr ("Notes")));
@@ -311,7 +310,7 @@ void MainWindow::notesPressed()
         setMaschineMode (ModeNone, true);
     else
     {
-        notesSource = 0;                             // a chaque ouverture : auto (choix b3)
+        notesSource = notesScroll = 0;               // a chaque ouverture : auto (choix b3), debut des notes
         setMaschineMode (ModeNotes, true);
     }
 }
@@ -358,6 +357,7 @@ bool MainWindow::notesModeButton (const QString& name)
     {
         const int source = name == "screen_5" ? 1 : name == "screen_6" ? 2 : 3;
         notesSource = notesSource == source ? 0 : source;   // 2e appui : retour a auto
+        notesScroll = 0;
         toast (notesSource == 0 ? QString ("NOTES: AUTO (scene, pattern, project)") : "NOTES: " + notesMemo().where);
     }
     refreshMaschine();
@@ -372,15 +372,18 @@ void MainWindow::notesMove (int d)
 
 bool MainWindow::notesKnob (int index, int delta)
 {
-    if (maschineMode != ModeNotes)
+    // RC4b4c : encodeurs de l'ecran droit : 5 la partie, 6 les notes ; 1-4 gardent leur travail
+    if (maschineMode != ModeNotes || (index != 4 && index != 5))
         return false;
-    if (index == 0)                                  // encodeur 1 : la partie ; les autres : rien
+    notesKnobAcc += delta;
+    const int n = notesKnobAcc / 12;
+    notesKnobAcc %= 12;
+    if (n && index == 4)
+        notesMove (n);
+    else if (n)
     {
-        notesKnobAcc += delta;
-        const int n = notesKnobAcc / 12;
-        notesKnobAcc %= 12;
-        if (n)
-            notesMove (n);
+        notesScroll = std::max (0, notesScroll + n);
+        refreshMaschine();
     }
     return true;
 }
@@ -395,72 +398,64 @@ void MainWindow::paintNotesLights (fc::Mk3Lights& l) const
     l.setButton ("screen_8", fc::Shade::Dim);
 }
 
-void MainWindow::paintNotesLeft (fc::Canvas& c, const QColor& acc) const
-{
-    header (c, "NOTES  " + plain (project.name).left (24), QString ("%1 BPM").arg (bpmBox ? bpmBox->value() : 120), acc);
-    c.text (12, 34, "KEY", kSoft);
-    c.text (60, 34, plain (notesKeyText()).toStdString(), fc::kWhite);
-    const std::string grp = QString ("group %1").arg (groupName (state.group)).toStdString();
-    c.text (468 - fc::Canvas::textWidth (grp), 34, grp, kSoft);
-    for (int k = 0; k < 5; ++k)
-    {
-        const int y = 56 + k * 34;
-        const bool on = k == notesPart;
-        if (on)
-            c.fillRect (4, y - 3, 472, 30, rgb (acc));
-        const fc::Rgb ink = on ? fc::kBlack : fc::kWhite;
-        c.text (12, y + 6, QString (kParts[k]).toUpper().toStdString(), on ? fc::kBlack : kSoft);
-        QString chords = plain (state.notes.chords[(size_t) k]).simplified();
-        if (chords.isEmpty())
-        {
-            c.text (100, y + 6, "-", on ? fc::kBlack : kGrey);
-            continue;
-        }
-        const int scale = fc::Canvas::textWidth (chords.toStdString(), 2) <= 366 ? 2 : 1;   // gros si ca tient
-        const QStringList lines = wrap (chords, 366, 1);
-        if (scale == 2)
-            c.text (100, y, chords.toStdString(), ink, 2);
-        else
-            for (int n = 0; n < std::min<int> (2, lines.size()); ++n)
-                c.text (100, y + n * 13, (n == 1 && lines.size() > 2 ? lines[n] + " .." : lines[n]).toStdString(), ink);
-    }
-    c.text (8, 234, "4D wheel / up, down / encoder 1: the part you play", kSoft);
-    c.text (8, 252, "Write the notes in the app: Notes tab", kSoft);
-}
-
 void MainWindow::paintNotesRight (fc::Canvas& c, const QColor& acc) const
 {
+    // RC4b4c : tout sur l'ecran droit (l'ecran gauche garde les pads, Keyboard, Chords ou STEP) :
+    // bandeau, boutons, Important, les 5 parties (celle qu'on joue en double), 2 ou 3 lignes de notes
     const NotesMemo m = notesMemo();
-    header (c, plain (m.where).left (30), notesSource == 0 ? "AUTO" : "", acc);
+    QString where = m.where == "PROJECT" ? QString ("NOTES") : m.where;
+    const QString right = plain (notesKeyText()) + QString ("  %1 BPM").arg (bpmBox ? bpmBox->value() : 120);
+    where = plain (where).left (std::max (6, 57 - (int) right.size() - 2));
+    header (c, where, right, acc);
     softKeys (c, { "PROJECT", "SCENE", "PATTERN", "CLOSE" }, notesSource > 0 ? 1 << (notesSource - 1) : 0, acc);
-    int y = 54;
-    if (! m.important.trimmed().isEmpty())           // le point important : gros, sur fond ambre
+    int y = 50;
+    const QString imp = plain (m.important).simplified();
+    if (! imp.isEmpty())                             // le point important : grand, sur fond ambre
     {
-        QStringList lines = wrap (m.important, 448, 2);
-        int scale = 2;
-        if (lines.size() > 2)
-        {
-            lines = wrap (m.important, 448, 1);
-            scale = 1;
-        }
-        lines = lines.mid (0, scale == 2 ? 2 : 4);
-        const int lh = scale == 2 ? 24 : 13, h = (int) lines.size() * lh + 10;
-        c.fillRect (8, y, 464, h, fc::Rgb { 200, 140, 30 });
-        for (int n = 0; n < lines.size(); ++n)
-            c.text (16, y + 5 + n * lh, lines[n].toStdString(), fc::Rgb { 26, 18, 4 }, scale);
-        y += h + 8;
+        const QStringList lines = wrap (imp, 456, 1);
+        const bool large = fc::Canvas::textWidthLarge (imp.toStdString()) <= 456;
+        const int h = large ? 26 : std::min<int> (2, lines.size()) * 16 + 4;
+        c.fillRect (4, y, 472, h, fc::Rgb { 200, 140, 30 });
+        if (large)
+            c.textLarge (12, y + 1, imp.toStdString(), fc::Rgb { 26, 18, 4 });
+        else
+            for (int n = 0; n < std::min<int> (2, lines.size()); ++n)
+                c.text (12, y + 2 + n * 16, (n == 1 && lines.size() > 2 ? lines[n] + " .." : lines[n]).toStdString(), fc::Rgb { 26, 18, 4 });
+        y += h + 3;
     }
-    const QStringList lines = wrap (m.notes, 456, 1);
-    const int room = (240 - y) / 15;
-    for (int n = 0; n < std::min<int> (room, lines.size()); ++n)
-        c.text (12, y + n * 15, (n == room - 1 && lines.size() > room ? lines[n] + " .." : lines[n]).toStdString(), fc::kWhite);
-    if (m.important.trimmed().isEmpty() && m.notes.trimmed().isEmpty())
-        c.text (12, y, notesSource == 2 && m.where == "NO SCENE" ? "No scene is playing." : "Nothing written here yet.", kSoft);
-    if (QDateTime::currentMSecsSinceEpoch() < toastUntil)   // message de 2 s
+    for (int k = 0; k < 5; ++k)                      // les accords du projet, toujours
     {
-        c.fillRect (0, 244, 480, 28, fc::Rgb { 30, 30, 38 });
-        c.text (8, 250, toastText.left (58).toStdString(), rgb (acc));
+        const bool on = k == notesPart;
+        const int h = on ? 34 : 26;
+        if (on)
+            c.fillRect (4, y, 472, h, rgb (acc));
+        c.text (10, y + (h - 16) / 2, QString (kParts[k]).toUpper().toStdString(), on ? fc::kBlack : kSoft);
+        const QString chords = plain (state.notes.chords[(size_t) k]).simplified();
+        const fc::Rgb ink = on ? fc::kBlack : fc::kWhite;
+        const std::string t = chords.isEmpty() ? std::string ("-") : chords.toStdString();
+        constexpr int x = 74, room = 480 - x - 6;
+        if (chords.isEmpty())
+            c.text (x, y + (h - 16) / 2, t, on ? fc::kBlack : kGrey);
+        else if (on && fc::Canvas::textWidth (t, 2) <= room)
+            c.text (x, y + 1, t, ink, 2);
+        else if (fc::Canvas::textWidthLarge (t) <= room)
+            c.textLarge (x, y + (h - 24) / 2, t, ink);
+        else
+            c.text (x, y + (h - 16) / 2, wrap (chords, room - 24, 1).value (0).toStdString() + (fc::Canvas::textWidth (t) > room ? " .." : ""), ink);
+        y += h;
     }
-    else
-        c.text (8, 252, "PROJECT / SCENE / PATTERN: show it (again: AUTO)", kSoft);
+    y += 3;
+    const QStringList lines = wrap (m.notes, 464, 1);
+    const int room = std::max (0, (272 - y) / 16);
+    const int first = std::clamp (notesScroll, 0, std::max (0, (int) lines.size() - room));
+    for (int n = 0; n < room && first + n < lines.size(); ++n)
+    {
+        const bool more = n == room - 1 && first + n + 1 < lines.size();
+        c.text (8, y + n * 16, (more ? lines[first + n].left (54) + " .." : lines[first + n]).toStdString(), fc::Rgb { 200, 200, 208 });
+    }
+    if (QDateTime::currentMSecsSinceEpoch() < toastUntil)   // message de 2 s, en bas
+    {
+        c.fillRect (0, 250, 480, 22, fc::Rgb { 30, 30, 38 });
+        c.text (8, 253, toastText.left (58).toStdString(), rgb (acc));
+    }
 }

@@ -608,11 +608,6 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
         paintFileLeft (c, acc);
         return;
     }
-    if (maschineMode == ModeNotes)
-    {
-        paintNotesLeft (c, acc);
-        return;
-    }
     const bool scenes = maschineMode == ModeScene;
     const int g = state.group, bank = scenes ? patternBar->sceneBank : patternBar->patternBank;
     header (c, scenes ? QString ("SCENES") : "PATTERNS  Group " + groupTitle (state, g), QString ("Bank %1/4").arg (bank + 1), acc);
