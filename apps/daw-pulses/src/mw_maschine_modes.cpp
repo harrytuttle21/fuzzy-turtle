@@ -102,6 +102,11 @@ void MainWindow::maschinePad (int pad, int velocity, bool down)
 
 void MainWindow::modePad (int pad)
 {
+    if (gridPad (pad))                               // RC4c : SCENE GRID
+    {
+        refreshMaschine();
+        return;
+    }
     if (maschineMode == ModePattern)
         maschineShift ? patternFunction (pad) : modePatternPad (patternBar->patternBank * seq::kSlotsPerBank + pad - 1);
     else if (maschineMode == ModeScene)
@@ -418,6 +423,13 @@ bool MainWindow::modeButton (const QString& name)
         return true;
     if (maschineMode == ModeMixer && mixerModeButton (name))   // RC5a
         return true;
+    if (gridNavButton (name))                        // RC4c : 4D dans la SCENE GRID
+        return true;
+    if (name == "screen_7" && maschineMode == ModeScene && nameEdit == NameNone)   // RC4c : 7 GRID
+    {
+        gridOnOff();
+        return true;
+    }
     const bool scenes = maschineMode == ModeScene;
     if (name == "nav_prev" || name == "nav_next")
     {
@@ -579,6 +591,11 @@ void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
     }
     const int g = state.group;
     const bool scenes = maschineMode == ModeScene, white = modeBlinks() && modeBlink;
+    if (gridActive() && padsToo)                     // RC4c : pads de la grille
+    {
+        paintGridLights (l);
+        padsToo = false;
+    }
     for (int p = 1; p <= 16 && padsToo; ++p)
     {
         if (scenes)
@@ -613,7 +630,7 @@ void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
     l.setButton ("erase", eraseHeld ? fc::Shade::Bright : fc::Shade::Dim);
     l.setButton ("duplicate", duplicateHeld ? fc::Shade::Bright : fc::Shade::Dim);
     l.setButton ("screen_5", ! scenes ? fc::Shade::Off : scenesLocked() ? fc::Shade::Bright : fc::Shade::Dim);
-    l.setButton ("screen_7", scenes ? fc::Shade::Off : nameEdit == NameGroup ? fc::Shade::Bright : fc::Shade::Dim);
+    l.setButton ("screen_7", scenes ? (gridOn ? fc::Shade::Bright : fc::Shade::Dim) : nameEdit == NameGroup ? fc::Shade::Bright : fc::Shade::Dim);   // RC4c : GRID
     l.setButton ("screen_8", nameEdit == NamePattern || nameEdit == NameScene ? fc::Shade::Bright : fc::Shade::Dim);
 }
 
@@ -629,6 +646,11 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeMixer)
     {
         paintMixerHalf (c, acc, 0);
+        return;
+    }
+    if (gridActive())                                // RC4c
+    {
+        paintGridHalf (c, acc, 0);
         return;
     }
     const bool scenes = maschineMode == ModeScene;
@@ -703,6 +725,11 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
         paintMixerHalf (c, acc, 1);
         return;
     }
+    if (gridActive())                                // RC4c
+    {
+        paintGridHalf (c, acc, 1);
+        return;
+    }
     const bool scenes = maschineMode == ModeScene;
     const int g = state.group;
     const QString playing = transport->playing() ? "PLAYING" : "STOPPED";
@@ -710,9 +737,9 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
     if (! scenes)
     {
         const int cur = sequencer.currentPattern (g), queued = sequencer.queuedPattern (g);
-        header (c, titleOf ("PATTERN", cur, QString::fromStdString (sequencer.patternName (g, cur))),
-                queued == seq::kOff ? "NEXT: OFF" : queued >= 0 ? QString ("NEXT: P%1").arg (queued + 1) : sequencer.groupOff (g) ? "OFF (silent)" : playing, acc);
-        softKeys (c, { "", "", "GROUP", "NAME" }, nameEdit == NameGroup ? 4 : nameEdit == NamePattern ? 8 : 0, acc);
+        const QString title = titleOf ("PATTERN", cur, QString::fromStdString (sequencer.patternName (g, cur)));
+        const QString state3 = queued == seq::kOff ? "NEXT: OFF" : queued >= 0 ? QString ("NEXT: P%1").arg (queued + 1) : sequencer.groupOff (g) ? "OFF (silent)" : playing;
+        statusLine (c, bar (c, title, state3, { "", "", "GROUP", "NAME" }, nameEdit == NameGroup ? 4 : nameEdit == NamePattern ? 8 : 0, acc), title, state3);   // RC5a1
         const seq::Pattern p = sequencer.pattern (g);
         const int row = transport->playing() ? stepPlayRow : -1;
         const int first = p.length > 64 && row >= 0 ? row / 64 * 64 : 0, count = std::clamp (p.length - first, 1, 64);
@@ -740,9 +767,9 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
         const bool has = cur >= 0 && sequencer.scene (cur).used;
         const seq::Scene s = has ? sequencer.scene (cur) : seq::Scene();
         const auto live = sequencer.currentCombo();
-        header (c, has ? titleOf ("SCENE", cur, QString::fromStdString (s.name)) : QString ("NO SCENE: what plays now"),
-                sequencer.queuedScene() >= 0 ? "NEXT: " + PatternBar::sceneLabel (sequencer, sequencer.queuedScene()) : playing, acc);
-        softKeys (c, { "LOCK", "", "", "NAME" }, (scenesLocked() ? 1 : 0) | (nameEdit == NameScene ? 8 : 0), acc);
+        const QString title = has ? titleOf ("SCENE", cur, QString::fromStdString (s.name)) : QString ("NO SCENE: what plays now");
+        const QString state3 = sequencer.queuedScene() >= 0 ? "NEXT: " + PatternBar::sceneLabel (sequencer, sequencer.queuedScene()) : playing;
+        statusLine (c, bar (c, title, state3, { "LOCK", "", "GRID", "NAME" }, (scenesLocked() ? 1 : 0) | (nameEdit == NameScene ? 8 : 0), acc), title, state3);   // RC5a1 ; RC4c : 7 GRID
         for (int k = 0; k < kGroups; ++k)            // le pattern de chaque groupe dans cette scene
         {
             const int x = 8 + (k % 4) * 118, y = 54 + (k / 4) * 29, v = has ? s.pattern[(size_t) k] : live[(size_t) k];

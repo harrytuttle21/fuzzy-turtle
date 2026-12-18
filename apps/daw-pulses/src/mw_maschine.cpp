@@ -781,6 +781,8 @@ void MainWindow::setupMaschine()
             fileMove (d);
         else if (maschineMode == ModeNotes)           // RC4b4 : la partie surlignee
             notesMove (d);
+        else if (gridActive())                        // RC4c : SCENE GRID
+            gridTurn (d);
         else
             selectSound (qBound (1, state.sound + d, 16));
     });

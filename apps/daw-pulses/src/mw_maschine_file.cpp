@@ -308,9 +308,10 @@ void MainWindow::paintFileRight (fc::Canvas& c, const QColor& acc) const
 {
     const FileItem item = fileItems.value (fileSel);
     const bool ask = ! fileAsk.isEmpty();
-    header (c, "OPEN PROJECT", transport->playing() ? "PLAYING" : "STOPPED", acc);
-    softKeys (c, ask ? QStringList { "SAVE", "CANCEL", "", "DON'T SAVE" }
-                     : QStringList { "SAVE", item.kind == FileProject || item.path.isEmpty() ? "LOAD" : "OPEN", "CANCEL", "" }, 0, acc);
+    const QString run = transport->playing() ? "PLAYING" : "STOPPED";
+    const QStringList keys = ask ? QStringList { "SAVE", "CANCEL", "", "DON'T SAVE" }
+                                 : QStringList { "SAVE", item.kind == FileProject || item.path.isEmpty() ? "LOAD" : "OPEN", "CANCEL", "" };
+    statusLine (c, bar (c, "OPEN PROJECT", run, keys, 0, acc), "OPEN PROJECT", run);   // RC5a1
     const QString name = plain (project.name);
     c.text (12, 58, shortText (name, 28).toStdString(), fc::kWhite, 2);
     c.text (12, 94, project.file.isEmpty() ? "never saved" : projectModified ? "not saved" : "everything is saved",

@@ -773,6 +773,25 @@ private:
     void notesMove (int d);
     void paintNotesLights (fuzzy::control::Mk3Lights& l) const;
     void paintNotesRight (fuzzy::control::Canvas& c, const QColor& acc) const;
+    // RC4c (mw_maschine_grid.cpp) : SCENE GRID sur les ecrans de la Maschine (bouton 7 en mode SCENE)
+    bool gridOn = false;                             // la grille est montree en modes PATTERN / SCENE
+    int gridLevel = 0, gridCur = 0;                  // cadre : 0 scenes, 1 patterns ; scene sous le cadre
+    std::array<int, session::kGroups> gridSlot {};   // pattern sous le cadre, par groupe (-1 : aucun)
+    std::array<int, 8> gridKnobAcc {};
+    bool gridActive() const;
+    void gridOnOff();
+    int gridBankStart() const;
+    QList<int> gridPats (int g) const;
+    int gridSlotOf (int g) const;
+    void gridMoveScene (int n);
+    void gridMovePattern (int n);
+    void gridTurn (int n);
+    void gridEnter();
+    bool gridNavButton (const QString& name);
+    bool gridKnob (int index, int delta);
+    bool gridPad (int pad);
+    void paintGridLights (fuzzy::control::Mk3Lights& l) const;
+    void paintGridHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
     // RC5a (mw_maschine_mixer.cpp) : mode MIXER de la Maschine, comme le pilote
     int mixShowGroups = -1, mixPage = 0;             // -1 : comme le mode des pads ; 0 sons, 1 groupes ; page 0 / 1
     bool mixPan = false;                             // 4 PAN : les encodeurs reglent le pan

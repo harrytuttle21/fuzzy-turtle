@@ -406,8 +406,8 @@ void MainWindow::paintNotesRight (fc::Canvas& c, const QColor& acc) const
     QString where = m.where == "PROJECT" ? QString ("NOTES") : m.where;
     const QString right = plain (notesKeyText()) + QString ("  %1 BPM").arg (bpmBox ? bpmBox->value() : 120);
     where = plain (where).left (std::max (6, 57 - (int) right.size() - 2));
-    header (c, where, right, acc);
-    softKeys (c, { "PROJECT", "SCENE", "PATTERN", "CLOSE" }, notesSource > 0 ? 1 << (notesSource - 1) : 0, acc);
+    // RC5a1 : les 4 legendes dans le bandeau ; le titre, la tonalite et le tempo sur la ligne dessous
+    statusLine (c, bar (c, where, right, { "PROJECT", "SCENE", "PATTERN", "CLOSE" }, notesSource > 0 ? 1 << (notesSource - 1) : 0, acc), where, right, 30);
     int y = 50;
     const QString imp = plain (m.important).simplified();
     if (! imp.isEmpty())                             // le point important : grand, sur fond ambre
