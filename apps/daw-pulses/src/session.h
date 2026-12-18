@@ -201,6 +201,14 @@ struct State
     // les groupes lies. Dans le projet : cle de groupe « key », cle « linked » (les memes que le pilote).
     struct GroupKey { int root = 0; int scale = 2; int octave = 3; };
     std::array<GroupKey, kGroups> groupKey {};
+    // RC4b4 : fiche du projet (BPM, tonalite : ceux du projet) : accords par partie, point important, notes
+    struct ProjectNotes
+    {
+        std::array<QString, 5> chords;               // Intro, Verse, Chorus, Bridge, Outro
+        QString important, notes;
+        bool operator== (const ProjectNotes&) const = default;
+    };
+    ProjectNotes notes;
     std::array<bool, kGroups> keyLinked {};
     bool keysInProject = false;                      // le projet lu avait des tonalites
     // RC4b2c : mode des pads de chaque groupe (0 Pad, 1 Keyboard, 2 Chords) et son reglage d'accords

@@ -59,6 +59,7 @@ void MainWindow::newProject()
     if (patternManagerRefresh)
         patternManagerRefresh();
     state.swing = 0;                                 // nouveau projet : sans swing
+    state.notes = {};                                // RC4b4 : fiche vide
     if (swingBox)
     {
         const QSignalBlocker block (swingBox);

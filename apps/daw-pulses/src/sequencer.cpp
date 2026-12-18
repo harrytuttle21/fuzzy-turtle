@@ -22,6 +22,8 @@ void Sequencer::reset()
     }
     for (auto& group : names)
         group.fill ({});
+    for (auto& group : memos)
+        group.fill ({});
     current.fill (0);
     queue.fill (kNoQueue);
     start.fill (0);
@@ -600,6 +602,7 @@ void Sequencer::removePattern (int group, int index)
     std::lock_guard<std::mutex> g (lock);
     auto& slot = store[(size_t) group][(size_t) index];
     names[(size_t) group][(size_t) index].clear();
+    memos[(size_t) group][(size_t) index] = {};
     if (index == current[(size_t) group])            // le pattern choisi reste, vide
     {
         const int length = slot->length;
@@ -620,6 +623,7 @@ void Sequencer::swapPatterns (int group, int a, int b)
     const size_t gi = (size_t) group;
     std::swap (store[gi][(size_t) a], store[gi][(size_t) b]);
     std::swap (names[gi][(size_t) a], names[gi][(size_t) b]);
+    std::swap (memos[gi][(size_t) a], memos[gi][(size_t) b]);
     const auto follow = [a, b] (int& v) { if (v == a) v = b; else if (v == b) v = a; };
     follow (current[gi]);
     follow (queue[gi]);
@@ -681,6 +685,20 @@ void Sequencer::setPatternName (int group, int index, const std::string& name)
         return;
     std::lock_guard<std::mutex> g (lock);
     names[(size_t) group][(size_t) index] = name;
+}
+
+Memo Sequencer::patternMemo (int group, int index) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    return index >= 0 && index < kPatternSlots && group >= 0 && group < session::kGroups ? memos[(size_t) group][(size_t) index] : Memo();
+}
+
+void Sequencer::setPatternMemo (int group, int index, const Memo& memo)
+{
+    if (index < 0 || index >= kPatternSlots || group < 0 || group >= session::kGroups)
+        return;
+    std::lock_guard<std::mutex> g (lock);
+    memos[(size_t) group][(size_t) index] = memo;
 }
 
 void Sequencer::choose (int group, int index, bool playing)
@@ -759,6 +777,8 @@ GroupPatterns Sequencer::groupPatterns (int group) const
             gp.patterns.push_back ({ i, *store[gi][(size_t) i] });
             if (! names[gi][(size_t) i].empty())
                 gp.names.push_back ({ i, names[gi][(size_t) i] });
+            if (! memos[gi][(size_t) i].empty())
+                gp.memos.push_back ({ i, memos[gi][(size_t) i] });
         }
     gp.current = current[gi];
     gp.off = off[gi];
@@ -772,12 +792,16 @@ void Sequencer::setGroupPatterns (int group, const GroupPatterns& gp)
     for (auto& slot : store[gi])
         slot.reset();
     names[gi].fill ({});
+    memos[gi].fill ({});
     for (const auto& [i, p] : gp.patterns)
         if (i >= 0 && i < kPatternSlots)
             store[gi][(size_t) i] = std::make_unique<Pattern> (p);
     for (const auto& [i, n] : gp.names)
         if (i >= 0 && i < kPatternSlots)
             names[gi][(size_t) i] = n;
+    for (const auto& [i, m] : gp.memos)
+        if (i >= 0 && i < kPatternSlots)
+            memos[gi][(size_t) i] = m;
     current[gi] = std::clamp (gp.current, 0, kPatternSlots - 1);
     if (! store[gi][(size_t) current[gi]])
         store[gi][(size_t) current[gi]] = std::make_unique<Pattern>();

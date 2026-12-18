@@ -730,7 +730,7 @@ private:
     void offerMissingFiles (bool asked);             // asked : demande par le menu (le dit si rien ne manque)
     QPointer<QDialog> missingDialog;
     // RC4a : modes PATTERN et SCENE de la Maschine (mw_maschine_modes.cpp)
-    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile };
+    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes };
     std::atomic<int> maschineMode { ModeNone };      // lu aussi par la tache des pads
     bool padMode() const { return maschineMode == ModePattern || maschineMode == ModeScene; }   // les pads sont des patterns / scenes
     void setMaschineMode (int mode, bool keepView = false);
@@ -756,6 +756,24 @@ private:
     void paintFileLights (fuzzy::control::Mk3Lights& l) const;
     void paintFileLeft (fuzzy::control::Canvas& c, const QColor& acc) const;
     void paintFileRight (fuzzy::control::Canvas& c, const QColor& acc) const;
+    // RC4b4 (mw_notes.cpp) : fiche du projet (onglet Notes) et memo de jeu des scenes et patterns ; bouton NOTES
+    QWidget* buildNotesTab();
+    QDockWidget* notesDock = nullptr;
+    std::function<void (bool)> notesRefresh;         // onglet Notes (true : tout relire)
+    int notesSheet = 0;                              // onglet : 0 projet, 1 scene, 2 pattern
+    void refreshNotesTab() { if (notesRefresh) notesRefresh (false); }
+    QString notesKeyText() const;                    // « A Minor » : tonalite du groupe choisi
+    static int notesShowOn();                        // Settings > General : 0 Maschine, 1 App, 2 les deux
+    void notesPressed();
+    int notesPart = 0, notesSource = 0, notesKnobAcc = 0;   // partie surlignee ; 0 auto, 1 projet, 2 scene, 3 pattern
+    struct NotesMemo { QString where, important, notes; };
+    NotesMemo notesMemo() const;                     // ce que montre l'ecran droit (choix b3 en auto)
+    bool notesModeButton (const QString& name);
+    bool notesKnob (int index, int delta);
+    void notesMove (int d);
+    void paintNotesLights (fuzzy::control::Mk3Lights& l) const;
+    void paintNotesLeft (fuzzy::control::Canvas& c, const QColor& acc) const;
+    void paintNotesRight (fuzzy::control::Canvas& c, const QColor& acc) const;
     void maschinePad (int pad, int velocity, bool down);   // tache des pads : le mode, sinon playPad
     bool modeTakesPads() const;
     std::array<std::atomic<bool>, 17> modePadDown {}, modePadSkip {};   // pads pris par le mode (son relachement, l'interface)

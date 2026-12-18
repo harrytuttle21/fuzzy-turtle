@@ -174,7 +174,8 @@ void MainWindow::buildLayout()
     keysTabDock = makeDock (tr ("Keyboard"), "keyboardTabDock", buildKeyboardTab());
     soundDock = makeDock (tr ("Sound"), "soundDock", buildSoundTab());
     arpDock = makeDock (tr ("Repeat"), "arpDock", buildArpTab());   // V6p2 : onglet Repeat (tous les reglages + pas de l'arpege)
-    for (auto* d : { keysTabDock, soundDock, arpDock })
+    notesDock = makeDock (tr ("Notes"), "notesDock", buildNotesTab());   // RC4b4 : fiche du projet, memo de jeu
+    for (auto* d : { keysTabDock, soundDock, arpDock, notesDock })
     {
         auto* area = new QScrollArea;
         area->setFrameShape (QFrame::NoFrame);
@@ -286,6 +287,7 @@ void MainWindow::buildLayout()
     splitDockWidget (keysTabDock, padsDock, Qt::Horizontal);
     tabifyDockWidget (keysTabDock, soundDock);       // Keyboard et Sound en onglets (apres les pads)
     tabifyDockWidget (soundDock, arpDock);           // V6p : puis Repeat
+    tabifyDockWidget (arpDock, notesDock);           // RC4b4 : puis Notes
     keysTabDock->raise();
 
 
@@ -1867,6 +1869,8 @@ void MainWindow::setOctave (int octave)
 void MainWindow::refreshAll()
 {
     refreshArpPanel();                               // V6p : le motif du groupe choisi
+    if (notesRefresh)
+        notesRefresh (true);                         // RC4b4 : projet ouvert, groupe change
     if (patternBar)
         patternBar->refresh();                       // patterns / scenes du groupe
     refreshSoundPanel();
@@ -2603,6 +2607,7 @@ void MainWindow::applyView (const QString& name)
             moveTab (mixerDock, keysTabDock);
             moveTab (keysTabDock, soundDock);
             moveTab (soundDock, arpDock);
+            moveTab (arpDock, notesDock);                // RC4b4
             mixerDock->raise();
             auto* front = name == "Live" ? songDock : soundMixDock;
             front->show();

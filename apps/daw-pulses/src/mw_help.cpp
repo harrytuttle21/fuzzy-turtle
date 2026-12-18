@@ -39,6 +39,13 @@ QString MainWindow::howToText() const
         "<p><b>⛔ Crashed during scan</b>: Rescan skips this plugin. To test it again, choose it in "
         "<b>Settings &gt; Plugins &gt; Manager</b>, then press <b>Try Again</b>. If it crashes again, it stays off.</p>"
 
+        "<h3>Write the chords and a reminder for the gig</h3>"
+        "<p>Open the <b>Notes</b> tab. <b>Project</b>: the chords of each part, the important point (shown big) and free notes. "
+        "<b>Scene</b> and <b>Pattern</b>: a reminder for the scene that plays, or the chosen pattern; it is copied with them.</p>"
+        "<p>On the Maschine, press <b>NOTES</b>: chords on the left screen (4D wheel: the part you play), and on the right the "
+        "reminder of the scene, else of the pattern, else of the project. <b>Settings &gt; General &gt; Show notes on</b> "
+        "chooses the Maschine, the app, or both.</p>"
+
         "<h3>A plugin of the project does not open</h3>"
         "<p>The message gives the reason: not installed, Intel only, VST2, disk not connected... Its last saved settings stay in the "
         "project, also with <b>Save As</b>. Install the plugin or plug in the disk, then open the project again.</p>"

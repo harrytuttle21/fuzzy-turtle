@@ -277,6 +277,16 @@ int bankToScale (int bank, int type)
     return 2;                                        // Minor, comme le pilote par defaut
 }
 
+QJsonObject memoToJson (const seq::Memo& m)
+{
+    return { { "important", QString::fromStdString (m.important) }, { "text", QString::fromStdString (m.notes) } };
+}
+
+seq::Memo memoFromJson (const QJsonObject& o)
+{
+    return { o["important"].toString().toStdString(), o["text"].toString().toStdString() };
+}
+
 QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& sequencer,
                    const session::State& state, int bpm)
 {
@@ -338,8 +348,11 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             if (idx == 0 && cells.isEmpty() && p.length == 16 && sequencer.patternName (g, idx).empty()
                 && sequencer.currentPattern (g) == 0)
                 continue;
-            patterns.append (QJsonObject { { "index", idx }, { "name", QString::fromStdString (sequencer.patternName (g, idx)) },
-                                           { "length", p.length }, { "cells", cells } });
+            QJsonObject po { { "index", idx }, { "name", QString::fromStdString (sequencer.patternName (g, idx)) },
+                             { "length", p.length }, { "cells", cells } };
+            if (const seq::Memo m = sequencer.patternMemo (g, idx); ! m.empty())
+                po["memo"] = memoToJson (m);         // RC4b4 (cle de l'appli, gardee par le pilote)
+            patterns.append (po);
         }
         gd["patterns"] = patterns;
 
@@ -454,6 +467,8 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
         for (int g = 0; g < session::kGroups; ++g)
             combo[key (g)] = sc.pattern[(size_t) g] == seq::kFree ? QJsonValue (QJsonValue::Null) : QJsonValue (sc.pattern[(size_t) g]);
         QJsonObject so { { "index", i }, { "name", QString::fromStdString (sc.name) }, { "groups", combo } };
+        if (! sc.memo.empty())
+            so["memo"] = memoToJson (sc.memo);       // RC4b4
         if (sc.locked)
             so["locked"] = true;                     // meme cle que le pilote
         if (sc.color >= 0)
@@ -475,6 +490,15 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
         scenes.append (so);
     }
     d["scenes"] = scenes;
+    if (const auto& n = state.notes; n != session::State::ProjectNotes {})   // RC4b4 : fiche du projet
+    {
+        QJsonArray chords;
+        for (const QString& c : n.chords)
+            chords.append (c);
+        d["notes"] = QJsonObject { { "chords", chords }, { "important", n.important }, { "text", n.notes } };
+    }
+    else
+        d.remove ("notes");
     writeMulti (d, state);                             // onglet Multi (V6a)
     // Morceau : meme format que le pilote (arrangement, arr_loop, song_mode)
     QJsonArray arr;
@@ -635,6 +659,15 @@ bool Project::load (const QString& path, QString& error)
 void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm) const
 {
     bpm = std::clamp (data["bpm"].toInt (120), 30, 300);
+    {   // RC4b4 : fiche du projet
+        const QJsonObject n = data["notes"].toObject();
+        state.notes = {};
+        const QJsonArray chords = n["chords"].toArray();
+        for (int k = 0; k < 5; ++k)
+            state.notes.chords[(size_t) k] = chords.at (k).toString();
+        state.notes.important = n["important"].toString();
+        state.notes.notes = n["text"].toString();
+    }
     state.masterVolume = std::clamp (data["master"].toInt (100), 0, 127);
     readFx (data, "master_fx", state, session::State::kMasterFx);   // effets du master (V5b)
     const QJsonObject groups = data["groups"].toObject();
@@ -735,6 +768,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             }
             sequencer.setPatternAt (g, idx, p);
             sequencer.setPatternName (g, idx, pd["name"].toString().toStdString());
+            sequencer.setPatternMemo (g, idx, memoFromJson (pd["memo"].toObject()));   // RC4b4
         }
         sequencer.selectPattern (g, current, false);   // cree un pattern vide s'il manque
         sequencer.setGroupOff (g, true);             // a l'ouverture, rien ne joue (NOW PLAYING vide) : on lance
@@ -754,6 +788,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         sc.used = true;
         sc.name = sd["name"].toString().toStdString();
         sc.locked = sd["locked"].toBool (false);
+        sc.memo = memoFromJson (sd["memo"].toObject());   // RC4b4
         sc.color = std::clamp (sd["color"].toInt (-1), -1, 359);
         const QJsonObject combo = sd["groups"].toObject();
         for (int g = 0; g < session::kGroups; ++g)

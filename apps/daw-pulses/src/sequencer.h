@@ -52,12 +52,21 @@ constexpr int kSceneFxChains = session::kGroups + 1;
 constexpr int kSceneFxSlots = session::State::kFxSlots;
 constexpr signed char kFxKeep = -1, kFxOn = 0, kFxOff = 1;   // inchange, effets ON, effets coupes
 
+// RC4b4 : memo de jeu d'une scene ou d'un pattern : le point important, et des notes
+struct Memo
+{
+    std::string important, notes;
+    bool empty() const { return important.empty() && notes.empty(); }
+    bool operator== (const Memo&) const = default;
+};
+
 struct Scene
 {
     bool used = false;
     bool locked = false;                             // cadenas : se lance, ne se modifie plus
     int color = -1;                                  // teinte choisie (0-359), -1 : automatique
     std::string name;
+    Memo memo;                                       // RC4b4
     std::array<int, session::kGroups> pattern {};
     std::array<signed char, kSceneFxChains> fx {};   // V6t : kFxKeep / kFxOn / kFxOff
     std::array<std::array<signed char, kSceneFxSlots>, kSceneFxChains> fxSlot {};   // V6t1 : chaque effet
@@ -76,6 +85,7 @@ struct GroupPatterns
 {
     std::vector<std::pair<int, Pattern>> patterns;   // emplacement -> pattern
     std::vector<std::pair<int, std::string>> names;
+    std::vector<std::pair<int, Memo>> memos;         // RC4b4
     int current = 0;
     bool off = true;
 };
@@ -146,6 +156,8 @@ public:
     static constexpr int kNameMax = 16;              // RC4b2c : noms des patterns et des scenes (avant : 8)
     std::string patternName (int group, int index) const;
     void setPatternName (int group, int index, const std::string& name);
+    Memo patternMemo (int group, int index) const;   // RC4b4 : suit le pattern comme son nom
+    void setPatternMemo (int group, int index, const Memo& memo);
     // V6y4 : nom d'une copie (Duplicate, Paste) : « NOM #2 », « #3 »... le premier libre du groupe
     // (la case cible ne compte pas) ; sans nom : « P5 #2 » (P + case de la source) ; 8 lettres au plus
     std::string copyName (int group, const std::string& name, int fromSlot, int toSlot) const;
@@ -215,6 +227,7 @@ private:
     mutable std::mutex lock;
     std::array<std::array<std::unique_ptr<Pattern>, kPatternSlots>, session::kGroups> store;
     std::array<std::array<std::string, kPatternSlots>, session::kGroups> names;
+    std::array<std::array<Memo, kPatternSlots>, session::kGroups> memos;   // RC4b4
     std::array<int, session::kGroups> current {};        // pattern choisi
     std::array<int, session::kGroups> queue {};          // pattern suivant (fin du pattern)
     std::array<int, session::kGroups> start {};          // ligne ou le pattern en cours a commence

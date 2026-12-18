@@ -101,6 +101,14 @@ QWidget* MainWindow::prefGeneral()
             sceneAltBtn->setChecked (scenes->currentIndex() == 1);
     });
     form->addRow (tr ("Scenes view"), scenes);
+    // RC4b4 : ou le bouton NOTES de la Maschine montre la fiche et le memo
+    auto* notesOn = new QComboBox;
+    notesOn->setObjectName ("notesShowOn");
+    notesOn->addItems ({ tr ("Maschine"), tr ("App"), tr ("Maschine and app") });
+    notesOn->setCurrentIndex (notesShowOn());
+    notesOn->setMinimumWidth (notesOn->sizeHint().width());
+    connect (notesOn, &QComboBox::activated, page, [notesOn] { QSettings().setValue ("notes/showOn", notesOn->currentIndex()); });
+    form->addRow (tr ("Show notes on"), notesOn);
     return page;
 }
 

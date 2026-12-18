@@ -406,6 +406,7 @@ void MainWindow::openPatternManager()
             return;
         patternBar->clipPattern = sequencer.patternAt (g, i);
         patternBar->clipPatternName = sequencer.patternName (g, i);
+        patternBar->clipPatternMemo = sequencer.patternMemo (g, i);   // RC4b4
         patternBar->clipPatternSlot = i;
         patternBar->clipPatternFull = true;
         toast (QString ("PATTERN %1 copied").arg (i + 1));
@@ -419,6 +420,7 @@ void MainWindow::openPatternManager()
         rememberPatterns (g, tr ("Paste pattern"));
         sequencer.setPatternAt (g, i, patternBar->clipPattern);
         sequencer.setPatternName (g, i, sequencer.copyName (g, patternBar->clipPatternName, patternBar->clipPatternSlot, i));   // V6y4
+        sequencer.setPatternMemo (g, i, patternBar->clipPatternMemo);
         done (QString ("PASTE > PATTERN %1").arg (i + 1));
     });
     connect (dup, &QPushButton::clicked, box, [this, chosen, done, table]
@@ -438,6 +440,7 @@ void MainWindow::openPatternManager()
         rememberPatterns (g, tr ("Duplicate pattern"));
         sequencer.setPatternAt (g, to, sequencer.patternAt (g, i));
         sequencer.setPatternName (g, to, sequencer.copyName (g, sequencer.patternName (g, i), i, to));   // V6y4 : « #2 »
+        sequencer.setPatternMemo (g, to, sequencer.patternMemo (g, i));
         done (QString ("PATTERN %1 > %2").arg (i + 1).arg (to + 1));
         table->setCurrentCell (to, 0);
     });

@@ -199,6 +199,12 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
             filePressed();
         return;
     }
+    if (name == "notes")                             // RC4b4 : NOTES : la fiche et le memo de jeu
+    {
+        if (down)
+            notesPressed();
+        return;
+    }
     if (down && ! patternHeld && ! sceneHeld && modeButton (name))   // RC4a : modes PATTERN / SCENE
         return;
     if (name == "arranger")                          // ARRANGER : vue Song (2e appui : retour)
@@ -773,6 +779,8 @@ void MainWindow::setupMaschine()
         }
         else if (maschineMode == ModeFile)            // RC4b2e
             fileMove (d);
+        else if (maschineMode == ModeNotes)           // RC4b4 : la partie surlignee
+            notesMove (d);
         else
             selectSound (qBound (1, state.sound + d, 16));
     });
@@ -890,6 +898,7 @@ void MainWindow::setupMaschine()
         l.setButton ("select", selectHeld ? fc::Shade::Bright
                                : fc::Shade::Dim);   // V6s1e : SELECT + pad choisit le son dans tous les modes
         l.setButton ("file", fc::Shade::Dim);         // RC4b2e : ouvrir un projet
+        l.setButton ("notes", fc::Shade::Dim);        // RC4b4 : fiche et memo
         for (const char* b : { "erase", "duplicate", "nav_prev", "nav_next", "screen_5", "screen_6", "screen_7", "screen_8" })
             l.setButton (b, fc::Shade::Off);         // RC4a : eteints en sortant d'un mode (ils gardent leur etat)
         if (stepMode)

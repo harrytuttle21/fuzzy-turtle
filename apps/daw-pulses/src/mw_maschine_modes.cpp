@@ -40,7 +40,7 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             noteRepeat->menu = false;
             refreshRepeatButton();
         }
-        if (mode == ModeFile)                        // RC4b2e : la vue de l'appli ne change pas
+        if (mode == ModeFile || mode == ModeNotes)   // RC4b2e, RC4b4 : la vue de l'appli ne change pas
         {
             viewBefore = -1;
             refreshMaschine();
@@ -52,13 +52,13 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             patternBar->sceneBank = sequencer.currentScene() / seq::kSlotsPerBank;
         patternBar->refresh (true);
         const int view = mode == ModePattern ? 1 : 6, now = currentView();
-        if (before == ModeNone || before == ModeFile)
+        if (before == ModeNone || before == ModeFile || before == ModeNotes)
             viewBefore = now == view ? -1 : now;
         if (now != view)
             showLeftTab (view);
         toast (mode == ModePattern ? "PATTERN MODE" : "SCENE MODE");
     }
-    else if (! keepView && before != ModeNone && before != ModeFile && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
+    else if (! keepView && before != ModeNone && before != ModeFile && before != ModeNotes && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
         showLeftTab (std::exchange (viewBefore, -1));
     refreshMaschine();
 }
@@ -155,6 +155,7 @@ void MainWindow::modePatternPad (int index)
         const std::string name = sequencer.copyName (g, sequencer.patternName (g, cur), cur, index);
         sequencer.setPatternAt (g, index, sequencer.patternAt (g, cur));
         sequencer.setPatternName (g, index, name);
+        sequencer.setPatternMemo (g, index, sequencer.patternMemo (g, cur));   // RC4b4
         sequencer.selectPattern (g, index, transport->playing());
         sequencer.setCurrentScene (-1);
         toast (QString ("PATTERN %1 > %2").arg (cur + 1).arg (index + 1));
@@ -402,6 +403,8 @@ bool MainWindow::modeButton (const QString& name)
         return false;
     if (maschineMode == ModeFile && fileModeButton (name))   // RC4b2e
         return true;
+    if (maschineMode == ModeNotes && notesModeButton (name))   // RC4b4
+        return true;
     const bool scenes = maschineMode == ModeScene;
     if (name == "nav_prev" || name == "nav_next")
     {
@@ -551,6 +554,11 @@ void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
         paintFileLights (l);
         return;
     }
+    if (maschineMode == ModeNotes)                   // RC4b4 : pareil
+    {
+        paintNotesLights (l);
+        return;
+    }
     const int g = state.group;
     const bool scenes = maschineMode == ModeScene, white = modeBlinks() && modeBlink;
     for (int p = 1; p <= 16 && padsToo; ++p)
@@ -598,6 +606,11 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeFile)
     {
         paintFileLeft (c, acc);
+        return;
+    }
+    if (maschineMode == ModeNotes)
+    {
+        paintNotesLeft (c, acc);
         return;
     }
     const bool scenes = maschineMode == ModeScene;
@@ -660,6 +673,11 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeFile)
     {
         paintFileRight (c, acc);
+        return;
+    }
+    if (maschineMode == ModeNotes)
+    {
+        paintNotesRight (c, acc);
         return;
     }
     const bool scenes = maschineMode == ModeScene;

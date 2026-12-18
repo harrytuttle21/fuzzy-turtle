@@ -31,7 +31,7 @@ QString bottomTabs (MainWindow& w)
 bool viewOk (MainWindow& w, const QString& v)
 {
     auto* top = v == "Mix" ? w.soundMixDock : w.songDock;
-    return front (top) && front (w.mixerDock) && bottomTabs (w) == "Mixer Keyboard Sound Repeat" && w.patternsToolBar->isVisible()
+    return front (top) && front (w.mixerDock) && bottomTabs (w) == "Mixer Keyboard Sound Repeat Notes" && w.patternsToolBar->isVisible()
         && w.tabifiedDockWidgets (w.rollDock).contains (w.soundMixDock) && ! w.tabifiedDockWidgets (w.rollDock).contains (w.mixerDock)
         && w.tabifiedDockWidgets (w.mixerDock).contains (w.soundDock);
 }
@@ -97,10 +97,10 @@ void dragTab()
         return;
     w->moveTab (w->keysTabDock, w->songDock);
     ft::wait (200);
-    ft::check (bottomTabs (*w) == "Keyboard Sound Repeat Songs", bottomTabs (*w));
+    ft::check (bottomTabs (*w) == "Keyboard Sound Repeat Notes Songs", bottomTabs (*w));
     w->applyView ("Default");
     ft::wait (300);
-    ft::check (bottomTabs (*w) == "Keyboard Sound Repeat", "Default : tout revient a sa place");
+    ft::check (bottomTabs (*w) == "Keyboard Sound Repeat Notes", "Default : tout revient a sa place");
 }
 
 void effects()

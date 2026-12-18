@@ -550,6 +550,7 @@ void PatternBar::patternMenu (int index, const QPoint& at)
         }
         sequencer.setPatternAt (g, to, sequencer.patternAt (g, from));
         sequencer.setPatternName (g, to, sequencer.copyName (g, sequencer.patternName (g, from), from, to));   // V6y4 : « #2 »
+        sequencer.setPatternMemo (g, to, sequencer.patternMemo (g, from));   // RC4b4
         choosePattern (to);
         emit message (QString ("PATTERN %1 > %2").arg (from + 1).arg (to + 1));
     }
@@ -703,6 +704,7 @@ bool PatternBar::copyPattern (int g, int index)
         return false;
     clipPattern = sequencer.patternAt (g, index);
     clipPatternName = sequencer.patternName (g, index);
+    clipPatternMemo = sequencer.patternMemo (g, index);   // RC4b4
     clipPatternSlot = index;
     clipPatternFull = true;
     emit message (QString ("PATTERN %1 copied").arg (index + 1));
@@ -716,6 +718,7 @@ bool PatternBar::pastePattern (int g, int index)
     emit beforeEdit (g, tr ("Paste pattern"));
     sequencer.setPatternAt (g, index, clipPattern);
     sequencer.setPatternName (g, index, sequencer.copyName (g, clipPatternName, clipPatternSlot, index));   // V6y4
+    sequencer.setPatternMemo (g, index, clipPatternMemo);
     emit message (QString ("PASTE > PATTERN %1").arg (index + 1));
     emit changed();
     refresh (true);
