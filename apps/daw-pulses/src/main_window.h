@@ -812,6 +812,19 @@ private:
     bool gridPad (int pad);
     void paintGridLights (fuzzy::control::Mk3Lights& l) const;
     void paintGridHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
+    // RC5c (mw_maschine_scenefx.cpp) : page SCENE FX (mode SCENE, bouton 6), comme le pilote
+    bool sfxOn = false;
+    int sfxRow = 0, sfxCol = 0;                      // voie (parmi celles qui ont des effets), case (0 = bouton FX)
+    qint64 sfxEditMs = 0;                            // un seul Cmd+Z par suite de crans
+    QPoint sfxEditCell { -1, -1 };
+    bool sfxActive() const;
+    QList<int> sfxVoices() const;
+    void sfxOnOff();
+    void sfxChange (const std::function<void (seq::Scene&)>& change, const QString& label, bool oneUndo);
+    void sfxTurn (int delta);
+    void sfxTake();
+    bool sfxButton (const QString& name);
+    void paintSceneFx (fuzzy::control::Canvas& c, const QColor& acc) const;
     // RC5b (mw_maschine_fx.cpp) : MIXER > FX sur la Maschine
     bool mixFx = false, mixFxList = false;           // vue FX du mixeur ; liste des effets ouverte
     QPoint fxSel { -1, 0 }, fxRemoveAt;              // effet choisi (x = chaine, y = case)

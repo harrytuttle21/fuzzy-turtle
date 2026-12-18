@@ -804,6 +804,8 @@ void MainWindow::setupMaschine()
             notesMove (d);
         else if (gridActive())                        // RC4c : SCENE GRID
             gridTurn (d);
+        else if (sfxActive())                         // RC5c : SCENE FX : - / ON / OFF
+            sfxTurn (d);
         else if (maschineMode == ModeTracker)         // RC5t : la ligne (ou la note tenue)
             trackerTurn (d);
         else

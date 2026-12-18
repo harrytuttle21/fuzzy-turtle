@@ -31,6 +31,7 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
     const int before = maschineMode;
     maschineMode = mode;
     nameEdit = NameNone;
+    sfxOn = false;                                   // RC5c : SCENE rouvre la page des scenes
     if (mode != ModeFile)
         fileAsk.clear();
     if (mode != ModeNone)
@@ -439,6 +440,8 @@ bool MainWindow::modeButton (const QString& name)
         return trackerModeButton (name);
     if (gridNavButton (name))                        // RC4c : 4D dans la SCENE GRID
         return true;
+    if (sfxButton (name))                            // RC5c : page SCENE FX (6), 5 TAKE, 4D
+        return true;
     if (name == "screen_7" && maschineMode == ModeScene && nameEdit == NameNone)   // RC4c : 7 GRID
     {
         gridOnOff();
@@ -651,6 +654,9 @@ void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
     l.setButton ("screen_5", ! scenes ? fc::Shade::Off : scenesLocked() ? fc::Shade::Bright : fc::Shade::Dim);
     l.setButton ("screen_7", scenes ? (gridOn ? fc::Shade::Bright : fc::Shade::Dim) : nameEdit == NameGroup ? fc::Shade::Bright : fc::Shade::Dim);   // RC4c : GRID
     l.setButton ("screen_8", nameEdit == NamePattern || nameEdit == NameScene ? fc::Shade::Bright : fc::Shade::Dim);
+    l.setButton ("screen_6", ! scenes ? fc::Shade::Off : sfxActive() ? fc::Shade::Bright : fc::Shade::Dim);   // RC5c : 6 FX
+    if (sfxActive())                                 // RC5c : 5 TAKE ; < > : banques des scenes, comme avant
+        l.setButton ("screen_5", fc::Shade::Dim);
 }
 
 // ------------------------------------------------------------------------------ ecrans
@@ -765,6 +771,11 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
         paintGridHalf (c, acc, 1);
         return;
     }
+    if (sfxActive())                                 // RC5c
+    {
+        paintSceneFx (c, acc);
+        return;
+    }
     const bool scenes = maschineMode == ModeScene;
     const int g = state.group;
     const QString playing = transport->playing() ? "PLAYING" : "STOPPED";
@@ -804,7 +815,7 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
         const auto live = sequencer.currentCombo();
         const QString title = has ? titleOf ("SCENE", cur, QString::fromStdString (s.name)) : QString ("NO SCENE: what plays now");
         const QString state3 = sequencer.queuedScene() >= 0 ? "NEXT: " + PatternBar::sceneLabel (sequencer, sequencer.queuedScene()) : playing;
-        statusLine (c, bar (c, title, state3, { "LOCK", "", "GRID", "NAME" }, (scenesLocked() ? 1 : 0) | (nameEdit == NameScene ? 8 : 0), acc), title, state3);   // RC5a1 ; RC4c : 7 GRID
+        statusLine (c, bar (c, title, state3, { "LOCK", "FX", "GRID", "NAME" }, (scenesLocked() ? 1 : 0) | (nameEdit == NameScene ? 8 : 0), acc), title, state3);   // RC5a1 ; RC4c : 7 GRID
         for (int k = 0; k < kGroups; ++k)            // le pattern de chaque groupe dans cette scene
         {
             const int x = 8 + (k % 4) * 118, y = 54 + (k / 4) * 29, v = has ? s.pattern[(size_t) k] : live[(size_t) k];

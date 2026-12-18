@@ -36,6 +36,7 @@ void MainWindow::gridOnOff()
     gridOn = ! gridOn;
     if (gridOn)
     {
+        sfxOn = false;                               // RC5c : la grille remplace la page SCENE FX
         gridScene = sequencer.currentScene() >= 0 ? sequencer.currentScene() : patternBar->sceneBank * seq::kSlotsPerBank;   // rien n'est lance
         sceneGrid->setScene (gridScene);
         sceneGrid->update();
