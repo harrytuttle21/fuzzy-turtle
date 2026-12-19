@@ -66,6 +66,15 @@ QString MainWindow::howToText() const
         "<li><b>LOAD</b> (button 6), or a <b>click</b> on the 4D wheel, opens the project: the music stops. If the open project is not saved, "
         "the Maschine asks first.</li>"
         "<li><b>Shift + FILE</b> saves the project, from any mode.</li></ul>"
+        "<h3>Load a sample or an instrument from the Maschine</h3>"
+        "<ul><li>Choose the sound with its pad, then press <b>BROWSER</b>: the right screen lists the Samples Folder, "
+        "your favorite folders, the project samples, the external disks, the kits and Music.</li>"
+        "<li>Turn the <b>4D wheel</b> (or encoder 5) to choose. Push it <b>right</b> or click to open a folder, "
+        "<b>left</b> or <b>&lt;</b> to go back up, <b>Shift + &lt;</b> for the list of roots.</li>"
+        "<li><b>PREHEAR</b> (button 5): the chosen file is tried on the sound and played once. Encoder 6: its volume.</li>"
+        "<li><b>LOAD</b> (button 6) keeps the file (Undo works). On an instrument (.sfz, .sf2...): one sound played "
+        "with the keyboard; <b>Shift + LOAD</b>: a drum kit on the 16 pads.</li>"
+        "<li><b>CANCEL</b> (button 7) puts back the sounds you tried. <b>PIN</b> (button 8) adds the open folder to the favorites.</li></ul>"
         "<h3>Default, Live and Mix views</h3>"
         "<p><b>View</b> menu, or <b>%2</b>.</p>").arg (mod, viewKeys);
 }

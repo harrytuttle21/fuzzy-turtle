@@ -606,7 +606,8 @@ void MainWindow::soundKnob (int index, int delta)
     // 5 ligne du curseur, 6 note de la case, 7 velocite de la case, 8 longueur du pattern
     // (Shift + 5 : gamme, Shift + 6 : tonique, pour le clavier)
     index -= 1;                                      // la bibliotheque numerote les encodeurs de 1 a 8
-    if (nameKnob (index, delta) || fileKnob (index, delta) || notesKnob (index, delta) || mixerKnob (index, delta) || gridKnob (index, delta) || trackerKnob (index, delta))   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
+    if (nameKnob (index, delta) || fileKnob (index, delta) || notesKnob (index, delta) || mixerKnob (index, delta) || gridKnob (index, delta) || trackerKnob (index, delta)
+        || browserKnob (index, delta))           // RC6a : encodeurs 5 et 6 du BROWSER   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
         return;
     if (noteRepeat->menu && nrPage >= 1 && index >= 0 && index < 8)   // V6s : pages ARP et STEPS (son choisi)
     {
@@ -1874,9 +1875,16 @@ void MainWindow::importInstrument (const QString& chosen, int pad)
     col->addWidget (buttons);
     if (dialog.exec() != QDialog::Accepted)
         return;
+    placeInstrument (path, inst, name, pad, kit->isChecked(), first->value());
+}
 
+// RC6a : sortie de importInstrument (meme effet) ; aussi pour LOAD / Shift + LOAD du BROWSER de la Maschine
+void MainWindow::placeInstrument (const QString& path, const fzinst::Instrument& inst, const QString& name, int pad, bool asKit, int firstNote)
+{
+    const int g = state.group;
+    const std::vector<int> keys = inst.keys();
     const int releaseMs = inst.release > 0 ? std::clamp ((int) std::lround (inst.release * 1000), 20, 5000) : 300;
-    if (melodic->isChecked())
+    if (! asKit)
     {
         rememberSounds ({ { g, pad } }, {}, tr ("Import instrument"));
         const size_t i = (size_t) session::State::index (g, pad);
@@ -1894,7 +1902,7 @@ void MainWindow::importInstrument (const QString& chosen, int pad)
     int placed = 0;
     for (int p = 1; p <= 16; ++p)
     {
-        const int key = first->value() + p - 1;
+        const int key = firstNote + p - 1;
         if (std::find (keys.begin(), keys.end(), key) == keys.end())
             continue;                                 // pas de sample sur cette note : pad laisse tel quel
         const size_t i = (size_t) session::State::index (g, p);

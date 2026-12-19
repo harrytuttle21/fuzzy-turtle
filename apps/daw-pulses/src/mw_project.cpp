@@ -176,6 +176,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
 
 bool MainWindow::saveProject()
 {
+    browserUndoTrial();                              // RC6a : un essai du BROWSER n'est pas enregistre
     if (project.file.isEmpty())
         return saveProjectAs();
     savePluginStates (QFileInfo (project.file).absolutePath());   // reglages des plugins (avant le projet)
@@ -212,6 +213,7 @@ QString MainWindow::saveAsStart() const
 
 bool MainWindow::saveProjectAs (bool withSamples)
 {
+    browserUndoTrial();                              // RC6a
     // Emplacement et nom au choix ; le projet est un dossier NOM.fuzzy
     // 08/12 : on part toujours du dossier des projets (Preferences > General > Projects folder)
     const QString startDir = projectsDir();

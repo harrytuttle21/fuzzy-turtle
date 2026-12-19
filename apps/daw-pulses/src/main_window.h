@@ -61,6 +61,8 @@ struct Options
     bool engine = true;          // --no-engine : ne pas demarrer le moteur audio
 };
 
+namespace fzinst { struct Instrument; }
+
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -135,6 +137,8 @@ private:
     qint64 lastInstrumentWarning = 0;
     mutable QHash<QString, QString> instrumentNames;  // SoundFont : nom du preset (lu une fois)
     QString choosePreset (const QString& path);       // SoundFont : quel instrument du fichier
+    // RC6a : la fin de importInstrument, sans fenetre (BROWSER de la Maschine) : un son melodique ou un kit (une note par pad)
+    void placeInstrument (const QString& path, const fzinst::Instrument& inst, const QString& name, int pad, bool kit, int firstNote);
     // Plugins VST3 / AU (V5a) : un instrument plugin par son
     void loadPluginDialog (int pad);
     QWidget* prefPlugins();
@@ -738,7 +742,7 @@ private:
     void offerMissingFiles (bool asked);             // asked : demande par le menu (le dit si rien ne manque)
     QPointer<QDialog> missingDialog;
     // RC4a : modes PATTERN et SCENE de la Maschine (mw_maschine_modes.cpp)
-    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer, ModeTracker };
+    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer, ModeTracker, ModeBrowser };
     std::atomic<int> maschineMode { ModeNone };      // lu aussi par la tache des pads
     bool padMode() const { return maschineMode == ModePattern || maschineMode == ModeScene; }   // les pads sont des patterns / scenes
     void setMaschineMode (int mode, bool keepView = false);
@@ -752,6 +756,45 @@ private:
     int fileSel = 0, fileKnobAcc = 0;
     qint64 fileLoadedMs = 0;                         // RC4b2g : un double clic 4D n'ajoute pas de note au projet ouvert
     QList<FileItem> filePlaces() const;
+    // RC6a : mode BROWSER de la Maschine (mw_maschine_browser.cpp), comme le pilote : samples et instruments
+    // sur le son vise (le son choisi), pre-ecoute par essai sur ce son, favoris (PIN). Reglages : QSettings browser/...
+    struct BrItem { QString label, path, kind; bool folder = false; };   // kind des racines : samples, pinned, project, disk, kits, music
+    struct BrPreset { int bank = 0, program = 0; QString name; };
+    QString brDir, brError, brPresetFile;            // dossier montre (vide : racines) ; SoundFont dont on montre les instruments
+    QList<BrItem> brItems;
+    QList<BrPreset> brPresets;
+    QStringList brAskPins;                           // favoris du pilote a reprendre ? (question une seule fois, choix 2a)
+    int brSel = 0, brPresetSel = 0, brKnobAcc = 0, brVolAcc = 0;
+    std::pair<int, int> brTarget { 0, 1 };           // (groupe, son) vise
+    QMap<int, QString> brTrial;                      // son (index) -> sample d'avant l'essai
+    QString brDuePath;
+    qint64 brDueMs = 0, brPlayMs = 0;
+    int brSounding = -1;                             // son de la pre-ecoute qui joue encore (a couper)
+    QTimer* brTimer = nullptr;
+    static QString browserDriverSettings();          // fuzzy_settings.json du pilote (FUZZY_DRIVER_SETTINGS : autre)
+    bool prehearOn() const;
+    int prehearVolume() const;
+    QStringList browserPins() const;
+    QList<BrItem> browserRoots() const;
+    void browserList (const QString& select = {});
+    void browserPressed();
+    void browserClose();                             // appele par setMaschineMode en quittant le mode
+    void browserCut();
+    void browserUndoTrial();
+    void browserSchedule();
+    void browserMove (int n);
+    void browserEnter();
+    void browserBack (bool roots);
+    void browserLoad (bool kit);
+    void browserInstrument (const QString& path, bool kit);
+    bool browserPinTarget (QString* folder, bool* pinned) const;
+    void browserPin();
+    void browserTick (qint64 now);
+    bool browserModeButton (const QString& name);
+    bool browserKnob (int index, int delta);
+    void paintBrowserLights (fuzzy::control::Mk3Lights& l) const;
+    void paintBrowserLeft (fuzzy::control::Canvas& c, const QColor& acc) const;
+    void paintBrowserRight (fuzzy::control::Canvas& c, const QColor& acc) const;
     void fileRefresh (const QString& select = {});
     void fileMove (int n);
     void fileEnter();

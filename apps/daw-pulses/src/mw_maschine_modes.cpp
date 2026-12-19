@@ -31,6 +31,8 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
 {
     // k1 : la vue de l'appli suit (Pattern ou Scenes) ; 2e appui : retour a la vue d'avant
     const int before = maschineMode;
+    if (before == ModeBrowser && mode != ModeBrowser)   // RC6a : les essais sont remis, la pre-ecoute s'arrete
+        browserClose();
     maschineMode = mode;
     nameEdit = NameNone;
     patFrame = -1;                                   // RC5e2
@@ -47,7 +49,7 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
         if (mode == ModeMixer || mode == ModeTracker)   // RC5a, RC5t : la vue de l'ordinateur suit ; 2e appui : retour
         {
             const int view = mode == ModeMixer ? 0 : 5;
-            if (before == ModeNone || before == ModeFile || before == ModeNotes)
+            if (before == ModeNone || before == ModeFile || before == ModeNotes || before == ModeBrowser)
                 viewBefore = currentView() == view ? -1 : currentView();
             else if (before == ModeMixer && mode == ModeTracker && viewBefore == 5)
                 viewBefore = -1;
@@ -64,7 +66,7 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             refreshMaschine();
             return;
         }
-        if (mode == ModeFile || mode == ModeNotes)   // RC4b2e, RC4b4 : la vue de l'appli ne change pas
+        if (mode == ModeFile || mode == ModeNotes || mode == ModeBrowser)   // RC4b2e, RC4b4, RC6a (choix 5a) : la vue de l'appli ne change pas
         {
             viewBefore = -1;
             refreshMaschine();
@@ -76,7 +78,7 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             patternBar->sceneBank = sequencer.currentScene() / seq::kSlotsPerBank;
         patternBar->refresh (true);
         const int view = mode == ModePattern ? 1 : 6, now = currentView();
-        if (before == ModeNone || before == ModeFile || before == ModeNotes)
+        if (before == ModeNone || before == ModeFile || before == ModeNotes || before == ModeBrowser)
             viewBefore = now == view ? -1 : now;
         if (now != view)
             maschineShowTab (view);
@@ -84,7 +86,7 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
     }
     else if (! keepView && (before == ModeMixer || before == ModeTracker) && viewBefore >= 0)
         maschineShowTab (std::exchange (viewBefore, -1));
-    else if (! keepView && before != ModeMixer && before != ModeTracker && before != ModeNone && before != ModeFile && before != ModeNotes && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
+    else if (! keepView && before != ModeMixer && before != ModeTracker && before != ModeNone && before != ModeFile && before != ModeNotes && before != ModeBrowser && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
         maschineShowTab (std::exchange (viewBefore, -1));
     refreshMaschine();
 }
@@ -438,6 +440,8 @@ bool MainWindow::modeButton (const QString& name)
         return true;
     if (maschineMode == ModeMixer && mixerModeButton (name))   // RC5a
         return true;
+    if (maschineMode == ModeBrowser && browserModeButton (name))   // RC6a
+        return true;
     if (maschineMode == ModeTracker)                 // RC5t : ses boutons ; le reste fait son travail habituel
         return trackerModeButton (name);
     if (gridNavButton (name))                        // RC4c : 4D dans la SCENE GRID
@@ -617,6 +621,11 @@ void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
         paintMixerLights (l);
         return;
     }
+    if (maschineMode == ModeBrowser)                 // RC6a : pareil
+    {
+        paintBrowserLights (l);
+        return;
+    }
     if (maschineMode == ModeTracker)                 // RC5t : pareil
     {
         paintTrackerLights (l);
@@ -682,6 +691,11 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeMixer)
     {
         paintMixerHalf (c, acc, 0);
+        return;
+    }
+    if (maschineMode == ModeBrowser)                 // RC6a
+    {
+        paintBrowserLeft (c, acc);
         return;
     }
     if (maschineMode == ModeTracker)                 // RC5t : Keyboard / Chords : le clavier reste a gauche
@@ -774,6 +788,11 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeMixer)
     {
         paintMixerHalf (c, acc, 1);
+        return;
+    }
+    if (maschineMode == ModeBrowser)                 // RC6a
+    {
+        paintBrowserRight (c, acc);
         return;
     }
     if (maschineMode == ModeTracker)                 // RC5t

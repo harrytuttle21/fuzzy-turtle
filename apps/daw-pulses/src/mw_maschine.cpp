@@ -272,6 +272,12 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
             notesPressed();
         return;
     }
+    if (name == "browser")                           // RC6a : BROWSER : samples et instruments sur le son choisi
+    {
+        if (down)
+            browserPressed();
+        return;
+    }
     if (name == "nav_click" && maschineMode == ModeTracker)   // RC5t : appui et relache (glisser, double appui)
     {
         trackerClick (down);
@@ -888,6 +894,8 @@ void MainWindow::setupMaschine()
             fileMove (d);
         else if (maschineMode == ModeNotes)           // RC4b4 : la partie surlignee
             notesMove (d);
+        else if (maschineMode == ModeBrowser)         // RC6a : la ligne (Shift : banque d'un SoundFont)
+            browserMove (d);
         else if (gridActive())                        // RC4c : SCENE GRID
             gridTurn (d);
         else if (sfxActive())                         // RC5c : SCENE FX : - / ON / OFF
@@ -1022,6 +1030,7 @@ void MainWindow::setupMaschine()
                                : fc::Shade::Dim);   // V6s1e : SELECT + pad choisit le son dans tous les modes
         l.setButton ("file", fc::Shade::Dim);         // RC4b2e : ouvrir un projet
         l.setButton ("notes", fc::Shade::Dim);        // RC4b4 : fiche et memo
+        l.setButton ("browser", fc::Shade::Dim);      // RC6a : vif = mode BROWSER (paintBrowserLights)
         l.setButton ("screen_3", ! arrangerMode ? fc::Shade::Dim : fc::Shade::Off);   // RC5t : TRACKER (RC5d : aussi en STEP)
         l.setButton ("volume", maschine->property ("volumeHeld").toBool() ? fc::Shade::Bright : fc::Shade::Dim);   // RC5d : + 4D = master
         for (const char* b : { "erase", "duplicate", "nav_prev", "nav_next", "screen_5", "screen_6", "screen_7", "screen_8" })
