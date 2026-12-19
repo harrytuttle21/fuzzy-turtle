@@ -210,6 +210,24 @@ FT_TEST_MAIN ("rc6a_test", {
     ft::press (*w, "screen_7");
     ft::check (w->brPresetFile.isEmpty() && w->maschineMode == MainWindow::ModeBrowser, "CANCEL : retour a la liste des fichiers");
 
+    ft::section ("12. RC6a1 : clic du 4D = LOAD sur un fichier, ouvrir sur un dossier");
+    ft::press (*w, "nav_prev");                      // Keys -> Samples Folder
+    choose (*w, "Drums");
+    ft::press (*w, "nav_click");
+    ft::check (w->brDir == lib + "/Drums", "clic sur un dossier : il s'ouvre");
+    choose (*w, "Kick 01.wav");
+    w->browserTick (QDateTime::currentMSecsSinceEpoch() + 400);
+    ft::press (*w, "nav_click");
+    ft::check (w->state.samples[(size_t) S::index (0, 3)] == lib + "/Drums/Kick 01.wav" && w->brTrial.isEmpty(), "clic sur un fichier : LOAD (son 3 = Kick)");
+    ft::check (w->maschineMode == MainWindow::ModeBrowser, "le BROWSER reste ouvert");
+    w->undo (false);
+    ft::check (w->state.samples[(size_t) S::index (0, 3)] == lib + "/Keys/Piano.sfz", "UNDO : le son d'avant");
+    w->brPresetFile = lib + "/Keys/GM.sf2";
+    w->brPresets = { { 0, 0, "Piano" } };
+    ft::press (*w, "nav_click");
+    ft::check (w->brPresetFile.isEmpty(), "liste d'un SoundFont : clic = LOAD de l'instrument choisi");
+    ft::screens (*w).save ("rc6a1_browser.png");
+
     ft::section ("11. Un autre mode ferme le BROWSER");
     ft::press (*w, "mixer");
     ft::check (w->maschineMode == MainWindow::ModeMixer, "MIXER");

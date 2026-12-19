@@ -1,7 +1,7 @@
 // Fuzzy John DAW Pulses — fenetre principale : mode BROWSER de la Maschine (RC6a), comme le navigateur du pilote
 // (mk3_live.py, V6v → V6v8) : choisir un sample ou un instrument et le poser sur le son vise (le son choisi).
 // Ecran gauche : les 16 pads du groupe ; ecran droit : racines, dossiers et fichiers.
-// 4D tourne / haut-bas / encodeur 5 : choisir ; 4D droite ou clic : entrer ; 4D gauche ou < : remonter ; Shift + < : racines.
+// 4D tourne / haut-bas / encodeur 5 : choisir ; 4D droite : entrer ; clic : entrer, ou LOAD sur un fichier (RC6a1) ; 4D gauche ou < : remonter ; Shift + < : racines.
 // 5 PREHEAR (essai sur le son vise, puis une note), 6 LOAD (Shift + LOAD : instrument en kit), 7 CANCEL (remet les
 // essais et ferme), 8 PIN / UNPIN (favoris) ; encodeur 6 : volume de la pre-ecoute. SoundFont : la liste de ses
 // instruments. Reglages de l'appli (choix 2a, 3c) : QSettings browser/prehear, prehearVolume, pins, dir.
@@ -350,7 +350,9 @@ void MainWindow::browserInstrument (const QString& path, bool kit)
     browserUndoTrial();                              // un essai en cours est d'abord remis
     brPresetFile.clear();
     const fzinst::Instrument inst = fzinst::load (path.toStdString());
-    const QString name = path.contains ("#preset=") ? QString::fromStdString (inst.name) : QFileInfo (path.section ('#', 0, 0)).completeBaseName();
+    QString name = path.contains ("#preset=") ? QString::fromStdString (inst.name) : QString();
+    if (name.isEmpty())                              // (SoundFont illisible : pas de nom d'instrument)
+        name = QFileInfo (path.section ('#', 0, 0)).completeBaseName();
     if (inst.empty())
     {
         toast (shortText (plain (name), 20) + ": " + QString::fromStdString (inst.error).left (30));
@@ -474,7 +476,7 @@ bool MainWindow::browserModeButton (const QString& name)
     }
     if (! brPresetFile.isEmpty())                    // instruments d'un SoundFont
     {
-        if (name == "screen_6")
+        if (name == "screen_6" || name == "nav_click")   // RC6a1 : le clic du 4D = LOAD
             browserLoad (maschineShift);
         else if (name == "screen_7" || name == "nav_left" || name == "nav_prev")
             brPresetFile.clear();                    // retour a la liste des fichiers
@@ -504,8 +506,15 @@ bool MainWindow::browserModeButton (const QString& name)
         browserPin();
     else if (name == "nav_up" || name == "nav_down")
         browserMove (name == "nav_down" ? 1 : -1);
-    else if (name == "nav_right" || name == "nav_click")
+    else if (name == "nav_right")
         browserEnter();
+    else if (name == "nav_click")                    // RC6a1 : clic du 4D : dossier = ouvrir ; fichier = LOAD (Shift : kit)
+    {
+        if (brItems.value (brSel).folder)
+            browserEnter();
+        else
+            browserLoad (maschineShift);
+    }
     else if (name == "nav_left")
         browserBack (false);
     else if (name == "nav_prev")                     // < : dossier du dessus ; Shift + < : racines
@@ -621,7 +630,7 @@ void MainWindow::paintBrowserRight (fc::Canvas& c, const QColor& acc) const
             c.text (468 - fc::Canvas::textWidth (tag), y + 1, tag, chosen ? fc::kBlack : kSoft);
         }
         c.text (8, 202, QString ("%1 / %2 instruments. Shift + 4D: next bank").arg (brPresetSel + 1).arg (brPresets.size()).toStdString(), kSoft);
-        c.text (8, 218, "LOAD: one sound. Shift + LOAD: drum kit", kSoft);
+        c.text (8, 218, "LOAD or click: one sound. Shift: drum kit", kSoft);
         toastLine();
         return;
     }
@@ -661,7 +670,7 @@ void MainWindow::paintBrowserRight (fc::Canvas& c, const QColor& acc) const
     if (! chosen.folder && isInstrument (chosen.path))
         c.text (8, 202, isSoundFont (chosen.path) ? "Instrument: LOAD lists its sounds (Shift: kit)" : "Instrument: LOAD one sound, Shift + LOAD kit", kAmber);
     else
-        c.text (8, 202, "4D: turn / up-down choose, right / click open", kSoft);
+        c.text (8, 202, "4D: turn choose, right open, click open / LOAD", kSoft);
     c.text (8, 218, "4D left or < : back. Shift + < : roots", kSoft);
     const QString vol = prehearVolume() == 0 ? QString ("muted") : QString ("%1 %").arg (prehearVolume());
     centered (c, 0, 120, 236, "Choose", kSoft);      // sous les encodeurs 5 et 6
