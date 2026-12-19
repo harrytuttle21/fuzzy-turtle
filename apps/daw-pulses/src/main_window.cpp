@@ -1590,6 +1590,11 @@ void MainWindow::playPad (int pad, int velocity, bool down)
         if (selectHeld)
         {
             padSelectOnly[(size_t) pad] = true;      // son relachement ne joue rien non plus
+            if (maschineMode == ModePlugin)          // RC6b (choix 1a) : en PLUG-IN, plusieurs sons (selection orange)
+            {
+                QMetaObject::invokeMethod (this, [this, pad] { pluginSelectPad (pad); }, Qt::QueuedConnection);
+                return;
+            }
             QMetaObject::invokeMethod (this, [this, pad]
             {
                 selectSound (pad);

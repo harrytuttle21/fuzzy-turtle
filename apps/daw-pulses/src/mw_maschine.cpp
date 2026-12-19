@@ -509,10 +509,10 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     }
     else if (name == "pad_mode")                     // pads : les 16 sons
         setPadKeyboard (false);
-    else if (name == "plug_in")                      // PLUG-IN : reglages du son choisi ; Shift = sa fenetre
+    else if (name == "plug_in")                      // RC6b : PLUG-IN : le mode sur les ecrans (choix 4a) ; Shift = la fenetre du plugin
     {
         if (! shift)
-            toggleView (4, "SOUND");
+            pluginPressed();
         else if (plugins::isPluginSound (state.samples[(size_t) state.index (state.group, state.sound)]))
         {
             toast ("PLUGIN WINDOW");                  // V6a3 : comme le bouton « Plugin » des vues
@@ -896,6 +896,8 @@ void MainWindow::setupMaschine()
             notesMove (d);
         else if (maschineMode == ModeBrowser)         // RC6a : la ligne (Shift : banque d'un SoundFont)
             browserMove (d);
+        else if (maschineMode == ModePlugin)          // RC6b : la ligne de la liste ouverte
+            pluginMove (d);
         else if (gridActive())                        // RC4c : SCENE GRID
             gridTurn (d);
         else if (sfxActive())                         // RC5c : SCENE FX : - / ON / OFF
@@ -993,7 +995,6 @@ void MainWindow::setupMaschine()
         l.setButton ("mute", muteHeld ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("solo", soloHeld ? fc::Shade::Bright : fc::Shade::Dim);
         // Vues de l'app et nouveautes : vif = la vue affichee
-        auto shown = [] (QWidget* w) { return w && ! w->visibleRegion().isEmpty(); };   // PLUG-IN : la vue Sound
         l.setButton ("pattern", patternHeld ? fc::Shade::Bright : fc::Shade::Dim);   // RC5e2 : vif = mode PATTERN (paintModeLights) ou tenu
         {
             bool anyScene = false;                   // SCENE : vif tenu ou scene en cours, doux s'il y en a
@@ -1009,7 +1010,7 @@ void MainWindow::setupMaschine()
         l.setButton ("keyboard", padKeyboard && ! padChords ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("chords", padChords ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("pad_mode", padKeyboard ? fc::Shade::Dim : fc::Shade::Bright);
-        l.setButton ("plug_in", shown (soundUi.title) ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("plug_in", fc::Shade::Dim);      // RC6b : vif = mode PLUG-IN (paintPluginLights)
         l.setButton ("variation", fc::Shade::Dim);
         l.setButton ("sampling", fc::Shade::Dim);
         l.setButton ("play", transport->playing() ? fc::Shade::Bright : fc::Shade::Dim);

@@ -742,7 +742,7 @@ private:
     void offerMissingFiles (bool asked);             // asked : demande par le menu (le dit si rien ne manque)
     QPointer<QDialog> missingDialog;
     // RC4a : modes PATTERN et SCENE de la Maschine (mw_maschine_modes.cpp)
-    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer, ModeTracker, ModeBrowser };
+    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer, ModeTracker, ModeBrowser, ModePlugin };
     std::atomic<int> maschineMode { ModeNone };      // lu aussi par la tache des pads
     bool padMode() const { return maschineMode == ModePattern || maschineMode == ModeScene; }   // les pads sont des patterns / scenes
     void setMaschineMode (int mode, bool keepView = false);
@@ -795,6 +795,25 @@ private:
     void paintBrowserLights (fuzzy::control::Mk3Lights& l) const;
     void paintBrowserLeft (fuzzy::control::Canvas& c, const QColor& acc) const;
     void paintBrowserRight (fuzzy::control::Canvas& c, const QColor& acc) const;
+    // RC6b : mode PLUG-IN de la Maschine (mw_maschine_plugin.cpp), comme le pilote : 5 PLUGIN, 6 KIT, 8 SYNTH (liste,
+    // 2e appui ou clic = LOAD), 7 EDIT / CANCEL. Sons : la selection orange (SELECT + pad, choix 1a), sinon le son choisi.
+    // Encodeurs (choix 2b) : 1-4 Volume, Pan, Pitch, Cutoff ; 5 Mode (ou choisir dans la liste), 6 Release, 7 Poly.
+    enum PluginList { PlNone, PlPlugin, PlKit, PlSynth };
+    int plList = PlNone, plSel = 0;
+    std::array<int, 8> plAcc {};
+    QList<plugins::Info> plItems;                    // plugins instruments de la liste PLUGIN
+    QStringList plKits;                              // dossiers de la liste KIT
+    QList<int> pluginTargets() const;
+    void pluginPressed();
+    void pluginSelectPad (int pad);                  // SELECT + pad en PLUG-IN : ajouter / retirer de la selection
+    void pluginOpenList (int list);
+    void pluginMove (int n);
+    void pluginLoad();
+    bool pluginModeButton (const QString& name);
+    bool pluginKnob (int index, int delta);
+    void paintPluginLights (fuzzy::control::Mk3Lights& l) const;
+    void paintPluginLeft (fuzzy::control::Canvas& c, const QColor& acc) const;
+    void paintPluginRight (fuzzy::control::Canvas& c, const QColor& acc) const;
     void fileRefresh (const QString& select = {});
     void fileMove (int n);
     void fileEnter();

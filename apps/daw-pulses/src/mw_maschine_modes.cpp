@@ -46,9 +46,9 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             noteRepeat->menu = false;
             refreshRepeatButton();
         }
-        if (mode == ModeMixer || mode == ModeTracker)   // RC5a, RC5t : la vue de l'ordinateur suit ; 2e appui : retour
+        if (mode == ModeMixer || mode == ModeTracker || mode == ModePlugin)   // RC5a, RC5t, RC6b : la vue de l'ordinateur suit ; 2e appui : retour
         {
-            const int view = mode == ModeMixer ? 0 : 5;
+            const int view = mode == ModeMixer ? 0 : mode == ModePlugin ? 4 : 5;
             if (before == ModeNone || before == ModeFile || before == ModeNotes || before == ModeBrowser)
                 viewBefore = currentView() == view ? -1 : currentView();
             else if (before == ModeMixer && mode == ModeTracker && viewBefore == 5)
@@ -57,6 +57,11 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             {
                 mixerShowView();
                 toast (mixerGroups() ? "MIXER GROUPS" : "MIXER SOUNDS");
+            }
+            else if (mode == ModePlugin)            // RC6b (choix 4a) : la vue Sound, si « View follows the Maschine » = Yes
+            {
+                maschineShowTab (4);
+                toast ("PLUG-IN");
             }
             else
             {
@@ -84,9 +89,9 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             maschineShowTab (view);
         toast (mode == ModePattern ? "PATTERN MODE" : "SCENE MODE");
     }
-    else if (! keepView && (before == ModeMixer || before == ModeTracker) && viewBefore >= 0)
+    else if (! keepView && (before == ModeMixer || before == ModeTracker || before == ModePlugin) && viewBefore >= 0)
         maschineShowTab (std::exchange (viewBefore, -1));
-    else if (! keepView && before != ModeMixer && before != ModeTracker && before != ModeNone && before != ModeFile && before != ModeNotes && before != ModeBrowser && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
+    else if (! keepView && before != ModeMixer && before != ModeTracker && before != ModePlugin && before != ModeNone && before != ModeFile && before != ModeNotes && before != ModeBrowser && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
         maschineShowTab (std::exchange (viewBefore, -1));
     refreshMaschine();
 }
@@ -442,6 +447,8 @@ bool MainWindow::modeButton (const QString& name)
         return true;
     if (maschineMode == ModeBrowser && browserModeButton (name))   // RC6a
         return true;
+    if (maschineMode == ModePlugin && pluginModeButton (name))     // RC6b
+        return true;
     if (maschineMode == ModeTracker)                 // RC5t : ses boutons ; le reste fait son travail habituel
         return trackerModeButton (name);
     if (gridNavButton (name))                        // RC4c : 4D dans la SCENE GRID
@@ -626,6 +633,11 @@ void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
         paintBrowserLights (l);
         return;
     }
+    if (maschineMode == ModePlugin)                  // RC6b : pareil
+    {
+        paintPluginLights (l);
+        return;
+    }
     if (maschineMode == ModeTracker)                 // RC5t : pareil
     {
         paintTrackerLights (l);
@@ -696,6 +708,11 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeBrowser)                 // RC6a
     {
         paintBrowserLeft (c, acc);
+        return;
+    }
+    if (maschineMode == ModePlugin)                  // RC6b
+    {
+        paintPluginLeft (c, acc);
         return;
     }
     if (maschineMode == ModeTracker)                 // RC5t : Keyboard / Chords : le clavier reste a gauche
@@ -793,6 +810,11 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeBrowser)                 // RC6a
     {
         paintBrowserRight (c, acc);
+        return;
+    }
+    if (maschineMode == ModePlugin)                  // RC6b
+    {
+        paintPluginRight (c, acc);
         return;
     }
     if (maschineMode == ModeTracker)                 // RC5t

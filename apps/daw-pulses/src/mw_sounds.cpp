@@ -545,7 +545,7 @@ QWidget* MainWindow::buildSoundTab()
         refreshSoundPanel();
     });
     auto* foot = new QHBoxLayout;
-    auto* hint = label (tr ("Maschine: PLUG-IN = this tab, knobs 1-4 = Volume, Pan, Pitch, Cutoff"));
+    auto* hint = label (tr ("Maschine: PLUG-IN = plugin, kit, synth and play mode; knobs 1-4 = Volume, Pan, Pitch, Cutoff"));
     hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
     foot->addWidget (hint, 1);
     foot->addWidget (reset);
@@ -607,7 +607,7 @@ void MainWindow::soundKnob (int index, int delta)
     // (Shift + 5 : gamme, Shift + 6 : tonique, pour le clavier)
     index -= 1;                                      // la bibliotheque numerote les encodeurs de 1 a 8
     if (nameKnob (index, delta) || fileKnob (index, delta) || notesKnob (index, delta) || mixerKnob (index, delta) || gridKnob (index, delta) || trackerKnob (index, delta)
-        || browserKnob (index, delta))           // RC6a : encodeurs 5 et 6 du BROWSER   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
+        || browserKnob (index, delta) || pluginKnob (index, delta))   // RC6a : encodeurs 5 et 6 du BROWSER ; RC6b : PLUG-IN   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
         return;
     if (noteRepeat->menu && nrPage >= 1 && index >= 0 && index < 8)   // V6s : pages ARP et STEPS (son choisi)
     {

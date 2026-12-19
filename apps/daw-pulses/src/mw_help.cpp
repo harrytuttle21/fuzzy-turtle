@@ -76,6 +76,13 @@ QString MainWindow::howToText() const
         "<li><b>LOAD</b> (button 6) keeps the file (Undo works). On an instrument (.sfz, .sf2...): one sound played "
         "with the keyboard; <b>Shift + LOAD</b>: a drum kit on the 16 pads.</li>"
         "<li><b>CANCEL</b> (button 7) puts back the sounds you tried. <b>PIN</b> (button 8) adds the open folder to the favorites.</li></ul>"
+        "<h3>Choose what plays on a sound from the Maschine (PLUG-IN)</h3>"
+        "<ul><li>Press <b>PLUG-IN</b>: the screens show the chosen sound. <b>SELECT + pads</b> chooses several sounds "
+        "(the orange frame of the computer).</li>"
+        "<li><b>PLUGIN</b> (button 5), <b>KIT</b> (6), <b>SYNTH</b> (8): the first press opens the list, the second press "
+        "or a <b>click</b> on the 4D wheel loads (Undo works). A kit goes on the 16 pads of the group.</li>"
+        "<li><b>EDIT</b> (button 7) opens the window of the plugin; in a list, it is <b>CANCEL</b>. Shift + PLUG-IN: the window too.</li>"
+        "<li>Encoders 1-4: Volume, Pan, Pitch, Cutoff. 5: play mode (One-shot, Gate, Loop...), 6: Release, 7: Poly.</li></ul>"
         "<h3>Default, Live and Mix views</h3>"
         "<p><b>View</b> menu, or <b>%2</b>.</p>").arg (mod, viewKeys);
 }
