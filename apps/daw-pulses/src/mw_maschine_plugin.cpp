@@ -1,7 +1,8 @@
 // Fuzzy John DAW Pulses — fenetre principale : mode PLUG-IN de la Maschine (RC6b), comme le pilote (plugin_button,
 // plugin_knob de mk3_live.py) : ce qui joue sur les sons et comment.
 // Boutons : 5 PLUGIN (plugins instruments), 6 KIT (kits), 8 SYNTH (sons de synthese) : 1er appui = la liste, 2e appui
-// ou clic du 4D = LOAD ; 7 EDIT (fenetre du plugin du son) ou CANCEL (liste ouverte). Shift + PLUG-IN : la fenetre.
+// ou clic du 4D = LOAD ; 7 EDIT (V6z2 : page PARAMS ; Shift + 7 : fenetre du plugin) ou CANCEL (liste ouverte).
+// Shift + PLUG-IN : la fenetre.
 // Sons modifies (choix 1a) : la selection orange (SELECT + pad ici, ou Shift / Cmd + clic sur l'ordinateur), sinon le
 // son choisi. Encodeurs (choix 2b) : 1-4 Volume, Pan, Pitch, Cutoff (comme ailleurs) ; 5 Mode (dans une liste :
 // choisir), 6 Release, 7 Poly. Plusieurs sons : ils prennent tous la valeur du premier, modifiee. Licence : GPLv3.
@@ -201,7 +202,7 @@ bool MainWindow::pluginModeButton (const QString& name)
         else
             pluginOpenList (list);
     }
-    else if (name == "screen_7" && maschineShift && plList == PlNone)   // V6z1 (choix 1b) : Shift + 7 = page PARAMS
+    else if (name == "screen_7" && ! maschineShift && plList == PlNone)   // V6z2 (19/12, inverse de 1b) : 7 EDIT = page PARAMS ; Shift + 7 = la fenetre
     {
         const int s = pluginTargets().value (0, state.sound);
         if (plugins::isPluginSound (state.samples[(size_t) state.index (state.group, s)]))
@@ -413,7 +414,7 @@ void MainWindow::paintPluginRight (fc::Canvas& c, const QColor& acc) const
     const int s = targets.value (0, state.sound);
     const size_t i = (size_t) state.index (g, s);
     const QString src = state.samples[i];
-    bar (c, "", "", { "PLUGIN", "KIT", plugins::isPluginSound (src) ? (maschineShift ? "PARAMS" : "EDIT") : "", "SYNTH" }, 0, acc);   // V6z1 : Shift + 7 = PARAMS
+    bar (c, "", "", { "PLUGIN", "KIT", plugins::isPluginSound (src) ? (maschineShift ? "WINDOW" : "EDIT") : "", "SYNTH" }, 0, acc);   // V6z2 : 7 = PARAMS, Shift + 7 = la fenetre
     c.text (8, 31, shortText ("Sounds: " + names.join (", "), 58).toStdString(), fc::kWhite);
     const int eff = state.effSynth (g, s);
     const QString what = plugins::isPluginSound (src) ? "Plugin: " + plugins::nameOf (src)
@@ -422,7 +423,7 @@ void MainWindow::paintPluginRight (fc::Canvas& c, const QColor& acc) const
                        : eff ? "Synth: " + kSynths.value (eff - 1) : QString ("None (empty sound)");
     c.text (12, 58, shortText (plain (what), 28).toStdString(), fc::kWhite, 2);
     c.text (12, 100, "PLUGIN: instrument plugin. KIT: 16 samples.", kSoft);
-    c.text (12, 118, "SYNTH: built-in sound. EDIT: plugin window.", kSoft);
+    c.text (12, 118, "SYNTH: built-in sound. EDIT: knobs (Shift: window).", kSoft);
     c.text (12, 136, "ONE-SHOT: plays to its end. GATE: holds the", kSoft);
     c.text (12, 154, "note, then the release. LOOP SP / AUDIO SP:", kSoft);
     c.text (12, 172, "press = on / off.", kSoft);

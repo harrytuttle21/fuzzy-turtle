@@ -37,13 +37,12 @@ FT_TEST_MAIN ("v6z1_test", {
     w->selectSound (5);
     ft::wait (50);
 
-    ft::section ("1. PLUG-IN + Shift + 7 : la page PARAMS (choix 1b) ; sans liens : la 1re page AUTO");
+    ft::section ("1. PLUG-IN + 7 EDIT : la page PARAMS (V6z2) ; sans liens : la 1re page AUTO");
     ft::press (*w, "plug_in");
     fake.clear();
-    ft::shift (*w, true);
     ft::press (*w, "screen_7");
-    ft::shift (*w, false);
     ft::wait (50);
+    ft::check (fake.count ("/fuzzy/proto/plugin/edit") == 0, "7 EDIT seul : pas de fenetre");
     ft::check (w->maschineMode == MainWindow::ModeParams && w->prmKind == 0 && w->prmA == 0 && w->prmB == 5, "mode PARAMS, instrument A 05");
     const auto g1 = gets (fake);
     ft::check (! g1.empty() && g1.front().arg (0) == 0 && g1.front().arg (2) == 5 && g1.front().arg (4) == 8, "le moteur est questionne (8 parametres)");
@@ -122,12 +121,35 @@ FT_TEST_MAIN ("v6z1_test", {
     w->state.samples[a05] = lofi;
     w->prmPlugin = "Lofi Keys 2";
 
-    ft::section ("8. 8 BACK : retour a PLUG-IN");
+    ft::section ("8. 8 BACK : retour a PLUG-IN ; Shift + 7 : la fenetre (V6z2)");
     ft::press (*w, "screen_8");
     ft::check (w->maschineMode == MainWindow::ModePlugin, "retour en PLUG-IN");
+    fake.clear();
+    ft::shift (*w, true);
+    ft::press (*w, "screen_7");
+    ft::shift (*w, false);
+    ft::wait (50);
+    ft::check (fake.count ("/fuzzy/proto/plugin/edit") == 1 && w->maschineMode == MainWindow::ModePlugin, "Shift + 7 : la fenetre, on reste en PLUG-IN");
     ft::press (*w, "plug_in");
 
-    ft::section ("9. Effet : MIXER > FX + Shift + 6 ; les liens suivent un deplacement, partent avec un autre effet");
+    ft::section ("9. Effet : MIXER > FX + 6 EDIT ; Shift + 6 : la fenetre ; les liens suivent un deplacement");
+    w->state.fxPath[0][1] = make (tmp.path() + "/rev.fzplugin", "Rev");
+    w->syncFx();
+    ft::press (*w, "mixer");
+    w->mixShowGroups = 1;
+    ft::press (*w, "screen_2");                      // vue FX
+    w->fxSel = QPoint (0, 1);                        // groupe A, effet 2
+    fake.clear();
+    ft::shift (*w, true);
+    ft::press (*w, "screen_6");
+    ft::shift (*w, false);
+    ft::wait (50);
+    ft::check (fake.count ("/fuzzy/proto/fx/edit") == 1 && w->maschineMode == MainWindow::ModeMixer, "Shift + 6 : la fenetre de l'effet");
+    ft::press (*w, "screen_6");
+    ft::check (w->maschineMode == MainWindow::ModeParams && w->prmKind == 1 && w->prmA == 0 && w->prmB == 1, "6 EDIT : la page PARAMS de l'effet");
+    ft::press (*w, "screen_8");
+    ft::check (w->maschineMode == MainWindow::ModeMixer && w->mixFx, "8 BACK : retour a MIXER > FX");
+    ft::press (*w, "mixer");
     w->state.fxPath[0][1] = make (tmp.path() + "/rev.fzplugin", "Rev");
     w->syncFx();
     fake.clear();

@@ -93,9 +93,11 @@ FT_TEST_MAIN ("rc6b_test", {
                && w->state.samples[idx (5)] != w->state.samples[idx (6)], "une instance par son");
     ft::check (w->state.playMode[idx (5)] == S::Gate, "la note tient (GATE)");
     ft::check (fake.count ("/fuzzy/proto/plugin/edit") == 0, "pas de fenetre ouverte");
+    ft::shift (*w, true);                            // V6z2 : Shift + 7 = la fenetre (7 seul : la page PARAMS)
     ft::press (*w, "screen_7");
+    ft::shift (*w, false);
     ft::wait (50);
-    ft::check (fake.count ("/fuzzy/proto/plugin/edit") == 1, "7 EDIT : la fenetre du plugin");
+    ft::check (fake.count ("/fuzzy/proto/plugin/edit") == 1, "Shift + 7 EDIT : la fenetre du plugin");
     ft::shift (*w, true);
     ft::press (*w, "plug_in");
     ft::shift (*w, false);

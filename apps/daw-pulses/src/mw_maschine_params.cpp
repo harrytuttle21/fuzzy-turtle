@@ -1,9 +1,9 @@
 // Fuzzy John DAW Pulses — fenetre principale : page PARAMS de la Maschine (V6z1) : les parametres d'un plugin
-// (instrument d'un son ou effet) sous les 8 encodeurs. Ouverte par Shift + 7 dans PLUG-IN (instrument) ou
-// Shift + 6 dans MIXER > FX (effet) ; choix du 12/12 : 1b, 2a (pages USER puis AUTO), 3a (LEARN), nouveau 4a.
+// (instrument d'un son ou effet) sous les 8 encodeurs. Ouverte par 7 EDIT dans PLUG-IN (instrument) ou 6 EDIT dans
+// MIXER > FX (effet) ; V6z2 : Shift + EDIT = la fenetre (inverse du choix 1b du 12/12). 2a, 3a, nouveau 4a.
 // Encodeurs : la valeur (Shift : fin ; parametre a crans : un cran a la fois). < > ou 4D : pages.
 // 5 LEARN tenu + encodeur : page AUTO = ce parametre va sur la page USER ; page USER = le parametre touche dans la
-// fenetre du plugin va sous cet encodeur. 6 EDIT : la fenetre. 7 CLEAR tenu + encodeur : retire le lien. 8 BACK.
+// fenetre du plugin va sous cet encodeur. 6 WINDOW : la fenetre. 7 CLEAR tenu + encodeur : retire le lien. 8 BACK.
 // Liens : JSON {"plugin": nom, "links": [[place, index, nom], ...]} dans le son ou l'effet (State::soundParams,
 // State::fxParams), enregistres dans le projet (cle « param_links »). Licence : GPLv3.
 #include "maschine_draw.h"
@@ -210,7 +210,7 @@ bool MainWindow::paramsModeButton (const QString& name)
         return false;
     if (! name.startsWith ("screen_") && ! name.startsWith ("nav_"))
         return false;
-    if (name == "screen_6")                          // EDIT : la fenetre du plugin
+    if (name == "screen_6")                          // WINDOW : la fenetre du plugin
     {
         if (prmKind == 0)
             openPluginWindow (prmA, prmB);
@@ -365,7 +365,7 @@ void MainWindow::paintParamsHalf (fc::Canvas& c, const QColor& acc, int half) co
     if (half == 0)
         bar (c, "PARAMS  " + shortText (plain (prmPlugin), 34), "", { "", "", "", "" }, 0, acc);
     else
-        bar (c, "", "", { "LEARN", "EDIT", onUser ? "CLEAR" : "", "BACK" }, (prmLearn ? 1 : 0) | (prmClear ? 4 : 0), acc);
+        bar (c, "", "", { "LEARN", "WINDOW", onUser ? "CLEAR" : "", "BACK" }, (prmLearn ? 1 : 0) | (prmClear ? 4 : 0), acc);   // V6z2 : 6 = la fenetre
     if (half == 0)
         c.text (8, 31, (where + "  " + page + (prmTotal >= 0 ? QString ("  (%1 parameters)").arg (prmTotal) : QString())).toStdString(), rgb (acc));
     else
