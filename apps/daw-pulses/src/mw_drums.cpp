@@ -1,0 +1,415 @@
+// Fuzzy John DAW Pulses — fenetre principale : la boite a rythmes (Drums 1, 19/12).
+// Onglet Drums : le groupe choisi est la boite a rythmes (choix 1a) ; panneau Tempo (celui du projet), Shuffle
+// (le Swing, choix 4a), Volume (du groupe), Kit, Length ; grille d'une mesure ou de toutes (« 1 bar / All », D1c).
+// Clic : pas allume / eteint (velocite 100) ; Shift + clic : accent (127, choix 3a) ; glisser : cadre, Cmd + C / V.
+// Maschine, bouton MACRO (choix 8a) : ecran DRUMS ; les pads = les 16 pas de la ligne choisie (D2a), Shift + pad :
+// accent ; 4D : la ligne ; < > : la mesure. Les rythmes (Drums Pattern, A / B / FILL) viennent avec la Drums 2.
+// Licence : GPLv3.
+#include "maschine_draw.h"
+
+#include "drums_view.h"
+#include "piano_roll.h"
+#include "step_view.h"
+#include "tracker_view.h"
+
+using namespace maschinedraw;
+
+namespace
+{
+constexpr int kDrumNormal = 100, kDrumAccent = 127;
+
+// La liste des kits est relue a l'ouverture du menu (pas a chaque rafraichissement : c'est une lecture du disque)
+struct KitCombo : QComboBox
+{
+    std::function<void()> beforeOpen;
+    void showPopup() override
+    {
+        if (beforeOpen)
+            beforeOpen();
+        QComboBox::showPopup();
+    }
+};
+}
+
+// ------------------------------------------------------------------------------ l'onglet
+
+QWidget* MainWindow::buildDrums()
+{
+    auto* page = new QWidget;
+    auto* col = new QVBoxLayout (page);
+    col->setContentsMargins (6, 6, 6, 4);
+    auto* panel = new QHBoxLayout;
+    const auto labelled = [panel] (const QString& text, QWidget* w)
+    {
+        auto* box = new QVBoxLayout;
+        auto* l = new QLabel (text);
+        l->setObjectName ("hint");
+        box->setSpacing (1);
+        box->addWidget (l);
+        box->addWidget (w);
+        panel->addLayout (box);
+    };
+    drumsTempo = new QSpinBox;
+    drumsTempo->setRange (bpmBox->minimum(), bpmBox->maximum());
+    drumsTempo->setSuffix (" BPM");
+    drumsTempo->setToolTip (tr ("Tempo of the project"));
+    drumsSwing = new QSpinBox;
+    drumsSwing->setRange (swingBox->minimum(), swingBox->maximum());
+    drumsSwing->setSuffix (" %");
+    drumsSwing->setToolTip (tr ("Shuffle: the swing of the project (every second 16th note a bit later)"));
+    drumsVolume = new QSpinBox;
+    drumsVolume->setRange (0, 127);
+    drumsVolume->setToolTip (tr ("Volume of the group (as in the Mixer)"));
+    auto* kitCombo = new KitCombo;
+    kitCombo->beforeOpen = [this]
+    {
+        const QSignalBlocker b (drumsKit);
+        drumsKit->clear();
+        drumsKit->addItem (tr ("Choose a kit..."), QString());
+        for (const QString& k : listKits())
+            drumsKit->addItem (QFileInfo (k).fileName(), k);
+    };
+    drumsKit = kitCombo;
+    drumsKit->addItem (tr ("Choose a kit..."), QString());
+    drumsKit->setMinimumWidth (170);
+    drumsKit->setToolTip (tr ("Load a kit on the 16 pads of the group (Undo works)"));
+    drumsLength = new QSpinBox;
+    drumsLength->setRange (1, seq::kMaxRows);
+    drumsLength->setSuffix (tr (" steps"));
+    drumsLength->setToolTip (tr ("Length of the pattern (16 steps = 1 bar in 4/4)"));
+    for (auto* w : std::initializer_list<QWidget*> { drumsTempo, drumsSwing, drumsVolume, drumsKit, drumsLength })
+        w->setFocusPolicy (Qt::ClickFocus);
+    labelled (tr ("Tempo"), drumsTempo);
+    labelled (tr ("Shuffle"), drumsSwing);
+    labelled (tr ("Volume"), drumsVolume);
+    labelled (tr ("Kit"), drumsKit);
+    labelled (tr ("Length"), drumsLength);
+    panel->addSpacing (10);
+    auto* bars = new QHBoxLayout;
+    bars->setSpacing (3);
+    drumsAll = new QPushButton (tr ("All"));
+    drumsAll->setCheckable (true);
+    drumsAll->setChecked (QSettings().value ("drums/all", false).toBool());
+    drumsAll->setToolTip (tr ("All the bars (4 at most) or one bar at a time"));
+    drumsAll->setFocusPolicy (Qt::NoFocus);
+    for (int b = 0; b < 16; ++b)
+    {
+        auto* button = new QPushButton (QString::number (b + 1));
+        button->setCheckable (true);
+        button->setFixedWidth (30);
+        button->setFocusPolicy (Qt::NoFocus);
+        button->setToolTip (tr ("Bar %1").arg (b + 1));
+        connect (button, &QPushButton::clicked, this, [this, b] { drumsSetBar (b); });
+        drumsBarButtons << button;
+        bars->addWidget (button);
+    }
+    auto* barBox = new QVBoxLayout;
+    auto* barLabel = new QLabel (tr ("Bar"));
+    barLabel->setObjectName ("hint");
+    barBox->setSpacing (1);
+    barBox->addWidget (barLabel);
+    auto* barRow = new QHBoxLayout;
+    barRow->addWidget (drumsAll);
+    barRow->addLayout (bars);
+    barBox->addLayout (barRow);
+    panel->addLayout (barBox);
+    panel->addStretch (1);
+    col->addLayout (panel);
+
+    drumsView = new DrumsView (sequencer, state);
+    drumsView->soundName = [this] (int pad) { return padName (state.group, pad); };
+    drumsView->accentColor = [this] { return groupColor (state.group); };
+    drumsView->setAll (drumsAll->isChecked());
+    col->addWidget (drumsView, 1);
+    auto* hint = new QLabel (tr ("Click: step on / off.  Shift + click: accent.  Drag: select, then %1+C / %1+V, Delete.  "
+                                 "The chosen group is the drum machine.  Maschine: MACRO.")
+#ifdef Q_OS_MAC
+                                 .arg ("Cmd"));
+#else
+                                 .arg ("Ctrl"));
+#endif
+    hint->setObjectName ("hint");
+    col->addWidget (hint);
+
+    connect (drumsTempo, &QSpinBox::valueChanged, this, [this] (int v) { if (bpmBox->value() != v) bpmBox->setValue (v); });
+    connect (bpmBox, &QSpinBox::valueChanged, this, [this] (int v) { QSignalBlocker b (drumsTempo); drumsTempo->setValue (v); });
+    connect (drumsSwing, &QSpinBox::valueChanged, this, [this] (int v) { if (swingBox->value() != v) swingBox->setValue (v); });
+    connect (swingBox, &QSpinBox::valueChanged, this, [this] (int v) { QSignalBlocker b (drumsSwing); drumsSwing->setValue (v); });
+    connect (drumsLength, &QSpinBox::valueChanged, this, [this] (int v) { if (lengthBox->value() != v) lengthBox->setValue (v); drumsRefresh(); });
+    connect (lengthBox, &QSpinBox::valueChanged, this, [this] (int v) { QSignalBlocker b (drumsLength); drumsLength->setValue (v); drumsRefresh(); });
+    connect (drumsVolume, &QSpinBox::valueChanged, this, [this] (int v)
+    {
+        state.groupVolume[(size_t) state.group] = v;
+        updateMixers();
+    });
+    connect (drumsKit, &QComboBox::activated, this, [this] (int i)
+    {
+        const QString folder = drumsKit->itemData (i).toString();
+        if (! folder.isEmpty())
+            loadKit (folder);
+        drumsRefresh();
+    });
+    connect (drumsAll, &QPushButton::toggled, this, [this] (bool on)
+    {
+        QSettings().setValue ("drums/all", on);
+        drumsView->setAll (on);
+        drumsRefresh();
+    });
+    connect (drumsView, &DrumsView::stepClicked, this, &MainWindow::drumsToggle);
+    connect (drumsView, &DrumsView::copyRequested, this, &MainWindow::drumsCopy);
+    connect (drumsView, &DrumsView::pasteRequested, this, &MainWindow::drumsPaste);
+    connect (drumsView, &DrumsView::deleteRequested, this, &MainWindow::drumsDelete);
+    connect (drumsView, &DrumsView::padChosen, this, [this] (int pad)
+    {
+        drumsView->selectedPad = pad;
+        drumsHear (pad, kDrumNormal);
+        drumsView->update();
+        refreshMaschine();
+    });
+    return page;
+}
+
+void MainWindow::drumsRefresh()
+{
+    if (! drumsView)
+        return;
+    const QSignalBlocker b1 (drumsTempo), b2 (drumsSwing), b3 (drumsVolume), b4 (drumsLength);
+    drumsTempo->setValue (bpmBox->value());
+    drumsSwing->setValue (swingBox->value());
+    drumsVolume->setValue (state.groupVolume[(size_t) state.group]);
+    drumsLength->setValue (sequencer.patternLength (state.group));
+    drumsKit->setCurrentIndex (0);
+    drumsBars();
+}
+
+void MainWindow::drumsBars()
+{
+    const int bars = drumsView->bars();
+    if (drumsView->currentBar() >= bars)
+        drumsView->setBar (bars - 1);
+    const bool all = drumsView->showsAll();
+    for (int b = 0; b < drumsBarButtons.size(); ++b)
+    {
+        // « All » : un bouton par bloc de 4 mesures (s'il y en a plus de 4)
+        const bool visible = all ? bars > 4 && b % 4 == 0 && b < bars : bars > 1 && b < bars;
+        drumsBarButtons[b]->setVisible (visible);
+        drumsBarButtons[b]->setText (all ? QString ("%1-%2").arg (b + 1).arg (std::min (bars, b + 4)) : QString::number (b + 1));
+        drumsBarButtons[b]->setFixedWidth (all ? 44 : 30);
+        drumsBarButtons[b]->setChecked (all ? b / 4 == drumsView->currentBar() / 4 : b == drumsView->currentBar());
+    }
+    drumsView->update();
+}
+
+void MainWindow::drumsSetBar (int bar)
+{
+    drumsView->setBar (std::clamp (bar, 0, drumsView->bars() - 1));
+    drumsBars();
+    refreshMaschine();
+}
+
+// ------------------------------------------------------------------------------ changer les pas
+
+void MainWindow::drumsEdited()
+{
+    patternView->update();
+    pianoRoll->update();
+    stepView->update();
+    tracker->update();
+    rollTracker->update();
+    if (drumsView)
+        drumsView->update();
+    refreshMaschine();
+}
+
+void MainWindow::drumsHear (int pad, int velocity)
+{
+    // On entend le pas pose (a l'arret seulement : en lecture, le pattern le joue deja). Pas enregistre en REC.
+    const int g = state.group;
+    const size_t i = (size_t) state.index (g, pad);
+    if (transport->playing() || ! state.audible (g, pad) || ! state.hasInstrument[i])
+        return;
+    engine->hit (pad, velocity, state.pitched (g, pad, state.padNote (g, pad)), g, state.held (g, pad), state.releaseMs[i],
+                 150, state.effSynth (g, pad), state.pan (g, pad), state.poly (g, pad));
+}
+
+void MainWindow::drumsToggle (int pad, int step, bool accent)
+{
+    const int g = state.group;
+    if (step < 0 || step >= sequencer.patternLength (g) || pad < 1 || pad > 16)
+        return;
+    const seq::Cell old = sequencer.pattern (g).rows[(size_t) step][(size_t) (pad - 1)];
+    remember (g);
+    seq::Cell c;
+    if (old.empty())                                 // vide : un pas (Shift : accentue)
+        c = { state.padNote (g, pad), accent ? kDrumAccent : kDrumNormal, 1, 0 };
+    else if (accent)                                 // Shift sur un pas : normal <-> accent
+    {
+        c = old;
+        c.velocity = old.velocity >= 120 ? kDrumNormal : kDrumAccent;
+    }
+    // sinon : le pas s'eteint (c vide)
+    sequencer.setCell (g, step, pad - 1, c);
+    drumsView->selectedPad = pad;
+    if (! c.empty())
+        drumsHear (pad, c.velocity);
+    drumsEdited();
+}
+
+void MainWindow::drumsCopy()
+{
+    if (drumsView->selPad0 < 0)
+    {
+        statusBar()->showMessage (tr ("Drag over steps first to choose what to copy."), 2500);
+        return;
+    }
+    const int g = state.group;
+    const seq::Pattern pat = sequencer.pattern (g);
+    const int p0 = std::min (drumsView->selPad0, drumsView->selPad1), p1 = std::max (drumsView->selPad0, drumsView->selPad1);
+    const int s0 = std::min (drumsView->selStep0, drumsView->selStep1), s1 = std::max (drumsView->selStep0, drumsView->selStep1);
+    drumsClip.clear();
+    for (int p = p0; p <= p1; ++p)
+        for (int s = s0; s <= s1 && s < seq::kMaxRows; ++s)
+            drumsClip << DrumsClipCell { p - p0, s - s0, pat.rows[(size_t) s][(size_t) (p - 1)] };
+    statusBar()->showMessage (tr ("%1 steps copied (%2 sounds x %3 steps). Click where they go, then paste.")
+                                  .arg (drumsClip.size()).arg (p1 - p0 + 1).arg (s1 - s0 + 1), 3000);
+}
+
+void MainWindow::drumsPaste()
+{
+    if (drumsClip.isEmpty())
+        return;
+    const int g = state.group, len = sequencer.patternLength (g);
+    const int p0 = drumsView->selPad0 >= 0 ? std::min (drumsView->selPad0, drumsView->selPad1) : drumsView->anchorPad;
+    const int s0 = drumsView->selPad0 >= 0 ? std::min (drumsView->selStep0, drumsView->selStep1) : drumsView->anchorStep;
+    remember (g);
+    for (const DrumsClipCell& k : drumsClip)
+    {
+        const int p = p0 + k.pad, s = s0 + k.step;
+        if (p >= 1 && p <= 16 && s >= 0 && s < len)
+        {
+            seq::Cell c = k.cell;
+            if (! c.empty())
+                c.note = state.padNote (g, p);       // la note du pad d'arrivee
+            sequencer.setCell (g, s, p - 1, c);
+        }
+    }
+    drumsEdited();
+}
+
+void MainWindow::drumsDelete()
+{
+    if (drumsView->selPad0 < 0)
+        return;
+    const int g = state.group;
+    remember (g);
+    for (int p = std::min (drumsView->selPad0, drumsView->selPad1); p <= std::max (drumsView->selPad0, drumsView->selPad1); ++p)
+        for (int s = std::min (drumsView->selStep0, drumsView->selStep1); s <= std::max (drumsView->selStep0, drumsView->selStep1); ++s)
+            if (s < sequencer.patternLength (g))
+                sequencer.setCell (g, s, p - 1, {});
+    drumsEdited();
+}
+
+// ------------------------------------------------------------------------------ Maschine : MACRO = DRUMS
+
+void MainWindow::drumsPressed()
+{
+    if (maschineMode == ModeDrums)
+    {
+        setMaschineMode (ModeNone);
+        return;
+    }
+    if (stepMode)                                    // STEP faisait la meme chose : il laisse la place
+        setStepMode (false);
+    drumsRefresh();
+    setMaschineMode (ModeDrums);
+}
+
+void MainWindow::drumsPad (int pad)
+{
+    const int step = drumsView->currentBar() * 16 + stepOfPad (pad);
+    if (step >= sequencer.patternLength (state.group))
+    {
+        toast ("Beyond the length of the pattern");
+        return;
+    }
+    drumsToggle (drumsView->selectedPad, step, maschineShift);   // Shift + pad : accent
+}
+
+void MainWindow::drumsMove (int n)
+{
+    drumsView->selectedPad = std::clamp (drumsView->selectedPad + n, 1, 16);
+    drumsView->update();
+    refreshMaschine();
+}
+
+bool MainWindow::drumsModeButton (const QString& name)
+{
+    if (! name.startsWith ("screen_") && ! name.startsWith ("nav_"))
+        return false;
+    if (name == "nav_up" || name == "nav_down")
+        drumsMove (name == "nav_down" ? 1 : -1);
+    else if (name == "nav_prev" || name == "nav_next")   // < > : la mesure
+    {
+        drumsView->setAll (false);                   // la Maschine montre une mesure
+        if (drumsAll)
+            drumsAll->setChecked (false);
+        drumsSetBar (drumsView->currentBar() + (name == "nav_next" ? 1 : -1));
+        toast (QString ("BAR %1/%2").arg (drumsView->currentBar() + 1).arg (drumsView->bars()));
+    }
+    refreshMaschine();
+    return true;                                     // boutons d'ecran : rien en Drums 1 (A / B / FILL : Drums 2)
+}
+
+void MainWindow::paintDrumsLights (fc::Mk3Lights& l) const
+{
+    const int g = state.group, hue = groupHue (g), pad0 = drumsView->selectedPad - 1;
+    const int first = drumsView->currentBar() * 16, len = sequencer.patternLength (g);
+    const seq::Pattern pat = sequencer.pattern (g);
+    for (int p = 1; p <= 16; ++p)                    // les pads : les pas de la ligne choisie
+    {
+        const int s = first + stepOfPad (p);
+        if (s >= len)
+            l.setPad (p, hue, fc::Shade::Off);
+        else if (transport->playing() && s == stepPlayRow)
+            l.setPad (p, fc::kWhiteHue, fc::Shade::Bright);
+        else
+            l.setPad (p, hue, pat.rows[(size_t) s][(size_t) pad0].empty() ? fc::Shade::Off : fc::Shade::Bright);
+    }
+    l.setButton ("macro", fc::Shade::Bright);
+    l.setButton ("nav_prev", drumsView->currentBar() > 0 ? fc::Shade::Dim : fc::Shade::Off);
+    l.setButton ("nav_next", drumsView->currentBar() + 1 < drumsView->bars() ? fc::Shade::Dim : fc::Shade::Off);
+}
+
+void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) const
+{
+    const int g = state.group, len = sequencer.patternLength (g), first = drumsView->currentBar() * 16;
+    const seq::Pattern pat = sequencer.pattern (g);
+    const bool showToast = QDateTime::currentMSecsSinceEpoch() < toastUntil;   // message de 2 s : dans le bandeau droit
+    if (half == 0)
+        bar (c, "DRUMS  " + groupTitle (state, g), QString ("BAR %1/%2").arg (drumsView->currentBar() + 1).arg (drumsView->bars()), { "", "", "", "" }, 0, acc);
+    else
+        bar (c, "", showToast ? toastText.left (40) : QString ("4D: sound  pads: steps  < >: bar"), { "", "", "", "" }, 0, acc);
+    // tete de lecture : une fine bande au-dessus des pas (peu de lignes a renvoyer a la Maschine)
+    if (transport->playing() && stepPlayRow >= first && stepPlayRow < first + 16)
+    {
+        const int k = stepPlayRow - first;
+        c.fillRect (116 + k * 22 + (k / 4) * 2, 28, 18, 3, fc::kWhite);
+    }
+    for (int i = 0; i < 8; ++i)
+    {
+        const int pad = half * 8 + i + 1, y = 33 + i * 29;
+        const bool chosen = pad == drumsView->selectedPad;
+        const bool has = state.hasInstrument[(size_t) state.index (g, pad)];
+        c.fillRect (2, y, 108, 25, chosen ? rgb (acc) : fc::Rgb { 30, 30, 38 });
+        c.text (6, y + 5, DrumsView::roleName (pad).left (13).toStdString(), chosen ? fc::kBlack : has ? fc::kWhite : kGrey);
+        for (int k = 0; k < 16; ++k)
+        {
+            const int s = first + k, x = 116 + k * 22 + (k / 4) * 2;
+            const seq::Cell& cell = pat.rows[(size_t) std::min (s, seq::kMaxRows - 1)][(size_t) (pad - 1)];
+            const bool on = s < len && ! cell.empty();
+            const fc::Rgb ink = s >= len ? fc::Rgb { 22, 22, 26 } : ! on ? fc::Rgb { 60, 60, 70 }
+                              : cell.velocity >= 120 ? rgb (acc.lighter (150)) : rgb (acc.darker (110));
+            c.fillRect (x, y + 3, 18, 19, ink);
+        }
+    }
+}

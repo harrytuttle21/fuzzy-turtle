@@ -151,7 +151,9 @@ void MainWindow::buildLayout()
     trackerDock = makeDock (tr ("Tracker"), "trackerDock", buildTracker());   // avant le Piano Roll (Edit / Step partages)
     rollDock = makeDock (tr ("Piano Roll"), "pianoRollDock", buildPianoRoll());
     addDockWidget (Qt::TopDockWidgetArea, rollDock);
-    tabifyDockWidget (rollDock, patternDock);       // V6s2 : onglets : Piano Roll, Pattern, Tracker, Mixer
+    drumsDock = makeDock (tr ("Drums"), "drumsDock", buildDrums());   // Drums 1 : la boite a rythmes, apres le Piano Roll
+    tabifyDockWidget (rollDock, drumsDock);
+    tabifyDockWidget (drumsDock, patternDock);      // V6s2 : onglets : Piano Roll, (Drums), Pattern, Tracker, Mixer
     tabifyDockWidget (patternDock, trackerDock);
     tabifyDockWidget (trackerDock, mixerDock);
     soundMixDock = makeDock (tr ("Mix Sounds"), "soundMixerDock", buildSoundMixer());
@@ -164,7 +166,7 @@ void MainWindow::buildLayout()
     tabifyDockWidget (songDock, multiDock);         // onglet Multi, apres Songs
     // Les grandes vues dans une zone qui defile si le panneau est trop petit : n'importe quel onglet
     // peut aller dans la barre du bas (ou du haut) sans que Qt le refuse pour sa taille minimale
-    for (auto* d : { patternDock, rollDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
+    for (auto* d : { patternDock, rollDock, drumsDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
     {
         auto* area = new QScrollArea;
         area->setFrameShape (QFrame::NoFrame);
@@ -280,7 +282,7 @@ void MainWindow::buildLayout()
     addDockWidget (Qt::LeftDockWidgetArea, groupColDock);
     splitDockWidget (groupColDock, patternSelDock, Qt::Vertical);
     // Vue de devant : Mixer = colonne et cases cachees ; Scenes / Song = groupes caches (deja en lignes)
-    for (auto* d : { patternDock, rollDock, trackerDock, mixerDock, sceneDock, songDock, multiDock })
+    for (auto* d : { patternDock, rollDock, drumsDock, trackerDock, mixerDock, sceneDock, songDock, multiDock })
         connect (d, &QDockWidget::visibilityChanged, this, [this, d] (bool shown)
         {
             d->setProperty ("front", shown);
@@ -543,6 +545,10 @@ void MainWindow::connectTransport()
         tracker->setPlayRow (local);
         rollTracker->setPlayRow (local);
         stepView->setPlayRow (local);
+        drumsView->setPlayRow (local);
+        if (viewFollow && local >= 0 && local / 16 != drumsView->currentBar()   // Drums 1 (4a) : FOLLOW : la mesure qui joue
+            && (! drumsView->showsAll() || local / 64 != drumsView->currentBar() / 4))
+            drumsSetBar (local / 16);
         stepPlayRow = local;                         // lot 4 : mode STEP de la Maschine
         modeBlink = r % 8 < 4;                       // RC4a3 : blanc un temps, sa couleur le temps suivant
         if ((stepMode || maschineMode != ModeNone) && maschine)   // RC4a : modes PATTERN / SCENE aussi
@@ -575,6 +581,7 @@ void MainWindow::connectTransport()
         tracker->setPlaying (on);
         rollTracker->setPlaying (on);
         stepView->setPlaying (on);
+        drumsView->setPlaying (on);
         for (auto& t : takeSaved)                     // nouvelle prise a chaque lecture
             t = false;
         playButton->setChecked (on);
@@ -1146,7 +1153,7 @@ void MainWindow::showLeftTab (int index)
     // 0 = Mixer, 1 = Pattern : le panneau s'affiche et passe devant
     QDockWidget* dock = index == 0 ? mixerDock : index == 2 ? rollDock : index == 3 ? keysTabDock
                       : index == 4 ? soundDock : index == 5 ? trackerDock : index == 6 ? sceneDock
-                      : index == 7 ? songDock : patternDock;
+                      : index == 7 ? songDock : index == 8 ? drumsDock : patternDock;   // 8 : Drums (Drums 1)
     dock->show();
     dock->raise();
     QTimer::singleShot (0, this, [this] { refreshMaschine(); });
@@ -1187,8 +1194,18 @@ void MainWindow::placeTracker()
             || ! titles.contains (rollDock->windowTitle()) || ! titles.contains (mixerDock->windowTitle()))
             continue;
         const int roll = (int) titles.indexOf (rollDock->windowTitle()), pat = (int) titles.indexOf (patternDock->windowTitle()),
-                  trk = (int) titles.indexOf (trackerDock->windowTitle()), mix = (int) titles.indexOf (mixerDock->windowTitle());
-        if (pat == roll + 1 && trk == pat + 1 && mix == trk + 1)
+                  trk = (int) titles.indexOf (trackerDock->windowTitle()), mix = (int) titles.indexOf (mixerDock->windowTitle()),
+                  drm = (int) titles.indexOf (drumsDock->windowTitle());
+        // Drums 1 : l'onglet Drums juste apres le Piano Roll ; une disposition d'avant ne le connait pas : il y vient
+        // (sauf s'il a ete mis dans l'autre barre, detache ou ferme)
+        // (ferme par l'utilisateur apres sa 1re mise en place : il reste ferme)
+        bool drumsElsewhere = drumsDock->isFloating() || (! drumsDock->isVisible() && QSettings().value ("layout/drumsPlaced", false).toBool());
+        for (auto* other : findChildren<QTabBar*>())
+            for (int k = 0; other != bar && k < other->count(); ++k)
+                drumsElsewhere = drumsElsewhere || other->tabText (k) == drumsDock->windowTitle();
+        const bool drumsOk = drumsElsewhere ? true : drm == roll + 1;
+        QSettings().setValue ("layout/drumsPlaced", true);
+        if (drumsOk && pat == (drm == roll + 1 ? drm : roll) + 1 && trk == pat + 1 && mix == trk + 1)
         {
             QSettings().setValue ("layout/rollFirst", true);
             break;                                   // deja dans le bon ordre
@@ -1200,6 +1217,8 @@ void MainWindow::placeTracker()
         // tous les onglets de cette barre, dans l'ordre, derriere le Piano Roll (ceux qu'on a mis
         // dans l'autre barre y restent)
         std::vector<QDockWidget*> order;
+        if (! drumsElsewhere)
+            order.push_back (drumsDock);
         for (auto* d : { patternDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
             if (d && titles.contains (d->windowTitle()))
                 order.push_back (d);
@@ -1212,7 +1231,7 @@ void MainWindow::placeTracker()
             d->show();
             prev = d;
         }
-        for (auto* d : { patternDock, rollDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
+        for (auto* d : { patternDock, rollDock, drumsDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
             if (d && d->windowTitle() == front)
                 d->raise();
         QSettings().setValue ("layout/rollFirst", true);
@@ -1243,7 +1262,7 @@ void MainWindow::placeTracker()
             removeDockWidget (soundMixDock);
             tabifyDockWidget (mixerDock, soundMixDock);
             soundMixDock->show();
-            for (auto* d : { patternDock, rollDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
+            for (auto* d : { patternDock, rollDock, drumsDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
                 if (d->windowTitle() == front)
                     d->raise();
         }
@@ -1877,6 +1896,7 @@ void MainWindow::setOctave (int octave)
 void MainWindow::refreshAll()
 {
     refreshArpPanel();                               // V6p : le motif du groupe choisi
+    drumsRefresh();                                  // Drums 1 : groupe, longueur, volume, kits
     if (notesRefresh)
         notesRefresh (true);                         // RC4b4 : projet ouvert, groupe change
     if (patternBar)
@@ -2503,13 +2523,14 @@ void MainWindow::buildViewMenu (QMenu* menu)
     keysAction->setShortcut (QKeySequence ("Ctrl+K"));
     auto* soundAction = menu->addAction (tr ("Sound"), this, [this] { showLeftTab (4); });
     soundAction->setShortcut (QKeySequence ("Ctrl+U"));
-    // Les onglets du haut dans l'ordre : Cmd+Option+1 a 7
+    // Les onglets du haut dans l'ordre : Cmd+Option+1 a 9 (Drums : 9)
     {
         auto* tabs = menu->addMenu (tr ("Go to Tab"));
         const std::vector<std::pair<QDockWidget*, QString>> order {
             { patternDock, tr ("Patterns") }, { rollDock, tr ("Piano Roll") }, { trackerDock, tr ("Tracker") },
             { mixerDock, tr ("Mixer") }, { soundMixDock, tr ("Mix Sounds") }, { sceneDock, tr ("Scenes") },
-            { songDock, tr ("Songs") }, { multiDock, tr ("Multi Audio") } };
+            { songDock, tr ("Songs") }, { multiDock, tr ("Multi Audio") },
+            { drumsDock, tr ("Drums") } };          // Drums 1 : en dernier (Cmd+Option+9) : les autres raccourcis ne bougent pas
         for (size_t k = 0; k < order.size(); ++k)
         {
             QDockWidget* d = order[k].first;
@@ -3127,7 +3148,7 @@ void MainWindow::cyclePlayMode()
 int MainWindow::currentView() const
 {
     auto shown = [] (QWidget* w) { return w && ! w->visibleRegion().isEmpty(); };
-    return shown (songView) ? 7 : shown (sceneView) || shown (sceneGrid) ? 6 : shown (tracker) ? 5 : shown (pianoRoll) || shown (stepView) || shown (rollTracker) ? 2
+    return shown (drumsView) ? 8 : shown (songView) ? 7 : shown (sceneView) || shown (sceneGrid) ? 6 : shown (tracker) ? 5 : shown (pianoRoll) || shown (stepView) || shown (rollTracker) ? 2
          : shown (mixer) ? 0 : shown (patternView) ? 1 : shown (keyboardView) ? 3 : 1;
 }
 
@@ -3140,7 +3161,7 @@ void MainWindow::toggleView (int index, const QString& name)
         const int back = viewBefore;
         viewBefore = -1;
         showLeftTab (back);
-        toast (QStringList { "MIXER", "PATTERN", "PIANO ROLL", "KEYBOARD", "SOUND", "TRACKER", "SCENES", "SONG" }.value (back));
+        toast (QStringList { "MIXER", "PATTERN", "PIANO ROLL", "KEYBOARD", "SOUND", "TRACKER", "SCENES", "SONG", "DRUMS" }.value (back));
         return;
     }
     if (now != index)
@@ -3409,7 +3430,7 @@ void MainWindow::showShortcuts()
         "<tr><td><b>%1 + wheel</b></td><td>Zoom (Song) / value (Tracker) / volume (Mixer) / tempo / swing</td></tr>"
         "<tr><td><b>%2</b></td><td>Views: Default, Live, Mix</td></tr>"
         "<tr><td><b>%3</b></td><td>Go to a tab</td></tr>"
-        "</table>").arg (mod, mod == "Cmd" ? "Ctrl+Option+1 / 2 / 3" : "Meta+Alt+1 / 2 / 3", mod == "Cmd" ? "Cmd+Option+1 to 8" : "Ctrl+Alt+1 to 8"));
+        "</table>").arg (mod, mod == "Cmd" ? "Ctrl+Option+1 / 2 / 3" : "Meta+Alt+1 / 2 / 3", mod == "Cmd" ? "Cmd+Option+1 to 9" : "Ctrl+Alt+1 to 9"));
     box.exec();
 }
 

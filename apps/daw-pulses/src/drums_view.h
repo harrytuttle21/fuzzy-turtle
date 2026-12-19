@@ -1,0 +1,64 @@
+// Fuzzy John DAW Pulses — onglet Drums (Drums 1, 19/12) : la grille de la boite a rythmes, comme une TR-707.
+// Une ligne par pad du groupe choisi (son role : Kick, Snare...), une colonne par pas ; une mesure a la fois
+// (boutons de mesure) ou toutes (« All », 4 au plus). La fenetre fait les changements (annulation, son joue).
+// Licence : GPLv3.
+#pragma once
+#include "sequencer.h"
+#include "session.h"
+
+#include <QWidget>
+#include <functional>
+
+class DrumsView : public QWidget
+{
+    Q_OBJECT
+public:
+    DrumsView (const seq::Sequencer& sequencer, const session::State& state, QWidget* parent = nullptr);
+
+    static QString roleName (int pad);                // disposition fixe (choix 2a) : 1 Kick ... 16 Perc
+    std::function<QString (int pad)> soundName;
+    std::function<QColor()> accentColor;              // couleur du groupe (reglages de l'appli)       // nom du son du pad (en gris s'il differe du role, choix D3a)
+    void setPlayRow (int row) { if (row != playRow) { playRow = row; update(); } }
+    void setPlaying (bool p) { playing = p; update(); }
+    void setBar (int b) { bar = std::max (0, b); update(); }
+    int currentBar() const { return bar; }
+    void setAll (bool on) { all = on; update(); }
+    bool showsAll() const { return all; }
+    int bars() const;                                 // mesures du pattern du groupe
+    int firstStep() const;                            // 1er pas affiche
+    int shownSteps() const;                           // pas affiches
+    int selectedPad = 1;                              // ligne choisie (Maschine : la ligne que les pads ecrivent)
+    // selection (glisser) : pads p0..p1, pas s0..s1 ; vide : p0 < 0
+    int selPad0 = -1, selPad1 = -1, selStep0 = 0, selStep1 = 0;
+    int anchorPad = 1, anchorStep = 0;                // dernier clic (le collage part de la)
+    QSize minimumSizeHint() const override { return { 600, 300 }; }
+    QRectF cellRect (int pad, int step) const;        // case a l'ecran (les tests cliquent dedans)
+
+signals:
+    void stepClicked (int pad, int step, bool accent);   // allumer / eteindre (Shift : accent)
+    void copyRequested();
+    void pasteRequested();
+    void deleteRequested();
+    void padChosen (int pad);                        // clic sur un nom : cette ligne
+
+protected:
+    void paintEvent (QPaintEvent*) override;
+    void mousePressEvent (QMouseEvent*) override;
+    void mouseMoveEvent (QMouseEvent*) override;
+    void mouseReleaseEvent (QMouseEvent*) override;
+    void keyPressEvent (QKeyEvent*) override;
+    bool event (QEvent*) override;
+
+private:
+    static constexpr int kNameWidth = 170, kTop = 22;
+    bool cellAt (const QPointF& p, int& pad, int& step) const;
+    double rowHeight() const;
+    double stepWidth() const;
+
+    const seq::Sequencer& sequencer;
+    const session::State& state;
+    int playRow = -1, bar = 0;
+    bool playing = false, all = false;
+    bool pressing = false, dragged = false, pressShift = false;
+    int pressPad = 0, pressStep = 0;
+};

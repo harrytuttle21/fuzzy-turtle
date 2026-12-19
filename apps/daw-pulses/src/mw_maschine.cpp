@@ -277,6 +277,12 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         paramsHeld (name, down);
         return;
     }
+    if (name == "macro")                             // Drums 1 (choix 8a) : MACRO : la boite a rythmes (2e appui : sortie)
+    {
+        if (down)
+            drumsPressed();
+        return;
+    }
     if (name == "browser")                           // RC6a : BROWSER : samples et instruments sur le son choisi
     {
         if (down)
@@ -903,6 +909,8 @@ void MainWindow::setupMaschine()
             browserMove (d);
         else if (maschineMode == ModePlugin)          // RC6b : la ligne de la liste ouverte
             pluginMove (d);
+        else if (maschineMode == ModeDrums)           // Drums 1 : la ligne (le son)
+            drumsMove (d);
         else if (maschineMode == ModeParams)          // V6z1 : les pages
         {
             prmPage = std::clamp (prmPage + d, 0, std::max (0, paramPages() - 1));

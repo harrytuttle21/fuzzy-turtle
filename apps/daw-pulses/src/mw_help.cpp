@@ -93,6 +93,14 @@ QString MainWindow::howToText() const
         "plugin window, then hold LEARN and turn the encoder of a USER page where it should go.</li>"
         "<li>Hold <b>CLEAR</b> (button 7) and turn an encoder to remove its link. <b>WINDOW</b> (6): the plugin window. "
         "<b>BACK</b> (8): back. The links are saved with the sound or the effect.</li></ul>"
+        "<h3>Drum machine (Drums tab, MACRO on the Maschine)</h3>"
+        "<ul><li>The <b>Drums</b> tab shows the pattern of the chosen group as a drum machine: one row per pad "
+        "(Kick, Snare, Closed HH...), one column per step. <b>Click</b>: step on / off. <b>Shift + click</b>: accent.</li>"
+        "<li><b>Drag</b> over steps, then <b>%1+C</b> / <b>%1+V</b> to copy and paste (click where they go first), "
+        "<b>Delete</b> to clear them. Tempo, Shuffle (the swing) and Length are those of the project; Volume is the group volume.</li>"
+        "<li><b>All</b> shows up to 4 bars; otherwise one bar, chosen with the bar buttons (with FOLLOW on, the bar that plays).</li>"
+        "<li>On the Maschine, <b>MACRO</b> opens the DRUMS screens: the <b>pads</b> are the 16 steps of the chosen row "
+        "(<b>Shift + pad</b>: accent), the <b>4D wheel</b> chooses the row, <b>&lt; &gt;</b> the bar. MACRO again: back.</li></ul>"
         "<h3>Default, Live and Mix views</h3>"
         "<p><b>View</b> menu, or <b>%2</b>.</p>").arg (mod, viewKeys);
 }

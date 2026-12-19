@@ -745,7 +745,7 @@ private:
     void offerMissingFiles (bool asked);             // asked : demande par le menu (le dit si rien ne manque)
     QPointer<QDialog> missingDialog;
     // RC4a : modes PATTERN et SCENE de la Maschine (mw_maschine_modes.cpp)
-    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer, ModeTracker, ModeBrowser, ModePlugin, ModeParams };
+    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer, ModeTracker, ModeBrowser, ModePlugin, ModeParams, ModeDrums };
     std::atomic<int> maschineMode { ModeNone };      // lu aussi par la tache des pads
     bool padMode() const { return maschineMode == ModePattern || maschineMode == ModeScene; }   // les pads sont des patterns / scenes
     void setMaschineMode (int mode, bool keepView = false);
@@ -1035,6 +1035,31 @@ private:
     QSpinBox* polyBox = nullptr;                     // onglet Sound : polyphonie               // fenetre Edit Loop ouverte (SAMPLING la ferme)
     class TrackerView* rollTracker = nullptr;        // Piano Roll, affichage Tracker (une piste)
     class StepView* stepView = nullptr;              // Piano Roll, affichage Steps
+    // Drums 1 (19/12) : onglet Drums (mw_drums.cpp, drums_view.cpp) et ecran DRUMS de la Maschine (bouton MACRO)
+    class DrumsView* drumsView = nullptr;
+    QDockWidget* drumsDock = nullptr;
+    QSpinBox *drumsTempo = nullptr, *drumsSwing = nullptr, *drumsVolume = nullptr, *drumsLength = nullptr;
+    QComboBox* drumsKit = nullptr;
+    QPushButton* drumsAll = nullptr;
+    QList<QPushButton*> drumsBarButtons;
+    struct DrumsClipCell { int pad = 0, step = 0; seq::Cell cell; };
+    QList<DrumsClipCell> drumsClip;                  // copie : cases relatives au coin haut-gauche
+    QWidget* buildDrums();
+    void drumsRefresh();                             // groupe, pattern, longueur, volume, mesures
+    void drumsBars();                                // les boutons des mesures
+    void drumsToggle (int pad, int step, bool accent);
+    void drumsCopy();
+    void drumsPaste();
+    void drumsDelete();
+    void drumsSetBar (int bar);
+    void drumsHear (int pad, int velocity);
+    void drumsEdited();                              // les autres vues de la grille se redessinent
+    void drumsPressed();                             // MACRO
+    void drumsPad (int pad);                         // mode DRUMS : pad = pas de la ligne choisie (choix D2a)
+    void drumsMove (int n);                          // 4D : la ligne
+    bool drumsModeButton (const QString& name);
+    void paintDrumsLights (fuzzy::control::Mk3Lights& l) const;
+    void paintDrumsHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
     class QStackedWidget* rollStack = nullptr;       // Roll / Steps / Tracker
     TrackerView* activeTracker() const;              // Tracker visible (onglet ou Piano Roll)
     bool stepsKey (QKeyEvent* e);

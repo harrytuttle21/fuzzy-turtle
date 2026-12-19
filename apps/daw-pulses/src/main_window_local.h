@@ -14,6 +14,7 @@
 #include "pattern_view.h"
 #include "tracker_view.h"
 #include "step_view.h"
+#include "drums_view.h"
 #include "pattern_bar.h"
 #include "scene_view.h"
 #include "scene_grid_view.h"

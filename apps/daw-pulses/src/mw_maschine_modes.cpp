@@ -54,9 +54,9 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             noteRepeat->menu = false;
             refreshRepeatButton();
         }
-        if (mode == ModeMixer || mode == ModeTracker || mode == ModePlugin)   // RC5a, RC5t, RC6b : la vue de l'ordinateur suit ; 2e appui : retour
+        if (mode == ModeMixer || mode == ModeTracker || mode == ModePlugin || mode == ModeDrums)   // RC5a, RC5t, RC6b, Drums 1 : la vue de l'ordinateur suit ; 2e appui : retour
         {
-            const int view = mode == ModeMixer ? 0 : mode == ModePlugin ? 4 : 5;
+            const int view = mode == ModeMixer ? 0 : mode == ModePlugin ? 4 : mode == ModeDrums ? 8 : 5;
             if (before == ModeNone || before == ModeFile || before == ModeNotes || before == ModeBrowser)
                 viewBefore = currentView() == view ? -1 : currentView();
             else if (before == ModeMixer && mode == ModeTracker && viewBefore == 5)
@@ -65,6 +65,11 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             {
                 mixerShowView();
                 toast (mixerGroups() ? "MIXER GROUPS" : "MIXER SOUNDS");
+            }
+            else if (mode == ModeDrums)             // Drums 1 : l'onglet Drums
+            {
+                maschineShowTab (8);
+                toast ("DRUMS");
             }
             else if (mode == ModePlugin)            // RC6b (choix 4a) : la vue Sound, si « View follows the Maschine » = Yes
             {
@@ -97,9 +102,9 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
             maschineShowTab (view);
         toast (mode == ModePattern ? "PATTERN MODE" : "SCENE MODE");
     }
-    else if (! keepView && (before == ModeMixer || before == ModeTracker || before == ModePlugin) && viewBefore >= 0)
+    else if (! keepView && (before == ModeMixer || before == ModeTracker || before == ModePlugin || before == ModeDrums) && viewBefore >= 0)
         maschineShowTab (std::exchange (viewBefore, -1));
-    else if (! keepView && before != ModeMixer && before != ModeTracker && before != ModePlugin && before != ModeNone && before != ModeFile && before != ModeNotes && before != ModeBrowser && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
+    else if (! keepView && before != ModeMixer && before != ModeTracker && before != ModePlugin && before != ModeDrums && before != ModeNone && before != ModeFile && before != ModeNotes && before != ModeBrowser && viewBefore >= 0 && currentView() == (before == ModePattern ? 1 : 6))
         maschineShowTab (std::exchange (viewBefore, -1));
     refreshMaschine();
 }
@@ -109,6 +114,8 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
 bool MainWindow::modeTakesPads() const
 {
     // MUTE / SOLO + pad, PATTERN / SCENE tenus + pad et (mode PATTERN) SELECT + pad gardent leur fonction
+    if (maschineMode == ModeDrums)                   // Drums 1 : les pads sont les pas (MUTE / SOLO + pad : comme avant)
+        return ! patternHeld && ! sceneHeld && ! muteHeld && ! soloHeld && ! selectHeld;
     return padMode() && ! patternHeld && ! sceneHeld && ! muteHeld && ! soloHeld
            && ! (selectHeld && maschineMode == ModePattern);
 }
@@ -141,6 +148,8 @@ void MainWindow::modePad (int pad)
         maschineShift ? patternFunction (pad) : modePatternPad (patternBar->patternBank * seq::kSlotsPerBank + pad - 1);
     else if (maschineMode == ModeScene)
         maschineShift ? sceneFunction (pad) : modeScenePad (patternBar->sceneBank * seq::kSlotsPerBank + pad - 1);
+    else if (maschineMode == ModeDrums)
+        drumsPad (pad);
     refreshMaschine();
 }
 
@@ -459,6 +468,8 @@ bool MainWindow::modeButton (const QString& name)
         return true;
     if (maschineMode == ModeParams && paramsModeButton (name))     // V6z1
         return true;
+    if (maschineMode == ModeDrums && drumsModeButton (name))       // Drums 1
+        return true;
     if (maschineMode == ModeTracker)                 // RC5t : ses boutons ; le reste fait son travail habituel
         return trackerModeButton (name);
     if (gridNavButton (name))                        // RC4c : 4D dans la SCENE GRID
@@ -653,6 +664,11 @@ void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
         paintParamsLights (l);
         return;
     }
+    if (maschineMode == ModeDrums)                   // Drums 1 : pareil
+    {
+        paintDrumsLights (l);
+        return;
+    }
     if (maschineMode == ModeTracker)                 // RC5t : pareil
     {
         paintTrackerLights (l);
@@ -733,6 +749,11 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeParams)                  // V6z1
     {
         paintParamsHalf (c, acc, 0);
+        return;
+    }
+    if (maschineMode == ModeDrums)                   // Drums 1
+    {
+        paintDrumsHalf (c, acc, 0);
         return;
     }
     if (maschineMode == ModeTracker)                 // RC5t : Keyboard / Chords : le clavier reste a gauche
@@ -840,6 +861,11 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeParams)                  // V6z1
     {
         paintParamsHalf (c, acc, 1);
+        return;
+    }
+    if (maschineMode == ModeDrums)                   // Drums 1
+    {
+        paintDrumsHalf (c, acc, 1);
         return;
     }
     if (maschineMode == ModeTracker)                 // RC5t
