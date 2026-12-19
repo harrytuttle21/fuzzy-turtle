@@ -191,6 +191,7 @@ void MainWindow::paintMixerHalf (fc::Canvas& c, const QColor& acc, int half) con
     {
         bar (c, "", QString ("page %1/2 < >").arg (mixPage + 1),
              { QString ("MASTER %1").arg (state.masterVolume.load()), "", groups ? "SOUNDS" : "GROUPS", "" }, mixMaster ? 1 : 0, band);   // RC5d : 5 MASTER
+        paintMeter (c, 6, 23, 3, 9, 16);             // RC5f : vumetre du master, sous sa legende, toujours la
     }
     for (int k = 0; k < 4; ++k)
     {
@@ -227,29 +228,31 @@ void MainWindow::paintMixerHalf (fc::Canvas& c, const QColor& acc, int half) con
         if (name.size() > 13)
             name = name.left (12) + ".";
         centered (c, x, 120, 32, name, off ? kGrey : fc::kWhite);
-        c.frameRect (x + 40, 52, 40, 160, fc::Rgb { 70, 70, 80 }, 1);
+        paintMeter (c, x + 12, 50, 6, 8, meterSource (ch));   // RC5f : vumetre sous le nom (memes lignes pour les 4 voies)
+        // RC5f : le fader commence 6 px plus bas (place du vumetre) : 154 px de haut au lieu de 160
+        c.frameRect (x + 40, 58, 40, 154, fc::Rgb { 70, 70, 80 }, 1);
         const int v = value->load();
         const fc::Rgb fill = off ? fc::Rgb { 90, 90, 90 } : rgb (col);
         if (pan)                                     // PAN : gauche en haut, droite en bas (comme le pilote)
         {
-            const int mid = 132, pos = 54 + 156 * v / 127;
+            const int mid = 60 + 150 * 64 / 127, pos = 60 + 150 * v / 127;
             c.fillRect (x + 43, std::min (mid, pos), 34, std::abs (pos - mid) + 1, fill);
             c.fillRect (x + 36, mid, 48, 1, fc::Rgb { 220, 220, 220 });
-            c.text (x + 26, 54, "L", kSoft);
+            c.text (x + 26, 60, "L", kSoft);
             c.text (x + 26, 194, "R", kSoft);
             const QString t = v == 64 ? QString ("C") : v < 64 ? QString ("L%1").arg (64 - v) : QString ("R%1").arg (v - 64);
             centered (c, x, 120, 218, t, fc::kWhite);
         }
         else
         {
-            const int h = 156 * v / 127;
+            const int h = 150 * v / 127;
             if (h)
                 c.fillRect (x + 43, 210 - h, 34, h, fill);
-            c.fillRect (x + 36, 210 - 156 * 100 / 127, 48, 1, fc::Rgb { 220, 220, 220 });   // repere du niveau normal (100)
+            c.fillRect (x + 36, 210 - 150 * 100 / 127, 48, 1, fc::Rgb { 220, 220, 220 });   // repere du niveau normal (100)
             centered (c, x, 120, 218, QString::number (v), fc::kWhite);
         }
         if (tag)
-            c.text (x + 88, 54, std::string (1, tag), tag == 'M' ? fc::Rgb { 220, 70, 70 } : fc::Rgb { 240, 200, 40 });
+            c.text (x + 88, 60, std::string (1, tag), tag == 'M' ? fc::Rgb { 220, 70, 70 } : fc::Rgb { 240, 200, 40 });
     }
     if (half == 1 && QDateTime::currentMSecsSinceEpoch() < toastUntil)   // message de 2 s : en bas (place gagnee)
     {

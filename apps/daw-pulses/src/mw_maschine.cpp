@@ -844,6 +844,7 @@ void MainWindow::setupMaschine()
 {
     // --- Maschine
     maschine = new MaschineLink (this);
+    setupMeters();                                   // RC5f : vumetres des ecrans MIXER
     maschine->setPadHandler ([this] (int pad, int vel, bool down) { maschinePad (pad, vel, down); });
     connect (maschine, &MaschineLink::pad, this, [this] (int pad, int, bool down)
     {

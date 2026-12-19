@@ -1,5 +1,7 @@
 // Fuzzy John DAW Pulses — la Maschine dans l'app Qt. Licence : GPLv3.
 #include "maschine_link.h"
+#include <cstdio>
+#include <QElapsedTimer>
 
 #include "fuzzy_control/calibration.h"
 #include "fuzzy_control/ni_agent.h"
@@ -266,8 +268,35 @@ void MaschineLink::poll()
     if (screensDirty && screens && paintScreens)
     {
         screensDirty = false;
+        QElapsedTimer t;
+        t.start();
         paintScreens (display.screen (0), display.screen (1));
-        display.send (*device);                      // seulement les lignes qui ont change
+        const long bytes = display.send (*device);   // seulement les lignes qui ont change
+        // RC5f, mesure temporaire : FUZZY_SCREEN_TIMING=1 : toutes les 2 s, dans le terminal
+        static const bool timing = qEnvironmentVariableIsSet ("FUZZY_SCREEN_TIMING");
+        if (timing)
+        {
+            static QElapsedTimer since;
+            static int frames = 0;
+            static qint64 totalUs = 0, maxUs = 0, totalBytes = 0;
+            if (! since.isValid())
+                since.start();
+            const qint64 us = t.nsecsElapsed() / 1000;
+            ++frames;
+            totalUs += us;
+            maxUs = std::max (maxUs, us);
+            totalBytes += std::max (0L, bytes);
+            if (since.elapsed() >= 2000)
+            {
+                std::printf ("[screens] %d images en %.1f s : %.2f ms en moyenne, %.2f ms au plus, %lld Ko par image\n",
+                             frames, since.elapsed() / 1000.0, totalUs / 1000.0 / frames, maxUs / 1000.0,
+                             (long long) (totalBytes / frames / 1024));
+                std::fflush (stdout);
+                since.restart();
+                frames = 0;
+                totalUs = maxUs = totalBytes = 0;
+            }
+        }
     }
 }
 

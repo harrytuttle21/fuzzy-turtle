@@ -890,6 +890,23 @@ private:
     bool mixerModeButton (const QString& name);
     void paintMixerLights (fuzzy::control::Mk3Lights& l) const;
     void paintMixerHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
+    // RC5f : vumetres des ecrans MIXER (mw_maschine_meters.cpp). Niveau affiche = dB au-dessus de -60 (0 = rien) ;
+    // source 0-15 = groupes, 16 = master, 17 + groupe x 16 + son - 1 = sons. 12 cases ; l'ecran n'est renvoye
+    // que si une case change (bande fine aux memes lignes : seulement ces lignes partent a la Maschine).
+    static constexpr int kMeterSources = 17 + 256, kMeterBlocks = 12;
+    std::array<float, kMeterSources> meterLevel {};
+    std::array<qint64, kMeterSources> meterClipUntil {};   // saturation : derniere case rouge jusqu'a cette heure
+    QTimer* meterTimer = nullptr;
+    qint64 meterLastMs = 0;
+    QString meterShown;                              // cases affichees au dernier dessin
+    int meterRefreshes = 0;                          // (tests) ecrans redessines par les vumetres
+    void setupMeters();
+    void meterPeaks (const float* peaks, int first, int count);
+    void meterTick (qint64 now);
+    int meterSource (int ch) const;                  // voie 0-7 de l'ecran MIXER -> source (-1 : aucune)
+    int meterBlocksOf (int source, bool* clip = nullptr) const;
+    QString meterKey() const;                        // ce que montrent les vumetres (vide : pas d'ecran MIXER)
+    void paintMeter (fuzzy::control::Canvas& c, int x, int y, int h, int step, int source) const;
     void maschinePad (int pad, int velocity, bool down);   // tache des pads : le mode, sinon playPad
     bool modeTakesPads() const;
     std::array<std::atomic<bool>, 17> modePadDown {}, modePadSkip {};   // pads pris par le mode (son relachement, l'interface)
