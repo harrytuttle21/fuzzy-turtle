@@ -33,7 +33,15 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
     const int before = maschineMode;
     if (before == ModeBrowser && mode != ModeBrowser)   // RC6a : les essais sont remis, la pre-ecoute s'arrete
         browserClose();
+    if (before == ModeParams)                        // V6z1 : LEARN / CLEAR relaches
+        prmLearn = prmClear = false;
     maschineMode = mode;
+    if (mode == ModeParams)                          // V6z1 : la vue de l'ordinateur ne change pas (retour : celle d'avant)
+    {
+        nameEdit = NameNone;
+        refreshMaschine();
+        return;
+    }
     nameEdit = NameNone;
     patFrame = -1;                                   // RC5e2
     sfxOn = false;                                   // RC5c : SCENE rouvre la page des scenes
@@ -449,6 +457,8 @@ bool MainWindow::modeButton (const QString& name)
         return true;
     if (maschineMode == ModePlugin && pluginModeButton (name))     // RC6b
         return true;
+    if (maschineMode == ModeParams && paramsModeButton (name))     // V6z1
+        return true;
     if (maschineMode == ModeTracker)                 // RC5t : ses boutons ; le reste fait son travail habituel
         return trackerModeButton (name);
     if (gridNavButton (name))                        // RC4c : 4D dans la SCENE GRID
@@ -638,6 +648,11 @@ void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
         paintPluginLights (l);
         return;
     }
+    if (maschineMode == ModeParams)                  // V6z1 : pareil
+    {
+        paintParamsLights (l);
+        return;
+    }
     if (maschineMode == ModeTracker)                 // RC5t : pareil
     {
         paintTrackerLights (l);
@@ -713,6 +728,11 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModePlugin)                  // RC6b
     {
         paintPluginLeft (c, acc);
+        return;
+    }
+    if (maschineMode == ModeParams)                  // V6z1
+    {
+        paintParamsHalf (c, acc, 0);
         return;
     }
     if (maschineMode == ModeTracker)                 // RC5t : Keyboard / Chords : le clavier reste a gauche
@@ -815,6 +835,11 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModePlugin)                  // RC6b
     {
         paintPluginRight (c, acc);
+        return;
+    }
+    if (maschineMode == ModeParams)                  // V6z1
+    {
+        paintParamsHalf (c, acc, 1);
         return;
     }
     if (maschineMode == ModeTracker)                 // RC5t

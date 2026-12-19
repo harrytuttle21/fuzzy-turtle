@@ -618,6 +618,25 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(a['groups']['A']['patterns'][0]['color'], 'red')
         self.assertEqual([sc.get('color') for sc in a['scenes']], [5, 9])
 
+    def test_v6z1_keeps_param_links(self):
+        """V6z1 : les liens PARAMS de DAW Pulses (son, effet du groupe, effet du son) restent quand le pilote enregistre."""
+        path = self._app_project()
+        data = json.loads(path.read_text())
+        links = {'plugin': 'Lofi Keys 2', 'links': [[0, 12, 'Cutoff'], [1, 3, 'Wave']]}
+        data['groups']['A']['sounds']['3']['param_links'] = links
+        data['groups']['A']['fx'] = [{'file': '/x/rev.fzplugin', 'bypass': False, 'param_links': {'plugin': 'Rev', 'links': [[0, 1, 'Mix']]}}, {}, {}, {}]
+        data['groups']['A']['sounds']['5']['fx'] = [{}, {'file': '/x/eq.fzplugin', 'bypass': True, 'param_links': {'plugin': 'EQ', 'links': [[0, 0, 'Low']]}}, {}, {}]
+        path.write_text(json.dumps(data))
+        st2 = m.State()
+        m.load_project(st2, 'APP')
+        st2.bpm = 133
+        m.save_project(st2)
+        a = json.loads(path.read_text())
+        self.assertEqual(a['groups']['A']['sounds']['3']['param_links'], links)
+        self.assertEqual(a['groups']['A']['fx'][0]['param_links']['links'], [[0, 1, 'Mix']])
+        self.assertEqual(a['groups']['A']['sounds']['5']['fx'][1]['param_links']['plugin'], 'EQ')
+        self.assertTrue(a['groups']['A']['sounds']['5']['fx'][1]['bypass'])
+
     def test_driver_deletions_stay_deleted(self):
         """Ce que le pilote efface (nom d'un son, une scene) ne revient pas du projet lu."""
         path = self._app_project()

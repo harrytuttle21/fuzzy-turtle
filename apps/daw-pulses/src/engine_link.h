@@ -58,6 +58,10 @@ public:
               int gateMs = 0, int synth = 0, int pan = 64, int poly = 4) const;   // poly : notes en meme temps du son
     void noteOff (int sound, int note, int group) const;
     void cut (int sound, int group) const;           // couper ce son tout de suite (pads « Cuts »)
+    // V6z : parametres d'un plugin ouvert. kind 0 = instrument (a = groupe 0-15, b = son 1-16), 1 = effet (a = chaine, b = 0-3)
+    struct PluginParam { QString name, text; float value = 0; int steps = 0; };   // steps 0 = continu
+    void getParams (int kind, int a, int b, int first, int count) const;   // reponse : paramsReceived
+    void setParam (int kind, int a, int b, int index, float value) const;   // reponse : paramChanged
     void offLive() const;                            // plus rien de tenu : le moteur relache les notes jouees en direct
     void click (bool accent, int volume) const;   // metronome
     void panic() const;
@@ -151,6 +155,10 @@ signals:
     void pluginSaved (int group, int sound, const QString& file, bool ok);
     void fxLoaded (int chain, int slot, const QString& name, const QString& error);
     void fxSaved (int chain, int slot, const QString& file, bool ok);
+    // V6z : total = nombre de parametres (-1 : pas de plugin ouvert) ; first = index du premier de la liste
+    void paramsReceived (int kind, int a, int b, int total, int first, const QList<EngineLink::PluginParam>& params);
+    void paramChanged (int kind, int a, int b, int index, float value, const QString& text);
+    void paramTouched (int kind, int a, int b, int index, const QString& name, float value, const QString& text);   // fenetre du plugin
 
 private:
     void send (const QByteArray& packet) const;

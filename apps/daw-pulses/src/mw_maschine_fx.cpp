@@ -147,6 +147,11 @@ bool MainWindow::fxModeButton (const QString& name)
     }
     else if (name == "screen_5" && chain >= 0)
         fxListOpen();
+    else if (name == "screen_6" && has && maschineShift)   // V6z1 (choix 1b) : Shift + 6 = page PARAMS de l'effet
+    {
+        paramsOpen (1, chain, slot);
+        return true;
+    }
     else if (name == "screen_6" && has)              // EDIT : la fenetre du plugin, sur l'ordinateur
     {
         openFxWindow (chain, slot);
@@ -309,7 +314,7 @@ void MainWindow::paintFxHalf (fc::Canvas& c, const QColor& acc, int half) const
              (maschineShift ? (off ? 1 : 0) | (state.fxChainOff[(size_t) S::kMasterFx] ? 2 : 0) : 2), band);
     }
     else
-        bar (c, "", "", { has ? "REPLACE" : "ADD FX", has ? "EDIT" : "", groups ? "SOUNDS" : "GROUPS",
+        bar (c, "", "", { has ? "REPLACE" : "ADD FX", has ? (maschineShift ? "PARAMS" : "EDIT") : "", groups ? "SOUNDS" : "GROUPS",
                           has ? (fxRemoveMs && QDateTime::currentMSecsSinceEpoch() - fxRemoveMs < kRemoveMs ? "SURE?" : "REMOVE") : "" }, 0, band);
     for (int k = 0; k < 4; ++k)
     {

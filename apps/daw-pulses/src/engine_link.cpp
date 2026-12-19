@@ -176,6 +176,16 @@ void EngineLink::cut (int sound, int group) const
     send (fuzzy::osc::message ("/fuzzy/proto/cut", { sound, group }));
 }
 
+void EngineLink::getParams (int kind, int a, int b, int first, int count) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/params/get", { kind, a, b, first, count }));
+}
+
+void EngineLink::setParam (int kind, int a, int b, int index, float value) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/params/set", { kind, a, b, index, value }));
+}
+
 void EngineLink::noteOff (int sound, int note, int group) const
 {
     if (const int ch = midiOutChannel (group); ch > 0)
@@ -424,6 +434,17 @@ void EngineLink::readReplies()
         }
         else if (address == "/fuzzy/proto/plugin/loaded" && a.size() >= 4)
             emit pluginLoaded (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toString());
+        else if (address == "/fuzzy/proto/params" && a.size() >= 5)   // V6z
+        {
+            QList<PluginParam> list;
+            for (int k = 5; k + 3 < a.size(); k += 4)
+                list.append ({ a[k].toString(), a[k + 2].toString(), (float) a[k + 1].toDouble(), a[k + 3].toInt() });
+            emit paramsReceived (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toInt(), a[4].toInt(), list);
+        }
+        else if (address == "/fuzzy/proto/param" && a.size() >= 6)
+            emit paramChanged (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toInt(), (float) a[4].toDouble(), a[5].toString());
+        else if (address == "/fuzzy/proto/params/touched" && a.size() >= 7)
+            emit paramTouched (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toInt(), a[4].toString(), (float) a[5].toDouble(), a[6].toString());
         else if (address == "/fuzzy/proto/plugin/saved" && a.size() >= 4)
             emit pluginSaved (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toInt() != 0);
         else if (address == "/fuzzy/proto/clip/loaded" && a.size() >= 4)

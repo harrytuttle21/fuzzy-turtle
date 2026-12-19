@@ -179,10 +179,12 @@
   "space": true,
   "length": 300
  },
+ "project_dir": "",
+ "project_file": "MEMORIES",
  "metro_vol": 63,
  "arp_hold": false,
  "browser": {
-  "dir": "",
+  "dir": "/Volumes/Nvme4TO/Samples1",
   "prehear": true,
   "prehear_vol": 80,
   "pins": [

@@ -388,6 +388,7 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
         now.fxMoveTo = like.fxMoveFrom;
         now.fxPath = state.fxPath[(size_t) like.fxChain];
         now.fxBypass = state.fxBypass[(size_t) like.fxChain];
+        now.fxParams = state.fxParams[(size_t) like.fxChain];   // V6z1
         now.fxOff = state.fxChainOff[(size_t) like.fxChain];
     }
     if (like.group >= 0)
@@ -487,6 +488,7 @@ void MainWindow::rememberFx (int chain, const QString& label, int moveFrom, int 
     step.fxMoveTo = moveTo;
     step.fxPath = state.fxPath[(size_t) chain];
     step.fxBypass = state.fxBypass[(size_t) chain];
+    step.fxParams = state.fxParams[(size_t) chain];   // V6z1
     step.fxOff = state.fxChainOff[(size_t) chain];
     std::lock_guard<std::mutex> lk (undoLock);
     undoStack.push_back (std::move (step));
@@ -558,6 +560,7 @@ void MainWindow::undo (bool redoIt)
         {
             state.fxPath[c] = step.fxPath;
             state.fxBypass[c] = step.fxBypass;
+            state.fxParams[c] = step.fxParams;           // V6z1
             state.fxChainOff[c] = step.fxOff;
             syncFx();
             updateMixers();

@@ -201,6 +201,16 @@ bool MainWindow::pluginModeButton (const QString& name)
         else
             pluginOpenList (list);
     }
+    else if (name == "screen_7" && maschineShift && plList == PlNone)   // V6z1 (choix 1b) : Shift + 7 = page PARAMS
+    {
+        const int s = pluginTargets().value (0, state.sound);
+        if (plugins::isPluginSound (state.samples[(size_t) state.index (state.group, s)]))
+        {
+            paramsOpen (0, state.group, s);
+            return true;
+        }
+        toast ("NO PLUGIN ON THIS SOUND");
+    }
     else if (name == "screen_7")
     {
         if (plList != PlNone)                        // CANCEL
@@ -403,7 +413,7 @@ void MainWindow::paintPluginRight (fc::Canvas& c, const QColor& acc) const
     const int s = targets.value (0, state.sound);
     const size_t i = (size_t) state.index (g, s);
     const QString src = state.samples[i];
-    bar (c, "", "", { "PLUGIN", "KIT", plugins::isPluginSound (src) ? "EDIT" : "", "SYNTH" }, 0, acc);
+    bar (c, "", "", { "PLUGIN", "KIT", plugins::isPluginSound (src) ? (maschineShift ? "PARAMS" : "EDIT") : "", "SYNTH" }, 0, acc);   // V6z1 : Shift + 7 = PARAMS
     c.text (8, 31, shortText ("Sounds: " + names.join (", "), 58).toStdString(), fc::kWhite);
     const int eff = state.effSynth (g, s);
     const QString what = plugins::isPluginSound (src) ? "Plugin: " + plugins::nameOf (src)

@@ -362,12 +362,16 @@ def read_fx(lst) -> list:
     for k, e in enumerate((lst or [])[:FX_SLOTS]):
         if isinstance(e, dict) and e.get('file'):
             out[k] = {'file': str(e['file']), 'bypass': bool(e.get('bypass', False))}
+            if isinstance(e.get('param_links'), dict):   # V6z1 : liens PARAMS de DAW Pulses, gardes tels quels
+                out[k]['param_links'] = e['param_links']
     return out
 
 
 def fx_list(st, chain: str) -> list:
     """Effets d'une chaine pour le projet (meme forme que DAW Pulses : {} = case vide)."""
-    return [{'file': e['file'], 'bypass': e['bypass']} if e else {} for e in st.fx[chain]]
+    return [{'file': e['file'], 'bypass': e['bypass'],
+             **({'param_links': e['param_links']} if e.get('param_links') else {})} if e else {}
+            for e in st.fx[chain]]
 
 
 def default_synth(sound: int) -> int:

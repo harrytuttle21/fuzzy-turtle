@@ -238,6 +238,7 @@ private:
     void pasteFx (int chain, int slot);
     std::array<bool, session::State::kFxChains> sentFxChainOff {};
     QString fxClipFile, fxClipName;                   // presse-papier des effets
+    QString fxClipParams;                            // V6z1 : ses liens PARAMS
     bool fxClipBypass = false;
     qint64 lastWindowMs = 0;                    // son dont la fenetre s'ouvre une fois charge          // editeur de sample ouvert : son curseur suit le pad           // Piano Roll / Tracker : clic = la lecture va la
 
@@ -330,6 +331,7 @@ private:
         std::array<QString, session::State::kFxSlots> path {};
         std::array<bool, session::State::kFxSlots> bypass {};
         bool off = false;                            // toute la chaine court-circuitee (bouton FX)
+        std::array<QString, session::State::kFxSlots> params {};   // V6z1 : liens PARAMS de chaque effet (apres off : { true, {}, {}, false } reste valable)
         bool empty() const
         {
             for (const QString& f : path)
@@ -355,6 +357,7 @@ private:
         QString label;                               // V6r : nom donne au son (suit le son)
         QColor color;                                // V6y13 : couleur donnee au son (suit le son)
         session::SoundArp arp;                       // V6s : arpege du son (suit le son)
+        QString params;                              // V6z1 : liens PARAMS (suivent le son)
     };
     void remapSoundRefs (int from, int to, bool swap);   // deplacer / echanger : les liens des autres suivent
     SoundCopy takeSound (int group, int pad) const;
@@ -742,7 +745,7 @@ private:
     void offerMissingFiles (bool asked);             // asked : demande par le menu (le dit si rien ne manque)
     QPointer<QDialog> missingDialog;
     // RC4a : modes PATTERN et SCENE de la Maschine (mw_maschine_modes.cpp)
-    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer, ModeTracker, ModeBrowser, ModePlugin };
+    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer, ModeTracker, ModeBrowser, ModePlugin, ModeParams };
     std::atomic<int> maschineMode { ModeNone };      // lu aussi par la tache des pads
     bool padMode() const { return maschineMode == ModePattern || maschineMode == ModeScene; }   // les pads sont des patterns / scenes
     void setMaschineMode (int mode, bool keepView = false);
@@ -814,6 +817,36 @@ private:
     void paintPluginLights (fuzzy::control::Mk3Lights& l) const;
     void paintPluginLeft (fuzzy::control::Canvas& c, const QColor& acc) const;
     void paintPluginRight (fuzzy::control::Canvas& c, const QColor& acc) const;
+    // V6z1 : page PARAMS de la Maschine (mw_maschine_params.cpp) : les parametres d'un plugin sous les encodeurs.
+    // Pages USER (liens choisis, gardes dans le projet avec le son / l'effet) puis AUTO (tous, 8 par page).
+    // 5 LEARN tenu + encodeur, 6 EDIT (fenetre), 7 CLEAR tenu + encodeur, 8 BACK ; < > ou 4D : pages.
+    struct ParamLink { int pos = 0, index = 0; QString name; };
+    struct ParamValue { QString name, text; float value = 0; int steps = 0; };
+    int prmKind = 0, prmA = 0, prmB = 0;             // plugin vise : 0 = instrument (groupe, son), 1 = effet (chaine, case)
+    int prmBack = ModeNone;                          // mode d'ou l'on vient (8 BACK y revient)
+    int prmPage = 0, prmTotal = -2;                  // -2 : pas encore de reponse ; -1 : plugin pas ouvert
+    QString prmPlugin;                               // nom du plugin (les liens d'un autre plugin ne comptent pas)
+    QHash<int, ParamValue> prmCache;                 // index -> nom, valeur, texte, crans
+    std::array<int, 8> prmAcc {};
+    bool prmLearn = false, prmClear = false;         // 5 LEARN, 7 CLEAR tenus
+    int prmTouched = -1;                             // parametre touche dans la fenetre du plugin
+    QString prmTouchedName;
+    qint64 prmTouchedMs = 0;
+    bool prmConnected = false;
+    QString paramLinksJson() const;                  // le JSON du son / de l'effet vise
+    void setParamLinksJson (const QString& json);
+    QList<ParamLink> paramLinks() const;             // liens du plugin en place
+    void setParamLinks (const QList<ParamLink>& links);
+    int paramUserPages() const;
+    int paramPages() const;
+    int paramIndexAt (int knob) const;               // parametre sous l'encodeur 0-7 de la page (-1 : aucun)
+    void paramsOpen (int kind, int a, int b);
+    void paramsRequest();
+    void paramsHeld (const QString& name, bool down);
+    bool paramsModeButton (const QString& name);
+    bool paramsKnob (int index, int delta);
+    void paintParamsLights (fuzzy::control::Mk3Lights& l) const;
+    void paintParamsHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
     void fileRefresh (const QString& select = {});
     void fileMove (int n);
     void fileEnter();
@@ -1077,6 +1110,7 @@ private:
         int fxChain = -1;
         std::array<QString, session::State::kFxSlots> fxPath;
         std::array<bool, session::State::kFxSlots> fxBypass {};
+        std::array<QString, session::State::kFxSlots> fxParams {};   // V6z1
         bool fxOff = false;
         int fxMoveFrom = -1, fxMoveTo = -1;
         QString label;

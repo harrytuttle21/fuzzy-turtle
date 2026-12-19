@@ -203,6 +203,7 @@ void MainWindow::moveFx (int chain, int from, int to, bool rememberIt)
     };
     shift (state.fxPath[(size_t) chain]);
     shift (state.fxBypass[(size_t) chain]);
+    shift (state.fxParams[(size_t) chain]);           // V6z1 : les liens PARAMS suivent l'effet
     shift (sentFx[(size_t) chain]);
     shift (sentFxBypass[(size_t) chain]);
     std::array<QString, State::kFxSlots> errors;     // RC4b3 : la raison suit l'effet
@@ -257,6 +258,7 @@ void MainWindow::copyFx (int chain, int slot)
     fxClipFile = target;
     fxClipName = plugins::nameOf (source);
     fxClipBypass = state.fxBypass[(size_t) chain][(size_t) slot];
+    fxClipParams = state.fxParams[(size_t) chain][(size_t) slot];   // V6z1
     statusBar()->showMessage (tr ("%1 copied").arg (fxClipName), 3000);
 }
 
@@ -279,6 +281,7 @@ void MainWindow::pasteFx (int chain, int slot)
     rememberFx (chain, tr ("Paste Effect"));          // V6x
     setFx (chain, slot, target);
     state.fxBypass[(size_t) chain][(size_t) slot] = fxClipBypass;
+    state.fxParams[(size_t) chain][(size_t) slot] = fxClipParams;   // V6z1
     syncFx();
     updateMixers();
     statusBar()->showMessage (tr ("%1 pasted on %2 (%3)").arg (fxClipName, fxChainName (chain)).arg (slot + 1), 3000);
@@ -296,6 +299,7 @@ void MainWindow::setFx (int chain, int slot, const QString& file)
 {
     state.fxPath[(size_t) chain][(size_t) slot] = file;
     state.fxBypass[(size_t) chain][(size_t) slot] = false;
+    state.fxParams[(size_t) chain][(size_t) slot].clear();   // V6z1 : un autre effet : pas de liens
     syncFx();
     updateMixers();
 }

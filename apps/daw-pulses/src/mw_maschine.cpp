@@ -272,6 +272,11 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
             notesPressed();
         return;
     }
+    if (maschineMode == ModeParams && (name == "screen_5" || name == "screen_7"))   // V6z1 : LEARN / CLEAR tenus
+    {
+        paramsHeld (name, down);
+        return;
+    }
     if (name == "browser")                           // RC6a : BROWSER : samples et instruments sur le son choisi
     {
         if (down)
@@ -898,6 +903,12 @@ void MainWindow::setupMaschine()
             browserMove (d);
         else if (maschineMode == ModePlugin)          // RC6b : la ligne de la liste ouverte
             pluginMove (d);
+        else if (maschineMode == ModeParams)          // V6z1 : les pages
+        {
+            prmPage = std::clamp (prmPage + d, 0, std::max (0, paramPages() - 1));
+            paramsRequest();
+            refreshMaschine();
+        }
         else if (gridActive())                        // RC4c : SCENE GRID
             gridTurn (d);
         else if (sfxActive())                         // RC5c : SCENE FX : - / ON / OFF

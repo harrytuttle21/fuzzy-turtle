@@ -607,7 +607,7 @@ void MainWindow::soundKnob (int index, int delta)
     // (Shift + 5 : gamme, Shift + 6 : tonique, pour le clavier)
     index -= 1;                                      // la bibliotheque numerote les encodeurs de 1 a 8
     if (nameKnob (index, delta) || fileKnob (index, delta) || notesKnob (index, delta) || mixerKnob (index, delta) || gridKnob (index, delta) || trackerKnob (index, delta)
-        || browserKnob (index, delta) || pluginKnob (index, delta))   // RC6a : encodeurs 5 et 6 du BROWSER ; RC6b : PLUG-IN   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
+        || browserKnob (index, delta) || pluginKnob (index, delta) || paramsKnob (index, delta))   // RC6a : encodeurs 5 et 6 du BROWSER ; RC6b : PLUG-IN   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
         return;
     if (noteRepeat->menu && nrPage >= 1 && index >= 0 && index < 8)   // V6s : pages ARP et STEPS (son choisi)
     {
@@ -699,6 +699,7 @@ MainWindow::FxChainCopy MainWindow::takeChain (int chain) const
     {
         c.path[(size_t) k] = state.fxPath[(size_t) chain][(size_t) k];
         c.bypass[(size_t) k] = state.fxBypass[(size_t) chain][(size_t) k];
+        c.params[(size_t) k] = state.fxParams[(size_t) chain][(size_t) k];   // V6z1
     }
     c.off = state.fxChainOff[(size_t) chain];
     return c;
@@ -714,6 +715,7 @@ void MainWindow::putChain (int chain, const FxChainCopy& c, bool ownFiles)
         state.fxPath[(size_t) chain][(size_t) k] = ownFiles ? plugins::copySound (c.path[(size_t) k])
                                                             : c.path[(size_t) k];
         state.fxBypass[(size_t) chain][(size_t) k] = c.bypass[(size_t) k];
+        state.fxParams[(size_t) chain][(size_t) k] = c.params[(size_t) k];   // V6z1
     }
     state.fxChainOff[(size_t) chain] = c.off;
 }
@@ -824,6 +826,7 @@ MainWindow::SoundCopy MainWindow::takeSound (int g, int p) const
     s.label = state.soundLabel[i];                   // V6r
     s.color = state.soundColor[i];                   // V6y13
     s.arp = state.soundArp[i];                       // V6s
+    s.params = state.soundParams[i];                 // V6z1 : liens PARAMS (suivent le son)
     return s;
 }
 
@@ -852,6 +855,7 @@ void MainWindow::putSound (int g, int p, const SoundCopy& s)
     state.soundLabel[i] = s.label;                   // V6r
     state.soundColor[i] = s.color;                   // V6y13 : la couleur suit le son
     state.soundArp[i] = s.arp;                       // V6s : l'Arp suit le son
+    state.soundParams[i] = s.params;                 // V6z1
     noteRepeat->setArp ((int) i, s.arp);
 }
 

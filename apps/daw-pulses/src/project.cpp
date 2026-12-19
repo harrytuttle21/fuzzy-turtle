@@ -87,7 +87,10 @@ void writeFx (QJsonObject& o, const char* keyName, const session::State& state, 
     {
         const QString& f = state.fxPath[(size_t) chain][(size_t) k];
         any |= ! f.isEmpty();
-        list.append (f.isEmpty() ? QJsonObject() : QJsonObject { { "file", f }, { "bypass", state.fxBypass[(size_t) chain][(size_t) k] } });
+        QJsonObject e = f.isEmpty() ? QJsonObject() : QJsonObject { { "file", f }, { "bypass", state.fxBypass[(size_t) chain][(size_t) k] } };
+        if (const QString& links = state.fxParams[(size_t) chain][(size_t) k]; ! f.isEmpty() && ! links.isEmpty())
+            e["param_links"] = QJsonDocument::fromJson (links.toUtf8()).object();   // V6z1
+        list.append (e);
     }
     const QString flag = QString (keyName) + "_off";   // V5d : bouton FX de la voie
     if (any)
@@ -113,6 +116,8 @@ void readFx (const QJsonObject& o, const char* keyName, session::State& state, i
         const QJsonObject e = k < list.size() ? list[k].toObject() : QJsonObject();
         state.fxPath[(size_t) chain][(size_t) k] = e["file"].toString();
         state.fxBypass[(size_t) chain][(size_t) k] = e["bypass"].toBool (false);
+        state.fxParams[(size_t) chain][(size_t) k] = e["param_links"].isObject()   // V6z1
+            ? QString::fromUtf8 (QJsonDocument (e["param_links"].toObject()).toJson (QJsonDocument::Compact)) : QString();
     }
     state.fxChainOff[(size_t) chain] = o[QString (keyName) + "_off"].toBool (false);   // V5d
 }
@@ -375,6 +380,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 sd["color"] = state.soundColor[i].name();
             else
                 sd.remove ("color");
+            if (state.soundParams[i].isEmpty())          // V6z1 : liens de la page PARAMS
+                sd.remove ("param_links");
+            else
+                sd["param_links"] = QJsonDocument::fromJson (state.soundParams[i].toUtf8()).object();
             if (state.soundArp[i] == session::SoundArp {})   // V6s : arpege du son (s'il a change)
                 sd.remove ("arp");
             else
@@ -703,6 +712,8 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             state.soundLabel[i] = sd["name"].toString().simplified().left (16);   // V6r
             state.soundColor[i] = session::colorFrom (sd["color"].toString());   // V6y13
             state.soundArp[i] = arpFromJson (sd["arp"].toObject());   // V6s
+            state.soundParams[i] = sd["param_links"].isObject()      // V6z1
+                ? QString::fromUtf8 (QJsonDocument (sd["param_links"].toObject()).toJson (QJsonDocument::Compact)) : QString();
             static const QStringList synthNames { "Kick", "Snare", "Closed HH", "Open HH", "Tone" };
             const QString syn = sd["synth"].toString();
             state.synth[i] = syn == "None" ? 0 : synthNames.contains (syn) ? (int) synthNames.indexOf (syn) + 1 : -1;

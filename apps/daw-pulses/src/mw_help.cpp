@@ -83,6 +83,15 @@ QString MainWindow::howToText() const
         "or a <b>click</b> on the 4D wheel loads (Undo works). A kit goes on the 16 pads of the group.</li>"
         "<li><b>EDIT</b> (button 7) opens the window of the plugin; in a list, it is <b>CANCEL</b>. Shift + PLUG-IN: the window too.</li>"
         "<li>Encoders 1-4: Volume, Pan, Pitch, Cutoff. 5: play mode (One-shot, Gate, Loop...), 6: Release, 7: Poly.</li></ul>"
+        "<h3>Turn the knobs of a plugin with the encoders (PARAMS)</h3>"
+        "<ul><li>Instrument: in <b>PLUG-IN</b>, press <b>Shift + EDIT</b> (button 7). Effect: in <b>MIXER &gt; FX</b>, "
+        "choose the effect, then <b>Shift + EDIT</b> (button 6).</li>"
+        "<li>The 8 encoders turn the parameters shown above them (<b>Shift</b>: fine). <b>&lt; &gt;</b> or the 4D wheel: pages. "
+        "<b>USER</b> pages hold your own choice, <b>AUTO</b> pages all the parameters of the plugin.</li>"
+        "<li>To fill a USER page: hold <b>LEARN</b> (button 5) and turn an encoder on an AUTO page; or touch a control in the "
+        "plugin window, then hold LEARN and turn the encoder of a USER page where it should go.</li>"
+        "<li>Hold <b>CLEAR</b> (button 7) and turn an encoder to remove its link. <b>EDIT</b> (6): the plugin window. "
+        "<b>BACK</b> (8): back. The links are saved with the sound or the effect.</li></ul>"
         "<h3>Default, Live and Mix views</h3>"
         "<p><b>View</b> menu, or <b>%2</b>.</p>").arg (mod, viewKeys);
 }

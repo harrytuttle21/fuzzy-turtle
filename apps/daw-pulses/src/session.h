@@ -238,11 +238,16 @@ struct State
     static int multiFxChain (int track) { return kMultiFxBase + track; }
     std::array<std::array<QString, kFxSlots>, kFxChains> fxPath {};
     std::array<std::array<bool, kFxSlots>, kFxChains> fxBypass {};
+    // V6z1 : liens des encodeurs de la page PARAMS (pages USER), en JSON compact :
+    // {"plugin": nom du plugin, "links": [[place, index du parametre, nom], ...]} ; vide : aucun.
+    // Le nom du plugin dit pour quel plugin ils valent (un autre plugin pose ensuite : ils ne comptent plus).
+    std::array<std::array<QString, kFxSlots>, kFxChains> fxParams {};
     // V5d : bouton FX de la voie — toute la chaine court-circuitee (les effets restent en place)
     std::array<bool, kFxChains> fxChainOff {};
     void clearFx()
     {
         for (auto& c : fxPath) for (auto& p : c) p.clear();
+        for (auto& c : fxParams) for (auto& p : c) p.clear();
         for (auto& c : fxBypass) c.fill (false);
         fxChainOff.fill (false);
     }
@@ -380,6 +385,7 @@ struct State
     std::array<std::atomic<int>, kGroups * 16> soundPitch {};    // 64 = hauteur d'origine, 1 pas = 1 demi-ton
     std::array<std::atomic<int>, kGroups * 16> soundCutoff {};   // garde pour le filtre (pas encore dans le moteur)
     std::array<std::atomic<bool>, kGroups * 16> soundReverse {}; // sample joue a l'envers
+    std::array<QString, kGroups * 16> soundParams {};   // V6z1 : liens PARAMS du son (comme fxParams)
     std::array<std::atomic<int>, kGroups * 16> soundPoly {};     // polyphonie : notes en meme temps (1-16, 4 par defaut)
     int pitchSemitones (int g, int sound) const { return std::clamp (soundPitch[(size_t) index (g, sound)].load() - 64, -24, 24); }
     int pitched (int g, int sound, int note) const { return std::clamp (note + pitchSemitones (g, sound), 0, 127); }
@@ -423,6 +429,7 @@ struct State
         soundColor[i] = QColor();                    // V6y13 : couleur du groupe
         soundLabel[i].clear();                       // V6r : pad vide / son par defaut : nom automatique
         soundArp[i] = {};                            // V6s : pas d'arpege
+        soundParams[i].clear();                      // V6z1 : pas de liens PARAMS
         soundVolume[i] = 100;
         soundPan[i] = 64;
         soundPitch[i] = 64;
