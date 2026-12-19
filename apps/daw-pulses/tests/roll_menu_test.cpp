@@ -35,7 +35,7 @@ FT_TEST_MAIN ("roll_menu_test", {
         QContextMenuEvent ev (QContextMenuEvent::Mouse, at, roll->mapToGlobal (at));
         QApplication::sendEvent (roll, &ev);
         ft::wait (80);
-        ft::check (texts.join (" | ") == "Copy | Cut | Paste here (off) | Delete | Quantize selection | Quantize selection 50 %",
+        ft::check (texts.join (" | ") == "Copy | Cut | Paste here (off) | Delete | Quantize selection | Quantize selection 50 % | Note Options...",
                    "menu : " + texts.join (" | "));
         ft::check (roll->selection().isEmpty(), "menu ferme sans choix : pas de selection ajoutee");
         ft::check (noteAt (*w, 4, 60), "la note est toujours la");
@@ -76,26 +76,19 @@ FT_TEST_MAIN ("roll_menu_test", {
         ft::readMenuAndPick (&texts, "");
         emit roll->menuRequested (QPoint (100, 100), 12, -1);
         ft::wait (80);
-        ft::check (texts.join (" | ") == "Copy (off) | Cut (off) | Paste here | Delete (off) | Quantize track | Quantize track 50 %",
+        ft::check (texts.join (" | ") == "Copy (off) | Cut (off) | Paste here | Delete (off) | Quantize track | Quantize track 50 % | Note Options... (off)",
                    "menu : " + texts.join (" | "));
     }
 
-    ft::section ("Mode Edit : le clic droit sur une note ouvre Note options (RC5e1 ; avant : il l'effacait)");
+    ft::section ("Mode Edit : le clic droit sur une note ouvre le menu, avec Note Options... (RC5e2 ; avant la RC5e1 : il effacait)");
     roll->setEditMode (true);
     {
-        bool dialog = false;
-        QTimer::singleShot (200, [&]
-        {
-            if (QWidget* d = QApplication::activeModalWidget())
-            {
-                dialog = true;
-                d->close();
-            }
-        });
+        QStringList texts;
+        ft::readMenuAndPick (&texts, "");
         const QPoint at ((int) roll->xOfRow (8) + 3, (int) roll->yOfPitch (60) + 3);
         QContextMenuEvent ev (QContextMenuEvent::Mouse, at, roll->mapToGlobal (at));
         QApplication::sendEvent (roll, &ev);
         ft::wait (80);
-        ft::check (dialog && noteAt (*w, 8, 60), "fenetre Note options, la note reste (l'effacer : double-clic)");
+        ft::check (texts.contains ("Note Options...") && noteAt (*w, 8, 60), "menu avec Note Options..., la note reste : " + texts.join (" | "));
     }
 })

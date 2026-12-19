@@ -124,15 +124,31 @@ FT_TEST_MAIN ("rc5e1_test", {
         ft::check (len == 5, QString ("G3 : 16 -> 5 (recu %1)").arg (len));
     }
 
-    ft::section ("3d. Clic droit sur une note : Note options (plus d'effacement) ; double-clic : effacer");
+    // la fenetre Note options, des qu'elle est ouverte (apres le menu)
+    const auto whenDialog = [] (std::function<void (QDialog*)> f)
+    {
+        auto* t = new QTimer;
+        t->setInterval (30);
+        QObject::connect (t, &QTimer::timeout, [t, f]
+        {
+            if (auto* d = qobject_cast<QDialog*> (QApplication::activeModalWidget()))
+            {
+                t->stop();
+                t->deleteLater();
+                f (d);
+            }
+        });
+        t->start();
+    };
+    ft::section ("3d. Clic droit sur une note : menu avec Note Options... (plus d'effacement) ; double-clic : effacer");
     {
         const double y = roll->yOfPitch (pitch) + roll->rowPx / 2.0;
         const QPoint at ((int) roll->xOfRow (0.5), (int) y);
         QDialog* seen = nullptr;
         int maxLen = -1, shownLen = -1;
-        QTimer::singleShot (200, [&]
+        whenDialog ([&] (QDialog* d)
         {
-            seen = qobject_cast<QDialog*> (QApplication::activeModalWidget());
+            seen = d;
             if (seen)
                 for (auto* sb : seen->findChildren<QSpinBox*>())
                     if (sb->suffix() == " line(s)")
@@ -143,10 +159,11 @@ FT_TEST_MAIN ("rc5e1_test", {
             if (seen)
                 seen->accept();
         });
+        ft::readMenuAndPick (nullptr, "Note Options...");   // RC5e2 : le menu, puis Note Options...
         QContextMenuEvent ev (QContextMenuEvent::Mouse, at, roll->mapToGlobal (at));
         QApplication::sendEvent (roll, &ev);
         ft::wait (50);
-        ft::check (seen != nullptr, "clic droit sur une note : fenetre Note options");
+        ft::check (seen != nullptr, "clic droit sur une note, Note Options... : la fenetre s'ouvre");
         ft::check (! w->sequencer.pattern (w->state.group).rows[0][(size_t) t].empty(), "la note n'est pas effacee");
         ft::check (maxLen == 16, QString ("Length jusqu'a la longueur du pattern, 16 (recu %1)").arg (maxLen));
 
@@ -155,9 +172,9 @@ FT_TEST_MAIN ("rc5e1_test", {
         w->sequencer.setPattern (w->state.group, q);
         const QPoint at2 ((int) roll->xOfRow (9.5), (int) (roll->yOfPitch (pitch + 5) + roll->rowPx / 2.0));
         seen = nullptr;
-        QTimer::singleShot (200, [&]
+        whenDialog ([&] (QDialog* d)
         {
-            seen = qobject_cast<QDialog*> (QApplication::activeModalWidget());
+            seen = d;
             if (seen)
                 for (auto* sb : seen->findChildren<QSpinBox*>())
                     if (sb->suffix() == " line(s)")
@@ -165,6 +182,7 @@ FT_TEST_MAIN ("rc5e1_test", {
             if (seen)
                 seen->accept();
         });
+        ft::readMenuAndPick (nullptr, "Note Options...");
         QContextMenuEvent ev2 (QContextMenuEvent::Mouse, at2, roll->mapToGlobal (at2));
         QApplication::sendEvent (roll, &ev2);
         ft::wait (50);

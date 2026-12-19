@@ -891,6 +891,8 @@ void MainWindow::setupMaschine()
             gridTurn (d);
         else if (sfxActive())                         // RC5c : SCENE FX : - / ON / OFF
             sfxTurn (d);
+        else if (maschineMode == ModePattern && nameEdit == NameNone)   // RC5e2 : le cadre des patterns
+            patternTurn (d);
         else if (maschineMode == ModeTracker)         // RC5t : la ligne (ou la note tenue)
             trackerTurn (d);
         else if (maschineMode == ModeMixer && mixFx && mixFxList)   // RC5d : liste des effets : choisir
@@ -982,20 +984,19 @@ void MainWindow::setupMaschine()
         l.setButton ("mute", muteHeld ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("solo", soloHeld ? fc::Shade::Bright : fc::Shade::Dim);
         // Vues de l'app et nouveautes : vif = la vue affichee
-        const bool follows = viewFollowsMaschine();   // RC5e : No : les voyants suivent la Maschine, pas l'ordinateur
-        auto shown = [follows] (QWidget* w) { return follows && w && ! w->visibleRegion().isEmpty(); };
-        l.setButton ("pattern", patternHeld || shown (patternView) ? fc::Shade::Bright : fc::Shade::Dim);
+        auto shown = [] (QWidget* w) { return w && ! w->visibleRegion().isEmpty(); };   // PLUG-IN : la vue Sound
+        l.setButton ("pattern", patternHeld ? fc::Shade::Bright : fc::Shade::Dim);   // RC5e2 : vif = mode PATTERN (paintModeLights) ou tenu
         {
             bool anyScene = false;                   // SCENE : vif tenu ou scene en cours, doux s'il y en a
             for (int i = 0; i < seq::kPatternSlots && ! anyScene; ++i)
                 anyScene = sequencer.scene (i).used;
-            l.setButton ("scene", sceneHeld || shown (sceneView) || sequencer.currentScene() >= 0 ? fc::Shade::Bright
+            l.setButton ("scene", sceneHeld || sequencer.currentScene() >= 0 ? fc::Shade::Bright   // RC5e2 : plus la vue de l'ordinateur
                                   : anyScene ? fc::Shade::Dim : fc::Shade::Off);
         }
         l.setButton ("swing", state.swing.load() > 0 ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("arranger", arrangerMode || (sequencer.songMode() && arrangerPhase) ? fc::Shade::Bright : fc::Shade::Dim);   // RC5e1
         l.setButton ("events", pianoRoll && ! pianoRoll->visibleRegion().isEmpty() ? fc::Shade::Bright : fc::Shade::Dim);
-        l.setButton ("mixer", shown (mixer) ? fc::Shade::Bright : fc::Shade::Dim);
+        l.setButton ("mixer", fc::Shade::Dim);       // RC5e2 : vif = mode MIXER (paintMixerLights)
         l.setButton ("keyboard", padKeyboard && ! padChords ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("chords", padChords ? fc::Shade::Bright : fc::Shade::Dim);
         l.setButton ("pad_mode", padKeyboard ? fc::Shade::Dim : fc::Shade::Bright);

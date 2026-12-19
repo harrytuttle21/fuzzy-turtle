@@ -780,12 +780,8 @@ void PianoRollView::contextMenuEvent (QContextMenuEvent* e)
 {
     int row = 0, pitch = 0;
     bool edge = false;
-    if (editOn && ! locked && noteAt (e->pos(), row, pitch, edge))   // RC5e1 : clic droit sur une note : Note options
-    {                                                // (l'effacer : double-clic)
-        emit noteOptionsRequested (row);
-        return;
-    }
-    // lot 2a (08/12) : le menu (Copy, Cut, Paste here, Delete, Quantize), avec la ligne et la note cliquees
+    // lot 2a (08/12) : le menu (Copy, Cut, Paste here, Delete, Quantize ; RC5e2 : Note Options...), avec la ligne et
+    // la note cliquees ; RC5e2 : aussi en mode Edit (avant : le clic droit effacait la note ; effacer : double-clic)
     const bool onNote = noteAt (e->pos(), row, pitch, edge);
     emit menuRequested (e->globalPos(), onNote ? row : std::max (0, (int) std::floor (rowAt (e->pos().x()))), onNote ? pitch : -1);
 }

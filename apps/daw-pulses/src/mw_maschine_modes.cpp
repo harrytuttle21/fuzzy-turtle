@@ -33,6 +33,7 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
     const int before = maschineMode;
     maschineMode = mode;
     nameEdit = NameNone;
+    patFrame = -1;                                   // RC5e2
     sfxOn = false;                                   // RC5c : SCENE rouvre la page des scenes
     if (mode != ModeFile)
         fileAsk.clear();
@@ -443,6 +444,15 @@ bool MainWindow::modeButton (const QString& name)
         return true;
     if (sfxButton (name))                            // RC5c : page SCENE FX (6), 5 TAKE, 4D
         return true;
+    if (name == "nav_click" && maschineMode == ModePattern && nameEdit == NameNone)   // RC5e2 : clic du 4D : choisir
+    {
+        if (patFrame >= 0)
+            modePatternPad (patFrame);
+        else
+            patternTurn (0);                         // 1er clic : le cadre apparait sur le pattern en cours
+        refreshMaschine();
+        return true;
+    }
     if (name == "screen_7" && maschineMode == ModeScene && nameEdit == NameNone)   // RC4c : 7 GRID
     {
         gridOnOff();
@@ -708,6 +718,8 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
         c.frameRect (x, y, 110, 50, chosen ? rgb (acc) : used ? rgb (acc.darker (200)) : fc::Rgb { 44, 44, 52 }, chosen ? 2 : 1);
         if (i == queued)                             // en attente : cadre blanc
             c.frameRect (x - 2, y - 2, 114, 54, fc::kWhite, 2);
+        if (! scenes && i == patFrame)               // RC5e2 : cadre du 4D (ambre)
+            c.frameRect (x - 4, y - 4, 118, 58, kAmber, 2);
         const fc::Rgb ink = lit ? fc::kBlack : used ? fc::kWhite : kGrey;
         const bool bare = PatternBar::namesOnly && used   // son nom suffit
                           && ! (scenes ? QString::fromStdString (s.name) : QString::fromStdString (sequencer.patternName (g, i))).trimmed().isEmpty();
@@ -807,7 +819,7 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
             }
         const QString lines = p.length > 64 ? QString ("lines %1-%2 of %3").arg (first + 1).arg (first + count).arg (p.length)
                                             : QString ("%1 lines").arg (p.length);
-        help << lines + "   Encoder 8: length" << "Pad: choose. Same pad again: off / on." << "DUPLICATE + pad: copy here. ERASE + pad: erase."
+        help << lines + "   Encoder 8: length" << "Pad, or 4D turn + click: choose. Again: off / on." << "DUPLICATE + pad: copy here. ERASE + pad: erase."
              << "< >: bank. Shift + pad: functions.";
     }
     else
@@ -886,4 +898,18 @@ void MainWindow::maschineShowTab (int index)
 {
     if (index >= 0 && viewFollowsMaschine())
         showLeftTab (index);
+}
+
+// RC5e2 : 4D en mode PATTERN ------------------------------------------------------------------------
+void MainWindow::patternTurn (int delta)
+{
+    // 1er cran : le cadre part du pattern en cours ; la banque suit le cadre (< > changent toujours de banque)
+    const int start = patFrame >= 0 ? patFrame : std::max (0, sequencer.currentPattern (state.group));
+    patFrame = std::clamp (patFrame >= 0 ? start + delta : start, 0, seq::kPatternSlots - 1);
+    if (patternBar->patternBank != patFrame / seq::kSlotsPerBank)
+    {
+        patternBar->patternBank = patFrame / seq::kSlotsPerBank;
+        patternBar->refresh (true);
+    }
+    refreshMaschine();
 }

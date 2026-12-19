@@ -824,6 +824,9 @@ private:
     void setViewFollowsMaschine (bool on);
     void maschineShowTab (int index);                // showLeftTab, seulement si l'ordinateur suit
     bool arrangerOn = false;                         // mode ARRANGER de la Maschine (reglage No)
+    // RC5e2 : 4D en mode PATTERN : tourner = le cadre passe d'un pattern a l'autre, clic = le choisir
+    int patFrame = -1;                               // pattern sous le cadre (0-63) ; -1 : pas encore de cadre
+    void patternTurn (int delta);
     // RC5e1 : voyant ARRANGER : vif = mode ARRANGER ; PLAY SONG active ailleurs = il clignote (comme le pilote)
     class QTimer* arrangerBlink = nullptr;
     bool arrangerPhase = false;
