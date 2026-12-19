@@ -171,8 +171,17 @@ FT_TEST_MAIN ("drums1_test", {
     ft::check (! cellAt (*w, 16, 3).empty(), "pad 13 en mesure 2 : pas 17");
     ft::press (*w, "nav_prev");
     ft::screens (*w).save ("drums1_maschine.png");
+    fuzzy::control::Mk3Lights kept;                  // comme la Maschine : un seul jeu de voyants, garde
+    const auto macroLight = [&w, &kept]
+    {
+        w->maschine->paintLights (kept);
+        const auto c = kept.calibration().lights.find ("macro");
+        return c == kept.calibration().lights.end() ? -1 : (int) kept.buttonFrame()[1 + (size_t) c->second.slot];
+    };
+    const int inMode = macroLight();
     ft::press (*w, "macro");
     ft::check (w->maschineMode == MainWindow::ModeNone && w->currentView() == 1, "2e MACRO : sortie, retour a la vue d'avant");
+    ft::check (inMode > 0 && macroLight() == 0, QString ("voyant MACRO : allume en DRUMS (%1), eteint en sortant (%2)").arg (inMode).arg (macroLight()));
 
     ft::section ("7. Groupe change : la grille suit");
     w->state.group = 1;

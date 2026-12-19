@@ -1905,6 +1905,13 @@ QWidget* MainWindow::buildGroupColumn()
             const QColor c = state.groupAudible (g) ? groupColor (g) : QColor (90, 90, 98);
             const bool chosen = g == state.group;
             r.name->setText (groupTitle (state, g));
+            if (groupEmpty (g))                      // Drums 1a (E1c) : groupe vide : gris transparent
+            {
+                r.name->setStyleSheet (QString ("QPushButton { text-align: left; padding: 0 6px; font-weight: bold; color: %1; background: %2; border: %3; }")
+                                           .arg (chosen ? "#eee" : "rgba(150,150,160,0.5)", chosen ? "rgba(150,150,160,0.35)" : "transparent",
+                                                 groupChosen.contains (g) ? "2px dashed #fc8c28" : chosen ? "2px solid #ffffff" : "1px solid rgba(150,150,160,0.18)"));
+                continue;
+            }
             r.name->setStyleSheet (QString ("QPushButton { text-align: left; padding: 0 6px; font-weight: bold; color: %1; background: %2; border: %3; }")
                                        .arg (chosen ? "#111" : css (c.lighter (130)), chosen ? css (c) : css (c.darker (330)),
                                              groupChosen.contains (g) ? "2px dashed #fc8c28" : chosen ? "2px solid #ffffff" : "1px solid " + css (c.darker (200))));

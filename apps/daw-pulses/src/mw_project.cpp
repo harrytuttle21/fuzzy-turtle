@@ -697,6 +697,14 @@ void MainWindow::openStartProject()
     connect (&projectTimer, &QTimer::timeout, this, [this]
     {
         const bool m = project.modified (sequencer, state, bpmBox->value());
+        QString empties;                             // Drums 1a (E1c) : un groupe devient vide ou ne l'est plus
+        for (int g = 0; g < kGroups; ++g)
+            empties += groupEmpty (g) ? '1' : '0';
+        if (empties != emptyGroupsKey)
+        {
+            emptyGroupsKey = empties;
+            refreshMuteSolo();                       // boutons de groupes, colonne Groups, Maschine
+        }
         if (m != projectModified)
         {
             projectModified = m;

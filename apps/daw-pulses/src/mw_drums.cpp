@@ -120,6 +120,20 @@ QWidget* MainWindow::buildDrums()
     drumsView->soundName = [this] (int pad) { return padName (state.group, pad); };
     drumsView->accentColor = [this] { return groupColor (state.group); };
     drumsView->setAll (drumsAll->isChecked());
+    drumsView->showRoles = [this] { return state.groupPads[(size_t) state.group].roles; };
+    // Drums 1a (choix B1a) : au-dessus des noms : roles (01 Kick...) montres ou non, pour ce groupe (projet)
+    drumsRolesButton = new QPushButton (tr ("Roles"), drumsView);
+    drumsRolesButton->setCheckable (true);
+    drumsRolesButton->setFocusPolicy (Qt::NoFocus);
+    drumsRolesButton->setGeometry (6, 2, 70, 22);
+    drumsRolesButton->setStyleSheet ("QPushButton { padding: 0 6px; font-size: 11px; }");
+    drumsRolesButton->setToolTip (tr ("Show the drum roles (01 Kick, 02 Snare...) for this group; off: the sound names (a grid of samples)"));
+    connect (drumsRolesButton, &QPushButton::toggled, this, [this] (bool on)
+    {
+        state.groupPads[(size_t) state.group].roles = on;
+        drumsView->update();
+        refreshMaschine();
+    });
     col->addWidget (drumsView, 1);
     auto* hint = new QLabel (tr ("Click: step on / off.  Shift + click: accent.  Drag: select, then %1+C / %1+V, Delete.  "
                                  "The chosen group is the drum machine.  Maschine: MACRO.")
@@ -179,6 +193,10 @@ void MainWindow::drumsRefresh()
     drumsVolume->setValue (state.groupVolume[(size_t) state.group]);
     drumsLength->setValue (sequencer.patternLength (state.group));
     drumsKit->setCurrentIndex (0);
+    {
+        const QSignalBlocker b5 (drumsRolesButton);
+        drumsRolesButton->setChecked (state.groupPads[(size_t) state.group].roles);
+    }
     drumsBars();
 }
 
@@ -320,6 +338,7 @@ void MainWindow::drumsPressed()
     }
     if (stepMode)                                    // STEP faisait la meme chose : il laisse la place
         setStepMode (false);
+    drumsWide = QSettings().value ("drums/wide", true).toBool();
     drumsRefresh();
     setMaschineMode (ModeDrums);
 }
@@ -346,7 +365,13 @@ bool MainWindow::drumsModeButton (const QString& name)
 {
     if (! name.startsWith ("screen_") && ! name.startsWith ("nav_"))
         return false;
-    if (name == "nav_up" || name == "nav_down")
+    if (name == "screen_1")                          // Drums 1a (choix A3a) : 32 STEPS <-> 16 SOUNDS
+    {
+        drumsWide = ! drumsWide;
+        QSettings().setValue ("drums/wide", drumsWide);
+        toast (drumsWide ? "32 STEPS: 8 sounds, 2 bars" : "16 SOUNDS: 1 bar");
+    }
+    else if (name == "nav_up" || name == "nav_down")
         drumsMove (name == "nav_down" ? 1 : -1);
     else if (name == "nav_prev" || name == "nav_next")   // < > : la mesure
     {
@@ -376,40 +401,102 @@ void MainWindow::paintDrumsLights (fc::Mk3Lights& l) const
             l.setPad (p, hue, pat.rows[(size_t) s][(size_t) pad0].empty() ? fc::Shade::Off : fc::Shade::Bright);
     }
     l.setButton ("macro", fc::Shade::Bright);
+    l.setButton ("screen_1", fc::Shade::Dim);        // Drums 1a : 32 STEPS / 16 SOUNDS
     l.setButton ("nav_prev", drumsView->currentBar() > 0 ? fc::Shade::Dim : fc::Shade::Off);
     l.setButton ("nav_next", drumsView->currentBar() + 1 < drumsView->bars() ? fc::Shade::Dim : fc::Shade::Off);
 }
 
+QString MainWindow::drumsRowName (int pad, bool shortName) const
+{
+    // Role (01 Kick...) ou, roles caches (bouton Roles), le nom du son
+    const QString name = state.groupPads[(size_t) state.group].roles ? DrumsView::roleName (pad) : padName (state.group, pad);
+    return shortName ? name.left (13) : name;
+}
+
+bool MainWindow::drumsKnob (int index, int delta)
+{
+    // Encodeur 1 (choix A1a) : sons 1-8 / 9-16 (la ligne choisie passe sur l'autre page). Les autres : comme avant
+    if (maschineMode != ModeDrums || index != 0)
+        return false;
+    drumsKnobAcc += delta;
+    const int n = drumsKnobAcc / 12;
+    drumsKnobAcc %= 12;
+    if (n)
+    {
+        const int page = std::clamp ((drumsView->selectedPad - 1) / 8 + (n > 0 ? 1 : -1), 0, 1);
+        drumsView->selectedPad = page * 8 + (drumsView->selectedPad - 1) % 8 + 1;
+        drumsView->update();
+        refreshMaschine();
+    }
+    return true;
+}
+
 void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) const
 {
-    const int g = state.group, len = sequencer.patternLength (g), first = drumsView->currentBar() * 16;
+    // 32 STEPS (Drums 1a) : 8 sons (page de la ligne choisie) ; ecran gauche : noms + 1re mesure de la paire,
+    // ecran droit : 2e mesure + reperes. 16 SOUNDS (Drums 1) : 8 sons par ecran, une mesure.
+    const int g = state.group, len = sequencer.patternLength (g), bars = drumsView->bars(), cur = drumsView->currentBar();
     const seq::Pattern pat = sequencer.pattern (g);
+    const bool wide = drumsWide;
+    const int page = (drumsView->selectedPad - 1) / 8;
+    const int first = wide ? (cur / 2 * 2 + half) * 16 : cur * 16;   // 1er pas de cet ecran
+    const int x0 = wide && half == 1 ? 4 : 116;      // ecran droit en 32 STEPS : pas de colonne des noms
     const bool showToast = QDateTime::currentMSecsSinceEpoch() < toastUntil;   // message de 2 s : dans le bandeau droit
+    const QString legend = wide ? "32 STEPS" : "16 SOUNDS";
     if (half == 0)
-        bar (c, "DRUMS  " + groupTitle (state, g), QString ("BAR %1/%2").arg (drumsView->currentBar() + 1).arg (drumsView->bars()), { "", "", "", "" }, 0, acc);
+        bar (c, "DRUMS  " + groupTitle (state, g), "", { legend, "", "", "" }, 0, acc);
     else
-        bar (c, "", showToast ? toastText.left (40) : QString ("4D: sound  pads: steps  < >: bar"), { "", "", "", "" }, 0, acc);
+        bar (c, "", showToast ? toastText.left (40) : QString ("BAR %1/%2").arg (cur + 1).arg (bars), { "", "", "", "" }, 0, acc);
     // tete de lecture : une fine bande au-dessus des pas (peu de lignes a renvoyer a la Maschine)
     if (transport->playing() && stepPlayRow >= first && stepPlayRow < first + 16)
     {
         const int k = stepPlayRow - first;
-        c.fillRect (116 + k * 22 + (k / 4) * 2, 28, 18, 3, fc::kWhite);
+        c.fillRect (x0 + k * 22 + (k / 4) * 2, 28, 18, 3, fc::kWhite);
     }
+    if (wide && first / 16 == cur && bars > 1)       // la mesure des pads (choix A2a) : encadree
+        c.frameRect (x0 - 3, 31, 16 * 22 + 6 + 3, 238, rgb (acc), 1);
     for (int i = 0; i < 8; ++i)
     {
-        const int pad = half * 8 + i + 1, y = 33 + i * 29;
+        const int pad = (wide ? page * 8 : half * 8) + i + 1, y = 33 + i * 29;
         const bool chosen = pad == drumsView->selectedPad;
         const bool has = state.hasInstrument[(size_t) state.index (g, pad)];
-        c.fillRect (2, y, 108, 25, chosen ? rgb (acc) : fc::Rgb { 30, 30, 38 });
-        c.text (6, y + 5, DrumsView::roleName (pad).left (13).toStdString(), chosen ? fc::kBlack : has ? fc::kWhite : kGrey);
+        if (x0 > 100)                                // colonne des noms
+        {
+            c.fillRect (2, y, 108, 25, chosen ? rgb (acc) : fc::Rgb { 30, 30, 38 });
+            c.text (6, y + 5, drumsRowName (pad, true).toStdString(), chosen ? fc::kBlack : has ? fc::kWhite : kGrey);
+        }
+        else if (chosen)                             // ecran droit : la ligne choisie marquee a gauche
+            c.fillRect (0, y + 3, 2, 19, rgb (acc));
         for (int k = 0; k < 16; ++k)
         {
-            const int s = first + k, x = 116 + k * 22 + (k / 4) * 2;
+            const int s = first + k, x = x0 + k * 22 + (k / 4) * 2;
             const seq::Cell& cell = pat.rows[(size_t) std::min (s, seq::kMaxRows - 1)][(size_t) (pad - 1)];
             const bool on = s < len && ! cell.empty();
-            const fc::Rgb ink = s >= len ? fc::Rgb { 22, 22, 26 } : ! on ? fc::Rgb { 60, 60, 70 }
+            const fc::Rgb ink = s >= len ? fc::Rgb { 22, 22, 26 } : ! on ? (chosen ? fc::Rgb { 78, 78, 90 } : fc::Rgb { 60, 60, 70 })
                               : cell.velocity >= 120 ? rgb (acc.lighter (150)) : rgb (acc.darker (110));
             c.fillRect (x, y + 3, 18, 19, ink);
         }
     }
+    if (wide && half == 1)                           // reperes, a droite des pas
+    {
+        const int pair = cur / 2 * 2;
+        c.text (364, 40, QString ("BARS %1-%2").arg (pair + 1).arg (std::min (bars, pair + 2)).toStdString(), fc::kWhite);
+        c.text (364, 58, QString ("SOUNDS %1-%2").arg (page * 8 + 1).arg (page * 8 + 8).toStdString(), fc::kWhite);
+        c.text (364, 92, "4D: sound", kSoft);
+        c.text (364, 108, "Enc1: 1-8/9-16", kSoft);
+        c.text (364, 124, "< >: bar", kSoft);
+        c.text (364, 140, QString ("Pads: bar %1").arg (cur + 1).toStdString(), rgb (acc));
+        c.text (364, 156, "Shift+pad:", kSoft);
+        c.text (364, 170, " accent", kSoft);
+    }
+}
+
+// ------------------------------------------------------------------------------ groupes vides (E1c)
+
+bool MainWindow::groupEmpty (int g) const
+{
+    for (int p = 1; p <= 16; ++p)
+        if (state.hasInstrument[(size_t) state.index (g, p)] || ! state.samples[(size_t) state.index (g, p)].isEmpty())
+            return false;
+    return ! sequencer.groupHasNotes (g);
 }

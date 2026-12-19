@@ -607,7 +607,7 @@ void MainWindow::soundKnob (int index, int delta)
     // (Shift + 5 : gamme, Shift + 6 : tonique, pour le clavier)
     index -= 1;                                      // la bibliotheque numerote les encodeurs de 1 a 8
     if (nameKnob (index, delta) || fileKnob (index, delta) || notesKnob (index, delta) || mixerKnob (index, delta) || gridKnob (index, delta) || trackerKnob (index, delta)
-        || browserKnob (index, delta) || pluginKnob (index, delta) || paramsKnob (index, delta))   // RC6a : encodeurs 5 et 6 du BROWSER ; RC6b : PLUG-IN   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
+        || browserKnob (index, delta) || pluginKnob (index, delta) || paramsKnob (index, delta) || drumsKnob (index, delta))   // Drums 1a : encodeur 1 ; RC6a : encodeurs 5 et 6 du BROWSER ; RC6b : PLUG-IN   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
         return;
     if (noteRepeat->menu && nrPage >= 1 && index >= 0 && index < 8)   // V6s : pages ARP et STEPS (son choisi)
     {
@@ -1609,7 +1609,8 @@ bool MainWindow::exportGroupTo (const QString& path, bool copy)
     const QJsonObject doc { { "format", "fuzzy-group" }, { "version", 1 }, { "group", groupName (g) }, { "name", state.groupLabel[(size_t) g] },
                             { "volume", state.groupVolume[(size_t) g].load() }, { "current", sequencer.currentPattern (g) },
                             { "sounds", sounds }, { "patterns", patterns },
-                            { "app_pads", Project::padsToJson (state.groupPads[(size_t) g]) } };   // RC4b2c
+                            { "app_pads", Project::padsToJson (state.groupPads[(size_t) g]) },   // RC4b2c
+                            { "drum_roles", state.groupPads[(size_t) g].roles } };   // Drums 1a
     QSaveFile out (path);
     if (! out.open (QIODevice::WriteOnly) || out.write (QJsonDocument (doc).toJson (QJsonDocument::Indented)) < 0 || ! out.commit())
     {
@@ -1730,6 +1731,7 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
     state.groupLabel[(size_t) g] = doc["name"].toString().trimmed().left (kGroupLabelMax);
     if (doc["app_pads"].isObject())                  // RC4b2c
         state.groupPads[(size_t) g] = Project::padsFromJson (doc["app_pads"].toObject());
+    state.groupPads[(size_t) g].roles = doc["drum_roles"].toBool (true);   // Drums 1a
     loadGroupKey();
     syncSamples();
     patternsChanged();

@@ -576,6 +576,20 @@ bool Sequencer::hasPattern (int group, int index) const
     return index >= 0 && index < kPatternSlots && store[(size_t) group][(size_t) index] != nullptr;
 }
 
+bool Sequencer::groupHasNotes (int group) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    if (group < 0 || group >= session::kGroups)
+        return false;
+    for (const auto& p : store[(size_t) group])
+        if (p)
+            for (int r = 0; r < std::min (p->length, kMaxRows); ++r)
+                for (const Cell& c : p->rows[(size_t) r])
+                    if (! c.empty())
+                        return true;
+    return false;
+}
+
 Pattern Sequencer::patternAt (int group, int index) const
 {
     std::lock_guard<std::mutex> g (lock);

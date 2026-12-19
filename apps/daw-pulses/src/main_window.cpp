@@ -1975,6 +1975,10 @@ void MainWindow::refreshGroups()
         b->setText (state.groupLabel[(size_t) g].isEmpty() ? groupName (g) + tag : groupName (g) + tag + "\n" + state.groupLabel[(size_t) g]);
         b->setChecked (g == state.group);
         const QColor c = state.groupAudible (g) ? groupColor (g) : QColor (90, 90, 98);   // muet : gris
+        if (groupEmpty (g))                          // Drums 1a (E1c) : groupe vide : gris transparent
+            b->setStyleSheet ("QPushButton { color: rgba(150,150,160,0.5); border: 2px solid rgba(150,150,160,0.22); background: transparent; font-size: 16px; font-weight: bold; }"
+                              "QPushButton:checked { color: #eee; background: rgba(150,150,160,0.35); border: 2px solid rgba(220,220,230,0.6); }");
+        else
         b->setStyleSheet (QString ("QPushButton { color: %1; border: 2px solid %1; background: #17171c; font-size: 16px; font-weight: bold; }"
                                    "QPushButton:checked { color: #111; background: %1; }").arg (css (c)));
     }
@@ -2982,6 +2986,11 @@ void MainWindow::refreshMuteSolo()
         groupButtons[(size_t) i]->setText (state.groupLabel[(size_t) g].isEmpty() ? groupName (g) + tag : groupName (g) + tag + "\n" + state.groupLabel[(size_t) g]);
         const QColor c = state.groupAudible (g) ? groupColor (g) : QColor (90, 90, 98);
         const QString frame = groupChosen.contains (g) ? QString ("3px dashed #fc8c28") : QString ("2px solid %1").arg (css (c));
+        if (groupEmpty (g))                          // Drums 1a (E1c) : groupe vide : gris transparent
+            groupButtons[(size_t) i]->setStyleSheet (QString ("QPushButton { color: rgba(150,150,160,0.5); border: %1; background: transparent; font-size: 16px; font-weight: bold; }"
+                                                              "QPushButton:checked { color: #eee; background: rgba(150,150,160,0.35); }")
+                                                         .arg (groupChosen.contains (g) ? frame : QString ("2px solid rgba(150,150,160,0.22)")));
+        else
         groupButtons[(size_t) i]->setStyleSheet (QString ("QPushButton { color: %1; border: %2; background: #17171c; font-size: 16px; font-weight: bold; }"
                                                           "QPushButton:checked { color: #111; background: %1; }").arg (css (c), frame));
     }

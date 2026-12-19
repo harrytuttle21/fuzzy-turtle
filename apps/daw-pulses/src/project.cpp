@@ -324,10 +324,16 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             if (k.scale < 0)
                 kd["app_scale"] = k.scale;
             gd["key"] = kd;
-            if (const auto& p = state.groupPads[(size_t) g]; p != session::State::GroupPads {})   // RC4b2c (cle de l'appli)
+            session::State::GroupPads p = state.groupPads[(size_t) g];
+            const bool roles = std::exchange (p.roles, true);   // Drums 1a : a part (le pilote garde les cles qu'il ne connait pas)
+            if (p != session::State::GroupPads {})   // RC4b2c (cle de l'appli)
                 gd["app_pads"] = Project::padsToJson (p);
             else
                 gd.remove ("app_pads");
+            if (roles)
+                gd.remove ("drum_roles");
+            else
+                gd["drum_roles"] = false;
         }
         if (state.padShift[(size_t) g] != 0)          // lot 6 : decalage des notes des pads (meme cle que le pilote)
             gd["pad_shift"] = state.padShift[(size_t) g].load();
@@ -697,6 +703,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             state.keysInProject = true;
         }
         state.groupPads[(size_t) g] = Project::padsFromJson (gd["app_pads"].toObject());   // RC4b2c
+        state.groupPads[(size_t) g].roles = gd["drum_roles"].toBool (true);   // Drums 1a
         state.keyLinked[(size_t) g] = linked.contains (QJsonValue (key (g)));
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
         state.groupPan[(size_t) g] = std::clamp (gd["pan"].toInt (64), 0, 127);

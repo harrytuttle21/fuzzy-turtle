@@ -1055,6 +1055,16 @@ private:
     void drumsHear (int pad, int velocity);
     void drumsEdited();                              // les autres vues de la grille se redessinent
     void drumsPressed();                             // MACRO
+    // Drums 1a : ecrans DRUMS : 32 pas (8 sons, 2 mesures sur les 2 ecrans, choix A) ou 16 sons x 16 pas (Drums 1)
+    bool drumsWide = true;                           // QSettings drums/wide
+    int drumsKnobAcc = 0;
+    bool drumsKnob (int index, int delta);           // encodeur 1 : sons 1-8 / 9-16 (choix A1a)
+    QString drumsRowName (int pad, bool shortName) const;   // role ou nom du son (bouton Roles, choix B1a)
+    // Drums 1a (E1c) : groupe vide (aucun son sur ses 16 pads, aucune note) : gris transparent dans la colonne
+    // Groups et le bloc Groups, demi-lumiere blanche sur la Maschine. Verifie aussi toutes les 500 ms.
+    bool groupEmpty (int g) const;
+    QString emptyGroupsKey;
+    QPushButton* drumsRolesButton = nullptr;
     void drumsPad (int pad);                         // mode DRUMS : pad = pas de la ligne choisie (choix D2a)
     void drumsMove (int n);                          // 4D : la ligne
     bool drumsModeButton (const QString& name);

@@ -99,8 +99,11 @@ QString MainWindow::howToText() const
         "<li><b>Drag</b> over steps, then <b>%1+C</b> / <b>%1+V</b> to copy and paste (click where they go first), "
         "<b>Delete</b> to clear them. Tempo, Shuffle (the swing) and Length are those of the project; Volume is the group volume.</li>"
         "<li><b>All</b> shows up to 4 bars; otherwise one bar, chosen with the bar buttons (with FOLLOW on, the bar that plays).</li>"
-        "<li>On the Maschine, <b>MACRO</b> opens the DRUMS screens: the <b>pads</b> are the 16 steps of the chosen row "
-        "(<b>Shift + pad</b>: accent), the <b>4D wheel</b> chooses the row, <b>&lt; &gt;</b> the bar. MACRO again: back.</li></ul>"
+        "<li><b>Roles</b> (above the names): show the drum roles, or the sound names for a grid of samples. Kept per group in the project.</li>"
+        "<li>On the Maschine, <b>MACRO</b> opens the DRUMS screens. <b>32 STEPS</b>: 8 sounds over 2 bars on the two screens; "
+        "<b>encoder 1</b> shows sounds 1-8 or 9-16. Button <b>1</b> switches to <b>16 SOUNDS</b> (one bar) and back. "
+        "The <b>pads</b> are the 16 steps of the chosen row in the framed bar (<b>Shift + pad</b>: accent), the <b>4D wheel</b> "
+        "chooses the row, <b>&lt; &gt;</b> the bar. MACRO again: back.</li></ul>"
         "<h3>Default, Live and Mix views</h3>"
         "<p><b>View</b> menu, or <b>%2</b>.</p>").arg (mod, viewKeys);
 }

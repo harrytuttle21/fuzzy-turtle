@@ -147,6 +147,7 @@ public:
     // --- Patterns d'un groupe (emplacements 0-63)
     int currentPattern (int group) const;
     bool hasPattern (int group, int index) const;
+    bool groupHasNotes (int group) const;                 // Drums 1a : une note dans un de ses patterns
     Pattern patternAt (int group, int index) const;       // vide s'il n'existe pas
     void setPatternAt (int group, int index, const Pattern& p);   // cree ou remplace
     void removePattern (int group, int index);           // le pattern choisi devient vide

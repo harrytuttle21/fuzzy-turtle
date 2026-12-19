@@ -17,7 +17,8 @@ public:
 
     static QString roleName (int pad);                // disposition fixe (choix 2a) : 1 Kick ... 16 Perc
     std::function<QString (int pad)> soundName;
-    std::function<QColor()> accentColor;              // couleur du groupe (reglages de l'appli)       // nom du son du pad (en gris s'il differe du role, choix D3a)
+    std::function<QColor()> accentColor;              // couleur du groupe (reglages de l'appli)
+    std::function<bool()> showRoles;                  // Drums 1a : roles montres (bouton Roles, par groupe)       // nom du son du pad (en gris s'il differe du role, choix D3a)
     void setPlayRow (int row) { if (row != playRow) { playRow = row; update(); } }
     void setPlaying (bool p) { playing = p; update(); }
     void setBar (int b) { bar = std::max (0, b); update(); }
@@ -50,7 +51,7 @@ protected:
     bool event (QEvent*) override;
 
 private:
-    static constexpr int kNameWidth = 170, kTop = 22;
+    static constexpr int kNameWidth = 170, kTop = 26;   // Drums 1a : place du bouton Roles
     bool cellAt (const QPointF& p, int& pad, int& step) const;
     double rowHeight() const;
     double stepWidth() const;

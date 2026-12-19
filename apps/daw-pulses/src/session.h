@@ -218,6 +218,8 @@ struct State
         int chordMode = 0;                           // menu Chords (0 = off)
         int lastChord = 0;                           // dernier menu Chords choisi (0 = jamais : reglages en cours)
         int harmony = 0, chordSet = 0, customChord = 0, userBank = 0;
+        bool roles = true;                           // Drums 1a : onglet Drums : roles des lignes (01 Kick...) montres ;
+                                                     // projet : cle du groupe « drum_roles » (hors app_pads, que le pilote filtre)
         bool operator== (const GroupPads&) const = default;
     };
     std::array<GroupPads, kGroups> groupPads {};

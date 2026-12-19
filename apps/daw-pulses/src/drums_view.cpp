@@ -102,10 +102,17 @@ void DrumsView::paintEvent (QPaintEvent*)
         f.setBold (chosen);
         p.setFont (f);
         p.setPen (has ? QColor (240, 240, 245) : QColor (110, 110, 120));
-        const QString role = QString ("%1 %2").arg (pad, 2, 10, QChar ('0')).arg (roleName (pad));
-        p.drawText (nameRect.adjusted (8, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, role);
         const QString own = soundName ? soundName (pad).simplified() : QString();
-        if (! own.isEmpty() && own != session::soundName (pad)   // nom automatique (« Note C3 ») : rien
+        const bool roles = ! showRoles || showRoles();
+        if (! roles)                                 // Drums 1a : roles caches : numero et nom du son (grille de samples)
+        {
+            p.drawText (nameRect.adjusted (8, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                        QFontMetrics (f).elidedText (QString ("%1 %2").arg (pad, 2, 10, QChar ('0')).arg (own), Qt::ElideRight, (int) nameRect.width() - 12));
+        }
+        const QString role = QString ("%1 %2").arg (pad, 2, 10, QChar ('0')).arg (roleName (pad));
+        if (roles)
+            p.drawText (nameRect.adjusted (8, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, role);
+        if (roles && ! own.isEmpty() && own != session::soundName (pad)   // nom automatique (« Note C3 ») : rien
             && ! own.contains (roleName (pad), Qt::CaseInsensitive) && ! roleName (pad).contains (own, Qt::CaseInsensitive))
         {                                            // choix D3a : le nom du son, en petit gris, s'il differe
             p.setFont (small);
