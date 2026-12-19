@@ -1577,6 +1577,10 @@ struct Requests
     std::vector<std::pair<int, int>> peaks;              // forme d'onde demandee (groupe, son)
     std::vector<std::pair<int, int>> pluginEdits;        // fenetre du plugin (groupe, son)
     std::vector<SampleRequest> pluginSaves;              // etat du plugin -> fichier .fzplugin
+    // V6z : parametres des plugins : kind (0 instrument, 1 effet), a, b, puis premier / nombre (get) ou index (set)
+    std::vector<std::array<int, 5>> paramGets;
+    struct ParamSet { int kind = 0, a = 0, b = 0, index = 0; float value = 0; };
+    std::vector<ParamSet> paramSets;
     // Effets en insert (V5b) : chaine (0-15 groupes, 16 master) dans tag, effet (0-3) dans pad
     std::vector<SampleRequest> fxSets, fxSaves;          // charger ("" = retirer) / enregistrer
     std::vector<std::pair<int, int>> fxEdits;            // fenetre de l'effet
@@ -1714,6 +1718,25 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.pluginEdits.push_back ({ num (0), num (1) });
+            return;
+        }
+        // V6z : parametres d'un plugin. kind 0 = instrument (groupe, son 1-16), 1 = effet (chaine, effet 0-3)
+        if (address == "/fuzzy/proto/params/get")     // kind, a, b, premier, nombre (16 au plus) -> /fuzzy/proto/params
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.paramGets.push_back ({ num (0), num (1), num (2), num (3), num (4) });
+            return;
+        }
+        if (address == "/fuzzy/proto/params/set")     // kind, a, b, index, valeur 0-1 -> /fuzzy/proto/param
+        {
+            const float value = m.size() > 4 && m[4].isFloat32() ? m[4].getFloat32() : 0.0f;
+            std::lock_guard<std::mutex> g (requests.lock);
+            // une suite de crans sur le meme parametre : seule la derniere valeur compte
+            auto& sets = requests.paramSets;
+            if (! sets.empty() && sets.back().kind == num (0) && sets.back().a == num (1) && sets.back().b == num (2) && sets.back().index == num (3))
+                sets.back().value = value;
+            else
+                sets.push_back ({ num (0), num (1), num (2), num (3), value });
             return;
         }
         if (address == "/fuzzy/proto/plugin/save")    // groupe, son, fichier .fzplugin : enregistrer son etat
@@ -2076,6 +2099,8 @@ int main (int argc, char* argv[])
         std::vector<ClipRequest> clipReqs;
         std::vector<std::pair<int, int>> peakReqs, pluginEdits;
         std::vector<SampleRequest> pluginSaves;
+        std::vector<std::array<int, 5>> paramGets;       // V6z
+        std::vector<Requests::ParamSet> paramSets;
         std::vector<SampleRequest> fxSets, fxSaves;
         std::vector<std::pair<int, int>> fxEdits;
         std::vector<std::array<int, 3>> fxBypass;
@@ -2093,6 +2118,8 @@ int main (int argc, char* argv[])
             peakReqs.swap (requests.peaks);
             pluginEdits.swap (requests.pluginEdits);
             pluginSaves.swap (requests.pluginSaves);
+            paramGets.swap (requests.paramGets);
+            paramSets.swap (requests.paramSets);
             fxSets.swap (requests.fxSets);
             fxSaves.swap (requests.fxSaves);
             fxEdits.swap (requests.fxEdits);
@@ -2250,6 +2277,61 @@ int main (int argc, char* argv[])
         {
             static const char* names[] { "A", "B", "C", "D", "E", "F", "G", "H", "A2", "B2", "C2", "D2", "E2", "F2", "G2", "H2" };
             rack.openEditor (tag * 16 + pad - 1, juce::String (names[tag & 15]) + "-" + juce::String (pad).paddedLeft ('0', 2));
+        }
+        // --- V6z : parametres des plugins ------------------------------------------------
+        for (const auto& r : paramSets)                   // changer un parametre (encodeur de la Maschine)
+        {
+            const int slot = PluginRack::slotOf (r.kind, r.a, r.b);
+            PluginRack::ParamInfo info;
+            if (slot < 0 || ! rack.setParam (slot, r.index, r.value) || ! rack.paramInfo (slot, r.index, info))
+                continue;
+            juce::OSCMessage done ("/fuzzy/proto/param");     // kind, a, b, index, valeur, texte
+            done.addInt32 (r.kind);
+            done.addInt32 (r.a);
+            done.addInt32 (r.b);
+            done.addInt32 (r.index);
+            done.addFloat32 (info.value);
+            done.addString (info.text);
+            sendUi (done);
+        }
+        for (const auto& r : paramGets)                   // une page de parametres
+        {
+            const int slot = PluginRack::slotOf (r[0], r[1], r[2]);
+            const int total = slot < 0 ? -1 : rack.paramCount (slot);
+            juce::OSCMessage page ("/fuzzy/proto/params");    // kind, a, b, total (-1 : pas de plugin), premier, puis (nom, valeur, texte, crans) x n
+            page.addInt32 (r[0]);
+            page.addInt32 (r[1]);
+            page.addInt32 (r[2]);
+            page.addInt32 (total);
+            page.addInt32 (r[3]);
+            for (int k = 0; k < juce::jlimit (0, 16, r[4]); ++k)
+            {
+                PluginRack::ParamInfo info;
+                if (! rack.paramInfo (slot, r[3] + k, info))
+                    break;
+                page.addString (info.name);
+                page.addFloat32 (info.value);
+                page.addString (info.text);
+                page.addInt32 (info.steps);
+            }
+            sendUi (page);
+        }
+        for (int slot = 0, index = 0; rack.takeTouched (slot, index); )   // touche dans la fenetre du plugin (LEARN)
+        {
+            PluginRack::ParamInfo info;
+            if (! rack.paramInfo (slot, index, info))
+                continue;
+            int kind = 0, a = 0, b = 0;
+            PluginRack::whereIs (slot, kind, a, b);
+            juce::OSCMessage touched ("/fuzzy/proto/params/touched");   // kind, a, b, index, nom, valeur, texte
+            touched.addInt32 (kind);
+            touched.addInt32 (a);
+            touched.addInt32 (b);
+            touched.addInt32 (index);
+            touched.addString (info.name);
+            touched.addFloat32 (info.value);
+            touched.addString (info.text);
+            sendUi (touched);
         }
         for (const auto& r : pluginSaves)                 // etat du plugin -> .fzplugin (enregistrement du projet)
         {

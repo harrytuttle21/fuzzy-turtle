@@ -77,6 +77,13 @@ if(FUZZY_ENGINE_TESTS)
     target_link_libraries(plugin_replace_tests
         PRIVATE juce::juce_audio_processors juce::juce_events
         PUBLIC juce::juce_recommended_config_flags)
+    # V6z : parametres des plugins (lire, changer, « touche » pour LEARN) : plugin_params_tests
+    juce_add_console_app(plugin_params_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Plugin Params Tests")
+    target_sources(plugin_params_tests PRIVATE tests/plugin_params_test.cpp)
+    target_compile_definitions(plugin_params_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(plugin_params_tests
+        PRIVATE juce::juce_audio_processors juce::juce_events
+        PUBLIC juce::juce_recommended_config_flags)
     # Sons plugins : plugin_tests Plugin.vst3
     juce_add_console_app(plugin_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Plugin Tests")
     target_sources(plugin_tests PRIVATE tests/plugin_test.cpp)

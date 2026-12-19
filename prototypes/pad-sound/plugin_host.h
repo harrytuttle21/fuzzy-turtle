@@ -23,9 +23,35 @@
 #include <memory>
 #include <vector>
 
+// V6z : quel parametre a ete touche dans la fenetre du plugin (pour LEARN). Les rappels peuvent venir de
+// n'importe quel fil : seulement des atomiques ; le fil principal lit `seq` et `index` (PluginRack::takeTouched).
+// Un changement venu de la Maschine (PluginRack::setParam) n'est pas compte : meme parametre dans les 500 ms.
+struct ParamWatch : juce::AudioProcessorListener
+{
+    std::atomic<int> index { -1 }, seq { 0 }, ownIndex { -1 };
+    std::atomic<juce::uint32> ownUntil { 0 };
+    int reported = 0;                                 // fil principal : dernier seq envoye
+    void note (int i)
+    {
+        if (i == ownIndex.load() && juce::Time::getMillisecondCounter() < ownUntil.load())
+            return;
+        index.store (i);
+        seq.fetch_add (1);
+    }
+    void audioProcessorParameterChanged (juce::AudioProcessor*, int i, float) override { note (i); }
+    void audioProcessorParameterChangeGestureBegin (juce::AudioProcessor*, int i) override { note (i); }
+    void audioProcessorChanged (juce::AudioProcessor*, const ChangeDetails&) override {}
+};
+
 struct PluginSlot
 {
+    ~PluginSlot()
+    {
+        if (plugin && watch)
+            plugin->removeListener (watch.get());
+    }
     std::unique_ptr<juce::AudioPluginInstance> plugin;
+    std::unique_ptr<ParamWatch> watch;               // V6z (apres le preset : son chargement ne compte pas)
     juce::PluginDescription description;
     juce::AudioBuffer<float> buffer;
     juce::MidiBuffer midi;
@@ -98,6 +124,7 @@ public:
         made->rate = sampleRate;
         name = made->description.name;
         files[(size_t) slot] = file;
+        watch (*made);                               // V6z : apres le preset
         swap (slot, std::move (made));
         note ("done", slot, name, file);             // ouvert ET preset charge
         return {};
@@ -158,6 +185,83 @@ public:
     }
 
     bool has (int slot) const { return slot >= 0 && slot < kSlots && slots[(size_t) slot].load() != nullptr; }
+
+    // --- V6z : parametres des plugins (fil principal) --------------------------------------
+    // Emplacement <-> adresse des messages : kind 0 = instrument (a = groupe 0-15, b = son 1-16) ;
+    // kind 1 = effet (a = chaine, b = effet 0-3). -1 : pas d'emplacement.
+    static int slotOf (int kind, int a, int b)
+    {
+        if (kind == 0)
+            return a >= 0 && a < 16 && b >= 1 && b <= 16 ? a * 16 + b - 1 : -1;
+        return kind == 1 && validFx (a, b) ? fxSlot (a, b) : -1;
+    }
+    static void whereIs (int slot, int& kind, int& a, int& b)
+    {
+        if (slot < kSounds) { kind = 0; a = slot / 16; b = slot % 16 + 1; return; }
+        kind = 1;
+        a = (slot - kSounds) / kFxPerChain;
+        b = (slot - kSounds) % kFxPerChain;
+    }
+    struct ParamInfo { juce::String name, text; float value = 0; int steps = 0; };   // steps : 0 = continu, sinon nombre de crans
+    static void watch (PluginSlot& s)
+    {
+        if (! s.plugin || s.watch)
+            return;
+        s.watch = std::make_unique<ParamWatch>();
+        s.plugin->addListener (s.watch.get());
+    }
+    juce::AudioProcessorParameter* param (int slot, int index) const
+    {
+        const PluginSlot* s = slot >= 0 && slot < kSlots ? owned[(size_t) slot].get() : nullptr;
+        if (s == nullptr || s->plugin == nullptr) return nullptr;
+        const auto& all = s->plugin->getParameters();
+        return index >= 0 && index < all.size() ? all[index] : nullptr;
+    }
+    int paramCount (int slot) const
+    {
+        const PluginSlot* s = slot >= 0 && slot < kSlots ? owned[(size_t) slot].get() : nullptr;
+        return s && s->plugin ? s->plugin->getParameters().size() : -1;   // -1 : pas de plugin ouvert
+    }
+    bool paramInfo (int slot, int index, ParamInfo& out) const
+    {
+        auto* p = param (slot, index);
+        if (p == nullptr) return false;
+        out.name = p->getName (40);
+        out.value = p->getValue();
+        out.text = p->getCurrentValueAsText();
+        const int n = p->getNumSteps();
+        out.steps = (p->isDiscrete() || p->isBoolean()) && n > 1 && n < 10000 ? n : 0;
+        return true;
+    }
+    bool setParam (int slot, int index, float value)
+    {
+        auto* p = param (slot, index);
+        if (p == nullptr) return false;
+        if (auto* w = owned[(size_t) slot]->watch.get())   // ce changement n'est pas un « touche » (LEARN)
+        {
+            w->ownIndex.store (index);
+            w->ownUntil.store (juce::Time::getMillisecondCounter() + 500);
+        }
+        p->beginChangeGesture();
+        p->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, value));
+        p->endChangeGesture();
+        return true;
+    }
+    // Un parametre touche dans la fenetre d'un plugin depuis le dernier appel ? (le dernier, par plugin)
+    bool takeTouched (int& slot, int& index)
+    {
+        for (int i = 0; i < kSlots; ++i)
+            if (PluginSlot* s = owned[(size_t) i].get(); s && s->watch)
+                if (const int q = s->watch->seq.load(); q != s->watch->reported)
+                {
+                    s->watch->reported = q;
+                    slot = i;
+                    index = s->watch->index.load();
+                    if (index >= 0)
+                        return true;
+                }
+        return false;
+    }
 
     // Fenetre du plugin (son interface)
     void openEditor (int slot, const juce::String& title)
