@@ -141,7 +141,8 @@ void MainWindow::syncSamples (bool all)
         {
             const size_t i = (size_t) (g * 16 + s - 1);
             // (plugins suspendus apres des plantages : le son reste dans le projet, mais muet)
-            const QString send = pluginsSuspended && plugins::isPluginSound (state.samples[i]) ? QString() : state.samples[i];
+            // (RC5e3 : ou ce plugin seul, mis de cote apres 2 plantages a son chargement)
+            const QString send = plugins::isPluginSound (state.samples[i]) && pluginOff (state.samples[i]) ? QString() : state.samples[i];
             // V5f : en mode Audio / Audio SP le fichier est lu en entier (sinon 30 s au plus).
             // La duree permise fait partie de ce qu'on a envoye : changer de mode recharge le son.
             const bool audio = state.isAudio (g, s);
@@ -2051,7 +2052,7 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
             const size_t i = (size_t) session::State::index (g, p);
             if (! plugins::isPluginSound (state.samples[i]))
                 continue;
-            if (! engine->running() || pluginsSuspended || pluginErrors.contains ((int) i))
+            if (! engine->running() || pluginOff (state.samples[i]) || pluginErrors.contains ((int) i))
             {
                 closed << (int) i;                   // pas ouvert dans le moteur
                 continue;
@@ -2136,13 +2137,39 @@ void MainWindow::restartAfterCrash()
     engineCrashes.append (now);
     while (! engineCrashes.isEmpty() && now - engineCrashes.first() > 60000)
         engineCrashes.removeFirst();                 // les plantages de la derniere minute
+    // RC5e3 : le moteur note le plugin qu'il ouvre : en cours (sur), ou ouvert il y a moins de 5 s (probable)
+    plugins::LoadSuspect suspect;
+    if (QFile note (plugins::loadingNoteFile()); note.open (QIODevice::ReadOnly))
+        suspect = plugins::loadSuspect (QString::fromUtf8 (note.readAll()), now);
+    const bool known = suspect.slot >= 0;
+    QString crashToast = "AUDIO ENGINE CRASHED: RESTARTING", crashText;   // crashText : barre d'etat, apres le toast
+    if (known)
+    {
+        QString path = enginePath (suspect.slot);
+        if (path.isEmpty())
+            path = suspect.file;
+        const QString name = suspect.name.isEmpty() ? plugins::nameOf (path) : suspect.name;
+        const QString where = enginePlace (suspect.slot);
+        plugins::markLoadCrash (name);               // ⚠ dans Settings > Plugins > Manager
+        crashToast = "ENGINE CRASHED: " + name.toUpper().left (28);
+        if (++loadCrashCount[path] >= 2 && ! setAsidePlugins.contains (path))
+        {
+            setAsidePlugins.insert (path);           // lui seul : les autres plugins rejouent
+            crashToast = name.toUpper().left (28) + " SET ASIDE";
+            crashText = tr ("%1 (%2) crashed the audio engine twice while loading: it is set aside "
+                            "(its pad stays in the project, silent, with its settings). Open the project again to try it.").arg (name, where);
+        }
+        else
+            crashText = (suspect.sure ? tr ("%1 (%2) crashed the audio engine while loading.")
+                                      : tr ("%1 (%2) probably crashed the audio engine: it had just loaded.")).arg (name, where);
+    }
     bool anyPlugin = false;
     for (const QString& s : state.samples)
         anyPlugin |= plugins::isPluginSound (s);
     for (const auto& c : state.fxPath)               // effets en insert (V5b) : des plugins aussi
         for (const QString& f : c)
             anyPlugin |= ! f.isEmpty();
-    if (engineCrashes.size() >= 2 && anyPlugin && ! pluginsSuspended)
+    if (! known && engineCrashes.size() >= 2 && anyPlugin && ! pluginsSuspended)   // RC5e3 : coupable inconnu seulement
     {
         // Deux plantages en une minute : un plugin est sans doute en cause. Relance sans eux.
         pluginsSuspended = true;
@@ -2158,13 +2185,43 @@ void MainWindow::restartAfterCrash()
                                tr ("The audio engine keeps crashing: it is not restarted. Save your project, then restart DAW Pulses."));
         return;
     }
-    toast ("AUDIO ENGINE CRASHED: RESTARTING");
+    toast (crashToast);                              // 2 s sur la Maschine
+    if (! crashText.isEmpty())
+        statusBar()->showMessage (crashText, 20000);  // puis la phrase complete, 20 s
     QTimer::singleShot (1000, this, [this]
     {
         if (! engine->start (QSettings().value ("output").toString()))
             setEngineText (engine->error());
         // Les samples, plugins, boucles et le MIDI sont renvoyes quand il repond (stateChanged)
     });
+}
+
+// RC5e3 : emplacements du moteur (PluginRack) : son = groupe x 16 + pad - 1 ; effet = 256 + chaine x 4 + effet
+QString MainWindow::enginePath (int slot) const
+{
+    using session::State;
+    if (slot >= 0 && slot < kGroups * 16)
+        return state.samples[(size_t) slot];
+    const int fx = slot - 256, c = fx / State::kFxSlots, k = fx % State::kFxSlots;
+    if (fx >= 0 && c < State::kFxChains)
+        return state.fxPath[(size_t) c][(size_t) k];
+    return {};
+}
+
+QString MainWindow::enginePlace (int slot) const
+{
+    using session::State;
+    if (slot >= 0 && slot < kGroups * 16)
+        return QString ("%1 %2").arg (groupName (slot / 16)).arg (slot % 16 + 1, 2, 10, QChar ('0'));
+    const int fx = slot - 256;
+    if (fx >= 0 && fx / State::kFxSlots < State::kFxChains)
+        return fxPlace (fx / State::kFxSlots, fx % State::kFxSlots);
+    return tr ("unknown place");
+}
+
+bool MainWindow::pluginOff (const QString& path) const
+{
+    return pluginsSuspended || (! path.isEmpty() && setAsidePlugins.contains (path));
 }
 
 void MainWindow::openPluginWindow (int g, int pad, bool askIfRisky)

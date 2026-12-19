@@ -14,6 +14,8 @@
 // s'enregistrent comme les instruments (meme fichier .fzplugin).
 #pragma once
 
+#include <cstdio>
+
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
 #include <atomic>
@@ -64,6 +66,7 @@ public:
         auto made = std::make_unique<PluginSlot>();
         if (auto* d = xml->getChildByName ("PLUGIN"); d == nullptr || ! made->description.loadFromXml (*d))
             return "plugin description missing";
+        note ("loading", slot, made->description.name, file);   // RC5e3 : s'il plante maintenant, l'appli le saura
         juce::String error;
        #if JUCE_MAC
         // Mac : le moteur devient une vraie application (icone dans le Dock) AVANT d'ouvrir un
@@ -77,7 +80,10 @@ public:
        #endif
         made->plugin = formats.createPluginInstance (made->description, sampleRate, maxBlock, error);
         if (made->plugin == nullptr)
+        {
+            note ("done", slot, made->description.name, file);   // pas ouvert, mais pas plante
             return error.isEmpty() ? "the plugin could not be opened" : error;
+        }
         // Disposition des sorties : celle du plugin (ne pas la forcer : certains, comme Waldorf
         // Attack / PPG, ecrivent dans toutes leurs sorties et plantent s'il en manque)
         made->plugin->prepareToPlay (sampleRate, maxBlock);
@@ -93,7 +99,27 @@ public:
         name = made->description.name;
         files[(size_t) slot] = file;
         swap (slot, std::move (made));
+        note ("done", slot, name, file);             // ouvert ET preset charge
         return {};
+    }
+
+    // RC5e3 : --crash-note fichier. Avant d'ouvrir un plugin, une ligne « loading » ; une fois ouvert et son
+    // preset charge, une ligne « done ». Si le moteur plante, l'appli lit ce fichier pour savoir quel plugin
+    // est en cause. Ligne : quoi <tab> emplacement <tab> heure (ms) <tab> nom <tab> fichier. Rien si pas de fichier.
+    juce::File loadingNote;
+    void note (const char* what, int slot, const juce::String& name, const juce::File& file) const
+    {
+        if (loadingNote == juce::File())
+            return;
+        if (loadingNote.getSize() > 65536)
+            loadingNote.deleteFile();                // jamais bien gros : on repart de zero
+        const auto clean = [] (const juce::String& t) { return t.replaceCharacters ("\t\r\n", "   "); };
+        if (std::FILE* f = std::fopen (loadingNote.getFullPathName().toRawUTF8(), "a"))
+        {
+            std::fprintf (f, "%s\t%d\t%lld\t%s\t%s\n", what, slot, (long long) juce::Time::currentTimeMillis(),
+                          clean (name).toRawUTF8(), clean (file.getFullPathName()).toRawUTF8());
+            std::fclose (f);                         // ecrit tout de suite : un plantage juste apres ne le perd pas
+        }
     }
 
     // RC4b3 : load, et si le plugin ne s'ouvre pas l'emplacement est vide. Avant, l'ancien plugin restait : il jouait

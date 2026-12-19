@@ -119,6 +119,8 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
 {
     pluginsSuspended = false;                        // projet (re)ouvert : les plugins rejouent
     engineCrashes.clear();
+    loadCrashCount.clear();                          // RC5e3 : les plugins mis de cote aussi
+    setAsidePlugins.clear();
     Project loaded;
     QString error;
     if (! loaded.load (path, error))

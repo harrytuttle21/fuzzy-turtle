@@ -47,5 +47,18 @@ bool formatOn (const QString& format);            // "VST3", "AudioUnit"
 QStringList extraPaths();
 QStringList standardPaths();                      // dossiers cherches de toute facon
 bool usable (const Info& plugin);                 // coche et de format active
+// --- RC5e3 : plugin qui fait planter le moteur pendant son chargement
+// Le moteur (--crash-note) y note « loading » avant d'ouvrir un plugin, « done » une fois ouvert et son preset charge.
+QString loadingNoteFile();                         // ~/.config/fuzzy-turtle/engine-loading.txt (FUZZY_CRASH_NOTE : autre)
+struct LoadSuspect
+{
+    int slot = -1;                                 // emplacement du moteur (-1 : personne) : son g x 16 + pad - 1, ou 256 + chaine x 4 + effet
+    QString name, file;
+    bool sure = false;                             // vrai : en cours de chargement ; faux : ouvert il y a moins de graceMs
+};
+LoadSuspect loadSuspect (const QString& noteText, qint64 crashMs, qint64 graceMs = 5000);
+void markLoadCrash (const QString& name);          // ⚠ dans Settings > Plugins > Manager (QSettings plugins/badLoads)
+QString loadCrashDate (const QString& name);       // date du plantage ("" : pas marque)
+void forgetLoadCrash (const QString& name);
 inline bool isPluginSound (const QString& path) { return path.endsWith (".fzplugin", Qt::CaseInsensitive); }
 }

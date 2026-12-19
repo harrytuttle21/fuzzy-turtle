@@ -155,7 +155,7 @@ void MainWindow::syncFx (bool all)
         {
             // (plugins suspendus apres des plantages : l'effet reste dans le projet, mais ne tourne pas)
             const QString& path = state.fxPath[(size_t) c][(size_t) k];
-            const QString send = pluginsSuspended ? QString() : path;
+            const QString send = pluginOff (path) ? QString() : path;   // RC5e3 : ou celui-ci, mis de cote
             const bool bypass = state.fxBypass[(size_t) c][(size_t) k];
             QString& sent = sentFx[(size_t) c][(size_t) k];
             if (send.isEmpty() && sent.isEmpty() && ! bypass && ! sentFxBypass[(size_t) c][(size_t) k])
@@ -451,7 +451,7 @@ bool MainWindow::saveFxStates (const QString& projectFolder)
         {
             if (state.fxPath[(size_t) c][(size_t) k].isEmpty())
                 continue;
-            if (! engine->running() || pluginsSuspended || sentFx[(size_t) c][(size_t) k].isEmpty() || fxErrors.contains (c * State::kFxSlots + k))
+            if (! engine->running() || pluginOff (state.fxPath[(size_t) c][(size_t) k]) || sentFx[(size_t) c][(size_t) k].isEmpty() || fxErrors.contains (c * State::kFxSlots + k))
             {
                 closed.append ({ c, k });            // pas ouvert dans le moteur
                 continue;
@@ -540,6 +540,7 @@ void MainWindow::addUnsaved (const QString& file, const QString& where, const QS
     if (const QString format = plugins::keyOf (file).section ('|', 0, 0); ! format.isEmpty())
         name += format == "AudioUnit" ? " (AU)" : " (" + format + ")";
     const QString why = pluginsSuspended ? tr ("Plugins are off since the audio engine crashed: open the project again")
+                      : setAsidePlugins.contains (file) ? tr ("Set aside: it crashed the audio engine twice while loading. Open the project again to try it")
                       : ! error.isEmpty() ? tr ("Not opened: %1").arg (plugins::whyNotOpened (file, error).replace ("\n", ". "))
                       : ! answered ? tr ("No answer after 5 seconds")
                       : tr ("Not open in the audio engine, or its file could not be written");

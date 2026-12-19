@@ -163,6 +163,13 @@ private:
     QList<qint64> engineCrashes;
     bool pluginsSuspended = false;
     void restartAfterCrash();
+    // RC5e3 : plugin qui plante le moteur pendant son chargement (fichier du moteur, plugins::loadSuspect).
+    // 2 fois le meme fichier de son depuis l'ouverture du projet : lui seul est mis de cote (muet, reglages gardes).
+    QHash<QString, int> loadCrashCount;              // fichier .fzplugin -> plantages
+    QSet<QString> setAsidePlugins;                   // fichiers .fzplugin mis de cote
+    bool pluginOff (const QString& path) const;      // suspendu (tous) ou mis de cote (lui)
+    QString enginePlace (int slot) const;            // emplacement du moteur -> « A 05 » ou « Master, effect 2 »
+    QString enginePath (int slot) const;             // son ou effet du projet a cet emplacement
     // Plugins dont la fenetre a fait planter le moteur : marques, l'appli previent avant de la rouvrir
     void openPluginWindow (int group, int pad, bool askIfRisky = true);
     QString lastWindowPlugin, lastWindowKey;         // fenetre demandee juste avant un plantage ?

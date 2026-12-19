@@ -1923,6 +1923,7 @@ int main (int argc, char* argv[])
     juce::String wantedOutput;               // --output "nom" : sortie audio imposee
     juce::String scanFile;                   // --scan-plugins liste.xml : chercher les plugins puis quitter
     juce::String scanFormats, scanPaths;     // --plugin-formats VST3,AudioUnit ; --plugin-paths "a;b"
+    juce::String crashNote;                  // RC5e3 : --crash-note fichier : plugin en cours de chargement
     constexpr int kOscPort = 57390;   // port de test des prototypes (hors plage 57300-57306 des apps)
     for (int i = 1; i < argc; ++i)
     {
@@ -1934,6 +1935,7 @@ int main (int argc, char* argv[])
         else if (arg == "--scan-plugins" && i + 1 < argc) scanFile = argv[++i];
         else if (arg == "--plugin-formats" && i + 1 < argc) scanFormats = argv[++i];
         else if (arg == "--plugin-paths" && i + 1 < argc) scanPaths = argv[++i];
+        else if (arg == "--crash-note" && i + 1 < argc) crashNote = argv[++i];   // RC5e3
     }
 
     std::signal (SIGINT, [] (int) { gRunning.store (false); });
@@ -1963,6 +1965,12 @@ int main (int argc, char* argv[])
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();                  // WAV, AIFF, FLAC, Ogg, MP3 (+ formats du Mac : M4A, AAC)
     PluginRack rack;                                 // sons plugins VST3 / AU
+    if (crashNote.isNotEmpty())                      // RC5e3 : nouveau depart, le fichier repart de zero
+    {
+        rack.loadingNote = juce::File (crashNote);
+        rack.loadingNote.getParentDirectory().createDirectory();
+        rack.loadingNote.deleteFile();
+    }
     Engine engine (queue, bank, rack);
     engine.setClips (clips);                         // V6b : le moteur lit les blocs du Multi
     juce::AudioDeviceManager audio;

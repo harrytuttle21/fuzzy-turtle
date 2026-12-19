@@ -3,6 +3,7 @@
 // cmake -DFUZZY_ENGINE_TESTS=ON ; plugin_replace_tests
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <atomic>
 #include <cstdio>
 #include <functional>
@@ -79,6 +80,23 @@ int main()
         check (! rack->has (slot), "l'emplacement est vide");
         check (! rack->save (slot, f), "enregistrer : refuse");
         check (f.loadFileAsString() == before, "le fichier du plugin absent est intact");
+    }
+    // RC5e3 : --crash-note : une ligne « loading » avant d'ouvrir le plugin, puis « done » (ouvert ou non)
+    {
+        const juce::File noteFile = juce::File::createTempFile (".txt");
+        rack->loadingNote = noteFile;
+        juce::String name;
+        rack->replace (7, f, 48000, 512, name);
+        const auto lines = juce::StringArray::fromLines (noteFile.loadFileAsString().trim());
+        check (lines.size() == 2, "2 lignes notees");
+        const auto first = juce::StringArray::fromTokens (lines[0], "\t", "");
+        const auto second = juce::StringArray::fromTokens (lines[1], "\t", "");
+        check (first.size() == 5 && first[0] == "loading" && first[1] == "7" && first[3] == "Absent", "ligne 1 : loading, emplacement 7, nom");
+        check (first[4] == f.getFullPathName(), "ligne 1 : le fichier du son");
+        check (second.size() == 5 && second[0] == "done" && second[1] == "7", "ligne 2 : done (pas ouvert, mais pas plante)");
+        check (std::abs (first[2].getLargeIntValue() - juce::Time::currentTimeMillis()) < 5000, "heure en ms");
+        noteFile.deleteFile();
+        rack->loadingNote = juce::File();
     }
     f.deleteFile();
     rack.reset();

@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include "osc.h"
+#include "plugins.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -84,7 +85,7 @@ bool EngineLink::start (const QString& output)
         lastError = tr ("Audio engine not found in the app: build DAW Pulses again (cmake --build apps/daw-pulses/build)");
         return false;
     }
-    QStringList args { "--osc", "--quiet" };
+    QStringList args { "--osc", "--quiet", "--crash-note", plugins::loadingNoteFile() };   // RC5e3
     if (! output.isEmpty())
         args << "--output" << output;
 #ifndef Q_OS_WIN

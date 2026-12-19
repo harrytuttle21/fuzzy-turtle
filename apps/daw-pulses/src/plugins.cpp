@@ -1,6 +1,8 @@
 #include "plugins.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QVariantMap>
 #include <QDir>
 #include <QSettings>
 #include <QFile>
@@ -159,6 +161,75 @@ QStringList scanCrashed()
         xml.skipCurrentElement();
     }
     return out;
+}
+
+// --- RC5e3 : plugin qui fait planter le moteur pendant son chargement --------------------------------
+QString loadingNoteFile()
+{
+    const QString env = qEnvironmentVariable ("FUZZY_CRASH_NOTE");
+    return env.isEmpty() ? QDir::homePath() + "/.config/fuzzy-turtle/engine-loading.txt" : env;
+}
+
+LoadSuspect loadSuspect (const QString& noteText, qint64 crashMs, qint64 graceMs)
+{
+    struct Line { QString what; int slot; qint64 ms; QString name, file; };
+    QList<Line> lines;
+    for (const QString& text : noteText.split ('\n', Qt::SkipEmptyParts))
+    {
+        const QStringList f = text.split ('\t');
+        bool okSlot = false, okMs = false;
+        if (f.size() < 5)
+            continue;                                // ligne coupee (plantage pendant l'ecriture) : ignoree
+        const Line l { f[0], f[1].toInt (&okSlot), f[2].toLongLong (&okMs), f[3], f[4] };
+        if (okSlot && okMs && (l.what == "loading" || l.what == "done"))
+            lines.append (l);
+    }
+    LoadSuspect out;
+    // 1) un plugin commence et jamais fini : c'est lui (le dernier, si plusieurs)
+    for (int i = lines.size() - 1; i >= 0; --i)
+    {
+        if (lines[i].what != "loading")
+            continue;
+        bool finished = false;
+        for (int j = i + 1; j < lines.size(); ++j)
+            finished |= lines[j].what == "done" && lines[j].slot == lines[i].slot;
+        if (! finished)
+        {
+            out = { lines[i].slot, lines[i].name, lines[i].file, true };
+            return out;
+        }
+    }
+    // 2) sinon le dernier ouvert juste avant le plantage (ses taches de fond demarrent a l'ouverture)
+    for (int i = lines.size() - 1; i >= 0; --i)
+        if (lines[i].what == "done")
+        {
+            const qint64 age = crashMs - lines[i].ms;
+            if (age >= -1000 && age <= graceMs)
+                out = { lines[i].slot, lines[i].name, lines[i].file, false };
+            break;
+        }
+    return out;
+}
+
+void markLoadCrash (const QString& name)
+{
+    if (name.isEmpty())
+        return;
+    QVariantMap bad = QSettings().value ("plugins/badLoads").toMap();
+    bad.insert (name, QDateTime::currentDateTime().toString ("dd/MM/yyyy HH:mm"));
+    QSettings().setValue ("plugins/badLoads", bad);
+}
+
+QString loadCrashDate (const QString& name)
+{
+    return QSettings().value ("plugins/badLoads").toMap().value (name).toString();
+}
+
+void forgetLoadCrash (const QString& name)
+{
+    QVariantMap bad = QSettings().value ("plugins/badLoads").toMap();
+    bad.remove (name);
+    QSettings().setValue ("plugins/badLoads", bad);
 }
 
 // --- RC4b3 : plugins qui ne s'ouvrent pas ------------------------------------------------------------

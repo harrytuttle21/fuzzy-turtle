@@ -1084,9 +1084,17 @@ QWidget* MainWindow::prefPlugins()
         int count = 0;
         for (const auto& p : plugins::load())
         {
+            // RC5e3 : ⚠ aussi pour un plugin qui a fait planter le moteur pendant son chargement
+            QStringList marks;
+            if (bad.contains (p.name))
+                marks << QString::fromUtf8 ("⚠ ") + tr ("Window crashed");
+            const QString loadCrash = plugins::loadCrashDate (p.name);
+            if (! loadCrash.isEmpty())
+                marks << QString::fromUtf8 ("⚠ ") + tr ("Crashed while loading (%1)").arg (loadCrash);
             auto* item = new QTreeWidgetItem ({ p.name, p.format == "AudioUnit" ? "AU" : p.format, p.maker,
-                                                p.instrument ? tr ("Instrument") : tr ("Effect"),
-                                                bad.contains (p.name) ? QString::fromUtf8 ("⚠ ") + tr ("Window crashed") : QString() });
+                                                p.instrument ? tr ("Instrument") : tr ("Effect"), marks.join (" — ") });
+            if (! loadCrash.isEmpty())
+                item->setData (0, Qt::UserRole + 2, p.name);   // « Clear Warning »
             item->setFlags (item->flags() | Qt::ItemIsUserCheckable);
             item->setCheckState (0, off.contains (p.key()) ? Qt::Unchecked : Qt::Checked);
             item->setData (0, Qt::UserRole, p.key());
@@ -1165,6 +1173,27 @@ QWidget* MainWindow::prefPlugins()
     tryAgain->setToolTip (tr ("Choose a plugin marked \342\233\224 in the list: it is checked again"));
     tryAgain->setEnabled (false);
     checkRow->addWidget (tryAgain);
+    // RC5e3 : efface le ⚠ « Crashed while loading » (simple avertissement : le plugin se charge quand meme)
+    auto* clearWarning = new QPushButton (tr ("Clear Warning"));
+    clearWarning->setObjectName ("clearLoadWarning");
+    clearWarning->setToolTip (tr ("Choose a plugin marked \342\232\240 Crashed while loading: the warning goes away"));
+    clearWarning->setEnabled (false);
+    checkRow->addWidget (clearWarning);
+    const auto warnedName = [list]
+    {
+        const auto chosen = list->selectedItems();
+        return chosen.isEmpty() ? QString() : chosen.first()->data (0, Qt::UserRole + 2).toString();
+    };
+    connect (clearWarning, &QPushButton::clicked, page, [warnedName, fill, clearWarning]
+    {
+        const QString name = warnedName();
+        if (name.isEmpty())
+            return;
+        plugins::forgetLoadCrash (name);
+        fill();
+        clearWarning->setEnabled (false);
+    });
+    connect (list, &QTreeWidget::itemSelectionChanged, page, [clearWarning, warnedName] { clearWarning->setEnabled (! warnedName().isEmpty()); });
     const auto crashedId = [list]
     {
         const auto chosen = list->selectedItems();
