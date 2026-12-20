@@ -50,6 +50,8 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     transport->setMetronome (settings.value ("metronome", true).toBool());
     transport->setMetronomeVolume (settings.value ("metronomeVolume", 90).toInt());
     state.octave = settings.value ("octave", 3).toInt();
+    pcOctaveSeparate = settings.value ("keyboard/pcOctaveSeparate", false).toBool();   // A2b
+    state.pcOctave = settings.value ("pcOctave", state.octave.load()).toInt();
     for (int g = 0; g < kGroups; ++g)
         state.groupVolume[(size_t) g] = settings.value (QString ("volume/%1").arg (groupName (g)), 100).toInt();
     state.masterVolume = settings.value ("volume/master", 100).toInt();
@@ -1933,6 +1935,34 @@ void MainWindow::setOctave (int octave)
     statusBar()->showMessage (tr ("Octave %1").arg (state.octave.load()), 800);
 }
 
+void MainWindow::setPcOctave (int octave)
+{
+    // A2b : touches de l'ordinateur sur leur propre octave (reglage « Separate ») : gardee par groupe, comme l'autre
+    if (! pcOctaveSeparate)
+    {
+        setOctave (octave);
+        return;
+    }
+    state.pcOctave = qBound (0, octave, 7);
+    storeGroupKey();
+    QSettings().setValue ("pcOctave", state.pcOctave.load());
+    refreshAll();
+    statusBar()->showMessage (tr ("Computer keys: octave %1").arg (state.pcOctave.load()), 800);
+}
+
+void MainWindow::setPcOctaveSeparate (bool on)
+{
+    pcOctaveSeparate = on;
+    QSettings().setValue ("keyboard/pcOctaveSeparate", on);
+    if (on)                                          // au depart : la meme octave que la Maschine, dans chaque groupe
+    {
+        state.pcOctave = state.octave.load();
+        for (auto& k : state.groupKey)
+            k.pcOctave = k.octave;
+    }
+    refreshAll();
+}
+
 void MainWindow::refreshAll()
 {
     refreshArpPanel();                               // V6p : le motif du groupe choisi
@@ -1988,8 +2018,9 @@ void MainWindow::refreshAll()
     }
     pads->setLoops (padLoopKinds());                 // V6y9 : LOOP / SP
     piano->setColor (c);
-    piano->setBaseNote (12 * (state.octave + 1));
-    octaveLabel->setText (tr ("Octave %1   Velocity %2").arg (state.octave.load()).arg (state.velocity.load()));
+    piano->setBaseNote (12 * (keysOctave() + 1));    // A2b : l'octave des touches de l'ordinateur
+    octaveLabel->setText (pcOctaveSeparate ? tr ("Keys octave %1 (Maschine %2)   Velocity %3").arg (keysOctave()).arg (state.octave.load()).arg (state.velocity.load())
+                                           : tr ("Octave %1   Velocity %2").arg (state.octave.load()).arg (state.velocity.load()));
     if (octaveSpin)
     {
         const QSignalBlocker b1 (octaveSpin), b2 (velocitySpin);
@@ -2477,7 +2508,7 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
     const KeyLayout& lay = layoutBox->currentText() == "QWERTY" ? kQwerty : kAzerty;
     if (c == lay.octDown || c == lay.octUp)
     {
-        setOctave (state.octave + (c == lay.octUp ? 1 : -1));
+        setPcOctave (keysOctave() + (c == lay.octUp ? 1 : -1));   // A2b : Linked = setOctave
         return true;
     }
     if (c == lay.velDown || c == lay.velUp)
@@ -2489,7 +2520,7 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
     const char* pos = c ? std::strchr (lay.notes, c) : nullptr;
     if (! pos)
         return false;
-    const int note = qBound (0, 12 * (state.octave + 1) + int (pos - lay.notes), 127);
+    const int note = qBound (0, 12 * (keysOctave() + 1) + int (pos - lay.notes), 127);   // A2b
     keyNotes.insert (e->key(), note);
     playKey (note, state.velocity, true);
     piano->setHeld (note, true);
@@ -2508,7 +2539,7 @@ void MainWindow::updateKeyLabels()
     {
         QMap<int, QString> byNote;
         for (auto it = labels.begin(); it != labels.end(); ++it)
-            byNote.insert (12 * (state.octave + 1) + it.key(), it.value());
+            byNote.insert (12 * (keysOctave() + 1) + it.key(), it.value());   // A2b
         keyboardView->setKeyLabels (byNote);
     }
 }

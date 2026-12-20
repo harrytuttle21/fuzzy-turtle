@@ -82,6 +82,8 @@ void MainWindow::newProject()
     state.clearFx();                                 // nouveau projet : sans effets (V5b)
     state.multi.clear();                             // V6j1 : nouveau projet : pas de pistes dans le Multi
     state.soloAll = false;                           // V6j1 : ni « Solo affects all »
+    if (muteSoloRule() != "keep")                    // A2b : nouveau projet : Mute / Solo remis a zero (sauf Keep)
+        state.clearMuteSolo();
     syncSamples();
     syncClips (true);                                // V6j1 : le moteur libere les blocs de l'ancien projet
     if (multiView)
@@ -101,6 +103,42 @@ void MainWindow::newProject()
     clearHistory();
     QSettings().remove ("lastProject");
     projectChanged();
+}
+
+QString MainWindow::muteSoloRule()
+{
+    const QString r = QSettings().value ("project/muteSolo", "reset").toString();
+    return r == "keep" || r == "save" ? r : QString ("reset");
+}
+
+MainWindow::MuteSolo MainWindow::muteSoloNow() const
+{
+    MuteSolo m;
+    for (size_t i = 0; i < m.groupMute.size(); ++i)
+    {
+        m.groupMute[i] = state.groupMute[i];
+        m.groupSolo[i] = state.groupSolo[i];
+    }
+    for (size_t i = 0; i < m.soundMute.size(); ++i)
+    {
+        m.soundMute[i] = state.soundMute[i];
+        m.soundSolo[i] = state.soundSolo[i];
+    }
+    return m;
+}
+
+void MainWindow::restoreMuteSolo (const MuteSolo& m)
+{
+    for (size_t i = 0; i < m.groupMute.size(); ++i)
+    {
+        state.groupMute[i] = m.groupMute[i];
+        state.groupSolo[i] = m.groupSolo[i];
+    }
+    for (size_t i = 0; i < m.soundMute.size(); ++i)
+    {
+        state.soundMute[i] = m.soundMute[i];
+        state.soundSolo[i] = m.soundSolo[i];
+    }
 }
 
 void MainWindow::openProject()
@@ -133,7 +171,14 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     loopsBeforeProject();                            // V6y11 : couper les boucles, ou les garder
     project = loaded;
     int bpm = 120;
+    const MuteSolo before = muteSoloNow();          // A2b : pour « Keep »
     project.toApp (sequencer, state, bpm);
+    const QString rule = muteSoloRule();             // A2b : Reset (defaut) / Keep / Save with the project
+    if (rule == "keep")
+        restoreMuteSolo (before);
+    else if (rule == "reset" || ! state.muteSoloInProject)
+        state.clearMuteSolo();
+    refreshMuteSolo();
     groupSound.fill (0);                             // V6y4 : memoire des sons par groupe : projet neuf
     applyProjectKeys();                              // lot 6b : tonalite des groupes (ou l'actuelle)
     bpmBox->setValue (bpm);

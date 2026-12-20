@@ -190,6 +190,7 @@ struct State
     std::atomic<int> group { 0 };     // 0-15
     std::atomic<int> sound { 5 };     // son joue au clavier (1-16)
     std::atomic<int> octave { 3 };    // clavier : C3 en bas
+    std::atomic<int> pcOctave { 3 };  // A2b : octave des touches de l'ordinateur quand elle est separee (reglage)
     std::atomic<int> velocity { 100 };
     std::array<std::atomic<int>, kGroups> groupVolume;   // mixeur, 0-127 (100 = normal)
     std::array<std::atomic<int>, kGroups> groupPan;
@@ -199,7 +200,7 @@ struct State
     // lot 6b (09/12) : tonalite de chaque groupe (root 0-11, gamme : index de l'onglet Keyboard, octave
     // 0-7), et groupes lies (LINK, comme le pilote) : changer la tonalite d'un groupe lie change tous
     // les groupes lies. Dans le projet : cle de groupe « key », cle « linked » (les memes que le pilote).
-    struct GroupKey { int root = 0; int scale = 2; int octave = 3; };
+    struct GroupKey { int root = 0; int scale = 2; int octave = 3; int pcOctave = -1; };   // A2b : -1 = comme octave
     std::array<GroupKey, kGroups> groupKey {};
     // RC4b4 : fiche du projet (BPM, tonalite : ceux du projet) : accords par partie, point important, notes
     struct ProjectNotes
@@ -266,6 +267,14 @@ struct State
     std::array<QString, kGroups> groupLabel {};   // nom du groupe (8 lettres max, comme la Maschine)
     std::array<SoundArp, kGroups * 16> soundArp {};   // V6s : arpege de chaque son (projet)
     std::array<std::atomic<bool>, kGroups * 16> soundMute {}, soundSolo {};   // groupe * 16 + son - 1
+    bool muteSoloInProject = false;                  // A2b : le projet lu avait ses Mute / Solo (cle « mute_solo »)
+    void clearMuteSolo()                             // A2b : plus aucun Mute / Solo de groupe ni de son
+    {
+        for (auto& b : groupMute) b = false;
+        for (auto& b : groupSolo) b = false;
+        for (auto& b : soundMute) b = false;
+        for (auto& b : soundSolo) b = false;
+    }
 
     // V6i : « Solo affects all » (projet) : un solo n'importe ou (groupe, son, piste du Multi)
     // fait taire tout ce qui n'est pas en solo. multiSolo : une piste du Multi est en solo (tenu a

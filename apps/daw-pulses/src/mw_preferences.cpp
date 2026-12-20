@@ -102,6 +102,31 @@ QWidget* MainWindow::prefGeneral()
                          "Smooth looks best, Light uses the least computer power."));
     connect (fps, &QComboBox::activated, page, [this, fps] { setPlayheadFps (fps->currentData().toInt()); });
     form->addRow (tr ("Playhead line"), fps);
+    // A2b : Mute / Solo des groupes et des sons quand on change de projet
+    auto* muteSolo = new QComboBox;
+    muteSolo->setObjectName ("muteSoloRule");
+    muteSolo->setMinimumWidth (200);
+    muteSolo->addItem (tr ("Reset"), "reset");
+    muteSolo->addItem (tr ("Keep"), "keep");
+    muteSolo->addItem (tr ("Save with the project"), "save");
+    muteSolo->setCurrentIndex (std::max (0, muteSolo->findData (muteSoloRule())));
+    muteSolo->setToolTip (tr ("Mute and Solo of the groups and sounds when you open or create a project.\n"
+                              "Reset: all off. Keep: they stay as they are. Save with the project: each project keeps its own\n"
+                              "(saved with it; a project saved without them opens with all off)."));
+    connect (muteSolo, &QComboBox::activated, page, [muteSolo] { QSettings().setValue ("project/muteSolo", muteSolo->currentData().toString()); });
+    form->addRow (tr ("Mute / Solo when changing project"), muteSolo);
+    // A2b : octave des touches de l'ordinateur (keyswitches de Kontakt pendant que la Maschine joue ailleurs...)
+    auto* keysOct = new QComboBox;
+    keysOct->setObjectName ("pcOctaveSeparate");
+    keysOct->setMinimumWidth (200);
+    keysOct->addItem (tr ("Linked to the Maschine"), false);
+    keysOct->addItem (tr ("Separate"), true);
+    keysOct->setCurrentIndex (pcOctaveSeparate ? 1 : 0);
+    keysOct->setToolTip (tr ("Octave of the computer keys (W / X, QWERTY: Z / X).\n"
+                             "Linked: one octave for the computer keys, the Maschine and the Keyboard tab.\n"
+                             "Separate: the computer keys keep their own octave, for each group (saved with the project)."));
+    connect (keysOct, &QComboBox::activated, page, [this, keysOct] { setPcOctaveSeparate (keysOct->currentData().toBool()); });
+    form->addRow (tr ("Computer keys octave"), keysOct);
     // Vue Scenes par defaut
     auto* scenes = new QComboBox;
     scenes->addItems ({ tr ("Grid (Maschine style)"), tr ("Advanced View (table)") });

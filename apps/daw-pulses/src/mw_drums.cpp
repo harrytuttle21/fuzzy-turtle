@@ -145,10 +145,10 @@ QWidget* MainWindow::buildDrums()
     drumsView->setAll (drumsAll->isChecked());
     drumsView->showRoles = [this] { return state.groupPads[(size_t) state.group].roles; };
     // Drums 1a (choix B1a) : au-dessus des noms : roles (01 Kick...) montres ou non, pour ce groupe (projet)
-    drumsRolesButton = new QPushButton (tr ("Roles"), drumsView);
+    drumsRolesButton = new QPushButton (tr ("Drums Roles"), drumsView);   // A2b (20/12) : avant « Roles »
     drumsRolesButton->setCheckable (true);
     drumsRolesButton->setFocusPolicy (Qt::NoFocus);
-    drumsRolesButton->setGeometry (6, 2, 70, 22);
+    drumsRolesButton->setGeometry (6, 2, 100, 22);
     drumsRolesButton->setStyleSheet ("QPushButton { padding: 0 6px; font-size: 11px; }");
     drumsRolesButton->setToolTip (tr ("Show the drum roles (01 Kick, 02 Snare...) for this group; off: the sound names (a grid of samples)"));
     connect (drumsRolesButton, &QPushButton::toggled, this, [this] (bool on)

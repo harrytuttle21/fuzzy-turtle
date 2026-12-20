@@ -297,6 +297,21 @@ private:
     double playPos() const;                          // ligne + fraction ; -1 : pas de lecture
     void playFrameTick();
     void playFrameAt (double pos);                   // A2 : barre fine et pages en avance pour cette position
+    // A2b : Mute / Solo des groupes et des sons au changement de projet : Settings > General (QSettings project/muteSolo) :
+    // "reset" (defaut) remis a zero, "keep" gardes (avant l'A2b), "save" enregistres avec le projet (cle « mute_solo »)
+    struct MuteSolo
+    {
+        std::array<bool, session::kGroups> groupMute {}, groupSolo {};
+        std::array<bool, session::kGroups * 16> soundMute {}, soundSolo {};
+    };
+    static QString muteSoloRule();
+    // A2b : Settings > General > « Computer keys octave » : Linked (defaut, comme avant) / Separate (gardee par groupe)
+    bool pcOctaveSeparate = false;
+    int keysOctave() const { return pcOctaveSeparate ? state.pcOctave.load() : state.octave.load(); }
+    void setPcOctave (int octave);
+    void setPcOctaveSeparate (bool on);
+    MuteSolo muteSoloNow() const;
+    void restoreMuteSolo (const MuteSolo& m);
     // A2 : Settings > Layout > Playhead line : 60 (Smooth), 30 (Normal, defaut), 15 (Light) images/s (QSettings view/playheadFps)
     static int playheadFps();
     void setPlayheadFps (int fps);

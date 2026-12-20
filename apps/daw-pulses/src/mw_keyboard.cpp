@@ -384,7 +384,7 @@ void MainWindow::storeGroupKey()
 {
     if (loadingKey)
         return;
-    const session::State::GroupKey k { keySettings.root, keySettings.scale, state.octave.load() };
+    const session::State::GroupKey k { keySettings.root, keySettings.scale, state.octave.load(), state.pcOctave.load() };
     const int g = state.group;
     for (int i = 0; i < kGroups; ++i)
         if (i == g || (state.keyLinked[(size_t) g] && state.keyLinked[(size_t) i]))
@@ -434,6 +434,7 @@ void MainWindow::loadGroupKey()
     keySettings.root = k.root;
     keySettings.scale = k.scale;
     state.octave = k.octave;
+    state.pcOctave = k.pcOctave >= 0 ? k.pcOctave : k.octave;   // A2b
     applyGroupPads();                                // RC4b2c
     if (rootCombo)
     {
@@ -456,7 +457,7 @@ void MainWindow::applyProjectKeys()
 {
     if (! state.keysInProject)                       // ancien projet, nouveau projet : la tonalite actuelle
     {                                                // pour tous les groupes, tous lies (rien ne change a l'ecoute)
-        const session::State::GroupKey k { keySettings.root, keySettings.scale, state.octave.load() };
+        const session::State::GroupKey k { keySettings.root, keySettings.scale, state.octave.load(), state.pcOctave.load() };
         state.groupKey.fill (k);
         state.keyLinked.fill (true);
     }

@@ -323,6 +323,8 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             QJsonObject kd { { "root", k.root }, { "octave", k.octave }, { "bank_idx", bank }, { "type_idx", type } };
             if (k.scale < 0)
                 kd["app_scale"] = k.scale;
+            if (k.pcOctave >= 0 && k.pcOctave != k.octave)
+                kd["pc_octave"] = k.pcOctave;          // A2b : octave des touches de l'ordinateur (cle de l'appli)
             gd["key"] = kd;
             session::State::GroupPads p = state.groupPads[(size_t) g];
             const bool roles = std::exchange (p.roles, true);   // Drums 1a : a part (le pilote garde les cles qu'il ne connait pas)
@@ -535,6 +537,21 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
         d["swing"] = state.swing.load();             // meme cle que le pilote
     if (state.soloAll.load() || d.contains ("solo_all"))
         d["solo_all"] = state.soloAll.load();        // V6i : solo commun pads / Multi
+    // A2b : Settings > General > « Mute / Solo when changing project » = Save with the project : les Mute / Solo
+    // des groupes et des sons (numeros allumes ; son = groupe * 16 + son - 1) ; cle propre a l'appli
+    if (QSettings().value ("project/muteSolo", "reset").toString() == "save" || d.contains ("mute_solo"))
+    {
+        auto on = [] (const auto& flags)
+        {
+            QJsonArray a;
+            for (size_t i = 0; i < flags.size(); ++i)
+                if (flags[i])
+                    a.append ((int) i);
+            return a;
+        };
+        d["mute_solo"] = QJsonObject { { "group_mute", on (state.groupMute) }, { "group_solo", on (state.groupSolo) },
+                                       { "sound_mute", on (state.soundMute) }, { "sound_solo", on (state.soundSolo) } };
+    }
     // Toutes les songs (versions) : cle de l'app (le pilote joue « arrangement » = la song choisie)
     const auto songs = sequencer.allSongs();
     if (songs.size() > 1 || d.contains ("songs"))
@@ -697,6 +714,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             session::State::GroupKey& k = state.groupKey[(size_t) g];
             k.root = std::clamp (kd["root"].toInt (0), 0, 11);
             k.octave = std::clamp (kd["octave"].toInt (3), 0, 7);
+            k.pcOctave = kd.contains ("pc_octave") ? std::clamp (kd["pc_octave"].toInt (3), 0, 7) : -1;   // A2b
             k.scale = bankToScale (kd["bank_idx"].toInt (0), kd["type_idx"].toInt (2));
             if (kd.contains ("app_scale") && kd["app_scale"].toInt (0) < 0)
                 k.scale = kd["app_scale"].toInt();
@@ -844,6 +862,22 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
     sequencer.setSongMode (data["song_mode"].toBool (false));
     state.swing = std::clamp (data["swing"].toInt (0), 0, 100);
     state.soloAll = data["solo_all"].toBool (false);   // V6i
+    state.muteSoloInProject = data.contains ("mute_solo");   // A2b : appliques ou non par MainWindow (reglage)
+    if (state.muteSoloInProject)
+    {
+        state.clearMuteSolo();
+        const QJsonObject ms = data["mute_solo"].toObject();
+        auto read = [&ms] (const char* name, auto& flags)
+        {
+            for (const QJsonValue& v : ms[name].toArray())
+                if (const int i = v.toInt (-1); i >= 0 && i < (int) flags.size())
+                    flags[(size_t) i] = true;
+        };
+        read ("group_mute", state.groupMute);
+        read ("group_solo", state.groupSolo);
+        read ("sound_mute", state.soundMute);
+        read ("sound_solo", state.soundSolo);
+    }
     sequencer.setSongLoopRange (data["song_loop_from"].toInt (-1), data["song_loop_to"].toInt (-1));
     // Plusieurs songs : la choisie vient d'« arrangement » (peut-etre modifiee par la Maschine)
     if (data.contains ("songs"))
