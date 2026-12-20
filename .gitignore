@@ -83,3 +83,7 @@ build/
 
 # Morceaux du pilote : sur le Mac seulement (RC4b2f)
 prototypes/maschine-hid/projects/
+
+# Swift Package Manager
+.build/
+.swiftpm/
