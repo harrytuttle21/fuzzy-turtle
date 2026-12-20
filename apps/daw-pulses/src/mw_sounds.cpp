@@ -606,6 +606,12 @@ void MainWindow::soundKnob (int index, int delta)
     // 5 ligne du curseur, 6 note de la case, 7 velocite de la case, 8 longueur du pattern
     // (Shift + 5 : gamme, Shift + 6 : tonique, pour le clavier)
     index -= 1;                                      // la bibliotheque numerote les encodeurs de 1 a 8
+    if (knobCountOn && index == 0)                   // A1 : FUZZY_KNOB_COUNT=1 : un tour exact de l'encodeur 1 = son nombre de crans
+    {                                                // (l'encodeur 1 ne regle rien ; Shift + encodeur 1 : remise a zero)
+        knobCount = maschineShift ? 0 : knobCount + delta;
+        toast (QString ("KNOB 1 COUNT: %1").arg (knobCount));
+        return;
+    }
     if (nameKnob (index, delta) || fileKnob (index, delta) || notesKnob (index, delta) || mixerKnob (index, delta) || gridKnob (index, delta) || trackerKnob (index, delta)
         || browserKnob (index, delta) || pluginKnob (index, delta) || paramsKnob (index, delta) || drumsKnob (index, delta))   // Drums 1a : encodeur 1 ; RC6a : encodeurs 5 et 6 du BROWSER ; RC6b : PLUG-IN   // RC4a : un nom est en cours de reglage ; RC4b2e : FILE
         return;
@@ -638,7 +644,7 @@ void MainWindow::soundKnob (int index, int delta)
     {
         static const char* names[] { "VOLUME", "PAN", "PITCH", "CUTOFF" };
         auto& target = index == 0 ? state.soundVolume[i] : index == 1 ? state.soundPan[i] : index == 2 ? state.soundPitch[i] : state.soundCutoff[i];
-        const int units = valueKnobUnits (index, delta, index == 2);   // Drums 1b : un tour = toute la plage
+        const int units = valueKnobUnits (index, delta, index == 2);   // A1 : ~2 tours = toute la plage (Encoder speed)
         if (! units)
             return;
         target = std::clamp (target + units, index == 2 ? 40 : 0, index == 2 ? 88 : 127);

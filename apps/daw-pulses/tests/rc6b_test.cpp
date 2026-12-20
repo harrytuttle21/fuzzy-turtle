@@ -44,7 +44,7 @@ FT_TEST_MAIN ("rc6b_test", {
 
     ft::section ("2. Encodeurs 1-4 : Volume, Pan, Pitch, Cutoff, comme ailleurs (choix 2b)");
     const int v1 = w->state.soundVolume[idx (1)];
-    w->soundKnob (1, -10 * 8);
+    w->soundKnob (1, -10 * 16);                     // A1 : 16 crans par unite (Drums 1b : 8)
     ft::check (w->state.soundVolume[idx (1)] == v1 - 10, "encodeur 1 : volume du son 1");
 
     ft::section ("3. SELECT + pads : plusieurs sons (choix 1a)");
@@ -55,7 +55,7 @@ FT_TEST_MAIN ("rc6b_test", {
     ft::check (w->pads->selection() == QList<int> { 5, 6 }, "la meme selection (cadre orange) que sur l'ordinateur");
     ft::check (fake.hits().empty(), "SELECT + pad ne joue rien");
     w->state.soundVolume[idx (6)] = 80;
-    w->soundKnob (1, 3 * 8);
+    w->soundKnob (1, 3 * 16);
     ft::check (w->state.soundVolume[idx (5)] == w->state.soundVolume[idx (5)] && w->state.soundVolume[idx (5)] == w->state.soundVolume[idx (6)],
                QString ("encodeur 1 : les deux prennent la valeur du premier, modifiee : %1 / %2").arg (w->state.soundVolume[idx (5)].load()).arg (w->state.soundVolume[idx (6)].load()));
 

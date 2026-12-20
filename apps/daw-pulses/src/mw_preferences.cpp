@@ -1040,10 +1040,32 @@ QWidget* MainWindow::prefHardware()
     form->addRow (tr ("Pad sensitivity"), curve);
     form->addRow (tr ("Minimum velocity"), minVel);
     form->addRow (tr ("Button lights"), bright);
+    // A1 : vitesse des encodeurs (reglage de l'ordinateur, appli seulement ; le MIXER garde sa vitesse)
+    const QStringList tips { tr ("Volume, Pan, Pitch and Cutoff of the sound (normal screen and PLUG-IN).\n"
+                                 "Normal: the whole range in about 2 turns (Pitch: 40 steps per semitone).\n"
+                                 "Slow: twice slower. Fast: twice faster (like before).\nShift + encoder: 4 times finer (Pitch: 2 times).\n"
+                                 "The MIXER keeps its own speed. The Maschine driver alone (mk3_live.py) does not use this."),
+                             tr ("Plugin parameters on the PARAMS page (EDIT).\n"
+                                 "Normal: the whole range in half a turn. Slow: one turn (like before). Fast: a quarter of a turn.\n"
+                                 "Shift + encoder: 5 times finer. Parameters with steps move one step at a time."),
+                           };
+    for (int which = 0; which < 2; ++which)
+    {
+        auto* speed = new QComboBox;
+        speed->setObjectName (which == 0 ? "soundEncoderSpeed" : "editEncoderSpeed");
+        speed->addItems ({ tr ("Slow"), tr ("Normal"), tr ("Fast") });
+        speed->setMinimumWidth (120);
+        speed->setCurrentIndex (encoderSpeed (which));
+        speed->setToolTip (tips[which]);
+        connect (speed, &QComboBox::activated, page, [this, which] (int i) { setEncoderSpeed (which, i); });
+        form->addRow (which == 0 ? tr ("Encoder speed (sound)") : tr ("Encoder speed (Edit / PARAMS)"), speed);
+    }
     auto* hint = new QLabel (tr ("Minimum velocity: even a very soft hit plays at least this loud.\n"
                                  "Button lights: the one-color buttons and the buttons above the screens "
                                  "(pad colors keep their own levels).\n"
-                                 "The Maschine driver alone (mk3_live.py) uses the same settings at its next start."));
+                                 "The Maschine driver alone (mk3_live.py) uses the same settings at its next start.\n"
+                                 "Encoder speed: this app only (Volume, Pan, Pitch, Cutoff and PARAMS; the MIXER keeps its speed). "
+                                 "Shift + encoder: finer."));
     hint->setObjectName ("hint");
     hint->setWordWrap (true);
     col->addWidget (hint);

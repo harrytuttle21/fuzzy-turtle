@@ -20,6 +20,7 @@ public:
 
     void setPlayRow (int row) { playRow = row; update(); }
     void setPlaying (bool p) { playing = p; update(); }
+    void setFollow (bool on);                        // A1 : Follow Off : la page ne suit plus la lecture
     int selectedRow() const { return selRow; }
     int selectedTrack() const { return selTrack; }
     QList<QPoint> selection() const;                 // notes choisies (x = piste, y = ligne)
@@ -78,5 +79,5 @@ private:
     const seq::Sequencer& sequencer;
     const session::State& state;
     int playRow = 0, selRow = 0, selTrack = 0, scroll = 0;
-    bool playing = false;
+    bool playing = false, follow = true;
 };

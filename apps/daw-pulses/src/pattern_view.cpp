@@ -37,9 +37,20 @@ int PatternView::firstRow (int length) const
 {
     if (length <= visibleRows())
         return 0;
-    if (playing)                                     // en lecture : la page suit la tete de lecture
+    if (playing && follow)                           // en lecture : la page suit la tete de lecture (A1 : sauf Follow Off)
         return (playRow % length) / visibleRows() * visibleRows();
     return std::clamp (scroll, 0, length - visibleRows());
+}
+
+void PatternView::setFollow (bool on)
+{
+    if (on == follow)
+        return;
+    const int length = sequencer.patternLength (state.group);
+    if (! on && playing && length > visibleRows())   // A1 : Follow Off en lecture : la page reste ou elle est
+        scroll = firstRow (length);
+    follow = on;
+    update();
 }
 
 void PatternView::paintEvent (QPaintEvent*)
@@ -407,7 +418,7 @@ void PatternView::dropEvent (QDropEvent* e)
 void PatternView::wheelEvent (QWheelEvent* e)
 {
     const int length = sequencer.patternLength (state.group);
-    if (length <= visibleRows() || playing)
+    if (length <= visibleRows() || (playing && follow))   // A1 : Follow Off : la molette marche aussi en lecture
         return;
     scroll = std::clamp (scroll + (e->angleDelta().y() < 0 ? visibleRows() : -visibleRows()), 0, length - visibleRows());
     update();

@@ -1068,7 +1068,17 @@ private:
     // (8 crans par unite, Shift : 24) ; Pitch : 20 crans par demi-ton (Shift : 40). Ecran normal, PLUG-IN, MIXER.
     std::array<int, 8> knobAcc {};
     int knobUnits (int index, int delta, int counts);   // crans -> unites (le reste est garde pour le tour suivant)
-    int valueKnobUnits (int index, int delta, bool pitch) { return knobUnits (index, delta, (pitch ? 20 : 8) * (maschineShift ? (pitch ? 2 : 3) : 1)); }
+    // A1 : son (ecran normal, PLUG-IN) : 16 crans par unite (~2 tours), Shift 4 fois plus fin ; Pitch : 40 crans par
+    // demi-ton (Shift : 80) ; reglage Encoder speed (Slow : x2, Fast : / 2). MIXER : vitesse de la Drums 1b (choix du 20/12).
+    int valueKnobUnits (int index, int delta, bool pitch);
+    int mixerKnobUnits (int index, int delta) { return knobUnits (index, delta, 8 * (maschineShift ? 3 : 1)); }
+    // A1 : Settings > Hardware > Encoder speed : 0 Slow, 1 Normal, 2 Fast (QSettings maschine/soundEncoderSpeed, editEncoderSpeed)
+    std::array<int, 2> encSpeed { -1, -1 };          // 0 : son, 1 : Edit / PARAMS ; -1 : pas encore lu
+    int encoderSpeed (int which);
+    void setEncoderSpeed (int which, int speed);
+    float paramsStep();                              // A1 : part de la plage par cran brut (Edit / PARAMS continus)
+    bool knobCountOn = false;                        // A1 : FUZZY_KNOB_COUNT=1 : mesure des crans par tour (encodeur 1)
+    int knobCount = 0;
     QPushButton* drumsRolesButton = nullptr;
     // Drums 1b : cadenas de l'onglet Drums (souris seulement, choix V1a ; QSettings drums/edit) et clic droit
     QPushButton* drumsEditButton = nullptr;

@@ -70,7 +70,7 @@ bool MainWindow::mixerKnob (int index, int delta)
         return fxKnob (index, delta);
     if (auto* v = mixerValue (index))
     {
-        const int units = valueKnobUnits (index, delta, false);   // Drums 1b : un tour = toute la plage
+        const int units = mixerKnobUnits (index, delta);   // Drums 1b : un tour = toute la plage (A1 : inchange, choix du 20/12)
         if (! units)
             return true;
         *v = std::clamp (v->load() + units, 0, 127);

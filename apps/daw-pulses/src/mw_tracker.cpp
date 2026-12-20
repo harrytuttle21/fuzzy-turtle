@@ -89,6 +89,7 @@ QWidget* MainWindow::buildTracker()
     viewFollow = followSetting();                    // RC5d1 : un seul Follow (Tracker et Song) ; Drums 1b : bouton FOLLOW du haut
     tracker->setEditMode (trackerEditButton->isChecked());
     tracker->setFollow (viewFollow);
+    patternView->setFollow (viewFollow);             // A1 : vue Pattern (Follow Off : pas de defilement)
     connect (trackerEditButton, &QPushButton::toggled, this, [this] (bool on)
     {
         tracker->setEditMode (on);
@@ -388,6 +389,8 @@ void MainWindow::setViewFollow (bool on)
         }
     if (tracker)
         tracker->setFollow (on);
+    if (patternView)
+        patternView->setFollow (on);                 // A1 : vue Pattern
     if (songView)
     {
         songView->follow = on;

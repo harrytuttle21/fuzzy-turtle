@@ -56,7 +56,7 @@ FT_TEST_MAIN ("v6z1_test", {
     w->soundKnob (1, 13);
     ft::wait (50);
     auto sets = fake.only ("/fuzzy/proto/params/set");
-    ft::check (! sets.empty() && sets.back().arg (3) == 0 && std::abs (sets.back().args.value (4).toDouble() - (0.5 + 13.0 / 1000)) < 0.001, "encodeur 1 : P1 plus haut");
+    ft::check (! sets.empty() && sets.back().arg (3) == 0 && std::abs (sets.back().args.value (4).toDouble() - (0.5 + 13.0 / 500)) < 0.001, "encodeur 1 : P1 plus haut (A1 : un demi-tour = toute la plage)");
     w->soundKnob (2, 12);
     ft::wait (50);
     sets = fake.only ("/fuzzy/proto/params/set");

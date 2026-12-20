@@ -1289,7 +1289,7 @@ QWidget* MainWindow::buildTransportBar()
     row->setSpacing (6);
 
     auto* restart = new QPushButton (QStringLiteral ("⏮"));                  // retour au debut
-    restart->setToolTip (tr ("Restart from the beginning (Maschine: RESTART)"));
+    restart->setToolTip (tr ("Restart from the beginning, or from the start of the loop zone\nwhen Loop is on in the Song (Maschine: RESTART)"));
     connect (restart, &QPushButton::clicked, this, [this] { restartPressed(); });
     playButton = new QPushButton (QStringLiteral ("▶"));                    // lecture / pause
     playButton->setCheckable (true);
@@ -3653,7 +3653,14 @@ bool MainWindow::refusePlay()
 void MainWindow::restartPressed()
 {
     if (sequencer.songMode() && ! sequencer.song().empty())
-        sequencer.songSeekRow (0);                   // Song : le curseur revient au debut
+    {                                                // Song : le curseur revient au debut
+        int la = -1, lb = -1;                        // A1 : Loop allume et zone de boucle : son debut
+        sequencer.songLoopRange (la, lb);
+        if (sequencer.songLoop() && la >= 0 && lb >= la && lb < (int) sequencer.song().size())
+            sequencer.songStartFrom (la);
+        else
+            sequencer.songSeekRow (0);
+    }
     transport->restart();
     songView->update();
 }

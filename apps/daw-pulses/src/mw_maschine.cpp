@@ -277,6 +277,15 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         paramsHeld (name, down);
         return;
     }
+    if (name == "settings")                          // A1 (choix 3b) : en attendant les pages de l'A4 : Settings > Hardware
+    {                                                // sur l'ordinateur (ouvert apres le retour : fenetre modale)
+        if (down)
+        {
+            toast ("SETTINGS: SEE THE COMPUTER");
+            QTimer::singleShot (0, this, [this] { openSettings (4); });
+        }
+        return;
+    }
     if (name == "macro")                             // Drums 1 (choix 8a) : MACRO : la boite a rythmes (2e appui : sortie)
     {
         if (down)
@@ -573,7 +582,8 @@ int MainWindow::stepPage() const
     const int pages = (length + 15) / 16;
     if (stepManualPage >= 0)
         return std::min (stepManualPage, pages - 1);
-    const int row = transport->playing() && stepPlayRow >= 0 ? stepPlayRow : patternView->selectedRow();
+    // A1 : Follow Off : la page du curseur (la ligne qui joue reste allumee si elle est sur cette page)
+    const int row = transport->playing() && viewFollow && stepPlayRow >= 0 ? stepPlayRow : patternView->selectedRow();
     return std::clamp (row / 16, 0, pages - 1);
 }
 
@@ -861,6 +871,7 @@ void MainWindow::setupMaschine()
 {
     // --- Maschine
     maschine = new MaschineLink (this);
+    knobCountOn = qEnvironmentVariableIntValue ("FUZZY_KNOB_COUNT") == 1;   // A1 : mesure des crans par tour
     setupMeters();                                   // RC5f : vumetres des ecrans MIXER
     maschine->setPadHandler ([this] (int pad, int vel, bool down) { maschinePad (pad, vel, down); });
     connect (maschine, &MaschineLink::pad, this, [this] (int pad, int, bool down)
@@ -1054,6 +1065,7 @@ void MainWindow::setupMaschine()
         l.setButton ("file", fc::Shade::Dim);         // RC4b2e : ouvrir un projet
         l.setButton ("notes", fc::Shade::Dim);        // RC4b4 : fiche et memo
         l.setButton ("browser", fc::Shade::Dim);      // RC6a : vif = mode BROWSER (paintBrowserLights)
+        l.setButton ("settings", fc::Shade::Dim);     // A1 : demi-lumiere (Settings > Hardware ; pages de la Maschine en A4)
         l.setButton ("macro", fc::Shade::Dim);        // Drums 1b : demi-lumiere hors du mode DRUMS (1a : eteint ; paintDrumsLights : vif)
         l.setButton ("screen_3", ! arrangerMode ? fc::Shade::Dim : fc::Shade::Off);   // RC5t : TRACKER (RC5d : aussi en STEP)
         l.setButton ("volume", maschine->property ("volumeHeld").toBool() ? fc::Shade::Bright : fc::Shade::Dim);   // RC5d : + 4D = master

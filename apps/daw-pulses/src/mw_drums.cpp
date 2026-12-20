@@ -544,6 +544,43 @@ int MainWindow::knobUnits (int index, int delta, int counts)
     return n;
 }
 
+int MainWindow::encoderSpeed (int which)
+{
+    which = std::clamp (which, 0, 1);
+    int& v = encSpeed[(size_t) which];
+    if (v < 0)
+        v = std::clamp (QSettings().value (which == 0 ? "maschine/soundEncoderSpeed" : "maschine/editEncoderSpeed", 1).toInt(), 0, 2);
+    return v;
+}
+
+void MainWindow::setEncoderSpeed (int which, int speed)
+{
+    which = std::clamp (which, 0, 1);
+    encSpeed[(size_t) which] = std::clamp (speed, 0, 2);
+    QSettings().setValue (which == 0 ? "maschine/soundEncoderSpeed" : "maschine/editEncoderSpeed", encSpeed[(size_t) which]);
+}
+
+int MainWindow::valueKnobUnits (int index, int delta, bool pitch)
+{
+    // A1 : Normal : 16 crans par unite (Volume, Pan, Cutoff : toute la plage en ~2 tours), Pitch 40 par demi-ton ;
+    // Slow : 2 fois plus lent, Fast : 2 fois plus rapide (= Drums 1b) ; Shift : 4 fois plus fin (Pitch : 2 fois)
+    const int speed = encoderSpeed (0);
+    int counts = pitch ? 40 : 16;
+    counts = speed == 0 ? counts * 2 : speed == 2 ? counts / 2 : counts;
+    if (maschineShift)
+        counts *= pitch ? 2 : 4;
+    return knobUnits (index, delta, counts);
+}
+
+float MainWindow::paramsStep()
+{
+    // A1 : Edit / PARAMS continus : Normal = toute la plage en un demi-tour (~500 crans) ; Slow = un tour (Drums 1b),
+    // Fast = un quart de tour ; Shift : 5 fois plus fin
+    const int speed = encoderSpeed (1);
+    const float counts = speed == 0 ? 1000.0f : speed == 2 ? 250.0f : 500.0f;
+    return 1.0f / (counts * (maschineShift ? 5.0f : 1.0f));
+}
+
 // ------------------------------------------------------------------------------ cadenas et clic droit (Drums 1b)
 
 bool MainWindow::drumsLocked() const

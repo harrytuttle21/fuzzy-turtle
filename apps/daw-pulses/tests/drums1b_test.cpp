@@ -29,6 +29,7 @@ FT_TEST_MAIN ("drums1b_test", {
     ft::section ("K. Encodeurs : un tour (~1000 crans) = toute la plage ; Shift plus fin ; Pitch 20 crans par demi-ton");
     w->multiDock->close();                           // pas Multi Audio (ses encodeurs reglent ses pistes)
     ft::wait (30);
+    w->setEncoderSpeed (0, 2);                       // A1 : Fast = la vitesse de la Drums 1b (Normal : 2 fois plus lent)
     w->state.sound = 1;
     w->state.soundVolume[i1] = 0;
     w->soundKnob (1, 7);
@@ -39,9 +40,9 @@ FT_TEST_MAIN ("drums1b_test", {
         w->soundKnob (1, 8);
     ft::check (w->state.soundVolume[i1] == 126, QString ("un tour (1008 crans) : 126 (%1)").arg (w->state.soundVolume[i1].load()));
     ft::shift (*w, true);
-    w->soundKnob (1, -24);
+    w->soundKnob (1, -32);
     ft::shift (*w, false);
-    ft::check (w->state.soundVolume[i1] == 125, "Shift : 24 crans pour 1");
+    ft::check (w->state.soundVolume[i1] == 125, "Shift : 32 crans pour 1 (A1 : 4 fois plus fin ; avant : 24)");
     w->state.soundPitch[i1] = 64;
     w->soundKnob (3, 19);
     ft::check (w->state.soundPitch[i1] == 64, "Pitch : 19 crans, rien");
@@ -64,6 +65,7 @@ FT_TEST_MAIN ("drums1b_test", {
     w->soundKnob (1, -16);
     ft::check (fader && fader->load() == before - 2, QString ("MIXER : 16 crans = -2 (%1 -> %2)").arg (before).arg (fader ? fader->load() : -1));
     ft::press (*w, "mixer");
+    w->setEncoderSpeed (0, 1);
 
     ft::section ("Voyant MACRO : demi-lumiere hors du mode, vif dedans");
     const int dim = lightOf (*w, "macro");
