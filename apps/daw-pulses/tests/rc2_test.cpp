@@ -159,7 +159,10 @@ FT_TEST_MAIN ("rc2_test", {
         Options o;
         o.engine = false;
         o.maschine = true;
-        return std::make_unique<MainWindow> (o);
+        auto made = std::make_unique<MainWindow> (o);
+        made->show();                                // A1b : la Maschine est cherchee une fois la fenetre affichee
+        ft::wait (200);
+        return made;
     };
     w.reset();
     auto a = launch (true, true);

@@ -1386,12 +1386,17 @@ void MainWindow::setupMaschine()
     connect (maschine, &MaschineLink::unplugged, this, &MainWindow::maschineUnplugged);   // RC2
     connect (maschine, &MaschineLink::reconnected, this, [this] { refreshMaschine(); toast ("CONTROLLER CONNECTED"); });
     // RC2 : Settings > Hardware > Connect controller : Auto (depart) ou Manual
+    // A1b (plantage du 20/12 sur le Mac M2) : la recherche de la Maschine fait tourner la boucle d'evenements de macOS ;
+    // pendant le constructeur, des taches prevues pour plus tard partaient trop tot. On la lance une fois la fenetre affichee.
     const bool automatic = QSettings().value ("controller/autoConnect", true).toBool();
-    if (opts.maschine && automatic)
-    {
-        maschine->setAutoConnect (true);
-        maschine->open();
-    }
     setMaschineText (! opts.maschine ? tr ("Maschine: not opened (--no-maschine)")
-                     : automatic ? maschine->status() : tr ("Not connected (Manual): click Connect"));
+                     : automatic ? tr ("Looking for the controller...") : tr ("Not connected (Manual): click Connect"));
+    if (opts.maschine && automatic)
+        QTimer::singleShot (0, this, [this]
+        {
+            maschine->setAutoConnect (true);
+            maschine->open();
+            setMaschineText (maschine->status());
+            refreshMaschine();
+        });
 }

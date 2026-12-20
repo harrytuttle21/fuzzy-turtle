@@ -420,8 +420,8 @@ void MainWindow::buildMenus()
     if (settings.contains ("windowGeometry"))
         restoreGeometry (settings.value ("windowGeometry").toByteArray());
     // Tailles par defaut une fois la fenetre affichee (avant, Qt ne connait pas la place),
-    // puis la disposition de la derniere fois si elle existe
-    QTimer::singleShot (0, this, [this]
+    // puis la disposition de la derniere fois si elle existe (A1b : runInitialLayout attend la fenetre affichee)
+    initialLayout = [this]
     {
         resizeDocks ({ groupsDock, keysTabDock, padsDock }, { width() * 25 / 100, width() * 50 / 100, width() * 25 / 100 }, Qt::Horizontal);
         resizeDocks ({ patternDock, padsDock }, { height() * 57 / 100, height() * 43 / 100 }, Qt::Vertical);   // vue d'usine (mesuree sur la capture de reference)
@@ -498,7 +498,8 @@ void MainWindow::buildMenus()
             if (! QSettings().value ("layout/groupsBlockOpen", false).toBool())
                 groupsDock->hide();
         });
-    });
+    };
+    QTimer::singleShot (0, this, [this] { runInitialLayout(); });
 
     // Menu Settings bien visible, une entree par page
     auto* settingsMenu = menuBar()->addMenu (tr ("&Settings"));
@@ -1167,6 +1168,22 @@ bool MainWindow::rollShown() const
 bool MainWindow::trackerShown() const
 {
     return trackerDock->isVisible() && ! tracker->visibleRegion().isEmpty();
+}
+
+void MainWindow::runInitialLayout()
+{
+    // A1b (plantage du 20/12 sur le Mac M2) : sur macOS, la recherche de la Maschine (hidapi) fait tourner la boucle
+    // d'evenements ; cette mise en place partait alors avant la fin du constructeur et avant show(), et Qt plantait en
+    // rangeant les onglets (tabifyDockWidget). Elle attend maintenant la fenetre affichee (2 s au plus).
+    if (initialLayoutDone || ! initialLayout)
+        return;
+    if (! isVisible() && initialLayoutTries++ < 40)
+    {
+        QTimer::singleShot (50, this, [this] { runInitialLayout(); });
+        return;
+    }
+    initialLayoutDone = true;
+    initialLayout();
 }
 
 void MainWindow::placeTracker()

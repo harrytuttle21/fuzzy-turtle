@@ -608,6 +608,11 @@ private:
     void trackerWrite (int row, int track, int note);
     bool trackerShown() const;
     void placeTracker();                             // ajoute le Tracker aux dispositions d'avant
+    // A1b : mise en place des panneaux au depart, seulement une fois la fenetre affichee (plantage du Mac M2)
+    std::function<void()> initialLayout;
+    int initialLayoutTries = 0;
+    bool initialLayoutDone = false;
+    void runInitialLayout();
     class TrackerView* tracker = nullptr;
     class PatternBar* patternBar = nullptr;          // barre PATTERNS / SCENES
     class SceneView* sceneView = nullptr;            // onglet Scenes
