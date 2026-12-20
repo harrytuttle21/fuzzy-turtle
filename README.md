@@ -24,7 +24,7 @@ Instead of one huge, complex application, Fuzzy Turtle is a family of small apps
 | App | What it does | Status |
 | --- | --- | --- |
 | **Fuzzy Audio Converter** | Audio format conversion | Done |
-| **Fuzzy Commander** | Dual-pane file manager | Specified |
+| **Fuzzy Commander** | Dual-pane file manager — [`apps/fuzzy-commander`](apps/fuzzy-commander) | v1.0.1 (Python / Qt 6) |
 | **Fuzzy Hub** | Dashboard: launches the apps and passes files between them | Specified |
 | **Fuzzy Quick Audio Editor** | Quick audio editing, effects, VST3/AU/LV2/CLAP plugins, stem separation, light multitrack | Specified |
 | **Fuzzy VJing Player** | Live video mixing, cameras, BPM-synced effects, MIDI & Maschine control, DMX | Specified |
