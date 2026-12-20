@@ -30,32 +30,32 @@ FT_TEST_MAIN ("a1_test", {
     ft::wait (30);
     w->state.sound = 1;
 
-    ft::section ("1. Encodeurs du son, Normal : 16 crans par unite (~2 tours), Shift 4 fois plus fin, Pitch 40 par demi-ton");
+    ft::section ("1. Encodeurs du son, Normal (A1b) : 25 crans par unite (~4 tours de 800 crans), Shift 4 fois plus fin, Pitch 67 par demi-ton");
     ft::check (w->encoderSpeed (0) == 1 && w->encoderSpeed (1) == 1, "Normal par defaut");
     w->state.soundVolume[i1] = 0;
-    w->soundKnob (1, 15);
-    ft::check (w->state.soundVolume[i1] == 0, "15 crans : rien (Drums 1b : +1 des 8)");
+    w->soundKnob (1, 24);
+    ft::check (w->state.soundVolume[i1] == 0, "24 crans : rien (Drums 1b : +1 des 8)");
     w->soundKnob (1, 1);
-    ft::check (w->state.soundVolume[i1] == 1, "16 crans : +1");
-    for (int k = 0; k < 125; ++k)
+    ft::check (w->state.soundVolume[i1] == 1, "25 crans : +1");
+    for (int k = 0; k < 100; ++k)
         w->soundKnob (1, 8);
-    ft::check (w->state.soundVolume[i1] == 63, QString ("un tour (1016 crans) : la moitie de la plage, 63 (%1)").arg (w->state.soundVolume[i1].load()));
+    ft::check (w->state.soundVolume[i1] == 33, QString ("un tour (800 crans) : +32, un quart de la plage (%1)").arg (w->state.soundVolume[i1].load()));
     w->knobAcc.fill (0);                             // le reste du tour precedent (8 crans) est garde : on repart de zero
     ft::shift (*w, true);
-    w->soundKnob (1, 63);
-    ft::check (w->state.soundVolume[i1] == 63, "Shift : 63 crans, rien");
+    w->soundKnob (1, 99);
+    ft::check (w->state.soundVolume[i1] == 33, "Shift : 99 crans, rien");
     w->soundKnob (1, 1);
     ft::shift (*w, false);
-    ft::check (w->state.soundVolume[i1] == 64, "Shift : 64 crans pour 1");
+    ft::check (w->state.soundVolume[i1] == 34, "Shift : 100 crans pour 1");
     w->state.soundPitch[i1] = 64;
-    w->soundKnob (3, 39);
-    ft::check (w->state.soundPitch[i1] == 64, "Pitch : 39 crans, rien");
+    w->soundKnob (3, 66);
+    ft::check (w->state.soundPitch[i1] == 64, "Pitch : 66 crans, rien");
     w->soundKnob (3, 1);
-    ft::check (w->state.soundPitch[i1] == 65, "Pitch : 40 crans = 1 demi-ton");
+    ft::check (w->state.soundPitch[i1] == 65, "Pitch : 67 crans = 1 demi-ton");
     ft::press (*w, "plug_in");
     w->state.soundCutoff[i1] = 64;
-    w->soundKnob (4, 160);
-    ft::check (w->state.soundCutoff[i1] == 74, "PLUG-IN, Cutoff : 160 crans = +10");
+    w->soundKnob (4, 250);
+    ft::check (w->state.soundCutoff[i1] == 74, "PLUG-IN, Cutoff : 250 crans = +10");
     ft::press (*w, "plug_in");
 
     ft::section ("2. MIXER : vitesse de la Drums 1b (8 crans par unite)");
@@ -67,25 +67,25 @@ FT_TEST_MAIN ("a1_test", {
     ft::check (fader && fader->load() == 62, QString ("MIXER : 16 crans = -2 (%1)").arg (fader ? fader->load() : -1));
     ft::press (*w, "mixer");
 
-    ft::section ("3. Encoder speed : Slow 2 fois plus lent, Fast 2 fois plus rapide ; Edit : 1/2 tour (Slow 1 tour, Fast 1/4)");
+    ft::section ("3. Encoder speed (A1b) : Slow 38 crans par unite, Fast 16 ; Edit : 1 tour (Slow 2 tours, Fast 1/2)");
     w->setEncoderSpeed (0, 0);
     w->state.soundVolume[i1] = 10;
-    w->soundKnob (1, 31);
-    ft::check (w->state.soundVolume[i1] == 10, "Slow : 31 crans, rien");
+    w->soundKnob (1, 37);
+    ft::check (w->state.soundVolume[i1] == 10, "Slow : 37 crans, rien");
     w->soundKnob (1, 1);
-    ft::check (w->state.soundVolume[i1] == 11 && QSettings().value ("maschine/soundEncoderSpeed").toInt() == 0, "Slow : 32 crans pour 1, retenu");
+    ft::check (w->state.soundVolume[i1] == 11 && QSettings().value ("maschine/soundEncoderSpeed").toInt() == 0, "Slow : 38 crans pour 1, retenu");
     w->setEncoderSpeed (0, 2);
-    w->soundKnob (1, 8);
-    ft::check (w->state.soundVolume[i1] == 12, "Fast : 8 crans pour 1 (= Drums 1b)");
+    w->soundKnob (1, 16);
+    ft::check (w->state.soundVolume[i1] == 12, "Fast : 16 crans pour 1 (= Normal de l'A1)");
     w->setEncoderSpeed (0, 1);
-    ft::check (std::abs (w->paramsStep() * 500.0f - 1.0f) < 1e-4f, "Edit Normal : 500 crans = toute la plage");
+    ft::check (std::abs (w->paramsStep() * 800.0f - 1.0f) < 1e-4f, "Edit Normal : 800 crans (un tour) = toute la plage");
     ft::shift (*w, true);
-    ft::check (std::abs (w->paramsStep() * 2500.0f - 1.0f) < 1e-4f, "Edit + Shift : 5 fois plus fin");
+    ft::check (std::abs (w->paramsStep() * 4000.0f - 1.0f) < 1e-4f, "Edit + Shift : 5 fois plus fin");
     ft::shift (*w, false);
     w->setEncoderSpeed (1, 0);
-    ft::check (std::abs (w->paramsStep() * 1000.0f - 1.0f) < 1e-4f, "Edit Slow : 1000 crans (= Drums 1b)");
+    ft::check (std::abs (w->paramsStep() * 1600.0f - 1.0f) < 1e-4f, "Edit Slow : 1600 crans (2 tours)");
     w->setEncoderSpeed (1, 2);
-    ft::check (std::abs (w->paramsStep() * 250.0f - 1.0f) < 1e-4f, "Edit Fast : 250 crans");
+    ft::check (std::abs (w->paramsStep() * 400.0f - 1.0f) < 1e-4f, "Edit Fast : 400 crans (un demi-tour)");
     w->setEncoderSpeed (1, 1);
 
     ft::section ("4. Voyant SETTINGS ; le bouton ouvre Settings > Hardware (Encoder speed)");
@@ -185,6 +185,21 @@ FT_TEST_MAIN ("a1_test", {
     ft::check (w->sequencer.songCursorRow() == 0, "Loop sans zone : le debut de la Song");
     w->transport->stop();
     ft::wait (50);
+
+    ft::section ("9. A1b : PLUG-IN : Volume, Pan, Pitch, Cutoff a largeur fixe (les noms ne bougent plus)");
+    ft::press (*w, "plug_in");
+    auto names = [&] (int vol, int pan)
+    {
+        w->state.soundVolume[i1] = vol;
+        w->state.soundPan[i1] = pan;
+        w->toastUntil = 0;
+        const QImage img = ft::screens (*w);
+        return std::pair { img.copy (0, 236, 64, 12), img.copy (124, 236, 40, 12) };   // « Volume », « Pan »
+    };
+    const auto a = names (7, 64), b = names (100, 0);
+    ft::check (a.first == b.first, "Volume 7 / Volume 100 : le mot Volume au meme endroit");
+    ft::check (a.second == b.second, "Pan C / Pan L64 : le mot Pan au meme endroit");
+    ft::press (*w, "plug_in");
 
     return ft::finish ("a1_test");
 })

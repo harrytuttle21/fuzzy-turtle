@@ -353,11 +353,13 @@ void MainWindow::paintPluginLeft (fc::Canvas& c, const QColor& acc) const
             v << value ((size_t) state.index (g, s));
         return v.size() == 1 ? *v.begin() : QString ("mixed");
     };
+    // A1b : valeur sur 5 caracteres, calee a droite (« mixed » compris) : le nom ne bouge plus quand la valeur change
+    const auto field = [] (const char* name, const QString& value) { return QString (name) + " " + value.rightJustified (5); };
     const QStringList labels {
-        "Volume " + one ([&] (size_t i) { return QString::number (state.soundVolume[i]); }),
-        "Pan " + one ([&] (size_t i) { return panText (state.soundPan[i]); }),
-        "Pitch " + one ([&] (size_t i) { return pitchText (state.soundPitch[i]); }),
-        "Cutoff " + one ([&] (size_t i) { return QString::number (state.soundCutoff[i]); }) };
+        field ("Volume", one ([&] (size_t i) { return QString::number (state.soundVolume[i]); })),
+        field ("Pan", one ([&] (size_t i) { return panText (state.soundPan[i]); })),
+        field ("Pitch", one ([&] (size_t i) { return pitchText (state.soundPitch[i]); })),
+        field ("Cutoff", one ([&] (size_t i) { return QString::number (state.soundCutoff[i]); })) };
     for (int k = 0; k < 4; ++k)
         centered (c, k * 120, 120, 236, labels[k], kSoft);
     c.text (8, 254, "SELECT + pads: several sounds", kGrey);

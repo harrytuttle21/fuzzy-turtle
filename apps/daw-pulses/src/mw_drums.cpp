@@ -562,11 +562,11 @@ void MainWindow::setEncoderSpeed (int which, int speed)
 
 int MainWindow::valueKnobUnits (int index, int delta, bool pitch)
 {
-    // A1 : Normal : 16 crans par unite (Volume, Pan, Cutoff : toute la plage en ~2 tours), Pitch 40 par demi-ton ;
-    // Slow : 2 fois plus lent, Fast : 2 fois plus rapide (= Drums 1b) ; Shift : 4 fois plus fin (Pitch : 2 fois)
+    // A1b : mesure du 20/12 : ~800 crans par tour. Volume, Pan, Cutoff (128 pas) : Slow ~6 tours, Normal ~4, Fast ~2,5 ;
+    // Pitch (crans par demi-ton) : 100 / 67 / 42 ; Shift : 4 fois plus fin (Pitch : 2 fois)
+    static constexpr int kValue[3] { 38, 25, 16 }, kPitch[3] { 100, 67, 42 };
     const int speed = encoderSpeed (0);
-    int counts = pitch ? 40 : 16;
-    counts = speed == 0 ? counts * 2 : speed == 2 ? counts / 2 : counts;
+    int counts = pitch ? kPitch[speed] : kValue[speed];
     if (maschineShift)
         counts *= pitch ? 2 : 4;
     return knobUnits (index, delta, counts);
@@ -574,10 +574,10 @@ int MainWindow::valueKnobUnits (int index, int delta, bool pitch)
 
 float MainWindow::paramsStep()
 {
-    // A1 : Edit / PARAMS continus : Normal = toute la plage en un demi-tour (~500 crans) ; Slow = un tour (Drums 1b),
-    // Fast = un quart de tour ; Shift : 5 fois plus fin
+    // A1b : Edit / PARAMS continus (~800 crans par tour) : Slow = 2 tours, Normal = 1 tour, Fast = un demi-tour ;
+    // Shift : 5 fois plus fin
     const int speed = encoderSpeed (1);
-    const float counts = speed == 0 ? 1000.0f : speed == 2 ? 250.0f : 500.0f;
+    const float counts = speed == 0 ? 1600.0f : speed == 2 ? 400.0f : 800.0f;
     return 1.0f / (counts * (maschineShift ? 5.0f : 1.0f));
 }
 

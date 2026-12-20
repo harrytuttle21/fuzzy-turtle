@@ -246,7 +246,7 @@ void songs()
     ft::check (sq.song()[2].bars == 5, QString ("encodeur 5 : longueur en mesures (%1)").arg (sq.song()[2].bars));
     const auto before = sq.song();
     knob (2, 1);
-    knob (1, -2);
+    knob (1, -4);                                    // A1b : 25 crans par unite (32 crans)
     ft::check (sq.song().size() == before.size() && sq.song()[2].scene == 3 && w->songView->selected == 2
                    && w->state.soundVolume[(size_t) w->state.index (0, w->state.sound)] != vol, "encodeurs 1-2 : le son choisi, plus le morceau");
 

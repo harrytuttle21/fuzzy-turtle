@@ -123,7 +123,7 @@ void run()
     ft::check (w.state.groupLabel[0] == "DRUMS", "bouton 7 : nom du groupe");
     ft::press (w, "screen_7");
     const int volume = w.state.soundVolume[(size_t) w.state.index (0, w.state.sound)];
-    knob (w, 1, -2);
+    knob (w, 1, -4);                                 // A1b : 25 crans par unite (32 crans)
     ft::check (w.state.soundVolume[(size_t) w.state.index (0, w.state.sound)] != volume, "nom ferme : les encodeurs reglent le son");
 
     ft::section ("5. Mode SCENE");

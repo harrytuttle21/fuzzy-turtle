@@ -29,33 +29,33 @@ FT_TEST_MAIN ("drums1b_test", {
     ft::section ("K. Encodeurs : un tour (~1000 crans) = toute la plage ; Shift plus fin ; Pitch 20 crans par demi-ton");
     w->multiDock->close();                           // pas Multi Audio (ses encodeurs reglent ses pistes)
     ft::wait (30);
-    w->setEncoderSpeed (0, 2);                       // A1 : Fast = la vitesse de la Drums 1b (Normal : 2 fois plus lent)
+    w->setEncoderSpeed (0, 2);                       // A1b : Fast = 16 crans par unite (Drums 1b : 8) ; crans de ce test x 2
     w->state.sound = 1;
     w->state.soundVolume[i1] = 0;
-    w->soundKnob (1, 7);
-    ft::check (w->state.soundVolume[i1] == 0, "7 crans : rien encore (avant : +7)");
+    w->soundKnob (1, 15);
+    ft::check (w->state.soundVolume[i1] == 0, "15 crans : rien encore (avant : +7)");
     w->soundKnob (1, 1);
-    ft::check (w->state.soundVolume[i1] == 1, "8 crans : +1");
+    ft::check (w->state.soundVolume[i1] == 1, "16 crans : +1");
     for (int k = 0; k < 125; ++k)
-        w->soundKnob (1, 8);
-    ft::check (w->state.soundVolume[i1] == 126, QString ("un tour (1008 crans) : 126 (%1)").arg (w->state.soundVolume[i1].load()));
+        w->soundKnob (1, 16);
+    ft::check (w->state.soundVolume[i1] == 126, QString ("2016 crans : 126 (%1)").arg (w->state.soundVolume[i1].load()));
     ft::shift (*w, true);
-    w->soundKnob (1, -32);
+    w->soundKnob (1, -64);
     ft::shift (*w, false);
-    ft::check (w->state.soundVolume[i1] == 125, "Shift : 32 crans pour 1 (A1 : 4 fois plus fin ; avant : 24)");
+    ft::check (w->state.soundVolume[i1] == 125, "Shift : 64 crans pour 1 (A1 : 4 fois plus fin)");
     w->state.soundPitch[i1] = 64;
-    w->soundKnob (3, 19);
-    ft::check (w->state.soundPitch[i1] == 64, "Pitch : 19 crans, rien");
+    w->soundKnob (3, 41);
+    ft::check (w->state.soundPitch[i1] == 64, "Pitch : 41 crans, rien");
     w->soundKnob (3, 1);
-    ft::check (w->state.soundPitch[i1] == 65, "Pitch : 20 crans = 1 demi-ton");
+    ft::check (w->state.soundPitch[i1] == 65, "Pitch : 42 crans = 1 demi-ton (Fast)");
     w->soundKnob (1, 5);
-    w->soundKnob (1, -8);
+    w->soundKnob (1, -16);
     ft::check (w->state.soundVolume[i1] == 124, "changement de sens : pas de retard");
     ft::press (*w, "plug_in");
     ft::check (w->maschineMode == MainWindow::ModePlugin, "PLUG-IN");
     w->state.soundCutoff[i1] = 64;
-    w->soundKnob (4, 80);
-    ft::check (w->state.soundCutoff[i1] == 74, "PLUG-IN, Cutoff : 80 crans = +10");
+    w->soundKnob (4, 160);
+    ft::check (w->state.soundCutoff[i1] == 74, "PLUG-IN, Cutoff : 160 crans = +10");
     ft::press (*w, "plug_in");
     ft::press (*w, "mixer");
     std::atomic<int>* fader = w->mixerValue (0);
