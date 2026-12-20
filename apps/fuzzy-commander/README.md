@@ -1,4 +1,4 @@
-# Fuzzy Commander — v1.0.1
+# Fuzzy Commander — v1.0.2
 
 **Éditeur : Fuzzy Turtle Software**
 
@@ -34,7 +34,7 @@ bash run_linux.sh
 
 | OS | Commande | Résultat |
 |---|---|---|
-| macOS | `bash build_macos.sh` | `dist/Fuzzy Commander.app` + `dist/FuzzyCommander-1.0.1-macOS.dmg` |
+| macOS | `bash build_macos.sh` | `dist/Fuzzy Commander.app` + `dist/FuzzyCommander-1.0.2-macOS.dmg` |
 | Windows | `build_windows.bat` | `dist\Fuzzy Commander\Fuzzy Commander.exe` |
 | Linux | `bash build_linux.sh` | `dist/Fuzzy Commander/` + archive `.tar.gz` |
 
@@ -83,6 +83,7 @@ Légende : ✅ fait dans cette version · ◐ partiel · ⏳ prévu
 ### Opérations sur les fichiers
 - ✅ Copier, déplacer, supprimer (**corbeille** ou définitif, configurable), renommer, nouveau dossier, nouveau fichier
 - ✅ **Renommage par lot** avec aperçu avant/après en temps réel : masques `[N]` `[N1-3]` `[E]` `[C]` `[D]`, rechercher/remplacer (texte ou regex), préfixe, suffixe, compteur, casse, suppression de plage, **détection des collisions**, permutations gérées (a↔b)
+- ✅ Compression et décompression vers le **panneau opposé par défaut** (réglable : Préférences > Général)
 - ✅ Compression **.zip, .7z, .tar.gz, .tar.xz, .tar.bz2, .tar** (niveau, destination, mot de passe 7z)
 - ✅ Décompression .zip, .7z, .tar.* (et .rar si `rarfile` + `unrar` installés), **test d'intégrité**, protection contre les chemins dangereux
 - ✅ **Navigation dans les archives sans extraction** (Entrée sur une archive), copie depuis l'archive
@@ -192,5 +193,6 @@ python tests/test_ui.py        # interface complète en mode hors écran + captu
 - Le changement de langue s'applique au redémarrage.
 
 ## Historique
+- **1.0.2** : compression et décompression vers le panneau opposé par défaut, réglable dans les Préférences.
 - **1.0.1** : indicateur de transferts à largeur fixe dans la barre d'état ; copier / couper / coller avec le Finder (clic droit, raccourcis, Maj = déplacer, coller dans un dossier).
 - **1.0.0** : première version.

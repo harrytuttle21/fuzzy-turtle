@@ -154,6 +154,8 @@ class CompressDialog(QDialog):
         self.dest.addItem(tr("Current folder"), "current")
         if opposite_dir:
             self.dest.addItem(tr("Opposite panel"), "opposite")
+        from ..settings import settings
+        self.dest.setCurrentIndex(max(0, self.dest.findData(settings().get("compress_dest", "opposite"))))
         f.addRow(tr("Destination:"), self.dest)
         self.password = QLineEdit()
         self.password.setEchoMode(QLineEdit.Password)
@@ -189,6 +191,9 @@ class ExtractDialog(QDialog):
         self.dest.addItem(tr("Current folder"), current_dir)
         if opposite_dir:
             self.dest.addItem(tr("Opposite panel"), opposite_dir)
+        from ..settings import settings
+        if settings().get("extract_dest", "opposite") == "opposite" and self.dest.count() > 1:
+            self.dest.setCurrentIndex(1)
         f.addRow(tr("Destination:"), self.dest)
         self.sub = QCheckBox(tr("Into a sub-folder named after the archive"))
         self.sub.setChecked(True)

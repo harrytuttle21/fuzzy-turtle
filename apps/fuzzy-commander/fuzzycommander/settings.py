@@ -53,6 +53,8 @@ DEFAULTS = {
     "single_panel": False,
     "password_storage": "vault",  # vault (coffre local chiffré) | keyring (trousseau système)
     "max_concurrent": 2,
+    "compress_dest": "opposite",  # destination par défaut de la compression : current | opposite
+    "extract_dest": "opposite",   # destination par défaut de la décompression : current | opposite
 }
 
 

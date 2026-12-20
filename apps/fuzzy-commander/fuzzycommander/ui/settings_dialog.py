@@ -49,6 +49,14 @@ class SettingsDialog(QDialog):
         prow.addWidget(self.pw_store, 1)
         prow.addWidget(mp)
         f.addRow(tr("Saved passwords:"), prow)
+        self.compress_dest = QComboBox()
+        self.extract_dest = QComboBox()
+        for combo, key in ((self.compress_dest, "compress_dest"), (self.extract_dest, "extract_dest")):
+            combo.addItem(tr("Opposite panel"), "opposite")
+            combo.addItem(tr("Current folder"), "current")
+            combo.setCurrentIndex(max(0, combo.findData(s.get(key, "opposite"))))
+        f.addRow(tr("Compress to:"), self.compress_dest)
+        f.addRow(tr("Extract to:"), self.extract_dest)
         self.checks = {}
         for key, label in (("show_hidden", tr("Show hidden files")),
                            ("dirs_first", tr("Group folders first")),
@@ -262,6 +270,8 @@ class SettingsDialog(QDialog):
         s["language"] = self.lang.currentData()
         s["theme"] = self.theme.currentData()
         s["password_storage"] = self.pw_store.currentData()
+        s["compress_dest"] = self.compress_dest.currentData()
+        s["extract_dest"] = self.extract_dest.currentData()
         for k, cb in self.checks.items():
             s[k] = cb.isChecked()
         s["network_timeout"] = self.timeout.value()

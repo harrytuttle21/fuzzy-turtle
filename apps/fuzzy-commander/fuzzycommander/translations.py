@@ -203,6 +203,8 @@ FR = {
         "Les clés d'hôte sont vérifiées dans known_hosts ; une clé inconnue est présentée pour confirmation. "
         "Les mots de passe mémorisés sont conservés dans le coffre chiffré (ou le trousseau du système, voir Préférences).",
     "Password vault": "Coffre des mots de passe",
+    "Compress to:": "Compresser vers :",
+    "Extract to:": "Décompresser vers :",
     "Copy to clipboard": "Copier (presse-papiers)",
     "Cut": "Couper",
     "Paste (hold Shift to move)": "Coller (Maj = déplacer)",
