@@ -90,6 +90,18 @@ QWidget* MainWindow::prefGeneral()
     len->setCurrentIndex (std::max (0, len->findData (QSettings().value ("general/newLength", 16).toInt())));
     connect (len, &QComboBox::activated, page, [len] { QSettings().setValue ("general/newLength", len->currentData().toInt()); });
     form->addRow (tr ("New project: pattern length"), len);
+    // A2 (Settings > General, 20/12 16 h) : fluidite de la ligne verticale de lecture (Piano Roll, Drums)
+    auto* fps = new QComboBox;
+    fps->setObjectName ("playheadFps");
+    fps->setMinimumWidth (200);
+    fps->addItem (tr ("Smooth (60 images/s)"), 60);
+    fps->addItem (tr ("Normal (30 images/s)"), 30);
+    fps->addItem (tr ("Light (15 images/s)"), 15);
+    fps->setCurrentIndex (fps->findData (playheadFps()));
+    fps->setToolTip (tr ("How often the thin playhead line of the Piano Roll and Drums moves during playback.\n"
+                         "Smooth looks best, Light uses the least computer power."));
+    connect (fps, &QComboBox::activated, page, [this, fps] { setPlayheadFps (fps->currentData().toInt()); });
+    form->addRow (tr ("Playhead line"), fps);
     // Vue Scenes par defaut
     auto* scenes = new QComboBox;
     scenes->addItems ({ tr ("Grid (Maschine style)"), tr ("Advanced View (table)") });

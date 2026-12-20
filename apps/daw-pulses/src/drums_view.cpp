@@ -1,6 +1,8 @@
 // Onglet Drums : voir drums_view.h
 #include "drums_view.h"
 
+#include <cmath>
+
 #include <QContextMenuEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -53,6 +55,32 @@ QRectF DrumsView::cellRect (int pad, int step) const
     return { kNameWidth + 10 + k * w + (k / 4) * 6.0, kTop + (pad - 1) * rowHeight(), w - (w > 20 ? 5 : 2), rowHeight() - 4 };
 }
 
+QRectF DrumsView::playBar (double pos) const
+{
+    if (pos < 0)
+        return {};
+    const int s = (int) std::floor (pos);
+    if (s < firstStep() || s >= firstStep() + shownSteps())
+        return {};
+    const QRectF first = cellRect (1, s), last = cellRect (16, s);
+    const double x = first.left() + (pos - s) * stepWidth();
+    return QRectF (x - 1, first.top() - 3, 2, last.bottom() - first.top() + 6);
+}
+
+void DrumsView::setPlayPos (double pos)
+{
+    // A2 : seule la barre (ancienne et nouvelle place) est redessinee
+    if (pos == playPos)
+        return;
+    const QRectF before = playBar (playPos);
+    playPos = pos;
+    const QRectF after = playBar (playPos);
+    if (! before.isEmpty())
+        update (before.adjusted (-2, 0, 2, 0).toAlignedRect());
+    if (! after.isEmpty())
+        update (after.adjusted (-2, 0, 2, 0).toAlignedRect());
+}
+
 bool DrumsView::cellAt (const QPointF& p, int& pad, int& step) const
 {
     pad = (int) ((p.y() - kTop) / rowHeight()) + 1;
@@ -67,16 +95,27 @@ bool DrumsView::cellAt (const QPointF& p, int& pad, int& step) const
     return false;
 }
 
-void DrumsView::paintEvent (QPaintEvent*)
+void DrumsView::paintEvent (QPaintEvent* e)
 {
     QPainter p (this);
     p.setRenderHint (QPainter::Antialiasing);
-    p.fillRect (rect(), QColor (30, 31, 36));
+    p.fillRect (e->rect(), QColor (30, 31, 36));
     const int g = state.group, len = sequencer.patternLength (g);
-    const seq::Pattern pat = sequencer.pattern (g);
+    // A2 : la barre fine (bande etroite, 60 fois par seconde) reprend la derniere copie du pattern et ne redessine
+    // que les cases qu'elle touche ; tout autre dessin (chaque ligne, chaque modification) refait la copie
+    const QRect area = e->rect();
+    if (area.width() > 40 || paintCacheGroup != g)
+    {
+        paintCache = sequencer.pattern (g);
+        paintCacheGroup = g;
+    }
+    const seq::Pattern& pat = paintCache;
     const QColor acc = accentColor ? accentColor() : QColor (232, 60, 50);
     QFont small = font();
-    small.setPointSizeF (font().pointSizeF() * 0.85);
+    if (font().pointSizeF() > 0)                     // A2 : police en pixels (pointSizeF = -1) : on reduit la taille en pixels
+        small.setPointSizeF (font().pointSizeF() * 0.85);
+    else
+        small.setPixelSize (std::max (6, (int) std::lround (font().pixelSize() * 0.85)));
     for (int k = 0; k < shownSteps(); ++k)            // numeros des pas ; le temps en gras
     {
         const int s = firstStep() + k;
@@ -84,6 +123,7 @@ void DrumsView::paintEvent (QPaintEvent*)
         QFont f = small;
         f.setBold (s % 4 == 0);
         p.setFont (f);
+        // A2 (20/12, 16 h) : plus de marque de la case qui joue (ni colonne, ni barre du haut) : la ligne verticale seule
         p.setPen (s % 4 == 0 ? QColor (200, 200, 210) : QColor (120, 120, 130));
         // numero du pas dans la mesure ; « All » : la mesure au 1er pas (« 2.1 ») ; cases etroites : les temps seuls
         const QString t = all && s % 16 == 0 ? QString ("%1.1").arg (s / 16 + 1)
@@ -96,16 +136,18 @@ void DrumsView::paintEvent (QPaintEvent*)
         const bool has = state.hasInstrument[(size_t) state.index (g, pad)];
         const bool chosen = pad == selectedPad;
         const QRectF nameRect (6, y, kNameWidth - 6, h);
+        const bool nameShown = area.intersects (nameRect.toAlignedRect());   // A2 : la barre ne touche pas les noms
         p.setPen (Qt::NoPen);
         p.setBrush (chosen ? acc.darker (230) : QColor (44, 45, 52));
-        p.drawRoundedRect (nameRect, 4, 4);
+        if (nameShown)
+            p.drawRoundedRect (nameRect, 4, 4);
         QFont f = font();
         f.setBold (chosen);
         p.setFont (f);
         p.setPen (has ? QColor (240, 240, 245) : QColor (110, 110, 120));
         const QString own = soundName ? soundName (pad).simplified() : QString();
-        const bool roles = ! showRoles || showRoles();
-        if (! roles)                                 // Drums 1a : roles caches : numero et nom du son (grille de samples)
+        const bool roles = nameShown && (! showRoles || showRoles());
+        if (nameShown && ! roles)                                 // Drums 1a : roles caches : numero et nom du son (grille de samples)
         {
             p.drawText (nameRect.adjusted (8, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
                         QFontMetrics (f).elidedText (QString ("%1 %2").arg (pad, 2, 10, QChar ('0')).arg (own), Qt::ElideRight, (int) nameRect.width() - 12));
@@ -126,21 +168,26 @@ void DrumsView::paintEvent (QPaintEvent*)
         {
             const int s = firstStep() + k;
             const QRectF r = cellRect (pad, s);
+            if (! area.intersects (r.toAlignedRect().adjusted (-2, -2, 2, 2)))
+                continue;                            // A2 : hors de la zone a redessiner
             const bool inside = s < len;
             const seq::Cell& c = pat.rows[(size_t) std::min (s, seq::kMaxRows - 1)][(size_t) (pad - 1)];
             const bool on = inside && ! c.empty(), accent = on && c.velocity >= 120;
             QColor col = ! inside ? QColor (36, 37, 42) : (s / 4) % 2 == 0 ? QColor (54, 55, 63) : QColor (46, 47, 54);
             if (on)
                 col = accent ? acc.lighter (150) : acc.darker (110);
-            const bool now = playing && s == playRow;
-            if (now)
-                col = col.lighter (140);
             const bool selected = selPad0 >= 0 && pad >= std::min (selPad0, selPad1) && pad <= std::max (selPad0, selPad1)
                                && s >= std::min (selStep0, selStep1) && s <= std::max (selStep0, selStep1);
             p.setBrush (col);
-            p.setPen (now ? QPen (QColor (240, 240, 240), 1.5) : selected ? QPen (QColor (255, 170, 60), 1.5) : Qt::NoPen);
+            p.setPen (selected ? QPen (QColor (255, 170, 60), 1.5) : Qt::NoPen);   // A2 : plus de colonne eclairee
             p.drawRoundedRect (r, 3, 3);
         }
+    }
+    if (playing)                                     // A2 : fine barre qui glisse sur les pas
+    {
+        const QRectF bar = playBar (playPos);
+        if (! bar.isEmpty())
+            p.fillRect (bar, QColor (255, 255, 255, 190));
     }
 }
 

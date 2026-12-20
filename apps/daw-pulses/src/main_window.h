@@ -289,6 +289,21 @@ private:
     MaschineLink* maschine = nullptr;
     SystemStats stats;
     QTimer statsTimer;
+    // A2 : tete de lecture continue (Piano Roll, Drums) : ~60 images/s pendant la lecture seulement ; la position
+    // entre deux lignes vient du temps ecoule depuis la derniere ligne et du tempo. Pages tournees un peu en avance.
+    QTimer playFrame;
+    QElapsedTimer rowClock;
+    int rowLocal = -1;                               // derniere ligne recue (dans le pattern du groupe)
+    double playPos() const;                          // ligne + fraction ; -1 : pas de lecture
+    void playFrameTick();
+    void playFrameAt (double pos);                   // A2 : barre fine et pages en avance pour cette position
+    // A2 : Settings > Layout > Playhead line : 60 (Smooth), 30 (Normal, defaut), 15 (Light) images/s (QSettings view/playheadFps)
+    static int playheadFps();
+    void setPlayheadFps (int fps);
+    static constexpr double kPageLeadSeconds = 0.03; // page tournee 30 ms avant la mesure / la page suivante
+    // A2 : FUZZY_CPU_LOG=1 : CPU de l'appli seule, ecrit toutes les 5 s dans le Terminal
+    bool cpuLogOn = false;
+    double cpuLogLast = -1, cpuLogSince = 0;
     Project project;
     QTimer projectTimer;                             // surveille les modifications (titre « * »)
     QLabel* projectLabel = nullptr;

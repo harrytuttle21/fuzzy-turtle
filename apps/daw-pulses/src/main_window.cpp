@@ -1,6 +1,11 @@
 // Fuzzy John DAW Pulses — fenetre principale (squelette Qt). Licence : GPLv3.
 #include "main_window_local.h"
 
+#ifndef _WIN32
+#include <sys/resource.h>
+#endif
+#include <cstdio>
+
 #include <QPlainTextEdit>
 #include <QTextEdit>
 #include "wheel_steps.h"
@@ -65,6 +70,9 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     connect (diag, &QShortcut::activated, this, &MainWindow::showDisplayDiagnostics);
 
     // --- charge de l'ordinateur (barre du haut), une fois par seconde
+    playFrame.setInterval (1000 / playheadFps());    // A2 : Settings > Layout (60 / 30 / 15 images/s), seulement en lecture
+    connect (&playFrame, &QTimer::timeout, this, &MainWindow::playFrameTick);
+    cpuLogOn = qEnvironmentVariableIntValue ("FUZZY_CPU_LOG") == 1;
     statsTimer.setInterval (1000);
     connect (&statsTimer, &QTimer::timeout, this, &MainWindow::refreshStats);
     statsTimer.start();
@@ -551,6 +559,8 @@ void MainWindow::connectTransport()
             && (! drumsView->showsAll() || local / 64 != drumsView->currentBar() / 4))
             drumsSetBar (local / 16);
         stepPlayRow = local;                         // lot 4 : mode STEP de la Maschine
+        rowLocal = local;                            // A2 : depart de la position continue
+        rowClock.restart();
         modeBlink = r % 8 < 4;                       // RC4a3 : blanc un temps, sa couleur le temps suivant
         if ((stepMode || maschineMode != ModeNone) && maschine)   // RC4a : modes PATTERN / SCENE aussi
         {
@@ -579,6 +589,11 @@ void MainWindow::connectTransport()
         });
         patternView->setPlaying (on);
         pianoRoll->setPlaying (on);
+        rowLocal = -1;                               // A2 : la tete continue attend la 1re ligne
+        if (on)
+            playFrame.start();
+        else
+            playFrame.stop();
         tracker->setPlaying (on);
         rollTracker->setPlaying (on);
         stepView->setPlaying (on);
@@ -2026,6 +2041,32 @@ void MainWindow::refreshGroups()
 void MainWindow::refreshStats()
 {
     stats.update();
+#ifndef _WIN32
+    if (cpuLogOn)                                    // A2 : FUZZY_CPU_LOG=1 : CPU de l'appli seule (100 % = un coeur)
+    {
+        static QElapsedTimer wall;
+        if (! wall.isValid())
+            wall.start();
+        rusage ru {};
+        getrusage (RUSAGE_SELF, &ru);
+        const double cpu = (double) ru.ru_utime.tv_sec + ru.ru_utime.tv_usec * 1e-6 + (double) ru.ru_stime.tv_sec + ru.ru_stime.tv_usec * 1e-6;
+        const double now = wall.elapsed() / 1000.0;
+        if (cpuLogLast < 0)
+        {
+            cpuLogLast = cpu;
+            cpuLogSince = now;
+        }
+        else if (now - cpuLogSince >= 5.0)
+        {
+            const auto shown = [] (QWidget* v) { return v && ! v->visibleRegion().isEmpty(); };
+            std::fprintf (stderr, "CPU app : %5.1f %% (5 s, %s%s%s)\n", (cpu - cpuLogLast) / (now - cpuLogSince) * 100.0,
+                          transport->playing() ? "lecture" : "arret", shown (pianoRoll) ? ", Piano Roll" : "", shown (drumsView) ? ", Drums" : "");
+            std::fflush (stderr);
+            cpuLogLast = cpu;
+            cpuLogSince = now;
+        }
+    }
+#endif
     // Code couleur : vert < 80 %, orange de 80 a 95 %, rouge au-dela
     const auto colored = [] (const QString& text, double percent)
     {
@@ -3665,6 +3706,65 @@ bool MainWindow::refusePlay()
     toast ("SELECT SOMETHING TO PLAY");               // ecran de la Maschine
     statusBar()->showMessage (tr ("Select something to play (pattern, scene or song)"), 4000);
     return true;
+}
+
+int MainWindow::playheadFps()
+{
+    const int fps = QSettings().value ("view/playheadFps", 30).toInt();
+    return fps == 60 || fps == 15 ? fps : 30;
+}
+
+void MainWindow::setPlayheadFps (int fps)
+{
+    fps = fps == 60 || fps == 15 ? fps : 30;
+    QSettings().setValue ("view/playheadFps", fps);
+    playFrame.setInterval (1000 / fps);
+}
+
+double MainWindow::playPos() const
+{
+    // A2 : la derniere ligne recue + le temps ecoule depuis, en lignes (jamais la ligne suivante : elle arrive par le transport)
+    if (! transport->playing() || rowLocal < 0)
+        return -1;
+    const double rowSec = std::max (1e-3, transport->rowSeconds());
+    return rowLocal + std::clamp (rowClock.elapsed() / 1000.0 / rowSec, 0.0, 0.999);
+}
+
+void MainWindow::playFrameTick()
+{
+    // A2 : ~60 fois par seconde en lecture : la barre fine du Piano Roll et de Drums (vue visible seulement) ;
+    // FOLLOW : pages tournees 30 ms en avance (Drums : la mesure ; Piano Roll zoome : la page, choix 1a)
+    const double pos = playPos();
+    if (pos >= 0)
+        playFrameAt (pos);
+}
+
+void MainWindow::playFrameAt (double pos)
+{
+    const int len = std::max (1, sequencer.patternLength (state.group));
+    const double lead = kPageLeadSeconds / std::max (1e-3, transport->rowSeconds());
+    const double ahead = std::fmod (pos + lead, (double) len);
+    if (drumsView && ! drumsView->visibleRegion().isEmpty())
+    {
+        if (viewFollow)
+        {
+            const int next = (int) ahead / 16;
+            if (next != drumsView->currentBar() && (! drumsView->showsAll() || next / 4 != drumsView->currentBar() / 4))
+                drumsSetBar (next);
+        }
+        drumsView->setPlayPos (pos);
+    }
+    if (pianoRoll && ! pianoRoll->visibleRegion().isEmpty())
+    {
+        const int vis = pianoRoll->visibleRows();
+        if (viewFollow && vis < len)
+        {
+            const int page = std::min ((int) ahead / vis * vis, len - vis);
+            if (page != pianoRoll->scrollX())
+                pianoRoll->setScrollX (page);
+        }
+        pianoRoll->setPlayPos (pos);
+    }
 }
 
 void MainWindow::restartPressed()

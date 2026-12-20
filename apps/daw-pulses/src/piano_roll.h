@@ -21,7 +21,9 @@ class PianoRollView : public QWidget
 public:
     PianoRollView (seq::Sequencer& sequencer, const session::State& state, QWidget* parent = nullptr);
     void setPlayRow (int row) { playRow = row; }
-    void setPlaying (bool on) { playing = on; }
+    void setPlaying (bool on);                       // A2 : redessin 60 ms en lecture, 250 ms a l'arret
+    void setPlayPos (double pos);                    // A2 : tete de lecture continue (ligne + fraction ; -1 : aucune)
+    double playPosition() const { return playPos; }
     void setCursorRow (int row) { cursorRow = row; update(); }   // depart de Play (comme la Song)
     void centerOn (int pitch);                       // la note au milieu de la vue
     // Zoom et defilement : temps (lignes visibles, premiere ligne) et hauteur (note du haut, taille)
@@ -120,6 +122,11 @@ private:
     int topPitch = 84;                               // note du haut de la vue
     int shownSound = -1;
     int playRow = -1;
+    double playPos = -1;                             // A2 : position continue de la lecture
+    seq::Pattern paintCache;                         // A2 : copie du pattern reprise pour la bande de la tete
+    int paintCacheGroup = -1;
+    const seq::Pattern& patternFor (const QRect& area);
+    QRectF playBand (double pos) const;              // A2 : la bande a redessiner autour de la tete
     int cursorRow = 0;                               // curseur (depart de Play)
     int rulerDrag = -1;                              // glisser dans la regle : ligne en cours
     int snapRow (double x, bool step) const;

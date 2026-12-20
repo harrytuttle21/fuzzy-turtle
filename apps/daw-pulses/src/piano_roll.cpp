@@ -26,9 +26,37 @@ PianoRollView::PianoRollView (seq::Sequencer& s, const session::State& st, QWidg
 {
     setMouseTracking (true);
     setAcceptDrops (true);                           // fichiers MIDI
-    repaint.setInterval (60);
+    repaint.setInterval (250);                       // A2 : 250 ms a l'arret (avant : 60 ms tout le temps)
     connect (&repaint, &QTimer::timeout, this, [this] { if (isVisible()) update(); });
     repaint.start();
+}
+
+void PianoRollView::setPlaying (bool on)
+{
+    playing = on;
+    repaint.setInterval (on ? 60 : 250);             // A2 : en lecture, les notes enregistrees apparaissent vite
+    if (! on)
+        playPos = -1;
+    update();
+}
+
+QRectF PianoRollView::playBand (double pos) const
+{
+    const int len = std::max (1, sequencer.patternLength (state.group));
+    const double x = xOfRow (std::fmod (pos, (double) len));
+    return QRectF (x - 3, 0, 6 + colWidth() + 2, height());
+}
+
+void PianoRollView::setPlayPos (double pos)
+{
+    // A2 : seule la bande autour de l'ancienne et de la nouvelle position est redessinee
+    if (pos == playPos)
+        return;
+    if (playPos >= 0)
+        update (playBand (playPos).toAlignedRect());
+    playPos = pos;
+    if (playPos >= 0)
+        update (playBand (playPos).toAlignedRect());
 }
 
 QList<int> PianoRollView::notesOf (const seq::Cell& c)
@@ -272,10 +300,22 @@ bool PianoRollView::moveNotes (const QList<int>& keys, int dr, int dp, bool copy
     return true;
 }
 
-void PianoRollView::paintEvent (QPaintEvent*)
+const seq::Pattern& PianoRollView::patternFor (const QRect& area)
+{
+    // A2 : la bande etroite de la tete (60 fois par seconde) reprend la derniere copie ; tout autre dessin la refait
+    // (en lecture, toutes les 60 ms et a chaque ligne : une note enregistree apparait aussi vite qu'avant)
+    if (area.width() > 40 || paintCacheGroup != state.group)
+    {
+        paintCache = sequencer.pattern (state.group);
+        paintCacheGroup = state.group;
+    }
+    return paintCache;
+}
+
+void PianoRollView::paintEvent (QPaintEvent* e)
 {
     QPainter g (this);
-    const seq::Pattern pat = sequencer.pattern (state.group);
+    const seq::Pattern& pat = patternFor (e->rect());
     const QColor color = session::groupColor (state.group);
     if (shownSound != state.sound || shownGroup != state.group)   // autre son : on se place sur ses notes
     {
@@ -331,6 +371,7 @@ void PianoRollView::paintEvent (QPaintEvent*)
     g.setFont (f);
     g.setPen (QColor (140, 140, 150));
     g.setClipRect (QRectF (kKeys, 0, width() - kKeys, kHeader));
+    // A2 (20/12, 16 h) : plus de marque de la case qui joue (ni colonne, ni barre du haut) : la ligne verticale seule
     const int every = cw * 4 >= 26 ? 4 : cw * 8 >= 26 ? 8 : 16;   // numeros lisibles meme dezoome
     for (int r = 0; r < pat.length; r += every)
         g.drawText (QRectF (xOfRow (r) + 3, 0, cw * every, kHeader), Qt::AlignVCenter | Qt::AlignLeft,
@@ -405,10 +446,10 @@ void PianoRollView::paintEvent (QPaintEvent*)
             g.restore();
         }
     }
-    if (playing && playRow >= 0)
+    if (playing && playPos >= 0)                     // A2 : fine barre qui glisse entre les cases
     {
-        const double x = xOfRow (playRow % std::max (1, pat.length));
-        g.fillRect (QRectF (x, kHeader, std::max (2.0, cw), height()), QColor (255, 255, 255, 30));
+        const double x = xOfRow (std::fmod (playPos, (double) std::max (1, pat.length)));
+        g.fillRect (QRectF (x - 1, kHeader, 2, notesBottom() - kHeader), QColor (255, 255, 255, 170));
     }
     // Barres de velocite (une par case : un accord a une seule velocite) ; tirer = regler
     if (laneH() > 0)

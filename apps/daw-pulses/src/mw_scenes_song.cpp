@@ -2267,7 +2267,10 @@ void MainWindow::editSceneFx (int index)
             const QString name = plugins::nameOf (paths[(size_t) k]);
             auto* lab = new QLabel (name.isEmpty() ? QFileInfo (paths[(size_t) k]).completeBaseName() : name);
             QFont f = lab->font();
-            f.setPointSizeF (f.pointSizeF() * 0.85);
+            if (f.pointSizeF() > 0)                  // A2 : police en pixels (pointSizeF = -1) : la taille en pixels
+                f.setPointSizeF (f.pointSizeF() * 0.85);
+            else
+                f.setPixelSize (std::max (6, (int) std::lround (f.pixelSize() * 0.85)));
             lab->setFont (f);
             combos[(size_t) c][(size_t) k + 1] = makeCombo (c, k + 1, sc.fxSlot[(size_t) c][(size_t) k]);
             v->addWidget (lab);

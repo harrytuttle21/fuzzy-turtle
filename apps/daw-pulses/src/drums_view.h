@@ -20,7 +20,10 @@ public:
     std::function<QColor()> accentColor;              // couleur du groupe (reglages de l'appli)
     std::function<bool()> showRoles;                  // Drums 1a : roles montres (bouton Roles, par groupe)       // nom du son du pad (en gris s'il differe du role, choix D3a)
     void setPlayRow (int row) { if (row != playRow) { playRow = row; update(); } }
-    void setPlaying (bool p) { playing = p; update(); }
+    void setPlaying (bool p) { playing = p; if (! p) playPos = -1; update(); }
+    void setPlayPos (double pos);                     // A2 : tete de lecture continue (pas + fraction ; -1 : aucune)
+    double playPosition() const { return playPos; }
+    QRectF playBar (double pos) const;                // A2 : la barre fine (vide hors de la page affichee)
     void setBar (int b) { bar = std::max (0, b); update(); }
     int currentBar() const { return bar; }
     void setAll (bool on) { all = on; update(); }
@@ -61,6 +64,9 @@ private:
     const seq::Sequencer& sequencer;
     const session::State& state;
     int playRow = -1, bar = 0;
+    double playPos = -1;                              // A2
+    seq::Pattern paintCache;                          // A2 : copie du pattern reprise pour la barre fine
+    int paintCacheGroup = -1;
     bool playing = false, all = false;
     bool pressing = false, dragged = false, pressShift = false;
     int pressPad = 0, pressStep = 0;
