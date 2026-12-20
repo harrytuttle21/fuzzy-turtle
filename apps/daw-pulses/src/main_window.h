@@ -917,8 +917,8 @@ private:
     // RC5d1 : un seul Follow (Tracker et Song, ordinateur et Maschine), bouton FOLLOW de la Maschine ;
     // le master agit aussi sur les pistes du Multi (multiMasterSent : dernier master envoye avec elles)
     bool viewFollow = true;
-    class QPushButton* trackerFollowButton = nullptr;
-    class QPushButton* songFollowButton = nullptr;
+    // Drums 1b (V2 a) : un seul bouton FOLLOW, dans la barre du haut (avant : un dans le Tracker, un dans les Songs)
+    class QPushButton* followButton = nullptr;
     int multiMasterSent = -1;
     // RC5e : reglage « Computer view follows the Maschine » (Settings > General, Shift + ARRANGER) ; avec No,
     // la Maschine change ses ecrans mais plus l'onglet de l'ordinateur, et ARRANGER a son propre etat
@@ -1064,7 +1064,20 @@ private:
     // Groups et le bloc Groups, demi-lumiere blanche sur la Maschine. Verifie aussi toutes les 500 ms.
     bool groupEmpty (int g) const;
     QString emptyGroupsKey;
+    // Drums 1b (K1a, K2a) : l'encodeur donne ~1000 crans par tour ; Volume, Pan, Cutoff (0-127) : un tour = toute la plage
+    // (8 crans par unite, Shift : 24) ; Pitch : 20 crans par demi-ton (Shift : 40). Ecran normal, PLUG-IN, MIXER.
+    std::array<int, 8> knobAcc {};
+    int knobUnits (int index, int delta, int counts);   // crans -> unites (le reste est garde pour le tour suivant)
+    int valueKnobUnits (int index, int delta, bool pitch) { return knobUnits (index, delta, (pitch ? 20 : 8) * (maschineShift ? (pitch ? 2 : 3) : 1)); }
     QPushButton* drumsRolesButton = nullptr;
+    // Drums 1b : cadenas de l'onglet Drums (souris seulement, choix V1a ; QSettings drums/edit) et clic droit
+    QPushButton* drumsEditButton = nullptr;
+    bool drumsLocked() const;
+    bool drumsRefuseLocked();                        // message si ferme
+    void drumsMenu (int pad, int step, const QPoint& at);
+    void drumsFill (int pad, int every);             // la mesure affichee (R1a) ; every 0 = vider
+    void drumsAccent (bool on);                      // la selection
+    static QIcon lockIcon (bool open);               // le cadenas dessine (Roll, Drums)
     void drumsPad (int pad);                         // mode DRUMS : pad = pas de la ligne choisie (choix D2a)
     void drumsMove (int n);                          // 4D : la ligne
     bool drumsModeButton (const QString& name);

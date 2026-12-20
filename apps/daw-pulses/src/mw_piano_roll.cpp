@@ -661,6 +661,26 @@ void MainWindow::setRollLock (bool open)
         return;
     }
     if (rollEditButton)
+        rollEditButton->setIcon (lockIcon (open));   // le texte reste « Edit » (la barre ne bouge pas)
+    if (pianoRoll)
+    {
+        pianoRoll->setEditMode (open);
+        pianoRoll->setLocked (! open);
+    }
+    if (stepView)
+    {
+        stepView->setEditMode (open);
+        stepView->setLocked (! open);
+    }
+    if (rollTracker)
+        rollTracker->setEditMode (open);
+    QSettings().setValue ("roll/edit", open);
+    QTimer::singleShot (0, this, [this] { refreshMaschine(); });   // lot 4 : mode STEP de la Maschine
+}
+
+QIcon MainWindow::lockIcon (bool open)
+{
+    // Drums 1b : sorti de setRollLock (meme dessin) pour servir aussi au cadenas de l'onglet Drums
     {
         QPixmap pm (28, 28);                         // le cadenas, dessine (pas de police d'emoji)
         pm.fill (Qt::transparent);
@@ -684,22 +704,8 @@ void MainWindow::setRollLock (bool open)
         g.setBrush (c);
         g.drawRoundedRect (QRectF (4, 13, 20, 13), 3, 3);
         g.end();
-        rollEditButton->setIcon (QIcon (pm));        // le texte reste « Edit » (la barre ne bouge pas)
+        return QIcon (pm);
     }
-    if (pianoRoll)
-    {
-        pianoRoll->setEditMode (open);
-        pianoRoll->setLocked (! open);
-    }
-    if (stepView)
-    {
-        stepView->setEditMode (open);
-        stepView->setLocked (! open);
-    }
-    if (rollTracker)
-        rollTracker->setEditMode (open);
-    QSettings().setValue ("roll/edit", open);
-    QTimer::singleShot (0, this, [this] { refreshMaschine(); });   // lot 4 : mode STEP de la Maschine
 }
 
 bool MainWindow::rollLocked() const

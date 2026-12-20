@@ -116,16 +116,16 @@ def crash():
 
 
 def ride():
-    """Drums 1a : cymbale ride : « ping » de cloche net (partiels aigus) sur une nappe legere."""
+    """Drums 1b : cymbale ride plus douce : « ping » de cloche dans le medium-aigu, nappe basse et discrete."""
     noise(1.6)                                       # memes tirages qu'avant pour les sons suivants
     sec = 2.4
     tt = t(sec)
-    ping = sum(ring(f, d, sec) * a for f, d, a in ((2960, 0.55, 1.0), (3533, 0.48, 0.8), (4217, 0.40, 0.6),
-                                                     (5071, 0.32, 0.45), (6127, 0.25, 0.35), (7311, 0.18, 0.25)))
-    wash_raw = metal(sec, (410, 597, 812, 1043, 1291)) * 0.5 + noise_new(sec) * 0.6
-    wash = biquad(biquad(wash_raw, 'hp', 4500), 'hp', 4500) * np.exp(-tt / 1.1)
-    tick = biquad(noise_new(sec), 'bp', 8000, 1.0) * np.exp(-tt / 0.006)
-    return (ping * 0.55 + wash * 0.35 + tick * 0.3) * np.minimum(1, tt / 0.0005)
+    ping = sum(ring(f, d, sec) * a for f, d, a in ((2240, 0.60, 1.0), (2687, 0.52, 0.7), (3301, 0.42, 0.45),
+                                                     (3962, 0.33, 0.28), (4513, 0.26, 0.16)))
+    wash_raw = metal(sec, (410, 597, 812, 1043, 1291)) * 0.5 + noise_new(sec) * 0.5
+    wash = lowpass(biquad(wash_raw, 'hp', 3000), 0.35) * np.exp(-tt / 0.9)
+    tick = biquad(noise_new(sec), 'bp', 4500, 1.2) * np.exp(-tt / 0.004)
+    return (ping * 0.6 + wash * 0.18 + tick * 0.15) * np.minimum(1, tt / 0.001)
 
 
 def cowbell():

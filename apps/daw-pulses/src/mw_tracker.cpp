@@ -69,12 +69,6 @@ QWidget* MainWindow::buildTracker()
     trackerStep->setToolTip (tr ("Lines the cursor goes down after each note (0 = stays)"));
     head->addWidget (stepLabel);
     head->addWidget (trackerStep);
-    auto* followButton = trackerFollowButton = new QPushButton (tr ("Follow"));
-    followButton->setCheckable (true);
-    followButton->setFocusPolicy (Qt::NoFocus);
-    followButton->setObjectName ("keys");
-    followButton->setToolTip (tr ("While playing, the view follows the play line"));
-    head->addWidget (followButton);
     auto* hint = new QLabel (tr ("keys = notes · digits = velocity / length · Del = erase · arrows, Tab · double-click = note · %1 + wheel = value")
                                  .arg (PatternView::copyKey()));
     hint->setObjectName ("hint");
@@ -92,17 +86,15 @@ QWidget* MainWindow::buildTracker()
     QSettings s;
     trackerEditButton->setChecked (s.value ("tracker/edit", true).toBool());
     trackerStep->setValue (s.value ("tracker/step", 1).toInt());
-    viewFollow = followSetting();                    // RC5d1 : un seul Follow (Tracker et Song)
-    followButton->setChecked (viewFollow);
+    viewFollow = followSetting();                    // RC5d1 : un seul Follow (Tracker et Song) ; Drums 1b : bouton FOLLOW du haut
     tracker->setEditMode (trackerEditButton->isChecked());
-    tracker->setFollow (followButton->isChecked());
+    tracker->setFollow (viewFollow);
     connect (trackerEditButton, &QPushButton::toggled, this, [this] (bool on)
     {
         tracker->setEditMode (on);
         QSettings().setValue ("tracker/edit", on);
     });
     connect (trackerStep, &QSpinBox::valueChanged, this, [] (int v) { QSettings().setValue ("tracker/step", v); });
-    connect (followButton, &QPushButton::toggled, this, [this] (bool on) { setViewFollow (on); });
     connect (tracker, &TrackerView::cellMenu, this, &MainWindow::patternMenu);
     connect (tracker, &TrackerView::trackClicked, this, [this] (int track, bool solo) { toggleSound (state.group, track + 1, solo); });
     connect (tracker, &TrackerView::cellClicked, this, [this] (int track)
@@ -388,7 +380,7 @@ void MainWindow::setViewFollow (bool on)
     s.setValue ("view/follow", on);
     s.setValue ("tracker/follow", on);
     s.setValue ("song/follow", on);
-    for (QPushButton* b : { trackerFollowButton, songFollowButton })
+    for (QPushButton* b : { followButton })
         if (b && b->isChecked() != on)
         {
             const QSignalBlocker block (b);

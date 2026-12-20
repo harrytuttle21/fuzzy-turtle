@@ -1498,6 +1498,14 @@ QWidget* MainWindow::buildTransportBar()
     songTransportButton->setChecked (sequencer.songMode());
     connect (songTransportButton, &QPushButton::clicked, this, [this] (bool on) { setSongMode (on); });
     top->addWidget (songTransportButton);
+    followButton = new QPushButton (tr ("FOLLOW"));  // Drums 1b (V2 a) : un seul Follow pour toutes les vues (Tracker, Songs,
+    followButton->setCheckable (true);               // Drums, Pattern Select) et la Maschine (bouton FOLLOW)
+    followButton->setObjectName ("keys");
+    followButton->setFocusPolicy (Qt::NoFocus);
+    followButton->setToolTip (tr ("While playing, the views follow the play line (Tracker, Songs, Drums). Maschine: FOLLOW"));
+    followButton->setChecked (followSetting());
+    connect (followButton, &QPushButton::toggled, this, [this] (bool on) { setViewFollow (on); });
+    top->addWidget (followButton);
     rows->addLayout (row);
     rows->addSpacing (8);
     rows->addLayout (top);
@@ -2523,6 +2531,8 @@ void MainWindow::buildViewMenu (QMenu* menu)
     trackerAction->setShortcut (QKeySequence ("Ctrl+T"));
     auto* rollAction = menu->addAction (tr ("Piano Roll"), this, [this] { showLeftTab (2); });
     rollAction->setShortcut (QKeySequence ("Ctrl+R"));
+    auto* drumsAction = menu->addAction (tr ("Drums"), this, [this] { showLeftTab (8); });   // Drums 1b (oubli de la Drums 1)
+    drumsAction->setShortcut (QKeySequence ("Ctrl+Shift+D"));   // libre (Ctrl+D = Duplicate) ; Go to Tab : Cmd+Option+9
     auto* keysAction = menu->addAction (tr ("Keyboard"), this, [this] { showLeftTab (3); });
     keysAction->setShortcut (QKeySequence ("Ctrl+K"));
     auto* soundAction = menu->addAction (tr ("Sound"), this, [this] { showLeftTab (4); });

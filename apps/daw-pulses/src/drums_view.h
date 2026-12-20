@@ -41,6 +41,7 @@ signals:
     void pasteRequested();
     void deleteRequested();
     void padChosen (int pad);                        // clic sur un nom : cette ligne
+    void menuRequested (int pad, int step, const QPoint& global);   // Drums 1b : clic droit sur une case
 
 protected:
     void paintEvent (QPaintEvent*) override;
@@ -48,6 +49,7 @@ protected:
     void mouseMoveEvent (QMouseEvent*) override;
     void mouseReleaseEvent (QMouseEvent*) override;
     void keyPressEvent (QKeyEvent*) override;
+    void contextMenuEvent (QContextMenuEvent*) override;
     bool event (QEvent*) override;
 
 private:

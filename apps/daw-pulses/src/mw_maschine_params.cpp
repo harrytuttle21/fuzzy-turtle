@@ -332,7 +332,7 @@ bool MainWindow::paramsKnob (int knob, int delta)
         value = (float) k / (float) (v.steps - 1);
     }
     else
-        value = std::clamp (value + (float) delta / (maschineShift ? 1270.0f : 127.0f), 0.0f, 1.0f);   // Shift : fin
+        value = std::clamp (value + (float) delta / (maschineShift ? 5000.0f : 1000.0f), 0.0f, 1.0f);   // Drums 1b : un tour = toute la plage ; Shift : 5 fois plus fin
     if (std::abs (value - v.value) < 1e-6f)
         return true;
     v.value = value;                                 // tout de suite a l'ecran ; le texte vient du moteur

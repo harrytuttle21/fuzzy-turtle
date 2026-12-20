@@ -53,16 +53,16 @@ FT_TEST_MAIN ("rc5d_test", {
     const int v5 = w->state.soundVolume[s5];
     ft::press (*w, "screen_5");
     ft::check (w->mixMaster && lit ("screen_5") > dim, "5 : l'encodeur 5 regle le master (voyant vif)");
-    w->soundKnob (5, -10);
+    w->soundKnob (5, -10 * 8);
     ft::check (w->state.masterVolume == 90 && w->state.soundVolume[s5] == v5, "encodeur 5 : master 90, le son 5 ne bouge pas");
     ft::press (*w, "screen_4");
-    w->soundKnob (5, 5);
+    w->soundKnob (5, 5 * 8);
     ft::check (w->state.masterVolume == 95, "en PAN aussi : encodeur 5 = master");
     ft::screens (*w).save ("rc5d_master_pan.png");
     ft::press (*w, "screen_4");
     ft::screens (*w).save ("rc5d_master.png");
     ft::press (*w, "screen_5");
-    w->soundKnob (5, -3);
+    w->soundKnob (5, -3 * 8);
     ft::check (! w->mixMaster && w->state.masterVolume == 95 && w->state.soundVolume[s5] == v5 - 3, "5 encore : retour au son 5");
 
     ft::section ("3. 4D en MIXER, VOLUME + 4D partout");

@@ -45,15 +45,15 @@ FT_TEST_MAIN ("rc5a_test", {
     ft::check (! w->soundMixDock->visibleRegion().isEmpty(), "l'onglet Mix Sounds devant");
     const size_t s1 = (size_t) S::index (0, 1);
     const int v1 = w->state.soundVolume[s1];
-    w->soundKnob (1, -10);
+    w->soundKnob (1, -10 * 8);
     ft::check (w->state.soundVolume[s1] == v1 - 10, "encodeur 1 : volume du son 1");
-    w->soundKnob (8, 5);
+    w->soundKnob (8, 5 * 8);
     ft::check (w->state.soundVolume[(size_t) S::index (0, 8)] == 105, "encodeur 8 : son 8");
     ft::press (*w, "nav_next");
-    w->soundKnob (1, 3);
+    w->soundKnob (1, 3 * 8);
     ft::check (w->state.soundVolume[(size_t) S::index (0, 9)] == 103, "page 2 : son 9");
     ft::press (*w, "screen_4");
-    w->soundKnob (1, -4);
+    w->soundKnob (1, -4 * 8);
     ft::check (w->mixPan && w->state.soundPan[(size_t) S::index (0, 9)] == 60, "4 PAN : pan du son 9");
     ft::screens (*w).save ("rc5a_pan.png");
     ft::press (*w, "screen_4");
@@ -64,7 +64,7 @@ FT_TEST_MAIN ("rc5a_test", {
     ft::wait (50);
     ft::check (w->mixerGroups() && ! w->mixerDock->visibleRegion().isEmpty(), "les groupes, l'onglet Mixer devant");
     const int vb = w->state.groupVolume[1];
-    w->soundKnob (2, -20);
+    w->soundKnob (2, -20 * 8);
     ft::check (w->state.groupVolume[1] == vb - 20, "encodeur 2 : groupe B");
     w->state.groupMute[2] = true;
     ft::screens (*w).save ("rc5a_groups.png");

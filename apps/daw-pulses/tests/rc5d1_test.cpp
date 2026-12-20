@@ -38,15 +38,15 @@ FT_TEST_MAIN ("rc5d1_test", {
     ft::press (*w, "follow");
     ft::check (! w->viewFollow && w->toastText == "FOLLOW OFF", "FOLLOW : off, message");
     ft::check (! w->tracker->follow && ! w->songView->follow, "vues Tracker et Song : Follow off toutes les deux");
-    ft::check (! w->trackerFollowButton->isChecked() && ! w->songFollowButton->isChecked(), "boutons Follow de l'ordinateur decoches");
+    ft::check (! w->followButton->isChecked(), "bouton FOLLOW de l'ordinateur decoche (Drums 1b : un seul, en haut)");
     ft::check (light (*w, "follow") < on, "voyant FOLLOW doux");
     ft::check (! QSettings().value ("view/follow").toBool(), "garde");
     ft::press (*w, "follow");
     ft::check (w->viewFollow && w->tracker->follow && w->songView->follow && w->toastText == "FOLLOW ON", "FOLLOW encore : on partout");
-    w->songFollowButton->click();
-    ft::check (! w->viewFollow && ! w->tracker->follow && ! w->trackerFollowButton->isChecked(), "Follow de l'onglet Songs : le Tracker suit aussi");
-    w->trackerFollowButton->click();
-    ft::check (w->viewFollow && w->songView->follow && w->songFollowButton->isChecked(), "Follow de l'onglet Tracker : la Song suit aussi");
+    w->followButton->click();
+    ft::check (! w->viewFollow && ! w->tracker->follow && ! w->songView->follow, "bouton FOLLOW du haut : Tracker et Song suivent");
+    w->followButton->click();
+    ft::check (w->viewFollow && w->songView->follow && w->tracker->follow, "bouton FOLLOW du haut, encore : on partout");
 
     ft::section ("2. Page TRACKER de la Maschine pendant la lecture");
     w->stepPlayRow = 40;

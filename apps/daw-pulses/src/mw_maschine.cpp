@@ -1054,7 +1054,7 @@ void MainWindow::setupMaschine()
         l.setButton ("file", fc::Shade::Dim);         // RC4b2e : ouvrir un projet
         l.setButton ("notes", fc::Shade::Dim);        // RC4b4 : fiche et memo
         l.setButton ("browser", fc::Shade::Dim);      // RC6a : vif = mode BROWSER (paintBrowserLights)
-        l.setButton ("macro", fc::Shade::Off);        // Drums 1a : eteint hors du mode DRUMS (paintDrumsLights : vif)
+        l.setButton ("macro", fc::Shade::Dim);        // Drums 1b : demi-lumiere hors du mode DRUMS (1a : eteint ; paintDrumsLights : vif)
         l.setButton ("screen_3", ! arrangerMode ? fc::Shade::Dim : fc::Shade::Off);   // RC5t : TRACKER (RC5d : aussi en STEP)
         l.setButton ("volume", maschine->property ("volumeHeld").toBool() ? fc::Shade::Bright : fc::Shade::Dim);   // RC5d : + 4D = master
         for (const char* b : { "erase", "duplicate", "nav_prev", "nav_next", "screen_5", "screen_6", "screen_7", "screen_8" })

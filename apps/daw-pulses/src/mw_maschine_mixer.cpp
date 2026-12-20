@@ -70,7 +70,10 @@ bool MainWindow::mixerKnob (int index, int delta)
         return fxKnob (index, delta);
     if (auto* v = mixerValue (index))
     {
-        *v = std::clamp (v->load() + delta, 0, 127);
+        const int units = valueKnobUnits (index, delta, false);   // Drums 1b : un tour = toute la plage
+        if (! units)
+            return true;
+        *v = std::clamp (v->load() + units, 0, 127);
         emit mixer->volumeChanged();                 // le Mixer de l'ordinateur suit (et garde les volumes)
         emit soundMixer->volumeChanged();
         mixer->update();

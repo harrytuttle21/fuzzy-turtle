@@ -113,6 +113,29 @@ QWidget* MainWindow::buildDrums()
     barRow->addLayout (bars);
     barBox->addLayout (barRow);
     panel->addLayout (barBox);
+    panel->addSpacing (10);
+    drumsEditButton = new QPushButton (tr ("Edit"));   // Drums 1b : cadenas, comme celui du Piano Roll
+    drumsEditButton->setCheckable (true);
+    drumsEditButton->setObjectName ("keys");
+    drumsEditButton->setFocusPolicy (Qt::NoFocus);
+    drumsEditButton->setIconSize (QSize (14, 14));
+    drumsEditButton->setToolTip (tr ("Lock open (Edit): the grid can be changed with the mouse.\n"
+                                     "Lock closed: steps can be chosen and copied, nothing can be added, erased or pasted. "
+                                     "The Maschine pads still write steps."));
+    drumsEditButton->setChecked (QSettings().value ("drums/edit", true).toBool());
+    drumsEditButton->setIcon (lockIcon (drumsEditButton->isChecked()));
+    connect (drumsEditButton, &QPushButton::toggled, this, [this] (bool open)
+    {
+        drumsEditButton->setIcon (lockIcon (open));
+        QSettings().setValue ("drums/edit", open);
+    });
+    auto* lockBox = new QVBoxLayout;
+    auto* lockLabel = new QLabel (" ");
+    lockLabel->setObjectName ("hint");
+    lockBox->setSpacing (1);
+    lockBox->addWidget (lockLabel);
+    lockBox->addWidget (drumsEditButton);
+    panel->addLayout (lockBox);
     panel->addStretch (1);
     col->addLayout (panel);
 
@@ -169,7 +192,12 @@ QWidget* MainWindow::buildDrums()
         drumsView->setAll (on);
         drumsRefresh();
     });
-    connect (drumsView, &DrumsView::stepClicked, this, &MainWindow::drumsToggle);
+    connect (drumsView, &DrumsView::stepClicked, this, [this] (int pad, int step, bool accent)
+    {
+        if (! drumsRefuseLocked())                   // Drums 1b : cadenas (la souris seulement)
+            drumsToggle (pad, step, accent);
+    });
+    connect (drumsView, &DrumsView::menuRequested, this, &MainWindow::drumsMenu);
     connect (drumsView, &DrumsView::copyRequested, this, &MainWindow::drumsCopy);
     connect (drumsView, &DrumsView::pasteRequested, this, &MainWindow::drumsPaste);
     connect (drumsView, &DrumsView::deleteRequested, this, &MainWindow::drumsDelete);
@@ -294,7 +322,7 @@ void MainWindow::drumsCopy()
 
 void MainWindow::drumsPaste()
 {
-    if (drumsClip.isEmpty())
+    if (drumsClip.isEmpty() || drumsRefuseLocked())
         return;
     const int g = state.group, len = sequencer.patternLength (g);
     const int p0 = drumsView->selPad0 >= 0 ? std::min (drumsView->selPad0, drumsView->selPad1) : drumsView->anchorPad;
@@ -316,7 +344,7 @@ void MainWindow::drumsPaste()
 
 void MainWindow::drumsDelete()
 {
-    if (drumsView->selPad0 < 0)
+    if (drumsView->selPad0 < 0 || drumsRefuseLocked())
         return;
     const int g = state.group;
     remember (g);
@@ -499,4 +527,137 @@ bool MainWindow::groupEmpty (int g) const
         if (state.hasInstrument[(size_t) state.index (g, p)] || ! state.samples[(size_t) state.index (g, p)].isEmpty())
             return false;
     return ! sequencer.groupHasNotes (g);
+}
+
+// ------------------------------------------------------------------------------ vitesse des encodeurs (K1a, K2a)
+
+int MainWindow::knobUnits (int index, int delta, int counts)
+{
+    if (index < 0 || index >= (int) knobAcc.size() || counts <= 1)
+        return delta;
+    int& acc = knobAcc[(size_t) index];
+    if ((acc > 0 && delta < 0) || (acc < 0 && delta > 0))
+        acc = 0;                                     // changement de sens : on repart de zero (pas de retard)
+    acc += delta;
+    const int n = acc / counts;
+    acc -= n * counts;
+    return n;
+}
+
+// ------------------------------------------------------------------------------ cadenas et clic droit (Drums 1b)
+
+bool MainWindow::drumsLocked() const
+{
+    return drumsEditButton && ! drumsEditButton->isChecked();
+}
+
+bool MainWindow::drumsRefuseLocked()
+{
+    if (! drumsLocked())
+        return false;
+    statusBar()->showMessage (tr ("Drums: the grid is locked. Click Edit (the lock) to change it."), 2500);
+    return true;
+}
+
+void MainWindow::drumsFill (int pad, int every)
+{
+    // La mesure affichee (choix R1a ; « All » : les mesures affichees). every 0 : la ligne se vide
+    const int g = state.group, len = sequencer.patternLength (g);
+    remember (g);
+    for (int k = 0; k < drumsView->shownSteps(); ++k)
+    {
+        const int s = drumsView->firstStep() + k;
+        if (s >= len)
+            break;
+        const bool on = every > 0 && k % every == 0;
+        const seq::Cell old = sequencer.pattern (g).rows[(size_t) s][(size_t) (pad - 1)];
+        if (on && ! old.empty())
+            continue;                                // un pas deja la (accent compris) : garde
+        sequencer.setCell (g, s, pad - 1, on ? seq::Cell { state.padNote (g, pad), kDrumNormal, 1, 0 } : seq::Cell {});
+    }
+    drumsEdited();
+}
+
+void MainWindow::drumsAccent (bool on)
+{
+    if (drumsView->selPad0 < 0)
+        return;
+    const int g = state.group;
+    remember (g);
+    for (int p = std::min (drumsView->selPad0, drumsView->selPad1); p <= std::max (drumsView->selPad0, drumsView->selPad1); ++p)
+        for (int s = std::min (drumsView->selStep0, drumsView->selStep1); s <= std::max (drumsView->selStep0, drumsView->selStep1); ++s)
+        {
+            if (s >= sequencer.patternLength (g))
+                continue;
+            seq::Cell c = sequencer.pattern (g).rows[(size_t) s][(size_t) (p - 1)];
+            if (c.empty())
+                continue;
+            c.velocity = on ? kDrumAccent : kDrumNormal;
+            sequencer.setCell (g, s, p - 1, c);
+        }
+    drumsEdited();
+}
+
+void MainWindow::drumsMenu (int pad, int step, const QPoint& at)
+{
+    // Comme le Piano Roll : sans selection (ou hors de la selection), le menu agit sur la case sous la souris
+    const bool inside = drumsView->selPad0 >= 0
+                     && pad >= std::min (drumsView->selPad0, drumsView->selPad1) && pad <= std::max (drumsView->selPad0, drumsView->selPad1)
+                     && step >= std::min (drumsView->selStep0, drumsView->selStep1) && step <= std::max (drumsView->selStep0, drumsView->selStep1);
+    if (! inside)
+    {
+        drumsView->selPad0 = drumsView->selPad1 = pad;
+        drumsView->selStep0 = drumsView->selStep1 = step;
+    }
+    drumsView->anchorPad = pad;
+    drumsView->anchorStep = step;
+    drumsView->update();
+    const bool locked = drumsLocked();
+    const seq::Cell cell = sequencer.pattern (state.group).rows[(size_t) step][(size_t) (pad - 1)];
+    const QString row = drumsRowName (pad, false);
+    QMenu menu (this);
+    auto* copy = menu.addAction (tr ("Copy"));
+    auto* cut = menu.addAction (tr ("Cut"));
+    auto* paste = menu.addAction (tr ("Paste here"));
+    auto* erase = menu.addAction (tr ("Delete"));
+    cut->setEnabled (! locked);
+    erase->setEnabled (! locked);
+    paste->setEnabled (! drumsClip.isEmpty() && ! locked);
+    menu.addSeparator();
+    auto* fill1 = menu.addAction (tr ("Fill %1: every step").arg (row));
+    auto* fill2 = menu.addAction (tr ("Fill %1: every 2 steps").arg (row));
+    auto* fill4 = menu.addAction (tr ("Fill %1: every 4 steps").arg (row));
+    auto* clear = menu.addAction (tr ("Clear %1").arg (row));
+    menu.addSeparator();
+    auto* accent = menu.addAction (tr ("Accent"));
+    auto* plain = menu.addAction (tr ("Remove accent"));
+    menu.addSeparator();
+    auto* options = menu.addAction (tr ("Note Options..."));
+    options->setEnabled (! cell.empty() && ! locked);
+    for (auto* a : { fill1, fill2, fill4, clear, accent, plain })
+        a->setEnabled (! locked);
+    QAction* chosen = menu.exec (at);
+    if (chosen == copy || chosen == cut)
+        drumsCopy();
+    if (chosen == cut || chosen == erase)
+        drumsDelete();
+    else if (chosen == paste)
+    {
+        drumsView->selPad0 = -1;                     // le collage part de la case cliquee
+        drumsPaste();
+    }
+    else if (chosen == fill1 || chosen == fill2 || chosen == fill4)
+        drumsFill (pad, chosen == fill1 ? 1 : chosen == fill2 ? 2 : 4);
+    else if (chosen == clear)
+        drumsFill (pad, 0);
+    else if (chosen == accent || chosen == plain)
+        drumsAccent (chosen == accent);
+    else if (chosen == options)
+    {
+        noteOptions (step, pad - 1);
+        drumsEdited();
+    }
+    if (chosen == nullptr && ! inside)
+        drumsView->selPad0 = -1;                     // menu ferme sans choix : rien ne change
+    drumsView->update();
 }

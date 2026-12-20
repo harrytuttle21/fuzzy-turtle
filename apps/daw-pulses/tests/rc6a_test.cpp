@@ -159,7 +159,7 @@ FT_TEST_MAIN ("rc6a_test", {
     w->soundKnob (6, 12);
     ft::check (w->prehearVolume() == 30, "encodeur 6 : 30 % : " + QString::number (w->prehearVolume()));
     const int vol = w->state.soundVolume[(size_t) S::index (0, 3)];
-    w->soundKnob (1, 5);
+    w->soundKnob (1, 5 * 8);
     ft::check (w->state.soundVolume[(size_t) S::index (0, 3)] != vol, "encodeur 1 : reglage du son, comme avant");
 
     ft::section ("8. PIN / UNPIN, < et Shift + <");

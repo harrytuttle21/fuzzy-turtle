@@ -638,7 +638,10 @@ void MainWindow::soundKnob (int index, int delta)
     {
         static const char* names[] { "VOLUME", "PAN", "PITCH", "CUTOFF" };
         auto& target = index == 0 ? state.soundVolume[i] : index == 1 ? state.soundPan[i] : index == 2 ? state.soundPitch[i] : state.soundCutoff[i];
-        target = std::clamp (target + delta, index == 2 ? 40 : 0, index == 2 ? 88 : 127);
+        const int units = valueKnobUnits (index, delta, index == 2);   // Drums 1b : un tour = toute la plage
+        if (! units)
+            return;
+        target = std::clamp (target + units, index == 2 ? 40 : 0, index == 2 ? 88 : 127);
         refreshSoundPanel();
         toast (QString ("%1  sound %2 : %3").arg (names[index]).arg (snd, 2, 10, QChar ('0')).arg (soundUi.values[(size_t) index]->text()));
         return;

@@ -1,6 +1,7 @@
 // Onglet Drums : voir drums_view.h
 #include "drums_view.h"
 
+#include <QContextMenuEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -145,6 +146,8 @@ void DrumsView::paintEvent (QPaintEvent*)
 
 void DrumsView::mousePressEvent (QMouseEvent* e)
 {
+    if (e->button() != Qt::LeftButton)               // Drums 1b : le clic droit ouvre le menu (contextMenuEvent)
+        return;
     int pad = 0, step = 0;
     if (e->position().x() < kNameWidth)
     {
@@ -162,6 +165,13 @@ void DrumsView::mousePressEvent (QMouseEvent* e)
     pressStep = step;
     selPad0 = -1;
     update();
+}
+
+void DrumsView::contextMenuEvent (QContextMenuEvent* e)
+{
+    int pad = 0, step = 0;
+    if (cellAt (e->pos(), pad, step))
+        emit menuRequested (pad, step, e->globalPos());
 }
 
 void DrumsView::mouseMoveEvent (QMouseEvent* e)

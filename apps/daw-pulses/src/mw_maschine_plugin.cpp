@@ -252,7 +252,10 @@ bool MainWindow::pluginKnob (int index, int delta)
     if (index < 4)                                   // Volume, Pan, Pitch, Cutoff (comme ailleurs), pour tous
     {
         auto pick = [this] (int k, size_t i) -> std::atomic<int>& { return k == 0 ? state.soundVolume[i] : k == 1 ? state.soundPan[i] : k == 2 ? state.soundPitch[i] : state.soundCutoff[i]; };
-        const int v = std::clamp (pick (index, first).load() + delta, index == 2 ? 40 : 0, index == 2 ? 88 : 127);
+        const int units = valueKnobUnits (index, delta, index == 2);   // Drums 1b : un tour = toute la plage
+        if (! units)
+            return true;
+        const int v = std::clamp (pick (index, first).load() + units, index == 2 ? 40 : 0, index == 2 ? 88 : 127);
         for (int s : targets)
             pick (index, (size_t) state.index (g, s)) = v;
         static const char* labels[] { "VOLUME", "PAN", "PITCH", "CUTOFF" };

@@ -181,7 +181,8 @@ FT_TEST_MAIN ("drums1_test", {
     const int inMode = macroLight();
     ft::press (*w, "macro");
     ft::check (w->maschineMode == MainWindow::ModeNone && w->currentView() == 1, "2e MACRO : sortie, retour a la vue d'avant");
-    ft::check (inMode > 0 && macroLight() == 0, QString ("voyant MACRO : allume en DRUMS (%1), eteint en sortant (%2)").arg (inMode).arg (macroLight()));
+    const int outMode = macroLight();                // Drums 1a : eteint ; Drums 1b (demande du 20/12) : demi-lumiere
+    ft::check (inMode > 0 && outMode > 0 && outMode < inMode, QString ("voyant MACRO : vif en DRUMS (%1), demi-lumiere en sortant (%2)").arg (inMode).arg (outMode));
 
     ft::section ("7. Groupe change : la grille suit");
     w->state.group = 1;
