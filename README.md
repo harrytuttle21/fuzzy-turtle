@@ -23,7 +23,7 @@ Instead of one huge, complex application, Fuzzy Turtle is a family of small apps
 
 | App | What it does | Status |
 | --- | --- | --- |
-| **Fuzzy Audio Converter** | Audio format conversion | Done |
+| **Fuzzy Audio Converter** | Audio format conversion (60+ input formats, 22 output formats) — [`apps/fuzzy-audio-converter`](apps/fuzzy-audio-converter) | v0.1.1 (Tauri / Rust, macOS) |
 | **Fuzzy Commander** | Dual-pane file manager — [`apps/fuzzy-commander`](apps/fuzzy-commander) | v1.0.1 (Python / Qt 6) |
 | **Fuzzy Deck Connect** | SSH / SFTP / FTP / VNC / RDP connection manager with encrypted vault — [`apps/fuzzy-deck-connect`](apps/fuzzy-deck-connect) | v1.7 (Swift / SwiftUI, macOS) |
 | **Fuzzy Hub** | Dashboard: launches the apps and passes files between them | Specified |
@@ -75,6 +75,7 @@ fuzzy-turtle/
 │   └── fuzzy-control/  MIDI, HID, Maschine driver, controller mapping
 ├── apps/
 │   ├── hub/
+│   ├── fuzzy-audio-converter/
 │   ├── fuzzy-commander/
 │   ├── fuzzy-deck-connect/
 │   ├── audio-editor/

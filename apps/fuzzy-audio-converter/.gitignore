@@ -1,0 +1,10 @@
+# Tauri / Rust
+src-tauri/target/
+src-tauri/gen/schemas/
+# FFmpeg embarqué : téléchargé par `npm run ffmpeg` (scripts/fetch-ffmpeg.sh), jamais versionné
+src-tauri/binaries/ffmpeg-*
+# Node
+node_modules/
+dist/
+# macOS
+.DS_Store
