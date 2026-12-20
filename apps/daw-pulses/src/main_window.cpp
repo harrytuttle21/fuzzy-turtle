@@ -1,5 +1,8 @@
 // Fuzzy John DAW Pulses — fenetre principale (squelette Qt). Licence : GPLv3.
 #include "main_window_local.h"
+#include "dock_title_bar.h"
+
+#include <QScreen>
 
 #ifndef _WIN32
 #include <sys/resource.h>
@@ -1201,6 +1204,9 @@ void MainWindow::runInitialLayout()
     }
     initialLayoutDone = true;
     initialLayout();
+    for (auto* d : findChildren<QDockWidget*>())     // A3 : vues detachees de la derniere fois : la barre de l'appli
+        if (d->isFloating())
+            scheduleDockTitle (d);
 }
 
 void MainWindow::placeTracker()
@@ -1406,9 +1412,7 @@ QWidget* MainWindow::buildTransportBar()
         });
         repeatButton->setMenu (m);
     }
-    refreshRepeatButton();
-    row->addWidget (repeatButton);
-    row->addSpacing (4);                             // V6y2 : 8 -> 4 (Tempo / Swing a largeur fixe)
+    refreshRepeatButton();                           // A3 (20/12) : Repeat est place apres le metronome (plus bas)
     // V6i : temoin SOLO : jaune des qu'un solo existe (pads ou Multi) ; un clic les eteint tous
     soloLamp = new QPushButton (tr ("SOLO"));
     soloLamp->setObjectName ("soloLamp");
@@ -1471,7 +1475,6 @@ QWidget* MainWindow::buildTransportBar()
     };
     fitSpin (bpmBox, "300 BPM");
     row->addWidget (bpmBox);
-    row->addSpacing (4);
     swingBox = new QSpinBox;                         // SWING : une double-croche sur deux plus tard
     swingBox->setRange (0, 100);
     swingBox->setPrefix (tr ("Swing "));
@@ -1484,7 +1487,6 @@ QWidget* MainWindow::buildTransportBar()
         state.swing = v;
         refreshMaschine();
     });
-    row->addWidget (swingBox);
 
     metroButton = new QPushButton (QStringLiteral ("♩  ") + tr ("METRO"));
     metroButton->setCheckable (true);
@@ -1531,7 +1533,6 @@ QWidget* MainWindow::buildTransportBar()
     songTransportButton->setToolTip (tr ("Song mode: PLAY follows the song (Song view)"));
     songTransportButton->setChecked (sequencer.songMode());
     connect (songTransportButton, &QPushButton::clicked, this, [this] (bool on) { setSongMode (on); });
-    top->addWidget (songTransportButton);
     followButton = new QPushButton (tr ("FOLLOW"));  // Drums 1b (V2 a) : un seul Follow pour toutes les vues (Tracker, Songs,
     followButton->setCheckable (true);               // Drums, Pattern Select) et la Maschine (bouton FOLLOW)
     followButton->setObjectName ("keys");
@@ -1539,7 +1540,16 @@ QWidget* MainWindow::buildTransportBar()
     followButton->setToolTip (tr ("While playing, the views follow the play line (Tracker, Songs, Drums). Maschine: FOLLOW"));
     followButton->setChecked (followSetting());
     connect (followButton, &QPushButton::toggled, this, [this] (bool on) { setViewFollow (on); });
-    top->addWidget (followButton);
+    // A3 (20/12, 18 h 52) : PLAY SONG et FOLLOW juste apres Count-in ; Repeat et Swing a leur ancienne place (apres METRO)
+    {
+        int at = row->indexOf (countInBox) + 1;
+        row->insertSpacing (at++, 4);
+        row->insertWidget (at++, songTransportButton);
+        row->insertWidget (at, followButton);
+    }
+    top->addWidget (repeatButton);
+    top->addSpacing (4);
+    top->addWidget (swingBox);
     rows->addLayout (row);
     rows->addSpacing (8);
     rows->addLayout (top);
@@ -2579,7 +2589,71 @@ QDockWidget* MainWindow::makeDock (const QString& title, const QString& name, QW
     connect (dock, &QDockWidget::dockLocationChanged, this, repaintAll);
     connect (dock, &QDockWidget::topLevelChanged, this, repaintAll);
     connect (dock, &QDockWidget::visibilityChanged, this, repaintAll);
+    connect (dock, &QDockWidget::topLevelChanged, this, [this, dock] { scheduleDockTitle (dock); });   // A3
     return dock;
+}
+
+// A3 (20/12) : vues detachees : barre de titre de l'appli (double-clic : agrandir / taille d'avant ;
+// clic droit : Maximize, Previous size, Put back in the window). Dans la fenetre : la barre de Qt, comme avant.
+void MainWindow::scheduleDockTitle (QDockWidget* dock)
+{
+    QTimer::singleShot (0, this, [this, dock]
+    {
+        if (QApplication::mouseButtons() != Qt::NoButton)   // pendant un glisser : apres le lacher
+            QTimer::singleShot (100, this, [this, dock] { scheduleDockTitle (dock); });
+        else
+            updateDockTitle (dock);
+    });
+}
+
+void MainWindow::updateDockTitle (QDockWidget* dock)
+{
+    auto* mine = dynamic_cast<DockTitleBar*> (dock->titleBarWidget());
+    if (dock->isFloating() && ! mine)
+    {
+        auto* bar = new DockTitleBar (dock);
+        bar->doubleClicked = [this, dock] { toggleDockMaximized (dock); };
+        bar->menuWanted = [this, dock] (const QPoint& at) { dockTitleMenu (dock, at); };
+        dock->setTitleBarWidget (bar);
+    }
+    else if (! dock->isFloating() && mine)
+    {
+        dock->setTitleBarWidget (nullptr);
+        mine->deleteLater();
+        dockMaxed.remove (dock);
+        dockPrevGeom.remove (dock);
+    }
+}
+
+void MainWindow::toggleDockMaximized (QDockWidget* dock)
+{
+    if (! dock->isFloating())
+        return;
+    if (dockMaxed.contains (dock))                   // taille et place d'avant
+    {
+        dockMaxed.remove (dock);
+        if (dockPrevGeom.contains (dock))
+            dock->setGeometry (dockPrevGeom.value (dock));
+        return;
+    }
+    QScreen* screen = dock->screen() ? dock->screen() : QGuiApplication::primaryScreen();
+    if (! screen)
+        return;
+    dockPrevGeom.insert (dock, dock->geometry());
+    dockMaxed.insert (dock);
+    dock->setGeometry (screen->availableGeometry());  // tout l'ecran, sans la barre des menus ni le Dock (choix 2)
+}
+
+void MainWindow::dockTitleMenu (QDockWidget* dock, const QPoint& at)
+{
+    QMenu menu (this);
+    auto* maxi = menu.addAction (tr ("Maximize"), this, [this, dock] { if (! dockMaxed.contains (dock)) toggleDockMaximized (dock); });
+    maxi->setEnabled (! dockMaxed.contains (dock));
+    auto* before = menu.addAction (tr ("Previous size"), this, [this, dock] { if (dockMaxed.contains (dock)) toggleDockMaximized (dock); });
+    before->setEnabled (dockMaxed.contains (dock));
+    menu.addSeparator();
+    menu.addAction (tr ("Put back in the window"), this, [dock] { dock->setFloating (false); });
+    menu.exec (at);
 }
 
 namespace {

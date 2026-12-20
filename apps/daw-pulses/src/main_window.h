@@ -305,6 +305,13 @@ private:
         std::array<bool, session::kGroups * 16> soundMute {}, soundSolo {};
     };
     static QString muteSoloRule();
+    // A3 : vues detachees (barre de titre de l'appli, dock_title_bar.h)
+    void scheduleDockTitle (QDockWidget* dock);
+    void updateDockTitle (QDockWidget* dock);
+    void toggleDockMaximized (QDockWidget* dock);
+    void dockTitleMenu (QDockWidget* dock, const QPoint& at);
+    QHash<QDockWidget*, QRect> dockPrevGeom;         // taille et place d'avant l'agrandissement
+    QSet<QDockWidget*> dockMaxed;
     // A2b : Settings > General > « Computer keys octave » : Linked (defaut, comme avant) / Separate (gardee par groupe)
     bool pcOctaveSeparate = false;
     int keysOctave() const { return pcOctaveSeparate ? state.pcOctave.load() : state.octave.load(); }

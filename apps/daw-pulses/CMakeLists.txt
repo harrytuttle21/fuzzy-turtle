@@ -43,6 +43,7 @@ qt_add_executable(fuzzy-daw-pulses MACOSX_BUNDLE
     src/tracker_view.cpp src/tracker_view.h
     src/step_view.cpp src/step_view.h
     src/drums_view.cpp src/drums_view.h
+    src/dock_title_bar.cpp src/dock_title_bar.h
     src/pattern_bar.cpp src/pattern_bar.h
     src/scene_view.cpp src/scene_view.h
     src/scene_grid_view.cpp src/scene_grid_view.h
