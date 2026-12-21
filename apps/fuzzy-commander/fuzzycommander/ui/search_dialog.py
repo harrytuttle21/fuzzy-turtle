@@ -110,7 +110,8 @@ class SearchDialog(QDialog):
         self.table.setSortingEnabled(True)
         self.table.doubleClicked.connect(lambda *_: self._goto())
 
-        self.status = QLabel()
+        from .common import ElidedLabel
+        self.status = ElidedLabel()
         self.start_btn = QPushButton(tr("Search"))
         self.start_btn.setDefault(True)
         self.start_btn.clicked.connect(self.start)

@@ -18,7 +18,7 @@ from ..core.archives import WRITE_FORMATS
 from ..i18n import tr
 from ..vfs.base import human_size
 from . import icons
-from .common import fmt_date
+from .common import ElidedLabel, fmt_date
 
 
 # =============================================================================
@@ -29,9 +29,11 @@ class CopyDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle(tr("Copy") if op == "copy" else tr("Move"))
         self.setMinimumWidth(560)
+        self.setMaximumWidth(900)
         lay = QVBoxLayout(self)
         what = first_name if count == 1 else tr("{n} items", n=count)
-        lab = QLabel(tr("Copy {what} to:", what=what) if op == "copy" else tr("Move {what} to:", what=what))
+        lab = ElidedLabel(tr("Copy {what} to:", what=what) if op == "copy" else tr("Move {what} to:", what=what),
+                          mode=Qt.ElideMiddle)
         lay.addWidget(lab)
         self.target = QLineEdit(target)
         lay.addWidget(self.target)
@@ -77,7 +79,12 @@ class ConflictDialog(QDialog):
         self.setWindowTitle(tr("File already exists"))
         self.result_value = (T.CANCEL, False)
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel(tr("The target already contains <b>{name}</b>.", name=dst.name)))
+        lay.addWidget(QLabel(tr("The target already contains:")))
+        nm = ElidedLabel(dst.path or dst.name)
+        f = nm.font()
+        f.setBold(True)
+        nm.setFont(f)
+        lay.addWidget(nm)
         g = QGridLayout()
         g.addWidget(QLabel(tr("Source:")), 0, 0)
         g.addWidget(QLabel(f"{human_size(src.size)} — {fmt_date(src.mtime)}"), 0, 1)
@@ -108,9 +115,15 @@ class ErrorDialog(QDialog):
         self.setWindowTitle(tr("Transfer error"))
         self.result_value = T.CANCEL
         lay = QVBoxLayout(self)
-        lab = QLabel(f"<b>{path}</b><br><br>{message}")
+        pl = ElidedLabel(path)
+        f = pl.font()
+        f.setBold(True)
+        pl.setFont(f)
+        lay.addWidget(pl)
+        lab = QLabel(message)
         lab.setWordWrap(True)
         lab.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        lab.setMaximumWidth(640)
         lay.addWidget(lab)
         row = QHBoxLayout()
         for label, val in ((tr("Retry"), T.RETRY), (tr("Ignore"), T.IGNORE), (tr("Ignore all"), T.IGNORE_ALL),
@@ -186,8 +199,11 @@ class ExtractDialog(QDialog):
         self.setWindowTitle(tr("Extract"))
         self.setMinimumWidth(520)
         f = QFormLayout(self)
-        f.addRow(tr("Archives:"), QLabel(", ".join(archive_names[:5]) + (" …" if len(archive_names) > 5 else "")))
+        f.addRow(tr("Archives:"), ElidedLabel(", ".join(archive_names[:5]) + (" …" if len(archive_names) > 5 else ""),
+                                              mode=Qt.ElideRight))
         self.dest = QComboBox()
+        self.dest.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.dest.setMinimumContentsLength(30)
         self.dest.addItem(tr("Current folder"), current_dir)
         if opposite_dir:
             self.dest.addItem(tr("Opposite panel"), opposite_dir)

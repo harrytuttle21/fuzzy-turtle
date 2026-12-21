@@ -10,7 +10,7 @@ from ..core import transfers as T
 from ..i18n import tr
 from ..vfs.base import human_size
 from . import icons
-from .common import fmt_eta
+from .common import ElidedLabel, fmt_eta
 
 STATE_LABELS = {
     T.QUEUED: "Queued", T.PREPARING: "Preparing", T.RUNNING: "Running", T.PAUSED: "Paused",
@@ -39,15 +39,15 @@ class TransfersWindow(QDialog):
         self.table.verticalHeader().hide()
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setTextElideMode(Qt.ElideMiddle)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.itemSelectionChanged.connect(self._update_details)
 
         # détails de la tâche sélectionnée
-        self.cur_label = QLabel("—")
-        self.cur_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.cur_label = ElidedLabel("—")
         self.file_bar = QProgressBar()
         self.file_bar.setRange(0, 1000)
-        self.totals = QLabel("")
+        self.totals = ElidedLabel("", mode=Qt.ElideRight)
         self.limit = QSpinBox()
         self.limit.setRange(0, 10_000_000)
         self.limit.setSuffix(" " + tr("KB/s"))

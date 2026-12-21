@@ -204,6 +204,7 @@ FR = {
         "Les mots de passe mémorisés sont conservés dans le coffre chiffré (ou le trousseau du système, voir Préférences).",
     "Password vault": "Coffre des mots de passe",
     "Compress to:": "Compresser vers :",
+    "The target already contains:": "La cible contient déjà :",
     "Extract to:": "Décompresser vers :",
     "Copy to clipboard": "Copier (presse-papiers)",
     "Cut": "Couper",

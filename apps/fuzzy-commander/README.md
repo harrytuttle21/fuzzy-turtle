@@ -1,4 +1,4 @@
-# Fuzzy Commander — v1.0.2
+# Fuzzy Commander — v1.0.3
 
 **Éditeur : Fuzzy Turtle Software**
 
@@ -34,7 +34,7 @@ bash run_linux.sh
 
 | OS | Commande | Résultat |
 |---|---|---|
-| macOS | `bash build_macos.sh` | `dist/Fuzzy Commander.app` + `dist/FuzzyCommander-1.0.2-macOS.dmg` |
+| macOS | `bash build_macos.sh` | `dist/Fuzzy Commander.app` + `dist/FuzzyCommander-1.0.3-macOS.dmg` |
 | Windows | `build_windows.bat` | `dist\Fuzzy Commander\Fuzzy Commander.exe` |
 | Linux | `bash build_linux.sh` | `dist/Fuzzy Commander/` + archive `.tar.gz` |
 
@@ -193,6 +193,7 @@ python tests/test_ui.py        # interface complète en mode hors écran + captu
 - Le changement de langue s'applique au redémarrage.
 
 ## Historique
+- **1.0.3** : les fenêtres de transfert, conflit, erreur, extraction, recherche et synchronisation ne s'élargissent plus avec les chemins longs (texte raccourci avec « … », chemin complet en info-bulle).
 - **1.0.2** : compression et décompression vers le panneau opposé par défaut, réglable dans les Préférences.
 - **1.0.1** : indicateur de transferts à largeur fixe dans la barre d'état ; copier / couper / coller avec le Finder (clic droit, raccourcis, Maj = déplacer, coller dans un dossier).
 - **1.0.0** : première version.

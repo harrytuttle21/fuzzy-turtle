@@ -93,7 +93,8 @@ class SyncDialog(QDialog):
         self.table.setContextMenuPolicy(Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self._menu)
 
-        self.status = QLabel()
+        from .common import ElidedLabel
+        self.status = ElidedLabel()
         bottom = QHBoxLayout()
         bottom.addWidget(self.status, 1)
         self.diff_btn = QPushButton(tr("Compare contents (diff)"))

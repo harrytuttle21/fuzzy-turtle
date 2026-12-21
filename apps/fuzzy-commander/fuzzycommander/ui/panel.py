@@ -686,7 +686,8 @@ class FilePanel(QFrame):
         newtab.clicked.connect(lambda: self.duplicate_tab())
         self.tabs.setCornerWidget(newtab, Qt.TopRightCorner)
 
-        self.status = QLabel()
+        from .common import ElidedLabel
+        self.status = ElidedLabel(mode=Qt.ElideRight)
         self.status.setContentsMargins(6, 2, 6, 2)
 
         lay = QVBoxLayout(self)

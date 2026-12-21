@@ -11,7 +11,9 @@ import time
 
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QUrl, Signal, Qt
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import QApplication, QMessageBox, QProgressDialog
+from PySide6.QtCore import QSize
+from PySide6.QtGui import QPainter
+from PySide6.QtWidgets import QApplication, QLabel, QMessageBox, QProgressDialog, QSizePolicy, QStyle, QStyleOption
 
 from ..i18n import tr
 
@@ -207,3 +209,39 @@ def confirm(parent, msg: str, title: str | None = None, default_yes=True) -> boo
                              QMessageBox.Yes | QMessageBox.No,
                              QMessageBox.Yes if default_yes else QMessageBox.No)
     return r == QMessageBox.Yes
+
+
+class ElidedLabel(QLabel):
+    """Étiquette qui ne fait jamais grandir sa fenêtre : un texte trop long (chemin…) est raccourci
+    avec « … » au milieu ; le texte complet reste visible en info-bulle."""
+
+    def __init__(self, text="", parent=None, mode=Qt.ElideMiddle):
+        super().__init__(parent)
+        self._full = ""
+        self._mode = mode
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self.setMinimumWidth(40)
+        self.setText(text)
+
+    def setText(self, text):
+        self._full = text or ""
+        self.setToolTip(self._full if len(self._full) > 40 else "")
+        super().setText(self._full)
+        self.update()
+
+    def text(self):
+        return self._full
+
+    def sizeHint(self):
+        h = super().sizeHint().height()
+        return QSize(min(super().sizeHint().width(), 400), h)
+
+    def minimumSizeHint(self):
+        return QSize(40, super().minimumSizeHint().height())
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        r = self.contentsRect()
+        txt = self.fontMetrics().elidedText(self._full, self._mode, r.width())
+        p.setPen(self.palette().color(self.foregroundRole()))
+        p.drawText(r, int(self.alignment()) or int(Qt.AlignLeft | Qt.AlignVCenter), txt)
