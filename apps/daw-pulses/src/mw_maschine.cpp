@@ -119,6 +119,9 @@ void MainWindow::cutAllSounds()
     for (auto& r : padRepeat)                        //        (notes gardees par Hold comprises)
         r = false;
     arpKeys.clear();
+    arpKeyNotes.clear();                             // C1
+    for (auto& t : arpUntil)
+        t = 0;
     engine->panic();                                 // tous les sons se coupent
     keptLoops.clear();                               // V6y11 : celles du projet d'avant aussi
     for (auto& l : state.spLatched)                  // boucles SP comprises
@@ -244,13 +247,15 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         QMetaObject::invokeMethod (this, [this] { noteRepeatLock(); }, Qt::QueuedConnection);
         return;
     }
-    if (name == "screen_1")                          // V6s1e : bouton 1 (PICK) tenu sur la page STEPS
-        QMetaObject::invokeMethod (this, [this, down]
+    if (name == "screen_1")                          // C1 : bouton 1 (STEPS) tenu sur la page STEPS : les pads sont les pas
+    {
+        const bool pick = down && arpStepsOpen();
+        if (pick != nrPickHeld.exchange (pick) && maschine)
         {
-            nrPickHeld = down && noteRepeat->menu && nrPage == 2;
-            if (maschine)
-                maschine->updateScreens();
-        }, Qt::QueuedConnection);
+            maschine->updateLights();
+            maschine->updateScreens();
+        }
+    }
     if (down && noteRepeat->menu && name.startsWith ("screen_"))   // V6s : boutons du menu (ARP ON, pages, HOLD)
     {
         QMetaObject::invokeMethod (this, [this, name] { nrScreenButton (name); }, Qt::QueuedConnection);
@@ -887,6 +892,14 @@ void MainWindow::setupMaschine()
     maschine = new MaschineLink (this);
     knobCountOn = qEnvironmentVariableIntValue ("FUZZY_KNOB_COUNT") == 1;   // A1 : mesure des crans par tour
     setupMeters();                                   // RC5f : vumetres des ecrans MIXER
+    auto* keysTimer = new QTimer (this);             // C1 : clavier de l'ecran droit : 25 images/s au plus, si une touche a change
+    keysTimer->setInterval (40);
+    connect (keysTimer, &QTimer::timeout, this, [this]
+    {
+        if (maschine->isOpen())
+            keysTick();
+    });
+    keysTimer->start();
     maschine->setPadHandler ([this] (int pad, int vel, bool down) { maschinePad (pad, vel, down); });
     connect (maschine, &MaschineLink::pad, this, [this] (int pad, int, bool down)
     {
@@ -895,7 +908,7 @@ void MainWindow::setupMaschine()
             maschine->updateLights();
             return;
         }
-        if (stepMode && ! patternHeld && ! sceneHeld)   // lot 4 : STEP : le pad est un pas (pas un son)
+        if (stepMode && ! arpStepsOpen() && ! patternHeld && ! sceneHeld)   // lot 4 : STEP : le pad est un pas (pas un son)
         {
             maschine->updateLights();
             return;
@@ -986,7 +999,7 @@ void MainWindow::setupMaschine()
             }
         }
         const bool modePads = padMode() && ! gridPads;   // RC4a : modes PATTERN / SCENE
-        const bool stepPads = noteRepeat->menu && nrPage == 2 && ! gridPads && ! modePads;   // V6p : page STEPS : les pas
+        const bool stepPads = arpStepsOpen() && nrPickHeld && ! gridPads && ! modePads;   // V6p, C1 : page STEPS, bouton 1 tenu : les pas
         if (stepPads)
         {
             const session::ArpPattern& ap = state.soundArp[(size_t) currentSoundIndex()].pattern;   // V6s : le son choisi
@@ -997,7 +1010,7 @@ void MainWindow::setupMaschine()
                 l.setPad (p, hue, p - 1 == playing || p - 1 == nrStep ? fc::Shade::Bright : on ? fc::Shade::Dim : fc::Shade::Off);
             }
         }
-        const bool seqPads = stepMode && ! gridPads && ! modePads && ! stepPads && ! selectHeld;   // lot 4 : mode STEP
+        const bool seqPads = stepMode && ! arpStepsOpen() && ! gridPads && ! modePads && ! selectHeld;   // lot 4 : mode STEP
         if (seqPads)
         {
             const seq::Pattern pat = sequencer.pattern (g);
@@ -1238,7 +1251,10 @@ void MainWindow::setupMaschine()
         }
         // A4 (21/12) : KEYBOARD / CHORDS : tonalite et accords (avant la vue Song et Multi Audio ; pas pendant
         // un export ni un decompte)
-        if (keysPageOn() && exportRun.phase <= 0 && countInBeat < 0)
+        // C1 (22/12) : aussi sur les pages ARP et STEPS ; le clavier s'envoie par petits bouts (les notes passent avant)
+        const bool keysScreen = rightKeysOn() && exportRun.phase <= 0 && countInBeat < 0;
+        maschine->setScreenParts (keysScreen);
+        if (keysScreen)
         {
             paintKeysRight (right, acc);
             return;
@@ -1406,6 +1422,7 @@ void MainWindow::setupMaschine()
     };
     maschine->setScreenPainter ([this] (fc::Canvas& left, fc::Canvas& right)   // V6o : + Note Repeat
     {
+        maschine->setScreenParts (false);            // C1 : par petits bouts seulement avec le clavier (mainScreenPainter)
         mainScreenPainter (left, right);
         paintNoteRepeat (left, right);
     });

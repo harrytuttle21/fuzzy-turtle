@@ -8,6 +8,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string_view>
 #include <vector>
 
@@ -46,6 +47,7 @@ public:
 
     Rgb at (int x, int y) const { return px[(size_t) (y * kWidth + x)]; }
     const std::vector<Rgb>& pixels() const { return px; }
+    void copyRows (const Canvas& from, int y, int h);   // lignes entieres (y a y + h - 1)
 
 private:
     std::vector<Rgb> px;
@@ -69,12 +71,17 @@ public:
     // Envoie les zones modifiees des deux ecrans. Renvoie le nombre d'octets envoyes
     // (0 si rien n'avait change), -1 en cas d'erreur USB.
     long send (MaschineMk3& device);
+    // C1 (22/12) : pareil par petits bouts, `maxRows` lignes au plus par appel (un seul ecran) : entre deux bouts,
+    // l'appli peut jouer les notes. A rappeler jusqu'a 0 (tout est envoye) ; -1 : erreur USB.
+    long sendPart (MaschineMk3& device, int maxRows);
+    long sendPart (const std::function<bool (const uint8_t* data, int size)>& write, int maxRows);
     void forceFullRedraw() { firstFrame = true; }
     void setColorCorrection (bool on) { correction = on; firstFrame = true; }
 
 private:
     std::array<Canvas, 2> canvas, sent;
     bool firstFrame = true, correction = true;
+    int partScreen = 0;                              // sendPart : les deux ecrans chacun leur tour
 };
 
 } // namespace fuzzy::control

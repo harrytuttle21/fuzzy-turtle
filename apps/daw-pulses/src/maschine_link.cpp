@@ -217,6 +217,33 @@ void MaschineLink::close()
     niPaused = screens = false;
 }
 
+// RC5f, mesure : FUZZY_SCREEN_TIMING=1 : toutes les 2 s, dans le terminal
+static void noteScreenTiming (qint64 us, long bytes, bool part)
+{
+    static const bool timing = qEnvironmentVariableIsSet ("FUZZY_SCREEN_TIMING");
+    if (! timing)
+        return;
+    static QElapsedTimer since;
+    static int frames = 0, parts = 0;
+    static qint64 totalUs = 0, maxUs = 0, totalBytes = 0;
+    if (! since.isValid())
+        since.start();
+    ++frames;
+    parts += part;
+    totalUs += us;
+    maxUs = std::max (maxUs, us);
+    totalBytes += std::max (0L, bytes);
+    if (since.elapsed() < 2000)
+        return;
+    std::printf ("[screens] %d envois (dont %d bouts) en %.1f s : %.2f ms en moyenne, %.2f ms au plus, %lld Ko par envoi\n",
+                 frames, parts, since.elapsed() / 1000.0, totalUs / 1000.0 / frames, maxUs / 1000.0,
+                 (long long) (totalBytes / frames / 1024));
+    std::fflush (stdout);
+    since.restart();
+    frames = parts = 0;
+    totalUs = maxUs = totalBytes = 0;
+}
+
 void MaschineLink::poll()
 {
     std::vector<Event> events;
@@ -271,33 +298,30 @@ void MaschineLink::poll()
         QElapsedTimer t;
         t.start();
         paintScreens (display.screen (0), display.screen (1));
-        const long bytes = display.send (*device);   // seulement les lignes qui ont change
-        // RC5f, mesure temporaire : FUZZY_SCREEN_TIMING=1 : toutes les 2 s, dans le terminal
-        static const bool timing = qEnvironmentVariableIsSet ("FUZZY_SCREEN_TIMING");
-        if (timing)
+        if (screenParts)                             // C1 : le clavier dessine : par petits bouts
         {
-            static QElapsedTimer since;
-            static int frames = 0;
-            static qint64 totalUs = 0, maxUs = 0, totalBytes = 0;
-            if (! since.isValid())
-                since.start();
-            const qint64 us = t.nsecsElapsed() / 1000;
-            ++frames;
-            totalUs += us;
-            maxUs = std::max (maxUs, us);
-            totalBytes += std::max (0L, bytes);
-            if (since.elapsed() >= 2000)
-            {
-                std::printf ("[screens] %d images en %.1f s : %.2f ms en moyenne, %.2f ms au plus, %lld Ko par image\n",
-                             frames, since.elapsed() / 1000.0, totalUs / 1000.0 / frames, maxUs / 1000.0,
-                             (long long) (totalBytes / frames / 1024));
-                std::fflush (stdout);
-                since.restart();
-                frames = 0;
-                totalUs = maxUs = totalBytes = 0;
-            }
+            if (! partWaiting)
+                sendScreenPart();
+            return;
         }
+        const long bytes = display.send (*device);   // seulement les lignes qui ont change
+        noteScreenTiming (t.nsecsElapsed() / 1000, bytes, false);
     }
+}
+
+void MaschineLink::sendScreenPart()
+{
+    partWaiting = false;
+    if (! device || device->lost() || ! screens)
+        return;
+    QElapsedTimer t;
+    t.start();
+    const long bytes = display.sendPart (*device, kPartRows);
+    if (bytes <= 0)                                  // tout est envoye (ou erreur : au prochain dessin)
+        return;
+    noteScreenTiming (t.nsecsElapsed() / 1000, bytes, true);
+    partWaiting = true;
+    QTimer::singleShot (0, this, &MaschineLink::sendScreenPart);
 }
 
 // --- Settings > Hardware ---------------------------------------------------------------

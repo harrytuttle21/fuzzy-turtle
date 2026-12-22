@@ -40,6 +40,12 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     // REC en lecture : les notes jouees par le Note Repeat s'enregistrent (fil du Note Repeat)
     noteRepeat->played = [this] (const NoteRepeat::Source& s, double gateRows, bool merge)
     {
+        if (s.group == state.group && s.sound == state.sound && s.note >= 0 && s.note < 128)   // C1 : clavier de l'ecran droit
+        {
+            arpForce[(size_t) s.note] = s.velocity;
+            arpUntil[(size_t) s.note] = QDateTime::currentMSecsSinceEpoch()
+                                        + std::max (60, (int) (gateRows * transport->rowSeconds() * 1000.0));
+        }
         if (! recArmed || ! transport->playing() || s.group != state.group)
             return;
         std::lock_guard<std::mutex> lk (recLock);
@@ -1581,12 +1587,12 @@ void MainWindow::playPad (int pad, int velocity, bool down)
 {
     if (pad < 1 || pad > 16)
         return;
-    // V6p : page STEPS du menu Note Repeat : les pads choisissent / allument les pas (le relachement
-    // d'un pad frappe avant d'ouvrir la page reste un relachement de note)
+    // V6p, C1 (22/12) : page STEPS du menu Note Repeat, bouton 1 (STEPS) tenu : les pads sont les 16 pas ;
+    // sans lui, ils jouent (le relachement d'un pad frappe avant reste un relachement de note)
     // V6s1e : SELECT + pad y choisit le son (plus bas), comme dans tous les modes
     static std::array<bool, 17> stepPadDown {};
     // V6s1f : Shift + pad y annule / refait (shiftPad, plus bas), comme ailleurs et comme le pilote
-    if ((down && noteRepeat->menu && nrPage == 2 && ! selectHeld && ! maschineShift) || (! down && stepPadDown[(size_t) pad]))
+    if ((down && arpStepsOpen() && nrPickHeld && ! selectHeld && ! maschineShift) || (! down && stepPadDown[(size_t) pad]))
     {
         stepPadDown[(size_t) pad] = down;
         QMetaObject::invokeMethod (this, [this, pad, down] { nrStepPad (pad, down); }, Qt::QueuedConnection);
@@ -1594,7 +1600,7 @@ void MainWindow::playPad (int pad, int velocity, bool down)
     }
     // lot 4 : mode STEP : un pad = un pas (le relachement d'un pad frappe avant reste une fin de note)
     static std::array<bool, 17> seqPadDown {};
-    if ((down && stepMode && ! patternHeld && ! sceneHeld && ! duplicateHeld) || (! down && seqPadDown[(size_t) pad]))
+    if ((down && stepMode && ! arpStepsOpen() && ! patternHeld && ! sceneHeld && ! duplicateHeld) || (! down && seqPadDown[(size_t) pad]))
     {
         seqPadDown[(size_t) pad] = down;
         if (down)
@@ -1811,6 +1817,8 @@ void MainWindow::playPad (int pad, int velocity, bool down)
 
 void MainWindow::playNote (int note, int velocity, bool down)
 {
+    if (down && note >= 0 && note < 128)
+        keyForce[(size_t) note] = velocity;          // C1 : clavier de l'ecran droit
     const int snd = state.sound;
     const int v = state.outVelocity (state.group, snd, velocity);
     // Loop SP au clavier : chaque note se lance en boucle a l'appui, et s'arrete au 2e appui

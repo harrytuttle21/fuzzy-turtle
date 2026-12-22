@@ -1,6 +1,6 @@
 // V6s1e (10/12) : comme le pilote,
-//   - page STEPS : bouton 1 (PICK) tenu + pad = choisir le pas sans l'allumer / l'eteindre
-//     (l'arpege tenu par HOLD garde tous ses pas) ; pad seul : allume / eteint, comme avant ;
+//   - page STEPS : C1 (22/12) : bouton 1 (STEPS) tenu + pad = choisir le pas et l'allumer / l'eteindre ;
+//     choisir sans rien changer : 4D ou < > (l'arpege tenu par HOLD garde tous ses pas) ;
 //   - SELECT + pad choisit le son dans tous les modes : page STEPS, Pad mode (sans jouer) ;
 //     exception gardee : vue Song en Pad mode = ajouter la scene (select_keyboard_test).
 #include "harness.h"
@@ -30,7 +30,7 @@ FT_TEST_MAIN ("v6s1e_pick_select_test", {
     ft::giveInstruments (*w, 0);
     const int si3 = session::State::index (0, 3);
 
-    ft::section ("Page STEPS, HOLD : PICK + pad choisit le pas sans trou dans l'arpege");
+    ft::section ("Page STEPS, HOLD : choisir un pas (4D) sans trou dans l'arpege ; STEPS + pad l'eteint");
     {
         session::SoundArp a = w->state.soundArp[(size_t) si3];
         a.on = true;
@@ -46,23 +46,22 @@ FT_TEST_MAIN ("v6s1e_pick_select_test", {
     w->nrScreenButton ("screen_4");                  // page STEPS
     ft::wait (60);
     ft::check (w->nrPage == 2, "page STEPS");
-    w->onMaschineButton ("screen_1", true);          // PICK tenu
-    ft::wait (60);
-    ft::check (w->nrPickHeld, "PICK tenu");
-    maschinePad (*w, 2, true);
-    maschinePad (*w, 2, false);
-    w->onMaschineButton ("screen_1", false);
+    emit w->maschine->jog (1);                       // 4D : le pas 2
     ft::wait (60);
     ft::check (w->nrStep == 1, QString ("pas 2 choisi (pas %1)").arg (w->nrStep + 1));
     ft::check (w->state.soundArp[(size_t) si3].pattern.steps[1].on, "le pas 2 reste allume");
-    ft::check (! w->nrPickHeld, "PICK relache");
     fake.clear();
     ft::wait (1000);
     const int n = (int) fake.hits (3).size();
     ft::check (n >= 7 && n <= 9, QString ("arpege tenu : %1 notes en 1 s (7 a 9 : aucun trou)").arg (n));
-    maschinePad (*w, 2, true);                       // pad seul : eteint, comme avant
+    w->onMaschineButton ("screen_1", true);          // STEPS tenu
+    ft::check (w->nrPickHeld, "bouton 1 (STEPS) tenu");
+    maschinePad (*w, 2, true);
     maschinePad (*w, 2, false);
-    ft::check (! w->state.soundArp[(size_t) si3].pattern.steps[1].on, "pad seul : le pas 2 s'eteint");
+    w->onMaschineButton ("screen_1", false);
+    ft::wait (60);
+    ft::check (! w->state.soundArp[(size_t) si3].pattern.steps[1].on, "STEPS + pad 2 : le pas 2 s'eteint");
+    ft::check (! w->nrPickHeld, "bouton 1 relache");
 
     ft::section ("Page STEPS : SELECT + pad choisit le son, sans toucher aux pas");
     const session::ArpPattern before = w->state.soundArp[(size_t) si3].pattern;

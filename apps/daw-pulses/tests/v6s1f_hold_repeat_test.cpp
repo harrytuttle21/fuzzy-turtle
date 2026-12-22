@@ -74,8 +74,10 @@ FT_TEST_MAIN ("v6s1f_hold_repeat_test", {
     w->nrScreenButton ("screen_4");
     ft::wait (300);                                  // l'annulation de l'Arp regroupe les gestes rapproches
     ft::check (w->nrPage == 2, "page STEPS");
+    w->onMaschineButton ("screen_1", true);          // C1 : bouton 1 (STEPS) tenu : les pads sont les pas
     ft::pad (*w, 4, true, 100, 30);                  // pad 4 : le pas 4 s'eteint
     ft::pad (*w, 4, false, 100, 900);
+    w->onMaschineButton ("screen_1", false);
     ft::check (! w->state.soundArp[(size_t) si3].pattern.steps[3].on, "pas 4 eteint");
     ft::shift (*w, true);
     ft::pad (*w, 1, true, 100, 30);                  // Shift + pad 1 : annuler

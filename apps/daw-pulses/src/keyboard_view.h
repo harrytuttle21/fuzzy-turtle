@@ -64,6 +64,10 @@ public:
     QSize sizeHint() const override { return { 900, 260 }; }
     QSize minimumSizeHint() const override { return { 420, 140 }; }
 
+    // C1 (22/12) : pour le clavier de l'ecran droit de la Maschine
+    const QSet<int>& heldNotes() const { return held; }
+    QList<int> flashNotes() const { return flashes.keys(); }
+
 signals:
     void keyPressed (int note);
     void keyReleased (int note);

@@ -91,6 +91,12 @@ int Canvas::textLarge (int x, int y, std::string_view s, Rgb c)
     return cx - x;
 }
 
+void Canvas::copyRows (const Canvas& from, int y, int h)
+{
+    const int y0 = std::clamp (y, 0, kHeight), y1 = std::clamp (y + h, y0, kHeight);
+    std::copy (from.px.begin() + (long) y0 * kWidth, from.px.begin() + (long) y1 * kWidth, px.begin() + (long) y0 * kWidth);
+}
+
 Rect changedArea (const Canvas& a, const Canvas& b)
 {
     // On renvoie des LIGNES ENTIERES (x = 0, largeur 480) : les zones etroites a une
@@ -150,6 +156,32 @@ long Mk3Display::send (MaschineMk3& device)
     }
     firstFrame = false;
     return total;
+}
+
+long Mk3Display::sendPart (MaschineMk3& device, int maxRows)
+{
+    if (firstFrame)
+        return send (device);
+    return sendPart ([&device] (const uint8_t* data, int size) { return device.writeDisplay (data, size); }, maxRows);
+}
+
+long Mk3Display::sendPart (const std::function<bool (const uint8_t*, int)>& write, int maxRows)
+{
+    for (int k = 0; k < 2; ++k)
+    {
+        const int s = (partScreen + k) % 2;
+        Rect area = changedArea (canvas[(size_t) s], sent[(size_t) s]);
+        if (area.empty())
+            continue;
+        area.h = std::min (area.h, std::max (1, maxRows));
+        const auto packet = screenPacket (canvas[(size_t) s], s, area, correction);
+        if (! write (packet.data(), (int) packet.size()))
+            return -1;
+        sent[(size_t) s].copyRows (canvas[(size_t) s], area.y, area.h);
+        partScreen = 1 - s;
+        return (long) packet.size();
+    }
+    return 0;
 }
 
 } // namespace fuzzy::control

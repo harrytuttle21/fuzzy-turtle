@@ -91,14 +91,21 @@ void MainWindow::playKey (int key, int velocity, bool down, bool chords)
         if (arpKeys.contains (key))
             noteRepeat->release (kArpKeyBase + key);
         std::vector<NoteRepeat::Source> src;
-        for (int n : chords ? music::chordFor (key, keySettings) : QList<int> { key })
+        QList<int>& named = arpKeyNotes[key];        // C1 : clavier de l'ecran droit
+        named = chords ? music::chordFor (key, keySettings) : QList<int> { key };
+        for (int n : named)
+        {
             src.push_back ({ state.group, state.sound, n, velocity });
+            if (n >= 0 && n < 128)
+                keyForce[(size_t) n] = velocity;
+        }
         arpKeys.insert (key);
         noteRepeat->pressArp (kArpKeyBase + key, src);
         return;
     }
     if (! down && arpKeys.remove (key))
     {
+        arpKeyNotes.remove (key);
         noteRepeat->release (kArpKeyBase + key);
         liveCheck();
         return;
@@ -396,7 +403,7 @@ void MainWindow::storeGroupPads()
     if (loadingKey)
         return;
     auto& p = state.groupPads[(size_t) state.group];
-    p.mode = padChords ? 2 : padKeyboard ? 1 : 0;
+    p.mode = padChords ? 2 : padKeyboard && ! stepsKeys ? 1 : 0;   // C1 : KEYBOARD de la page STEPS : pas un choix
     p.chordMode = keySettings.chordMode;
     if (keySettings.chordMode != 0)
     {
@@ -424,6 +431,9 @@ void MainWindow::applyGroupPads()
     const bool chords = p.mode == 2 && keySettings.chordMode != 0;
     padChords = chords;
     padKeyboard = chords || p.mode == 1;
+    stepsKeys = arpStepsOpen() && ! padKeyboard;     // C1 : page STEPS ouverte : les pads y jouent toujours
+    if (stepsKeys)
+        padKeyboard = true;
     refreshPadModeButtons();
 }
 
@@ -611,6 +621,7 @@ void MainWindow::setPadChords (bool on)
         if (saveKeySettings)
             saveKeySettings();
     }
+    stepsKeys = false;                               // C1 : page STEPS : un choix fait a la main reste
     padChords = on;
     padKeyboard = on;                                // lot 7 : le son choisi reste choisi
     storeGroupPads();                                // RC4b2c
@@ -711,6 +722,7 @@ void MainWindow::setPadKeyboard (bool on)
 {
     if (padChords)                                   // V5e : PAD MODE / KEYBOARD coupent les accords
         leaveChords();
+    stepsKeys = false;                               // C1
     padKeyboard = on;
     padChords = false;                               // lot 7 : le son choisi reste choisi (meme une batterie de synthese)
     storeGroupPads();                                // RC4b2c

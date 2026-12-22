@@ -512,6 +512,7 @@ private:
     void newProjectKeys();                           // V6y4 : nouveau projet : tonalite actuelle, aucun lien
     QElapsedTimer arpUndoClock;
     QSet<int> arpKeys;                               // touches (clavier, pads en mode clavier) jouees par un Arp
+    QHash<int, QList<int>> arpKeyNotes;              // C1 : les notes de chacune (un accord)
     static constexpr int kArpKeyBase = 1000;         // cles des touches pour le Note Repeat (pads : 1-16)
     void arpMenuButton();
     void refreshPadArps();                           // V6s3 : repere « ARP » des pads (sans message au moteur)                            // Shift + NOTE REPEAT : page ARP (sans allumer le REPEAT)
@@ -533,7 +534,12 @@ private:
     int nrStep = 0;                                  // pas choisi (0-15)
     int nrStepHeld = -1;                             // pad tenu (pas), -1 aucun
     bool nrStepTurned = false;                       // un encodeur a tourne pendant qu'il etait tenu
-    bool nrPickHeld = false;                         // V6s1e : bouton 1 (PICK) tenu sur la page STEPS : pad = choisir le pas
+    std::atomic<bool> nrPickHeld { false };          // bouton 1 (STEPS) tenu sur la page STEPS : les pads sont les 16 pas (C1)
+    // C1 (22/12) : page STEPS : les pads jouent (KEYBOARD / CHORDS). Ni l'un ni l'autre en l'ouvrant : KEYBOARD le temps
+    // de la page (stepsKeys), sans l'enregistrer comme mode du groupe
+    bool arpStepsOpen() const;                       // page STEPS ouverte (menu NOTE REPEAT)
+    void syncStepsPage();                            // la page vient de s'ouvrir / de se fermer
+    bool stepsPageWas = false, stepsKeys = false;
     std::array<int, 8> nrStepAcc {};
     void nrStepsKnob (int index, int delta);
     void nrStepPad (int pad, bool down);
@@ -951,6 +957,22 @@ private:
     bool keysKnob (int index, int delta);
     void paintKeysRight (fuzzy::control::Canvas& c, const QColor& acc) const;
     int keysLast = 4;                                // dernier encodeur touche (4 a 7) : sa liste a l'ecran
+    // C1 (22/12) : le clavier dessine sur l'ecran droit (KEYBOARD / CHORDS, pages ARP et STEPS)
+    static constexpr int kKeysListMs = 2000;         // la liste d'un reglage reste 2 s apres l'encodeur
+    qint64 keysListUntil = 0;
+    bool rightKeysOn() const;                        // l'ecran droit est au clavier (ou a sa liste)
+    struct KeyLight { int force = 0; bool sounding = false; };   // force 0 : eteinte ; sounding : elle sonne (sinon tenue, l'Arp la joue)
+    std::array<KeyLight, 128> keyLights (QList<int>* named = nullptr) const;   // named : notes a nommer au-dessus
+    int keysLow() const;                             // do grave du clavier dessine
+    void keysTick();                                 // redessine si les touches ou la liste ont change
+    void paintKeysBoard (fuzzy::control::Canvas& c, const QColor& acc) const;
+    void paintKeysBand (fuzzy::control::Canvas& c, const QColor& acc) const;
+    QString keysTickKey() const;
+    QString keysShown;
+    int keysRefreshes = 0;                           // (tests)
+    std::array<std::atomic<int>, 128> keyForce {};   // derniere force de chaque note jouee
+    std::array<std::atomic<int>, 128> arpForce {};   // notes jouees par l'Arp / le REPEAT : force et fin (ms)
+    std::array<std::atomic<qint64>, 128> arpUntil {};
     void paintParamsLights (fuzzy::control::Mk3Lights& l) const;
     void paintParamsHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
     void fileRefresh (const QString& select = {});

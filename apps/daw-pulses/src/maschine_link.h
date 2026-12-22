@@ -59,6 +59,7 @@ public:
 
     void updateLights() { lightsDirty = true; }      // redessiner au prochain tour
     void updateScreens() { screensDirty = true; }
+    void setScreenParts (bool on) { screenParts = on; }   // C1 : ecrans envoyes par petits bouts (clavier de l'ecran droit)
 
 signals:
     void pad (int pad, int velocity, bool down);
@@ -71,6 +72,8 @@ signals:
 
 private:
     void poll();
+    void sendScreenPart();               // C1 : un bout (kPartRows lignes), puis le suivant apres les notes en attente
+    static constexpr int kPartRows = 32; // ~30 Ko, environ 3,5 ms (mesure du 19/12 : 520 Ko = 60 ms)
     bool openScreens();
     void release();                      // ferme l'appareil (sans rendre l'agent NI)
     void lostDevice();
@@ -82,6 +85,7 @@ private:
     fuzzy::control::Mk3Display display;
     bool screens = false, niPaused = false;
     bool lightsDirty = true, screensDirty = true;
+    bool screenParts = false, partWaiting = false;
     PadHandler padHandler;
     LightPainter paintLights;
     ScreenPainter paintScreens;

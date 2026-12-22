@@ -69,8 +69,10 @@ FT_TEST_MAIN ("v6s1g_shift_labels_test", {
     ft::section ("Pages ARP / STEPS : Shift + pad 3 / 4 annule / refait, les autres rien");
     w->nrScreenButton ("screen_4");                  // page STEPS
     ft::wait (900);
+    w->onMaschineButton ("screen_1", true);          // C1 : bouton 1 (STEPS) tenu : les pads sont les pas
     ft::pad (*w, 5, true, 100, 30);                  // pas 5 eteint
     ft::pad (*w, 5, false, 100, 900);
+    w->onMaschineButton ("screen_1", false);
     ft::check (! w->state.soundArp[(size_t) si3].pattern.steps[4].on, "pas 5 eteint");
     auto notes = [&] { int n = 0; const seq::Pattern pt = w->sequencer.pattern (0);
                        for (const auto& row : pt.rows) for (const auto& c : row) n += ! c.empty(); return n; };

@@ -56,6 +56,28 @@ void MainWindow::noteRepeatButton()
 }
 
 bool MainWindow::arpPageOpen() const { return noteRepeat->menu && nrPage >= 1; }
+bool MainWindow::arpStepsOpen() const { return noteRepeat->menu && nrPage == 2; }
+
+// C1 (22/12, choix 1a) : les pads jouent sur la page STEPS. Ni KEYBOARD ni CHORDS en l'ouvrant : KEYBOARD le temps de
+// la page ; en la quittant, Pad mode revient (sauf si on a choisi un mode a la main entre-temps)
+void MainWindow::syncStepsPage()
+{
+    const bool open = arpStepsOpen();
+    if (open == stepsPageWas)
+        return;
+    stepsPageWas = open;
+    nrPickHeld = false;
+    nrStepHeld = -1;
+    if (open && ! padKeyboard)
+        stepsKeys = padKeyboard = true;
+    else if (! open && stepsKeys)
+        stepsKeys = padKeyboard = false;
+    else
+        return;
+    refreshPadModeButtons();
+    refreshAll();
+    refreshMaschine();
+}
 
 // V6s : Shift + NOTE REPEAT : la page ARP du son choisi, sans allumer le REPEAT ; encore : fermer
 void MainWindow::arpMenuButton()
@@ -117,6 +139,7 @@ void MainWindow::saveRepeatSettings()
 
 void MainWindow::refreshRepeatButton()
 {
+    syncStepsPage();                                 // C1 : le menu s'est peut-etre ouvert / ferme
     if (! repeatButton)
         return;
     const QSignalBlocker block (repeatButton);
@@ -491,12 +514,13 @@ void MainWindow::setArpHold (bool on)
 
 // Boutons au-dessus de l'ecran gauche, dans le menu NOTE REPEAT :
 //   REPEAT : 3 HOLD, 4 ARP >  ;  ARP : 1 ARP ON / OFF, 2 < REPEAT, 3 HOLD, 4 STEPS >  ;
-//   STEPS : 1 PICK (tenu + pad = choisir le pas, V6s1e, voir onMaschineButton), 2 < ARP, 3 HOLD, 4 RANDOM
+//   STEPS : 1 STEPS (tenu : les pads sont les 16 pas, C1, voir onMaschineButton), 2 < ARP, 3 HOLD, 4 RANDOM
 bool MainWindow::nrScreenButton (const QString& name)
 {
     const int b = name.mid (7).toInt();
     auto show = [this]
     {
+        syncStepsPage();                             // C1
         if (maschine)
         {
             maschine->updateLights();
@@ -544,7 +568,7 @@ void MainWindow::nrStepPad (int pad, bool down)
     {
         nrStep = pad - 1;                            // le pas choisi (les encodeurs le reglent)
         nrStepHeld = pad;
-        nrStepTurned = nrPickHeld;                   // V6s1e : PICK (bouton 1) tenu : choisir sans inverser
+        nrStepTurned = false;                        // C1 (choix 2a) : choisi, et inverse au relachement (sauf si un encodeur a tourne)
         if (maschine)
         {
             maschine->updateLights();
@@ -662,7 +686,7 @@ void MainWindow::paintArpSteps (fc::Canvas& left) const
     const QColor acc = groupColor (g);
     const session::SoundArp& a = state.soundArp[(size_t) si];
     const session::ArpPattern& p = a.pattern;
-    menuButtons (left, acc, { { { "PICK", nrPickHeld }, { "< ARP", false }, { "HOLD", (bool) noteRepeat->hold }, { "RANDOM", false } } },
+    menuButtons (left, acc, { { { "STEPS", nrPickHeld.load() }, { "< ARP", false }, { "HOLD", (bool) noteRepeat->hold }, { "RANDOM", false } } },
                  QString ("STEPS  SND %1 %2%3").arg (state.sound.load(), 2, 10, QChar ('0')).arg (padName (g, state.sound).toUpper())
                      .arg (a.on ? "" : "  (ARP OFF)").toStdString(),
                  noteRepeat->lock);
@@ -696,7 +720,7 @@ void MainWindow::paintArpSteps (fc::Canvas& left) const
         left.text (x + 13 - fc::Canvas::textWidth (num) / 2, top + h + 12, num, inside ? fc::Rgb { 170, 170, 180 } : out);
     }
     const session::ArpStep& s = p.steps[(size_t) std::clamp (nrStep, 0, 15)];
-    const std::string head = QString ("STEP %1  %2").arg (nrStep + 1).arg (s.on ? "ON" : "OFF  (tap the pad: on)").toStdString();
+    const std::string head = QString ("STEP %1  %2").arg (nrStep + 1).arg (s.on ? "ON" : "OFF").toStdString();
     left.text (8, 172, head, fc::kWhite);
     const char* names[5] { "Veloc", "Length", "Transp", "Ratch", "Chance" };
     for (int k = 0; k < 5; ++k)
@@ -708,7 +732,7 @@ void MainWindow::paintArpSteps (fc::Canvas& left) const
         left.text (x, 210, ArpView::valueText (s, lane).toStdString(), fc::kWhite);
     }
     left.text (8, 236, QString ("Knob 7 Steps %1   Knob 8 Swing %2%").arg (p.count).arg (p.swing).toStdString(), fc::Rgb { 150, 150, 160 });
-    left.text (8, 254, "pad/4D click=on/off  PICK+pad,4D,< >=choose  pad+knob=set", fc::Rgb { 120, 120, 130 });
+    left.text (8, 254, "4D, < >=choose  4D click=on/off  knobs=set  STEPS+pad=step", fc::Rgb { 120, 120, 130 });
 }
 
 // V6s2 : Randomize de l'Arp d'un son (un pas d'annulation par appui) ----------------------------
