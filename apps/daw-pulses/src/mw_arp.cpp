@@ -540,7 +540,6 @@ bool MainWindow::nrScreenButton (const QString& name)
 
 void MainWindow::nrStepPad (int pad, bool down)
 {
-    const int si = currentSoundIndex();
     if (down)
     {
         nrStep = pad - 1;                            // le pas choisi (les encodeurs le reglent)
@@ -556,15 +555,32 @@ void MainWindow::nrStepPad (int pad, bool down)
     if (nrStepHeld == pad)
     {
         if (! nrStepTurned)                          // appui court : pas allume / eteint
-        {
-            arpUndoSound = -1;
-            rememberArp (si);
-            session::ArpStep& s = state.soundArp[(size_t) si].pattern.steps[(size_t) (pad - 1)];
-            s.on = ! s.on;
-            arpChanged (si);
-        }
+            nrStepToggle (pad - 1);
         nrStepHeld = -1;
     }
+}
+
+// 22/12 : page STEPS : 4D (un pas par cran) et < > choisissent le pas ; apres 16, retour a 1 (choix 1 : boucler)
+void MainWindow::nrStepMove (int d)
+{
+    nrStep = ((std::clamp (nrStep, 0, 15) + d) % 16 + 16) % 16;
+    nrStepHeld = -1;
+    if (maschine)
+    {
+        maschine->updateLights();
+        maschine->updateScreens();
+    }
+}
+
+// Clic de la 4D sur la page STEPS : le pas choisi allume / eteint, comme un appui court sur son pad (choix 2)
+void MainWindow::nrStepToggle (int step)
+{
+    const int si = currentSoundIndex();
+    arpUndoSound = -1;
+    rememberArp (si);
+    session::ArpStep& s = state.soundArp[(size_t) si].pattern.steps[(size_t) std::clamp (step, 0, 15)];
+    s.on = ! s.on;
+    arpChanged (si);
 }
 
 // Encodeurs : page ARP : 1 vitesse, 2 sens, 3 octaves, 7 pas, 8 swing ;
@@ -692,7 +708,7 @@ void MainWindow::paintArpSteps (fc::Canvas& left) const
         left.text (x, 210, ArpView::valueText (s, lane).toStdString(), fc::kWhite);
     }
     left.text (8, 236, QString ("Knob 7 Steps %1   Knob 8 Swing %2%").arg (p.count).arg (p.swing).toStdString(), fc::Rgb { 150, 150, 160 });
-    left.text (8, 254, "pad = on/off  PICK+pad = choose  hold pad+knobs = set", fc::Rgb { 120, 120, 130 });
+    left.text (8, 254, "pad/4D click=on/off  PICK+pad,4D,< >=choose  pad+knob=set", fc::Rgb { 120, 120, 130 });
 }
 
 // V6s2 : Randomize de l'Arp d'un son (un pas d'annulation par appui) ----------------------------

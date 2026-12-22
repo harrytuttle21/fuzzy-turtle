@@ -532,6 +532,9 @@ private:
     std::array<int, 8> nrStepAcc {};
     void nrStepsKnob (int index, int delta);
     void nrStepPad (int pad, bool down);
+    // 22/12 : page STEPS : 4D et < > choisissent le pas (boucle 16 -> 1), clic de la 4D = pas allume / eteint
+    void nrStepMove (int d);
+    void nrStepToggle (int step);
     // lot 4 (08/12) : mode STEP de la Maschine (bouton STEP)
     std::atomic<bool> stepMode { false };
     int stepManualPage = -1;                         // < > : page choisie (-1 : suit la lecture / le curseur)

@@ -256,6 +256,17 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         QMetaObject::invokeMethod (this, [this, name] { nrScreenButton (name); }, Qt::QueuedConnection);
         return;
     }
+    if (down && noteRepeat->menu && nrPage == 2 && (name == "nav_prev" || name == "nav_next" || name == "nav_click"))
+    {                                                // 22/12 : page STEPS : < > = pas d'avant / d'apres ; clic 4D = on / off
+        QMetaObject::invokeMethod (this, [this, name]
+        {
+            if (name == "nav_click")
+                nrStepToggle (nrStep);
+            else
+                nrStepMove (name == "nav_next" ? 1 : -1);
+        }, Qt::QueuedConnection);
+        return;
+    }
     if (name == "erase")                             // V6d1 : tenu, pour SHIFT + ERASE + groupe
         eraseHeld = down;
     if (name == "nav_click" && down && maschineMode == ModeNone && QDateTime::currentMSecsSinceEpoch() - fileLoadedMs < 700)
@@ -927,6 +938,8 @@ void MainWindow::setupMaschine()
             drumsMove (d);
         else if (maschineMode == ModeSettings)        // A5a : le dernier reglage touche
             settingsTurn (d);
+        else if (noteRepeat->menu && nrPage == 2)     // 22/12 : page STEPS de l'Arp : le pas (avant : le son choisi)
+            nrStepMove (d);
         else if (maschineMode == ModeParams)          // V6z1 : les pages
         {
             prmPage = std::clamp (prmPage + d, 0, std::max (0, paramPages() - 1));
@@ -1077,7 +1090,7 @@ void MainWindow::setupMaschine()
         l.setButton ("volume", maschine->property ("volumeHeld").toBool() ? fc::Shade::Bright : fc::Shade::Dim);   // RC5d : + 4D = master
         for (const char* b : { "erase", "duplicate", "nav_prev", "nav_next", "screen_5", "screen_6", "screen_7", "screen_8" })
             l.setButton (b, fc::Shade::Off);         // RC4a : eteints en sortant d'un mode (ils gardent leur etat)
-        if (stepMode)
+        if (stepMode || (noteRepeat->menu && nrPage == 2))   // 22/12 : aussi la page STEPS de l'Arp (< > : le pas)
         {
             l.setButton ("nav_prev", fc::Shade::Dim);
             l.setButton ("nav_next", fc::Shade::Dim);
