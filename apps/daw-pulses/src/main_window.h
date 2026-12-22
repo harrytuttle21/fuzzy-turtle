@@ -1226,6 +1226,12 @@ private:
     void drumsEditRoles();                           // ouvre (ou cree) roles.txt
     void drumsRolesChanged();                        // fichier enregistre : tous les groupes de ce kit suivent
     class QFileSystemWatcher* rolesWatcher = nullptr;
+    // Drums 2c2 (mw_drum_kits.cpp) : le groupe choisi devient un kit : sons numerotes, roles.txt, kit.json (reglages)
+    void exportKit();
+    static QString kitName (const QString& text);    // nom de dossier permis partout
+    QString exportKitTo (const QString& base, const QString& name, QStringList& skipped, QString& error);   // dossier cree, "" si echec
+    static QJsonObject kitSettings (const QString& folder);   // pad (« 1 ») -> reglages ; vide : kit sans kit.json
+    void applyKitSettings (int group, const QJsonObject& now, const QJsonObject& before);
     QString rolesFolder;
     void paintDrumStyles (fuzzy::control::Canvas& c, const QColor& acc) const;
     bool drumsModeButton (const QString& name);

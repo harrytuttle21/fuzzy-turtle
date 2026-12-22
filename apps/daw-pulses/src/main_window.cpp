@@ -347,6 +347,7 @@ void MainWindow::buildMenus()
     fileMenu->addAction (tr ("Find Missing Files..."), this, [this] { offerMissingFiles (true); });   // RC4b
     fileMenu->addSeparator();
     fileMenu->addAction (tr ("Export Group..."), this, [this] { exportGroup(); });   // un groupe entier dans un fichier
+    fileMenu->addAction (tr ("Export Drum Kit..."), this, [this] { exportKit(); });   // Drums 2c2 : le groupe en kit
     fileMenu->addAction (tr ("Export Audio..."), this, [this] { exportAudio(); });   // V6j : le morceau en WAV
     fileMenu->addAction (tr ("Import Group..."), this, [this] { importGroup(); });
     fileMenu->addSeparator();

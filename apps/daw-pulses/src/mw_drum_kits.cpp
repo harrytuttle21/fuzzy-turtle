@@ -1,0 +1,233 @@
+// Fuzzy John DAW Pulses — fenetre principale : exporter un groupe en kit de batterie (Drums 2c2, 22/12).
+// Un kit = un dossier de ~/Music/Fuzzy Kits : « 01 Kick.wav »... (un son par pad), roles.txt et kit.json (les reglages
+// des sons, choix 3a : volume, pan, pitch, cutoff, mode...), remis par loadKit. Un kit sans kit.json se charge comme
+// avant (volume, pan... des pads gardes). Le pilote lit les sons et ignore les deux autres fichiers. Licence : GPLv3.
+#include "main_window_local.h"
+
+#include "drums_view.h"
+
+namespace
+{
+constexpr int kVolume = 100, kPan = 64, kPitch = 64, kCutoff = 90;   // un son neuf (SoundCopy)
+
+// Liens et coupures entre les pads du kit (Closed HH coupe Open HH) : numeros de pads
+QJsonArray padsIn (const std::array<std::uint64_t, 4>& mask, int g)
+{
+    QJsonArray out;
+    for (int p = 1; p <= 16; ++p)
+        if (const int i = session::State::index (g, p); mask[(size_t) i / 64] >> (i % 64) & 1)
+            out.append (p);
+    return out;
+}
+
+std::array<std::uint64_t, 4> maskOf (const QJsonArray& pads, int g)
+{
+    std::array<std::uint64_t, 4> m {};
+    for (const auto& v : pads)
+        if (const int p = v.toInt(); p >= 1 && p <= 16)
+        {
+            const int i = session::State::index (g, p);
+            m[(size_t) i / 64] |= std::uint64_t (1) << (i % 64);
+        }
+    return m;
+}
+}
+
+QString MainWindow::kitName (const QString& text)
+{
+    QString out;
+    for (const QChar c : text)
+        out += c.unicode() < 32 || QString ("/\\:*?\"<>|").contains (c) ? QChar (' ') : c;
+    out = out.simplified().left (60);
+    while (out.startsWith ('.'))
+        out.remove (0, 1);
+    while (out.endsWith ('.') || out.endsWith (' '))
+        out.chop (1);
+    return out.trimmed();
+}
+
+void MainWindow::exportKit()
+{
+    const int g = state.group;
+    const QString base = QDir::homePath() + "/Music/Fuzzy Kits";
+    QString start = kitName (state.groupLabel[(size_t) g]);
+    if (start.isEmpty())
+        start = tr ("My Kit");
+    if (QDir (base + "/" + start).exists())          // premier nom libre
+        for (int n = 2; n < 1000; ++n)
+            if (! QDir (QString ("%1/%2 %3").arg (base, start).arg (n)).exists())
+            {
+                start += QString (" %1").arg (n);
+                break;
+            }
+    QString name = start;
+    for (;;)
+    {
+        bool ok = false;
+        name = kitName (QInputDialog::getText (this, tr ("Export Drum Kit"), tr ("Name of the kit (group %1, folder Music/Fuzzy Kits):").arg (groupName (g)),
+                                               QLineEdit::Normal, name, &ok));
+        if (! ok)
+            return;
+        if (name.isEmpty())
+            continue;
+        if (! QDir (base + "/" + name).exists())
+            break;
+        // jamais remplace : d'autres projets jouent peut-etre ses sons
+        QMessageBox::information (this, tr ("Export Drum Kit"), tr ("The kit \"%1\" already exists. Choose another name.").arg (name));
+    }
+    QStringList skipped;
+    QString error;
+    const QString folder = exportKitTo (base, name, skipped, error);
+    if (folder.isEmpty())
+    {
+        QMessageBox::warning (this, tr ("Export Drum Kit"), error + (skipped.isEmpty() ? QString() : "\n\n" + skipped.join ("\n")));
+        return;
+    }
+    toast (QString ("KIT %1 EXPORTED").arg (name.toUpper()));
+    statusBar()->showMessage (tr ("Kit exported: %1").arg (QDir::toNativeSeparators (folder)), 6000);
+    if (! skipped.isEmpty())
+        QMessageBox::information (this, tr ("Export Drum Kit"),
+                                  tr ("The kit \"%1\" is ready. These pads have no sound file to copy, they stay empty in the kit:").arg (name)
+                                      + "\n\n" + skipped.join ("\n"));
+}
+
+QString MainWindow::exportKitTo (const QString& base, const QString& name, QStringList& skipped, QString& error)
+{
+    const int g = state.group;
+    const QString target = base + "/" + name, part = base + "/." + name + ".part";
+    if (QDir (target).exists())
+    {
+        error = tr ("The kit \"%1\" already exists.").arg (name);
+        return {};
+    }
+    struct Sound { int pad; QString from, to; };
+    std::vector<Sound> sounds;
+    QJsonObject settings;
+    static const QRegularExpression number ("^\\d{1,2}[\\s._-]+");
+    for (int p = 1; p <= 16; ++p)
+    {
+        const size_t i = (size_t) state.index (g, p);
+        const QString sample = state.samples[i], shown = QString ("%1 %2").arg (p, 2, 10, QChar ('0')).arg (padName (g, p));
+        if (sample.isEmpty())
+        {
+            if (state.effSynth (g, p) > 0)
+                skipped << shown + tr (" (synth)");
+            continue;
+        }
+        const bool plugin = sample.endsWith (".fzplugin", Qt::CaseInsensitive);
+        if (plugin || session::isInstrumentPath (sample))
+        {
+            skipped << shown + (plugin ? tr (" (plugin)") : tr (" (instrument)"));
+            continue;
+        }
+        if (! QFileInfo (sample).isFile())
+        {
+            skipped << shown + tr (" (file not found)");
+            continue;
+        }
+        const SoundCopy s = takeSound (g, p);
+        QString title = kitName (s.label.isEmpty() ? QFileInfo (sample).completeBaseName() : s.label);
+        title.remove (number);                       // « 03 Closed HH » d'un autre kit : le numero du pad le remplace
+        const QString to = QString ("%1%2.%3").arg (p, 2, 10, QChar ('0')).arg (title.isEmpty() ? QString() : " " + title, QFileInfo (sample).suffix());
+        sounds.push_back ({ p, sample, to });
+        QJsonObject o { { "mode", s.mode }, { "release", s.release }, { "volume", s.volume }, { "pan", s.pan }, { "pitch", s.pitch },
+                        { "cutoff", s.cutoff }, { "reverse", s.reverse }, { "polyphony", s.poly },
+                        { "loop", QJsonObject { { "start", s.loopStart }, { "end", s.loopEnd } } },
+                        { "links", padsIn (s.links, g) }, { "cuts", padsIn (s.cuts, g) } };
+        if (! s.label.isEmpty())
+            o["label"] = s.label;
+        if (s.color.isValid())
+            o["color"] = s.color.name();
+        settings[QString::number (p)] = o;
+    }
+    if (sounds.empty())
+    {
+        error = tr ("This group has no sound file to export.");
+        return {};
+    }
+    // Tout est prepare a cote, puis le dossier prend son nom : jamais de kit a moitie fait dans la liste
+    QDir (part).removeRecursively();
+    const auto fail = [&] (const QString& what)
+    {
+        QDir (part).removeRecursively();
+        error = tr ("Cannot write %1").arg (QDir::toNativeSeparators (what));
+        return QString();
+    };
+    if (! QDir().mkpath (part))
+        return fail (part);
+    for (const Sound& s : sounds)
+        if (! QFile::copy (s.from, part + "/" + s.to))
+            return fail (part + "/" + s.to);
+    const auto write = [&] (const QString& file, const QByteArray& data)
+    {
+        QSaveFile f (part + "/" + file);
+        return f.open (QIODevice::WriteOnly) && f.write (data) == data.size() && f.commit();
+    };
+    QString roles = QString ("# %1 - roles of the pads: number, then name\n").arg (name);
+    for (const Sound& s : sounds)                    // ce que montre la grille : les roles, ou les noms des sons
+        roles += QString ("%1 %2\n").arg (s.pad, 2, 10, QChar ('0')).arg (drumsRowName (s.pad, false).remove (number));
+    if (! write ("roles.txt", roles.toUtf8()))
+        return fail (part + "/roles.txt");
+    const QJsonObject doc { { "format", "fuzzy-kit" }, { "version", 1 }, { "sounds", settings } };
+    if (! write ("kit.json", QJsonDocument (doc).toJson (QJsonDocument::Indented)))
+        return fail (part + "/kit.json");
+    if (! QDir().rename (part, target))
+        return fail (target);
+    return target;
+}
+
+QJsonObject MainWindow::kitSettings (const QString& folder)
+{
+    QFile f (folder + "/kit.json");
+    if (folder.isEmpty() || ! f.open (QIODevice::ReadOnly))
+        return {};
+    const QJsonObject doc = QJsonDocument::fromJson (f.read (1 << 20)).object();
+    return doc["format"].toString() == "fuzzy-kit" ? doc["sounds"].toObject() : QJsonObject();
+}
+
+void MainWindow::applyKitSettings (int g, const QJsonObject& now, const QJsonObject& before)
+{
+    for (int p = 1; p <= 16; ++p)
+    {
+        const size_t i = (size_t) state.index (g, p);
+        const QString key = QString::number (p);
+        if (const QJsonObject o = now[key].toObject(); ! o.isEmpty() && ! state.samples[i].isEmpty())
+        {
+            SoundCopy s = takeSound (g, p);          // le sample vient d'etre pose par loadKit
+            s.mode = std::clamp (o["mode"].toInt (session::State::OneShot), 0, session::State::kPlayModes - 1);
+            s.release = std::clamp (o["release"].toInt (150), 5, 5000);
+            s.volume = std::clamp (o["volume"].toInt (kVolume), 0, 127);
+            s.pan = std::clamp (o["pan"].toInt (kPan), 0, 127);
+            s.pitch = std::clamp (o["pitch"].toInt (kPitch), 0, 127);
+            s.cutoff = std::clamp (o["cutoff"].toInt (kCutoff), 0, 127);
+            s.reverse = o["reverse"].toBool();
+            s.poly = std::clamp (o["polyphony"].toInt (4), 1, 16);
+            s.loopStart = (float) std::clamp (o["loop"].toObject()["start"].toDouble (0), 0.0, 1.0);
+            s.loopEnd = (float) std::clamp (o["loop"].toObject()["end"].toDouble (1), 0.0, 1.0);
+            s.links = maskOf (o["links"].toArray(), g);
+            s.cuts = maskOf (o["cuts"].toArray(), g);
+            s.label = o["label"].toString().simplified().left (kSoundLabelMax).trimmed();
+            s.color = session::colorFrom (o["color"].toString());
+            putSound (g, p, s);
+        }
+        else if (const QJsonObject old = before[key].toObject(); ! old.isEmpty())
+        {
+            // Le kit d'avant avait pose ses reglages : ceux qui n'ont pas ete touches depuis partent avec lui
+            const auto back = [&old] (auto& value, const char* what, int fresh) { if (value == old[what].toInt (fresh)) value = fresh; };
+            back (state.soundVolume[i], "volume", kVolume);
+            back (state.soundPan[i], "pan", kPan);
+            back (state.soundPitch[i], "pitch", kPitch);
+            back (state.soundCutoff[i], "cutoff", kCutoff);
+            back (state.releaseMs[i], "release", 150);
+            back (state.soundPoly[i], "polyphony", 4);
+            const auto links = maskOf (old["links"].toArray(), g), cuts = maskOf (old["cuts"].toArray(), g);
+            for (size_t w = 0; w < 4; ++w)
+            {
+                state.linkMask[i][w] = state.linkMask[i][w] & ~links[w];
+                state.cutMask[i][w] = state.cutMask[i][w] & ~cuts[w];
+            }
+            if (const QColor c = session::colorFrom (old["color"].toString()); c.isValid() && state.soundColor[i] == c)
+                state.soundColor[i] = QColor();
+        }
+    }
+}

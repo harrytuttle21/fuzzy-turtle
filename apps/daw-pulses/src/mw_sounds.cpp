@@ -376,6 +376,7 @@ void MainWindow::loadKit (const QString& chosen)
     const bool newRoles = roles != state.groupPads[(size_t) g].roleNames;
     // Drums 2c1 : les roles changent : le groupe est garde aussi (ses 16 sons compris), pour que l'annulation les remette
     newRoles ? rememberSounds ({}, { g }, tr ("Load kit")) : rememberSounds (all, {}, tr ("Load kit"));
+    const QJsonObject kitBefore = kitSettings (drumsKitFolder (g));   // Drums 2c2
     state.groupPads[(size_t) g].roleNames = roles;
     for (int p = 1; p <= 16; ++p)
     {
@@ -391,6 +392,7 @@ void MainWindow::loadKit (const QString& chosen)
         state.loopEnd[i] = 1.0f;
         state.soundReverse[i] = false;
     }
+    applyKitSettings (g, kitSettings (folder), kitBefore);
     refreshSpLoops();                                    // une boucle SP de ce groupe s'arrete
     syncSamples();
     refreshAll();

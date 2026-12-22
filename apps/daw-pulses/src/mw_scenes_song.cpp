@@ -1720,6 +1720,7 @@ void MainWindow::groupContextMenu (int g, const QPoint& at)
     menu.addSeparator();
     auto* renameAction = menu.addAction (tr ("Rename Group %1...").arg (groupName (g)));
     auto* exportAction = menu.addAction (tr ("Export Group %1...").arg (groupName (g)));
+    auto* kitAction = menu.addAction (tr ("Export %1 as Drum Kit...").arg (groupName (g)));   // Drums 2c2
     auto* importAction = menu.addAction (tr ("Import Group into %1...").arg (groupName (g)));
     auto* picked = menu.exec (at);
     if (chosen)
@@ -1739,6 +1740,12 @@ void MainWindow::groupContextMenu (int g, const QPoint& at)
         pasteGroups (g);
     else if (picked == renameAction)
         renameGroup (g);
+    else if (picked == kitAction)
+    {
+        if (g != state.group)
+            selectGroup (g);
+        exportKit();
+    }
     else if (picked == exportAction || picked == importAction)
     {
         if (g != state.group)                    // le groupe du clic devient le groupe choisi
