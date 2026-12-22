@@ -165,6 +165,11 @@ public:
     // Choisir un pattern (ou kOff) : tout de suite a l'arret, a la fin du pattern en lecture
     void selectPattern (int group, int index, bool playing);
     int queuedPattern (int group) const;                 // kNoQueue s'il n'y a rien en attente
+    // Drums 2b : jouer un pattern une fois PAR-DESSUS celui du groupe (FILL), des la ligne suivante, a l'endroit ou en
+    // est la mesure, jusqu'a sa fin. Le pattern du groupe avance en silence dessous : il revient cale. Encore pendant
+    // qu'il joue : une fois de plus. Un pattern ou une scene demande entre-temps part a la fin de ce passage.
+    void playOnce (int group, int index);
+    int oncePattern (int group) const;                   // celui qui joue une fois (-1 : aucun)
     int localRow (int group, int row) const;             // ligne dans le pattern du groupe
     void resetPlayback();                                // retour au debut (STOP)
     void reset();                                        // projet vide : un pattern 1 vide par groupe, groupes eteints, aucune scene
@@ -232,6 +237,8 @@ private:
     std::array<int, session::kGroups> current {};        // pattern choisi
     std::array<int, session::kGroups> queue {};          // pattern suivant (fin du pattern)
     std::array<int, session::kGroups> start {};          // ligne ou le pattern en cours a commence
+    struct Once { int slot = -1, more = 0, anchor = 0; bool ended = false; };
+    std::array<Once, session::kGroups> once {};          // Drums 2b : voir playOnce
     std::array<bool, session::kGroups> off {};
     std::array<Scene, kPatternSlots> scenes;
     int sceneNow = -1;

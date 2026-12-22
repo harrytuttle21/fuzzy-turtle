@@ -448,7 +448,7 @@ void MainWindow::paintDrumsLights (fc::Mk3Lights& l) const
     const std::string base = drumsBase (&variant);
     for (int v = 0; v < 3; ++v)
         l.setButton (QString ("screen_%1").arg (v + 5).toStdString(),
-                     v == variant ? fc::Shade::Bright : drumsVariantSlot (base, v) >= 0 ? fc::Shade::Dim : fc::Shade::Off);
+                     v == variant ? (drumsOnce() && ! modeBlink ? fc::Shade::Dim : fc::Shade::Bright) : v == 2 && drumsOnce() ? fc::Shade::Bright : drumsVariantSlot (base, v) >= 0 ? fc::Shade::Dim : fc::Shade::Off);
     l.setButton ("screen_8", drumsStyleList ? fc::Shade::Bright : fc::Shade::Dim);
     l.setButton ("nav_prev", drumsView->currentBar() > 0 ? fc::Shade::Dim : fc::Shade::Off);
     l.setButton ("nav_next", drumsView->currentBar() + 1 < drumsView->bars() ? fc::Shade::Dim : fc::Shade::Off);
@@ -500,8 +500,8 @@ void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) con
         int variant = -1;
         const std::string base = drumsBase (&variant);
         const auto name = [&] (int v, const char* text) { return drumsVariantSlot (base, v) >= 0 ? QString (text) : QString(); };
-        bar (c, "", "", { name (0, "A"), name (1, "B"), name (2, "FILL"), drumsStyleList ? "CLOSE" : "STYLE" },
-             (variant >= 0 ? 1 << variant : 0) | (drumsStyleList ? 8 : 0), acc);
+        bar (c, "", "", { name (0, "A"), name (1, "B"), name (2, maschineShift ? "FILL LOOP" : "FILL"), drumsStyleList ? "CLOSE" : "STYLE" },
+             (drumsOnce() ? 4 | (variant >= 0 && modeBlink ? 1 << variant : 0) : variant >= 0 ? 1 << variant : 0) | (drumsStyleList ? 8 : 0), acc);
         if (drumsStyleList)
         {
             paintDrumStyles (c, acc);

@@ -1212,7 +1212,8 @@ private:
     std::string drumsBase (int* variant = nullptr) const;
     int drumsVariantSlot (const std::string& base, int variant) const;   // -1 : absent
     void drumsChoose (int slot);
-    void drumsVariant (int variant);                 // 0 A, 1 B, 2 Fill
+    void drumsVariant (int variant, bool loop = false);   // 0 A, 1 B, 2 Fill (en lecture : une fois ; loop : Shift, en boucle)
+    bool drumsOnce() const;                          // Drums 2b : un Fill joue une fois dans ce groupe
     bool drumTrialIntact (int g, int k) const;
     void drumsLoadStyle (int index);
     void drumsEmptyTrash();

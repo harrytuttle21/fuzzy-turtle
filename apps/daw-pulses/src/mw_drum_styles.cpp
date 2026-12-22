@@ -76,7 +76,12 @@ void MainWindow::drumsChoose (int slot)
     modeChanged();
 }
 
-void MainWindow::drumsVariant (int variant)
+bool MainWindow::drumsOnce() const
+{
+    return sequencer.oncePattern (state.group) >= 0;
+}
+
+void MainWindow::drumsVariant (int variant, bool loop)
 {
     static const char* names[3] { "A", "B", "FILL" };
     const int slot = drumsVariantSlot (drumsBase(), variant);
@@ -86,9 +91,35 @@ void MainWindow::drumsVariant (int variant)
         drumsStylesRefresh();
         return;
     }
+    if (variant == drumstyles::Fill && transport->playing() && ! loop)
+    {
+        // Drums 2b (6c, 1a, 2a) : une fois, tout de suite, puis retour au pattern d'avant
+        int back = drumsShownPattern();
+        if (back == slot && ! drumsOnce())           // le Fill tournait en boucle : il finit, puis A (ou B)
+        {
+            const std::string base = drumsBase();
+            back = drumsVariantSlot (base, drumstyles::A) >= 0 ? drumsVariantSlot (base, drumstyles::A) : drumsVariantSlot (base, drumstyles::B);
+            if (back >= 0)
+                drumsChoose (back);
+        }
+        else
+            sequencer.playOnce (state.group, slot);
+        if (back >= 0)
+        {
+            int v = -1;
+            std::string base;
+            const bool named = drumstyles::split (sequencer.patternName (state.group, back), base, v);
+            toast ("FILL > " + (named ? QString (names[v]) : PatternBar::patternName (sequencer, state.group, back).toUpper()));
+        }
+        drumsStylesRefresh();
+        drumsShownKey = -1;                          // STOP avant la ligne suivante : l'affichage est refait quand meme
+        refreshMaschine();
+        return;
+    }
     drumsChoose (slot);
     toast (PatternBar::patternName (sequencer, state.group, slot).toUpper()
-           + (sequencer.queuedPattern (state.group) == slot ? ": NEXT" : ""));
+           + (sequencer.queuedPattern (state.group) == slot || drumsOnce() ? ": NEXT" : "")
+           + (variant == drumstyles::Fill && loop ? ", LOOP" : ""));
 }
 
 // ------------------------------------------------------------------------------ charger un style
@@ -195,6 +226,11 @@ void MainWindow::drumsEmptyTrash()
         for (int i = 0; i < seq::kPatternSlots && ! used; ++i)
             if (const seq::Scene s = sequencer.scene (i); s.used && s.pattern[(size_t) t.group] == t.slot)
                 used = true;
+        if (sequencer.oncePattern (t.group) == t.slot)   // Drums 2b : ce Fill joue encore
+        {
+            keep.push_back (t);
+            continue;
+        }
         if (used || sequencer.queuedPattern (t.group) == t.slot)   // choisi de nouveau : il est garde
             continue;
         if (sequencer.currentPattern (t.group) == t.slot)
@@ -218,7 +254,8 @@ void MainWindow::drumsStylesTick()
         if (drumTrash.size() != before && patternBar)
             patternBar->refresh (true);
     }
-    const int key = state.group * 1000 + sequencer.currentPattern (state.group);
+    const int key = state.group * 1000 + sequencer.currentPattern (state.group) * 4
+                  + (drumsOnce() ? modeBlink ? 2 : 1 : 0);   // Drums 2b : le pattern qui revient clignote
     if (drumsView && key != drumsShownKey)
     {
         drumsShownKey = key;
@@ -267,12 +304,13 @@ QWidget* MainWindow::buildDrumStyles()
         b->setCheckable (true);
         b->setFocusPolicy (Qt::NoFocus);
         b->setFixedWidth (v == 2 ? 60 : 44);
-        b->setToolTip (tr ("Play the pattern \"%1\" of this style (while playing: at the end of the pattern)").arg (v == 2 ? "Fill" : names[v]));
+        b->setToolTip (v == 2 ? tr ("While playing: the Fill plays once, right now, then A or B comes back. Again: once more. Shift + click: loop.")
+                              : tr ("Play the pattern \"%1\" of this style (while playing: at the end of the pattern)").arg (names[v]));
         connect (b, &QPushButton::clicked, this, [this, v]
         {
             if (patternBar->patternClicked)
                 patternBar->patternClicked();
-            drumsVariant (v);
+            drumsVariant (v, QApplication::keyboardModifiers() & Qt::ShiftModifier);
             drumsStylesRefresh();
         });
         drumsVariantButtons << b;
@@ -298,7 +336,7 @@ void MainWindow::drumsStylesRefresh()
     for (int v = 0; v < drumsVariantButtons.size(); ++v)
     {
         drumsVariantButtons[v]->setEnabled (drumsVariantSlot (base, v) >= 0);
-        drumsVariantButtons[v]->setChecked (v == variant);
+        drumsVariantButtons[v]->setChecked (drumsOnce() ? v == drumstyles::Fill || (v == variant && modeBlink) : v == variant);
     }
     drumsBpmHint->setText (style >= 0 && variant >= 0 ? tr ("Suggested: %1 BPM").arg (drumstyles::all()[(size_t) style].bpm) : QString());
 }
@@ -308,7 +346,7 @@ void MainWindow::drumsStylesRefresh()
 bool MainWindow::drumsStyleButton (const QString& name)
 {
     if (name == "screen_5" || name == "screen_6" || name == "screen_7")
-        drumsVariant (name == "screen_5" ? 0 : name == "screen_6" ? 1 : 2);
+        drumsVariant (name == "screen_5" ? 0 : name == "screen_6" ? 1 : 2, maschineShift);
     else if (name == "screen_8")
     {
         drumsStyleList = ! drumsStyleList;

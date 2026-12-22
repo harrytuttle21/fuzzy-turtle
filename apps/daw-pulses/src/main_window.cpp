@@ -604,6 +604,7 @@ void MainWindow::connectTransport()
         rollTracker->setPlaying (on);
         stepView->setPlaying (on);
         drumsView->setPlaying (on);
+        QTimer::singleShot (0, this, [this] { drumsStylesTick(); });   // Drums 2b : STOP pendant un FILL
         for (auto& t : takeSaved)                     // nouvelle prise a chaque lecture
             t = false;
         playButton->setChecked (on);

@@ -2,6 +2,7 @@
 #include "sequencer.h"
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 
 namespace seq {
@@ -27,6 +28,7 @@ void Sequencer::reset()
     current.fill (0);
     queue.fill (kNoQueue);
     start.fill (0);
+    once.fill (Once());
     off.fill (true);                                 // aucun pattern actif au depart : on active en jouant
     scenes.fill (Scene());
     entries.clear();                                 // morceau vide
@@ -99,7 +101,11 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
     {
         const size_t gi = (size_t) grp;
         // Debut du pattern : le pattern demande (ou le silence) prend la place
-        if (queue[gi] != kNoQueue && ((row - start[gi]) % cur (grp).length + cur (grp).length) % cur (grp).length == 0)
+        // (Drums 2b : pendant un FILL joue une fois, il attend la fin du FILL ; juste apres, il part tout de suite)
+        Once& o = once[gi];
+        const bool afterOnce = std::exchange (o.ended, false);
+        if (queue[gi] != kNoQueue && o.slot < 0
+            && (afterOnce || ((row - start[gi]) % cur (grp).length + cur (grp).length) % cur (grp).length == 0))
         {
             if (queue[gi] == kOff)
                 off[gi] = true;
@@ -110,6 +116,37 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
             }
             start[gi] = row;
             queue[gi] = kNoQueue;
+        }
+        if (o.slot >= 0 && ! store[gi][(size_t) o.slot])
+            o = {};
+        if (o.slot >= 0)                             // Drums 2b : le FILL, a la place du pattern (qui avance dessous)
+        {
+            const Pattern& f = *store[gi][(size_t) o.slot];
+            const int pos = ((row - o.anchor) % f.length + f.length) % f.length;
+            const bool last = pos == f.length - 1;
+            const Pattern* after = &f;               // les notes en avance de la ligne suivante : de ce qui vient apres
+            int next = (pos + 1) % f.length;
+            if (last && o.more == 0)
+            {
+                const bool silent = queue[gi] != kNoQueue ? queue[gi] == kOff : off[gi];
+                after = silent ? nullptr : queue[gi] >= 0 ? store[gi][(size_t) queue[gi]].get() : &cur (grp);
+                next = queue[gi] >= 0 || ! after ? 0 : ((row + 1 - start[gi]) % after->length + after->length) % after->length;
+            }
+            for (int t = 0; t < kTracks; ++t)
+            {
+                if (const Cell& c = f.rows[(size_t) pos][(size_t) t]; ! c.empty() && c.offset >= 0)
+                    add (grp, t, c, c.offset / double (kTiming));
+                if (! after)
+                    continue;
+                if (const Cell& e = after->rows[(size_t) next][(size_t) t]; ! e.empty() && e.offset < 0)
+                    add (grp, t, e, 1.0 + e.offset / double (kTiming));
+            }
+            if (last && --o.more < 0)
+            {
+                o = {};
+                o.ended = true;
+            }
+            continue;
         }
         if (off[gi])
             continue;
@@ -161,6 +198,7 @@ void Sequencer::startEntry (int row)
                 off[gi] = false;
             }
             start[gi] = row - songSeek;              // tous ensemble (curseur libre : deja avances)
+            once[gi] = {};                           // Drums 2b : la scene du morceau gagne
         }
         sceneNow = e.scene;
         ++sceneStarts;                               // V6t : morceau : la scene de l'entree demarre
@@ -641,6 +679,7 @@ void Sequencer::swapPatterns (int group, int a, int b)
     const auto follow = [a, b] (int& v) { if (v == a) v = b; else if (v == b) v = a; };
     follow (current[gi]);
     follow (queue[gi]);
+    follow (once[gi].slot);
     for (Scene& s : scenes)                          // verrouillees aussi : elles jouent toujours la meme chose
         follow (s.pattern[gi]);
 }
@@ -728,6 +767,7 @@ void Sequencer::choose (int group, int index, bool playing)
             store[gi][(size_t) index]->length = cur (group).length;
         }
     }
+    once[gi].more = 0;                               // Drums 2b : le FILL finit son passage, puis ce choix
     const bool same = index == kOff ? off[gi] : (index == current[gi] && ! off[gi]);
     if (playing && ! same)
         queue[gi] = index;                           // a la fin du pattern en cours
@@ -748,6 +788,25 @@ void Sequencer::selectPattern (int group, int index, bool playing)
 {
     std::lock_guard<std::mutex> g (lock);
     choose (group, index, playing);
+}
+
+void Sequencer::playOnce (int group, int index)
+{
+    std::lock_guard<std::mutex> g (lock);
+    const size_t gi = (size_t) group;
+    if (index < 0 || index >= kPatternSlots || ! store[gi][(size_t) index])
+        return;
+    Once& o = once[gi];
+    if (o.slot == index)
+        o.more = std::min (o.more + 1, 7);
+    else
+        o = { index, 0, start[gi], false };
+}
+
+int Sequencer::oncePattern (int group) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    return once[(size_t) group].slot;
 }
 
 int Sequencer::queuedPattern (int group) const
@@ -777,6 +836,7 @@ void Sequencer::resetPlayback()
         if (queue[gi] != kNoQueue)
             choose (grp, queue[gi], false);
         start[gi] = 0;
+        once[gi] = {};                               // Drums 2b : STOP pendant un FILL : A ou B
     }
 }
 
@@ -821,6 +881,7 @@ void Sequencer::setGroupPatterns (int group, const GroupPatterns& gp)
         store[gi][(size_t) current[gi]] = std::make_unique<Pattern>();
     off[gi] = gp.off;
     queue[gi] = kNoQueue;
+    once[gi] = {};
 }
 
 void Sequencer::clearGroupPatterns (int group, int length)
