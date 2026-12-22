@@ -800,7 +800,7 @@ private:
     void offerMissingFiles (bool asked);             // asked : demande par le menu (le dit si rien ne manque)
     QPointer<QDialog> missingDialog;
     // RC4a : modes PATTERN et SCENE de la Maschine (mw_maschine_modes.cpp)
-    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer, ModeTracker, ModeBrowser, ModePlugin, ModeParams, ModeDrums };
+    enum MaschineMode { ModeNone, ModePattern, ModeScene, ModeFile, ModeNotes, ModeMixer, ModeTracker, ModeBrowser, ModePlugin, ModeParams, ModeDrums, ModeSettings };
     std::atomic<int> maschineMode { ModeNone };      // lu aussi par la tache des pads
     bool padMode() const { return maschineMode == ModePattern || maschineMode == ModeScene; }   // les pads sont des patterns / scenes
     void setMaschineMode (int mode, bool keepView = false);
@@ -900,6 +900,30 @@ private:
     void paramsHeld (const QString& name, bool down);
     bool paramsModeButton (const QString& name);
     bool paramsKnob (int index, int delta);
+    // A5a (22/12) : reglages sur la Maschine (mw_maschine_settings.cpp) : SETTINGS ; onglets 1-4 AUDIO, MIDI, HARDWARE,
+    // COLOR ; 7 APPLY (AUDIO), 8 BACK ; Shift + SETTINGS : la fenetre de l'ordinateur
+    enum SetPage { SetAudio, SetMidi, SetHardware, SetColor };
+    struct AudioWait { bool on = false; QString output, input; int rate = 0, buffer = 0; };   // AUDIO en attente de 7 APPLY
+    int setPage = SetAudio, setBack = ModeNone, setLast = 0;
+    AudioWait setAudioWait;
+    bool setAsk = false;                             // « Apply? » 7 YES / 8 NO en fermant
+    static bool settingsTabReady (int page);
+    void settingsPressed();
+    void settingsClose (bool force = false);
+    QString settingsOutput() const;
+    QString settingsInput() const;
+    int settingsRate() const;
+    int settingsBuffer() const;
+    void settingsApplyAudio();
+    QStringList settingsChoices (int knob, int* current) const;
+    QString settingsLabel (int knob) const;
+    QString settingsHint (int knob) const;
+    void settingsStep (int knob, int steps);
+    bool settingsKnob (int knob, int delta);
+    void settingsTurn (int d);
+    bool settingsModeButton (const QString& name);
+    void paintSettingsLights (fuzzy::control::Mk3Lights& l) const;
+    void paintSettingsHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
     // A4 (21/12) : KEYBOARD / CHORDS : tonalite et accords sur l'ecran droit, encodeurs 5-8 (mw_maschine_keys.cpp)
     bool keysPageOn() const;
     int keyStepCounts();                             // crans bruts par pas (~1/16 de tour en Normal)

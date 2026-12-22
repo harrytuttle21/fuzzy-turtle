@@ -277,13 +277,10 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         paramsHeld (name, down);
         return;
     }
-    if (name == "settings")                          // A1 (choix 3b) : en attendant les pages de l'A4 : Settings > Hardware
-    {                                                // sur l'ordinateur (ouvert apres le retour : fenetre modale)
+    if (name == "settings")                          // A5a : les reglages sur la Maschine (2e appui : fermer) ;
+    {                                                // Shift + SETTINGS : la fenetre de l'ordinateur (avant : toujours elle)
         if (down)
-        {
-            toast ("SETTINGS: SEE THE COMPUTER");
-            QTimer::singleShot (0, this, [this] { openSettings (4); });
-        }
+            settingsPressed();
         return;
     }
     if (name == "macro")                             // Drums 1 (choix 8a) : MACRO : la boite a rythmes (2e appui : sortie)
@@ -922,6 +919,8 @@ void MainWindow::setupMaschine()
             pluginMove (d);
         else if (maschineMode == ModeDrums)           // Drums 1 : la ligne (le son)
             drumsMove (d);
+        else if (maschineMode == ModeSettings)        // A5a : le dernier reglage touche
+            settingsTurn (d);
         else if (maschineMode == ModeParams)          // V6z1 : les pages
         {
             prmPage = std::clamp (prmPage + d, 0, std::max (0, paramPages() - 1));
@@ -1065,7 +1064,7 @@ void MainWindow::setupMaschine()
         l.setButton ("file", fc::Shade::Dim);         // RC4b2e : ouvrir un projet
         l.setButton ("notes", fc::Shade::Dim);        // RC4b4 : fiche et memo
         l.setButton ("browser", fc::Shade::Dim);      // RC6a : vif = mode BROWSER (paintBrowserLights)
-        l.setButton ("settings", fc::Shade::Dim);     // A1 : demi-lumiere (Settings > Hardware ; pages de la Maschine en A4)
+        l.setButton ("settings", maschineMode == ModeSettings ? fc::Shade::Bright : fc::Shade::Dim);   // A5a : allume quand les reglages sont ouverts
         l.setButton ("macro", fc::Shade::Dim);        // Drums 1b : demi-lumiere hors du mode DRUMS (1a : eteint ; paintDrumsLights : vif)
         l.setButton ("screen_3", ! arrangerMode ? fc::Shade::Dim : fc::Shade::Off);   // RC5t : TRACKER (RC5d : aussi en STEP)
         l.setButton ("volume", maschine->property ("volumeHeld").toBool() ? fc::Shade::Bright : fc::Shade::Dim);   // RC5d : + 4D = master

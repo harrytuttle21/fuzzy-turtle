@@ -36,7 +36,12 @@ void MainWindow::setMaschineMode (int mode, bool keepView)
     if (before == ModeParams)                        // V6z1 : LEARN / CLEAR relaches
         prmLearn = prmClear = false;
     maschineMode = mode;
-    if (mode == ModeParams)                          // V6z1 : la vue de l'ordinateur ne change pas (retour : celle d'avant)
+    if (mode == ModeSettings && noteRepeat->menu)    // A5a : le menu Note Repeat laisse les boutons d'ecran (le Repeat continue)
+    {
+        noteRepeat->menu = false;
+        refreshRepeatButton();
+    }
+    if (mode == ModeParams || mode == ModeSettings)  // V6z1, A5a : la vue de l'ordinateur ne change pas (retour : celle d'avant)
     {
         nameEdit = NameNone;
         refreshMaschine();
@@ -468,6 +473,8 @@ bool MainWindow::modeButton (const QString& name)
         return true;
     if (maschineMode == ModeParams && paramsModeButton (name))     // V6z1
         return true;
+    if (maschineMode == ModeSettings)                // A5a : ses boutons d'ecran et < > ; le reste fait son travail habituel
+        return settingsModeButton (name);
     if (maschineMode == ModeDrums && drumsModeButton (name))       // Drums 1
         return true;
     if (maschineMode == ModeTracker)                 // RC5t : ses boutons ; le reste fait son travail habituel
@@ -664,6 +671,11 @@ void MainWindow::paintModeLights (fc::Mk3Lights& l, bool padsToo) const
         paintParamsLights (l);
         return;
     }
+    if (maschineMode == ModeSettings)                // A5a : pareil (les pads jouent)
+    {
+        paintSettingsLights (l);
+        return;
+    }
     if (maschineMode == ModeDrums)                   // Drums 1 : pareil
     {
         paintDrumsLights (l);
@@ -749,6 +761,11 @@ void MainWindow::paintModeLeft (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeParams)                  // V6z1
     {
         paintParamsHalf (c, acc, 0);
+        return;
+    }
+    if (maschineMode == ModeSettings)                // A5a
+    {
+        paintSettingsHalf (c, acc, 0);
         return;
     }
     if (maschineMode == ModeDrums)                   // Drums 1
@@ -861,6 +878,11 @@ void MainWindow::paintModeRight (fc::Canvas& c, const QColor& acc) const
     if (maschineMode == ModeParams)                  // V6z1
     {
         paintParamsHalf (c, acc, 1);
+        return;
+    }
+    if (maschineMode == ModeSettings)                // A5a
+    {
+        paintSettingsHalf (c, acc, 1);
         return;
     }
     if (maschineMode == ModeDrums)                   // Drums 1

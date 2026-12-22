@@ -88,7 +88,7 @@ FT_TEST_MAIN ("a1_test", {
     ft::check (std::abs (w->paramsStep() * 400.0f - 1.0f) < 1e-4f, "Edit Fast : 400 crans (un demi-tour)");
     w->setEncoderSpeed (1, 1);
 
-    ft::section ("4. Voyant SETTINGS ; le bouton ouvre Settings > Hardware (Encoder speed)");
+    ft::section ("4. Voyant SETTINGS ; Shift + SETTINGS ouvre Settings > Hardware (Encoder speed)");
     ft::check (lightOf (*w, "settings") > 0, QString ("SETTINGS en demi-lumiere (%1)").arg (lightOf (*w, "settings")));
     bool hardwareShown = false, changed = false;
     QTimer::singleShot (400, [&]
@@ -106,9 +106,11 @@ FT_TEST_MAIN ("a1_test", {
             d->close();
         }
     });
+    ft::shift (*w, true);                            // A5a : Shift + SETTINGS = la fenetre (SETTINGS seul : les pages de la Maschine)
     ft::press (*w, "settings");
+    ft::shift (*w, false);
     ft::wait (600);
-    ft::check (hardwareShown, "SETTINGS : la page Hardware, avec les deux reglages");
+    ft::check (hardwareShown, "Shift + SETTINGS : la page Hardware, avec les deux reglages");
     ft::check (changed && QSettings().value ("maschine/soundEncoderSpeed").toInt() == 2, "Encoder speed choisi dans la page : applique et retenu");
     w->setEncoderSpeed (0, 1);
 
