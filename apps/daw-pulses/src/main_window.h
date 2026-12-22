@@ -1228,6 +1228,10 @@ private:
     class QFileSystemWatcher* rolesWatcher = nullptr;
     // Drums 2c2 (mw_drum_kits.cpp) : le groupe choisi devient un kit : sons numerotes, roles.txt, kit.json (reglages)
     void exportKit();
+    void deleteKit();                                // 22/12 : un kit de Music/Fuzzy Kits a la corbeille (confirmation)
+    static QStringList ownKits();                    // les kits de Music/Fuzzy Kits seulement
+    static QString kitSettingsError (const QString& folder);   // kit.json illisible : ou (vide : bon, ou absent)
+    class QSplitter* songSplit = nullptr;            // vue Song : liste des scenes | timeline
     static QString kitName (const QString& text);    // nom de dossier permis partout
     QString exportKitTo (const QString& base, const QString& name, QStringList& skipped, QString& error);   // dossier cree, "" si echec
     static QJsonObject kitSettings (const QString& folder);   // pad (« 1 ») -> reglages ; vide : kit sans kit.json

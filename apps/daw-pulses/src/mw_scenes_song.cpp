@@ -819,7 +819,8 @@ QWidget* MainWindow::buildSong()
     songSceneList = new SceneDragList;
     songSceneList->setDragEnabled (true);
     songSceneList->setDragDropMode (QAbstractItemView::DragOnly);
-    songSceneList->setFixedWidth (150);
+    songSceneList->setMinimumWidth (90);             // 22/12 : largeur reglable (90 a 400), ou cachee
+    songSceneList->setMaximumWidth (400);
     songSceneList->setToolTip (tr ("Drag a scene into the song (double-click = add after the chosen block)"));
     songSceneListRefresh = [this]
     {
@@ -853,10 +854,42 @@ QWidget* MainWindow::buildSong()
     songScroll->setWidgetResizable (true);
     songScroll->setHorizontalScrollBarPolicy (Qt::ScrollBarAlwaysOff);   // en largeur : la molette
     songScroll->setFrameShape (QFrame::NoFrame);
-    auto* songArea = new QHBoxLayout;                // la liste des scenes, puis la timeline
-    songArea->addWidget (songSceneList);
-    songArea->addWidget (songScroll, 1);
-    col->addLayout (songArea, 1);
+    // La liste des scenes, puis la timeline ; le bord se glisse (tout a gauche : liste cachee), double-clic : 150
+    struct SongSplitter : QSplitter
+    {
+        using QSplitter::QSplitter;
+        struct Handle : QSplitterHandle
+        {
+            using QSplitterHandle::QSplitterHandle;
+            void mouseDoubleClickEvent (QMouseEvent*) override
+            {
+                splitter()->setSizes ({ 150, std::max (100, splitter()->width() - 150) });
+                emit splitter()->splitterMoved (150, 1);
+            }
+        };
+        QSplitterHandle* createHandle() override
+        {
+            auto* h = new Handle (orientation(), this);
+            h->setToolTip (tr ("Drag: width of the scene list (all the way left: hidden). Double-click: normal width."));
+            return h;
+        }
+    };
+    songSplit = new SongSplitter (Qt::Horizontal);
+    songSplit->addWidget (songSceneList);
+    songSplit->addWidget (songScroll);
+    songSplit->setCollapsible (0, true);
+    songSplit->setCollapsible (1, false);
+    songSplit->setStretchFactor (0, 0);
+    songSplit->setStretchFactor (1, 1);
+    songSplit->setHandleWidth (7);
+    songSplit->setStyleSheet ("QSplitter::handle { background: #2a2a33; margin: 0 2px; } QSplitter::handle:hover { background: #fc6400; }");
+    songSplit->setSizes ({ 150, 1000 });
+    if (const QByteArray sizes = QSettings().value ("song/listSplit").toByteArray(); ! sizes.isEmpty())
+        songSplit->restoreState (sizes);
+    connect (songSplit, &QSplitter::splitterMoved, this, [this] { QSettings().setValue ("song/listSplit", songSplit->saveState()); });
+    songView->setLabelWidth (QSettings().value ("song/groupsWidth", SongView::kLabelDefault).toInt());
+    connect (songView, &SongView::labelWidthChanged, this, [] (int px) { QSettings().setValue ("song/groupsWidth", px); });
+    col->addWidget (songSplit, 1);
     auto* hint = new QLabel (tr ("click a group cell = its pattern in the scene \u00B7 drag on the ruler = loop zone \u00B7 drag a block = move · drag its right edge = length · double-click = scene · "
                                  "right-click = repeats, length, duplicate, delete · click the ruler = song cursor on a step (Shift = on a beat; Play starts there, Stop = pause) · 1 bar = 16 lines"));
     hint->setObjectName ("hint");

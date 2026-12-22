@@ -399,6 +399,8 @@ void MainWindow::loadKit (const QString& chosen)
     syncSamples();
     refreshAll();
     toast (QString ("KIT %1: %2 PADS").arg (name.toUpper()).arg (files.size() - files.count (QString())));
+    if (const QString bad = kitSettingsError (folder); ! bad.isEmpty())   // fichier ecrit a la main
+        statusBar()->showMessage (tr ("%1: the settings are not used, kit.json cannot be read (%2)").arg (name, bad), 10000);
 }
 
 void MainWindow::editLoop (int pad)

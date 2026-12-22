@@ -175,6 +175,70 @@ QString MainWindow::exportKitTo (const QString& base, const QString& name, QStri
     return target;
 }
 
+QString MainWindow::kitSettingsError (const QString& folder)
+{
+    QFile f (folder + "/kit.json");
+    if (! f.exists())
+        return {};
+    if (! f.open (QIODevice::ReadOnly))
+        return tr ("access refused");
+    const QByteArray data = f.read (1 << 20);
+    QJsonParseError e;
+    const QJsonDocument doc = QJsonDocument::fromJson (data, &e);
+    if (e.error != QJsonParseError::NoError)
+        return tr ("line %1: %2").arg (data.left (e.offset).count ('\n') + 1).arg (e.errorString());
+    if (doc.object()["format"].toString() != "fuzzy-kit")
+        return tr ("\"format\": \"fuzzy-kit\" is missing");
+    return {};
+}
+
+QStringList MainWindow::ownKits()
+{
+    QStringList out;
+    for (const QString& k : listKits())
+        if (QFileInfo (k).absolutePath() == QDir::cleanPath (QDir::homePath() + "/Music/Fuzzy Kits"))
+            out << k;
+    return out;
+}
+
+void MainWindow::deleteKit()
+{
+    const QStringList kits = ownKits();
+    if (kits.isEmpty())
+    {
+        QMessageBox::information (this, tr ("Delete Drum Kit"), tr ("There is no kit in Music/Fuzzy Kits. The kits that come with the application cannot be deleted."));
+        return;
+    }
+    QStringList names;
+    for (const QString& k : kits)
+        names << QFileInfo (k).fileName();
+    bool ok = false;
+    const QString name = QInputDialog::getItem (this, tr ("Delete Drum Kit"), tr ("Kit of Music/Fuzzy Kits to delete:"), names, 0, false, &ok);
+    const int at = (int) names.indexOf (name);
+    if (! ok || at < 0)
+        return;
+    QStringList users;                               // groupes du projet ouvert qui jouent ses sons
+    for (int g = 0; g < kGroups; ++g)
+        for (int p = 1; p <= 16; ++p)
+            if (state.samples[(size_t) state.index (g, p)].startsWith (kits[at] + "/"))
+            {
+                users << groupName (g);
+                break;
+            }
+    QMessageBox box (QMessageBox::Warning, tr ("Delete Drum Kit"), tr ("Move the kit \"%1\" to the trash?").arg (name), QMessageBox::Yes | QMessageBox::Cancel, this);
+    box.setInformativeText ((users.isEmpty() ? QString() : tr ("This project plays it (group %1).").arg (users.join (", ")) + "\n")
+                            + tr ("Every project that uses this kit loses its sounds."));
+    box.setDefaultButton (QMessageBox::Cancel);
+    if (box.exec() != QMessageBox::Yes)
+        return;
+    if (! QFile::moveToTrash (kits[at]))             // jamais efface pour de bon
+    {
+        QMessageBox::warning (this, tr ("Delete Drum Kit"), tr ("The kit could not be moved to the trash. Nothing was deleted.\n%1").arg (QDir::toNativeSeparators (kits[at])));
+        return;
+    }
+    toast (QString ("KIT %1 DELETED").arg (name.toUpper()));
+}
+
 QJsonObject MainWindow::kitSettings (const QString& folder)
 {
     QFile f (folder + "/kit.json");

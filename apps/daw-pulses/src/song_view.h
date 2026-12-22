@@ -27,6 +27,9 @@ public:
     void zoom (int dir);                             // ZOOM H : mesures plus larges / plus etroites
     void zoomV (int dir);                            // ZOOM V : lignes des groupes plus hautes / plus basses
     void setBarWidth (int px) { barPx = std::clamp (px, 16, 320); update(); }   // curseurs Zoom H / V
+    static constexpr int kLabelDefault = 160, kLabelMin = 110, kLabelMax = 360;
+    void setLabelWidth (int px) { labelW = std::clamp (px, kLabelMin, kLabelMax); update(); }   // 22/12 : colonne des groupes
+    int labelWidth() const { return labelW; }
     void setLaneHeight (int px) { laneH = std::clamp (px, 16, 64); update(); }
     int barWidth() const { return (int) barPx; }
     int laneHeight() const { return laneH; }
@@ -34,6 +37,7 @@ public:
     std::function<double()> bpm;                     // pour le temps (min:s)
 
 signals:
+    void labelWidthChanged (int px);                 // bord lache, ou double-clic (largeur d'origine)
     void selectedChanged (int entry);
     void moveEntries (const QList<int>& entries, int before, bool copy);   // glisser des blocs (Option = copie)
     void lengthChanged (int entry, double bars);     // tirer le bord droit
@@ -66,12 +70,15 @@ protected:
     void dropEvent (QDropEvent*) override;
 
 private:
-    static constexpr int kLabelW = 160, kTop = 18, kRulerH = 18 + 24, kSongH = 40;   // kRulerH : apercu + regle
+    static constexpr int kTop = 18, kRulerH = 18 + 24, kSongH = 40;   // kRulerH : apercu + regle
+    int labelW = kLabelDefault;                      // largeur de la colonne des groupes (bord a glisser)
+    double labelGrab = 0;
+    bool onLabelEdge (const QPointF& p) const { return p.y() >= kTop && p.x() >= labelW - 6 && p.x() < labelW; }
     int laneH = 24;                                  // hauteur des lignes de groupes (ZOOM V)
     int hoverLane = -1;                              // groupe sous la souris (surligne)
     enum class Edge { None, Left, Right } edge = Edge::None;   // bord de la zone de boucle tire
-    double xOfRow (int row) const { return kLabelW + 4 + row / double (seq::kRowsPerBar) * barPx - scrollPx; }
-    double rowOfX (double x) const { return (x - kLabelW - 4 + scrollPx) / barPx * seq::kRowsPerBar; }
+    double xOfRow (int row) const { return labelW + 4 + row / double (seq::kRowsPerBar) * barPx - scrollPx; }
+    double rowOfX (double x) const { return (x - labelW - 4 + scrollPx) / barPx * seq::kRowsPerBar; }
     QRectF entryRect (int i) const;                  // le bloc de l'entree i (ligne SONG)
     int entryAt (const QPointF& p) const;            // -1 : aucune
     int insertIndexAt (double x) const;              // ou inserer / deplacer, d'apres x
@@ -79,14 +86,14 @@ private:
     std::vector<int> lanes() const;                  // groupes montres
     int entryAtX (double x) const;                   // bloc sous cette position (regle)
     QRectF muteBox (int lane, bool solo) const;      // M / S a gauche d'une ligne de groupe
-    QRectF overview() const { return QRectF (kLabelW + 4, 2, width() - kLabelW - 8, kTop - 4); }
+    QRectF overview() const { return QRectF (labelW + 4, 2, width() - labelW - 8, kTop - 4); }
     void scrollFromOverview (double x);              // clic / glisser dans l'apercu
     QString timeOf (int rows) const;                 // lignes -> « m:ss »
 
     const seq::Sequencer& sequencer;
     const session::State& state;
     double barPx = 64, scrollPx = 0;
-    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview } drag = Drag::None;
+    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label } drag = Drag::None;
     int regionA = -1, regionB = -1;                  // zone en cours de glisser
     QPointF pressPos;
     int pressEntry = -1, dropIndex = -1;

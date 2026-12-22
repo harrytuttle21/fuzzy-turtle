@@ -115,9 +115,9 @@ void SongView::followPlayhead()
     if (e < 0 || e >= (int) rows.size() - 1)
         return;
     const double x = xOfRow (rows[(size_t) e] + r);
-    if (x > width() - 60 || x < kLabelW + 4)         // hors de vue : la page suit
+    if (x > width() - 60 || x < labelW + 4)         // hors de vue : la page suit
     {
-        scrollPx = std::max (0.0, scrollPx + x - (kLabelW + 40));
+        scrollPx = std::max (0.0, scrollPx + x - (labelW + 40));
         update();
     }
 }
@@ -181,7 +181,7 @@ void SongView::scrollFromOverview (double x)
     const auto rows = startRows();
     const double totalPx = std::max (1.0, rows.back() / double (seq::kRowsPerBar) * barPx);
     const QRectF ov = overview();
-    const double visible = width() - kLabelW - 8;
+    const double visible = width() - labelW - 8;
     const double target = (x - ov.left()) / ov.width() * std::max (totalPx, visible) - visible / 2;
     scrollPx = std::clamp (target, 0.0, std::max (0.0, totalPx - visible / 2));
     update();
@@ -233,7 +233,7 @@ void SongView::paintEvent (QPaintEvent*)
         const QRectF ov = overview();
         p.fillRect (QRectF (0, 0, width(), kTop), QColor (18, 18, 23));
         const double totalPx = std::max (1.0, totalRows / double (seq::kRowsPerBar) * barPx);
-        const double visible = width() - kLabelW - 8;
+        const double visible = width() - labelW - 8;
         const double span = std::max (totalPx, visible);
         for (int i = 0; i < (int) song.size(); ++i)
         {
@@ -247,7 +247,7 @@ void SongView::paintEvent (QPaintEvent*)
         p.drawRect (QRectF (ov.left() + scrollPx / span * ov.width(), ov.top(), std::min (1.0, visible / span) * ov.width(), ov.height()));
         // Duree totale, a gauche
         p.setPen (QColor (200, 200, 210));
-        p.drawText (QRectF (6, 0, kLabelW - 8, kTop), Qt::AlignVCenter | Qt::AlignLeft,
+        p.drawText (QRectF (6, 0, labelW - 8, kTop), Qt::AlignVCenter | Qt::AlignLeft,
                     QString ("%1 bars · %2").arg (totalRows / double (seq::kRowsPerBar)).arg (timeOf (totalRows)));
     }
 
@@ -263,7 +263,7 @@ void SongView::paintEvent (QPaintEvent*)
         }
         if (la >= 0 && lb + 1 < (int) rows.size())
         {
-            const double x0 = std::max<double> (kLabelW, xOfRow (rows[(size_t) la])), x1 = xOfRow (rows[(size_t) lb + 1]);
+            const double x0 = std::max<double> (labelW, xOfRow (rows[(size_t) la])), x1 = xOfRow (rows[(size_t) lb + 1]);
             p.fillRect (QRectF (x0, kTop + 2, x1 - x0, kRulerH - kTop - 4), QColor (245, 201, 160, sequencer.songLoop() ? 150 : 70));
             p.fillRect (QRectF (x0, kRulerH, x1 - x0, height() - kRulerH), QColor (245, 201, 160, 18));
         }
@@ -274,7 +274,7 @@ void SongView::paintEvent (QPaintEvent*)
     for (int b = 0; b <= bars; ++b)
     {
         const double x = xOfRow (b * seq::kRowsPerBar);
-        if (x < kLabelW || x > width())
+        if (x < labelW || x > width())
             continue;
         p.setPen (QColor (44, 44, 54));
         p.drawLine (QPointF (x, kRulerH), QPointF (x, height()));
@@ -292,7 +292,7 @@ void SongView::paintEvent (QPaintEvent*)
     if (! song.empty())                              // depart de la lecture (choisi par la regle)
     {
         const double x = xOfRow (std::min (sequencer.songCursorRow(), rows.back()));   // le curseur (libre)
-        if (x >= kLabelW)
+        if (x >= labelW)
         {
             p.setPen (Qt::NoPen);
             p.setBrush (QColor (252, 140, 40));
@@ -303,21 +303,22 @@ void SongView::paintEvent (QPaintEvent*)
     }
 
     // Colonne des noms (M / S a droite de chaque groupe)
-    p.fillRect (QRectF (0, kRulerH, kLabelW, height()), QColor (20, 20, 25));
+    p.fillRect (QRectF (0, kRulerH, labelW, height()), QColor (20, 20, 25));
+    p.fillRect (QRectF (labelW - 2, kRulerH, 2, height()), QColor (52, 52, 62));   // 22/12 : le bord a glisser
     QFont bold = f;
     bold.setBold (true);
     p.setFont (bold);
     p.setPen (QColor (230, 230, 240));
-    p.drawText (QRectF (8, kRulerH, kLabelW - 10, kSongH), Qt::AlignVCenter | Qt::AlignLeft, sequencer.songMode() ? tr ("SONG ▶") : tr ("SONG"));
+    p.drawText (QRectF (8, kRulerH, labelW - 10, kSongH), Qt::AlignVCenter | Qt::AlignLeft, sequencer.songMode() ? tr ("SONG ▶") : tr ("SONG"));
     for (size_t k = 0; k < groups.size(); ++k)
     {
         const int g = groups[k];
         if (g == hoverLane)
-            p.fillRect (QRectF (0, laneTop + k * laneH, kLabelW, laneH), QColor (255, 255, 255, 30));
+            p.fillRect (QRectF (0, laneTop + k * laneH, labelW, laneH), QColor (255, 255, 255, 30));
         // Nom dans une case de la couleur du groupe (comme la colonne des groupes)
         const QColor c = state.groupAudible (g) ? groupColor (g) : QColor (90, 90, 98);
         const double nh = std::min (18.0, laneH - 2.0);
-        const QRectF nameBox (48, laneTop + k * laneH + (laneH - nh) / 2.0, kLabelW - 52, nh);
+        const QRectF nameBox (48, laneTop + k * laneH + (laneH - nh) / 2.0, labelW - 52, nh);
         const bool chosen = g == state.group;            // groupe choisi : case pleine, cadre blanc
         p.setPen (chosen ? QPen (Qt::white, 2) : QPen (c.darker (200), 1));
         p.setBrush (chosen ? c : c.darker (330));
@@ -340,7 +341,7 @@ void SongView::paintEvent (QPaintEvent*)
     }
     p.setFont (f);
     p.save();
-    p.setClipRect (QRectF (kLabelW, kRulerH, width() - kLabelW, height() - kRulerH));
+    p.setClipRect (QRectF (labelW, kRulerH, width() - labelW, height() - kRulerH));
 
     // Pendant un glisser de blocs : ils s'ecartent pour montrer ou ils vont tomber
     std::vector<double> shift (song.size() + 1, 0.0);
@@ -417,9 +418,9 @@ void SongView::paintEvent (QPaintEvent*)
         const int g = groups[k];
         const double y = laneTop + k * laneH;
         if (g == hoverLane)                          // groupe sous la souris : ligne eclaircie
-            p.fillRect (QRectF (kLabelW, y, width() - kLabelW, laneH), QColor (255, 255, 255, 30));
+            p.fillRect (QRectF (labelW, y, width() - labelW, laneH), QColor (255, 255, 255, 30));
         p.setPen (QColor (30, 30, 36));
-        p.drawLine (QPointF (kLabelW, y + laneH), QPointF (width(), y + laneH));
+        p.drawLine (QPointF (labelW, y + laneH), QPointF (width(), y + laneH));
         if (drag == Drag::Move)
             p.setOpacity (0.35);                     // pendant un glisser : les lignes s'effacent
         for (int i = 0; i < (int) song.size(); ++i)
@@ -487,7 +488,7 @@ void SongView::paintEvent (QPaintEvent*)
     if (song.empty())
     {
         p.setPen (QColor (130, 130, 140));
-        p.drawText (QRectF (kLabelW + 10, kRulerH, width() - kLabelW - 20, kSongH + 2 * laneH), Qt::AlignCenter,
+        p.drawText (QRectF (labelW + 10, kRulerH, width() - labelW - 20, kSongH + 2 * laneH), Qt::AlignCenter,
                     tr ("Empty song: drag a scene from the list on the left, or \"+ Scene\", or right-click here"));
     }
 }
@@ -503,7 +504,13 @@ void SongView::mousePressEvent (QMouseEvent* e)
         scrollFromOverview (pressPos.x());
         return;
     }
-    if (pressPos.y() < kRulerH && pressPos.x() > kLabelW)   // regle : clic = jouer d'ici ; glisser = zone de boucle
+    if (onLabelEdge (pressPos))                      // 22/12 : largeur de la colonne des groupes
+    {
+        drag = Drag::Label;
+        labelGrab = labelW - pressPos.x();
+        return;
+    }
+    if (pressPos.y() < kRulerH && pressPos.x() > labelW)   // regle : clic = jouer d'ici ; glisser = zone de boucle
     {
         if (sequencer.song().empty())
             return;
@@ -535,7 +542,7 @@ void SongView::mousePressEvent (QMouseEvent* e)
         const int lane = (int) ((pressPos.y() - kRulerH - kSongH) / laneH);
         if (lane < 0 || lane >= (int) groups.size())
             return;
-        if (pressPos.x() < kLabelW)                  // M / S du groupe
+        if (pressPos.x() < labelW)                  // M / S du groupe
         {
             for (const bool solo : { false, true })
                 if (muteBox (lane, solo).contains (pressPos))
@@ -601,7 +608,12 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
         }
         const int i = entryAt (pos);
         const bool atEdge = i >= 0 && pos.y() >= kRulerH && pos.y() < kRulerH + kSongH && std::abs (pos.x() - entryRect (i).right()) <= 6;
-        setCursor (atEdge ? Qt::SizeHorCursor : Qt::ArrowCursor);
+        setCursor (atEdge || onLabelEdge (pos) ? Qt::SizeHorCursor : Qt::ArrowCursor);
+        return;
+    }
+    if (drag == Drag::Label)
+    {
+        setLabelWidth ((int) std::lround (pos.x() + labelGrab));
         return;
     }
     if (drag == Drag::Overview)
@@ -649,6 +661,8 @@ void SongView::mouseReleaseEvent (QMouseEvent* e)
         const int row = (int) std::clamp (std::floor (rowOfX (pressPos.x()) / snap) * snap, 0.0, (double) std::max (0, rows.back() - 1));
         emit cursorAt (row);
     }
+    else if (drag == Drag::Label)
+        emit labelWidthChanged (labelW);
     else if (drag == Drag::Region)
         emit loopRegion (std::min (regionA, regionB), std::max (regionA, regionB));
     else if (drag == Drag::Resize && pressEntry >= 0)
@@ -665,6 +679,12 @@ void SongView::mouseReleaseEvent (QMouseEvent* e)
 
 void SongView::mouseDoubleClickEvent (QMouseEvent* e)
 {
+    if (onLabelEdge (e->position()))
+    {
+        setLabelWidth (kLabelDefault);
+        emit labelWidthChanged (labelW);
+        return;
+    }
     const int i = entryAt (e->position());
     if (i >= 0 && e->position().y() < kRulerH + kSongH)
         emit chooseScene (i, e->globalPosition().toPoint());

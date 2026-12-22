@@ -68,6 +68,11 @@ QWidget* MainWindow::buildDrums()
         drumsKit->addItem (tr ("Choose a kit..."), QString());
         for (const QString& k : listKits())
             drumsKit->addItem (QFileInfo (k).fileName(), k);
+        if (! ownKits().isEmpty())
+        {
+            drumsKit->insertSeparator (drumsKit->count());
+            drumsKit->addItem (tr ("Delete Kit..."), QStringLiteral ("delete"));
+        }
     };
     drumsKit = kitCombo;
     drumsKit->addItem (tr ("Choose a kit..."), QString());
@@ -184,7 +189,9 @@ QWidget* MainWindow::buildDrums()
     connect (drumsKit, &QComboBox::activated, this, [this] (int i)
     {
         const QString folder = drumsKit->itemData (i).toString();
-        if (! folder.isEmpty())
+        if (folder == "delete")
+            QTimer::singleShot (0, this, [this] { deleteKit(); });   // la liste se ferme d'abord
+        else if (! folder.isEmpty())
             loadKit (folder);
         drumsRefresh();
     });
