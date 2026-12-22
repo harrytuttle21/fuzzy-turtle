@@ -46,7 +46,7 @@ FT_TEST_MAIN ("drums2a_test", {
 
     ft::section ("1. La bibliotheque");
     {
-        ft::check (styles.size() == 22, QString ("22 styles (%1)").arg (styles.size()));
+        ft::check (styles.size() == 26, QString ("26 styles (%1)").arg (styles.size()));
         std::set<std::string> seen;
         std::set<std::string> names;
         QStringList bad;
@@ -58,7 +58,7 @@ FT_TEST_MAIN ("drums2a_test", {
                 const auto p = drumstyles::make (s, v, [] (int pad) { return 35 + pad; });
                 const QString who = QString::fromStdString (drumstyles::patternName (s.name, v));
                 const bool two = v < 2 && (std::string (s.name) == "Bossa" || std::string (s.name) == "Samba" || std::string (s.name) == "Afrobeat");
-                const int want = std::string (s.name) == "Waltz" ? 12 : two ? 32 : 16;
+                const int want = seq::kMeters[(size_t) s.meter].steps * (two ? 2 : 1);   // Drums 2d
                 if (p.length != want) bad << who + ": longueur";
                 if (who.size() > 16) bad << who + ": nom";
                 std::set<int> padsSeen;
@@ -70,7 +70,7 @@ FT_TEST_MAIN ("drums2a_test", {
                         n += *c != ' ';
                         if (! strchr (" .Xxmo", *c)) bad << who + ": signe";
                     }
-                    if (n != (s.triplet ? 12 : want)) bad << who + QString (": pad %1, %2 cases").arg (l.pad).arg (n);
+                    if (n != (s.triplet ? want / 4 * 3 : want)) bad << who + QString (": pad %1, %2 cases").arg (l.pad).arg (n);
                     if (l.pad < 1 || l.pad > 14) bad << who + ": pad";
                     if (! padsSeen.insert (l.pad).second) bad << who + ": pad double";
                 }
@@ -81,7 +81,7 @@ FT_TEST_MAIN ("drums2a_test", {
                 if (! seen.insert (dump (p)).second) bad << who + ": deja vu";
             }
         }
-        ft::check (names.size() == 22 && bad.isEmpty(), "longueurs, noms, pads 1-14, 66 rythmes differents " + bad.join (" | "));
+        ft::check (names.size() == 26 && bad.isEmpty(), "longueurs, noms, pads 1-14, 78 rythmes differents " + bad.join (" | "));
         const auto blues = drumstyles::make (styles[(size_t) id ("Blues")], 0, [] (int) { return 36; });
         ft::check (blues.rows[3][2].offset == -8 && ! blues.rows[3][2].empty() && blues.rows[0][2].offset == 0, "Blues : 3e croche ternaire (ligne 3, -8/24)");
         const auto funk = drumstyles::make (styles[(size_t) id ("Funk")], 0, [] (int) { return 36; });
@@ -244,7 +244,7 @@ FT_TEST_MAIN ("drums2a_test", {
     ft::press (*w, "screen_8");
     emit w->maschine->jog (100);
     ft::wait (20);
-    ft::check (w->drumsStyleSel == 21, "la liste s'arrete au dernier style");
+    ft::check (w->drumsStyleSel == 25, "la liste s'arrete au dernier style");
     ft::press (*w, "macro");
 
     ft::section ("8. Le projet garde les patterns ; autre projet : les essais sont oublies");

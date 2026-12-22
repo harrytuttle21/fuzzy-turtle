@@ -657,9 +657,10 @@ void Sequencer::removePattern (int group, int index)
     memos[(size_t) group][(size_t) index] = {};
     if (index == current[(size_t) group])            // le pattern choisi reste, vide
     {
-        const int length = slot->length;
+        const int length = slot->length, meter = slot->meter;
         *slot = Pattern();
         slot->length = length;
+        slot->meter = meter;
         return;
     }
     slot.reset();
@@ -765,6 +766,7 @@ void Sequencer::choose (int group, int index, bool playing)
         {
             store[gi][(size_t) index] = std::make_unique<Pattern>();
             store[gi][(size_t) index]->length = cur (group).length;
+            store[gi][(size_t) index]->meter = cur (group).meter;
         }
     }
     once[gi].more = 0;                               // Drums 2b : le FILL finit son passage, puis ce choix
@@ -807,6 +809,27 @@ int Sequencer::oncePattern (int group) const
 {
     std::lock_guard<std::mutex> g (lock);
     return once[(size_t) group].slot;
+}
+
+int Sequencer::patternMeter (int group) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    return cur (group).meter;
+}
+
+Pattern Sequencer::withMeter (const Pattern& p, int meter)
+{
+    meter = std::clamp (meter, 0, (int) kMeters.size() - 1);
+    const int from = kMeters[(size_t) p.meter].steps, to = kMeters[(size_t) meter].steps;
+    const int bars = std::clamp ((p.length + from - 1) / from, 1, kMaxRows / to);
+    Pattern out;
+    out.meter = meter;
+    out.length = bars * to;
+    for (int b = 0; b < bars; ++b)
+        for (int k = 0; k < std::min (from, to); ++k)
+            if (b * from + k < p.length)
+                out.rows[(size_t) (b * to + k)] = p.rows[(size_t) (b * from + k)];
+    return out;
 }
 
 int Sequencer::queuedPattern (int group) const

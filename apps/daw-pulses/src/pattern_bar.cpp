@@ -772,6 +772,7 @@ bool PatternBar::erasePattern (int g, int index, bool full, bool ask)
         {
             seq::Pattern empty;
             empty.length = sequencer.patternLength (g);
+            empty.meter = sequencer.patternMeter (g);
             sequencer.setPatternAt (g, 0, empty);
             sequencer.setPatternName (g, 0, "");
             other = 0;

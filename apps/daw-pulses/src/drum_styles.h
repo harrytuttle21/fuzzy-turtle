@@ -17,9 +17,10 @@ struct Style
 {
     const char* name;                                // 11 lettres au plus (« NOM Fill » : 16)
     int bpm;                                         // tempo conseille (celui du projet ne change pas)
-    bool triplet;                                    // 12 cases par mesure (croches ternaires) au lieu de 16
+    bool triplet;                                    // 3 cases par noire (croches ternaires) au lieu de 4
     int swing;                                       // retard des doubles croches paires, en 1/24 de ligne (choix S2a)
     std::array<std::vector<Line>, 3> parts;          // A, B, Fill
+    int meter = seq::kMeter44;                       // Drums 2d ; triplet : 3 cases par noire
     bool swung() const { return triplet || swing > 0; }
 };
 

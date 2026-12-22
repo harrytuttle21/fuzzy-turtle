@@ -574,6 +574,7 @@ void MainWindow::undo (bool redoIt)
         sequencer.setPatternAt (step.group, step.patternIndex, step.pattern);
         if (sequencer.currentPattern (step.group) != step.patternIndex && ! transport->playing())
             sequencer.selectPattern (step.group, step.patternIndex, false);
+        drumsRefresh();                              // Drums 2d : Length et Signature de l'onglet Drums
     }
     for (const auto& gs : step.groups)
     {

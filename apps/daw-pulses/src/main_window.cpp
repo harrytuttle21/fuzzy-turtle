@@ -539,7 +539,7 @@ void MainWindow::connectTransport()
     {
         beatShown = b;
         QString dots;
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < seq::beatCount (sequencer.patternMeter (state.group)); ++i)   // Drums 2d
             dots += i == b ? QStringLiteral ("● ") : QStringLiteral ("○ ");
         beatLabel->setText (dots.trimmed());
         if (maschine)
@@ -562,9 +562,8 @@ void MainWindow::connectTransport()
         rollTracker->setPlayRow (local);
         stepView->setPlayRow (local);
         drumsView->setPlayRow (local);
-        if (viewFollow && local >= 0 && local / 16 != drumsView->currentBar()   // Drums 1 (4a) : FOLLOW : la mesure qui joue
-            && (! drumsView->showsAll() || local / 64 != drumsView->currentBar() / 4))
-            drumsSetBar (local / 16);
+        if (viewFollow && local >= 0)                // Drums 1 (4a) : FOLLOW : la mesure qui joue
+            drumsFollow (local);
         stepPlayRow = local;                         // lot 4 : mode STEP de la Maschine
         rowLocal = local;                            // A2 : depart de la position continue
         rowClock.restart();
@@ -3857,9 +3856,7 @@ void MainWindow::playFrameAt (double pos)
     {
         if (viewFollow)
         {
-            const int next = (int) ahead / 16;
-            if (next != drumsView->currentBar() && (! drumsView->showsAll() || next / 4 != drumsView->currentBar() / 4))
-                drumsSetBar (next);
+            drumsFollow ((int) ahead);
         }
         drumsView->setPlayPos (pos);
     }

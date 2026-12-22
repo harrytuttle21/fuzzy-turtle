@@ -27,6 +27,43 @@ constexpr int kOff = -1;            // aucun pattern : le groupe se tait (comme 
 constexpr int kFree = -2;           // scene : ce groupe garde le pattern qu'il joue (« libre »)
 constexpr int kNoQueue = -3;        // pas de changement de pattern en attente
 
+// Drums 2d : signature d'un pattern (un pas = une double croche) : pas par mesure, et groupes de pas (les temps)
+struct Meter { const char* name; int steps; std::array<int, 6> beats; };
+constexpr std::array<Meter, 9> kMeters { {
+    { "2/4", 8, { 4, 4 } }, { "3/4", 12, { 4, 4, 4 } }, { "4/4", 16, { 4, 4, 4, 4 } }, { "5/4", 20, { 4, 4, 4, 4, 4 } },
+    { "5/8", 10, { 6, 4 } }, { "6/8", 12, { 6, 6 } }, { "7/8", 14, { 4, 4, 6 } }, { "9/8", 18, { 6, 6, 6 } },
+    { "12/8", 24, { 6, 6, 6, 6 } } } };
+constexpr int kMeter34 = 1, kMeter44 = 2, kMeter54 = 3, kMeter68 = 5, kMeter78 = 6, kMeter128 = 8;
+inline int meterNamed (const std::string& name)      // inconnue ou vide : 4/4
+{
+    for (size_t i = 0; i < kMeters.size(); ++i)
+        if (name == kMeters[i].name)
+            return (int) i;
+    return kMeter44;
+}
+// Le temps (0, 1...) ou tombe ce pas de la mesure ; starts : c'est son 1er pas
+inline int beatOf (int meter, int inBar, bool* starts = nullptr)
+{
+    int at = 0, k = 0;
+    for (int n : kMeters[(size_t) meter].beats)
+    {
+        if (n == 0 || inBar < at + n)
+            break;
+        at += n;
+        ++k;
+    }
+    if (starts)
+        *starts = inBar == at;
+    return k;
+}
+inline int beatCount (int meter)
+{
+    int k = 0;
+    for (int n : kMeters[(size_t) meter].beats)
+        k += n > 0;
+    return k;
+}
+
 struct Cell
 {
     int note = -1;          // -1 = vide
@@ -35,6 +72,7 @@ struct Cell
     int offset = 0;         // decalage fin, en 1/24 de ligne
     // Accord : notes en plus de `note` (-1 = aucune), comme [n1, n2...] dans le .fuzzy
     std::array<int, kChordExtra> extra { -1, -1, -1, -1, -1, -1, -1 };
+    bool operator== (const Cell&) const = default;
     bool empty() const { return note < 0; }
     int chordSize() const { int n = empty() ? 0 : 1; for (int e : extra) n += e >= 0; return n; }
 };
@@ -42,6 +80,8 @@ struct Cell
 struct Pattern
 {
     int length = 16;
+    int meter = kMeter44;                            // Drums 2d ; projet : cle « signature » du pattern (absente : 4/4)
+    bool operator== (const Pattern&) const = default;
     std::array<std::array<Cell, kTracks>, kMaxRows> rows {};
 };
 
@@ -141,6 +181,9 @@ public:
     void setPatternLength (int group, int length);
     void clear (int group);
     int patternLength (int group) const;
+    int patternMeter (int group) const;                   // Drums 2d
+    // Le pattern dans une autre signature : meme nombre de mesures, chaque mesure garde son temps 1 (choix 2a)
+    static Pattern withMeter (const Pattern& p, int meter);
     void setGroupOff (int group, bool off);               // groupe coupe (« off » du prototype)
     bool groupOff (int group) const;
 

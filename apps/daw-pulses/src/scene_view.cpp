@@ -336,7 +336,7 @@ int SceneView::pickPattern (int g, const QPoint& at, bool allowFree, int current
         if (c.first == picked)
         {
             if (c.second == fresh)                   // nouveau pattern : meme longueur que celui qui joue
-                sequencer.setPatternAt (g, fresh, [&] { seq::Pattern p; p.length = sequencer.patternLength (g); return p; }());
+                sequencer.setPatternAt (g, fresh, [&] { seq::Pattern p; p.length = sequencer.patternLength (g); p.meter = sequencer.patternMeter (g); return p; }());
             return c.second;
         }
     return kNothing;

@@ -637,6 +637,20 @@ class DriverTest(unittest.TestCase):
         self.assertEqual(a['groups']['A']['sounds']['5']['fx'][1]['param_links']['plugin'], 'EQ')
         self.assertTrue(a['groups']['A']['sounds']['5']['fx'][1]['bypass'])
 
+    def test_drums2d_keeps_signature(self):
+        """Drums 2d : la signature d'un pattern (cle de l'appli) reste quand le pilote enregistre."""
+        path = self._app_project()
+        data = json.loads(path.read_text())
+        pat = data['groups']['A']['patterns'][0]
+        pat['signature'], pat['length'] = '7/8', 14
+        path.write_text(json.dumps(data))
+        st2 = m.State()
+        m.load_project(st2, 'APP')
+        st2.bpm = 133
+        m.save_project(st2)
+        a = {p['index']: p for p in json.loads(path.read_text())['groups']['A']['patterns']}[pat['index']]
+        self.assertEqual((a['signature'], a['length']), ('7/8', 14))
+
     def test_driver_deletions_stay_deleted(self):
         """Ce que le pilote efface (nom d'un son, une scene) ne revient pas du projet lu."""
         path = self._app_project()

@@ -1191,6 +1191,14 @@ private:
                                                      // A4b : au rythme du pas clique (-1 : 1er pas affiche)
     void drumsAccent (bool on);                      // la selection
     static QIcon lockIcon (bool open);               // le cadenas dessine (Roll, Drums)
+    // Drums 2d (22/12) : signature du pattern
+    QComboBox* drumsMeterBox = nullptr;
+    int drumsPage = 0;                               // Maschine, mesure de plus de 16 pas : pads = pas 1-16 (0) ou la suite (1)
+    int drumsPageNow() const;
+    void drumsSetMeter (int meter);
+    void drumsFollow (int row);                      // FOLLOW : mesure (et page) de cette ligne du pattern
+    struct MeterSeries { int group = -1, slot = -1; seq::Pattern before, after; };
+    std::unique_ptr<MeterSeries> meterSeries;        // signatures essayees de suite : toujours depuis les notes d'origine
     void drumsPad (int pad);                         // mode DRUMS : pad = pas de la ligne choisie (choix D2a)
     void drumsMove (int n);                          // 4D : la ligne (liste des styles ouverte : le style)
     // Drums 2a (22/12, mw_drum_styles.cpp) : 22 styles A / B / Fill (drum_styles.h)

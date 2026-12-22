@@ -1654,7 +1654,7 @@ bool MainWindow::exportGroupTo (const QString& path, bool copy)
                 if (! pat.rows[(size_t) r][(size_t) t].empty())
                     cells.append (Project::cellToJson (r, t, pat.rows[(size_t) r][(size_t) t]));
         patterns.append (QJsonObject { { "index", idx }, { "name", QString::fromStdString (sequencer.patternName (g, idx)) },
-                                       { "length", pat.length }, { "cells", cells } });
+                                       { "length", pat.length }, { "cells", cells }, { "signature", seq::kMeters[(size_t) pat.meter].name } });   // Drums 2d
     }
     const QJsonObject doc { { "format", "fuzzy-group" }, { "version", 1 }, { "group", groupName (g) }, { "name", state.groupLabel[(size_t) g] },
                             { "volume", state.groupVolume[(size_t) g].load() }, { "current", sequencer.currentPattern (g) },
@@ -1766,6 +1766,7 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
             continue;
         seq::Pattern pat;
         pat.length = std::clamp (pd["length"].toInt (16), 1, seq::kMaxRows);
+        pat.meter = seq::meterNamed (pd["signature"].toString().toStdString());
         for (const auto& cv : pd["cells"].toArray())
         {
             int row = 0, track = 0;

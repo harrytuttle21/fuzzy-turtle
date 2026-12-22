@@ -30,6 +30,7 @@ public:
     void setAll (bool on) { all = on; update(); }
     bool showsAll() const { return all; }
     int bars() const;                                 // mesures du pattern du groupe
+    int barSteps() const { return seq::kMeters[(size_t) sequencer.patternMeter (state.group)].steps; }   // Drums 2d
     int firstStep() const;                            // 1er pas affiche
     int shownSteps() const;                           // pas affiches
     int selectedPad = 1;                              // ligne choisie (Maschine : la ligne que les pads ecrivent)
@@ -60,6 +61,7 @@ private:
     static constexpr int kNameWidth = 170, kTop = 26;   // Drums 1a : place du bouton Roles
     bool cellAt (const QPointF& p, int& pad, int& step) const;
     double rowHeight() const;
+    int gapsBefore (int k) const;                     // Drums 2d : temps commences avant la k-ieme case affichee
     double stepWidth() const;
 
     const seq::Sequencer& sequencer;

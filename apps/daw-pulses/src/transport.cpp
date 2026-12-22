@@ -235,8 +235,13 @@ void Transport::run()
         const double rowSec = rowSeconds();
         currentRow = r;
         currentRowStartNs = std::chrono::duration_cast<std::chrono::nanoseconds> (at.time_since_epoch()).count();
-        if (metro && r % 4 == 0)
-            engine.click (r % 16 == 0, metroVolume);           // un coup par temps, accent sur la mesure
+        // Un coup par temps, accent sur la mesure. Drums 2d (1a) : la signature du pattern du groupe choisi ; 4/4 : comme avant
+        const int meter = sequencer.patternMeter (state.group), inBar = meter == seq::kMeter44 ? r % 16
+                        : sequencer.localRow (state.group, r) % seq::kMeters[(size_t) meter].steps;
+        bool onBeat = false;
+        const int beatNow = seq::beatOf (meter, inBar, &onBeat);
+        if (metro && onBeat)
+            engine.click (inBar == 0, metroVolume);
         const std::vector<seq::Hit> hits = sequencer.hitsForRow (r, rowSec * 1000.0);
         doneRow = r;                                 // V6o : les notes de cette ligne sont prises
         updateMultiLoop();                           // lot 3 : tempo, zone ou Loop changes
@@ -288,8 +293,8 @@ void Transport::run()
                 pending.push_back ({ at + std::chrono::duration_cast<Clock::duration> (
                                          std::chrono::duration<double> (h.delayRows * rowSec)), h });
         }
-        if (r % 4 == 0)
-            QMetaObject::invokeMethod (this, [this, r] { emit beat ((r / 4) % 4); }, Qt::QueuedConnection);
+        if (onBeat)
+            QMetaObject::invokeMethod (this, [this, beatNow] { emit beat (beatNow); }, Qt::QueuedConnection);
         QMetaObject::invokeMethod (this, [this, r] { emit row (r); }, Qt::QueuedConnection);
         rowIndex = r + 1;
         at += std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> (rowSec));

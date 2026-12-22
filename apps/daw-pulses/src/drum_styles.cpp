@@ -70,10 +70,10 @@ const std::vector<Style>& all()
             { { K, "x..x x..x x..x x..x x..x x..x x..x x..x" }, { RM, "x..x ..x. ..x. x... x..x ..x. ..x. .x.." }, { CH, "x.x. x.x. x.x. x.x. x.x. x.x. x.x. x.x." } },
             { { K, "x..x x..x x..x x..x x..x x..x x..x x..x" }, { RM, "..x. x... x..x ..x. ..x. x... x..x ..x." }, { RD, "x.mx x.mx x.mx x.mx x.mx x.mx x.mx x.mx" }, { CH, ".... x... .... x... .... x... .... x..." } },
             { { K, "x..x x..x x..x x..." }, { RM, "x..x ..x. .... ...." }, { HT, ".... .... x.x. ...." }, { MT, ".... .... ...x x..." }, { LT, ".... .... .... ..x." }, { CH, "x.x. x.x. .... ...." } } } } },
-        { "Waltz", 150, false, 0, { {               // 3/4 : 12 pas (la signature vient avec la Drums 2d)
+        { "Waltz", 150, false, 0, { {
             { { K, "x... .... ...." }, { S, ".... m... m..." }, { CH, "x... x... x..." } },
             { { K, "x... .... ..x." }, { RM, ".... x... x..." }, { RD, "X... x.m. x.m." } },
-            { { K, "x... .... ...." }, { S, "..x. x.x. ...." }, { HT, ".... .... x..." }, { LT, ".... .... ..X." } } } } },
+            { { K, "x... .... ...." }, { S, "..x. x.x. ...." }, { HT, ".... .... x..." }, { LT, ".... .... ..X." } } } }, seq::kMeter34 },
         { "Tango", 120, false, 0, { {
             { { K, "X... x... x... x..." }, { S, ".... .... .... ..xX" }, { RM, "x... x... x... x..." } },
             { { K, "X..x ..x. X..x ..x." }, { S, "...m ..x. ...m ..x." }, { CH, "x... x... x... x..." } },
@@ -114,6 +114,23 @@ const std::vector<Style>& all()
             { { K, "x... ..x. ..x. .... x... ..x. ..xx ...." }, { S, "...o ..x. ...x ..o. ...o ..x. .x.. x..." }, { CH, "x.xx x.xx x.xx x.xx x.xx x.xx x.xx x.xx" }, { CB, "x..x ..x. ..x. x... x..x ..x. ..x. x..." } },
             { { K, "x.x. ...x ..x. ...x x.x. ...x ..x. x..." }, { S, "...o x..o .x.o ..x. ...o x..o .x.. x..x" }, { RD, "x.x. xx.x .x.x x.x. x.x. xx.x .x.x x.x." }, { CG, "..xx .... ..xx .x.. ..xx .... ..xx .x.x" } },
             { { K, "x... ..x. x... x..." }, { S, "..xx .x.x ..x. xx.X" }, { HT, ".... x... xx.. ...." }, { LT, ".... .... ...x ..x." }, { CB, "x..x ..x. .... ...." } } } } },
+        // Drums 2d : 4 styles dans d'autres signatures
+        { "Slow Blues", 90, false, 0, { {            // 12/8 : 4 temps de 3 croches
+            { { K, "X..... ....x. X..... ......" }, { S, "...... X..... ...... X....." }, { CH, "x.m.m. x.m.m. x.m.m. x.m.m." } },
+            { { K, "X..... ....x. X...x. ....x." }, { S, "....o. X..... ....o. X...o." }, { RD, "X.x.x. X.x.x. X.x.x. X.x.x." } },
+            { { K, "X..... ...... X..... ......" }, { S, "...... X.x.x. ...... x.xxxX" }, { CH, "x.m.m. ...... ...... ......" }, { HT, "...... ...... x.x... ......" }, { LT, "...... ...... ....x. ......" } } } }, seq::kMeter128 },
+        { "Ballad", 84, false, 0, { {                // 6/8
+            { { K, "X..... ....x." }, { RM, "...... x....." }, { CH, "x.m.m. x.m.m." } },
+            { { K, "X...x. ....x." }, { S, "...... X....." }, { RD, "X.x.x. X.x.x." } },
+            { { K, "X..... ......" }, { S, "...... X.x.xx" }, { HT, "..x.x. ......" }, { CH, "x..... ......" } } } }, seq::kMeter68 },
+        { "Jazz 5/4", 160, true, 0, { {
+            { { RD, "x.. X.m x.. x.. X.m" }, { CH, "... x.. ... ... x.." }, { K, "x.. ..m ... x.. ..." } },
+            { { RD, "x.. X.m x.. x.. X.m" }, { CH, "... x.. ... ... x.." }, { K, "x.. ... ..x ... ..." }, { RM, "... ..x ... x.. ..o" } },
+            { { RD, "x.. X.m ... ... ..." }, { S, "... ... xox x.x ..X" }, { HT, "... ... ... .x. ..." }, { LT, "... ... ... ... xx." }, { K, "x.. ... ... ... ..x" } } } }, seq::kMeter54 },
+        { "Balkan", 140, false, 0, { {               // 7/8 : 2 + 2 + 3
+            { { K, "X... .... X..x.." }, { S, ".... X... ...X.." }, { CH, "x.m. x.m. x.m.m." } },
+            { { K, "X..x ..x. X..x.." }, { S, ".... X..o ..X.X." }, { TB, "x.xx x.xx x.xxxx" }, { CG, "..x. ..xx .x..x." } },
+            { { K, "X... x... X....." }, { S, "X.xx .... ..xxXX" }, { HT, ".... x.xx ......" }, { LT, ".... .... xx...." } } } }, seq::kMeter78 },
     };
     return list;
 }
@@ -131,7 +148,8 @@ seq::Pattern make (const Style& s, int variant, const std::function<int (int pad
     seq::Pattern p;
     const auto& lines = s.parts[(size_t) variant];
     const int n = lines.empty() ? 16 : cells (lines.front().steps);
-    p.length = s.triplet ? n / 12 * 16 : n;
+    p.length = s.triplet ? n / 3 * 4 : n;
+    p.meter = s.meter;
     for (const Line& line : lines)
     {
         const int pad = padOf ? padOf (line.pad) : line.pad;

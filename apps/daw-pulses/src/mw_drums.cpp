@@ -89,6 +89,19 @@ QWidget* MainWindow::buildDrums()
     labelled (tr ("Volume"), drumsVolume);
     labelled (tr ("Kit"), drumsKit);
     labelled (tr ("Length"), drumsLength);
+    drumsMeterBox = new QComboBox;                   // Drums 2d
+    for (const auto& m : seq::kMeters)
+        drumsMeterBox->addItem (m.name);
+    drumsMeterBox->setFocusPolicy (Qt::ClickFocus);
+    drumsMeterBox->setToolTip (tr ("Time signature of this pattern: the number of bars stays, each bar keeps its first beat. "
+                                   "Notes beyond a shorter bar are removed (Undo, or choose the signature before again)."));
+    connect (drumsMeterBox, &QComboBox::activated, this, [this] (int i)
+    {
+        if (! drumsRefuseLocked())
+            drumsSetMeter (i);
+        drumsRefresh();
+    });
+    labelled (tr ("Signature"), drumsMeterBox);
     panel->addSpacing (10);
     auto* bars = new QHBoxLayout;
     bars->setSpacing (3);
@@ -97,7 +110,7 @@ QWidget* MainWindow::buildDrums()
     drumsAll->setChecked (QSettings().value ("drums/all", false).toBool());
     drumsAll->setToolTip (tr ("All the bars (4 at most) or one bar at a time"));
     drumsAll->setFocusPolicy (Qt::NoFocus);
-    for (int b = 0; b < 16; ++b)
+    for (int b = 0; b < seq::kMaxRows / 8; ++b)      // Drums 2d : 2/4 : 32 mesures au plus (16 boutons montres a la fois)
     {
         auto* button = new QPushButton (QString::number (b + 1));
         button->setCheckable (true);
@@ -229,6 +242,7 @@ void MainWindow::drumsRefresh()
     drumsSwing->setValue (swingBox->value());
     drumsVolume->setValue (state.groupVolume[(size_t) state.group]);
     drumsLength->setValue (sequencer.patternLength (state.group));
+    drumsMeterBox->setCurrentIndex (sequencer.patternMeter (state.group));
     drumsKit->setCurrentIndex (0);
     drumsStylesRefresh();                            // Drums 2a
     {
@@ -247,7 +261,7 @@ void MainWindow::drumsBars()
     for (int b = 0; b < drumsBarButtons.size(); ++b)
     {
         // « All » : un bouton par bloc de 4 mesures (s'il y en a plus de 4)
-        const bool visible = all ? bars > 4 && b % 4 == 0 && b < bars : bars > 1 && b < bars;
+        const bool visible = all ? bars > 4 && b % 4 == 0 && b < bars : bars > 1 && b < bars && b / 16 == drumsView->currentBar() / 16;
         drumsBarButtons[b]->setVisible (visible);
         drumsBarButtons[b]->setText (all ? QString ("%1-%2").arg (b + 1).arg (std::min (bars, b + 4)) : QString::number (b + 1));
         drumsBarButtons[b]->setFixedWidth (all ? 44 : 30);
@@ -258,12 +272,60 @@ void MainWindow::drumsBars()
 
 void MainWindow::drumsSetBar (int bar)
 {
-    drumsView->setBar (std::clamp (bar, 0, drumsView->bars() - 1));
+    bar = std::clamp (bar, 0, drumsView->bars() - 1);
+    if (bar != drumsView->currentBar())
+        drumsPage = 0;
+    drumsView->setBar (bar);
     drumsBars();
     refreshMaschine();
 }
 
 // ------------------------------------------------------------------------------ changer les pas
+
+int MainWindow::drumsPageNow() const
+{
+    return drumsView->barSteps() > 16 ? std::clamp (drumsPage, 0, 1) : 0;
+}
+
+void MainWindow::drumsFollow (int row)
+{
+    const int n = drumsView->barSteps(), bar = row / n, page = n > 16 ? row % n / 16 : 0;
+    if (bar != drumsView->currentBar() && (! drumsView->showsAll() || bar / 4 != drumsView->currentBar() / 4))
+        drumsSetBar (bar);
+    if (page != drumsPageNow() && bar == drumsView->currentBar())
+    {
+        drumsPage = page;
+        refreshMaschine();
+    }
+}
+
+void MainWindow::drumsSetMeter (int meter)
+{
+    const int g = state.group, slot = sequencer.currentPattern (g);
+    meter = std::clamp (meter, 0, (int) seq::kMeters.size() - 1);
+    const seq::Pattern now = sequencer.pattern (g);
+    if (meter == now.meter)
+        return;
+    // Plusieurs signatures de suite (encodeur) : chacune part des notes d'origine, rien ne se perd en passant par 2/4 ;
+    // un seul Undo. Une modification du pattern entre deux : on repart de la.
+    const bool same = meterSeries && meterSeries->group == g && meterSeries->slot == slot && meterSeries->after == now;
+    if (! same)
+    {
+        meterSeries = std::make_unique<MeterSeries>();
+        meterSeries->group = g;
+        meterSeries->slot = slot;
+        meterSeries->before = now;
+        remember (g);
+    }
+    const seq::Pattern& from = meterSeries->before;
+    meterSeries->after = meter == from.meter ? from : seq::Sequencer::withMeter (from, meter);
+    sequencer.setPattern (g, meterSeries->after);
+    drumsView->selPad0 = -1;
+    showPatternState();                              // Length, partout
+    drumsRefresh();
+    drumsEdited();
+    toast (QString ("SIGNATURE %1").arg (seq::kMeters[(size_t) meter].name));
+}
 
 void MainWindow::drumsEdited()
 {
@@ -384,7 +446,12 @@ void MainWindow::drumsPressed()
 
 void MainWindow::drumsPad (int pad)
 {
-    const int step = drumsView->currentBar() * 16 + stepOfPad (pad);
+    const int inBar = drumsPageNow() * 16 + stepOfPad (pad), step = drumsView->currentBar() * drumsView->barSteps() + inBar;
+    if (inBar >= drumsView->barSteps())              // Drums 2d : 3/4 : 12 pads
+    {
+        toast (QString ("%1: %2 steps in a bar").arg (seq::kMeters[(size_t) sequencer.patternMeter (state.group)].name).arg (drumsView->barSteps()));
+        return;
+    }
     if (step >= sequencer.patternLength (state.group))
     {
         toast ("Beyond the length of the pattern");
@@ -428,8 +495,21 @@ bool MainWindow::drumsModeButton (const QString& name)
         drumsView->setAll (false);                   // la Maschine montre une mesure
         if (drumsAll)
             drumsAll->setChecked (false);
-        drumsSetBar (drumsView->currentBar() + (name == "nav_next" ? 1 : -1));
-        toast (QString ("BAR %1/%2").arg (drumsView->currentBar() + 1).arg (drumsView->bars()));
+        const bool next = name == "nav_next", isLong = drumsView->barSteps() > 16;
+        if (isLong && drumsPageNow() == (next ? 0 : 1))   // Drums 2d : d'abord l'autre partie de la mesure
+        {
+            drumsPage = next ? 1 : 0;
+            refreshMaschine();
+        }
+        else
+        {
+            const int bar = drumsView->currentBar();
+            drumsSetBar (bar + (next ? 1 : -1));
+            if (isLong && ! next && drumsView->currentBar() != bar)
+                drumsPage = 1;                       // en arriere : la fin de la mesure d'avant
+        }
+        toast (QString ("BAR %1/%2").arg (drumsView->currentBar() + 1).arg (drumsView->bars())
+               + (isLong ? QString ("  STEPS %1").arg (drumsPageNow() ? QString ("17-%1").arg (drumsView->barSteps()) : "1-16") : QString()));
     }
     refreshMaschine();
     return true;
@@ -438,12 +518,13 @@ bool MainWindow::drumsModeButton (const QString& name)
 void MainWindow::paintDrumsLights (fc::Mk3Lights& l) const
 {
     const int g = state.group, hue = groupHue (g), pad0 = drumsView->selectedPad - 1;
-    const int first = drumsView->currentBar() * 16, len = sequencer.patternLength (g);
+    const int perBar = drumsView->barSteps(), page = drumsPageNow();   // Drums 2d
+    const int first = drumsView->currentBar() * perBar + page * 16, len = sequencer.patternLength (g);
     const seq::Pattern pat = sequencer.pattern (g);
     for (int p = 1; p <= 16; ++p)                    // les pads : les pas de la ligne choisie
     {
         const int s = first + stepOfPad (p);
-        if (s >= len)
+        if (page * 16 + stepOfPad (p) >= perBar || s >= len)
             l.setPad (p, hue, fc::Shade::Off);
         else if (transport->playing() && s == stepPlayRow)
             l.setPad (p, fc::kWhiteHue, fc::Shade::Bright);
@@ -458,8 +539,8 @@ void MainWindow::paintDrumsLights (fc::Mk3Lights& l) const
         l.setButton (QString ("screen_%1").arg (v + 5).toStdString(),
                      v == variant ? (drumsOnce() && ! modeBlink ? fc::Shade::Dim : fc::Shade::Bright) : v == 2 && drumsOnce() ? fc::Shade::Bright : drumsVariantSlot (base, v) >= 0 ? fc::Shade::Dim : fc::Shade::Off);
     l.setButton ("screen_8", drumsStyleList ? fc::Shade::Bright : fc::Shade::Dim);
-    l.setButton ("nav_prev", drumsView->currentBar() > 0 ? fc::Shade::Dim : fc::Shade::Off);
-    l.setButton ("nav_next", drumsView->currentBar() + 1 < drumsView->bars() ? fc::Shade::Dim : fc::Shade::Off);
+    l.setButton ("nav_prev", drumsView->currentBar() > 0 || page > 0 ? fc::Shade::Dim : fc::Shade::Off);
+    l.setButton ("nav_next", drumsView->currentBar() + 1 < drumsView->bars() || (perBar > 16 && page == 0) ? fc::Shade::Dim : fc::Shade::Off);
 }
 
 QString MainWindow::drumsRowName (int pad, bool shortName) const
@@ -473,6 +554,12 @@ QString MainWindow::drumsRowName (int pad, bool shortName) const
 bool MainWindow::drumsKnob (int index, int delta)
 {
     // Encodeur 1 (choix A1a) : sons 1-8 / 9-16 (la ligne choisie passe sur l'autre page). Les autres : comme avant
+    if (maschineMode == ModeDrums && index == 1)     // Drums 2d : encodeur 2 : la signature
+    {
+        if (const int n = knobUnits (index, delta, keyStepCounts()); n != 0)
+            drumsSetMeter (sequencer.patternMeter (state.group) + n);
+        return true;
+    }
     if (maschineMode != ModeDrums || index != 0)
         return false;
     drumsKnobAcc += delta;
@@ -496,14 +583,20 @@ void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) con
     const seq::Pattern pat = sequencer.pattern (g);
     const bool wide = drumsWide;
     const int page = (drumsView->selectedPad - 1) / 8;
-    const int first = wide ? (cur / 2 * 2 + half) * 16 : cur * 16;   // 1er pas de cet ecran
+    // Drums 2d : perBar pas par mesure ; plus de 16 (5/4, 9/8, 12/8) : une mesure sur les deux ecrans en 32 STEPS
+    const int meter = sequencer.patternMeter (g), perBar = seq::kMeters[(size_t) meter].steps, page16 = drumsPageNow();
+    const bool isLong = perBar > 16;
+    const int offset = isLong ? (wide ? half : page16) * 16 : 0;     // 1er pas de cet ecran, dans sa mesure
+    const int columns = std::min (16, perBar - offset);
+    const int first = isLong ? cur * perBar + offset : wide ? (cur / 2 * 2 + half) * perBar : cur * perBar;
+    const auto stepX = [&] (int k) { return k * 22 + (seq::beatOf (meter, offset + k) - seq::beatOf (meter, offset)) * 2; };
     const int x0 = wide && half == 1 ? 4 : 116;      // ecran droit en 32 STEPS : pas de colonne des noms
     const bool showToast = QDateTime::currentMSecsSinceEpoch() < toastUntil;   // message de 2 s : dans le bandeau droit
     const QString legend = wide ? "32 STEPS" : "16 SOUNDS";
     // Drums 2a : A / B / FILL / STYLE prennent le bandeau droit : la mesure et les messages passent a gauche
     if (half == 0)
         bar (c, showToast ? toastText.left (43) : "DRUMS  " + groupTitle (state, g),
-             showToast ? QString() : QString ("BAR %1/%2").arg (cur + 1).arg (bars), { legend, "", "", "" }, 0, acc);
+             showToast ? QString() : QString ("%1  BAR %2/%3").arg (seq::kMeters[(size_t) meter].name).arg (cur + 1).arg (bars), { legend, "", "", "" }, 0, acc);
     else
     {
         int variant = -1;
@@ -518,13 +611,13 @@ void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) con
         }
     }
     // tete de lecture : une fine bande au-dessus des pas (peu de lignes a renvoyer a la Maschine)
-    if (transport->playing() && stepPlayRow >= first && stepPlayRow < first + 16)
+    if (transport->playing() && stepPlayRow >= first && stepPlayRow < first + columns)
     {
         const int k = stepPlayRow - first;
-        c.fillRect (x0 + k * 22 + (k / 4) * 2, 28, 18, 3, fc::kWhite);
+        c.fillRect (x0 + stepX (k), 28, 18, 3, fc::kWhite);
     }
-    if (wide && first / 16 == cur && bars > 1)       // la mesure des pads (choix A2a) : encadree
-        c.frameRect (x0 - 3, 31, 16 * 22 + 6 + 3, 238, rgb (acc), 1);
+    if (wide && (isLong ? half == page16 : first / perBar == cur && bars > 1))   // la mesure des pads (choix A2a) : encadree
+        c.frameRect (x0 - 3, 31, stepX (columns - 1) + 18 + 6, 238, rgb (acc), 1);
     for (int i = 0; i < 8; ++i)
     {
         const int pad = (wide ? page * 8 : half * 8) + i + 1, y = 33 + i * 29;
@@ -537,12 +630,13 @@ void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) con
         }
         else if (chosen)                             // ecran droit : la ligne choisie marquee a gauche
             c.fillRect (0, y + 3, 2, 19, rgb (acc));
-        for (int k = 0; k < 16; ++k)
+        for (int k = 0; k < columns; ++k)
         {
-            const int s = first + k, x = x0 + k * 22 + (k / 4) * 2;
+            const int s = first + k, x = x0 + stepX (k);
             const seq::Cell& cell = pat.rows[(size_t) std::min (s, seq::kMaxRows - 1)][(size_t) (pad - 1)];
             const bool on = s < len && ! cell.empty();
-            const fc::Rgb ink = s >= len ? fc::Rgb { 22, 22, 26 } : ! on ? (chosen ? fc::Rgb { 78, 78, 90 } : fc::Rgb { 60, 60, 70 })
+            const bool odd = meter != seq::kMeter44 && seq::beatOf (meter, offset + k) % 2;   // Drums 2d : un temps sur deux plus sombre
+            const fc::Rgb ink = s >= len ? fc::Rgb { 22, 22, 26 } : ! on ? (odd ? (chosen ? fc::Rgb { 58, 58, 68 } : fc::Rgb { 38, 38, 46 }) : chosen ? fc::Rgb { 78, 78, 90 } : fc::Rgb { 60, 60, 70 })
                               : cell.velocity >= 120 ? rgb (acc.lighter (150)) : rgb (acc.darker (110));
             c.fillRect (x, y + 3, 18, 19, ink);
         }
@@ -550,12 +644,13 @@ void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) con
     if (wide && half == 1)                           // reperes, a droite des pas
     {
         const int pair = cur / 2 * 2;
-        c.text (364, 40, QString ("BARS %1-%2").arg (pair + 1).arg (std::min (bars, pair + 2)).toStdString(), fc::kWhite);
+        c.text (364, 40, (isLong ? QString ("BAR %1").arg (cur + 1) : QString ("BARS %1-%2").arg (pair + 1).arg (std::min (bars, pair + 2))).toStdString(), fc::kWhite);
         c.text (364, 58, QString ("SOUNDS %1-%2").arg (page * 8 + 1).arg (page * 8 + 8).toStdString(), fc::kWhite);
         c.text (364, 92, "4D: sound", kSoft);
         c.text (364, 108, "Enc1: 1-8/9-16", kSoft);
         c.text (364, 124, "< >: bar", kSoft);
-        c.text (364, 140, QString ("Pads: bar %1").arg (cur + 1).toStdString(), rgb (acc));
+        c.text (364, 140, (isLong ? page16 ? QString ("Pads: 17-%1").arg (perBar) : QString ("Pads: 1-16") : QString ("Pads: bar %1").arg (cur + 1)).toStdString(), rgb (acc));
+        c.text (364, 196, QString ("Enc2: %1").arg (seq::kMeters[(size_t) meter].name).toStdString(), fc::kWhite);
         c.text (364, 156, "Shift+pad:", kSoft);
         c.text (364, 170, " accent", kSoft);
     }

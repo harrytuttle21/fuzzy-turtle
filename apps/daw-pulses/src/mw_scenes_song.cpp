@@ -2175,7 +2175,8 @@ void MainWindow::gridToggle (int group, int pattern, bool fromMaschine)
     if (! sequencer.hasPattern (group, pattern))       // Maschine : pad vide = nouveau pattern vide
     {
         seq::Pattern p;
-        p.length = sequencer.patternAt (group, sequencer.currentPattern (group)).length;
+        p.length = sequencer.patternLength (group);
+        p.meter = sequencer.patternMeter (group);
         sequencer.setPatternAt (group, pattern, p);
     }
     if (! s.used)                                    // scene vide : comme la Maschine, tout se tait

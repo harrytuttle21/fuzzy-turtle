@@ -363,11 +363,13 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                     if (! p.rows[(size_t) r][(size_t) t].empty())
                         cells.append (cellToJson (r, t, p.rows[(size_t) r][(size_t) t]));
             // pattern 1 vide et de 16 lignes : rien a ecrire (comme avant)
-            if (idx == 0 && cells.isEmpty() && p.length == 16 && sequencer.patternName (g, idx).empty()
+            if (idx == 0 && cells.isEmpty() && p.length == 16 && p.meter == seq::kMeter44 && sequencer.patternName (g, idx).empty()
                 && sequencer.currentPattern (g) == 0)
                 continue;
             QJsonObject po { { "index", idx }, { "name", QString::fromStdString (sequencer.patternName (g, idx)) },
                              { "length", p.length }, { "cells", cells } };
+            if (p.meter != seq::kMeter44)
+                po["signature"] = seq::kMeters[(size_t) p.meter].name;   // Drums 2d (cle de l'appli)
             if (const seq::Memo m = sequencer.patternMemo (g, idx); ! m.empty())
                 po["memo"] = memoToJson (m);         // RC4b4 (cle de l'appli, gardee par le pilote)
             patterns.append (po);
@@ -801,6 +803,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
                 continue;
             seq::Pattern p;
             p.length = std::clamp (pd["length"].toInt (16), 1, seq::kMaxRows);
+            p.meter = seq::meterNamed (pd["signature"].toString().toStdString());
             for (const auto& cv : pd["cells"].toArray())
             {
                 int row = 0, track = 0;

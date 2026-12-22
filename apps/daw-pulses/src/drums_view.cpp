@@ -24,20 +24,27 @@ QString DrumsView::roleName (int pad)
 
 int DrumsView::bars() const
 {
-    return std::max (1, (sequencer.patternLength (state.group) + 15) / 16);
+    const int n = barSteps();
+    return std::max (1, (sequencer.patternLength (state.group) + n - 1) / n);
 }
 
 int DrumsView::firstStep() const
 {
     if (! all)
-        return std::min (bar, bars() - 1) * 16;
-    return std::min (bar, bars() - 1) / 4 * 64;      // « All » : 4 mesures au plus (le bloc de la mesure choisie)
+        return std::min (bar, bars() - 1) * barSteps();
+    return std::min (bar, bars() - 1) / 4 * 4 * barSteps();      // « All » : 4 mesures au plus (le bloc de la mesure choisie)
 }
 
 int DrumsView::shownSteps() const
 {
     const int len = sequencer.patternLength (state.group);
-    return all ? std::clamp (len - firstStep(), 1, 64) : 16;
+    return all ? std::clamp (len - firstStep(), 1, 4 * barSteps()) : barSteps();
+}
+
+int DrumsView::gapsBefore (int k) const
+{
+    const int meter = sequencer.patternMeter (state.group), n = seq::kMeters[(size_t) meter].steps;
+    return k / n * seq::beatCount (meter) + seq::beatOf (meter, k % n);
 }
 
 double DrumsView::rowHeight() const { return std::max (14.0, (height() - kTop - 4) / 16.0); }
@@ -45,14 +52,14 @@ double DrumsView::rowHeight() const { return std::max (14.0, (height() - kTop - 
 double DrumsView::stepWidth() const
 {
     const int n = shownSteps();
-    return std::max (6.0, (width() - kNameWidth - 12 - (n / 4) * 6.0) / n);
+    return std::max (6.0, (width() - kNameWidth - 12 - gapsBefore (n) * 6.0) / n);
 }
 
 QRectF DrumsView::cellRect (int pad, int step) const
 {
     const int k = step - firstStep();
     const double w = stepWidth();
-    return { kNameWidth + 10 + k * w + (k / 4) * 6.0, kTop + (pad - 1) * rowHeight(), w - (w > 20 ? 5 : 2), rowHeight() - 4 };
+    return { kNameWidth + 10 + k * w + gapsBefore (std::max (0, k)) * 6.0, kTop + (pad - 1) * rowHeight(), w - (w > 20 ? 5 : 2), rowHeight() - 4 };
 }
 
 QRectF DrumsView::playBar (double pos) const
@@ -116,18 +123,21 @@ void DrumsView::paintEvent (QPaintEvent* e)
         small.setPointSizeF (font().pointSizeF() * 0.85);
     else
         small.setPixelSize (std::max (6, (int) std::lround (font().pixelSize() * 0.85)));
+    const int meter = sequencer.patternMeter (g), perBar = seq::kMeters[(size_t) meter].steps;   // Drums 2d
     for (int k = 0; k < shownSteps(); ++k)            // numeros des pas ; le temps en gras
     {
+        bool onBeat = false;
+        seq::beatOf (meter, (firstStep() + k) % perBar, &onBeat);
         const int s = firstStep() + k;
         const QRectF r = cellRect (1, s);
         QFont f = small;
-        f.setBold (s % 4 == 0);
+        f.setBold (onBeat);
         p.setFont (f);
         // A2 (20/12, 16 h) : plus de marque de la case qui joue (ni colonne, ni barre du haut) : la ligne verticale seule
-        p.setPen (s % 4 == 0 ? QColor (200, 200, 210) : QColor (120, 120, 130));
+        p.setPen (onBeat ? QColor (200, 200, 210) : QColor (120, 120, 130));
         // numero du pas dans la mesure ; « All » : la mesure au 1er pas (« 2.1 ») ; cases etroites : les temps seuls
-        const QString t = all && s % 16 == 0 ? QString ("%1.1").arg (s / 16 + 1)
-                        : s % 4 == 0 || stepWidth() > 22 ? QString::number (s % 16 + 1) : QString();
+        const QString t = all && s % perBar == 0 ? QString ("%1.1").arg (s / perBar + 1)
+                        : onBeat || stepWidth() > 22 ? QString::number (s % perBar + 1) : QString();
         p.drawText (QRectF (r.left(), 2, r.width(), kTop - 4), Qt::AlignCenter, t);
     }
     for (int pad = 1; pad <= 16; ++pad)
@@ -174,7 +184,7 @@ void DrumsView::paintEvent (QPaintEvent* e)
             const bool inside = s < len;
             const seq::Cell& c = pat.rows[(size_t) std::min (s, seq::kMaxRows - 1)][(size_t) (pad - 1)];
             const bool on = inside && ! c.empty(), accent = on && c.velocity >= 120;
-            QColor col = ! inside ? QColor (36, 37, 42) : (s / 4) % 2 == 0 ? QColor (54, 55, 63) : QColor (46, 47, 54);
+            QColor col = ! inside ? QColor (36, 37, 42) : seq::beatOf (meter, s % perBar) % 2 == 0 ? QColor (54, 55, 63) : QColor (46, 47, 54);
             if (on)
                 col = accent ? acc.lighter (150) : acc.darker (110);
             const bool selected = selPad0 >= 0 && pad >= std::min (selPad0, selPad1) && pad <= std::max (selPad0, selPad1)

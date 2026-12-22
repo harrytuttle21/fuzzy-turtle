@@ -14,18 +14,7 @@ namespace
 {
 bool samePattern (const seq::Pattern& a, const seq::Pattern& b)
 {
-    if (a.length != b.length)
-        return false;
-    for (size_t r = 0; r < a.rows.size(); ++r)
-        for (size_t t = 0; t < a.rows[r].size(); ++t)
-        {
-            const seq::Cell &x = a.rows[r][t], &y = b.rows[r][t];
-            if (x.empty() && y.empty())
-                continue;
-            if (x.note != y.note || x.velocity != y.velocity || x.length != y.length || x.offset != y.offset || x.extra != y.extra)
-                return false;
-        }
-    return true;
+    return a == b;
 }
 
 bool sameText (const std::string& a, const std::string& b)
@@ -292,7 +281,7 @@ QWidget* MainWindow::buildDrumStyles()
     drumsStyle->addItem (tr ("Choose a style..."));
     for (const auto& s : drumstyles::all())
         drumsStyle->addItem (QString (s.name));
-    drumsStyle->setMaxVisibleItems (23);
+    drumsStyle->setMaxVisibleItems (27);
     drumsStyle->setMinimumWidth (170);
     drumsStyle->setFocusPolicy (Qt::ClickFocus);
     drumsStyle->setToolTip (tr ("Load a rhythm: 3 new patterns (A, B, Fill) in this group. The style tried just before is removed "
@@ -391,10 +380,10 @@ void MainWindow::paintDrumStyles (fc::Canvas& c, const QColor& acc) const
         const fc::Rgb ink = chosen ? fc::kBlack : fc::kWhite;
         if (chosen)
             c.fillRect (4, y, 464, 22, rgb (acc));
-        const int len = drumstyles::make (s, 0, [] (int) { return 36; }).length;
+        const int bars = drumstyles::make (s, 0, [] (int) { return 36; }).length / seq::kMeters[(size_t) s.meter].steps;
         c.text (12, y + 3, s.name, ink);
         c.text (200, y + 3, std::to_string (s.bpm), ink);
-        c.text (270, y + 3, len == 12 ? "3/4" : std::to_string (len / 16), ink);
+        c.text (270, y + 3, std::to_string (bars) + (s.meter != seq::kMeter44 ? std::string ("  ") + seq::kMeters[(size_t) s.meter].name : std::string()), ink);
         if (k == loaded && variant >= 0)
             c.text (370, y + 3, "LOADED", ink);
     }

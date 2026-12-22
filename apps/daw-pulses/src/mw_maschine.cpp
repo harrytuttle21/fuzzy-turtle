@@ -1376,7 +1376,7 @@ void MainWindow::setupMaschine()
         }
         right.text (8, 50, QString ("%1 BPM").arg (transport->bpm(), 0, 'f', 0).toStdString(), fc::kWhite, 3);
         right.text (8, 120, transport->playing() ? "PLAY" : "STOP", transport->playing() ? rgb (acc) : fc::kWhite, 2);
-        for (int i = 0; i < 4; ++i)
+        for (int i = 0; i < seq::beatCount (sequencer.patternMeter (state.group)); ++i)
             right.fillRect (200 + i * 40, 122, 28, 28, transport->playing() && i == beatShown ? rgb (acc) : fc::Rgb { 40, 40, 48 });
         {
             // Scene en cours et pattern du groupe choisi (noms)
