@@ -719,11 +719,12 @@ QString MainWindow::shiftLabel (int pad) const
         return {};
     if (pad <= 4)
         return pad % 2 ? QStringLiteral ("UNDO") : QStringLiteral ("REDO");
-    if (arpPageOpen())
+    const bool arp = arpPageOpen(), tune = pad >= 13 && (padKeyboard || arp);   // C1 : pages ARP et STEPS : tonique et octave aussi
+    if (arp && (! tune || (stepMode && ! arpStepsOpen())))
         return {};
-    if (stepMode)
+    if (stepMode && ! arp)
         return QStringLiteral ("TRACK");
-    if (padKeyboard && pad >= 13)
+    if (tune)
         return pad == 13 ? "ROOT -" : pad == 14 ? "ROOT +" : pad == 15 ? "OCT -" : "OCT +";
     static const char* const names[17] { "", "", "", "", "", "QUANT", "Q 50%", "NUDGE <", "NUDGE >", "CLEAR", "",
                                          "COPY", "PASTE", "-1 ST", "+1 ST", "-1 OCT", "+1 OCT" };
@@ -751,8 +752,10 @@ void MainWindow::shiftPad (int pad)
     // 1/3 Undo, 2/4 Redo, 5 Quantize, 6 Quantize 50 %, 7/8 Nudge, 9 Clear, 11 Copy, 12 Paste,
     // 13/14 demi-ton, 15/16 octave. Cible : la selection, sinon la case du curseur ;
     // 2e appui rapide : toute la piste du curseur.
-    if (arpPageOpen())                               // V6s1g : pages ARP / STEPS : 1 / 3 annuler, 2 / 4 refaire,
-    {                                                // les autres Shift + pad ne font rien (comme le pilote)
+    // V6s1g : pages ARP / STEPS : 1 / 3 annuler, 2 / 4 refaire, les autres Shift + pad ne font rien (comme le pilote) ;
+    // C1 (22/12) : sauf 13-16 = tonique et octave, comme en KEYBOARD (plus bas), quel que soit le mode des pads
+    if (arpPageOpen() && pad < 13)
+    {
         if (pad <= 4)
         {
             undo (pad == 2 || pad == 4);
@@ -780,7 +783,7 @@ void MainWindow::shiftPad (int pad)
         toast ("CLEAR AUTO : no automation yet");
         return;
     }
-    if (padKeyboard && pad >= 13)
+    if ((padKeyboard || arpPageOpen()) && pad >= 13)
     {
         // KEYBOARD / CHORDS (comme le pilote) : 13 / 14 = tonalite -/+ 1 demi-ton, 15 / 16 = octave -/+.
         // Les notes et accords des pads sont recalcules (C -> C# : l'accord de base devient C#...).

@@ -129,6 +129,51 @@ FT_TEST_MAIN ("c1_steps_keys_test", {
     ft::check (padLights (*w) == notes, "relache : les notes reviennent");
     w->soundKnob (1, -16);
     ft::check (w->state.soundArp[(size_t) si3].pattern.steps[6].velocity == before.steps[6].velocity, "encodeur sans tenir de pad : le pas choisi");
+    {                                                // Shift + pads 13-16 : tonique et octave, comme en KEYBOARD
+        const auto pattern = w->state.soundArp[(size_t) si3].pattern;
+        const int octave = w->state.octave;
+        ft::shift (*w, true);
+        ft::check (w->shiftLabel (14) == "ROOT +" && w->shiftLabel (16) == "OCT +" && w->shiftLabel (9).isEmpty(), "Shift : ROOT, OCT sur 13-16, rien sur 9");
+        fake.clear();
+        maschinePad (*w, 14, true);
+        maschinePad (*w, 14, false);
+        maschinePad (*w, 16, true);
+        maschinePad (*w, 16, false);
+        ft::check (w->keySettings.root == 1 && w->state.octave == octave + 1, "Shift + 14 : C#, Shift + 16 : une octave de plus");
+        maschinePad (*w, 13, true);
+        maschinePad (*w, 13, false);
+        maschinePad (*w, 15, true);
+        maschinePad (*w, 15, false);
+        ft::shift (*w, false);
+        ft::check (w->keySettings.root == 0 && w->state.octave == octave, "Shift + 13, 15 : comme avant");
+        ft::check (fake.hits (3).empty() && w->state.soundArp[(size_t) si3].pattern == pattern, "aucune note, aucun pas change");
+        ft::check (w->state.groupPads[0].mode == 0, "le mode du groupe reste Pad mode");
+    }
+    w->nrScreenButton ("screen_2");                  // page ARP, Pad mode : pareil, Arp sur ON ou OFF
+    ft::wait (40);
+    for (const bool on : { false, true })
+    {
+        w->setSoundArp (si3, on);
+        const int octave = w->state.octave;
+        ft::shift (*w, true);
+        fake.clear();
+        ft::check (! w->padKeyboard && w->shiftLabel (13) == "ROOT -" && w->shiftLabel (5).isEmpty(), "page ARP : ROOT, OCT affiches");
+        maschinePad (*w, 14, true);
+        maschinePad (*w, 14, false);
+        maschinePad (*w, 16, true);
+        maschinePad (*w, 16, false);
+        const bool moved = w->keySettings.root == 1 && w->state.octave == octave + 1;
+        maschinePad (*w, 13, true);
+        maschinePad (*w, 13, false);
+        maschinePad (*w, 15, true);
+        maschinePad (*w, 15, false);
+        ft::shift (*w, false);
+        ft::check (moved && w->keySettings.root == 0 && w->state.octave == octave && fake.hits (14).empty() && fake.hits (16).empty(),
+                   QString ("page ARP, Arp %1 : tonique et octave + puis -, aucun son").arg (on ? "ON" : "OFF"));
+    }
+    w->setSoundArp (si3, false);
+    w->nrScreenButton ("screen_4");
+    ft::wait (40);
     w->stepMode = true;                              // STEP allume : la page STEPS passe devant
     fake.clear();
     maschinePad (*w, 2, true);

@@ -676,7 +676,7 @@ void MainWindow::paintArpPage (fc::Canvas& left) const
     }
     left.text (8, 230, a.on ? "Play this sound: its notes are arpeggiated" : "Button 1 = Arp on for this sound",
                fc::Rgb { 150, 150, 160 });
-    left.text (8, 248, "Pattern notes are never arpeggiated", fc::Rgb { 120, 120, 130 });
+    left.text (8, 248, maschineShift ? "Shift + pads: 1 undo  2 redo  13 14 root  15 16 octave" : "Pattern notes are never arpeggiated", fc::Rgb { 120, 120, 130 });
 }
 
 // Ecran gauche, page STEPS : une colonne par pas (barre = force), le pas choisi en detail
@@ -732,7 +732,8 @@ void MainWindow::paintArpSteps (fc::Canvas& left) const
         left.text (x, 210, ArpView::valueText (s, lane).toStdString(), fc::kWhite);
     }
     left.text (8, 236, QString ("Knob 7 Steps %1   Knob 8 Swing %2%").arg (p.count).arg (p.swing).toStdString(), fc::Rgb { 150, 150, 160 });
-    left.text (8, 254, "4D, < >=choose  4D click=on/off  knobs=set  STEPS+pad=step", fc::Rgb { 120, 120, 130 });
+    left.text (8, 254, maschineShift ? "Shift + pads: 1 undo  2 redo  13 14 root  15 16 octave"
+                                     : "4D, < >=choose  4D click=on/off  knobs=set  STEPS+pad=step", fc::Rgb { 120, 120, 130 });
 }
 
 // V6s2 : Randomize de l'Arp d'un son (un pas d'annulation par appui) ----------------------------
