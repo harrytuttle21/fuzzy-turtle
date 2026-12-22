@@ -887,6 +887,16 @@ private:
     void paramsHeld (const QString& name, bool down);
     bool paramsModeButton (const QString& name);
     bool paramsKnob (int index, int delta);
+    // A4 (21/12) : KEYBOARD / CHORDS : tonalite et accords sur l'ecran droit, encodeurs 5-8 (mw_maschine_keys.cpp)
+    bool keysPageOn() const;
+    int keyStepCounts();                             // crans bruts par pas (~1/16 de tour en Normal)
+    std::vector<int> chordTypes() const;
+    QStringList chordChoices() const;
+    int chordChoice() const;
+    void keyStep (int index, int steps);
+    bool keysKnob (int index, int delta);
+    void paintKeysRight (fuzzy::control::Canvas& c, const QColor& acc) const;
+    int keysLast = 4;                                // dernier encodeur touche (4 a 7) : sa liste a l'ecran
     void paintParamsLights (fuzzy::control::Mk3Lights& l) const;
     void paintParamsHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
     void fileRefresh (const QString& select = {});

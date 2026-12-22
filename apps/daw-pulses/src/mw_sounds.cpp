@@ -625,13 +625,16 @@ void MainWindow::soundKnob (int index, int delta)
         nrKnob (index, delta);
         return;
     }
+    if (keysKnob (index, delta))                     // A4 : KEYBOARD / CHORDS : encodeurs 5-8 = tonalite et accords
+        return;                                      // (avant Multi Audio et la vue Song)
     const bool mode = maschineMode != ModeNone;      // RC4a : son ecran ne montre ni le morceau ni Multi Audio
     if (! mode && arrangerMode && index >= 4 && index < 8)     // vue Song, sous l'ecran droit : 5 longueur, 6 bloc, 7 scene, 8 repetitions
     {
         arrangerKnob (index == 4 ? 3 : index - 5, delta);      // RC4b2d (avant : encodeurs 1-4)
         return;
     }
-    if (! mode && ! arrangerMode && index >= 0 && index < 8 && multiShown())   // V6g : Multi a l'ecran : volumes des pistes
+    if (! mode && ! arrangerMode && index >= 0 && index < 8 && multiShown() && ! keysPageOn())   // V6g : Multi a l'ecran : volumes des pistes
+                                                     // (A4 : pas en KEYBOARD / CHORDS : l'ecran montre la tonalite)
     {
         multiKnob (index, delta);
         return;
@@ -654,10 +657,16 @@ void MainWindow::soundKnob (int index, int delta)
     }
     if (maschineShift && (index == 4 || index == 5))
     {
+        // A4 (21/12) : un pas tous les ~50 crans (avant : un pas par cran brut, la gamme et la tonique sautaient)
+        const int steps = knobUnits (index, delta, keyStepCounts());
+        if (! steps)
+            return;
         if (index == 4)
-            keySettings.scale = std::clamp (std::max (0, keySettings.scale) + delta, 0, (int) music::scales().size() - 1);
+            keySettings.scale = std::clamp (std::max (0, keySettings.scale) + steps, 0, (int) music::scales().size() - 1);
         else
-            keySettings.root = ((keySettings.root + delta) % 12 + 12) % 12;
+            keySettings.root = ((keySettings.root + steps) % 12 + 12) % 12;
+        if (saveKeySettings)
+            saveKeySettings();                       // A4 : gardes pour le groupe et dans les reglages (avant : ecran seulement)
         keyboardView->update();
         static const char* roots[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
         toast (QString ("%1 %2").arg (roots[keySettings.root]).arg (music::scaleLabel (keySettings.scale)));

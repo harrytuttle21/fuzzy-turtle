@@ -1217,6 +1217,13 @@ void MainWindow::setupMaschine()
             paintModeRight (right, acc);
             return;
         }
+        // A4 (21/12) : KEYBOARD / CHORDS : tonalite et accords (avant la vue Song et Multi Audio ; pas pendant
+        // un export ni un decompte)
+        if (keysPageOn() && exportRun.phase <= 0 && countInBeat < 0)
+        {
+            paintKeysRight (right, acc);
+            return;
+        }
         // Ecran droit, vue Song montree (ARRANGER) : le morceau, comme le pilote
         if (arrangerMode && maschineMode == ModeNone)
         {

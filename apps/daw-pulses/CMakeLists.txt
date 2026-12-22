@@ -26,7 +26,7 @@ qt_add_executable(fuzzy-daw-pulses MACOSX_BUNDLE
     resources/resources.qrc
     src/main_window.cpp src/main_window.h src/main_window_local.h
     # etape O3 : main_window.cpp decoupe par themes (parties de MainWindow)
-    src/mw_preferences.cpp src/mw_project.cpp src/mw_maschine.cpp src/mw_maschine_modes.cpp src/mw_maschine_file.cpp src/mw_missing.cpp src/mw_plugins.cpp src/mw_notes.cpp src/mw_maschine_mixer.cpp src/mw_maschine_grid.cpp src/mw_maschine_tracker.cpp src/mw_maschine_fx.cpp src/mw_maschine_scenefx.cpp src/mw_maschine_meters.cpp src/mw_maschine_browser.cpp src/mw_maschine_plugin.cpp src/mw_maschine_params.cpp src/mw_drums.cpp src/mw_pc_pads.cpp src/mw_help.cpp src/mw_keyboard.cpp
+    src/mw_preferences.cpp src/mw_project.cpp src/mw_maschine.cpp src/mw_maschine_modes.cpp src/mw_maschine_file.cpp src/mw_missing.cpp src/mw_plugins.cpp src/mw_notes.cpp src/mw_maschine_mixer.cpp src/mw_maschine_grid.cpp src/mw_maschine_tracker.cpp src/mw_maschine_fx.cpp src/mw_maschine_scenefx.cpp src/mw_maschine_meters.cpp src/mw_maschine_browser.cpp src/mw_maschine_plugin.cpp src/mw_maschine_params.cpp src/mw_maschine_keys.cpp src/mw_drums.cpp src/mw_pc_pads.cpp src/mw_help.cpp src/mw_keyboard.cpp
     src/mw_piano_roll.cpp src/mw_sounds.cpp src/mw_tracker.cpp src/mw_scenes_song.cpp src/mw_arp.cpp
     src/engine_link.cpp src/engine_link.h
     src/plugins.cpp src/plugins.h
