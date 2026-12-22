@@ -59,6 +59,10 @@ struct LoadSuspect
 LoadSuspect loadSuspect (const QString& noteText, qint64 crashMs, qint64 graceMs = 5000);
 void markLoadCrash (const QString& name);          // ⚠ dans Settings > Plugins > Manager (QSettings plugins/badLoads)
 QString loadCrashDate (const QString& name);       // date du plantage ("" : pas marque)
-void forgetLoadCrash (const QString& name);
+void forgetLoadCrash (const QString& name);        // (3b : efface aussi les plantages en jeu)
+// 3b (22/12) : plantages du moteur en jeu, nommes par le rapport de macOS (QSettings plugins/badPlays : nombre, date)
+void markPlayCrash (const QString& name);
+int playCrashCount (const QString& name);          // 0 : jamais
+QString playCrashDate (const QString& name);       // date du dernier
 inline bool isPluginSound (const QString& path) { return path.endsWith (".fzplugin", Qt::CaseInsensitive); }
 }

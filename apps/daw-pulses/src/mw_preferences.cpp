@@ -1150,10 +1150,13 @@ QWidget* MainWindow::prefPlugins()
             const QString loadCrash = plugins::loadCrashDate (p.name);
             if (! loadCrash.isEmpty())
                 marks << QString::fromUtf8 ("⚠ ") + tr ("Crashed while loading (%1)").arg (loadCrash);
+            const int plays = plugins::playCrashCount (p.name);   // 3b : plantages en jeu (rapports de macOS)
+            if (plays > 0)
+                marks << QString::fromUtf8 ("⚠ ") + tr ("Crashed the audio engine %n time(s), last %1", nullptr, plays).arg (plugins::playCrashDate (p.name));
             auto* item = new QTreeWidgetItem ({ p.name, p.format == "AudioUnit" ? "AU" : p.format, p.maker,
                                                 p.instrument ? tr ("Instrument") : tr ("Effect"), marks.join (" — ") });
-            if (! loadCrash.isEmpty())
-                item->setData (0, Qt::UserRole + 2, p.name);   // « Clear Warning »
+            if (! loadCrash.isEmpty() || plays > 0)
+                item->setData (0, Qt::UserRole + 2, p.name);   // « Clear Warning » (3b : les deux)
             item->setFlags (item->flags() | Qt::ItemIsUserCheckable);
             item->setCheckState (0, off.contains (p.key()) ? Qt::Unchecked : Qt::Checked);
             item->setData (0, Qt::UserRole, p.key());
@@ -1235,7 +1238,7 @@ QWidget* MainWindow::prefPlugins()
     // RC5e3 : efface le ⚠ « Crashed while loading » (simple avertissement : le plugin se charge quand meme)
     auto* clearWarning = new QPushButton (tr ("Clear Warning"));
     clearWarning->setObjectName ("clearLoadWarning");
-    clearWarning->setToolTip (tr ("Choose a plugin marked \342\232\240 Crashed while loading: the warning goes away"));
+    clearWarning->setToolTip (tr ("Choose a plugin marked \342\232\240 (crashed while loading or while playing): the warning goes away"));
     clearWarning->setEnabled (false);
     checkRow->addWidget (clearWarning);
     const auto warnedName = [list]

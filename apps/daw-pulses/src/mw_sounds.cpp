@@ -2201,7 +2201,15 @@ void MainWindow::restartAfterCrash()
     for (const auto& c : state.fxPath)               // effets en insert (V5b) : des plugins aussi
         for (const QString& f : c)
             anyPlugin |= ! f.isEmpty();
-    if (! known && engineCrashes.size() >= 2 && anyPlugin && ! pluginsSuspended)   // RC5e3 : coupable inconnu seulement
+    // 3b (22/12) : coupable inconnu et rapports de macOS disponibles : on attend le rapport (jusqu'a 30 s) au lieu
+    // de couper tous les plugins ; sans rapport (ou sans plugin dedans), crashReportMissing() applique la regle d'avant
+    const bool waitReport = ! known && ! crashreport::folder().isEmpty() && anyPlugin;
+    if (waitReport)
+    {
+        crashWatchFrom = QDateTime::fromMSecsSinceEpoch (now - 2000);
+        watchCrashReport();
+    }
+    if (! known && ! waitReport && engineCrashes.size() >= 2 && anyPlugin && ! pluginsSuspended)   // RC5e3 : coupable inconnu seulement
     {
         // Deux plantages en une minute : un plugin est sans doute en cause. Relance sans eux.
         pluginsSuspended = true;
@@ -2226,6 +2234,114 @@ void MainWindow::restartAfterCrash()
             setEngineText (engine->error());
         // Les samples, plugins, boucles et le MIDI sont renvoyes quand il repond (stateChanged)
     });
+}
+
+// 3b (22/12) : rapport de plantage de macOS -------------------------------------------------------------------
+void MainWindow::watchCrashReport()
+{
+    if (crashWatch == nullptr)
+    {
+        crashWatch = new QTimer (this);
+        crashWatch->setInterval (1000);
+        connect (crashWatch, &QTimer::timeout, this, [this]
+        {
+            if (checkCrashReport())
+                crashWatch->stop();
+            else if (++crashWatchTries >= 30)
+            {
+                crashWatch->stop();
+                crashReportMissing();
+            }
+        });
+    }
+    crashWatchTries = 0;
+    crashWatch->start();
+}
+
+bool MainWindow::checkCrashReport()
+{
+    const QString file = crashreport::findReport (crashreport::folder(), crashWatchFrom, seenCrashReports);
+    if (file.isEmpty())
+        return false;
+    QFile f (file);
+    if (! f.open (QIODevice::ReadOnly))
+        return false;
+    const crashreport::Result r = crashreport::parse (f.readAll());
+    if (! r.parsed)
+        return false;                                // pas encore entierement ecrit : on relit a la seconde suivante
+    seenCrashReports << file;
+    handleCrashReport (r);
+    return true;
+}
+
+QList<int> MainWindow::pluginSlots (const QString& pluginName) const
+{
+    QList<int> out;
+    auto same = [&pluginName] (const QString& path)
+    {
+        return plugins::isPluginSound (path) && plugins::nameOf (path).compare (pluginName, Qt::CaseInsensitive) == 0;
+    };
+    for (int i = 0; i < kGroups * 16; ++i)
+        if (same (state.samples[(size_t) i]))
+            out << i;
+    for (int c = 0; c < session::State::kFxChains; ++c)
+        for (int k = 0; k < session::State::kFxSlots; ++k)
+            if (same (state.fxPath[(size_t) c][(size_t) k]))
+                out << 256 + c * session::State::kFxSlots + k;
+    return out;
+}
+
+void MainWindow::handleCrashReport (const crashreport::Result& r)
+{
+    if (r.plugin.isEmpty())
+    {
+        statusBar()->showMessage (r.inEngine ? tr ("The audio engine crashed by itself (not in a plugin).")
+                                             : tr ("The audio engine crashed in %1 (no plugin named in the macOS report).")
+                                                   .arg (r.library.isEmpty() ? tr ("an unknown place") : r.library), 20000);
+        if (! r.inEngine)                            // le moteur lui-meme : couper les plugins ne servirait a rien
+            crashReportMissing();
+        return;
+    }
+    const QList<int> used = pluginSlots (r.plugin);
+    QStringList places;
+    for (int s : used)
+        places << enginePlace (s);
+    const QString where = places.isEmpty() ? tr ("not in this project") : places.join (", ");
+    plugins::markPlayCrash (r.plugin);               // ⚠ dans Settings > Plugins > Manager (nombre, date)
+    const int n = ++playCrashCount[r.plugin];
+    if (n >= 2 && ! used.isEmpty())                 // choix 1b : au 2e plantage de la seance, lui seul de cote
+    {
+        for (int s : used)
+            setAsidePlugins.insert (enginePath (s));
+        toast (r.plugin.toUpper().left (28) + " SET ASIDE");
+        statusBar()->showMessage (tr ("%1 (%2) crashed the audio engine twice: it is set aside (its pad stays in the project, "
+                                      "silent, with its settings). Open the project again to try it.").arg (r.plugin, where), 20000);
+        syncSamples();                               // le moteur le retire (son muet, reglages gardes)
+        syncFx();
+        return;
+    }
+    toast ("ENGINE CRASHED: " + r.plugin.toUpper().left (28));
+    statusBar()->showMessage (tr ("%1 (%2) crashed the audio engine (macOS report). If it happens again, it is set aside.")
+                                  .arg (r.plugin, where), 20000);
+}
+
+void MainWindow::crashReportMissing()
+{
+    // Regle d'avant la 3b : 2 plantages en une minute, coupable inconnu : tous les plugins coupes
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    int recent = 0;
+    for (qint64 t : engineCrashes)
+        recent += now - t <= 60000 + 31000 ? 1 : 0;  // (la minute du plantage, plus l'attente du rapport)
+    if (recent < 2 || pluginsSuspended)
+        return;
+    pluginsSuspended = true;
+    syncSamples();
+    syncFx();
+    QMessageBox::warning (this, tr ("Audio engine"),
+                          tr ("The audio engine crashed twice in a minute, probably because of a plugin.\n\n"
+                              "The plugins are now OFF (their pads stay in the project, silent). "
+                              "Remove or replace the plugin that causes the problem, then reopen the project "
+                              "to hear the plugins again."));
 }
 
 // RC5e3 : emplacements du moteur (PluginRack) : son = groupe x 16 + pad - 1 ; effet = 256 + chaine x 4 + effet

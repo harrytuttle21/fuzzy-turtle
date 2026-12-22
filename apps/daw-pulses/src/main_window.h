@@ -5,6 +5,7 @@
 #include "plugins.h"
 #include "generate_dialog.h"
 #include "keyboard_view.h"
+#include "crash_report.h"
 #include "project.h"
 #include "sequencer.h"
 #include "session.h"
@@ -173,6 +174,18 @@ private:
     QSet<QString> setAsidePlugins;                   // fichiers .fzplugin mis de cote
     bool pluginOff (const QString& path) const;      // suspendu (tous) ou mis de cote (lui)
     QString enginePlace (int slot) const;            // emplacement du moteur -> « A 05 » ou « Master, effect 2 »
+    // 3b (22/12) : apres un plantage dont le coupable est inconnu, le rapport de macOS (.ips) nomme le plugin.
+    // Cherche jusqu'a 30 s (une fois par seconde). 2 plantages du meme plugin dans la seance : lui seul mis de cote.
+    QTimer* crashWatch = nullptr;
+    QDateTime crashWatchFrom;                        // rapports ecrits depuis le plantage
+    int crashWatchTries = 0;
+    QStringList seenCrashReports;
+    QHash<QString, int> playCrashCount;              // nom du plugin -> plantages en jeu (depuis l'ouverture du projet)
+    void watchCrashReport();
+    bool checkCrashReport();                         // vrai : rapport trouve et traite
+    void crashReportMissing();                       // pas de rapport (ou pas de plugin) : regle d'avant (tous coupes)
+    void handleCrashReport (const crashreport::Result& r);
+    QList<int> pluginSlots (const QString& pluginName) const;   // emplacements du moteur qui l'utilisent
     QString enginePath (int slot) const;             // son ou effet du projet a cet emplacement
     // Plugins dont la fenetre a fait planter le moteur : marques, l'appli previent avant de la rouvrir
     void openPluginWindow (int group, int pad, bool askIfRisky = true);

@@ -230,6 +230,29 @@ void forgetLoadCrash (const QString& name)
     QVariantMap bad = QSettings().value ("plugins/badLoads").toMap();
     bad.remove (name);
     QSettings().setValue ("plugins/badLoads", bad);
+    QVariantMap plays = QSettings().value ("plugins/badPlays").toMap();   // 3b
+    plays.remove (name);
+    QSettings().setValue ("plugins/badPlays", plays);
+}
+
+// 3b (22/12) : « nombre;date » par plugin
+void markPlayCrash (const QString& name)
+{
+    if (name.isEmpty())
+        return;
+    QVariantMap bad = QSettings().value ("plugins/badPlays").toMap();
+    bad.insert (name, QString ("%1;%2").arg (playCrashCount (name) + 1).arg (QDateTime::currentDateTime().toString ("dd/MM/yyyy HH:mm")));
+    QSettings().setValue ("plugins/badPlays", bad);
+}
+
+int playCrashCount (const QString& name)
+{
+    return QSettings().value ("plugins/badPlays").toMap().value (name).toString().section (';', 0, 0).toInt();
+}
+
+QString playCrashDate (const QString& name)
+{
+    return QSettings().value ("plugins/badPlays").toMap().value (name).toString().section (';', 1);
 }
 
 // --- RC4b3 : plugins qui ne s'ouvrent pas ------------------------------------------------------------

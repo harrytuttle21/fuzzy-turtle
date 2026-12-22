@@ -159,6 +159,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     engineCrashes.clear();
     loadCrashCount.clear();                          // RC5e3 : les plugins mis de cote aussi
     setAsidePlugins.clear();
+    playCrashCount.clear();                          // 3b : la seance repart de zero
     Project loaded;
     QString error;
     if (! loaded.load (path, error))
