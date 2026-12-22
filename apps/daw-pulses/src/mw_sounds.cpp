@@ -261,6 +261,8 @@ QString MainWindow::stableKit (const QString& folder)
             return folder;
     if (const QString roles = target + "/roles.txt"; ! QFile::exists (roles))   // Drums 2c1 : la copie garde ses roles modifies
         QFile::copy (folder + "/roles.txt", roles);
+    if (const QString set = target + "/kit.json"; ! QFile::exists (set))   // reglages du kit
+        QFile::copy (folder + "/kit.json", set);
     QFile::setPermissions (target + "/roles.txt", QFile::permissions (target + "/roles.txt") | QFile::WriteOwner);
     return target;
 }

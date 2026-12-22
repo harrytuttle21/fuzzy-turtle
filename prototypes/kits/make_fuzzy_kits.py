@@ -5,6 +5,7 @@
 
 16 sons par kit, dans l'ordre des roles fixes de l'onglet Drums. Toujours les memes fichiers (tirages fixes).
 """
+import json
 import sys
 import wave
 from pathlib import Path
@@ -304,6 +305,8 @@ def main():
         folder.mkdir(parents=True, exist_ok=True)
         for i, (role, x) in enumerate(zip(ROLES, build(name)), 1):
             write(folder / f'{i:02d} {role}.wav', x)
+        # reglages : seulement la coupure, Closed HH (3) coupe Open HH (4), comme sur une vraie batterie
+        (folder / 'kit.json').write_text(json.dumps({'format': 'fuzzy-kit', 'version': 1, 'sounds': {'3': {'cuts': [4]}}}, indent=2) + '\n')
         print(f'{name}: 16 sons')
     return 0
 

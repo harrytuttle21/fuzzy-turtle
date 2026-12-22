@@ -103,6 +103,43 @@ FT_TEST_MAIN ("drums2c2_test", {
     w->undo (false);
     ft::check (st.soundVolume[at (1, 1)] == 77 && st.soundPitch[at (1, 4)] == 59 && st.cutMask[at (1, 4)][0] != 0, "Undo : tout revient");
 
+    ft::section ("4b. Les 6 kits Fuzzy : Closed HH coupe Open HH, le reste ne bouge pas");
+    {
+        w->state.group = 2;
+        ft::giveInstruments (*w, 2);
+        st.soundVolume[at (2, 3)] = 66;
+        int good = 0;
+        for (const QString& k : MainWindow::listKits())
+            if (const QString n = QFileInfo (k).fileName(); n.startsWith ("Fuzzy ") && n != "Fuzzy Test Kit")
+            {
+                w->loadKit (k);
+                good += st.cutMask[at (2, 3)][0] == 1ull << at (2, 4) && ! S::anyBit (st.cutMask[at (2, 4)]) && st.soundVolume[at (2, 3)] == 66
+                     && st.playMode[at (2, 3)] == S::OneShot;
+            }
+        ft::check (good == 6, QString ("%1 kits ; le volume du pad est garde").arg (good));
+        seq::Pattern p;                              // pas 1 : ouverte ; pas 3 : fermee ; pas 5 : les deux
+        for (const auto& [r, t] : { std::pair { 0, 3 }, { 2, 2 }, { 4, 2 }, { 4, 3 } })
+            p.rows[(size_t) r][(size_t) t] = { 40, 100, 1, 0 };
+        w->sequencer.setPatternAt (2, 0, p);
+        w->sequencer.selectPattern (2, 0, false);
+        ft::giveInstruments (*w, 2);
+        fake.clear();
+        w->transport->play();
+        ft::wait (850);
+        w->transport->stop();
+        ft::wait (50);
+        QStringList order;
+        fake.read();
+        for (const auto& m : fake.messages)
+            if (m.address == "/fuzzy/proto/cut" && m.arg (0) == 4)
+                order << "coupe";
+            else if (m.address == "/fuzzy/proto/hit" && (m.arg (0) == 3 || m.arg (0) == 4))
+                order << (m.arg (0) == 3 ? "fermee" : "ouverte");
+        ft::check (order.mid (0, 6) == QStringList ({ "ouverte", "coupe", "fermee", "coupe", "fermee", "ouverte" }), "ordre : " + order.join (" "));
+        w->loadKit (MainWindow::listKits().filter ("Fuzzy Test Kit").value (0));
+        ft::check (! S::anyBit (st.cutMask[at (2, 3)]), "Fuzzy Test Kit ensuite : la coupure du kit d'avant part");
+    }
+
     ft::section ("5. Menu et fenetre : nom propose, nom deja pris, groupe vide");
     w->state.group = 0;
     st.groupLabel[0] = "Essai";

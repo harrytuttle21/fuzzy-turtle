@@ -136,8 +136,7 @@ QString MainWindow::exportKitTo (const QString& base, const QString& name, QStri
                         { "links", padsIn (s.links, g) }, { "cuts", padsIn (s.cuts, g) } };
         if (! s.label.isEmpty())
             o["label"] = s.label;
-        if (s.color.isValid())
-            o["color"] = s.color.name();
+        o["color"] = s.color.isValid() ? s.color.name() : QString();
         settings[QString::number (p)] = o;
     }
     if (sounds.empty())
@@ -191,26 +190,7 @@ void MainWindow::applyKitSettings (int g, const QJsonObject& now, const QJsonObj
     {
         const size_t i = (size_t) state.index (g, p);
         const QString key = QString::number (p);
-        if (const QJsonObject o = now[key].toObject(); ! o.isEmpty() && ! state.samples[i].isEmpty())
-        {
-            SoundCopy s = takeSound (g, p);          // le sample vient d'etre pose par loadKit
-            s.mode = std::clamp (o["mode"].toInt (session::State::OneShot), 0, session::State::kPlayModes - 1);
-            s.release = std::clamp (o["release"].toInt (150), 5, 5000);
-            s.volume = std::clamp (o["volume"].toInt (kVolume), 0, 127);
-            s.pan = std::clamp (o["pan"].toInt (kPan), 0, 127);
-            s.pitch = std::clamp (o["pitch"].toInt (kPitch), 0, 127);
-            s.cutoff = std::clamp (o["cutoff"].toInt (kCutoff), 0, 127);
-            s.reverse = o["reverse"].toBool();
-            s.poly = std::clamp (o["polyphony"].toInt (4), 1, 16);
-            s.loopStart = (float) std::clamp (o["loop"].toObject()["start"].toDouble (0), 0.0, 1.0);
-            s.loopEnd = (float) std::clamp (o["loop"].toObject()["end"].toDouble (1), 0.0, 1.0);
-            s.links = maskOf (o["links"].toArray(), g);
-            s.cuts = maskOf (o["cuts"].toArray(), g);
-            s.label = o["label"].toString().simplified().left (kSoundLabelMax).trimmed();
-            s.color = session::colorFrom (o["color"].toString());
-            putSound (g, p, s);
-        }
-        else if (const QJsonObject old = before[key].toObject(); ! old.isEmpty())
+        if (const QJsonObject old = before[key].toObject(); ! old.isEmpty())
         {
             // Le kit d'avant avait pose ses reglages : ceux qui n'ont pas ete touches depuis partent avec lui
             const auto back = [&old] (auto& value, const char* what, int fresh) { if (value == old[what].toInt (fresh)) value = fresh; };
@@ -228,6 +208,30 @@ void MainWindow::applyKitSettings (int g, const QJsonObject& now, const QJsonObj
             }
             if (const QColor c = session::colorFrom (old["color"].toString()); c.isValid() && state.soundColor[i] == c)
                 state.soundColor[i] = QColor();
+        }
+        if (const QJsonObject o = now[key].toObject(); ! o.isEmpty() && ! state.samples[i].isEmpty())
+        {
+            SoundCopy s = takeSound (g, p);          // le sample vient d'etre pose par loadKit
+            // seulement ce que dit kit.json : un kit peut ne donner que ses coupures (Closed HH coupe Open HH)
+            const auto take = [&o] (int& value, const char* what, int lo, int hi) { value = std::clamp (o[what].toInt (value), lo, hi); };
+            take (s.mode, "mode", 0, session::State::kPlayModes - 1);
+            take (s.release, "release", 5, 5000);
+            take (s.volume, "volume", 0, 127);
+            take (s.pan, "pan", 0, 127);
+            take (s.pitch, "pitch", 0, 127);
+            take (s.cutoff, "cutoff", 0, 127);
+            take (s.poly, "polyphony", 1, 16);
+            s.reverse = o["reverse"].toBool (s.reverse);
+            s.loopStart = (float) std::clamp (o["loop"].toObject()["start"].toDouble (s.loopStart), 0.0, 1.0);
+            s.loopEnd = (float) std::clamp (o["loop"].toObject()["end"].toDouble (s.loopEnd), 0.0, 1.0);
+            if (o.contains ("links"))
+                s.links = maskOf (o["links"].toArray(), g);
+            if (o.contains ("cuts"))
+                s.cuts = maskOf (o["cuts"].toArray(), g);
+            s.label = o["label"].toString().simplified().left (kSoundLabelMax).trimmed();
+            if (o.contains ("color"))
+                s.color = session::colorFrom (o["color"].toString());
+            putSound (g, p, s);
         }
     }
 }

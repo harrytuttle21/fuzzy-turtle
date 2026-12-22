@@ -1,0 +1,17 @@
+# Fuzzy Electro - roles of the pads: number, then name
+01 Kick
+02 Snare
+03 Closed HH
+04 Open HH
+05 Clap
+06 Rim
+07 Low Tom
+08 Mid Tom
+09 High Tom
+10 Crash
+11 Ride
+12 Cowbell
+13 Tambourine
+14 Conga Hi
+15 Conga Lo
+16 Perc
