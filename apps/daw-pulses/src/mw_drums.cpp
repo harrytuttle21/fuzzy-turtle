@@ -3,7 +3,7 @@
 // (le Swing, choix 4a), Volume (du groupe), Kit, Length ; grille d'une mesure ou de toutes (« 1 bar / All », D1c).
 // Clic : pas allume / eteint (velocite 100) ; Shift + clic : accent (127, choix 3a) ; glisser : cadre, Cmd + C / V.
 // Maschine, bouton MACRO (choix 8a) : ecran DRUMS ; les pads = les 16 pas de la ligne choisie (D2a), Shift + pad :
-// accent ; 4D : la ligne ; < > : la mesure. Les rythmes (Drums Pattern, A / B / FILL) viennent avec la Drums 2.
+// accent ; 4D : la ligne ; < > : la mesure. Les rythmes (Drums Pattern, A / B / FILL) : mw_drum_styles.cpp (Drums 2a).
 // Licence : GPLv3.
 #include "maschine_draw.h"
 
@@ -138,6 +138,7 @@ QWidget* MainWindow::buildDrums()
     panel->addLayout (lockBox);
     panel->addStretch (1);
     col->addLayout (panel);
+    col->addWidget (buildDrumStyles());              // Drums 2a : styles, A / B / FILL
 
     drumsView = new DrumsView (sequencer, state);
     drumsView->soundName = [this] (int pad) { return padName (state.group, pad); };
@@ -221,6 +222,7 @@ void MainWindow::drumsRefresh()
     drumsVolume->setValue (state.groupVolume[(size_t) state.group]);
     drumsLength->setValue (sequencer.patternLength (state.group));
     drumsKit->setCurrentIndex (0);
+    drumsStylesRefresh();                            // Drums 2a
     {
         const QSignalBlocker b5 (drumsRolesButton);
         drumsRolesButton->setChecked (state.groupPads[(size_t) state.group].roles);
@@ -367,6 +369,7 @@ void MainWindow::drumsPressed()
     if (stepMode)                                    // STEP faisait la meme chose : il laisse la place
         setStepMode (false);
     drumsWide = QSettings().value ("drums/wide", true).toBool();
+    drumsStyleList = false;                          // Drums 2a
     drumsRefresh();
     setMaschineMode (ModeDrums);
 }
@@ -384,6 +387,12 @@ void MainWindow::drumsPad (int pad)
 
 void MainWindow::drumsMove (int n)
 {
+    if (drumsStyleList)                              // Drums 2a : la liste des styles
+    {
+        drumsStyleSel = std::clamp (drumsStyleSel + n, 0, drumsStyle->count() - 2);
+        refreshMaschine();
+        return;
+    }
     drumsView->selectedPad = std::clamp (drumsView->selectedPad + n, 1, 16);
     drumsView->update();
     refreshMaschine();
@@ -393,6 +402,11 @@ bool MainWindow::drumsModeButton (const QString& name)
 {
     if (! name.startsWith ("screen_") && ! name.startsWith ("nav_"))
         return false;
+    if (drumsStyleButton (name))                     // Drums 2a : 5 A, 6 B, 7 FILL, 8 STYLE ; clic du 4D : charger
+    {
+        refreshMaschine();
+        return true;
+    }
     if (name == "screen_1")                          // Drums 1a (choix A3a) : 32 STEPS <-> 16 SOUNDS
     {
         drumsWide = ! drumsWide;
@@ -410,7 +424,7 @@ bool MainWindow::drumsModeButton (const QString& name)
         toast (QString ("BAR %1/%2").arg (drumsView->currentBar() + 1).arg (drumsView->bars()));
     }
     refreshMaschine();
-    return true;                                     // boutons d'ecran : rien en Drums 1 (A / B / FILL : Drums 2)
+    return true;
 }
 
 void MainWindow::paintDrumsLights (fc::Mk3Lights& l) const
@@ -430,6 +444,12 @@ void MainWindow::paintDrumsLights (fc::Mk3Lights& l) const
     }
     l.setButton ("macro", fc::Shade::Bright);
     l.setButton ("screen_1", fc::Shade::Dim);        // Drums 1a : 32 STEPS / 16 SOUNDS
+    int variant = -1;                                // Drums 2a : A / B / FILL (vif : choisi), STYLE
+    const std::string base = drumsBase (&variant);
+    for (int v = 0; v < 3; ++v)
+        l.setButton (QString ("screen_%1").arg (v + 5).toStdString(),
+                     v == variant ? fc::Shade::Bright : drumsVariantSlot (base, v) >= 0 ? fc::Shade::Dim : fc::Shade::Off);
+    l.setButton ("screen_8", drumsStyleList ? fc::Shade::Bright : fc::Shade::Dim);
     l.setButton ("nav_prev", drumsView->currentBar() > 0 ? fc::Shade::Dim : fc::Shade::Off);
     l.setButton ("nav_next", drumsView->currentBar() + 1 < drumsView->bars() ? fc::Shade::Dim : fc::Shade::Off);
 }
@@ -471,10 +491,23 @@ void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) con
     const int x0 = wide && half == 1 ? 4 : 116;      // ecran droit en 32 STEPS : pas de colonne des noms
     const bool showToast = QDateTime::currentMSecsSinceEpoch() < toastUntil;   // message de 2 s : dans le bandeau droit
     const QString legend = wide ? "32 STEPS" : "16 SOUNDS";
+    // Drums 2a : A / B / FILL / STYLE prennent le bandeau droit : la mesure et les messages passent a gauche
     if (half == 0)
-        bar (c, "DRUMS  " + groupTitle (state, g), "", { legend, "", "", "" }, 0, acc);
+        bar (c, showToast ? toastText.left (43) : "DRUMS  " + groupTitle (state, g),
+             showToast ? QString() : QString ("BAR %1/%2").arg (cur + 1).arg (bars), { legend, "", "", "" }, 0, acc);
     else
-        bar (c, "", showToast ? toastText.left (40) : QString ("BAR %1/%2").arg (cur + 1).arg (bars), { "", "", "", "" }, 0, acc);
+    {
+        int variant = -1;
+        const std::string base = drumsBase (&variant);
+        const auto name = [&] (int v, const char* text) { return drumsVariantSlot (base, v) >= 0 ? QString (text) : QString(); };
+        bar (c, "", "", { name (0, "A"), name (1, "B"), name (2, "FILL"), drumsStyleList ? "CLOSE" : "STYLE" },
+             (variant >= 0 ? 1 << variant : 0) | (drumsStyleList ? 8 : 0), acc);
+        if (drumsStyleList)
+        {
+            paintDrumStyles (c, acc);
+            return;
+        }
+    }
     // tete de lecture : une fine bande au-dessus des pas (peu de lignes a renvoyer a la Maschine)
     if (transport->playing() && stepPlayRow >= first && stepPlayRow < first + 16)
     {

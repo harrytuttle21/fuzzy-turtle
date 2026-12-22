@@ -35,7 +35,7 @@ public:
     // selection (glisser) : pads p0..p1, pas s0..s1 ; vide : p0 < 0
     int selPad0 = -1, selPad1 = -1, selStep0 = 0, selStep1 = 0;
     int anchorPad = 1, anchorStep = 0;                // dernier clic (le collage part de la)
-    QSize minimumSizeHint() const override { return { 600, 300 }; }
+    QSize minimumSizeHint() const override { return { 600, 264 }; }   // Drums 2a : 300 avant (ligne des styles)
     QRectF cellRect (int pad, int step) const;        // case a l'ecran (les tests cliquent dedans)
 
 signals:

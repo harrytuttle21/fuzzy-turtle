@@ -574,6 +574,7 @@ void MainWindow::connectTransport()
         }
         if (patternBar)
             patternBar->refresh();                   // pattern en attente : il vient de commencer ?
+        drumsStylesTick();                           // Drums 2a : pareil pour l'onglet Drums
     });
     connect (transport, &Transport::playingChanged, this, [this] (bool on)
     {

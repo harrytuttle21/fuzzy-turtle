@@ -98,6 +98,10 @@ QString MainWindow::howToText() const
         "(Kick, Snare, Closed HH...), one column per step. <b>Click</b>: step on / off. <b>Shift + click</b>: accent.</li>"
         "<li><b>Drag</b> over steps, then <b>%1+C</b> / <b>%1+V</b> to copy and paste (click where they go first), "
         "<b>Delete</b> to clear them. Tempo, Shuffle (the swing) and Length are those of the project; Volume is the group volume.</li>"
+        "<li><b>Drums Pattern</b>: 22 ready-made styles. Each one adds 3 patterns to the group: <b>A</b>, <b>B</b> and <b>Fill</b>; "
+        "while playing, a pattern starts at the end of the one that plays. The project tempo does not change (a tempo is suggested). "
+        "The style tried just before is removed if you did not change it or use it in a scene. "
+        "The buttons A / B / FILL also find your own patterns, by their names: \"Live A\", \"Live B\", \"Live Fill\".</li>"
         "<li><b>All</b> shows up to 4 bars; otherwise one bar, chosen with the bar buttons (with FOLLOW on, the bar that plays).</li>"
         "<li><b>Right-click</b> a step: Copy, Cut, Paste here, Delete, Fill the row (every step, 2 or 4 steps, in the bars shown), "
         "Clear the row, Accent, Note Options. <b>Edit</b> (the lock) closed: the mouse can only choose and copy; the Maschine pads still write.</li>"
@@ -106,7 +110,8 @@ QString MainWindow::howToText() const
         "<li>On the Maschine, <b>MACRO</b> opens the DRUMS screens. <b>32 STEPS</b>: 8 sounds over 2 bars on the two screens; "
         "<b>encoder 1</b> shows sounds 1-8 or 9-16. Button <b>1</b> switches to <b>16 SOUNDS</b> (one bar) and back. "
         "The <b>pads</b> are the 16 steps of the chosen row in the framed bar (<b>Shift + pad</b>: accent), the <b>4D wheel</b> "
-        "chooses the row, <b>&lt; &gt;</b> the bar. MACRO again: back.</li></ul>"
+        "chooses the row, <b>&lt; &gt;</b> the bar. MACRO again: back.</li>"
+        "<li>Buttons <b>5 A</b>, <b>6 B</b>, <b>7 FILL</b>; <b>8 STYLE</b> opens the list: turn the 4D wheel to choose, click it to load, 8 to close.</li></ul>"
         "<h3>Default, Live and Mix views</h3>"
         "<p><b>View</b> menu, or <b>%2</b>.</p>").arg (mod, viewKeys);
 }

@@ -50,6 +50,7 @@ void MainWindow::newProject()
     loopsBeforeProject();                            // V6y11
     project.reset();
     sequencer.reset();                               // patterns, scenes : tout repart de zero
+    drumsForgetTrials();                             // Drums 2a
     if (songsRefresh)
         songsRefresh();
     if (songSceneListRefresh)                        // 09/12 : listes de scenes (vue Song, Scenes > List,
@@ -160,6 +161,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     loadCrashCount.clear();                          // RC5e3 : les plugins mis de cote aussi
     setAsidePlugins.clear();
     playCrashCount.clear();                          // 3b : la seance repart de zero
+    drumsForgetTrials();                             // Drums 2a
     Project loaded;
     QString error;
     if (! loaded.load (path, error))
@@ -742,6 +744,7 @@ void MainWindow::openStartProject()
     projectTimer.setInterval (500);
     connect (&projectTimer, &QTimer::timeout, this, [this]
     {
+        drumsStylesTick();                           // Drums 2a
         const bool m = project.modified (sequencer, state, bpmBox->value());
         QString empties;                             // Drums 1a (E1c) : un groupe devient vide ou ne l'est plus
         for (int g = 0; g < kGroups; ++g)

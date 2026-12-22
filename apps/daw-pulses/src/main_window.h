@@ -1192,7 +1192,32 @@ private:
     void drumsAccent (bool on);                      // la selection
     static QIcon lockIcon (bool open);               // le cadenas dessine (Roll, Drums)
     void drumsPad (int pad);                         // mode DRUMS : pad = pas de la ligne choisie (choix D2a)
-    void drumsMove (int n);                          // 4D : la ligne
+    void drumsMove (int n);                          // 4D : la ligne (liste des styles ouverte : le style)
+    // Drums 2a (22/12, mw_drum_styles.cpp) : 22 styles A / B / Fill (drum_styles.h)
+    QComboBox* drumsStyle = nullptr;
+    QList<QPushButton*> drumsVariantButtons;
+    QLabel* drumsBpmHint = nullptr;
+    struct DrumTrial { std::string base; std::array<int, 3> places { -1, -1, -1 }; std::array<seq::Pattern, 3> patterns; };
+    std::vector<DrumTrial> drumTrials { std::vector<DrumTrial> ((size_t) session::kGroups) };   // dernier style charge, par groupe (1a)
+    struct DrumTrash { int group, slot; std::string name; seq::Pattern pattern; int next; std::string nextName; };
+    std::vector<DrumTrash> drumTrash;                // essais a retirer quand le nouveau style est parti
+    int drumsShownKey = -1;
+    bool drumsStyleList = false;                     // Maschine : 8 STYLE, la liste est a l'ecran droit
+    int drumsStyleSel = 0;
+    QWidget* buildDrumStyles();
+    void drumsStylesRefresh();
+    void drumsStylesTick();
+    void drumsForgetTrials();                        // autre projet
+    int drumsShownPattern() const;
+    std::string drumsBase (int* variant = nullptr) const;
+    int drumsVariantSlot (const std::string& base, int variant) const;   // -1 : absent
+    void drumsChoose (int slot);
+    void drumsVariant (int variant);                 // 0 A, 1 B, 2 Fill
+    bool drumTrialIntact (int g, int k) const;
+    void drumsLoadStyle (int index);
+    void drumsEmptyTrash();
+    bool drumsStyleButton (const QString& name);
+    void paintDrumStyles (fuzzy::control::Canvas& c, const QColor& acc) const;
     bool drumsModeButton (const QString& name);
     void paintDrumsLights (fuzzy::control::Mk3Lights& l) const;
     void paintDrumsHalf (fuzzy::control::Canvas& c, const QColor& acc, int half) const;
