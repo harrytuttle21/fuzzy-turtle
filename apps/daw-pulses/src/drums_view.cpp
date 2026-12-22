@@ -152,11 +152,12 @@ void DrumsView::paintEvent (QPaintEvent* e)
             p.drawText (nameRect.adjusted (8, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
                         QFontMetrics (f).elidedText (QString ("%1 %2").arg (pad, 2, 10, QChar ('0')).arg (own), Qt::ElideRight, (int) nameRect.width() - 12));
         }
-        const QString role = QString ("%1 %2").arg (pad, 2, 10, QChar ('0')).arg (roleName (pad));
+        const QString what = roleOf ? roleOf (pad) : roleName (pad);   // Drums 2c1
+        const QString role = QString ("%1 %2").arg (pad, 2, 10, QChar ('0')).arg (what);
         if (roles)
             p.drawText (nameRect.adjusted (8, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, role);
         if (roles && ! own.isEmpty() && own != session::soundName (pad)   // nom automatique (« Note C3 ») : rien
-            && ! own.contains (roleName (pad), Qt::CaseInsensitive) && ! roleName (pad).contains (own, Qt::CaseInsensitive))
+            && (what.isEmpty() || (! own.contains (what, Qt::CaseInsensitive) && ! what.contains (own, Qt::CaseInsensitive))))
         {                                            // choix D3a : le nom du son, en petit gris, s'il differe
             p.setFont (small);
             p.setPen (QColor (130, 130, 140));

@@ -26,7 +26,9 @@ struct Style
 const std::vector<Style>& all();
 int find (const std::string& name);                  // -1 : pas un style de l'appli
 // Le pattern ; noteOf : la note de chaque pad dans le groupe
-seq::Pattern make (const Style& s, int variant, const std::function<int (int pad)>& noteOf);
+// padOf (Drums 2c1) : le pad qui tient un role fixe (0 : aucun, la ligne est laissee de cote) ; absent : pad = role
+seq::Pattern make (const Style& s, int variant, const std::function<int (int pad)>& noteOf,
+                   const std::function<int (int role)>& padOf = {});
 std::string patternName (const std::string& base, int variant);          // « Funk A », « Funk B », « Funk Fill »
 bool split (const std::string& name, std::string& base, int& variant);   // l'inverse ; faux si ce n'est pas un A / B / Fill
 }

@@ -142,6 +142,7 @@ QWidget* MainWindow::buildDrums()
 
     drumsView = new DrumsView (sequencer, state);
     drumsView->soundName = [this] (int pad) { return padName (state.group, pad); };
+    drumsView->roleOf = [this] (int pad) { return drumsRole (pad); };   // Drums 2c1
     drumsView->accentColor = [this] { return groupColor (state.group); };
     drumsView->setAll (drumsAll->isChecked());
     drumsView->showRoles = [this] { return state.groupPads[(size_t) state.group].roles; };
@@ -457,7 +458,8 @@ void MainWindow::paintDrumsLights (fc::Mk3Lights& l) const
 QString MainWindow::drumsRowName (int pad, bool shortName) const
 {
     // Role (01 Kick...) ou, roles caches (bouton Roles), le nom du son
-    const QString name = state.groupPads[(size_t) state.group].roles ? DrumsView::roleName (pad) : padName (state.group, pad);
+    const QString role = state.groupPads[(size_t) state.group].roles ? drumsRole (pad) : QString();
+    const QString name = role.isEmpty() ? padName (state.group, pad) : role;   // Drums 2c1 : role du kit
     return shortName ? name.left (13) : name;
 }
 

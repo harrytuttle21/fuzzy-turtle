@@ -106,6 +106,7 @@ QString MainWindow::howToText() const
         "<li><b>All</b> shows up to 4 bars; otherwise one bar, chosen with the bar buttons (with FOLLOW on, the bar that plays).</li>"
         "<li><b>Right-click</b> a step: Copy, Cut, Paste here, Delete, Fill the row (every step, 2 or 4 steps, in the bars shown), "
         "Clear the row, Accent, Note Options. <b>Edit</b> (the lock) closed: the mouse can only choose and copy; the Maschine pads still write.</li>"
+        "<li><b>Kits</b>: a kit is a folder of sounds in <b>Music/Fuzzy Kits</b>. Files numbered 01 to 16 go on their own pad. <b>Edit Roles</b> opens <b>roles.txt</b> in that folder: one line per pad (<b>13 Shaker</b>). Save it: the names change in the grid and on the Maschine, and the styles write on the pad that has the role (Kick, Snare, Closed HH...).</li>"
         "<li><b>FOLLOW</b> (top bar, or FOLLOW on the Maschine): one setting for all the views (Tracker, Songs, Drums).</li>"
         "<li><b>Roles</b> (above the names): show the drum roles, or the sound names for a grid of samples. Kept per group in the project.</li>"
         "<li>On the Maschine, <b>MACRO</b> opens the DRUMS screens. <b>32 STEPS</b>: 8 sounds over 2 bars on the two screens; "

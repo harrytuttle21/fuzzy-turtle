@@ -34,6 +34,7 @@ public:
 
     static QJsonObject padsToJson (const session::State::GroupPads& p);       // RC4b2c : mode des pads d'un groupe
     static session::State::GroupPads padsFromJson (const QJsonObject& o);
+    static QStringList roleNamesFromJson (const QJsonValue& v);   // Drums 2c1 : 16 roles, ou rien (roles fixes)
     static QString cleanName (const QString& name);   // A-Z 0-9 - _, 8 caracteres
     // 08/12 : chemin d'un fichier du projet, relatif au dossier du projet (s'il y est rangé) / complet
     static QString relativePath (const QString& path, const QString& folder);

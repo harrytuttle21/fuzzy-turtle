@@ -18,6 +18,7 @@ public:
     static QString roleName (int pad);                // disposition fixe (choix 2a) : 1 Kick ... 16 Perc
     std::function<QString (int pad)> soundName;
     std::function<QColor()> accentColor;              // couleur du groupe (reglages de l'appli)
+    std::function<QString (int pad)> roleOf;          // Drums 2c1 : role du kit du groupe (sinon roleName)
     std::function<bool()> showRoles;                  // Drums 1a : roles montres (bouton Roles, par groupe)       // nom du son du pad (en gris s'il differe du role, choix D3a)
     void setPlayRow (int row) { if (row != playRow) { playRow = row; update(); } }
     void setPlaying (bool p) { playing = p; if (! p) playPos = -1; update(); }

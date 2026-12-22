@@ -173,7 +173,8 @@ void MainWindow::drumsLoadStyle (int index)
         {
             const int slot = free[(size_t) v];
             now.places[(size_t) v] = slot;
-            now.patterns[(size_t) v] = drumstyles::make (style, v, [this, g] (int pad) { return state.padNote (g, pad); });
+            now.patterns[(size_t) v] = drumstyles::make (style, v, [this, g] (int pad) { return state.padNote (g, pad); },
+                                                             [this] (int role) { return drumsPadOf (role); });
             sequencer.setPatternAt (g, slot, now.patterns[(size_t) v]);
             sequencer.setPatternName (g, slot, drumstyles::patternName (style.name, v));
         }
@@ -210,7 +211,14 @@ void MainWindow::drumsLoadStyle (int index)
     else if (style.swung() && state.swing.load() > 0)   // choix 3a : la lecture ne change pas, un message previent
         text += QString (", SHUFFLE %1% IS ADDED").arg (state.swing.load());
     toast (text);
-    statusBar()->showMessage (tr ("%1 (suggested %2 BPM)").arg (text).arg (style.bpm), 5000);
+    QStringList absent;                              // Drums 2c1 : roles que ce kit n'a pas
+    if (there < 0)
+        for (const auto& part : style.parts)
+            for (const auto& l : part)
+                if (drumsPadOf (l.pad) == 0 && ! absent.contains (DrumsView::roleName (l.pad)))
+                    absent << DrumsView::roleName (l.pad);
+    statusBar()->showMessage (tr ("%1 (suggested %2 BPM)").arg (text).arg (style.bpm)
+                              + (absent.isEmpty() ? QString() : tr (". Not in this kit: %1").arg (absent.join (", "))), 6000);
 }
 
 void MainWindow::drumsEmptyTrash()
@@ -321,6 +329,12 @@ QWidget* MainWindow::buildDrumStyles()
     row->addSpacing (8);
     row->addWidget (drumsBpmHint);
     row->addStretch (1);
+    auto* roles = new QPushButton (tr ("Edit Roles"));   // Drums 2c1
+    roles->setFocusPolicy (Qt::NoFocus);
+    roles->setToolTip (tr ("Open roles.txt, in the folder of the kit: one line per pad (13 Shaker). "
+                           "Save the file: the names change here, and the styles follow the roles."));
+    connect (roles, &QPushButton::clicked, this, &MainWindow::drumsEditRoles);
+    row->addWidget (roles);
     return line;
 }
 

@@ -5,6 +5,7 @@
 #include <QColor>
 #include <QRegularExpression>
 #include <QString>
+#include <QStringList>
 #include <QUrl>
 #include <QList>
 #include <QVector>
@@ -221,6 +222,8 @@ struct State
         int harmony = 0, chordSet = 0, customChord = 0, userBank = 0;
         bool roles = true;                           // Drums 1a : onglet Drums : roles des lignes (01 Kick...) montres ;
                                                      // projet : cle du groupe « drum_roles » (hors app_pads, que le pilote filtre)
+        QStringList roleNames;                       // Drums 2c1 : roles du kit (roles.txt), 16 textes ; vide : roles fixes ;
+                                                     // projet : cle du groupe « drum_role_names » (le pilote la garde)
         bool operator== (const GroupPads&) const = default;
     };
     std::array<GroupPads, kGroups> groupPads {};

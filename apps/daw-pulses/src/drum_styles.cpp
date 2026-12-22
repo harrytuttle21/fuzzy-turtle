@@ -126,7 +126,7 @@ int find (const std::string& name)
     return -1;
 }
 
-seq::Pattern make (const Style& s, int variant, const std::function<int (int pad)>& noteOf)
+seq::Pattern make (const Style& s, int variant, const std::function<int (int pad)>& noteOf, const std::function<int (int role)>& padOf)
 {
     seq::Pattern p;
     const auto& lines = s.parts[(size_t) variant];
@@ -134,6 +134,9 @@ seq::Pattern make (const Style& s, int variant, const std::function<int (int pad
     p.length = s.triplet ? n / 12 * 16 : n;
     for (const Line& line : lines)
     {
+        const int pad = padOf ? padOf (line.pad) : line.pad;
+        if (pad < 1 || pad > 16)
+            continue;
         int k = 0;
         for (const char* c = line.steps; *c; ++c)
         {
@@ -148,7 +151,7 @@ seq::Pattern make (const Style& s, int variant, const std::function<int (int pad
             }
             ++k;
             if (velocity > 0 && row < seq::kMaxRows)
-                p.rows[(size_t) row][(size_t) (line.pad - 1)] = { noteOf (line.pad), velocity, 1, offset };
+                p.rows[(size_t) row][(size_t) (pad - 1)] = { noteOf (pad), velocity, 1, offset };
         }
     }
     return p;

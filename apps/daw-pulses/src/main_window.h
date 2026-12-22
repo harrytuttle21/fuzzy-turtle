@@ -1218,6 +1218,15 @@ private:
     void drumsLoadStyle (int index);
     void drumsEmptyTrash();
     bool drumsStyleButton (const QString& name);
+    // Drums 2c1 (22/12, mw_drum_roles.cpp) : roles.txt du kit (« 13 Shaker ») ; gardes dans le projet, par groupe
+    static QStringList drumsReadRoles (const QString& folder);   // vide : pas de fichier (roles fixes)
+    QString drumsRole (int pad) const;               // role du pad dans le groupe choisi (vide : le kit n'en dit rien)
+    int drumsPadOf (int role) const;                 // le pad qui tient ce role fixe (1 Kick...) ; 0 : aucun
+    QString drumsKitFolder (int group) const;        // dossier d'ou viennent les sons du groupe
+    void drumsEditRoles();                           // ouvre (ou cree) roles.txt
+    void drumsRolesChanged();                        // fichier enregistre : tous les groupes de ce kit suivent
+    class QFileSystemWatcher* rolesWatcher = nullptr;
+    QString rolesFolder;
     void paintDrumStyles (fuzzy::control::Canvas& c, const QColor& acc) const;
     bool drumsModeButton (const QString& name);
     void paintDrumsLights (fuzzy::control::Mk3Lights& l) const;
@@ -1422,6 +1431,7 @@ private:
     void loadSampleDialog (int pad);
     // V6y11 : kits du pilote (un dossier = jusqu'a 16 fichiers audio, par ordre de nom)
     static QStringList kitFiles (const QString& folder);
+    static QStringList kitPads (const QString& folder);   // Drums 2c1 : le fichier de chaque pad (« 04 Open HH » : pad 4)
     static QString bundledKitsDir();                 // RC1 : kits ranges dans l'appli
     static QString stableKit (const QString& folder);
     static QStringList listKits();                   // dossiers : prototypes/kits, puis ~/Music/Fuzzy Kits

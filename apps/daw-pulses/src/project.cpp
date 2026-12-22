@@ -327,6 +327,11 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 kd["pc_octave"] = k.pcOctave;          // A2b : octave des touches de l'ordinateur (cle de l'appli)
             gd["key"] = kd;
             session::State::GroupPads p = state.groupPads[(size_t) g];
+            const QStringList roleNames = std::exchange (p.roleNames, {});   // Drums 2c1
+            if (roleNames.isEmpty())
+                gd.remove ("drum_role_names");
+            else
+                gd["drum_role_names"] = QJsonArray::fromStringList (roleNames);
             const bool roles = std::exchange (p.roles, true);   // Drums 1a : a part (le pilote garde les cles qu'il ne connait pas)
             if (p != session::State::GroupPads {})   // RC4b2c (cle de l'appli)
                 gd["app_pads"] = Project::padsToJson (p);
@@ -722,6 +727,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         }
         state.groupPads[(size_t) g] = Project::padsFromJson (gd["app_pads"].toObject());   // RC4b2c
         state.groupPads[(size_t) g].roles = gd["drum_roles"].toBool (true);   // Drums 1a
+        state.groupPads[(size_t) g].roleNames = roleNamesFromJson (gd["drum_role_names"]);   // Drums 2c1
         state.keyLinked[(size_t) g] = linked.contains (QJsonValue (key (g)));
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
         state.groupPan[(size_t) g] = std::clamp (gd["pan"].toInt (64), 0, 127);
@@ -734,7 +740,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             const size_t i = (size_t) (g * 16 + s - 1);
             const QJsonObject sd = sounds[QString::number (s)].toObject();
             state.samples[i] = sd["sample"].toString();
-            state.soundLabel[i] = sd["name"].toString().simplified().left (16);   // V6r
+            state.soundLabel[i] = sd["name"].toString().simplified().left (16).trimmed();   // V6r
             state.soundColor[i] = session::colorFrom (sd["color"].toString());   // V6y13
             state.soundArp[i] = arpFromJson (sd["arp"].toObject());   // V6s
             state.soundParams[i] = sd["param_links"].isObject()      // V6z1
@@ -990,6 +996,19 @@ session::State::GroupPads Project::padsFromJson (const QJsonObject& o)
     p.customChord = std::max (0, o["custom"].toInt (0));
     p.userBank = std::max (0, o["user"].toInt (0));
     return p;
+}
+
+QStringList Project::roleNamesFromJson (const QJsonValue& v)
+{
+    const QJsonArray a = v.toArray();
+    QStringList out;
+    bool any = false;
+    for (int i = 0; i < 16; ++i)
+    {
+        out << a.at (i).toString().simplified().left (16).trimmed();
+        any = any || ! out.last().isEmpty();
+    }
+    return any ? out : QStringList();
 }
 
 QString Project::cleanName (const QString& raw)

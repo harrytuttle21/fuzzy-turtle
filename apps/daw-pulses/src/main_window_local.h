@@ -65,6 +65,7 @@
 #include <QPainter>
 #include <QUrl>
 #include <QDesktopServices>
+#include <QRegularExpression>
 #include <QScrollBar>
 #include <QScreen>
 #include <QGuiApplication>

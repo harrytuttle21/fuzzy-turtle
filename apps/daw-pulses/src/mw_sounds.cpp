@@ -218,6 +218,24 @@ QStringList MainWindow::kitFiles (const QString& folder)
     return out.mid (0, 16);
 }
 
+QStringList MainWindow::kitPads (const QString& folder)
+{
+    // Drums 2c1 (choix 2a) : tous les fichiers numerotes 01 a 16, chacun un numero different : chaque son sur son pad.
+    // Sinon : dans l'ordre des noms, comme avant (et comme le pilote).
+    const QStringList files = kitFiles (folder);
+    static const QRegularExpression number ("^(0?[1-9]|1[0-6])(?!\\d)");
+    QStringList pads (16);
+    for (const QString& f : files)
+    {
+        const auto m = number.match (QFileInfo (f).fileName());
+        const int p = m.hasMatch() ? m.captured (1).toInt() : 0;
+        if (p == 0 || ! pads[p - 1].isEmpty())
+            return files;
+        pads[p - 1] = f;
+    }
+    return files.isEmpty() ? files : pads;
+}
+
 QString MainWindow::bundledKitsDir()
 {
     const QDir dir (QCoreApplication::applicationDirPath());
@@ -241,6 +259,9 @@ QString MainWindow::stableKit (const QString& folder)
     for (const QString& f : kitFiles (folder))
         if (const QString copy = target + "/" + QFileInfo (f).fileName(); ! QFile::exists (copy) && ! QFile::copy (f, copy))
             return folder;
+    if (const QString roles = target + "/roles.txt"; ! QFile::exists (roles))   // Drums 2c1 : la copie garde ses roles modifies
+        QFile::copy (folder + "/roles.txt", roles);
+    QFile::setPermissions (target + "/roles.txt", QFile::permissions (target + "/roles.txt") | QFile::WriteOwner);
     return target;
 }
 
@@ -340,7 +361,7 @@ void MainWindow::fillKitMenu (QMenu* menu)
 void MainWindow::loadKit (const QString& chosen)
 {
     const QString folder = stableKit (chosen);       // RC1
-    const QStringList files = kitFiles (folder);
+    const QStringList files = kitPads (folder);       // Drums 2c1 : une case par pad (vide : pas de son)
     const QString name = QFileInfo (folder).fileName();
     if (files.isEmpty())
     {
@@ -351,11 +372,15 @@ void MainWindow::loadKit (const QString& chosen)
     std::vector<std::pair<int, int>> all;
     for (int p = 1; p <= 16; ++p)
         all.push_back ({ g, p });
-    rememberSounds (all, {}, tr ("Load kit"));
+    const QStringList roles = drumsReadRoles (folder);
+    const bool newRoles = roles != state.groupPads[(size_t) g].roleNames;
+    // Drums 2c1 : les roles changent : le groupe est garde aussi (ses 16 sons compris), pour que l'annulation les remette
+    newRoles ? rememberSounds ({}, { g }, tr ("Load kit")) : rememberSounds (all, {}, tr ("Load kit"));
+    state.groupPads[(size_t) g].roleNames = roles;
     for (int p = 1; p <= 16; ++p)
     {
         const size_t i = (size_t) session::State::index (g, p);
-        const bool filled = p <= files.size();
+        const bool filled = p <= files.size() && ! files[p - 1].isEmpty();
         state.samples[i] = filled ? files[p - 1] : QString();
         state.synth[i] = filled ? -1 : 0;                // pad sans fichier : vide (pas de son de synthese)
         state.playMode[i] = session::State::OneShot;     // une batterie joue jusqu'au bout
@@ -369,7 +394,7 @@ void MainWindow::loadKit (const QString& chosen)
     refreshSpLoops();                                    // une boucle SP de ce groupe s'arrete
     syncSamples();
     refreshAll();
-    toast (QString ("KIT %1: %2 PADS").arg (name.toUpper()).arg (files.size()));
+    toast (QString ("KIT %1: %2 PADS").arg (name.toUpper()).arg (files.size() - files.count (QString())));
 }
 
 void MainWindow::editLoop (int pad)
@@ -1629,7 +1654,8 @@ bool MainWindow::exportGroupTo (const QString& path, bool copy)
                             { "volume", state.groupVolume[(size_t) g].load() }, { "current", sequencer.currentPattern (g) },
                             { "sounds", sounds }, { "patterns", patterns },
                             { "app_pads", Project::padsToJson (state.groupPads[(size_t) g]) },   // RC4b2c
-                            { "drum_roles", state.groupPads[(size_t) g].roles } };   // Drums 1a
+                            { "drum_roles", state.groupPads[(size_t) g].roles },   // Drums 1a
+                            { "drum_role_names", QJsonArray::fromStringList (state.groupPads[(size_t) g].roleNames) } };   // Drums 2c1
     QSaveFile out (path);
     if (! out.open (QIODevice::WriteOnly) || out.write (QJsonDocument (doc).toJson (QJsonDocument::Indented)) < 0 || ! out.commit())
     {
@@ -1751,6 +1777,7 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
     if (doc["app_pads"].isObject())                  // RC4b2c
         state.groupPads[(size_t) g] = Project::padsFromJson (doc["app_pads"].toObject());
     state.groupPads[(size_t) g].roles = doc["drum_roles"].toBool (true);   // Drums 1a
+    state.groupPads[(size_t) g].roleNames = Project::roleNamesFromJson (doc["drum_role_names"]);   // Drums 2c1
     loadGroupKey();
     syncSamples();
     patternsChanged();
