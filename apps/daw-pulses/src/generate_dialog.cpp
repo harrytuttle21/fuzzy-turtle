@@ -20,14 +20,29 @@
 
 #include <algorithm>
 
-GenerateSettings GenerateDialog::defaults (int sound)
+GenerateSettings GenerateDialog::defaults (int sound, const session::State::GroupKey& key)
 {
     GenerateSettings s;
-    s.fixedPitch = sound <= 4;                       // batterie : la note du pad
+    s.fixedPitch = false;                            // A4b (22/12) : decoche (avant : coche pour les pads 1-4)
     s.lenMax = sound <= 4 ? 1 : 2;
-    s.scale = 1;
-    s.root = std::clamp (session::defaultNote (sound), 24, 96);
+    s.scale = validScale (key.scale);                // A4b : la gamme et la tonique du groupe (avant : Major sur C)
+    s.root = rootFor (sound, key.root);
     return s;
+}
+
+int GenerateDialog::validScale (int scale)
+{
+    const bool ok = scale >= 0 ? scale < (int) music::scales().size() : -scale - 1 < (int) music::customScales().size();
+    return ok ? scale : 1;                           // gamme personnalisee effacee... : comme avant
+}
+
+int GenerateDialog::rootFor (int sound, int rootClass)
+{
+    const int pad = std::clamp (session::defaultNote (sound), 24, 96);
+    int n = pad - pad % 12 + ((rootClass % 12) + 12) % 12;   // ex. pad C3, groupe en D : D3
+    while (n > 96)
+        n -= 12;
+    return std::max (24, n);
 }
 
 QStringList GenerateDialog::scaleNames()
@@ -109,7 +124,7 @@ seq::Pattern GenerateDialog::generate (const seq::Pattern& base, int track, int 
     return p;
 }
 
-GenerateDialog::GenerateDialog (seq::Sequencer& seqr, const session::State& /* state */, int g, int snd, QWidget* parent)
+GenerateDialog::GenerateDialog (seq::Sequencer& seqr, const session::State& state, int g, int snd, QWidget* parent)
     : QDialog (parent), sequencer (seqr), group (g), sound (snd), before (seqr.pattern (g))
 {
     setWindowTitle (tr ("Generate notes — sound %1").arg (snd, 2, 10, QChar ('0')));
@@ -158,7 +173,9 @@ GenerateDialog::GenerateDialog (seq::Sequencer& seqr, const session::State& /* s
     lenMax = spin (1, 16, drums ? 1 : 2);
     form->addRow (tr ("Length (lines)"), pair (lenMin, lenMax));
     fixedPitch = new QCheckBox (tr ("Always the pad note (drums)"));
-    fixedPitch->setChecked (drums);
+    fixedPitch->setChecked (false);                  // A4b : decoche par defaut (a cocher pour la batterie)
+    const auto& key = state.groupKey[(size_t) std::clamp (g, 0, (int) state.groupKey.size() - 1)];
+    scaleValue = validScale (key.scale);             // A4b : la gamme du groupe (modifiable ci-dessous)
     form->addRow (tr ("Pitch"), fixedPitch);
     scale = new QPushButton (music::scaleLabel (scaleValue));   // Main : Major
     auto* scaleMenu = new QMenu (scale);
@@ -175,7 +192,7 @@ GenerateDialog::GenerateDialog (seq::Sequencer& seqr, const session::State& /* s
     root = new QComboBox;
     for (int n = 24; n <= 96; ++n)
         root->addItem (session::noteName (n), n);
-    root->setCurrentIndex (std::clamp (session::defaultNote (snd) - 24, 0, 72));
+    root->setCurrentIndex (std::clamp (rootFor (snd, key.root) - 24, 0, 72));   // A4b : tonique du groupe
     octaves = spin (1, 4, 1);
     auto* scaleRow = new QWidget;
     auto* sh = new QHBoxLayout (scaleRow);

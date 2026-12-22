@@ -596,17 +596,21 @@ bool MainWindow::drumsRefuseLocked()
     return true;
 }
 
-void MainWindow::drumsFill (int pad, int every)
+void MainWindow::drumsFill (int pad, int every, int fromStep)
 {
-    // La mesure affichee (choix R1a ; « All » : les mesures affichees). every 0 : la ligne se vide
+    // La mesure affichee (choix R1a ; « All » : les mesures affichees). every 0 : la ligne se vide.
+    // A4b (22/12) : les pas suivent le pas clique (fromStep), avant et apres lui : clic sur le pas 2,
+    // « every 2 » = 2, 4, 6... (avant : toujours a partir du 1er pas de la mesure)
     const int g = state.group, len = sequencer.patternLength (g);
+    if (fromStep < 0)
+        fromStep = drumsView->firstStep();
     remember (g);
     for (int k = 0; k < drumsView->shownSteps(); ++k)
     {
         const int s = drumsView->firstStep() + k;
         if (s >= len)
             break;
-        const bool on = every > 0 && k % every == 0;
+        const bool on = every > 0 && ((s - fromStep) % every + every) % every == 0;
         const seq::Cell old = sequencer.pattern (g).rows[(size_t) s][(size_t) (pad - 1)];
         if (on && ! old.empty())
             continue;                                // un pas deja la (accent compris) : garde
@@ -684,7 +688,7 @@ void MainWindow::drumsMenu (int pad, int step, const QPoint& at)
         drumsPaste();
     }
     else if (chosen == fill1 || chosen == fill2 || chosen == fill4)
-        drumsFill (pad, chosen == fill1 ? 1 : chosen == fill2 ? 2 : 4);
+        drumsFill (pad, chosen == fill1 ? 1 : chosen == fill2 ? 2 : 4, step);   // A4b : depuis le pas clique
     else if (chosen == clear)
         drumsFill (pad, 0);
     else if (chosen == accent || chosen == plain)

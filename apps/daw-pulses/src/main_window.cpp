@@ -3299,7 +3299,7 @@ void MainWindow::addNoteAtCursor (bool advance)
 
 void MainWindow::quickVariation()
 {
-    const GenerateSettings s = lastGenerate ? *lastGenerate : GenerateDialog::defaults (state.sound);
+    const GenerateSettings s = lastGenerate ? *lastGenerate : GenerateDialog::defaults (state.sound, state.groupKey[(size_t) state.group]);
     remember (state.group);
     const seq::Pattern p = GenerateDialog::generate (sequencer.pattern (state.group), state.sound - 1, state.sound,
                                                      s, QRandomGenerator::global()->generate());

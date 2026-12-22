@@ -1138,7 +1138,8 @@ private:
     bool drumsLocked() const;
     bool drumsRefuseLocked();                        // message si ferme
     void drumsMenu (int pad, int step, const QPoint& at);
-    void drumsFill (int pad, int every);             // la mesure affichee (R1a) ; every 0 = vider
+    void drumsFill (int pad, int every, int fromStep = -1);   // la mesure affichee (R1a) ; every 0 = vider ;
+                                                     // A4b : au rythme du pas clique (-1 : 1er pas affiche)
     void drumsAccent (bool on);                      // la selection
     static QIcon lockIcon (bool open);               // le cadenas dessine (Roll, Drums)
     void drumsPad (int pad);                         // mode DRUMS : pad = pas de la ligne choisie (choix D2a)

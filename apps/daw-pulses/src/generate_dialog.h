@@ -39,7 +39,10 @@ public:
                     QWidget* parent = nullptr);
     static QStringList scaleNames();
     GenerateSettings settings() const { return read(); }
-    static GenerateSettings defaults (int sound);    // reglages de depart selon le son
+    // reglages de depart selon le son ; A4b : gamme et tonique du groupe (key), Pitch decoche
+    static GenerateSettings defaults (int sound, const session::State::GroupKey& key);
+    static int validScale (int scale);               // A4b : une gamme qui existe (sinon 1, comme avant)
+    static int rootFor (int sound, int rootClass);   // A4b : la tonique du groupe dans l'octave de la note du pad
     // Tirage : la piste du son dans le pattern (base = le pattern d'avant)
     static seq::Pattern generate (const seq::Pattern& base, int track, int sound,
                                   const GenerateSettings& s, unsigned seed);
