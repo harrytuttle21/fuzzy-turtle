@@ -118,6 +118,8 @@ bool MainWindow::drumTrialIntact (int g, int k) const
     // La case k (A, B, Fill) du dernier style charge est-elle restee telle quelle, hors des scenes ?
     const DrumTrial& t = drumTrials[(size_t) g];
     const int slot = t.places[(size_t) k];
+    if (k > 0 && slot < 0)                           // Drums 3 : un rythme .fzdrum sans B ou sans Fill
+        return ! t.base.empty() && t.places[0] >= 0;
     if (t.base.empty() || slot < 0 || ! sequencer.hasPattern (g, slot)
         || sequencer.patternName (g, slot) != drumstyles::patternName (t.base, k) || ! sequencer.patternMemo (g, slot).empty()
         || ! samePattern (sequencer.patternAt (g, slot), t.patterns[(size_t) k]))
@@ -130,11 +132,11 @@ bool MainWindow::drumTrialIntact (int g, int k) const
 
 void MainWindow::drumsLoadStyle (int index)
 {
-    if (index < 0 || index >= (int) drumstyles::all().size())
+    if (index < 0 || index >= drumsStyleCount())
         return;
-    const drumstyles::Style& style = drumstyles::all()[(size_t) index];
+    const StyleInfo style = drumsStyleInfo (index);
     const int g = state.group;
-    const QString title = QString (style.name).toUpper();
+    const QString title = QString::fromStdString (style.name).toUpper();
     DrumTrial& trial = drumTrials[(size_t) g];
     const bool other = trial.base != style.name;
     const bool drop = other && drumTrialIntact (g, 0) && drumTrialIntact (g, 1) && drumTrialIntact (g, 2);
@@ -144,9 +146,17 @@ void MainWindow::drumsLoadStyle (int index)
     for (int i = 0; i < seq::kPatternSlots; ++i)
         if (! sequencer.hasPattern (g, i))
             free.push_back (i);
-    if (there < 0 && free.size() < 3)
+    QStringList absent;                              // Drums 2c1 : roles que ce kit n'a pas
+    std::array<seq::Pattern, 3> made;
+    size_t need = 0;
+    for (int v = 0; v < 3 && there < 0; ++v)
     {
-        toast ("NO ROOM: 3 FREE PATTERNS NEEDED");
+        made[(size_t) v] = drumsMakeStyle (index, v, &absent);
+        need += made[(size_t) v].length > 0;
+    }
+    if (there < 0 && free.size() < need)
+    {
+        toast (QString ("NO ROOM: %1 FREE PATTERN%2 NEEDED").arg (need).arg (need > 1 ? "S" : ""));
         drumsStylesRefresh();
         return;
     }
@@ -158,12 +168,14 @@ void MainWindow::drumsLoadStyle (int index)
     {
         DrumTrial now;
         now.base = style.name;
+        size_t next = 0;
         for (int v = 0; v < 3; ++v)
         {
-            const int slot = free[(size_t) v];
+            if (made[(size_t) v].length == 0)
+                continue;
+            const int slot = free[next++];
             now.places[(size_t) v] = slot;
-            now.patterns[(size_t) v] = drumstyles::make (style, v, [this, g] (int pad) { return state.padNote (g, pad); },
-                                                             [this] (int role) { return drumsPadOf (role); });
+            now.patterns[(size_t) v] = made[(size_t) v];
             sequencer.setPatternAt (g, slot, now.patterns[(size_t) v]);
             sequencer.setPatternName (g, slot, drumstyles::patternName (style.name, v));
         }
@@ -184,7 +196,8 @@ void MainWindow::drumsLoadStyle (int index)
                 t.nextName = drumstyles::patternName (style.name, 0);
             }
         for (int v = 0; v < 3; ++v)
-            drumTrash.push_back ({ g, old.places[(size_t) v], drumstyles::patternName (old.base, v), old.patterns[(size_t) v],
+            if (old.places[(size_t) v] >= 0)
+                drumTrash.push_back ({ g, old.places[(size_t) v], drumstyles::patternName (old.base, v), old.patterns[(size_t) v],
                                    target, drumstyles::patternName (style.name, 0) });
         drumsEmptyTrash();
     }
@@ -197,15 +210,9 @@ void MainWindow::drumsLoadStyle (int index)
     QString text = title + (sequencer.queuedPattern (g) == target ? ": NEXT" : "");
     if (! sounds)
         text = title + ": NO SOUNDS, LOAD A KIT";
-    else if (style.swung() && state.swing.load() > 0)   // choix 3a : la lecture ne change pas, un message previent
+    else if (style.swung && state.swing.load() > 0)   // choix 3a : la lecture ne change pas, un message previent
         text += QString (", SHUFFLE %1% IS ADDED").arg (state.swing.load());
     toast (text);
-    QStringList absent;                              // Drums 2c1 : roles que ce kit n'a pas
-    if (there < 0)
-        for (const auto& part : style.parts)
-            for (const auto& l : part)
-                if (drumsPadOf (l.pad) == 0 && ! absent.contains (DrumsView::roleName (l.pad)))
-                    absent << DrumsView::roleName (l.pad);
     statusBar()->showMessage (tr ("%1 (suggested %2 BPM)").arg (text).arg (style.bpm)
                               + (absent.isEmpty() ? QString() : tr (". Not in this kit: %1").arg (absent.join (", "))), 6000);
 }
@@ -277,20 +284,26 @@ QWidget* MainWindow::buildDrumStyles()
     auto* label = new QLabel (tr ("Drums Pattern"));
     label->setObjectName ("hint");
     row->addWidget (label);
-    drumsStyle = new QComboBox;
-    drumsStyle->addItem (tr ("Choose a style..."));
-    for (const auto& s : drumstyles::all())
-        drumsStyle->addItem (QString (s.name));
-    drumsStyle->setMaxVisibleItems (27);
+    struct StyleCombo : QComboBox                    // Drums 3 : le dossier est relu a l'ouverture de la liste
+    {
+        std::function<void()> beforeOpen;
+        void showPopup() override { if (beforeOpen) beforeOpen(); QComboBox::showPopup(); }
+    };
+    auto* styles = new StyleCombo;
+    styles->beforeOpen = [this] { drumsReadOwn(); drumsStylesRefresh(); };
+    drumsStyle = styles;
+    drumsReadOwn();
+    drumsStyle->setMaxVisibleItems (30);
     drumsStyle->setMinimumWidth (170);
     drumsStyle->setFocusPolicy (Qt::ClickFocus);
     drumsStyle->setToolTip (tr ("Load a rhythm: 3 new patterns (A, B, Fill) in this group. The style tried just before is removed "
                                 "if you did not change it or use it in a scene. Undo works."));
     connect (drumsStyle, &QComboBox::activated, this, [this] (int i)
     {
-        if (i > 0 && sequencer.songMode() && patternBar->patternClicked)
+        const int style = drumsStyle->itemData (i).toInt();
+        if (style >= 0 && sequencer.songMode() && patternBar->patternClicked)
             patternBar->patternClicked();            // comme un clic sur un pattern : Play joue les patterns
-        drumsLoadStyle (i - 1);
+        drumsLoadStyle (style);
         drumsStylesRefresh();
     });
     row->addWidget (drumsStyle);
@@ -333,15 +346,15 @@ void MainWindow::drumsStylesRefresh()
         return;
     int variant = -1;
     const std::string base = drumsBase (&variant);
-    const int style = drumstyles::find (base);
+    const int style = drumsFindStyle (base);
     const QSignalBlocker block (drumsStyle);
-    drumsStyle->setCurrentIndex (variant >= 0 ? style + 1 : 0);
+    drumsStyle->setCurrentIndex (std::max (0, drumsStyle->findData (variant >= 0 ? style : -1)));
     for (int v = 0; v < drumsVariantButtons.size(); ++v)
     {
         drumsVariantButtons[v]->setEnabled (drumsVariantSlot (base, v) >= 0);
         drumsVariantButtons[v]->setChecked (drumsOnce() ? v == drumstyles::Fill || (v == variant && modeBlink) : v == variant);
     }
-    drumsBpmHint->setText (style >= 0 && variant >= 0 ? tr ("Suggested: %1 BPM").arg (drumstyles::all()[(size_t) style].bpm) : QString());
+    drumsBpmHint->setText (style >= 0 && variant >= 0 ? tr ("Suggested: %1 BPM").arg (drumsStyleInfo (style).bpm) : QString());
 }
 
 // ------------------------------------------------------------------------------ Maschine
@@ -354,7 +367,11 @@ bool MainWindow::drumsStyleButton (const QString& name)
     {
         drumsStyleList = ! drumsStyleList;
         if (drumsStyleList)
-            drumsStyleSel = std::max (0, drumstyles::find (drumsBase()));
+        {
+            drumsReadOwn();
+            drumsStylesRefresh();
+            drumsStyleSel = std::max (0, drumsFindStyle (drumsBase()));
+        }
     }
     else if (drumsStyleList && name == "nav_click")
         drumsLoadStyle (drumsStyleSel);
@@ -365,28 +382,29 @@ bool MainWindow::drumsStyleButton (const QString& name)
 
 void MainWindow::paintDrumStyles (fc::Canvas& c, const QColor& acc) const
 {
-    const auto& list = drumstyles::all();
+    const int count = drumsStyleCount();
     int variant = -1;
-    const int loaded = drumstyles::find (drumsBase (&variant)), rows = 8;
-    const int first = std::clamp (drumsStyleSel - rows / 2, 0, (int) list.size() - rows);
-    c.text (12, 34, QString ("STYLE %1/%2").arg (drumsStyleSel + 1).arg (list.size()).toStdString(), kSoft);
+    const int loaded = drumsFindStyle (drumsBase (&variant)), rows = 8;
+    const int first = std::clamp (drumsStyleSel - rows / 2, 0, count - rows);
+    c.text (12, 34, QString ("STYLE %1/%2").arg (drumsStyleSel + 1).arg (count).toStdString(), kSoft);
     c.text (200, 34, "BPM", kSoft);
     c.text (270, 34, "BARS", kSoft);
     for (int i = 0; i < rows; ++i)
     {
         const int k = first + i, y = 54 + i * 23;
-        const auto& s = list[(size_t) k];
+        const StyleInfo s = drumsStyleInfo (k);
         const bool chosen = k == drumsStyleSel;
         const fc::Rgb ink = chosen ? fc::kBlack : fc::kWhite;
         if (chosen)
             c.fillRect (4, y, 464, 22, rgb (acc));
-        const int bars = drumstyles::make (s, 0, [] (int) { return 36; }).length / seq::kMeters[(size_t) s.meter].steps;
         c.text (12, y + 3, s.name, ink);
         c.text (200, y + 3, std::to_string (s.bpm), ink);
-        c.text (270, y + 3, std::to_string (bars) + (s.meter != seq::kMeter44 ? std::string ("  ") + seq::kMeters[(size_t) s.meter].name : std::string()), ink);
+        c.text (270, y + 3, std::to_string (s.bars) + (s.meter != seq::kMeter44 ? std::string ("  ") + seq::kMeters[(size_t) s.meter].name : std::string()), ink);
         if (k == loaded && variant >= 0)
             c.text (370, y + 3, "LOADED", ink);
+        else if (s.own)
+            c.text (370, y + 3, "MY DRUMS", chosen ? ink : kSoft);
     }
-    c.fillRect (472, 54 + first * 8 * 23 / (int) list.size(), 4, rows * 8 * 23 / (int) list.size(), rgb (acc));
+    c.fillRect (472, 54 + first * 8 * 23 / count, 4, rows * 8 * 23 / count, rgb (acc));
     c.text (12, 246, QString ("4D: choose   click: load   project: %1 BPM").arg (bpmBox->value()).toStdString(), kSoft);
 }

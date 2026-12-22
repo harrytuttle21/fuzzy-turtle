@@ -1,6 +1,7 @@
 #include <QThread>
 // Fuzzy John DAW Pulses — lien avec le moteur audio. Licence : GPLv3.
 #include "engine_link.h"
+#include "drum_file.h"
 
 #include <algorithm>
 #include "osc.h"
@@ -142,12 +143,17 @@ void EngineLink::send (const QByteArray& packet) const
     qWarning ("[moteur] message perdu (%d en tout) : envois trop nombreux", n);
 }
 
-// RC3 : notes d'un kit de batterie (General MIDI, et celles des pads de la MC-101 / MC-707).
-// Pads 1-4 = Kick, Snare, Closed HH, Open HH, comme les sons 1-4 de l'appli
-int EngineLink::drumNote (int sound)
+int EngineLink::drumNote (int group, int sound) const
 {
-    static constexpr int notes[16] = { 36, 38, 42, 46, 37, 39, 41, 45, 48, 49, 51, 54, 56, 62, 63, 64 };
-    return notes[std::clamp (sound, 1, 16) - 1];
+    sound = std::clamp (sound, 1, 16);
+    const int n = group >= 0 && group < 16 ? drumNotes[(size_t) (group * 16 + sound - 1)].load() : 0;
+    return n > 0 ? n : drumfile::noteOf (sound);
+}
+
+void EngineLink::setDrumNotes (int group, const std::array<int, 16>& notes)
+{
+    for (int p = 0; p < 16 && group >= 0 && group < 16; ++p)
+        drumNotes[(size_t) (group * 16 + p)] = notes[(size_t) p];
 }
 
 static thread_local int noMidiSound = -1;             // groupe x 16 + son - 1 (-1 : aucun)

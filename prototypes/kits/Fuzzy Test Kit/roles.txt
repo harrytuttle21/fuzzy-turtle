@@ -3,8 +3,8 @@
 02 Snare
 03 Closed HH
 04 Open HH
-05 Clap
-06 Rim
+05 Rim
+06 Clap
 07 Low Tom
 08 Mid Tom
 09 High Tom

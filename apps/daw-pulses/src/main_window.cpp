@@ -349,6 +349,8 @@ void MainWindow::buildMenus()
     fileMenu->addAction (tr ("Export Group..."), this, [this] { exportGroup(); });   // un groupe entier dans un fichier
     fileMenu->addAction (tr ("Export Drum Kit..."), this, [this] { exportKit(); });   // Drums 2c2 : le groupe en kit
     fileMenu->addAction (tr ("Delete Drum Kit..."), this, [this] { deleteKit(); });
+    fileMenu->addAction (tr ("Export Drum Pattern..."), this, [this] { exportDrumPattern(); });   // Drums 3 : .fzdrum
+    fileMenu->addAction (tr ("Import Drum Pattern..."), this, [this] { importDrumPattern(); });
     fileMenu->addAction (tr ("Export Audio..."), this, [this] { exportAudio(); });   // V6j : le morceau en WAV
     fileMenu->addAction (tr ("Import Group..."), this, [this] { importGroup(); });
     fileMenu->addSeparator();
@@ -364,6 +366,7 @@ void MainWindow::buildMenus()
         settings.setValue ("midiDir", QFileInfo (path).absolutePath());
         importMidi (path, state.sound);
     });
+    fileMenu->addAction (tr ("Export Drums as MIDI..."), this, [this] { exportDrumMidi(); });   // Drums 3
     fileMenu->addAction (settingsAction);            // Mac : range dans le menu de l'app (Cmd + ,)
 
     // Menu Help : a propos (lien GitHub), raccourcis
@@ -1978,6 +1981,7 @@ void MainWindow::setPcOctaveSeparate (bool on)
 
 void MainWindow::refreshAll()
 {
+    syncDrumNotes();                                 // Drums 3 : roles du kit -> notes MIDI
     refreshArpPanel();                               // V6p : le motif du groupe choisi
     drumsRefresh();                                  // Drums 1 : groupe, longueur, volume, kits
     if (notesRefresh)

@@ -1,6 +1,7 @@
 // Les 22 styles : voir drum_styles.h. Une ligne = un pad ; les espaces ne comptent pas.
 #include "drum_styles.h"
 
+#include <algorithm>
 #include <cctype>
 
 namespace drumstyles
@@ -25,7 +26,7 @@ int velocityOf (char c)
 
 const std::vector<Style>& all()
 {
-    static const std::vector<Style> list {
+    static const std::vector<Style> list = [] { std::vector<Style> v {
         { "Blues", 90, true, 0, { {
             { { K, "x.. ..x x.. ..." }, { S, "... X.. ... X.." }, { CH, "x.x m.x x.x m.x" } },
             { { K, "x.. ..x x.x ..." }, { S, "... X.. ..o X.o" }, { RD, "x.x X.x x.x X.x" } },
@@ -132,6 +133,9 @@ const std::vector<Style>& all()
             { { K, "X..x ..x. X..x.." }, { S, ".... X..o ..X.X." }, { TB, "x.xx x.xx x.xxxx" }, { CG, "..x. ..xx .x..x." } },
             { { K, "X... x... X....." }, { S, "X.xx .... ..xxXX" }, { HT, ".... x.xx ......" }, { LT, ".... .... xx...." } } } }, seq::kMeter78 },
     };
+        // Demande du 22/12 : par ordre alphabetique (ordinateur et Maschine)
+        std::sort (v.begin(), v.end(), [] (const Style& x, const Style& y) { return std::string (x.name) < y.name; });
+        return v; }();
     return list;
 }
 

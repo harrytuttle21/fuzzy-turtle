@@ -262,7 +262,7 @@ QStringList MainWindow::settingsChoices (int knob, int* current) const
                 cur = want.isEmpty() ? 0 : (int) out.indexOf (want);
                 break;
             }
-            case 2: out << "Play the pads" << "Selected sound"; cur = midiPadsMode ? 0 : 1; break;
+            case 2: out << "Play the pads" << "Selected sound" << "Drums (GM)"; cur = midiDrumKeys ? 2 : midiPadsMode ? 0 : 1; break;
             case 3: out << "All channels"; for (int c = 1; c <= 16; ++c) out << QString ("Channel %1").arg (c); cur = midiChannel; break;
             case 4: out << "Off" << "Send" << "Receive"; cur = st.value ("midi/clock", 0).toInt(); break;
             case 5: out = onOff(); cur = st.value ("midi/startStop", true).toBool() ? 1 : 0; break;
@@ -383,8 +383,9 @@ void MainWindow::settingsStep (int knob, int steps)
             case 0: setMidiInSel = to; send = false; break;   // le curseur ; le clic du 4D branche / debranche
             case 1: st.setValue ("midi/out", to == 0 ? QString() : list[to]); break;
             case 2:
-                midiPadsMode = to == 0;
-                st.setValue ("midi/notes", midiPadsMode ? "pads" : "keys");
+                midiPadsMode = to != 1;
+                midiDrumKeys = to == 2;              // Drums 3 : notes de batterie -> roles
+                st.setValue ("midi/notes", midiDrumKeys ? "drums" : midiPadsMode ? "pads" : "keys");
                 send = false;
                 break;
             case 3: midiChannel = to; st.setValue ("midi/channel", to); send = false; break;

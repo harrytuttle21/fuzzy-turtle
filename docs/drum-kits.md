@@ -2,7 +2,8 @@
 
 *How to make a Fuzzy drum kit by hand; the English version is in the app: Help > How To.*
 
-Un kit est un simple dossier rangé dans `Musique/Fuzzy Kits` (`~/Music/Fuzzy Kits`). Le nom du dossier est le nom du
+Un kit est un simple dossier rangé dans `Musique/Fuzzy Kits` (`~/Music/Fuzzy Kits` ; un autre dossier :
+**Settings > General > Kits Folder**). Le nom du dossier est le nom du
 kit. Seuls les sons sont obligatoires.
 
 ```
@@ -79,6 +80,20 @@ Ici, le pad 1 est plus fort et 2 demi-tons plus bas ; le pad 3 (charleston ferm�
 | `links` | liste de pads, `[2, 5]` | pads joués en même temps |
 | `label` | texte (16 lettres) | nom du son |
 | `color` | `"#ff8800"` | couleur du pad |
+
+### Ranger les pads autrement : `pads`
+
+À côté de `sounds`, `pads` donne les 16 noms de fichiers dans l'ordre des pads (`""` : pad vide). Il passe avant les
+numéros des fichiers. Sans `roles.txt`, les rôles sont alors les noms des fichiers sans leur numéro.
+
+```json
+"pads": ["01 Kick.wav", "02 Snare.wav", "03 Closed HH.wav", "04 Open HH.wav", "06 Rim.wav", "05 Clap.wav", "", ...]
+```
+
+Les kits Fuzzy s'en servent depuis la Drums 3 (ordre de la MC-101, Kick en pad 1) : 1 Kick, 2 Snare, 3 Closed HH,
+4 Open HH, 5 Rim, 6 Clap, 7 Low Tom, 8 Mid Tom, 9 High Tom, 10 Crash, 11 Ride, 12 Tambourine, 13 Cowbell, 14 Perc,
+15 Conga Hi, 16 Conga Lo. Les fichiers n'ont pas changé de nom : les anciens projets retrouvent leurs sons. Le pilote
+Python ne lit pas `pads` : il garde l'ordre des numéros.
 
 Une faute dans le fichier (une virgule en trop, par exemple) : le kit se charge sans ses réglages, et la ligne du bas
 de la fenêtre indique où est la faute.

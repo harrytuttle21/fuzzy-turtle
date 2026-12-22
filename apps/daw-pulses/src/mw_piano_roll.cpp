@@ -431,6 +431,12 @@ void MainWindow::importMidi (const QString& path, int sound)
     MidiImportDialog dialog (file, QFileInfo (path).fileName(), sound, this);
     if (dialog.exec() != QDialog::Accepted)
         return;
+    if (dialog.target() == midi::Target::Drums)      // Drums 3 : un nouveau pattern, par roles
+    {
+        if (dialog.useTempo())
+            bpmBox->setValue ((int) std::lround (file.bpm));
+        return importDrumMidi (file, QFileInfo (path).completeBaseName());
+    }
     remember (state.group);                          // annulable en une fois
     seq::Pattern p = sequencer.pattern (state.group);
     const midi::Placed placed = midi::apply (file, p, dialog.target(), dialog.firstSound(), dialog.replace());

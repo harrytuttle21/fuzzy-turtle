@@ -84,7 +84,14 @@ QString MainWindow::padName (int group, int sound) const
         return key >= 0 ? QString ("%1 %2").arg (session::noteName (key), name) : name;
     }
     if (! path.isEmpty())
-        return QFileInfo (path).completeBaseName();
+    {
+        const QString name = QFileInfo (path).completeBaseName();
+        // Drums 3 : « 06 Rim » au pad 5 d'un kit Fuzzy : son numero n'est pas celui du pad, le role suffit
+        if (const QStringList& roles = state.groupPads[(size_t) group].roleNames; roles.size() == 16 && name.size() > 3 && name[2] == ' '
+            && name.left (2) != QString ("%1").arg (sound, 2, 10, QChar ('0')) && name.mid (3).compare (roles[sound - 1], Qt::CaseInsensitive) == 0)
+            return roles[sound - 1];
+        return name;
+    }
     static const char* synths[] { "", "Kick", "Snare", "Closed HH", "Open HH", "" };
     const int syn = state.effSynth (group, sound);
     if (syn == 0)
@@ -220,6 +227,14 @@ QStringList MainWindow::kitFiles (const QString& folder)
 
 QStringList MainWindow::kitPads (const QString& folder)
 {
+    // Drums 3 : kit.json donne l'ordre (les fichiers gardent leur nom : les anciens projets retrouvent leurs sons)
+    if (const QStringList order = kitOrder (folder); ! order.isEmpty())
+    {
+        QStringList pads;
+        for (const QString& name : order)
+            pads << (name.isEmpty() ? QString() : QFileInfo (folder + "/" + name).absoluteFilePath());
+        return pads;
+    }
     // Drums 2c1 (choix 2a) : tous les fichiers numerotes 01 a 16, chacun un numero different : chaque son sur son pad.
     // Sinon : dans l'ordre des noms, comme avant (et comme le pilote).
     const QStringList files = kitFiles (folder);
@@ -263,6 +278,28 @@ QString MainWindow::stableKit (const QString& folder)
         QFile::copy (folder + "/roles.txt", roles);
     if (const QString set = target + "/kit.json"; ! QFile::exists (set))   // reglages du kit
         QFile::copy (folder + "/kit.json", set);
+    if (kitOrder (target).isEmpty() && ! kitOrder (folder).isEmpty())   // Drums 3 : copie d'avant : elle recoit le nouvel ordre
+    {
+        QFile f (target + "/kit.json");
+        QJsonObject doc = f.open (QIODevice::ReadOnly) ? QJsonDocument::fromJson (f.readAll()).object() : QJsonObject();
+        f.close();
+        const QStringList old = drumsReadRoles (target), order = kitOrder (folder);
+        QFile g (folder + "/kit.json");
+        const QJsonObject own = g.open (QIODevice::ReadOnly) ? QJsonDocument::fromJson (g.readAll()).object() : QJsonObject();
+        for (const char* key : { "format", "version", "sounds" })
+            if (! doc.contains (key) && own.contains (key))
+                doc[key] = own[key];
+        doc["pads"] = own["pads"];
+        if (old.size() == 16)                        // roles modifies a la main : ils suivent leurs sons
+        {
+            QString text = QString ("# %1 - roles of the pads: number, then name\n").arg (QFileInfo (folder).fileName());
+            for (int p = 0; p < 16; ++p)
+                if (const int was = order[p].left (2).toInt(); was >= 1 && was <= 16)
+                    text += QString ("%1 %2\n").arg (p + 1, 2, 10, QChar ('0')).arg (old[was - 1]);
+            drumfile::write (target + "/roles.txt", text.toUtf8());
+        }
+        drumfile::write (target + "/kit.json", QJsonDocument (doc).toJson (QJsonDocument::Indented));
+    }
     QFile::setPermissions (target + "/roles.txt", QFile::permissions (target + "/roles.txt") | QFile::WriteOwner);
     return target;
 }
@@ -283,7 +320,7 @@ QStringList MainWindow::listKits()
     }
     if (bases.isEmpty())                             // RC1 : appli hors du depot : le kit range dedans
         bases << bundledKitsDir();
-    bases << QDir::homePath() + "/Music/Fuzzy Kits";
+    bases << kitsDir();
     QStringList kits;
     for (const QString& base : bases)
         for (const QFileInfo& d : QDir (base).entryInfoList (QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase))
@@ -347,7 +384,7 @@ void MainWindow::fillKitMenu (QMenu* menu)
     for (const QString& k : kits)
         menu->addAction (QFileInfo (k).fileName().replace ("&", "&&"), this, [this, k] { loadKit (k); });
     if (kits.isEmpty())
-        menu->addAction (tr ("(no kit in Music/Fuzzy Kits)"))->setEnabled (false);
+        menu->addAction (tr ("(no kit in %1)").arg (folderShown (kitsDir())))->setEnabled (false);
     menu->addSeparator();
     menu->addAction (tr ("Other Folder..."), this, [this]   // un dossier de samples ailleurs (disque externe)
     {
@@ -377,8 +414,11 @@ void MainWindow::loadKit (const QString& chosen)
     const QStringList roles = drumsReadRoles (folder);
     const bool newRoles = roles != state.groupPads[(size_t) g].roleNames;
     // Drums 2c1 : les roles changent : le groupe est garde aussi (ses 16 sons compris), pour que l'annulation les remette
+    const std::array<int, 16> to = drumfile::follow (drumsRoles (g), roles.isEmpty() ? fixedRoles() : roles);
     newRoles ? rememberSounds ({}, { g }, tr ("Load kit")) : rememberSounds (all, {}, tr ("Load kit"));
     const QJsonObject kitBefore = kitSettings (drumsKitFolder (g));   // Drums 2c2
+    applyKitSettings (g, {}, kitBefore);                 // les reglages du kit d'avant partent
+    movePads (g, to);                                    // Drums 3 : les notes suivent leur instrument (Clap reste Clap)
     state.groupPads[(size_t) g].roleNames = roles;
     for (int p = 1; p <= 16; ++p)
     {
@@ -394,13 +434,73 @@ void MainWindow::loadKit (const QString& chosen)
         state.loopEnd[i] = 1.0f;
         state.soundReverse[i] = false;
     }
-    applyKitSettings (g, kitSettings (folder), kitBefore);
+    applyKitSettings (g, kitSettings (folder), {});
     refreshSpLoops();                                    // une boucle SP de ce groupe s'arrete
     syncSamples();
     refreshAll();
     toast (QString ("KIT %1: %2 PADS").arg (name.toUpper()).arg (files.size() - files.count (QString())));
     if (const QString bad = kitSettingsError (folder); ! bad.isEmpty())   // fichier ecrit a la main
         statusBar()->showMessage (tr ("%1: the settings are not used, kit.json cannot be read (%2)").arg (name, bad), 10000);
+}
+
+void MainWindow::movePads (int g, const std::array<int, 16>& to)
+{
+    bool same = true;
+    for (int p = 0; p < 16; ++p)
+        same = same && to[(size_t) p] == p + 1;
+    if (same)
+        return;
+    std::array<SoundCopy, 16> sounds;
+    std::array<bool, 16> mutes {}, solos {};
+    for (int p = 1; p <= 16; ++p)
+    {
+        sounds[(size_t) p - 1] = takeSound (g, p);
+        mutes[(size_t) p - 1] = state.soundMute[(size_t) state.index (g, p)];
+        solos[(size_t) p - 1] = state.soundSolo[(size_t) state.index (g, p)];
+    }
+    for (int p = 1; p <= 16; ++p)
+    {
+        const int q = to[(size_t) p - 1];
+        putSound (g, q, sounds[(size_t) p - 1]);
+        state.soundMute[(size_t) state.index (g, q)] = mutes[(size_t) p - 1];
+        state.soundSolo[(size_t) state.index (g, q)] = solos[(size_t) p - 1];
+    }
+    for (int i = 0; i < kGroups * 16; ++i)               // liens et coupures vers ces sons
+        for (auto* m : { &state.linkMask[(size_t) i], &state.cutMask[(size_t) i] })
+        {
+            std::array<bool, 16> bits {};
+            for (int p = 1; p <= 16; ++p)
+                bits[(size_t) p - 1] = session::State::hasBit (*m, state.index (g, p));
+            for (int p = 1; p <= 16; ++p)
+                session::State::setBit (*m, state.index (g, to[(size_t) p - 1]), bits[(size_t) p - 1]);
+        }
+    const auto moved = [&] (const seq::Pattern& from)
+    {
+        seq::Pattern out = from;
+        for (size_t r = 0; r < out.rows.size(); ++r)
+            for (int p = 1; p <= 16; ++p)
+            {
+                seq::Cell c = from.rows[r][(size_t) p - 1];
+                const int q = to[(size_t) p - 1], shift = session::defaultNote (q) - session::defaultNote (p);
+                if (! c.empty())                         // meme hauteur par rapport au pad
+                {
+                    c.note = std::clamp (c.note + shift, 0, 127);
+                    for (int& e : c.extra)
+                        if (e >= 0)
+                            e = std::clamp (e + shift, 0, 127);
+                }
+                out.rows[r][(size_t) q - 1] = c;
+            }
+        return out;
+    };
+    for (int i = 0; i < seq::kPatternSlots; ++i)
+        if (sequencer.hasPattern (g, i))
+            sequencer.setPatternAt (g, i, moved (sequencer.patternAt (g, i)));
+    for (auto& t : drumTrials[(size_t) g].patterns)      // le style essaye reste un essai non modifie
+        t = moved (t);
+    for (auto& t : drumTrash)
+        if (t.group == g)
+            t.pattern = moved (t.pattern);
 }
 
 void MainWindow::editLoop (int pad)
@@ -1588,13 +1688,14 @@ void MainWindow::exportGroup()
     // Fichier .fzgroup (JSON) : les 16 sons (samples, synthes, reglages), tous les patterns, le volume
     const int g = state.group;
     QSettings settings;
-    const QString start = settings.value ("groupDir", Project::defaultDir()).toString() + "/Group_" + groupName (g) + "_.fzgroup";
+    const QString start = groupStartDir() + "/Group_" + groupName (g) + "_.fzgroup";
     QString path = QFileDialog::getSaveFileName (this, tr ("Export Group %1").arg (groupName (g)), start, tr ("Fuzzy group (*.fzgroup)"));
     if (path.isEmpty())
         return;
     if (! path.endsWith (".fzgroup"))
         path += ".fzgroup";
     settings.setValue ("groupDir", QFileInfo (path).absolutePath());
+    sessionGroupDir = QFileInfo (path).absolutePath();
     bool hasSamples = false;
     for (int p = 1; p <= 16; ++p)
         hasSamples |= ! state.samples[(size_t) state.index (g, p)].isEmpty();
@@ -1680,11 +1781,12 @@ void MainWindow::importGroup()
     const int g = state.group;
     QSettings settings;
     const QString path = QFileDialog::getOpenFileName (this, tr ("Import Group into %1").arg (groupName (g)),
-                                                       settings.value ("groupDir", Project::defaultDir()).toString(),
+                                                       groupStartDir(),
                                                        tr ("Fuzzy group (*.fzgroup)"));
     if (path.isEmpty())
         return;
     settings.setValue ("groupDir", QFileInfo (path).absolutePath());
+    sessionGroupDir = QFileInfo (path).absolutePath();
     QFile f (path);
     const QJsonObject doc = f.open (QIODevice::ReadOnly) ? QJsonDocument::fromJson (f.readAll()).object() : QJsonObject();
     if (doc["format"].toString() != "fuzzy-group")

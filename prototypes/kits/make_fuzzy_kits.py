@@ -298,6 +298,10 @@ def write(path, x):
         w.writeframes((np.clip(x, -1, 1) * 32767).astype('<i2').tobytes())
 
 
+# le son de chaque pad (numero de fichier) : 5 Rim, 6 Clap, 12 Tambourine, 13 Cowbell, 14 Perc, 15-16 Congas
+ORDER = [1, 2, 3, 4, 6, 5, 7, 8, 9, 10, 11, 13, 12, 16, 14, 15]
+
+
 def main():
     base = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent
     for name in KITS:
@@ -306,7 +310,9 @@ def main():
         for i, (role, x) in enumerate(zip(ROLES, build(name)), 1):
             write(folder / f'{i:02d} {role}.wav', x)
         # reglages : seulement la coupure, Closed HH (3) coupe Open HH (4), comme sur une vraie batterie
-        (folder / 'kit.json').write_text(json.dumps({'format': 'fuzzy-kit', 'version': 1, 'sounds': {'3': {'cuts': [4]}}}, indent=2) + '\n')
+        # pads : l'ordre de la MC-101 (Kick en pad 1) ; les fichiers gardent leur nom, les anciens projets y pointent
+        pads = [f'{i:02d} {ROLES[i - 1]}.wav' for i in ORDER]
+        (folder / 'kit.json').write_text(json.dumps({'format': 'fuzzy-kit', 'version': 1, 'pads': pads, 'sounds': {'3': {'cuts': [4]}}}, indent=2) + '\n')
         print(f'{name}: 16 sons')
     return 0
 

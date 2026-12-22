@@ -90,7 +90,7 @@ void MainWindow::pluginOpenList (int list)
         plKits = listKits();
         if (plKits.isEmpty())
         {
-            toast ("No kit: folders of samples in Music/Fuzzy Kits");
+            toast ("No kit: folders of samples in " + folderShown (kitsDir()));
             return;
         }
     }

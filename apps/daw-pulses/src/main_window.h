@@ -2,6 +2,8 @@
 // Disposition inspiree de la Maschine : deux "ecrans" en haut, groupes a gauche avec le
 // transport en dessous, pads a droite, clavier en bas. Licence : GPLv3.
 #pragma once
+#include "drum_file.h"
+#include "midi_import.h"
 #include "plugins.h"
 #include "generate_dialog.h"
 #include "keyboard_view.h"
@@ -113,6 +115,9 @@ private:
     QString midiLearning;                            // commande qui attend un controle
     std::function<void()> midiLearnDone;             // la page MIDI se met a jour
     QHash<int, int> midiCcLast;                      // derniere valeur de chaque CC (boutons : front montant)
+    bool midiDrumKeys = false;                       // Drums 3 : notes de batterie recues -> le pad qui a ce role
+    QHash<int, int> midiDrumDown;                    // note tenue -> pad
+    int midiPadOf (int note, bool down);             // 0 : aucun
     bool midiPadsMode = true;                        // notes recues : pads (sinon clavier, son choisi)
     int midiPadBase = 36, midiChannel = 0;           // C1 = pad 1 ; canal ecoute (0 = tous)
     bool midiSetupSent = false, sentPlaying = false;
@@ -1224,11 +1229,38 @@ private:
     bool drumsOnce() const;                          // Drums 2b : un Fill joue une fois dans ce groupe
     bool drumTrialIntact (int g, int k) const;
     void drumsLoadStyle (int index);
+    // Drums 3 (mw_drum_files.cpp) : les rythmes .fzdrum du dossier Drum Patterns, dans la liste apres les styles
+    std::vector<drumfile::Rhythm> ownDrums;
+    struct StyleInfo { std::string name; int bpm = 120, meter = 0, bars = 1; bool swung = false, own = false; };
+    int drumsStyleCount() const;
+    StyleInfo drumsStyleInfo (int index) const;
+    int drumsFindStyle (const std::string& base) const;   // -1 : ni un style, ni un rythme du dossier
+    void drumsReadOwn();                             // relit le dossier
+    seq::Pattern drumsMakeStyle (int index, int variant, QStringList* absent) const;   // length 0 : pas cette partie
+    void exportDrumPattern();
+    QString exportDrumPatternTo (const QString& path);   // "" : fait ; sinon l'erreur
+    void importDrumPattern();
+    bool importDrumPatternFrom (const QString& path);
+    void exportDrumMidi();
+    QStringList exportDrumMidiTo (const QString& path, bool all, QString& error);   // fichiers ecrits
+    void importDrumMidi (const midi::File& file, const QString& name);
+    QStringList drumsLineNames() const;              // role, sinon nom du son
+    static QString kitsDir();                        // Settings > General > Kits Folder (Music/Fuzzy Kits)
+    static QString drumsDir();                       // Drum Patterns Folder (Music/Fuzzy Drums)
+    static QString folderShown (const QString& folder);
+    bool folderReady (const QString& folder, const QString& title);   // cree, ou previent (disque absent)
+    QString groupStartDir() const;                   // Groups Folder, puis le dernier utilise
+    QString sessionGroupDir;
     void drumsEmptyTrash();
     bool drumsStyleButton (const QString& name);
     // Drums 2c1 (22/12, mw_drum_roles.cpp) : roles.txt du kit (« 13 Shaker ») ; gardes dans le projet, par groupe
     static QStringList drumsReadRoles (const QString& folder);   // vide : pas de fichier (roles fixes)
     QString drumsRole (int pad) const;               // role du pad dans le groupe choisi (vide : le kit n'en dit rien)
+    QStringList drumsRoles (int group) const;        // Drums 3 : les 16 roles du groupe
+    static QStringList fixedRoles();
+    void syncDrumNotes();                            // roles -> notes MIDI de batterie (EngineLink)
+    std::array<QStringList, session::kGroups> drumNotesOf;
+    bool drumNotesKnown = false;
     int drumsPadOf (int role) const;                 // le pad qui tient ce role fixe (1 Kick...) ; 0 : aucun
     QString drumsKitFolder (int group) const;        // dossier d'ou viennent les sons du groupe
     void drumsEditRoles();                           // ouvre (ou cree) roles.txt
@@ -1449,6 +1481,8 @@ private:
     void loadSampleDialog (int pad);
     // V6y11 : kits du pilote (un dossier = jusqu'a 16 fichiers audio, par ordre de nom)
     static QStringList kitFiles (const QString& folder);
+    static QStringList kitOrder (const QString& folder);   // Drums 3 : « pads » de kit.json, 16 noms de fichiers ; vide : absent
+    void movePads (int group, const std::array<int, 16>& to);   // sons et notes de tous les patterns : pad p -> to[p - 1]
     static QStringList kitPads (const QString& folder);   // Drums 2c1 : le fichier de chaque pad (« 04 Open HH » : pad 4)
     static QString bundledKitsDir();                 // RC1 : kits ranges dans l'appli
     static QString stableKit (const QString& folder);

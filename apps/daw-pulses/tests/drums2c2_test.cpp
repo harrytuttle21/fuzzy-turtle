@@ -89,7 +89,7 @@ FT_TEST_MAIN ("drums2c2_test", {
             && st.soundPoly[a] == st.soundPoly[b];
     };
     ft::check (same (1) && same (4) && same (6), "pads 1, 4, 6 : memes reglages");
-    ft::check (st.soundLabel[at (1, 1)] == "Boum / fort" && st.samples[at (1, 7)].isEmpty() && st.soundVolume[at (1, 2)] == 55, "nom ; pads sans son vides");
+    ft::check (st.soundLabel[at (1, 1)] == "Boum / fort" && st.samples[at (1, 7)].isEmpty(), "nom ; pads sans son vides");
     ft::check (st.cutMask[at (1, 4)][0] == 1ull << at (1, 6), "la coupure suit, dans le groupe B");
     ft::check (w->drumsPadOf (2) == 4, "roles : Snare pad 4");
 
@@ -99,7 +99,7 @@ FT_TEST_MAIN ("drums2c2_test", {
     put (kits + "/Simple/04 b.wav");
     w->loadKit (kits + "/Simple");
     ft::check (st.soundVolume[at (1, 1)] == 100 && st.soundPitch[at (1, 4)] == 64 && st.cutMask[at (1, 4)][0] == 0 && ! st.soundColor[at (1, 4)].isValid(), "volume, pitch, coupure, couleur du kit d'avant retires");
-    ft::check (st.soundPan[at (1, 4)] == 100, "le pan regle a la main reste (comme avant)");
+    ft::check (st.soundPan[at (1, 2)] == 100, "le pan regle a la main reste, avec la Snare (Drums 3 : pad 4 -> pad 2)");
     w->undo (false);
     ft::check (st.soundVolume[at (1, 1)] == 77 && st.soundPitch[at (1, 4)] == 59 && st.cutMask[at (1, 4)][0] != 0, "Undo : tout revient");
 

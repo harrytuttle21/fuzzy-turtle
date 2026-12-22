@@ -92,6 +92,13 @@ FT_TEST_MAIN ("drums2a_test", {
                    && ! drumstyles::split (" A", base, v), "noms : « Live FILL » oui, « Data » et « A » seul non");
     }
 
+    QStringList order;
+    for (const auto& s : styles)
+        order << s.name;
+    QStringList sorted = order;
+    sorted.sort();
+    ft::check (order == sorted, "ordre alphabetique : " + order.join (", "));
+
     ft::FakeEngine fake;
     auto w = ft::makeWindow();
     ft::giveInstruments (*w, 0);
@@ -223,9 +230,9 @@ FT_TEST_MAIN ("drums2a_test", {
     ft::check (w->toastText.contains ("NO B"), "sans style : " + w->toastText);
     const int line = w->drumsView->selectedPad;
     ft::press (*w, "screen_8");
-    emit w->maschine->jog (3);
+    emit w->maschine->jog (id ("Rock"));
     ft::wait (20);
-    ft::check (w->drumsStyleList && w->drumsStyleSel == 3 && w->drumsView->selectedPad == line, "liste ouverte : le 4D choisit le style, pas la ligne");
+    ft::check (w->drumsStyleList && w->drumsStyleSel == id ("Rock") && w->drumsView->selectedPad == line, "liste ouverte : le 4D choisit le style, pas la ligne");
     ft::press (*w, "nav_click");
     ft::check (sq.patternName (5, sq.currentPattern (5)) == "Rock A" && w->drumsStyleList, "clic : Rock charge, la liste reste ouverte");
     w->toastUntil = 0;

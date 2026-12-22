@@ -49,7 +49,9 @@ QString MainWindow::kitName (const QString& text)
 void MainWindow::exportKit()
 {
     const int g = state.group;
-    const QString base = QDir::homePath() + "/Music/Fuzzy Kits";
+    const QString base = kitsDir();
+    if (! folderReady (base, tr ("Export Drum Kit")))
+        return;
     QString start = kitName (state.groupLabel[(size_t) g]);
     if (start.isEmpty())
         start = tr ("My Kit");
@@ -64,7 +66,7 @@ void MainWindow::exportKit()
     for (;;)
     {
         bool ok = false;
-        name = kitName (QInputDialog::getText (this, tr ("Export Drum Kit"), tr ("Name of the kit (group %1, folder Music/Fuzzy Kits):").arg (groupName (g)),
+        name = kitName (QInputDialog::getText (this, tr ("Export Drum Kit"), tr ("Name of the kit (group %1, folder %2):").arg (groupName (g), folderShown (base)),
                                                QLineEdit::Normal, name, &ok));
         if (! ok)
             return;
@@ -196,7 +198,7 @@ QStringList MainWindow::ownKits()
 {
     QStringList out;
     for (const QString& k : listKits())
-        if (QFileInfo (k).absolutePath() == QDir::cleanPath (QDir::homePath() + "/Music/Fuzzy Kits"))
+        if (QFileInfo (k).absolutePath() == QDir::cleanPath (kitsDir()))
             out << k;
     return out;
 }
@@ -206,14 +208,14 @@ void MainWindow::deleteKit()
     const QStringList kits = ownKits();
     if (kits.isEmpty())
     {
-        QMessageBox::information (this, tr ("Delete Drum Kit"), tr ("There is no kit in Music/Fuzzy Kits. The kits that come with the application cannot be deleted."));
+        QMessageBox::information (this, tr ("Delete Drum Kit"), tr ("There is no kit in %1. The kits that come with the application cannot be deleted.").arg (folderShown (kitsDir())));
         return;
     }
     QStringList names;
     for (const QString& k : kits)
         names << QFileInfo (k).fileName();
     bool ok = false;
-    const QString name = QInputDialog::getItem (this, tr ("Delete Drum Kit"), tr ("Kit of Music/Fuzzy Kits to delete:"), names, 0, false, &ok);
+    const QString name = QInputDialog::getItem (this, tr ("Delete Drum Kit"), tr ("Kit of %1 to delete:").arg (folderShown (kitsDir())), names, 0, false, &ok);
     const int at = (int) names.indexOf (name);
     if (! ok || at < 0)
         return;
@@ -237,6 +239,24 @@ void MainWindow::deleteKit()
         return;
     }
     toast (QString ("KIT %1 DELETED").arg (name.toUpper()));
+}
+
+QStringList MainWindow::kitOrder (const QString& folder)
+{
+    QFile f (folder + "/kit.json");
+    if (folder.isEmpty() || ! f.open (QIODevice::ReadOnly))
+        return {};
+    const QJsonObject doc = QJsonDocument::fromJson (f.read (1 << 20)).object();
+    const QJsonArray pads = doc["format"].toString() == "fuzzy-kit" ? doc["pads"].toArray() : QJsonArray();
+    QStringList out;
+    bool any = false;
+    for (int p = 0; p < 16 && ! pads.isEmpty(); ++p)
+    {
+        const QString name = QFileInfo (pads.at (p).toString()).fileName();   // jamais hors du dossier
+        out << (! name.isEmpty() && QFileInfo (folder + "/" + name).isFile() ? name : QString());
+        any = any || ! out.last().isEmpty();
+    }
+    return any ? out : QStringList();
 }
 
 QJsonObject MainWindow::kitSettings (const QString& folder)

@@ -464,7 +464,7 @@ void MainWindow::drumsMove (int n)
 {
     if (drumsStyleList)                              // Drums 2a : la liste des styles
     {
-        drumsStyleSel = std::clamp (drumsStyleSel + n, 0, drumsStyle->count() - 2);
+        drumsStyleSel = std::clamp (drumsStyleSel + n, 0, drumsStyleCount() - 1);
         refreshMaschine();
         return;
     }

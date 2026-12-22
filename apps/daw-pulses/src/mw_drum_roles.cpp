@@ -4,41 +4,26 @@
 // ecrivent sur le pad qui tient le role. Licence : GPLv3.
 #include "main_window_local.h"
 
+#include "drum_file.h"
 #include "drums_view.h"
 
 #include <QFileSystemWatcher>
-
-namespace
-{
-// « Closed HH », « closed-hat », « CH » : le meme role (0 : inconnu)
-int fixedRole (const QString& name)
-{
-    QString key;
-    for (const QChar c : name.toLower())
-        if (c.isLetter())
-            key += c;
-    static const QHash<QString, int> roles {
-        { "kick", 1 }, { "bassdrum", 1 }, { "bd", 1 }, { "kickdrum", 1 },
-        { "snare", 2 }, { "sd", 2 }, { "snaredrum", 2 },
-        { "closedhh", 3 }, { "closedhat", 3 }, { "closedhihat", 3 }, { "ch", 3 }, { "chh", 3 }, { "hihat", 3 }, { "hat", 3 }, { "hh", 3 }, { "hhclosed", 3 },
-        { "openhh", 4 }, { "openhat", 4 }, { "openhihat", 4 }, { "oh", 4 }, { "ohh", 4 }, { "hhopen", 4 },
-        { "clap", 5 }, { "handclap", 5 }, { "cp", 5 },
-        { "rim", 6 }, { "rimshot", 6 }, { "sidestick", 6 }, { "rs", 6 },
-        { "lowtom", 7 }, { "tomlow", 7 }, { "floortom", 7 }, { "lt", 7 },
-        { "midtom", 8 }, { "tommid", 8 }, { "mt", 8 }, { "tom", 8 },
-        { "hightom", 9 }, { "tomhigh", 9 }, { "hitom", 9 }, { "ht", 9 },
-        { "crash", 10 }, { "cymbal", 10 }, { "ride", 11 }, { "cowbell", 12 },
-        { "tambourine", 13 }, { "tamb", 13 }, { "shaker", 13 }, { "maracas", 13 },
-        { "congahi", 14 }, { "conga", 14 }, { "bongo", 14 }, { "bongohi", 14 }, { "congalo", 15 }, { "bongolo", 15 }, { "perc", 16 } };
-    return roles.value (key, 0);
-}
-}
 
 QStringList MainWindow::drumsReadRoles (const QString& folder)
 {
     QFile f (folder + "/roles.txt");
     if (! f.open (QIODevice::ReadOnly))
-        return {};
+    {
+        // Drums 3 : un kit qui range ses sons autrement (« pads » dans kit.json) : les roles sont les noms des sons
+        if (kitOrder (folder).isEmpty())
+            return {};
+        QStringList out;
+        static const QRegularExpression number ("^\\d{1,2}[\\s._-]+");
+        for (const QString& s : kitPads (folder))
+            out << QFileInfo (s).completeBaseName().remove (number).simplified().left (16).trimmed();
+        out.resize (16);
+        return out;
+    }
     QString text = QString::fromUtf8 (f.read (20000));
     text.remove (QChar (0xFEFF));
     static const QRegularExpression line ("^\\s*(0?[1-9]|1[0-6])(?!\\d)[\\s.:=-]*(.*)$");
@@ -54,25 +39,41 @@ QStringList MainWindow::drumsReadRoles (const QString& folder)
     return any ? out : QStringList();
 }
 
+QStringList MainWindow::drumsRoles (int g) const
+{
+    const QStringList& names = state.groupPads[(size_t) g].roleNames;
+    return names.size() == 16 ? names : fixedRoles();
+}
+
+QStringList MainWindow::fixedRoles()
+{
+    QStringList out;
+    for (int p = 1; p <= 16; ++p)
+        out << DrumsView::roleName (p);
+    return out;
+}
+
 QString MainWindow::drumsRole (int pad) const
 {
-    const QStringList& names = state.groupPads[(size_t) state.group].roleNames;
-    return names.size() == 16 ? names.value (pad - 1) : DrumsView::roleName (pad);
+    return drumsRoles (state.group).value (pad - 1);
 }
 
 int MainWindow::drumsPadOf (int role) const
 {
-    const QStringList& names = state.groupPads[(size_t) state.group].roleNames;
-    if (names.size() != 16)
-        return role;
     // le nom exact d'abord (un kit peut avoir Tambourine ET Shaker), puis un nom voisin
-    for (int p = 1; p <= 16; ++p)
-        if (names[p - 1].compare (DrumsView::roleName (role), Qt::CaseInsensitive) == 0)
-            return p;
-    for (int p = 1; p <= 16; ++p)
-        if (fixedRole (names[p - 1]) == role)
-            return p;
-    return 0;
+    return drumfile::padIn (drumsRoles (state.group), DrumsView::roleName (role));
+}
+
+void MainWindow::syncDrumNotes()
+{
+    // Drums 3 : les notes envoyees a un instrument MIDI suivent les roles (Clap = 39 sur n'importe quel pad)
+    for (int g = 0; g < session::kGroups; ++g)
+        if (const QStringList& now = state.groupPads[(size_t) g].roleNames; ! drumNotesKnown || drumNotesOf[(size_t) g] != now)
+        {
+            drumNotesOf[(size_t) g] = now;
+            engine->setDrumNotes (g, drumfile::notesOf (drumsRoles (g)));
+        }
+    drumNotesKnown = true;
 }
 
 QString MainWindow::drumsKitFolder (int g) const
@@ -102,8 +103,9 @@ void MainWindow::drumsEditRoles()
     if (! QFile::exists (file))
     {
         QString text = QString ("# %1 - roles of the pads: number, then name\n").arg (QFileInfo (folder).fileName());
+        const QStringList own = drumsReadRoles (folder);   // l'ordre du kit, pas celui d'un ancien projet
         for (int p = 1; p <= 16; ++p)
-            text += QString ("%1 %2\n").arg (p, 2, 10, QChar ('0')).arg (drumsRole (p));
+            text += QString ("%1 %2\n").arg (p, 2, 10, QChar ('0')).arg (own.size() == 16 ? own[p - 1] : drumsRole (p));
         QSaveFile f (file);
         if (! f.open (QIODevice::WriteOnly) || f.write (text.toUtf8()) < 0 || ! f.commit())
         {
@@ -134,16 +136,28 @@ void MainWindow::drumsRolesChanged()
         return;                                      // en cours de remplacement (ou efface : les roles du projet restent)
     if (! rolesWatcher->files().contains (file))
         rolesWatcher->addPath (file);
-    const QStringList roles = drumsReadRoles (rolesFolder);
+    const QStringList read = drumsReadRoles (rolesFolder);
+    const bool ordered = ! kitOrder (rolesFolder).isEmpty();
+    const QStringList files = ordered ? kitPads (rolesFolder) : QStringList();
     bool changed = false;
     for (int g = 0; g < session::kGroups; ++g)
-        if (drumsKitFolder (g) == rolesFolder && state.groupPads[(size_t) g].roleNames != roles)
+    {
+        if (drumsKitFolder (g) != rolesFolder)
+            continue;
+        QStringList roles = read;
+        if (ordered && read.size() == 16)            // Drums 3 : ancien projet, sons dans l'ordre d'avant : le role suit le son
+            for (int p = 1; p <= 16; ++p)
+                if (const int at = (int) files.indexOf (state.samples[(size_t) state.index (g, p)]); at >= 0)
+                    roles[p - 1] = read[at];
+        if (state.groupPads[(size_t) g].roleNames != roles)
         {
             state.groupPads[(size_t) g].roleNames = roles;
             changed = true;
         }
+    }
     if (! changed)
         return;
+    syncDrumNotes();
     drumsView->update();
     refreshMaschine();
     toast ("ROLES UPDATED");

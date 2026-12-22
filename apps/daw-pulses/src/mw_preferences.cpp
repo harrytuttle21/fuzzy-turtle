@@ -72,6 +72,9 @@ QWidget* MainWindow::prefGeneral()
         form->addRow (label, row);
     };
     folderRow (tr ("Samples Folder"), "general/samplesDir", tr ("Last folder used"));
+    folderRow (tr ("Kits Folder"), "general/kitsDir", folderShown (QDir::homePath() + "/Music/Fuzzy Kits"));   // Drums 3
+    folderRow (tr ("Drum Patterns Folder"), "general/drumsDir", folderShown (QDir::homePath() + "/Music/Fuzzy Drums"));
+    folderRow (tr ("Groups Folder"), "general/groupsDir", tr ("Last folder used"));
     folderRow (tr ("Exports Folder"), "general/exportsDir", tr ("The project's Exports folder"));
     auto* reopen = new QCheckBox (tr ("Open the last project at start"));
     reopen->setChecked (QSettings().value ("general/reopenLast", true).toBool());
@@ -410,7 +413,8 @@ QString MainWindow::midiMessageName (const MidiBinding& b)
 void MainWindow::loadMidi()
 {
     QSettings s;
-    midiPadsMode = s.value ("midi/notes", "pads").toString() == "pads";
+    midiPadsMode = s.value ("midi/notes", "pads").toString() != "keys";
+    midiDrumKeys = s.value ("midi/notes").toString() == "drums";
     midiPadBase = s.value ("midi/padBase", 36).toInt();
     midiChannel = s.value ("midi/channel", 0).toInt();
     for (int g = 0; g < kGroups; ++g)
@@ -495,13 +499,13 @@ void MainWindow::onMidiNote (int channel, int note, int velocity, const QString&
         }
     if (midiChannel > 0 && channel != midiChannel)
         return;
+    const int pad = midiPadsMode ? midiPadOf (note, down) : 0;
     // RC3 : « No echo » : une note venue du port de sortie (MC-101 branchee dans les deux sens, en USB ou par
     // une carte son) ne lui est pas renvoyee : l'appareil l'a deja jouee. Au choix, car sur les prises MIDI
     // d'une carte son, l'entree et la sortie peuvent etre deux appareils differents
     std::optional<EngineLink::NoMidiOut> noReturn;
     if (! from.isEmpty() && from == engine->midiState().output && QSettings().value ("midi/noEcho", false).toBool())
     {
-        const int pad = note - midiPadBase + 1;
         if (midiPadsMode && pad >= 1 && pad <= 16)
             noReturn.emplace (down ? state.group : padGroup[(size_t) pad], pad);
         else if (! midiPadsMode)
@@ -512,7 +516,6 @@ void MainWindow::onMidiNote (int channel, int note, int velocity, const QString&
     }
     if (midiPadsMode)                                // pads : comme les pads de la Maschine
     {
-        const int pad = note - midiPadBase + 1;
         if (pad < 1 || pad > 16)
             return;
         playPad (pad, std::max (1, velocity), down);
@@ -536,6 +539,23 @@ void MainWindow::onMidiNote (int channel, int note, int velocity, const QString&
     }
     if (maschine)
         maschine->updateLights();
+}
+
+int MainWindow::midiPadOf (int note, bool down)
+{
+    if (! midiDrumKeys)
+        return note - midiPadBase + 1;
+    if (! down)                                      // le pad joue par cette note, meme si le groupe ou le kit a change
+        return midiDrumDown.take (note);
+    int pad = 0;
+    for (int p = 1; p <= 16 && pad == 0; ++p)        // la note que ce pad envoie
+        if (engine->drumNote (state.group, p) == note)
+            pad = p;
+    if (const int role = drumfile::roleOfNote (note); pad == 0 && role > 0)   // une note voisine (35 : Kick)
+        pad = drumsPadOf (role);
+    if (pad > 0)
+        midiDrumDown[note] = pad;
+    return pad;
 }
 
 void MainWindow::onMidiCc (int channel, int number, int value)
@@ -756,8 +776,10 @@ QWidget* MainWindow::prefMidi()
     form->addRow (tr ("Output"), out);
 
     auto* notes = new QComboBox;
-    notes->addItems ({ tr ("Play the pads (like the Maschine)"), tr ("Play the selected sound (keyboard)") });
-    notes->setCurrentIndex (midiPadsMode ? 0 : 1);
+    notes->addItems ({ tr ("Play the pads (like the Maschine)"), tr ("Play the selected sound (keyboard)"),
+                       tr ("Play the drums (kick 36, snare 38...)") });
+    notes->setItemData (2, tr ("Each General MIDI drum note plays the pad that has this role in the chosen group: for the pads of an MC-101"), Qt::ToolTipRole);
+    notes->setCurrentIndex (midiDrumKeys ? 2 : midiPadsMode ? 0 : 1);
     auto* base = new QSpinBox;
     base->setRange (0, 112);
     base->setValue (midiPadBase);
@@ -765,11 +787,12 @@ QWidget* MainWindow::prefMidi()
     baseText();
     connect (notes, &QComboBox::activated, page, [this, notes, base]
     {
-        midiPadsMode = notes->currentIndex() == 0;
-        QSettings().setValue ("midi/notes", midiPadsMode ? "pads" : "keys");
-        base->setEnabled (midiPadsMode);
+        midiPadsMode = notes->currentIndex() != 1;
+        midiDrumKeys = notes->currentIndex() == 2;
+        QSettings().setValue ("midi/notes", midiDrumKeys ? "drums" : midiPadsMode ? "pads" : "keys");
+        base->setEnabled (midiPadsMode && ! midiDrumKeys);
     });
-    base->setEnabled (midiPadsMode);
+    base->setEnabled (midiPadsMode && ! midiDrumKeys);
     connect (base, &QSpinBox::valueChanged, page, [this, baseText] (int v)
     {
         midiPadBase = v;

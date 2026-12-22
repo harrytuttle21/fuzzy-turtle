@@ -1,0 +1,22 @@
+{
+  "format": "fuzzy-kit",
+  "version": 1,
+  "pads": [
+    "01 Kick.wav",
+    "02 Snare.wav",
+    "03 Closed HH.wav",
+    "04 Open HH.wav",
+    "06 Rim.wav",
+    "05 Clap.wav",
+    "07 Low Tom.wav",
+    "08 Mid Tom.wav",
+    "09 High Tom.wav",
+    "10 Crash.wav",
+    "11 Ride.wav",
+    "12 Cowbell.wav",
+    "13 Shaker.wav",
+    "14 Conga.wav",
+    "15 Bass C2.wav",
+    "16 Zap.wav"
+  ]
+}

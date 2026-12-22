@@ -88,7 +88,7 @@ QList<MainWindow::BrItem> MainWindow::browserRoots() const
     for (const QString& k : listKits())
         if (! kitBases.contains (QFileInfo (k).absolutePath()))
             kitBases << QFileInfo (k).absolutePath();
-    add ("Fuzzy Kits", QDir::homePath() + "/Music/Fuzzy Kits", "kits");
+    add ("Fuzzy Kits", kitsDir(), "kits");
     for (const QString& b : std::as_const (kitBases))
         add ("Test kits", b, "kits");
     add ("Music", QDir::homePath() + "/Music", "music");

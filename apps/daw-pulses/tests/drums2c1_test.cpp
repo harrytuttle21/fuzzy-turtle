@@ -36,8 +36,9 @@ FT_TEST_MAIN ("drums2c1_test", {
             {
                 const QStringList pads = MainWindow::kitPads (k);
                 bool ok = pads.size() == 16;
+                static const int order[16] { 1, 2, 3, 4, 6, 5, 7, 8, 9, 10, 11, 13, 12, 16, 14, 15 };   // Drums 3 : MC-101, Kick en pad 1
                 for (int p = 1; p <= 16 && ok; ++p)
-                    ok = QFileInfo (pads[p - 1]).completeBaseName() == QString ("%1 %2").arg (p, 2, 10, QChar ('0')).arg (DrumsView::roleName (p));
+                    ok = QFileInfo (pads[p - 1]).completeBaseName() == QString ("%1 %2").arg (order[p - 1], 2, 10, QChar ('0')).arg (DrumsView::roleName (order[p - 1]));
                 good += ok;
             }
         ft::check (good == 6, QString ("%1 kits complets").arg (good));
@@ -128,6 +129,6 @@ FT_TEST_MAIN ("drums2c1_test", {
     ft::wait (900);
     ft::check (w->drumsRole (1) == "Encore", "enregistre une 2e fois : suivi aussi");
     w->loadKit (MainWindow::listKits()[6]);
-    ft::check (w->drumsRole (13) == "Shaker" && w->drumsRole (15) == "Bass C2" && w->drumsPadOf (14) == 14 && w->drumsPadOf (15) == 0, "Fuzzy Test Kit : ses vrais roles");
+    ft::check (w->drumsRole (13) == "Shaker" && w->drumsRole (15) == "Bass C2" && w->drumsRole (5) == "Rim" && w->drumsRole (6) == "Clap" && w->drumsPadOf (14) == 14 && w->drumsPadOf (15) == 0, "Fuzzy Test Kit : ses vrais roles");
     ft::screens (*w).save ("drums2c1_maschine.png");
 })

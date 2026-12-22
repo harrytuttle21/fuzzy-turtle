@@ -117,9 +117,11 @@ public:
     bool midiDrumsOn (int group) const { return group >= 0 && group < 16 && midiDrums[(size_t) group]; }
     // Ce son a un vrai instrument dans l'appli (sans lui, « + App sounds » n'a rien a jouer)
     void setAppSound (int index, bool on) { if (index >= 0 && index < 256) appSound[(size_t) index] = on; }
-    static int drumNote (int sound);              // pad 1-16 -> note de batterie (General MIDI)
+    // Note de batterie (General MIDI, celles des pads de la MC-101) de chaque son ; Drums 3 : selon les roles du kit
+    int drumNote (int group, int sound) const;
+    void setDrumNotes (int group, const std::array<int, 16>& notes);
     // Note MIDI envoyee pour ce son
-    int midiOutNote (int group, int sound, int note) const { return midiDrumsOn (group) ? drumNote (sound) : note >= 0 ? note : 35 + sound; }
+    int midiOutNote (int group, int sound, int note) const { return midiDrumsOn (group) ? drumNote (group, sound) : note >= 0 ? note : 35 + sound; }
     // RC3 : tant qu'il existe, ce son n'est pas envoye en MIDI depuis cette tache : la note vient de
     // l'appareil de sortie, qui l'a deja jouee
     struct NoMidiOut
@@ -173,6 +175,7 @@ private:
     MidiState midi;
     std::array<std::atomic<int>, 16> midiOutCh {};
     std::array<std::atomic<bool>, 16> midiPlusApp {}, midiDrums {};
+    std::array<std::atomic<int>, 256> drumNotes {};   // 0 : note du role fixe
     std::array<std::atomic<bool>, 256> appSound {};
     QString lastError;
 };

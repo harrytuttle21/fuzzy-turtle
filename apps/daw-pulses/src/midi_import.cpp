@@ -112,7 +112,14 @@ File read (const QString& path)
                 const int type = tr.byte();
                 const quint32 len = tr.vlq();
                 if (type == 0x51 && len == 3 && out.bpm == 0)
-                    out.bpm = 60000000.0 / tr.be (3);
+                    out.bpm = 60000000.0 / std::max<quint32> (1, tr.be (3));
+                else if (type == 0x58 && len == 4 && out.signature.empty())
+                {
+                    const int num = tr.byte(), den = tr.byte();
+                    tr.pos += 2;
+                    if (den <= 5)
+                        out.signature = std::to_string (num) + "/" + std::to_string (1 << den);
+                }
                 else
                     tr.pos += len;
                 if (type == 0x2F)
@@ -142,6 +149,7 @@ File read (const QString& path)
             else
                 break;                               // octet inattendu : on s'arrete la
         }
+        out.end = std::max (out.end, tick);
         for (const auto& list : open)                // notes jamais terminees : jusqu'a la fin
             for (int i : list)
                 out.notes[i].length = std::max<qint64> (1, tick - out.notes[i].tick);
@@ -151,19 +159,45 @@ File read (const QString& path)
     return out;
 }
 
-namespace {
-// Batterie General MIDI : grosse caisse, caisse claire, charleston ferme, ouvert
-int gmPad (int pitch)
+seq::Pattern drums (const File& file, const std::function<int (int)>& padOf, const std::function<int (int)>& noteOf, Placed& placed)
 {
-    switch (pitch)
+    seq::Pattern p;
+    placed = {};
+    p.meter = seq::meterNamed (file.signature);
+    const int bar = seq::kMeters[(size_t) p.meter].steps;
+    const double rowTicks = file.division / 4.0;
+    bool ten = false;                                // un morceau complet : la batterie seulement (canal 10)
+    for (const Note& n : file.notes)
+        ten |= n.channel == 9;
+    int last = 0;
+    for (const Note& n : file.notes)
+        if (! ten || n.channel == 9)
+            last = std::max (last, (int) std::min (1.0e6, std::floor (n.tick / rowTicks + 0.5)));
+    // Jusqu'a la fin de la piste si elle est exacte, sinon des mesures entieres
+    const int end = (int) std::min (1.0e6, std::round (file.end / rowTicks));
+    p.length = end > last ? end : (last / bar + 1) * bar;
+    p.length = std::clamp (p.length, 1, seq::kMaxRows);
+    for (const Note& n : file.notes)
     {
-        case 35: case 36: return 1;
-        case 37: case 38: case 39: case 40: return 2;
-        case 42: case 44: return 3;
-        case 46: return 4;
-        default: return 0;
+        if (ten && n.channel != 9)
+            continue;
+        const double exact = n.tick / rowTicks;
+        const int row = (int) std::min (1.0e6, std::floor (exact + 0.5)), pad = padOf (n.pitch);
+        if (pad < 1 || pad > 16 || row >= p.length)
+        {
+            ++placed.skipped;
+            continue;
+        }
+        seq::Cell& c = p.rows[(size_t) row][(size_t) (pad - 1)];
+        ++placed.notes;
+        if (! c.empty() && c.velocity >= n.velocity) // deux notes, un pad : la plus forte
+            continue;
+        c = { noteOf (pad), std::clamp (n.velocity, 1, 127),
+              std::clamp ((int) std::lround (n.length / rowTicks), 1, p.length - row),
+              std::clamp ((int) std::lround ((exact - row) * seq::kTiming), -seq::kTiming / 2, seq::kTiming / 2) };
     }
-}
+    placed.length = p.length;
+    return p;
 }
 
 Placed apply (const File& file, seq::Pattern& pattern, Target target, int firstSound, bool replace)
@@ -179,8 +213,6 @@ Placed apply (const File& file, seq::Pattern& pattern, Target target, int firstS
 
     // Quel son pour chaque note
     QMap<int, int> soundOfKey;                       // canal / piste -> son
-    QHash<int, int> soundOfDrum;                     // note de batterie -> pad
-    int nextPad = 5;
     auto soundFor = [&] (const Note& n) -> int
     {
         switch (target)
@@ -193,14 +225,7 @@ Placed apply (const File& file, seq::Pattern& pattern, Target target, int firstS
                     soundOfKey.insert (key, firstSound + (int) soundOfKey.size());
                 return soundOfKey[key];
             }
-            case Target::Drums:
-            {
-                if (const int pad = gmPad (n.pitch))
-                    return pad;
-                if (! soundOfDrum.contains (n.pitch))
-                    soundOfDrum.insert (n.pitch, nextPad++);
-                return soundOfDrum[n.pitch];
-            }
+            case Target::Drums: break;               // voir drums()
         }
         return firstSound;
     };
@@ -221,8 +246,6 @@ Placed apply (const File& file, seq::Pattern& pattern, Target target, int firstS
             for (auto& row : pattern.rows)
                 row[(size_t) t] = {};
         soundOfKey.clear();                          // on refait la meme attribution juste apres
-        soundOfDrum.clear();
-        nextPad = 5;
     }
     for (const Note& n : notes)
     {
@@ -237,7 +260,7 @@ Placed apply (const File& file, seq::Pattern& pattern, Target target, int firstS
             continue;
         }
         const int length = std::clamp ((int) std::lround (n.length / rowTicks), 1, result.length - row);
-        const int pitch = target == Target::Drums ? session::defaultNote (sound) : n.pitch;
+        const int pitch = n.pitch;
         seq::Cell& c = pattern.rows[(size_t) row][(size_t) (sound - 1)];
         QList<int> chord = PianoRollView::notesOf (c);
         if (chord.contains (pitch))
@@ -275,7 +298,7 @@ MidiImportDialog::MidiImportDialog (const midi::File& file, const QString& name,
     auto* form = new QFormLayout;
     targetBox = new QComboBox;
     targetBox->addItems ({ tr ("All notes on one sound (chords)"), tr ("One sound per MIDI channel / track"),
-                           tr ("Drums (General MIDI: kick 1, snare 2, hi-hats 3-4, others 5-16)") });
+                           tr ("Drums: a new pattern, each note on the pad that has its role") });
     bool drums = false;                              // canal 10 = batterie en General MIDI
     for (const auto& n : file.notes)
         drums |= n.channel == 9;
@@ -299,7 +322,11 @@ MidiImportDialog::MidiImportDialog (const midi::File& file, const QString& name,
     connect (buttons, &QDialogButtonBox::accepted, this, &QDialog::accept);
     connect (buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
     col->addWidget (buttons);
-    auto soundUse = [this] { soundBox->setEnabled (targetBox->currentIndex() != 2); };
+    auto soundUse = [this]
+    {
+        soundBox->setEnabled (targetBox->currentIndex() != 2);
+        modeBox->setEnabled (targetBox->currentIndex() != 2);   // Drums 3 : toujours un pattern neuf
+    };
     soundUse();
     connect (targetBox, &QComboBox::currentIndexChanged, this, soundUse);
 }

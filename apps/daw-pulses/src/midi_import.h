@@ -9,6 +9,9 @@
 #include <QList>
 #include <QString>
 
+#include <functional>
+#include <string>
+
 namespace midi {
 
 struct Note
@@ -21,6 +24,8 @@ struct File
 {
     int format = 0, division = 480;                  // division : ticks par noire
     double bpm = 0;                                  // premier tempo du fichier (0 = aucun)
+    std::string signature;                           // Drums 3 : premiere signature (« 6/8 » ; vide = aucune)
+    qint64 end = 0;                                  // fin de la plus longue piste
     QList<Note> notes;
     QString error;                                   // vide si tout va bien
 };
@@ -32,6 +37,9 @@ enum class Target { OneSound, PerChannel, Drums };
 struct Placed { int notes = 0, skipped = 0, length = 16; };   // notes posees, hors pattern, longueur
 
 // Pose les notes dans le pattern (4 lignes par noire, timing fin au 1/24 de ligne)
+// Drums 3 : batterie : padOf (note du fichier) = pad (0 : le kit n'a pas cet instrument), noteOf (pad) = sa note
+seq::Pattern drums (const File& file, const std::function<int (int note)>& padOf, const std::function<int (int pad)>& noteOf, Placed& placed);
+
 Placed apply (const File& file, seq::Pattern& pattern, Target target, int firstSound, bool replace);
 
 } // namespace midi
