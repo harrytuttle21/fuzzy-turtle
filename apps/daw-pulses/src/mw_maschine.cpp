@@ -277,6 +277,12 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         paramsHeld (name, down);
         return;
     }
+    if (name == "midi_channel")                      // A5b : la page MIDI des reglages (2e appui : fermer)
+    {                                                // (Shift + MIDI CHANNEL : garde pour « Give back to NI », plus tard)
+        if (down && ! maschineShift)
+            midiChannelPressed();
+        return;
+    }
     if (name == "settings")                          // A5a : les reglages sur la Maschine (2e appui : fermer) ;
     {                                                // Shift + SETTINGS : la fenetre de l'ordinateur (avant : toujours elle)
         if (down)
@@ -1065,6 +1071,7 @@ void MainWindow::setupMaschine()
         l.setButton ("notes", fc::Shade::Dim);        // RC4b4 : fiche et memo
         l.setButton ("browser", fc::Shade::Dim);      // RC6a : vif = mode BROWSER (paintBrowserLights)
         l.setButton ("settings", maschineMode == ModeSettings ? fc::Shade::Bright : fc::Shade::Dim);   // A5a : allume quand les reglages sont ouverts
+        l.setButton ("midi_channel", fc::Shade::Dim);   // A5b : la page MIDI des reglages (paintSettingsLights : vif)
         l.setButton ("macro", fc::Shade::Dim);        // Drums 1b : demi-lumiere hors du mode DRUMS (1a : eteint ; paintDrumsLights : vif)
         l.setButton ("screen_3", ! arrangerMode ? fc::Shade::Dim : fc::Shade::Off);   // RC5t : TRACKER (RC5d : aussi en STEP)
         l.setButton ("volume", maschine->property ("volumeHeld").toBool() ? fc::Shade::Bright : fc::Shade::Dim);   // RC5d : + 4D = master

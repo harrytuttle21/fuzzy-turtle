@@ -907,6 +907,15 @@ private:
     int setPage = SetAudio, setBack = ModeNone, setLast = 0;
     AudioWait setAudioWait;
     bool setAsk = false;                             // « Apply? » 7 YES / 8 NO en fermant
+    // A5b : MIDI page 1 (ports) / 2 (groupes) ; curseur des entrees ; groupe touche (5 +APP, 6 DRUMS) ; COLOR A-H / A2-H2
+    int setMidiPage = 0, setMidiInSel = 0, setMidiGroup = 0, setColorBank = 0, setColorGroup = 0;
+    QStringList settingsMidiInputs() const;
+    void settingsToggleInput();
+    int settingsGroupOf (int knob) const;
+    void settingsColorsChanged();
+    static QColor settingsNiColor (int i);           // les 16 couleurs de la Maschine
+    QString settingsValue (int knob) const;
+    void midiChannelPressed();                       // A5b : MIDI CHANNEL : la page MIDI (2e appui : fermer)
     static bool settingsTabReady (int page);
     void settingsPressed();
     void settingsClose (bool force = false);

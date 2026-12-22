@@ -1,5 +1,5 @@
 // A5a (22/12) : reglages sur la Maschine. SETTINGS ouvre (2e appui ou 8 BACK : ferme) ; Shift + SETTINGS : la
-// fenetre de l'ordinateur (teste dans a1_test). Onglets 1 AUDIO, 3 HARDWARE (MIDI et COLOR : A5b). AUDIO : Output,
+// fenetre de l'ordinateur (teste dans a1_test). Onglets 1 AUDIO, 3 HARDWARE (MIDI et COLOR : a5b_test). AUDIO : Output,
 // Input, Sample rate, Buffer en attente jusqu'a 7 APPLY ; en fermant : « Apply? » 7 YES / 8 NO ; FX tails, Loops,
 // Mute / Solo (choix du 22/12) tout de suite. HARDWARE : tout de suite. Les pads jouent pendant les reglages.
 #include "harness.h"
@@ -110,7 +110,8 @@ FT_TEST_MAIN ("a5a_test", {
     ft::press (*w, "screen_3");
     ft::check (w->setPage == MainWindow::SetHardware, "onglet HARDWARE");
     ft::press (*w, "screen_2");
-    ft::check (w->setPage == MainWindow::SetHardware, "MIDI : pas encore (A5b), rien ne change");
+    ft::check (w->setPage == MainWindow::SetMidi, "bouton 2 : MIDI (A5b)");
+    ft::press (*w, "screen_3");
     const auto hw = [&] { return w->maschine->hardware(); };
     w->maschine->setHardware ({ 0.5, 1, 1 });        // depart connu : Soft, 1, Normal
     w->knobAcc.fill (0);
