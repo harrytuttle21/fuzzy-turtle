@@ -29,7 +29,7 @@ qt_add_executable(fuzzy-daw-pulses MACOSX_BUNDLE
     src/mw_preferences.cpp src/mw_project.cpp src/mw_maschine.cpp src/mw_maschine_modes.cpp src/mw_maschine_file.cpp src/mw_missing.cpp src/mw_plugins.cpp src/mw_notes.cpp src/mw_maschine_mixer.cpp src/mw_maschine_grid.cpp src/mw_maschine_tracker.cpp src/mw_maschine_fx.cpp src/mw_maschine_scenefx.cpp src/mw_maschine_meters.cpp src/mw_maschine_browser.cpp src/mw_maschine_plugin.cpp src/mw_maschine_params.cpp src/mw_maschine_keys.cpp src/mw_maschine_settings.cpp src/mw_drums.cpp src/mw_drum_styles.cpp src/mw_drum_roles.cpp src/mw_drum_kits.cpp src/mw_drum_files.cpp src/mw_pc_pads.cpp src/mw_help.cpp src/mw_keyboard.cpp
     src/mw_piano_roll.cpp src/mw_sounds.cpp src/mw_tracker.cpp src/mw_scenes_song.cpp src/mw_arp.cpp
     src/engine_link.cpp src/engine_link.h
-    src/plugins.cpp src/plugins.h src/crash_report.cpp src/crash_report.h
+    src/plugins.cpp src/plugins.h src/crash_report.cpp src/crash_report.h src/plugin_tester.cpp src/plugin_tester.h
     src/maschine_link.cpp src/maschine_link.h
     src/transport.cpp src/transport.h
     src/pad_grid.cpp src/pad_grid.h

@@ -1,6 +1,7 @@
 // Fuzzy John DAW Pulses — fenetre principale : Preferences (General, Layout, Colors, Keys, MIDI, Hardware, Plugins), theme, MIDI.
 // Partie de MainWindow (etape O3 : main_window.cpp decoupe par themes). Licence : GPLv3.
 #include "main_window_local.h"
+#include "plugin_tester.h"
 
 void MainWindow::openSettings (int page)
 {
@@ -1176,9 +1177,12 @@ QWidget* MainWindow::prefPlugins()
             const int plays = plugins::playCrashCount (p.name);   // 3b : plantages en jeu (rapports de macOS)
             if (plays > 0)
                 marks << QString::fromUtf8 ("⚠ ") + tr ("Crashed the audio engine %n time(s), last %1", nullptr, plays).arg (plugins::playCrashDate (p.name));
+            const QString test = plugins::testText (p);   // P1a : dernier essai
+            if (! test.isEmpty())
+                marks << test;
             auto* item = new QTreeWidgetItem ({ p.name, p.format == "AudioUnit" ? "AU" : p.format, p.maker,
                                                 p.instrument ? tr ("Instrument") : tr ("Effect"), marks.join (" — ") });
-            if (! loadCrash.isEmpty() || plays > 0)
+            if (! loadCrash.isEmpty() || plays > 0 || test.startsWith (QString::fromUtf8 ("⚠")))
                 item->setData (0, Qt::UserRole + 2, p.name);   // « Clear Warning » (3b : les deux)
             item->setFlags (item->flags() | Qt::ItemIsUserCheckable);
             item->setCheckState (0, off.contains (p.key()) ? Qt::Unchecked : Qt::Checked);
@@ -1261,7 +1265,7 @@ QWidget* MainWindow::prefPlugins()
     // RC5e3 : efface le ⚠ « Crashed while loading » (simple avertissement : le plugin se charge quand meme)
     auto* clearWarning = new QPushButton (tr ("Clear Warning"));
     clearWarning->setObjectName ("clearLoadWarning");
-    clearWarning->setToolTip (tr ("Choose a plugin marked \342\232\240 (crashed while loading or while playing): the warning goes away"));
+    clearWarning->setToolTip (tr ("Choose a plugin marked \342\232\240 (crashed while loading, while playing or in a test): the warning goes away"));
     clearWarning->setEnabled (false);
     checkRow->addWidget (clearWarning);
     const auto warnedName = [list]
@@ -1275,6 +1279,9 @@ QWidget* MainWindow::prefPlugins()
         if (name.isEmpty())
             return;
         plugins::forgetLoadCrash (name);
+        for (const auto& p : plugins::load())        // P1a : l'essai rate aussi
+            if (p.name == name && plugins::testResult (p.key()).state != "ok")
+                plugins::forgetTestResult (p.key());
         fill();
         clearWarning->setEnabled (false);
     });
@@ -1285,6 +1292,55 @@ QWidget* MainWindow::prefPlugins()
         return chosen.isEmpty() ? QString() : chosen.first()->data (0, Qt::UserRole + 1).toString();
     };
     mcol->addLayout (checkRow);
+    // P1a (choix 1b) : essai des plugins, dans un processus a part
+    auto* testRow = new QHBoxLayout;
+    auto* testOne = new QPushButton (tr ("Test Plugin"));
+    testOne->setObjectName ("testPlugin");
+    testOne->setToolTip (tr ("Opens, plays and closes the chosen plugin several times, in a separate program without sound (about 1 minute)"));
+    testOne->setEnabled (false);
+    auto* testAll = new QPushButton (tr ("Test Project Plugins"));
+    testAll->setObjectName ("testProjectPlugins");
+    testAll->setToolTip (tr ("The same test for each plugin of the open project, with its saved settings"));
+    auto* testStop = new QPushButton (tr ("Stop"));
+    testStop->setObjectName ("stopPluginTest");
+    testStop->setEnabled (false);
+    auto* testStatus = new QLabel (pluginTester ? pluginTester->lastText() : QString());
+    testStatus->setObjectName ("hint");
+    testStatus->setWordWrap (true);
+    testRow->addWidget (testOne);
+    testRow->addWidget (testAll);
+    testRow->addWidget (testStop);
+    testRow->addWidget (testStatus, 1);
+    mcol->addLayout (testRow);
+    const auto chosenKey = [list]
+    {
+        const auto chosen = list->selectedItems();
+        return chosen.isEmpty() ? QString() : chosen.first()->data (0, Qt::UserRole).toString();
+    };
+    if (! pluginTester)
+        pluginTester = new PluginTester (this);
+    const auto testButtons = [this, testOne, testAll, testStop, chosenKey]
+    {
+        const bool busy = pluginTester->running();
+        testOne->setEnabled (! busy && ! chosenKey().isEmpty());
+        testAll->setEnabled (! busy);
+        testStop->setEnabled (busy);
+    };
+    testButtons();
+    connect (list, &QTreeWidget::itemSelectionChanged, page, testButtons);
+    connect (testOne, &QPushButton::clicked, page, [this, chosenKey, testButtons] { testPlugin (chosenKey()); testButtons(); });
+    connect (testAll, &QPushButton::clicked, page, [this, testButtons] { testProjectPlugins(); testButtons(); });
+    connect (testStop, &QPushButton::clicked, page, [this] { pluginTester->stop(); });
+    connect (pluginTester, &PluginTester::progress, page, [testStatus, testButtons] (const QString& t) { testStatus->setText (t); testButtons(); });
+    connect (pluginTester, &PluginTester::tested, page, [fill, list, chosenKey]   // la ligne choisie reste choisie
+    {
+        const QString key = chosenKey();
+        fill();
+        for (int i = 0; i < list->topLevelItemCount(); ++i)
+            if (! key.isEmpty() && list->topLevelItem (i)->data (0, Qt::UserRole).toString() == key)
+                list->topLevelItem (i)->setSelected (true);
+    });
+    connect (pluginTester, &PluginTester::finished, page, [testButtons] (const QString&) { testButtons(); });
     auto* useVst3 = new QCheckBox (tr ("Use VST3 plugins"));
     auto* useAu = new QCheckBox (tr ("Use Audio Units (Mac)"));
     useVst3->setChecked (plugins::formatOn ("VST3"));

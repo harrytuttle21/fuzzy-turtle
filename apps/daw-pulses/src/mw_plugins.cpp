@@ -2,6 +2,7 @@
 // Le meme plugin est cherche ailleurs sur l'ordinateur ; ses reglages ne se perdent pas a l'enregistrement.
 // Licence : GPLv3.
 #include "main_window_local.h"
+#include "plugin_tester.h"
 
 #include <QSaveFile>
 
@@ -117,4 +118,57 @@ void MainWindow::keepOldFormat (const PluginFile& file, const QString& target)
         return;
     otherFormat.remove (file.from);
     otherFormat.insert (target, path);               // Save As ensuite : il est copie aussi
+}
+
+// --- P1a (22/12) : essai des plugins (Settings > Plugins > Manager ; plugin_tester.h) ------------------
+bool MainWindow::canTestPlugins()
+{
+    if (! transport->playing())
+        return true;
+    QMessageBox::information (this, tr ("Test Plugins"), tr ("Stop the playback first: the test uses the processor."));
+    return false;
+}
+
+void MainWindow::testPlugin (const QString& key)
+{
+    if (! canTestPlugins())
+        return;
+    for (const auto& p : plugins::load())
+        if (p.key() == key)
+        {
+            const QString file = plugins::newSound (p);
+            if (! file.isEmpty())
+                pluginTester->start ({ { key, p.name, p.version, file, true } });
+            return;
+        }
+}
+
+void MainWindow::testProjectPlugins()
+{
+    if (! canTestPlugins())
+        return;
+    // Un essai par plugin, meme s'il sert sur plusieurs pads : avec son plus gros fichier (le plus de reglages)
+    QMap<QString, PluginTester::Item> found;
+    const auto add = [&found] (const QString& path)
+    {
+        if (! plugins::isPluginSound (path))
+            return;
+        const plugins::Info info = plugins::infoOf (path);
+        if (info.name.isEmpty())
+            return;
+        auto& item = found[info.key()];
+        if (item.soundFile.isEmpty() || QFileInfo (path).size() > QFileInfo (item.soundFile).size())
+            item = { info.key(), info.name, info.version, path, false };
+    };
+    for (const QString& s : state.samples)
+        add (s);
+    for (const auto& chain : state.fxPath)
+        for (const QString& f : chain)
+            add (f);
+    if (found.isEmpty())
+    {
+        QMessageBox::information (this, tr ("Test Plugins"), tr ("The open project has no plugin."));
+        return;
+    }
+    pluginTester->start (found.values());
 }

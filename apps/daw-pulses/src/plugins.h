@@ -64,5 +64,13 @@ void forgetLoadCrash (const QString& name);        // (3b : efface aussi les pla
 void markPlayCrash (const QString& name);
 int playCrashCount (const QString& name);          // 0 : jamais
 QString playCrashDate (const QString& name);       // date du dernier
+// --- P1a (22/12) : resultat du dernier essai (Test Plugin), par plugin (key) : QSettings plugins/tests
+struct TestResult { QString state, date, version, detail; };   // state : ok, early (plante si on le ferme trop tot), crash, hang, fail, ""
+                                                   // (jamais) ; detail : « action;age » (early : + « ;bon a partir de ») ou l'erreur
+TestResult testResult (const QString& key);
+void setTestResult (const QString& key, const QString& state, const QString& version, const QString& detail);
+void forgetTestResult (const QString& key);
+QString testStepText (const QString& step, const QString& age);   // « while closing, after 5 s »
+QString testText (const Info& plugin);             // la colonne Status ("" : jamais essaye)
 inline bool isPluginSound (const QString& path) { return path.endsWith (".fzplugin", Qt::CaseInsensitive); }
 }

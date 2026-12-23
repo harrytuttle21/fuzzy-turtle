@@ -1,4 +1,5 @@
 // Fuzzy John DAW Pulses — fenetre principale (squelette Qt). Licence : GPLv3.
+#include "plugin_tester.h"
 #include "main_window_local.h"
 #include "dock_title_bar.h"
 
@@ -588,6 +589,8 @@ void MainWindow::connectTransport()
     });
     connect (transport, &Transport::playingChanged, this, [this] (bool on)
     {
+        if (on && pluginTester)                      // P1a : l'essai d'un plugin prend du calcul : la lecture passe avant
+            pluginTester->stop();
         if (! on)
         {
             state.audition = -1;                     // fin de l'ecoute : tous les groupes rejouent

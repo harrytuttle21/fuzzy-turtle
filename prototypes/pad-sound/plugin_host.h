@@ -61,6 +61,7 @@ struct PluginSlot
     std::array<bool, 128> held {}, latched {};        // notes tenues (Loop SP : latched)
     float peak = 0;                                   // vumetre du son
     double rate = 0;
+    double born = juce::Time::getMillisecondCounterHiRes();   // P1a : heure d'ouverture
 };
 
 class PluginRack
@@ -290,37 +291,79 @@ public:
         }
     }
 
-    // La frequence de la carte son a change : chaque plugin est recree (son etat garde)
+    // P1a : le fil audio signale chaque bloc (impair : bloc en cours). enterBlock / leaveBlock : fil audio seulement.
+    // (la barriere : sur Apple Silicon, une lecture d'emplacement ne doit pas passer avant ce signal)
+    void enterBlock() { blockState.fetch_add (1); std::atomic_thread_fence (std::memory_order_seq_cst); }
+    void leaveBlock() { blockState.fetch_add (1); }
+    struct Block { PluginRack& r; explicit Block (PluginRack& rack) : r (rack) { r.enterBlock(); } ~Block() { r.leaveBlock(); } };
+
+    // P1a (choix 3a) : la frequence de la carte son a change. Chaque plugin est mis en pause, prepare a la nouvelle
+    // frequence, puis relance : la meme instance (avant : detruit et recree), donc ses reglages, ses sons charges et sa
+    // fenetre restent. Son silencieux pendant ce temps. Fil audio bloque dans un plugin : ancienne methode (recreer).
     void reprepare (double sampleRate, int maxBlock)
     {
+        std::vector<int> todo;
         for (int i = 0; i < kSlots; ++i)
+            if (const PluginSlot* s = owned[(size_t) i].get(); s != nullptr && s->plugin != nullptr && s->rate != sampleRate)
+                todo.push_back (i);
+        if (todo.empty())
+            return;
+        for (int i : todo)
+            slots[(size_t) i].store (nullptr);       // le prochain bloc ne les voit plus
+        std::atomic_thread_fence (std::memory_order_seq_cst);
+        if (! waitForAudio())
         {
-            PluginSlot* s = owned[(size_t) i].get();
-            if (s == nullptr || s->rate == sampleRate) continue;
-            const juce::File tmp = juce::File::createTempFile (".fzplugin");
-            const juce::File original = files[(size_t) i];
-            if (save (i, tmp))
-            {
-                juce::String name;
-                closeEditor (i);
-                load (i, tmp, sampleRate, maxBlock, name);
-            }
-            files[(size_t) i] = original;
-            tmp.deleteFile();
+            for (int i : todo)
+                recreate (i, sampleRate, maxBlock);
+            return;
+        }
+        for (int i : todo)
+        {
+            PluginSlot& s = *owned[(size_t) i];
+            note ("loading", i, s.description.name, files[(size_t) i]);   // s'il plante ici, l'appli saura lequel
+            s.plugin->releaseResources();
+            s.plugin->prepareToPlay (sampleRate, maxBlock);
+            s.buffer.setSize (std::max ({ 2, s.plugin->getTotalNumOutputChannels(), s.plugin->getTotalNumInputChannels() }), maxBlock);
+            s.rate = sampleRate;
+            s.offs = {};
+            s.held.fill (false);
+            s.latched.fill (false);
+            s.peak = 0;
+            s.midi.clear();                          // rien ne reste bloque : pedale, notes
+            s.midi.addEvent (juce::MidiMessage::controllerEvent (1, 64, 0), 0);
+            s.midi.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+            slots[(size_t) i].store (&s);
+            note ("done", i, s.description.name, files[(size_t) i]);
         }
     }
 
-    // Plugins remplaces depuis plus de 2 s : detruits (le moteur ne les lit plus)
+    // Plugins remplaces : detruits apres retireMs (le moteur ne les lit plus), mais jamais avant d'avoir ete ouverts
+    // closeDelayMs (P1a, choix 2a : 20 s ; variable FUZZY_PLUGIN_CLOSE_DELAY) : un plugin tout juste ouvert charge
+    // encore ses sons dans ses propres taches ; le detruire a ce moment-la peut faire planter le moteur.
+    int retireMs = 2000, closeDelayMs = 20000;
+    bool sayClosed = false;                          // une ligne dans le terminal a chaque plugin ferme
     void freeRetired()
     {
-        const auto now = juce::Time::getMillisecondCounter();
-        retired.erase (std::remove_if (retired.begin(), retired.end(), [now] (auto& r)
+        const double now = juce::Time::getMillisecondCounterHiRes();
+        for (size_t i = 0; i < retired.size();)
         {
-            if (now - r.second < 2000) return false;
-            if (r.first && r.first->plugin) r.first->plugin->releaseResources();
-            return true;
-        }), retired.end());
+            PluginSlot& s = *retired[i].first;
+            if (now - retired[i].second < retireMs || now - s.born < closeDelayMs)
+            {
+                ++i;
+                continue;
+            }
+            const auto gone = std::move (retired[i].first);
+            retired.erase (retired.begin() + (long) i);
+            if (sayClosed)
+            {
+                std::printf ("Plugin ferme : %s (ouvert depuis %.1f s)\n", s.description.name.toRawUTF8(), (now - s.born) / 1000.0);
+                std::fflush (stdout);                // avant : s'il plante en se fermant, la derniere ligne dit lequel
+            }
+            if (gone->plugin) gone->plugin->releaseResources();
+        }
     }
+    int retiredCount() const { return (int) retired.size(); }
 
     // --- moteur audio -------------------------------------------------------------------
     // gateSamples > 0 : fin de note programmee ; 0 : attend noteOff ; < 0 : Loop SP (attend son /off)
@@ -639,11 +682,41 @@ private:
         return false;
     }
 
+    // P1a : le bloc en cours est fini (les suivants ne voient plus les emplacements vides). Faux : toujours pas apres 2 s
+    bool waitForAudio() const
+    {
+        const unsigned at = blockState.load();
+        if (at % 2 == 0)
+            return true;
+        for (int ms = 0; ms < 2000; ++ms)
+        {
+            if (blockState.load() != at)
+                return true;
+            juce::Thread::sleep (1);
+        }
+        return false;
+    }
+
+    // L'ancienne methode : une nouvelle instance avec les memes reglages
+    void recreate (int i, double sampleRate, int maxBlock)
+    {
+        const juce::File tmp = juce::File::createTempFile (".fzplugin");
+        const juce::File original = files[(size_t) i];
+        if (save (i, tmp))
+        {
+            juce::String name;
+            closeEditor (i);
+            load (i, tmp, sampleRate, maxBlock, name);
+        }
+        files[(size_t) i] = original;
+        tmp.deleteFile();
+    }
+
     void swap (int slot, std::unique_ptr<PluginSlot> made)
     {
         auto& own = owned[(size_t) slot];
         slots[(size_t) slot].store (made.get(), std::memory_order_release);
-        if (own) retired.push_back ({ std::move (own), juce::Time::getMillisecondCounter() });
+        if (own) retired.push_back ({ std::move (own), juce::Time::getMillisecondCounterHiRes() });
         own = std::move (made);
     }
 
@@ -660,7 +733,8 @@ private:
     std::array<int, kSlots> tailLeft {};                 // echantillons de queue qui restent (0 = aucune)
     std::array<int, kSlots> tailQuiet {};                // echantillons de silence d'affilee
     std::vector<float> tailL = std::vector<float> (8192), tailR = std::vector<float> (8192);
-    std::vector<std::pair<std::unique_ptr<PluginSlot>, juce::uint32>> retired;
+    std::vector<std::pair<std::unique_ptr<PluginSlot>, double>> retired;   // et l'heure du remplacement (ms)
+    std::atomic<unsigned> blockState { 0 };              // P1a : impair = le fil audio est dans un bloc
     bool madeForeground = false;
 };
 

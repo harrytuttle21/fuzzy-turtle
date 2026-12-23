@@ -148,6 +148,11 @@ private:
     // Plugins VST3 / AU (V5a) : un instrument plugin par son
     void loadPluginDialog (int pad);
     QWidget* prefPlugins();
+    // P1a (22/12) : essai des plugins dans un processus a part ; arrete par Play
+    class PluginTester* pluginTester = nullptr;
+    void testPlugin (const QString& key);            // un plugin de la liste, sans reglages
+    void testProjectPlugins();                       // chacun de ceux du projet, avec ses reglages (le plus gros fichier)
+    bool canTestPlugins();                           // faux (et un message) : lecture en cours
     // done (erreur) : "" = la recherche est allee au bout
     void scanPlugins (std::function<void (const QString&)> progress, std::function<void (const QString&)> done);
     // RC4b2 : plugins dont les reglages n'ont pas pu etre enregistres : une fenetre avec leur nom, place et raison

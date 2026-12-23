@@ -255,6 +255,52 @@ QString playCrashDate (const QString& name)
     return QSettings().value ("plugins/badPlays").toMap().value (name).toString().section (';', 1);
 }
 
+// --- P1a : essai des plugins (Settings > Plugins > Manager) ------------------------------------------
+TestResult testResult (const QString& key)
+{
+    const QStringList f = QSettings().value ("plugins/tests").toMap().value (key).toStringList();
+    return { f.value (0), f.value (1), f.value (2), f.value (3) };
+}
+
+void setTestResult (const QString& key, const QString& state, const QString& version, const QString& detail)
+{
+    QVariantMap all = QSettings().value ("plugins/tests").toMap();
+    all.insert (key, QStringList { state, QDateTime::currentDateTime().toString ("dd/MM/yyyy HH:mm"), version, detail });
+    QSettings().setValue ("plugins/tests", all);
+}
+
+void forgetTestResult (const QString& key)
+{
+    QVariantMap all = QSettings().value ("plugins/tests").toMap();
+    all.remove (key);
+    QSettings().setValue ("plugins/tests", all);
+}
+
+QString testStepText (const QString& step, const QString& age)
+{
+    const QString what = step == "open" ? QObject::tr ("opening") : step == "play" ? QObject::tr ("playing")
+                       : step == "rate" ? QObject::tr ("changing the sample rate") : step == "close" ? QObject::tr ("closing")
+                       : step == "after" ? QObject::tr ("just closed") : step == "replace" ? QObject::tr ("replacing it quickly") : step;
+    return age.isEmpty() || (step != "close" && step != "after") ? what : QObject::tr ("%1, after %2 s open").arg (what, age);
+}
+
+QString testText (const Info& plugin)
+{
+    const TestResult r = testResult (plugin.key());
+    if (r.state.isEmpty())
+        return {};
+    const QString when = r.date + (r.version == plugin.version ? QString() : ", " + QObject::tr ("older version"));
+    const QString step = testStepText (r.detail.section (';', 0, 0), r.detail.section (';', 1));
+    if (r.state == "ok")
+        return QString::fromUtf8 ("✓ ") + QObject::tr ("Test OK (%1)").arg (when);
+    if (r.state == "early")                          // sans danger dans le moteur : il attend (closeDelayMs)
+        return QString::fromUtf8 ("✓ ") + QObject::tr ("Test OK when open for %1 s or more, crashes when closed earlier (%2)")
+                                              .arg (r.detail.section (';', 2), when);
+    return QString::fromUtf8 ("⚠ ") + (r.state == "crash" ? QObject::tr ("Test: crashed (%1) (%2)").arg (step, when)
+                                       : r.state == "hang" ? QObject::tr ("Test: no answer (%1) (%2)").arg (step, when)
+                                                           : QObject::tr ("Test: did not open: %1 (%2)").arg (r.detail, when));
+}
+
 // --- RC4b3 : plugins qui ne s'ouvrent pas ------------------------------------------------------------
 bool forgetCrash (const QString& id)
 {

@@ -68,6 +68,9 @@ Maschine et les memes ports. Quitte l'un avant de lancer l'autre.
 Options : `--no-maschine` (ne pas ouvrir la Maschine), `--no-engine` (pas de moteur audio),
 `--screenshot FICHIER` (image de la fenetre, pour les tests). Variable `FUZZY_ENGINE` : chemin
 d'un autre moteur audio.
+Variable `FUZZY_PLUGIN_CLOSE_DELAY` (2 a 120, 20 par defaut) : un plugin remplace n'est ferme que s'il est ouvert depuis au
+moins ce nombre de secondes ; le moteur ecrit une ligne dans le terminal a chaque plugin ferme.
+Essai d'un plugin dans le terminal : `fuzzy_pad_sound --test-plugin son.fzplugin [--test-ages 5,10,20]`.
 
 ## Organisation du code
 

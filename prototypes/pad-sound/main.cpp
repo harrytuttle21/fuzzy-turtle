@@ -30,7 +30,8 @@
 
 #include "midi_bridge.h"
 #include "fuzzy/instrument_format.h"   // SFZ / Decent Sampler (29/11) ; libs/fuzzy-core (O1)
-#include "plugin_host.h"         // plugins VST3 / AU (V5a)
+#include "plugin_host.h"
+#include "plugin_bench.h"         // plugins VST3 / AU (V5a)
 
 #include <array>
 #include <atomic>
@@ -906,6 +907,7 @@ public:
                                            float* const* out, int numOut, int numSamples,
                                            const juce::AudioIODeviceCallbackContext&) override
     {
+        const PluginRack::Block block (rack);        // P1a : le fil principal sait quand ce bloc est fini
         PadEvent e;
         while (queue.pop (e))
         {
@@ -1946,6 +1948,8 @@ int main (int argc, char* argv[])
     juce::String wantedOutput;               // --output "nom" : sortie audio imposee
     juce::String scanFile;                   // --scan-plugins liste.xml : chercher les plugins puis quitter
     juce::String scanFormats, scanPaths;     // --plugin-formats VST3,AudioUnit ; --plugin-paths "a;b"
+    juce::String benchAges;                  // --test-ages 5,10,20
+    juce::String benchFile;                  // P1a : --test-plugin son.fzplugin : essai d'un plugin puis quitter
     juce::String crashNote;                  // RC5e3 : --crash-note fichier : plugin en cours de chargement
     constexpr int kOscPort = 57390;   // port de test des prototypes (hors plage 57300-57306 des apps)
     for (int i = 1; i < argc; ++i)
@@ -1958,6 +1962,8 @@ int main (int argc, char* argv[])
         else if (arg == "--scan-plugins" && i + 1 < argc) scanFile = argv[++i];
         else if (arg == "--plugin-formats" && i + 1 < argc) scanFormats = argv[++i];
         else if (arg == "--plugin-paths" && i + 1 < argc) scanPaths = argv[++i];
+        else if (arg == "--test-plugin" && i + 1 < argc) benchFile = argv[++i];
+        else if (arg == "--test-ages" && i + 1 < argc) benchAges = argv[++i];
         else if (arg == "--crash-note" && i + 1 < argc) crashNote = argv[++i];   // RC5e3
     }
 
@@ -1970,6 +1976,24 @@ int main (int argc, char* argv[])
         const int code = scanPlugins (juce::File (scanFile), scanFormats, scanPaths);
         std::fflush (stdout);
         std::_Exit (code);
+    }
+
+    if (benchFile.isNotEmpty())                      // P1a : banc d'essai (plugin_bench.h)
+    {
+        const auto say = [] (const juce::String& t) { std::puts (t.toRawUTF8()); std::fflush (stdout); };
+        auto* rack = new PluginRack;                 // jamais detruit : sortie immediate
+        PluginBench bench { *rack, juce::File::getCurrentWorkingDirectory().getChildFile (benchFile) };
+        bench.say = say;
+        if (benchAges.isNotEmpty())
+        {
+            bench.quickReplace = false;
+            bench.ages.clear();
+            for (const auto& a : juce::StringArray::fromTokens (benchAges, ",", ""))
+                bench.ages.push_back (juce::jlimit (1, 120, a.getIntValue()));
+        }
+        const auto error = bench.run();
+        say (error.isEmpty() ? juce::String ("PASS") : "FAIL " + error.replaceCharacters ("\r\n", "  "));
+        std::_Exit (error.isEmpty() ? 0 : 2);
     }
 
     if (hid_init() != 0) { std::puts ("hidapi : initialisation impossible"); return 1; }
@@ -1988,6 +2012,10 @@ int main (int argc, char* argv[])
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();                  // WAV, AIFF, FLAC, Ogg, MP3 (+ formats du Mac : M4A, AAC)
     PluginRack rack;                                 // sons plugins VST3 / AU
+    rack.sayClosed = true;                           // P1a : un plugin ferme : une ligne dans le terminal
+    if (const auto delay = juce::SystemStats::getEnvironmentVariable ("FUZZY_PLUGIN_CLOSE_DELAY", {}).trim(); delay.isNotEmpty())
+        rack.closeDelayMs = 1000 * juce::jlimit (2, 120, delay.getIntValue());
+    std::printf ("Plugins : ouverts depuis au moins %d s avant d'etre fermes\n", rack.closeDelayMs / 1000);
     if (crashNote.isNotEmpty())                      // RC5e3 : nouveau depart, le fichier repart de zero
     {
         rack.loadingNote = juce::File (crashNote);
@@ -2268,7 +2296,7 @@ int main (int argc, char* argv[])
         bank.freeRetired ([&] (const Sample* smp) { return engine.uses (smp); });   // anciens instruments
         clips.freeRetired();                             // V6b : blocs remplaces il y a plus de 3 s
         rack.freeRetired();
-        if (engine.sampleRate != pluginRate)              // nouvelle frequence : plugins recrees
+        if (engine.sampleRate != pluginRate)              // nouvelle frequence : plugins prepares de nouveau (P1a)
         {
             pluginRate = engine.sampleRate;
             rack.reprepare (pluginRate, std::max (4096, engine.bufferSize));
