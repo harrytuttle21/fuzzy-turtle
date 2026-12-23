@@ -180,7 +180,7 @@ QWidget* MainWindow::buildDrums()
     col->addWidget (drumsView, 1);
     auto* hint = new QLabel (tr ("Click: step on / off.  Shift + click: accent.  Drag: select, then %1+C / %1+V, Delete.  "
                                  "The chosen group is the drum machine.  Maschine: MACRO.")
-#ifdef Q_OS_MAC
+#ifdef Q_OS_MACOS
                                  .arg ("Cmd"));
 #else
                                  .arg ("Ctrl"));

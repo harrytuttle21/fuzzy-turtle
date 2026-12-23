@@ -170,5 +170,7 @@ void MainWindow::testProjectPlugins()
         QMessageBox::information (this, tr ("Test Plugins"), tr ("The open project has no plugin."));
         return;
     }
+    if (! pluginTester)
+        pluginTester = new PluginTester (this);
     pluginTester->start (found.values());
 }

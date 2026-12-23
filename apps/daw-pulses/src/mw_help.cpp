@@ -43,6 +43,11 @@ QString MainWindow::howToText() const
         "<p><b>⛔ Crashed during scan</b>: Rescan skips this plugin. To test it again, choose it in "
         "<b>Settings &gt; Plugins &gt; Manager</b>, then press <b>Try Again</b>. If it crashes again, it stays off.</p>"
 
+        "<h3>See the plugins of a project</h3>"
+        "<p><b>View &gt; Project Plugins...</b>: every instrument and effect plugin of the open project, where it is used, and its status "
+        "(not on this computer, did not open, bypassed, last test). Open a line to see each place; double-click a place to go there. "
+        "<b>Copy List</b> copies it as text, for example to prepare another computer.</p>"
+
         "<h3>Check a plugin before a gig</h3>"
         "<ul><li><b>Settings &gt; Plugins &gt; Manager</b>: choose a plugin and press <b>Test Plugin</b>, or press <b>Test Project Plugins</b> to test "
         "every plugin of the open project with its saved settings (about 1 minute each).</li>"

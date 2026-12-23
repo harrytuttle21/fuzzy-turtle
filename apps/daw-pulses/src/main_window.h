@@ -153,6 +153,16 @@ private:
     void testPlugin (const QString& key);            // un plugin de la liste, sans reglages
     void testProjectPlugins();                       // chacun de ceux du projet, avec ses reglages (le plus gros fichier)
     bool canTestPlugins();                           // faux (et un message) : lecture en cours
+    // C4 (23/12) : View > Project Plugins : les plugins du projet et ou ils servent (mw_project_plugins.cpp)
+public:
+    struct PluginPlace { int slot; QString where, what, status; bool bad; };   // slot : comme enginePlace ; what : nom du pad
+    struct PluginUse { plugins::Info info; bool absent; QList<PluginPlace> places; };
+private:
+    QList<PluginUse> projectPlugins() const;
+    QString pluginUseStatus (const PluginUse& use) const;
+    QString projectPluginsText() const;              // Copy List
+    void goToPluginPlace (int slot);
+    void showProjectPlugins();
     // done (erreur) : "" = la recherche est allee au bout
     void scanPlugins (std::function<void (const QString&)> progress, std::function<void (const QString&)> done);
     // RC4b2 : plugins dont les reglages n'ont pas pu etre enregistres : une fenetre avec leur nom, place et raison

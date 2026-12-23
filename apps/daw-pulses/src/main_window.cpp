@@ -2718,6 +2718,7 @@ void MainWindow::buildViewMenu (QMenu* menu)
     keysAction->setShortcut (QKeySequence ("Ctrl+K"));
     auto* soundAction = menu->addAction (tr ("Sound"), this, [this] { showLeftTab (4); });
     soundAction->setShortcut (QKeySequence ("Ctrl+U"));
+    menu->addAction (tr ("Project Plugins..."), this, [this] { showProjectPlugins(); });   // C4 (choix 1a)
     // Les onglets du haut dans l'ordre : Cmd+Option+1 a 9 (Drums : 9)
     {
         auto* tabs = menu->addMenu (tr ("Go to Tab"));

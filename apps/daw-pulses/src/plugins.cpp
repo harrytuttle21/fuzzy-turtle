@@ -482,7 +482,7 @@ QStringList extraPaths() { return QSettings().value ("plugins/paths").toStringLi
 
 QStringList standardPaths()
 {
-#if defined(Q_OS_MAC)
+#if defined(Q_OS_MACOS)
     return { "/Library/Audio/Plug-Ins/VST3", QDir::homePath() + "/Library/Audio/Plug-Ins/VST3",
              "/Library/Audio/Plug-Ins/Components (Audio Units)", QDir::homePath() + "/Library/Audio/Plug-Ins/Components (Audio Units)" };
 #elif defined(Q_OS_WIN)
