@@ -38,6 +38,7 @@
 #include "fuzzy/instrument_format.h"   // SFZ / Decent Sampler (29/11) ; libs/fuzzy-core (O1)
 #include "plugin_host.h"
 #include "plugin_bench.h"         // plugins VST3 / AU (V5a)
+#include "process_bench.h"        // P3a : un processus par plugin (mesure)
 
 #include <array>
 #include <atomic>
@@ -1990,6 +1991,10 @@ int main (int argc, char* argv[])
     juce::String scanFormats, scanPaths;     // --plugin-formats VST3,AudioUnit ; --plugin-paths "a;b"
     juce::String benchAges;                  // --test-ages 5,10,20
     juce::String benchFile;                  // P1a : --test-plugin son.fzplugin : essai d'un plugin puis quitter
+    bool processTest = false;                // P3a : --test-processes : mesure « un processus par plugin » puis quitter
+    double processRate = 48000;              // --rate 44100 (pour cette mesure)
+    juce::StringArray processFiles;          // --files a.fzplugin b.fzplugin ... (tout le reste)
+    juce::String helperName;                 // P3 : --plugin-host nom [fichiers...] : assistant (process_bench.h)
     juce::String crashNote;                  // RC5e3 : --crash-note fichier : plugin en cours de chargement
     constexpr int kOscPort = 57390;   // port de test des prototypes (hors plage 57300-57306 des apps)
     for (int i = 1; i < argc; ++i)
@@ -2004,11 +2009,38 @@ int main (int argc, char* argv[])
         else if (arg == "--plugin-paths" && i + 1 < argc) scanPaths = argv[++i];
         else if (arg == "--test-plugin" && i + 1 < argc) benchFile = argv[++i];
         else if (arg == "--test-ages" && i + 1 < argc) benchAges = argv[++i];
+        else if (arg == "--test-processes") processTest = true;
+        else if (arg == "--rate" && i + 1 < argc) processRate = juce::jlimit (22050.0, 192000.0, juce::String (argv[++i]).getDoubleValue());
+        else if (arg == "--plugin-host" && i + 1 < argc)
+        {
+            helperName = argv[++i];
+            while (++i < argc) processFiles.add (juce::String::fromUTF8 (argv[i]));
+        }
+        else if (arg == "--files")
+            while (++i < argc) processFiles.add (juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (argv[i])).getFullPathName());
         else if (arg == "--crash-note" && i + 1 < argc) crashNote = argv[++i];   // RC5e3
     }
 
     std::signal (SIGINT, [] (int) { gRunning.store (false); });
     juce::ScopedJuceInitialiser_GUI juceInit;
+    if (helperName.isNotEmpty())                     // P3 : assistant : ne revient pas
+    {
+        stayAwake();
+        runHelper (helperName, processFiles);
+    }
+    if (processTest)                                 // P3a : la mesure
+    {
+        stayAwake();
+        const auto say = [] (const juce::String& t) { std::puts (t.toRawUTF8()); std::fflush (stdout); };
+        ProcessBench bench;
+        bench.files = processFiles;
+        bench.frames = juce::jlimit (32, 4096, wantedBuffer);
+        bench.rate = processRate;
+        bench.say = say;
+        const bool ok = bench.run();
+        say (ok ? "PASS" : "FAIL");
+        std::_Exit (ok ? 0 : 2);
+    }
     if (scanFile.isNotEmpty())
     {
         // Sortie immediate : certains plugins (HALion Sonic / licence Steinberg...) plantent en

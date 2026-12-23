@@ -597,6 +597,8 @@ void MainWindow::connectTransport()
         }
         if (on && pluginTester)                      // P1a : l'essai d'un plugin prend du calcul : la lecture passe avant
             pluginTester->stop();
+        if (on)
+            stopProcessTest (tr ("Test stopped: the playback started."));   // P3a
         if (! on)
         {
             state.audition = -1;                     // fin de l'ecoute : tous les groupes rejouent
@@ -862,6 +864,8 @@ bool MainWindow::cancelCountIn()
 MainWindow::~MainWindow()
 {
     qApp->removeEventFilter (this);
+    delete findChild<QDialog*> ("processTest");      // P3a : sa fermeture arrete l'essai (avant nos membres)
+    stopProcessTest ({});
     // V6c : le moteur, le transport et la Maschine sont des enfants de la fenetre : ils sont
     // detruits APRES nos membres. Le moteur, en s'arretant, emet « stopped », et le code qui
     // ecoute ce signal touchait alors des donnees deja detruites (trouve au detecteur memoire :

@@ -72,6 +72,9 @@ QString MainWindow::howToText() const
         "It is only information: the plugin is not turned off. <b>Test OK</b> means that nothing crashed during the test, not that it never will.</li>"
         "<li><b>Play</b> stops the test. Test again after an update of the plugin or of macOS.</li></ul>"
 
+        "<p><b>Test Separate Processes</b> (same page): a measurement for a future version where each plugin runs in its own process. "
+        "It opens the plugins of the project twice, without sound, and writes a report to copy. Nothing changes in the app.</p>"
+
         "<h3>Read a song at a glance (Songs tab, Columns)</h3>"
         "<ul><li><b>Columns</b>: one column per block, all the same width, with the names in full. <b>Timeline</b>: the blocks at their real length. Both show the same song.</li>"
         "<li><b>Drag the right edge</b> of a column to widen it (only on the screen: its length does not change; kept in the project). <b>Double-click</b> the edge: normal width. <b>Zoom H</b>: all the columns.</li>"

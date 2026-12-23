@@ -1326,6 +1326,14 @@ QWidget* MainWindow::prefPlugins()
     testRow->addWidget (testStop);
     testRow->addWidget (testStatus, 1);
     mcol->addLayout (testRow);
+    auto* processRow = new QHBoxLayout;              // P3a : mesure « un processus par plugin »
+    auto* separate = new QPushButton (tr ("Test Separate Processes..."));
+    separate->setObjectName ("testSeparate");
+    separate->setToolTip (tr ("Measures how this computer behaves with one process per plugin (time, late blocks, memory). Nothing changes in the app."));
+    connect (separate, &QPushButton::clicked, page, [this] { showProcessTest(); });
+    processRow->addWidget (separate);
+    processRow->addStretch (1);
+    mcol->addLayout (processRow);
     const auto chosenKey = [list]
     {
         const auto chosen = list->selectedItems();

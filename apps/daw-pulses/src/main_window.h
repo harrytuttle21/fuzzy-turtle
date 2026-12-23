@@ -151,6 +151,14 @@ private:
     // P1a (22/12) : essai des plugins dans un processus a part ; arrete par Play
     class PluginTester* pluginTester = nullptr;
     void testPlugin (const QString& key);            // un plugin de la liste, sans reglages
+    // P3a (mw_process_test.cpp) : mesure « un processus par plugin »
+    class QProcess* processTest = nullptr;
+    QString processReport, processStatus;
+    std::function<void()> processChanged = [] {};
+    QStringList projectPluginFiles() const;          // un fichier par plugin ouvert
+    void showProcessTest();
+    void startProcessTest();
+    void stopProcessTest (const QString& why);
     void testProjectPlugins();                       // chacun de ceux du projet, avec ses reglages (le plus gros fichier)
     bool canTestPlugins();                           // faux (et un message) : lecture en cours
     // C4 (23/12) : View > Project Plugins : les plugins du projet et ou ils servent (mw_project_plugins.cpp)
