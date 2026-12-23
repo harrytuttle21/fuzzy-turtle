@@ -72,6 +72,12 @@ QString MainWindow::howToText() const
         "It is only information: the plugin is not turned off. <b>Test OK</b> means that nothing crashed during the test, not that it never will.</li>"
         "<li><b>Play</b> stops the test. Test again after an update of the plugin or of macOS.</li></ul>"
 
+        "<h3>Read a song at a glance (Songs tab, Columns)</h3>"
+        "<ul><li><b>Columns</b>: one column per block, all the same width, with the names in full. <b>Timeline</b>: the blocks at their real length. Both show the same song.</li>"
+        "<li><b>Drag the right edge</b> of a column to widen it (only on the screen: its length does not change; kept in the project). <b>Double-click</b> the edge: normal width. <b>Zoom H</b>: all the columns.</li>"
+        "<li><b>Click the length</b> (\u00D74 \u00B7 8 bars) to change it. Click a cell to choose its pattern.</li>"
+        "<li>Groups without a pattern in the song are hidden, except the chosen one: <b>+ 1 empty group</b>, under the names, shows them.</li>"
+        "<li><b>Now / Next</b>: the band with the block that plays, the next one and the time. Stopped, it shows where PLAY will start.</li></ul>"
         "<h3>Write the chords and a reminder for the gig</h3>"
         "<p>Open the <b>Notes</b> tab. <b>Project</b>: the chords of each part, the important point (shown big) and free notes. "
         "<b>Scene</b> and <b>Pattern</b>: a reminder for the scene that plays, or the chosen pattern; it is copied with them.</p>"

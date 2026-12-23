@@ -543,6 +543,8 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
         QJsonObject eo { { "scene", e.scene }, { "repeats", e.repeats } };
         if (e.bars > 0)
             eo["bars"] = e.bars;
+        if (e.width != 1)                        // C5 : colonne etiree (vue Columns)
+            eo["width"] = e.width;
         arr.append (eo);
     }
     // (ecrits seulement s'ils servent : un ancien projet n'est pas « modifie » a l'ouverture)
@@ -584,6 +586,8 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 QJsonObject eo { { "scene", e.scene }, { "repeats", e.repeats } };
                 if (e.bars > 0)
                     eo["bars"] = e.bars;
+                if (e.width != 1)                        // C5 : colonne etiree (vue Columns)
+                    eo["width"] = e.width;
                 ea.append (eo);
             }
             list.append (QJsonObject { { "name", QString::fromStdString (sl.name) }, { "arrangement", ea }, { "arr_loop", sl.loop },
@@ -878,6 +882,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             continue;
         e.repeats = std::clamp (eo["repeats"].toDouble (1), 0.5, 16.0);
         e.bars = std::max (0.0, eo["bars"].toDouble (0));
+        e.width = std::clamp (eo["width"].toDouble (1), 0.4, 6.0);   // C5
         song.push_back (e);
     }
     sequencer.setSong (song);
@@ -918,6 +923,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
                     continue;
                 e.repeats = std::clamp (eo["repeats"].toDouble (1), 0.5, 16.0);
                 e.bars = std::max (0.0, eo["bars"].toDouble (0));
+                e.width = std::clamp (eo["width"].toDouble (1), 0.4, 6.0);   // C5
                 out.push_back (e);
             }
             return out;

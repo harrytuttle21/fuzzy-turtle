@@ -44,6 +44,7 @@ FT_TEST_MAIN ("song_width_test", {
     QDir().mkpath (home.path() + "/share");
     ft::FakeEngine fake;
     auto w = ft::makeWindow();
+    w->songShowColumns (false);                      // C5 : la vue Columns a son test (c5_columns_test)
     seq::Scene sc;
     sc.used = true;
     sc.name = "Un long nom";

@@ -144,7 +144,8 @@ struct SongEntry
     int scene = 0;
     double repeats = 1;
     double bars = 0;
-    bool operator== (const SongEntry& o) const { return scene == o.scene && repeats == o.repeats && bars == o.bars; }
+    double width = 1;                                // C5 : largeur de sa colonne (vue Columns ; 1 = normale) : affichage seul
+    bool operator== (const SongEntry& o) const { return scene == o.scene && repeats == o.repeats && bars == o.bars && width == o.width; }
 };
 // Couleur d'une scene : la sienne, sinon une teinte douce selon son numero
 inline QColor sceneColor (int index, int hue)

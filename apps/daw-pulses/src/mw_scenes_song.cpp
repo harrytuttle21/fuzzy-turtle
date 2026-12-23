@@ -768,6 +768,11 @@ QWidget* MainWindow::buildSong()
     stepBox->setFocusPolicy (Qt::NoFocus);
     head->addWidget (stepBox);
     head->addStretch();
+    // C5 : bandeau NOW / NEXT, puis la vue : Timeline (longueurs vraies) ou Columns (colonnes, noms lisibles)
+    auto* nowBtn = button (tr ("Now / Next"), tr ("Show the band with the block that plays, the next one and the time"), true);
+    head->addSpacing (8);
+    songTimelineBtn = button (tr ("Timeline"), tr ("Timeline: blocks drawn to their real length, ruler, exact lengths"), true);
+    songColumnsBtn = button (tr ("Columns"), tr ("Columns: one column per block, names in full. Drag the right edge of a column to widen it"), true);
     auto* foot = new QHBoxLayout;                    // en bas : l'aide, puis les zooms
     // Zoom H / V : un curseur chacun, comme dans le Piano Roll
     QSlider *zoomH = nullptr, *zoomV = nullptr;
@@ -803,6 +808,16 @@ QWidget* MainWindow::buildSong()
     col->addLayout (head);
     songView = new SongView (sequencer, state);
     songView->isPlaying = [this] { return transport->playing(); };
+    auto* banner = new SongBanner (sequencer, songView);   // C5
+    col->addWidget (banner);
+    const bool showBanner = QSettings().value ("song/nowNext", true).toBool();
+    banner->setVisible (showBanner);
+    nowBtn->setChecked (showBanner);
+    connect (nowBtn, &QPushButton::clicked, banner, [banner] (bool on)
+    {
+        banner->setVisible (on);
+        QSettings().setValue ("song/nowNext", on);
+    });
     // Liste des scenes, a gauche : on les glisse dans la timeline (double-clic = ajouter)
     struct SceneDragList : QListWidget
     {
@@ -890,8 +905,11 @@ QWidget* MainWindow::buildSong()
     songView->setLabelWidth (QSettings().value ("song/groupsWidth", SongView::kLabelDefault).toInt());
     connect (songView, &SongView::labelWidthChanged, this, [] (int px) { QSettings().setValue ("song/groupsWidth", px); });
     col->addWidget (songSplit, 1);
-    auto* hint = new QLabel (tr ("click a group cell = its pattern in the scene \u00B7 drag on the ruler = loop zone \u00B7 drag a block = move · drag its right edge = length · double-click = scene · "
-                                 "right-click = repeats, length, duplicate, delete · click the ruler = song cursor on a step (Shift = on a beat; Play starts there, Stop = pause) · 1 bar = 16 lines"));
+    const QString timelineHelp = tr ("click a group cell = its pattern in the scene \u00B7 drag on the ruler = loop zone \u00B7 drag a block = move · drag its right edge = length · double-click = scene · "
+                                 "right-click = repeats, length, duplicate, delete · click the ruler = song cursor on a step (Shift = on a beat; Play starts there, Stop = pause) · 1 bar = 16 lines");
+    const QString columnsHelp = tr ("click a cell = its pattern in the scene \u00B7 click the length (\u00D74, 8 bars) = change it \u00B7 drag the right edge of a column = its width on screen \u00B7 "
+                                    "double-click the edge = normal width \u00B7 drag a block = move \u00B7 double-click = scene \u00B7 right-click = all the choices \u00B7 drag on the ruler = loop zone");
+    auto* hint = new QLabel (timelineHelp);
     hint->setObjectName ("hint");
     registerHint (hint, "SONG");
     hint->setWordWrap (true);
@@ -922,12 +940,67 @@ QWidget* MainWindow::buildSong()
     connect (songView, &SongView::cellClicked, this, &MainWindow::songCellMenu);
     zoomH->setValue (songView->barWidth());
     zoomV->setValue (songView->laneHeight());
-    connect (zoomH, &QSlider::valueChanged, this, [this] (int v) { songView->setBarWidth (v); });
-    connect (zoomV, &QSlider::valueChanged, this, [this] (int v) { songView->setLaneHeight (v); });
-    connect (songView, &SongView::zoomChanged, this, [this, zoomH]
+    // C5 : les deux curseurs reglent la vue montree ; ceux de Columns sont gardes
+    connect (zoomH, &QSlider::valueChanged, this, [this] (int v)
     {
-        const QSignalBlocker block (zoomH);
-        zoomH->setValue (songView->barWidth());
+        if (! songView->columnsOn())
+            return songView->setBarWidth (v);
+        songView->setColumnWidth (v);
+        QSettings().setValue ("song/columnWidth", v);
+    });
+    connect (zoomV, &QSlider::valueChanged, this, [this] (int v)
+    {
+        if (! songView->columnsOn())
+            return songView->setLaneHeight (v);
+        songView->setColumnRows (v);
+        QSettings().setValue ("song/columnRows", v);
+    });
+    connect (songView, &SongView::zoomChanged, this, [this, zoomH, zoomV]
+    {
+        const QSignalBlocker block (zoomH), blockV (zoomV);
+        zoomV->setValue (songView->laneHeight());
+        zoomH->setValue (songView->columnsOn() ? songView->columnWidth() : songView->barWidth());
+        if (songView->columnsOn())
+            QSettings().setValue ("song/columnWidth", songView->columnWidth());
+    });
+    songShowColumns = [this, zoomH, zoomV, hint, stepBox, timelineHelp, columnsHelp] (bool on)
+    {
+        songView->setColumns (on);
+        {
+            const QSignalBlocker b1 (zoomH), b2 (zoomV);
+            zoomH->setRange (on ? SongView::kColMin : 16, 320);
+            zoomH->setValue (on ? songView->columnWidth() : songView->barWidth());
+            zoomV->setValue (songView->laneHeight());
+        }
+        zoomH->setToolTip (on ? tr ("Horizontal zoom: width of the columns (Cmd + wheel)") : tr ("Horizontal zoom: bar width (Cmd + wheel)"));
+        hint->setText (on ? columnsHelp : timelineHelp);
+        stepBox->setVisible (! on);                  // le pas sert a tirer la longueur, dans la Timeline
+        songTimelineBtn->setChecked (! on);
+        songColumnsBtn->setChecked (on);
+    };
+    songView->setColumnWidth (QSettings().value ("song/columnWidth", 110).toInt());
+    songView->setColumnRows (QSettings().value ("song/columnRows", 0).toInt());
+    songShowColumns (QSettings().value ("song/view", "columns").toString() == "columns");   // la derniere utilisee
+    for (auto* b : { songTimelineBtn, songColumnsBtn })
+        connect (b, &QPushButton::clicked, this, [this, b]
+        {
+            const bool on = b == songColumnsBtn;
+            songShowColumns (on);
+            QSettings().setValue ("song/view", on ? "columns" : "timeline");
+        });
+    connect (songView, &SongView::columnStretched, this, [this] (int i, double width)
+    {
+        songEdit (tr ("Column width"), [i, width] (std::vector<seq::SongEntry>& s)
+        {
+            if (i >= 0 && i < (int) s.size())
+                s[(size_t) i].width = width;
+        });
+    });
+    connect (songView, &SongView::lengthClicked, this, [this] (int i, const QPoint& at)
+    {
+        QMenu menu (this);
+        songLengthMenu (menu, i);
+        menu.exec (at);
     });
     // Songs : liste a jour, choisir, menu
     songsRefresh = [this, songList]
@@ -1142,34 +1215,7 @@ QWidget* MainWindow::buildSong()
         auto* t = menu.addAction (QString ("Block %1: S%2").arg (i + 1).arg (e.scene + 1));
         t->setEnabled (false);
         menu.addSeparator();
-        auto* reps = menu.addMenu (tr ("Repeats (length follows the scene)"));
-        for (double r : { 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0 })
-        {
-            auto* a = reps->addAction (QString::fromUtf8 ("×%1").arg (r));
-            a->setCheckable (true);
-            a->setChecked (e.bars <= 0 && e.repeats == r);
-            connect (a, &QAction::triggered, this, [this, i, r]
-            {
-                songEdit (tr ("Block repeats"), [i, r] (std::vector<seq::SongEntry>& s)
-                {
-                    s[(size_t) i].repeats = r;
-                    s[(size_t) i].bars = 0;          // longueur automatique
-                });
-            });
-        }
-        auto* lengths = menu.addMenu (tr ("Fixed length (bars)"));
-        for (double b : { 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 32.0 })
-        {
-            auto* a = lengths->addAction (QString ("%1").arg (b));
-            a->setCheckable (true);
-            a->setChecked (e.bars == b);
-            connect (a, &QAction::triggered, this, [this, i, b]
-            {
-                songEdit (tr ("Block length"), [i, b] (std::vector<seq::SongEntry>& s) { s[(size_t) i].bars = b; });
-            });
-        }
-        auto* autoLen = menu.addAction (tr ("Length auto (scene x repeats)"));
-        autoLen->setEnabled (e.bars > 0);
+        songLengthMenu (menu, i);
         menu.addSeparator();
         auto* change = menu.addAction (tr ("Change scene..."));
         auto* copyScene = menu.addAction (tr ("New scene from this one (copy)"));
@@ -1177,13 +1223,14 @@ QWidget* MainWindow::buildSong()
         sceneColorMenu (menu.addMenu (tr ("Scene S%1 color").arg (e.scene + 1)), e.scene);
         auto* before = menu.addAction (tr ("Insert a scene before..."));
         auto* dupA = menu.addAction (tr ("Duplicate"));
+        QAction* evenA = songView->columnsOn() ? menu.addAction (tr ("All columns: normal width")) : nullptr;   // C5
+        if (evenA)
+            evenA->setEnabled (std::any_of (song.begin(), song.end(), [] (const seq::SongEntry& x) { return x.width != 1; }));
         auto* play = menu.addAction (tr ("Play from here"));
         menu.addSeparator();
         auto* delA = menu.addAction (tr ("Delete"));
         auto* picked = menu.exec (at);
-        if (picked == autoLen)
-            songEdit (tr ("Block length"), [i] (std::vector<seq::SongEntry>& s) { s[(size_t) i].bars = 0; });
-        else if (picked == change)
+        if (picked == change)
             emit songView->chooseScene (i, at);
         else if (picked == renameScene)
         {
@@ -1215,6 +1262,12 @@ QWidget* MainWindow::buildSong()
             songSceneMenu (at, [this, i] (int scene) { addSongScene (scene, i); });
         else if (picked == dupA)
             songDuplicateBlocks();
+        else if (picked && picked == evenA)
+            songEdit (tr ("Column width"), [] (std::vector<seq::SongEntry>& s)
+            {
+                for (auto& x : s)
+                    x.width = 1;
+            });
         else if (picked == play)
         {
             sequencer.songStartFrom (i);
@@ -1227,6 +1280,47 @@ QWidget* MainWindow::buildSong()
     });
     connect (transport, &Transport::row, songView, [this] { songView->followPlayhead(); songView->update(); });
     return panel;
+}
+
+void MainWindow::songLengthMenu (QMenu& menu, int i)
+{
+    // Repetitions, longueur fixe ou automatique : clic droit sur un bloc, et clic sur sa duree (C5, vue Columns)
+    const auto song = sequencer.song();
+    if (i < 0 || i >= (int) song.size())
+        return;
+    const seq::SongEntry e = song[(size_t) i];
+    auto* reps = menu.addMenu (tr ("Repeats (length follows the scene)"));
+    for (double r : { 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0 })
+    {
+        auto* a = reps->addAction (QString::fromUtf8 ("×%1").arg (r));
+        a->setCheckable (true);
+        a->setChecked (e.bars <= 0 && e.repeats == r);
+        connect (a, &QAction::triggered, this, [this, i, r]
+        {
+            songEdit (tr ("Block repeats"), [i, r] (std::vector<seq::SongEntry>& s)
+            {
+                s[(size_t) i].repeats = r;
+                s[(size_t) i].bars = 0;          // longueur automatique
+            });
+        });
+    }
+    auto* lengths = menu.addMenu (tr ("Fixed length (bars)"));
+    for (double b : { 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 32.0 })
+    {
+        auto* a = lengths->addAction (QString ("%1").arg (b));
+        a->setCheckable (true);
+        a->setChecked (e.bars == b);
+        connect (a, &QAction::triggered, this, [this, i, b]
+        {
+            songEdit (tr ("Block length"), [i, b] (std::vector<seq::SongEntry>& s) { s[(size_t) i].bars = b; });
+        });
+    }
+    auto* autoLen = menu.addAction (tr ("Length auto (scene x repeats)"));
+    autoLen->setEnabled (e.bars > 0);
+    connect (autoLen, &QAction::triggered, this, [this, i]
+    {
+        songEdit (tr ("Block length"), [i] (std::vector<seq::SongEntry>& s) { s[(size_t) i].bars = 0; });
+    });
 }
 
 void MainWindow::songEdit (const QString& label, const std::function<void (std::vector<seq::SongEntry>&)>& change)
@@ -1280,6 +1374,7 @@ void MainWindow::addSongScene (int scene, int before)
         s.insert (s.begin() + at, e);
     });
     songView->selectOnly (at);
+    songView->reveal (at);                           // C5
     toast (QString ("SONG + S%1").arg (scene + 1));
 }
 
@@ -1375,6 +1470,7 @@ void MainWindow::arrangerKnob (int index, int delta)
     if (index == 0)
     {
         songView->selectOnly (std::clamp (sel + steps, 0, (int) song.size() - 1));
+        songView->reveal (songView->selected);       // C5
         toast (QString ("BLOCK %1  %2").arg (songView->selected + 1).arg (PatternBar::sceneLabel (sequencer, song[(size_t) songView->selected].scene)));
     }
     else if (index == 1)                             // scene suivante / precedente (faites seulement)
@@ -1655,6 +1751,7 @@ bool MainWindow::songKey (QKeyEvent* e)
             if (n > 0)
             {
                 songView->selectOnly (std::clamp (songView->selected + (e->key() == Qt::Key_Right ? 1 : -1), 0, n - 1));
+                songView->reveal (songView->selected);   // C5
                 emit songView->selectedChanged (songView->selected);
             }
             return true;

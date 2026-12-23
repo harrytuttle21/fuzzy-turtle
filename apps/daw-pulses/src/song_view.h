@@ -11,6 +11,8 @@
 // (cadre = partie visible), la regle des mesures (et le temps), une ligne SONG avec un bloc
 // par entree (scene x repetitions, ou longueur fixe), et une ligne par groupe qui montre le
 // pattern joue dans chaque bloc (M / S a gauche). Meme modele que le mode ARRANGER du pilote.
+// C5 : deuxieme facon de montrer le morceau, les COLONNES (lisibilite) : une colonne par bloc, toutes de la meme
+// largeur (ou etiree : bord droit de l'en-tete), noms centres, groupes vides caches. La largeur ne change pas la duree.
 // La vue ne modifie rien elle-meme : elle demande (signaux), la fenetre fait (et Cmd+Z).
 class SongView : public QWidget
 {
@@ -32,11 +34,31 @@ public:
     int labelWidth() const { return labelW; }
     void setLaneHeight (int px) { laneH = std::clamp (px, 16, 64); update(); }
     int barWidth() const { return (int) barPx; }
+    // C5 : les colonnes
+    static constexpr int kColMin = 50, kColMax = 320;
+    static constexpr double kWidthMin = 0.4, kWidthMax = 6;   // une colonne etiree : fois la largeur normale
+    void setColumns (bool on);                       // chaque vue garde son zoom et sa position
+    bool columnsOn() const { return columns; }
+    void setColumnWidth (int px) { colPx = std::clamp (px, kColMin, kColMax); update(); }
+    void setColumnRows (int px)                      // 0 : la hauteur s'adapte a la place (jusqu'a 40)
+    {
+        autoRows = px <= 0;
+        if (px > 0)
+            (columns ? laneH : otherLaneH) = std::clamp (px, 16, 64);
+        update();
+    }
+    int columnWidth() const { return colPx; }
+    void reveal (int entry);                         // colonnes : ce bloc est dans la vue (clavier, Maschine)
+    QString timeOf (int rows) const;                 // lignes -> « m:ss »
+    static QString barsText (int rows);              // « 8 bars », « 1 bar »
+    QWidget* banner = nullptr;                       // bandeau NOW / NEXT : redessine avec la vue
     int laneHeight() const { return laneH; }
     std::function<bool()> isPlaying;
     std::function<double()> bpm;                     // pour le temps (min:s)
 
 signals:
+    void columnStretched (int entry, double width);  // C5 : bord d'une colonne tire (1 = largeur normale)
+    void lengthClicked (int entry, const QPoint& globalPos);   // C5 : clic sur « x4 · 8 bars »
     void labelWidthChanged (int px);                 // bord lache, ou double-clic (largeur d'origine)
     void selectedChanged (int entry);
     void moveEntries (const QList<int>& entries, int before, bool copy);   // glisser des blocs (Option = copie)
@@ -88,15 +110,48 @@ private:
     QRectF muteBox (int lane, bool solo) const;      // M / S a gauche d'une ligne de groupe
     QRectF overview() const { return QRectF (labelW + 4, 2, width() - labelW - 8, kTop - 4); }
     void scrollFromOverview (double x);              // clic / glisser dans l'apercu
-    QString timeOf (int rows) const;                 // lignes -> « m:ss »
+    // C5 : les colonnes (song_columns.cpp)
+    static constexpr int kHeadH = 72, kEmptyH = 26;  // en-tete d'une colonne ; ligne « + 3 empty groups »
+    bool columns = false, showEmpty = false, autoRows = true;
+    void fitRows (int lanesShown);
+    int colPx = 110, otherLaneH = 40;                // otherLaneH / otherScroll : ceux de la vue cachee
+    double otherScroll = 0, stretch = 1;             // stretch : largeur pendant qu'on tire
+    int hoverEdge = -1, hoverLen = -1;
+    int songH() const { return columns ? kHeadH : kSongH; }
+    std::vector<double> edges() const;               // x du debut de chaque bloc, + la fin (les deux vues)
+    int columnEdgeAt (const QPointF& p) const;       // bord droit d'un en-tete (-1 : aucun)
+    QRectF lengthRect (const QRectF& head) const;    // « x4 · 8 bars » dans l'en-tete
+    bool groupUsed (int g) const;                    // un bloc du morceau le fait jouer
+    int emptyGroups() const;                         // combien de groupes A-H sans pattern dans le morceau
+    QRectF emptyRow (int lanesShown) const;
+    void paintColumns (QPainter& p);
+    void paintOverview (QPainter& p, const std::vector<int>& rows);
+    void paintLabels (QPainter& p, const std::vector<int>& groups);
 
     const seq::Sequencer& sequencer;
     const session::State& state;
     double barPx = 64, scrollPx = 0;
-    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label } drag = Drag::None;
+    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label, Column } drag = Drag::None;
     int regionA = -1, regionB = -1;                  // zone en cours de glisser
     QPointF pressPos;
     int pressEntry = -1, dropIndex = -1;
     double resizeBars = 0;
     bool copyDrag = false;                           // Option tenu pendant le glisser
+};
+
+// C5 : bandeau au-dessus du morceau : le bloc qui joue (NOW), ou on en est, le suivant (NEXT) et le temps.
+// Arrete : le bloc d'ou PLAY partira (START).
+class SongBanner : public QWidget
+{
+public:
+    SongBanner (const seq::Sequencer& sequencer, SongView* view, QWidget* parent = nullptr);
+    struct Now { int entry = -1, next = -1, row = 0, rows = 1, at = 0, total = 0; bool playing = false; };
+    Now now() const;                                 // next -1 : fin du morceau
+
+protected:
+    void paintEvent (QPaintEvent*) override;
+
+private:
+    const seq::Sequencer& sequencer;
+    SongView* view;
 };

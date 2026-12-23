@@ -715,6 +715,8 @@ private:
     QDockWidget* sceneDock = nullptr;
     QWidget* buildScenes();
     class SongView* songView = nullptr;              // onglet Song (morceau)
+    QPushButton *songTimelineBtn = nullptr, *songColumnsBtn = nullptr;   // C5 : les deux vues du morceau
+    std::function<void (bool)> songShowColumns;      // C5 : true = Columns
     QDockWidget* songDock = nullptr;
     QWidget* buildSong();
     // Colonne des groupes, a gauche des onglets (toutes les vues sauf le Mixer) : M / S / nom,
@@ -770,6 +772,7 @@ private:
     QPushButton* loopButton = nullptr;
     QPushButton* multiLoopButton = nullptr;            // lot 3 : Loop du Multi (meme interrupteur)
     void setLoopOn (bool on);                          // lot 3 : Song + Multi + moteur
+    void songLengthMenu (QMenu& menu, int entry);     // repetitions, longueur fixe / auto
     void songEdit (const QString& label, const std::function<void (std::vector<seq::SongEntry>&)>& change);
     void setSongMode (bool on);
     void addSongScene (int scene, int before);      // -1 : apres l'entree choisie

@@ -49,7 +49,7 @@ qt_add_executable(fuzzy-daw-pulses MACOSX_BUNDLE
     src/scene_view.cpp src/scene_view.h
     src/scene_grid_view.cpp src/scene_grid_view.h
     src/palette_view.cpp src/palette_view.h
-    src/song_view.cpp src/song_view.h
+    src/song_view.cpp src/song_view.h src/song_columns.cpp
     src/project.cpp src/project.h
     src/loop_dialog.cpp src/loop_dialog.h
     src/piano_roll.cpp src/piano_roll.h
