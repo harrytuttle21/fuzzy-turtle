@@ -2226,6 +2226,20 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
         e->accept();
         return true;
     }
+    // 23/12 : liste d'un petit menu deroulant (Notes / Pads...) : assez large pour lire les choix en entier
+    if (event->type() == QEvent::Show && watched->inherits ("QComboBoxPrivateContainer"))
+    {
+        auto* popup = static_cast<QWidget*> (watched);
+        if (auto* view = popup->findChild<QAbstractItemView*>())
+        {
+            const int need = view->sizeHintForColumn (0) + 28;   // + coche et marges
+            if (popup->width() < need)
+            {
+                popup->setMinimumWidth (need);
+                popup->resize (need, popup->height());
+            }
+        }
+    }
     if (event->type() == QEvent::Resize)
         if (auto* dock = qobject_cast<QDockWidget*> (watched); dock && dock->parentWidget() == this)
             repaintDockSoon();

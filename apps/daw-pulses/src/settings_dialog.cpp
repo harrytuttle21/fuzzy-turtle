@@ -2,6 +2,8 @@
 #include "settings_dialog.h"
 #include "engine_link.h"
 
+#include <QScreen>
+#include <QScrollArea>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -75,7 +77,7 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
                                   "(a loop played by a plugin can stop: its plugin is replaced)"));
     connect (projectLoops, &QComboBox::activated, this, [] (int i) { QSettings().setValue ("audio/keepLoops", i == 1); });
     form->addRow (tr ("Loops when a project opens"), projectLoops);
-    tabs->addTab (audioPage, tr ("Audio"));
+    addPage (audioPage, tr ("Audio"));
 
     // Les autres pages (General, Layout, Colors, Keys, MIDI, Hardware) : ajoutees par la fenetre principale
 
@@ -142,7 +144,44 @@ void SettingsDialog::showPage (int index)
 
 void SettingsDialog::addPage (QWidget* page, const QString& title, int at)
 {
-    at < 0 ? tabs->addTab (page, title) : tabs->insertTab (at, page, title);
+    // 23/12 : chaque page dans une zone qui defile : fenetre plus petite que la page = une barre, plus de lignes ecrasees
+    auto* scroll = new QScrollArea;
+    scroll->setWidget (page);
+    scroll->setWidgetResizable (true);
+    scroll->setFrameShape (QFrame::NoFrame);
+    at < 0 ? tabs->addTab (scroll, title) : tabs->insertTab (at, scroll, title);
+}
+
+QSize SettingsDialog::sizeToFit() const
+{
+    // La place de la plus grande page (jamais plus que l'ecran)
+    QSize need (1030, 600);
+    for (int i = 0; i < tabs->count(); ++i)
+        if (auto* scroll = qobject_cast<QScrollArea*> (tabs->widget (i)))
+        {
+            QWidget* page = scroll->widget();
+            page->ensurePolished();
+            const QSize s = page->sizeHint().expandedTo (page->minimumSizeHint());
+            need = need.expandedTo (s + QSize (60, 130));   // onglets, bouton Close, marges
+        }
+    const QScreen* on = parentWidget() ? parentWidget()->screen() : screen();
+    return on ? need.boundedTo (on->availableSize() - QSize (40, 60)) : need;
+}
+
+void SettingsDialog::openToFit()
+{
+    const QSize fit = sizeToFit(), kept = QSettings().value ("settings/size").toSize();
+    const QScreen* on = parentWidget() ? parentWidget()->screen() : screen();
+    resize (kept.isValid() && on ? kept.boundedTo (on->availableSize()) : fit);
+}
+
+void SettingsDialog::done (int result)
+{
+    if (size() != sizeToFit())                       // agrandie ou reduite a la main : gardee pour la prochaine fois
+        QSettings().setValue ("settings/size", size());
+    else
+        QSettings().remove ("settings/size");
+    QDialog::done (result);
 }
 
 void SettingsDialog::showPage (const QString& title)

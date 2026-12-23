@@ -17,7 +17,7 @@ void MainWindow::openSettings (int page)
     dialog.addPage (prefMidiLearn(), tr ("MIDI Learn"));
     dialog.addPage (prefHardware(), tr ("Hardware"));
     dialog.addPage (prefPlugins(), tr ("Plugins"));
-    dialog.resize (1030, 600);
+    dialog.openToFit();
     // Menu Settings : Audio..., MIDI..., Colors..., Keys...
     dialog.showPage (QStringList { tr ("Audio"), tr ("MIDI"), tr ("Colors"), tr ("Keys"), tr ("Hardware"), tr ("Plugins") }.value (page, tr ("General")));
     if (page < 0)
@@ -29,6 +29,7 @@ QWidget* MainWindow::prefGeneral()
 {
     auto* page = new QWidget;
     auto* form = new QFormLayout (page);
+    form->setFieldGrowthPolicy (QFormLayout::ExpandingFieldsGrow);   // 23/12 : Mac : les dossiers prennent la largeur (avant : coupes)
     // Dossier des projets
     auto* dirRow = new QHBoxLayout;
     auto* dir = new QLineEdit (projectsDir());
