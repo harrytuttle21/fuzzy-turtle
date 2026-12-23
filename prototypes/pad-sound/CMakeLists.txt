@@ -84,6 +84,13 @@ if(FUZZY_ENGINE_TESTS)
     target_link_libraries(plugin_life_tests
         PRIVATE juce::juce_audio_processors juce::juce_events
         PUBLIC juce::juce_recommended_config_flags)
+    # P2 : tempo, lecture, position donnes aux plugins : play_clock_tests
+    juce_add_console_app(play_clock_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Play Clock Tests")
+    target_sources(play_clock_tests PRIVATE tests/play_clock_test.cpp)
+    target_compile_definitions(play_clock_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(play_clock_tests
+        PRIVATE juce::juce_audio_processors juce::juce_events
+        PUBLIC juce::juce_recommended_config_flags)
     # V6z : parametres des plugins (lire, changer, « touche » pour LEARN) : plugin_params_tests
     juce_add_console_app(plugin_params_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Plugin Params Tests")
     target_sources(plugin_params_tests PRIVATE tests/plugin_params_test.cpp)

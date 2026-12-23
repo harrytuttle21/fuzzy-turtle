@@ -94,6 +94,11 @@ public:
     void setAudio (const QString& output, const QString& input, int rate, int buffer) const;
     // MIDI (Settings > MIDI) : ports, horloge (0 non, 1 envoyer, 2 recevoir), Start / Stop, Thru
     void setMidi (const QString& input, const QString& output, int clock, bool startStop, bool thru, bool noEcho = false) const;
+    // P2 : a chaque ligne, juste avant ses notes : tempo, ligne (du morceau, ou depuis Play), et par groupe la signature et
+    // la place dans la mesure. Le moteur en fait la position donnee aux plugins (play_clock.h)
+    struct GroupBar { int num = 4, den = 4, inBar = 0; };
+    void playRow (double bpm, int row, const std::array<GroupBar, 16>& bars) const;
+    void setPluginSync (int kind, int a, int b, bool on) const;   // kind 0 : groupe, son ; 1 : chaine, effet
     void setTransport (bool playing, double bpm) const;   // horloge MIDI envoyee
     // Plugins (V5a) : fenetre du plugin, etat enregistre dans son fichier .fzplugin
     void editPlugin (int group, int sound) const;

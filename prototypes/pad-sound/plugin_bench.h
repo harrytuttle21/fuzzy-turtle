@@ -36,10 +36,18 @@ struct PluginBench
         juce::Random noise (1);
         auto next = std::chrono::steady_clock::now();
         double sinceNote = 1.0;
+        bool rolling = false;
         while (! quit)
         {
             {
                 PluginRack::Block block (rack);
+                if (const bool on = playing; on != rolling)   // P2 : comme dans un projet : Play a 120, puis Stop
+                {
+                    rolling = on;
+                    if (on) rack.clock.row (120, 0, {});
+                    else rack.clock.stopped (120);
+                }
+                rack.clock.beginBlock (kBlock, rate);
                 sinceNote += kBlock / rate.load();
                 const bool hit = playing && sinceNote >= 0.25;
                 if (hit) sinceNote = 0;

@@ -181,6 +181,14 @@ void MainWindow::paramsOpen (int kind, int a, int b)
     toast ("PARAMS " + shortText (plain (prmPlugin).toUpper(), 30));
 }
 
+QString MainWindow::paramsFile() const               // P2 : le fichier de reglages du plugin affiche
+{
+    using S = session::State;
+    if (prmKind == 0)
+        return state.samples[(size_t) S::index (prmA, prmB)];
+    return prmA >= 0 && prmA < S::kFxChains && prmB >= 0 && prmB < S::kFxSlots ? state.fxPath[(size_t) prmA][(size_t) prmB] : QString();
+}
+
 void MainWindow::paramsRequest()
 {
     const int user = paramUserPages();
@@ -217,6 +225,12 @@ bool MainWindow::paramsModeButton (const QString& name)
         else
             openFxWindow (prmA, prmB);
         toast ("PLUGIN WINDOW");
+    }
+    else if (name == "screen_4")                     // P2 : SYNC : le plugin suit, ou non, le tempo et la lecture
+    {
+        const bool on = ! plugins::syncOn (paramsFile());
+        setPluginSync ({ paramsFile() }, on);
+        toast (on ? "SYNC ON: FOLLOWS TEMPO AND PLAY" : "SYNC OFF: PLAYS ON ITS OWN");
     }
     else if (name == "screen_8")                     // BACK
     {
@@ -346,6 +360,7 @@ bool MainWindow::paramsKnob (int knob, int delta)
 void MainWindow::paintParamsLights (fc::Mk3Lights& l) const
 {
     l.setButton (prmBack == ModeMixer ? "mixer" : "plug_in", fc::Shade::Bright);
+    l.setButton ("screen_4", plugins::syncOn (paramsFile()) ? fc::Shade::Bright : fc::Shade::Dim);   // P2
     l.setButton ("screen_5", prmLearn ? fc::Shade::Bright : fc::Shade::Dim);
     l.setButton ("screen_6", fc::Shade::Dim);
     l.setButton ("screen_7", prmClear ? fc::Shade::Bright : prmPage < paramUserPages() ? fc::Shade::Dim : fc::Shade::Off);
@@ -363,7 +378,7 @@ void MainWindow::paintParamsHalf (fc::Canvas& c, const QColor& acc, int half) co
     const QString where = prmKind == 0 ? QString ("%1 %2").arg (groupName (prmA)).arg (prmB, 2, 10, QChar ('0'))
                                        : fxChainName (prmA) + QString (" FX %1").arg (prmB + 1);
     if (half == 0)
-        bar (c, "PARAMS  " + shortText (plain (prmPlugin), 34), "", { "", "", "", "" }, 0, acc);
+        bar (c, "PARAMS  " + shortText (plain (prmPlugin), 26), "", { "", "", "", "SYNC" }, plugins::syncOn (paramsFile()) ? 8 : 0, acc);   // P2 : 4 = Sync
     else
         bar (c, "", "", { "LEARN", "WINDOW", onUser ? "CLEAR" : "", "BACK" }, (prmLearn ? 1 : 0) | (prmClear ? 4 : 0), acc);   // V6z2 : 6 = la fenetre
     if (half == 0)

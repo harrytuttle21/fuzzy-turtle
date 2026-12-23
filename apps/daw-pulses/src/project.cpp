@@ -2,6 +2,7 @@
 #include "project.h"
 #include "music_tables.h"
 #include "note_repeat.h"
+#include "plugins.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -90,6 +91,8 @@ void writeFx (QJsonObject& o, const char* keyName, const session::State& state, 
         QJsonObject e = f.isEmpty() ? QJsonObject() : QJsonObject { { "file", f }, { "bypass", state.fxBypass[(size_t) chain][(size_t) k] } };
         if (const QString& links = state.fxParams[(size_t) chain][(size_t) k]; ! f.isEmpty() && ! links.isEmpty())
             e["param_links"] = QJsonDocument::fromJson (links.toUtf8()).object();   // V6z1
+        if (! f.isEmpty() && ! plugins::syncOn (f))        // P2 : bouton Sync eteint
+            e["sync"] = false;
         list.append (e);
     }
     const QString flag = QString (keyName) + "_off";   // V5d : bouton FX de la voie
@@ -115,6 +118,7 @@ void readFx (const QJsonObject& o, const char* keyName, session::State& state, i
     {
         const QJsonObject e = k < list.size() ? list[k].toObject() : QJsonObject();
         state.fxPath[(size_t) chain][(size_t) k] = e["file"].toString();
+        plugins::setSyncOn (e["file"].toString(), e["sync"].toBool (true));   // P2
         state.fxBypass[(size_t) chain][(size_t) k] = e["bypass"].toBool (false);
         state.fxParams[(size_t) chain][(size_t) k] = e["param_links"].isObject()   // V6z1
             ? QString::fromUtf8 (QJsonDocument (e["param_links"].toObject()).toJson (QJsonDocument::Compact)) : QString();
@@ -387,6 +391,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 sd["sample"] = path;
             else
                 sd.remove ("sample");
+            if (plugins::isPluginSound (path) && ! plugins::syncOn (path))   // P2 : bouton Sync eteint
+                sd["sync"] = false;
+            else
+                sd.remove ("sync");
             if (! state.soundLabel[i].isEmpty())     // V6r : nom donne au son
                 sd["name"] = state.soundLabel[i];
             else
@@ -742,6 +750,8 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             const size_t i = (size_t) (g * 16 + s - 1);
             const QJsonObject sd = sounds[QString::number (s)].toObject();
             state.samples[i] = sd["sample"].toString();
+            if (plugins::isPluginSound (state.samples[i]))
+                plugins::setSyncOn (state.samples[i], sd["sync"].toBool (true));   // P2
             state.soundLabel[i] = sd["name"].toString().simplified().left (16).trimmed();   // V6r
             state.soundColor[i] = session::colorFrom (sd["color"].toString());   // V6y13
             state.soundArp[i] = arpFromJson (sd["arp"].toObject());   // V6s

@@ -7,6 +7,7 @@
 #include <QMetaObject>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <chrono>
 #include <vector>
@@ -280,6 +281,16 @@ void Transport::run()
             }, Qt::QueuedConnection);
             break;
         }
+        // P2 : tempo et position pour les plugins, avant les notes de cette ligne. Ligne du morceau en PLAY SONG, sinon
+        // depuis Play (choix 1a) ; signature du pattern de chaque groupe (choix 2a)
+        std::array<EngineLink::GroupBar, 16> bars;
+        for (int g = 0; g < (int) bars.size(); ++g)
+        {
+            const int m = sequencer.patternMeter (g);
+            const auto [num, den] = seq::meterFraction (m);
+            bars[(size_t) g] = { num, den, sequencer.localRow (g, r) % seq::kMeters[(size_t) m].steps };
+        }
+        engine.playRow (15.0 / rowSec, sequencer.lastSongRow() >= 0 ? sequencer.lastSongRow() : r, bars);
         const double swingRows = state.swing.load() / 100.0 * 0.5;   // SWING : lignes impaires plus tard
         for (auto h : hits)
         {

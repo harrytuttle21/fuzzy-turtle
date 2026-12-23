@@ -998,6 +998,14 @@ void MainWindow::connectPadsAndKeys()
         connect (kitMenu, &QMenu::aboutToShow, this, [this, kitMenu] { fillKitMenu (kitMenu); });
         auto* pluginWindow = menu.addAction (tr ("Open Plugin Window"));
         pluginWindow->setEnabled (! many && plugins::isPluginSound (state.samples[i]));
+        QStringList synced;                          // P2 : tous les plugins choisis, comme le pad clique
+        for (int p : targets)
+            if (const QString& f = state.samples[(size_t) state.index (g, p)]; plugins::isPluginSound (f))
+                synced << f;
+        auto* pluginSync = menu.addAction (tr ("Sync to Tempo and Play"));
+        pluginSync->setCheckable (true);
+        pluginSync->setEnabled (! synced.isEmpty());
+        pluginSync->setChecked (! synced.isEmpty() && plugins::syncOn (synced.contains (state.samples[i]) ? state.samples[i] : synced.first()));
         // Copier / couper / coller les sons (aussi vers un autre groupe)
         menu.addSeparator();
         auto* copySound = menu.addAction (many ? tr ("Copy %1 Sounds").arg (targets.size()) : tr ("Copy Sound"));
@@ -1073,6 +1081,8 @@ void MainWindow::connectPadsAndKeys()
             loadPluginDialog (pad);
         else if (chosen == pluginWindow)
             openPluginWindow (g, pad);
+        else if (chosen == pluginSync)
+            setPluginSync (synced, pluginSync->isChecked());
         else if (chosen && chosen == remove)
         {
             rememberSounds (undoPads, {}, "Remove sample");

@@ -18,6 +18,7 @@
 #include <cstdlib>
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include "play_clock.h"
 #include <array>
 #include <atomic>
 #include <map>
@@ -51,6 +52,7 @@ struct PluginSlot
         if (plugin && watch)
             plugin->removeListener (watch.get());
     }
+    SlotPlayHead head;                                // P2 (avant le plugin : detruite apres lui)
     std::unique_ptr<juce::AudioPluginInstance> plugin;
     std::unique_ptr<ParamWatch> watch;               // V6z (apres le preset : son chargement ne compte pas)
     juce::PluginDescription description;
@@ -121,6 +123,7 @@ public:
             note ("done", slot, made->description.name, file);   // pas ouvert, mais pas plante
             return error.isEmpty() ? "the plugin could not be opened" : error;
         }
+        attach (*made, slot);                        // P2 : tempo, lecture, position
         // Disposition des sorties : celle du plugin (ne pas la forcer : certains, comme Waldorf
         // Attack / PPG, ecrivent dans toutes leurs sorties et plantent s'il en manque)
         made->plugin->prepareToPlay (sampleRate, maxBlock);
@@ -212,6 +215,26 @@ public:
         kind = 1;
         a = (slot - kSounds) / kFxPerChain;
         b = (slot - kSounds) % kFxPerChain;
+    }
+    // P2 : le groupe dont un plugin suit la signature ; -1 : master et pistes du Multi (4/4)
+    static int groupOf (int slot)
+    {
+        if (slot < kSounds) return slot / 16;
+        const int chain = (slot - kSounds) / kFxPerChain;
+        return chain < kMasterChain ? chain : chain >= kSoundChainBase && chain < kMultiChainBase ? (chain - kSoundChainBase) / 16 : -1;
+    }
+    PlayClock clock;
+    void attach (PluginSlot& s, int slot)
+    {
+        s.head.clock = &clock;
+        s.head.group = groupOf (slot);
+        s.plugin->setPlayHead (&s.head);
+    }
+    // Bouton Sync (choix 3a) : eteint, le plugin ne recoit ni tempo ni lecture. Allume a chaque chargement (l'appli le redit)
+    void setSync (int slot, bool on)
+    {
+        if (slot >= 0 && slot < kSlots && owned[(size_t) slot])
+            owned[(size_t) slot]->head.on.store (on);
     }
     struct ParamInfo { juce::String name, text; float value = 0; int steps = 0; };   // steps : 0 = continu, sinon nombre de crans
     static void watch (PluginSlot& s)
@@ -741,7 +764,9 @@ private:
         {
             juce::String name;
             closeEditor (i);
+            const bool sync = owned[(size_t) i]->head.on.load();
             load (i, tmp, sampleRate, maxBlock, name);
+            setSync (i, sync);
         }
         files[(size_t) i] = original;
         tmp.deleteFile();
@@ -756,6 +781,7 @@ private:
             std::atomic_thread_fence (std::memory_order_seq_cst);   // (le fil audio ne le voit plus au prochain bloc)
             own->retiredAt = juce::Time::getMillisecondCounterHiRes();
             own->retiredBlock = blockState.load();
+            own->head.retired.store (true);
             retired.push_back (std::move (own));
         }
         own = std::move (made);

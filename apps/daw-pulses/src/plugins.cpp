@@ -8,6 +8,7 @@
 #include <QFile>
 #include <QHash>
 #include <QSaveFile>
+#include <QSet>
 #include <QUuid>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
@@ -77,6 +78,7 @@ QString copySound (const QString& soundFile)
     if (! QFile::copy (soundFile, path))
         return soundFile;
     QFile::setPermissions (path, QFile::permissions (path) | QFileDevice::WriteOwner);
+    setSyncOn (path, syncOn (soundFile));            // P2
     return path;
 }
 
@@ -104,6 +106,20 @@ static QHash<QString, QString>& names()
     static QHash<QString, QString> cache;
     return cache;
 }
+static QSet<QString>& syncOffFiles()
+{
+    static QSet<QString> files;
+    return files;
+}
+bool syncOn (const QString& soundFile) { return ! syncOffFiles().contains (soundFile); }
+void setSyncOn (const QString& soundFile, bool on)
+{
+    if (on)
+        syncOffFiles().remove (soundFile);
+    else if (! soundFile.isEmpty())
+        syncOffFiles().insert (soundFile);
+}
+
 void forgetName (const QString& soundFile) { names().remove (soundFile); }
 
 QString nameOf (const QString& soundFile)
@@ -466,6 +482,7 @@ QString withSettingsOf (const Info& plugin, const QString& soundFile)
             xml.skipCurrentElement();
     }
     const QString path = newSound (plugin);
+    setSyncOn (path, syncOn (soundFile));            // P2 : le meme plugin, ailleurs
     if (path.isEmpty() || state.isEmpty())
         return path;
     QFile f (path);

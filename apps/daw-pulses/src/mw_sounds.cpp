@@ -42,6 +42,40 @@ QPushButton* MainWindow::makePluginButton (int slot, bool compact)
     return b;
 }
 
+// P2 (choix 3a) : bouton Sync : ces plugins (fichiers de reglages) suivent, ou non, le tempo et la lecture du morceau
+void MainWindow::setPluginSync (const QStringList& files, bool on)
+{
+    QStringList names;
+    for (const QString& f : files)
+        if (plugins::isPluginSound (f))
+        {
+            plugins::setSyncOn (f, on);
+            names << plugins::nameOf (f);
+        }
+    if (names.isEmpty())
+        return;
+    syncSamples();                                   // instruments et effets : seulement ce qui change
+    refreshPluginButtons();
+    names.removeDuplicates();
+    statusBar()->showMessage (on ? tr ("%1: follows the tempo and Play").arg (names.join (", "))
+                                 : tr ("%1: no longer follows the tempo and Play").arg (names.join (", ")), 3000);
+    refreshMaschine();
+}
+
+QPushButton* MainWindow::makeSyncButton()
+{
+    pluginSyncButton = new QPushButton (tr ("Sync"));
+    pluginSyncButton->setObjectName ("pluginBtn");
+    pluginSyncButton->setFocusPolicy (Qt::NoFocus);
+    pluginSyncButton->setCheckable (true);
+    pluginSyncButton->setEnabled (false);
+    connect (pluginSyncButton, &QPushButton::clicked, this, [this] (bool on)
+    {
+        setPluginSync ({ state.samples[(size_t) session::State::index (state.group, state.sound)] }, on);
+    });
+    return pluginSyncButton;
+}
+
 void MainWindow::refreshPluginButtons()
 {
     const QString path = state.samples[(size_t) session::State::index (state.group, state.sound)];
@@ -56,6 +90,14 @@ void MainWindow::refreshPluginButtons()
             b->setEnabled (on);
             b->setToolTip (tip);
         }
+    if (pluginSyncButton)                            // P2
+    {
+        pluginSyncButton->setEnabled (on);
+        pluginSyncButton->setChecked (on && plugins::syncOn (path));
+        pluginSyncButton->setToolTip (on ? tr ("Sync: this plugin follows the tempo, Play and the position of the song (arpeggios, delays, LFOs). "
+                                               "Off: it plays on its own")
+                                         : tr ("Sync: no plugin on this sound"));
+    }
 }
 
 QString MainWindow::padName (int group, int sound) const
@@ -155,11 +197,17 @@ void MainWindow::syncSamples (bool all)
             const bool audio = state.isAudio (g, s);
             const int maxSec = audio ? session::State::kAudioMaxSeconds : 30;
             const QString sendKey = sampleKey (g, s, send);
-            if (all || sentSamples[i] != sendKey)
+            const bool reload = all || sentSamples[i] != sendKey;
+            if (reload)
             {
                 engine->setSample (g, s, send, defaultNote (s), maxSec);
                 sentSamples[i] = sendKey;
             }
+            // P2 : bouton Sync d'un plugin (un plugin tout juste charge suit le tempo)
+            const bool syncOff = plugins::isPluginSound (send) && ! plugins::syncOn (send);
+            if (reload ? syncOff : syncOff != sentSyncOff[i])
+                engine->setPluginSync (0, g, s, ! syncOff);
+            sentSyncOff[i] = syncOff;
             if (all || sentAudio[i] != (audio ? 1 : 0))
             {
                 engine->setAudioMode (g, s, audio);
@@ -539,6 +587,7 @@ QWidget* MainWindow::buildSoundTab()
     connect (preview, &QPushButton::released, this, [this] { playPad (state.sound, 0, false); pads->flash (state.sound, false); });
     head->addWidget (soundUi.title, 1);
     head->addWidget (makePluginButton (1, false));   // V6a3 : a gauche de « Hold to preview »
+    head->addWidget (makeSyncButton());              // P2
     head->addWidget (preview);
     col->addLayout (head);
 
@@ -2260,6 +2309,7 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
         {
             keepOldFormat (files.value (file), file);
             plugins::forgetName (file);
+            plugins::setSyncOn (file, files.value (file).sync);   // P2
             state.samples[(size_t) i] = file;        // le son pointe sur le fichier du projet
             sentSamples[(size_t) i] = sampleKey ((int) i / 16, (int) i % 16 + 1, file);   // deja charge
         }

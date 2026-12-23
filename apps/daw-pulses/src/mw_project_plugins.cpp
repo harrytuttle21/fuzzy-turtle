@@ -50,6 +50,8 @@ QList<MainWindow::PluginUse> MainWindow::projectPlugins() const
         else
         {
             place.status = bypass;
+            if (! plugins::syncOn (path))            // P2
+                place.status += (bypass.isEmpty() ? QString() : QString (", ")) + tr ("Sync off");
             place.bad = false;
         }
         use.places << place;
@@ -76,11 +78,12 @@ QString MainWindow::pluginUseStatus (const PluginUse& use) const
     QStringList out;
     if (use.absent)
         out << QString::fromUtf8 ("⚠ ") + tr ("not on this computer");
-    int bypassed = 0;
+    int bypassed = 0, unsynced = 0;
     QStringList said;
     for (const auto& p : use.places)
     {
-        bypassed += ! p.bad && ! p.status.isEmpty();
+        bypassed += ! p.bad && p.status.startsWith (tr ("bypassed"));
+        unsynced += ! p.bad && p.status.endsWith (tr ("Sync off"));
         if (p.bad && ! (use.absent && p.status == tr ("did not open")) && ! said.contains (p.status))
         {
             said << p.status;
@@ -89,6 +92,8 @@ QString MainWindow::pluginUseStatus (const PluginUse& use) const
     }
     if (bypassed > 0)
         out << (bypassed == use.places.size() ? tr ("bypassed") : tr ("bypassed on %1 of %2").arg (bypassed).arg (use.places.size()));
+    if (unsynced > 0)                                // P2
+        out << (unsynced == use.places.size() ? tr ("Sync off") : tr ("Sync off on %1 of %2").arg (unsynced).arg (use.places.size()));
     if (const QString test = plugins::testText (use.info); ! test.isEmpty())
         out << test;
     return out.join (QString::fromUtf8 (" · "));
@@ -243,7 +248,7 @@ void MainWindow::showProjectPlugins()
     const auto shown = [this]
     {
         QString key = project.name + (pluginsSuspended ? "off" : "") + QString::number (setAsidePlugins.size());
-        const auto one = [&key] (const QString& path) { if (plugins::isPluginSound (path)) key += "\n" + path; else key += "."; };
+        const auto one = [&key] (const QString& path) { if (plugins::isPluginSound (path)) key += "\n" + path + (plugins::syncOn (path) ? "" : "|s"); else key += "."; };
         for (const auto& s : state.samples)
             one (s);
         for (size_t c = 0; c < state.fxPath.size(); ++c)

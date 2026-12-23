@@ -14,9 +14,11 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace seq {
@@ -34,6 +36,11 @@ constexpr std::array<Meter, 9> kMeters { {
     { "5/8", 10, { 6, 4 } }, { "6/8", 12, { 6, 6 } }, { "7/8", 14, { 4, 4, 6 } }, { "9/8", 18, { 6, 6, 6 } },
     { "12/8", 24, { 6, 6, 6, 6 } } } };
 constexpr int kMeter34 = 1, kMeter44 = 2, kMeter54 = 3, kMeter68 = 5, kMeter78 = 6, kMeter128 = 8;
+inline std::pair<int, int> meterFraction (int meter)   // P2 : « 7/8 » -> 7, 8
+{
+    const std::string n = kMeters[(size_t) meter].name;
+    return { std::atoi (n.c_str()), std::atoi (n.c_str() + n.find ('/') + 1) };
+}
 inline int meterNamed (const std::string& name)      // inconnue ou vide : 4/4
 {
     for (size_t i = 0; i < kMeters.size(); ++i)

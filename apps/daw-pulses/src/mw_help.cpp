@@ -48,6 +48,14 @@ QString MainWindow::howToText() const
         "(not on this computer, did not open, bypassed, last test). Open a line to see each place; double-click a place to go there. "
         "<b>Copy List</b> copies it as text, for example to prepare another computer.</p>"
 
+        "<h3>Plugins that follow the tempo (Sync)</h3>"
+        "<ul><li>Every plugin receives the tempo, Play / Stop, the position and the time signature, so its arpeggios, delays and LFOs set to sync follow the music.</li>"
+        "<li>With <b>PLAY SONG</b> the position is the one in the song; without it, it counts from Play. The signature is the one of the pattern "
+        "of the group (4/4 for the Master and Multi Audio).</li>"
+        "<li><b>Sync</b> is on for every plugin. Turn it off if a plugin starts its own sequence with Play: button <b>Sync</b> next to <b>Plugin</b> "
+        "(Sound view), right-click on the pad or on the effect in the Mixer &gt; <b>Sync to Tempo and Play</b>, or on the Maschine the <b>PARAMS</b> page, "
+        "button 4 <b>SYNC</b>. The choice is saved with the project.</li></ul>"
+
         "<h3>Check a plugin before a gig</h3>"
         "<ul><li><b>Settings &gt; Plugins &gt; Manager</b>: choose a plugin and press <b>Test Plugin</b>, or press <b>Test Project Plugins</b> to test "
         "every plugin of the open project with its saved settings (about 1 minute each).</li>"

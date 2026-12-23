@@ -98,6 +98,7 @@ void MainWindow::connectFx()
     {
         for (auto& c : sentFx) for (auto& p : c) p.clear();   // un moteur relance n'a plus d'effet
         for (auto& c : sentFxBypass) c.fill (false);
+        for (auto& c : sentFxSyncOff) c.fill (false);
         sentFxChainOff.fill (false);
     });
     connect (engine, &EngineLink::fxLoaded, this, [this] (int chain, int slot, const QString& name, const QString& error)
@@ -158,6 +159,7 @@ void MainWindow::syncFx (bool all)
             const QString send = pluginOff (path) ? QString() : path;   // RC5e3 : ou celui-ci, mis de cote
             const bool bypass = state.fxBypass[(size_t) c][(size_t) k];
             QString& sent = sentFx[(size_t) c][(size_t) k];
+            const bool syncOff = ! send.isEmpty() && ! plugins::syncOn (send);   // P2 : bouton Sync
             if (send.isEmpty() && sent.isEmpty() && ! bypass && ! sentFxBypass[(size_t) c][(size_t) k])
                 continue;                                // case vide des deux cotes : rien a dire
             const bool changed = all || sent != send;
@@ -166,6 +168,9 @@ void MainWindow::syncFx (bool all)
                 engine->setFx (c, k, send);
                 sent = send;
             }
+            if (changed ? syncOff : syncOff != sentFxSyncOff[(size_t) c][(size_t) k])   // (tout juste charge, il suit le tempo)
+                engine->setPluginSync (1, c, k, ! syncOff);
+            sentFxSyncOff[(size_t) c][(size_t) k] = syncOff;
             if (changed || sentFxBypass[(size_t) c][(size_t) k] != bypass)
             {
                 engine->setFxBypass (c, k, bypass);
@@ -206,6 +211,7 @@ void MainWindow::moveFx (int chain, int from, int to, bool rememberIt)
     shift (state.fxParams[(size_t) chain]);           // V6z1 : les liens PARAMS suivent l'effet
     shift (sentFx[(size_t) chain]);
     shift (sentFxBypass[(size_t) chain]);
+    shift (sentFxSyncOff[(size_t) chain]);
     std::array<QString, State::kFxSlots> errors;     // RC4b3 : la raison suit l'effet
     for (int k = 0; k < State::kFxSlots; ++k)
         errors[(size_t) k] = fxErrors.take (chain * State::kFxSlots + k);
@@ -256,6 +262,7 @@ void MainWindow::copyFx (int chain, int slot)
         return;
     }
     fxClipFile = target;
+    plugins::setSyncOn (target, plugins::syncOn (source));   // P2
     fxClipName = plugins::nameOf (source);
     fxClipBypass = state.fxBypass[(size_t) chain][(size_t) slot];
     fxClipParams = state.fxParams[(size_t) chain][(size_t) slot];   // V6z1
@@ -278,6 +285,7 @@ void MainWindow::pasteFx (int chain, int slot)
         statusBar()->showMessage (tr ("The effect could not be pasted."), 4000);
         return;
     }
+    plugins::setSyncOn (target, plugins::syncOn (fxClipFile));   // P2
     rememberFx (chain, tr ("Paste Effect"));          // V6x
     setFx (chain, slot, target);
     state.fxBypass[(size_t) chain][(size_t) slot] = fxClipBypass;
@@ -375,6 +383,10 @@ void MainWindow::fxMenu (int chain, int slot, const QPoint& where)
             syncFx();
             updateMixers();
         });
+        auto* sync = menu.addAction (tr ("Sync to Tempo and Play"));   // P2
+        sync->setCheckable (true);
+        sync->setChecked (plugins::syncOn (state.fxPath[(size_t) chain][(size_t) slot]));
+        connect (sync, &QAction::toggled, this, [this, chain, slot] (bool on) { setPluginSync ({ state.fxPath[(size_t) chain][(size_t) slot] }, on); });
         menu.addSeparator();
         // Ordre des effets (V5d) : aussi en glissant une case sur une autre dans la voie
         auto* up = menu.addAction (tr ("Move Up"), this, [this, chain, slot] { moveFx (chain, slot, slot - 1); });
@@ -490,6 +502,7 @@ bool MainWindow::saveFxStates (const QString& projectFolder)
         {
             keepOldFormat (files.value (file), file);
             plugins::forgetName (file);
+            plugins::setSyncOn (file, files.value (file).sync);   // P2
             state.fxPath[(size_t) c][(size_t) k] = file;   // l'effet pointe sur le fichier du projet
             sentFx[(size_t) c][(size_t) k] = file;         // deja charge : pas de rechargement
         }

@@ -30,6 +30,10 @@ QStringList scanCrashed();                        // fichiers qui ont plante pen
 // --- RC4b3 : plugins qui ne s'ouvrent pas
 bool forgetCrash (const QString& id);              // « Try Again » : enleve un plugin de la liste noire
 void forgetName (const QString& soundFile);        // le fichier a change : nameOf le relira
+// P2 (23/12), bouton Sync : ce plugin suit le tempo et la lecture du morceau (par defaut). Garde par fichier de reglages,
+// donc il suit le plugin partout (deplacer, annuler) ; enregistre dans le projet (cle « sync » : false)
+bool syncOn (const QString& soundFile);
+void setSyncOn (const QString& soundFile, bool on);
 Info infoOf (const QString& soundFile);            // le plugin d'un .fzplugin (name vide si illisible)
 QString missingDisk (const QString& path);         // nom du disque externe (Mac) s'il n'est pas branche
 QStringList cpusOf (const QString& bundle);        // processeurs d'un plugin Mac : "x86_64", "arm64" (vide : inconnu)

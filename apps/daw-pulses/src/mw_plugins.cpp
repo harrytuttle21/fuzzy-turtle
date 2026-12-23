@@ -47,6 +47,7 @@ QString MainWindow::afterPluginError (const QString& file, const QString& error,
     const QString made = box.clickedButton() == use ? plugins::newSound (other) : QString();
     if (made.isEmpty())
         return path;
+    plugins::setSyncOn (made, plugins::syncOn (path));   // P2
     triedPlugins.insert (made, path);
     otherFormat.insert (made, path);
     return made;
@@ -69,6 +70,7 @@ MainWindow::PluginFile MainWindow::readPluginFile (const QString& file, const QS
 {
     PluginFile out;
     out.from = file;
+    out.sync = plugins::syncOn (file);               // P2 : lu avant tout (un fichier peut etre la cible d'un autre)
     const auto read = [] (const QString& path)
     {
         QFile f (path);
@@ -88,6 +90,8 @@ MainWindow::PluginFile MainWindow::readPluginFile (const QString& file, const QS
 QString MainWindow::writePluginFile (const PluginFile& file, const QString& target)
 {
     keepOldFormat (file, target);
+    if (QDir::cleanPath (file.from) == QDir::cleanPath (target))   // P2 : (un autre a pu ecrire sous ce nom entre-temps)
+        plugins::setSyncOn (file.from, file.sync);
     if (file.data.isEmpty())
         return file.from;                            // deja a sa place, ou illisible : le chemin ne change pas
     QDir().mkpath (QFileInfo (target).absolutePath());
@@ -95,6 +99,7 @@ QString MainWindow::writePluginFile (const PluginFile& file, const QString& targ
     if (! f.open (QIODevice::WriteOnly) || f.write (file.data) != file.data.size() || ! f.commit())
         return file.from;
     plugins::forgetName (target);
+    plugins::setSyncOn (target, file.sync);
     return target;
 }
 

@@ -118,6 +118,8 @@ int MainWindow::applyFound (const QList<MissingFile>& list)
         if (! m.found.isEmpty())
         {
             moved.insert (m.path, m.found);
+            if (plugins::isPluginSound (m.path))
+                plugins::setSyncOn (m.found, plugins::syncOn (m.path));   // P2
             ++n;
         }
     if (! n)

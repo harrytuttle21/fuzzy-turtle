@@ -385,6 +385,19 @@ void EngineLink::setTransport (bool playing, double bpm) const
     send (fuzzy::osc::message ("/fuzzy/proto/transport", { playing ? 1 : 0, (float) bpm }));
 }
 
+void EngineLink::playRow (double bpm, int row, const std::array<GroupBar, 16>& bars) const
+{
+    QVariantList args { bpm, row };
+    for (const GroupBar& b : bars)
+        args << (b.num << 16 | b.den << 8 | b.inBar);
+    send (fuzzy::osc::message ("/fuzzy/proto/transport/row", args));
+}
+
+void EngineLink::setPluginSync (int kind, int a, int b, bool on) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/plugin/sync", { kind, a, b, on ? 1 : 0 }));
+}
+
 void EngineLink::setAudio (const QString& output, const QString& input, int rate, int buffer) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/audio/set", { output, input, rate, buffer }));

@@ -17,6 +17,8 @@
 //                            i start/stop, i thru
 //   /fuzzy/proto/midi/note   i canal, i note, i velocite, i duree ms ; /fuzzy/proto/midi/off
 //   /fuzzy/proto/transport   i lecture, f tempo
+//   /fuzzy/proto/transport/row   f tempo, i ligne, 16 x i signature (P2 : position donnee aux plugins, a chaque ligne)
+//   /fuzzy/proto/plugin/sync   i 0 instrument / 1 effet, i groupe / chaine, i son / effet, i 1 = suit tempo et lecture
 //   /fuzzy/proto/export/start i bits, 33 x s chemin (mix, groupes, pistes) ; /export/stop ; /export/cancel
 //     -> /fuzzy/proto/export/ready f frequence ; /export/done i ok, f crete, i perdus, f secondes, s fichiers...
 // et renvoie son etat a l'interface (port 57391) : /fuzzy/proto/audio/state, /midi/state,
@@ -882,6 +884,7 @@ public:
         for (int k = 0; k < kSpots; ++k)
             spotSlot[(size_t) track][(size_t) k].store (-1);
     }
+    PlayClock& clock() { return rack.clock; }        // P2 : tempo, lecture, position (ecrits par le fil des messages)
     void setFxTails (bool ringOut) { rack.setFxTails (ringOut); }   // V6u : FX tails Ring out / Cut
     void setTrack (int track, bool mute, bool solo, float gain, float pan = 0.5f)
     {
@@ -992,6 +995,7 @@ public:
         std::array<float, 16> groupPeak {};
         std::array<float, 48> voicePeak {};             // crete de chaque voix (vumetres des sons)
         float masterPeak = 0;
+        rack.clock.beginBlock (numSamples, sampleRate);  // P2 : tempo, lecture et position pour les plugins
         const int pluginCount = rack.process (numSamples, activePlugins);   // sons plugins de ce bloc
         std::array<int, 256> pluginGroup {}, pluginSound {};
         for (int k = 0; k < pluginCount; ++k)
@@ -1591,6 +1595,7 @@ struct Requests
     std::vector<SampleRequest> fxSets, fxSaves;          // charger ("" = retirer) / enregistrer
     std::vector<std::pair<int, int>> fxEdits;            // fenetre de l'effet
     std::vector<std::array<int, 3>> fxBypass;            // chaine, effet, 1 = bypass
+    std::vector<std::array<int, 4>> pluginSyncs;         // P2 : kind (0 instrument, 1 effet), a, b, 1 = Sync allume
     std::vector<std::pair<int, int>> fxChainOff;         // V5d : chaine, 1 = toute la chaine coupee
     std::vector<std::array<int, 3>> fxMoves;             // V5d : chaine, place de depart, place d'arrivee
     // V6j : export WAV : bits (16, 24, 32 = flottant) et un chemin par fichier ("" = pas de fichier)
@@ -1764,6 +1769,12 @@ private:
             requests.fxBypass.push_back ({ num (0), num (1), num (2) });
             return;
         }
+        if (address == "/fuzzy/proto/plugin/sync")    // P2 : kind, a, b, 1 = suit le tempo et la lecture
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.pluginSyncs.push_back ({ num (0), num (1), num (2), num (3) });
+            return;
+        }
         if (address == "/fuzzy/proto/fx/move")        // V5d : chaine, depart, arrivee (ordre des effets)
         {
             std::lock_guard<std::mutex> g (requests.lock);
@@ -1812,7 +1823,19 @@ private:
         }
         if (address == "/fuzzy/proto/transport")
         {
-            midi.setTransport (num (0) != 0, m.size() > 1 && m[1].isFloat32() ? m[1].getFloat32() : 120.0);
+            const double bpm = m.size() > 1 && m[1].isFloat32() ? m[1].getFloat32() : 120.0;
+            midi.setTransport (num (0) != 0, bpm);
+            if (num (0) == 0)                          // P2 (en lecture : transport/row, a chaque ligne)
+                engine.clock().stopped (bpm);
+            return;
+        }
+        if (address == "/fuzzy/proto/transport/row")   // P2 : tempo, ligne, puis 16 groupes (num x 65536 + den x 256 + place)
+        {
+            if (m.size() < 2 + PlayClock::kGroups || ! m[0].isFloat32()) return;
+            std::array<PlayClock::Bar, PlayClock::kGroups> bars;
+            for (int g = 0; g < PlayClock::kGroups; ++g)
+                bars[(size_t) g] = { num (2 + g) >> 16, (num (2 + g) >> 8) & 255, num (2 + g) & 255 };
+            engine.clock().row (m[0].getFloat32(), num (1), bars);
             return;
         }
         if (address == "/fuzzy/proto/stop_notes")      // 03/12 : Stop du transport
@@ -2150,6 +2173,7 @@ int main (int argc, char* argv[])
         std::vector<SampleRequest> fxSets, fxSaves;
         std::vector<std::pair<int, int>> fxEdits;
         std::vector<std::array<int, 3>> fxBypass;
+        std::vector<std::array<int, 4>> pluginSyncs;
         std::vector<std::pair<int, int>> fxChainOff;
         std::vector<std::array<int, 3>> fxMoves;
         std::optional<std::pair<int, std::vector<juce::String>>> exportStartReq;   // V6j
@@ -2170,6 +2194,7 @@ int main (int argc, char* argv[])
             fxSaves.swap (requests.fxSaves);
             fxEdits.swap (requests.fxEdits);
             fxBypass.swap (requests.fxBypass);
+            pluginSyncs.swap (requests.pluginSyncs);
             fxChainOff.swap (requests.fxChainOff);
             fxMoves.swap (requests.fxMoves);
             audioReq.swap (requests.audio);
@@ -2429,6 +2454,8 @@ int main (int argc, char* argv[])
         for (const auto& b : fxBypass)
             if (PluginRack::validFx (b[0], b[1]))
                 rack.setBypass (PluginRack::fxSlot (b[0], b[1]), b[2] != 0);
+        for (const auto& r : pluginSyncs)                 // P2 : apres les chargements demandes avant ou en meme temps
+            rack.setSync (PluginRack::slotOf (r[0], r[1], r[2]), r[3] != 0);
         for (const auto& [chain, off] : fxChainOff)       // V5d : bouton FX du groupe / du master
             rack.setChainOff (chain, off != 0);
         for (const auto& m : fxMoves)                     // V5d : nouvel ordre des effets

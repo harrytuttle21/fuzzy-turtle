@@ -175,7 +175,7 @@ private:
     QHash<QString, QString> triedPlugins;            // fichier essaye a la place -> fichier du projet
     QHash<QString, QString> otherFormat;             // pareil, si le format change : l'ancien fichier est garde
     void retryClosedPlugins();                       // projet (re)ouvert : essayer de nouveau ceux qui ont echoue
-    struct PluginFile { QString from; QByteArray data; QString keep, keepFormat; QByteArray keepData; };
+    struct PluginFile { QString from; QByteArray data; QString keep, keepFormat; QByteArray keepData; bool sync = true; };
     PluginFile readPluginFile (const QString& file, const QString& target) const;
     QString writePluginFile (const PluginFile& file, const QString& target);   // chemin a garder dans le projet
     void keepOldFormat (const PluginFile& file, const QString& target);
@@ -224,6 +224,7 @@ private:
     QString fxChainName (int chain) const;           // "A" ... "H2", "MASTER"
     std::array<std::array<QString, session::State::kFxSlots>, session::State::kFxChains> sentFx {};
     std::array<std::array<bool, session::State::kFxSlots>, session::State::kFxChains> sentFxBypass {};
+    std::array<std::array<bool, session::State::kFxSlots>, session::State::kFxChains> sentFxSyncOff {};   // P2
     int pendingFxWindow = -1;                        // effet dont la fenetre s'ouvre une fois charge
     // V5d : bouton FX de la voie, ordre des effets, copier / coller
     // Onglet Multi (V6a, multi_tab.cpp) : pistes audio sur une ligne de temps
@@ -925,6 +926,7 @@ private:
     int paramPages() const;
     int paramIndexAt (int knob) const;               // parametre sous l'encodeur 0-7 de la page (-1 : aucun)
     void paramsOpen (int kind, int a, int b);
+    QString paramsFile() const;
     void paramsRequest();
     void paramsHeld (const QString& name, bool down);
     bool paramsModeButton (const QString& name);
@@ -1493,11 +1495,15 @@ private:
                           QWidget* above = nullptr);
     // Bouton « Plugin » : ouvre la fenetre du plugin charge sur le son choisi (vues Pads, Sound, Keyboard)
     std::array<QPushButton*, 3> pluginButtons {};
+    QPushButton* pluginSyncButton = nullptr;         // P2 : bouton Sync (panneau du son)
+    QPushButton* makeSyncButton();
+    void setPluginSync (const QStringList& files, bool on);
     QPushButton* makePluginButton (int slot, bool compact);
     void refreshPluginButtons();
 
     // Samples des pads (envoyes au moteur ; ce qui a deja ete envoye, pour n'envoyer que les changements)
     std::array<QString, session::kGroups * 16> sentSamples;
+    std::array<bool, session::kGroups * 16> sentSyncOff {};   // P2
     std::array<QString, session::kGroups * 16> sentLoops;   // « mode;debut;fin » deja envoye
     void editLoop (int pad);
     void openGenerate();                             // remplissage aleatoire du son choisi
