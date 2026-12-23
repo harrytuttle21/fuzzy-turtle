@@ -1,18 +1,25 @@
 // Onglet Drums : voir drums_view.h
 #include "drums_view.h"
+#include "pad_grid.h"
 
 #include <cmath>
 
 #include <QContextMenuEvent>
+#include <QDragEnterEvent>
+#include <QDropEvent>
+#include <QHelpEvent>
 #include <QKeyEvent>
+#include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QToolTip>
 
 DrumsView::DrumsView (const seq::Sequencer& s, const session::State& st, QWidget* parent)
     : QWidget (parent), sequencer (s), state (st)
 {
     setFocusPolicy (Qt::ClickFocus);
     setMouseTracking (false);
+    setAcceptDrops (true);                           // C2
 }
 
 QString DrumsView::roleName (int pad)
@@ -142,10 +149,11 @@ void DrumsView::paintEvent (QPaintEvent* e)
     }
     for (int pad = 1; pad <= 16; ++pad)
     {
-        const double y = kTop + (pad - 1) * rowHeight(), h = rowHeight() - 4;
         const bool has = state.hasInstrument[(size_t) state.index (g, pad)];
         const bool chosen = pad == selectedPad;
-        const QRectF nameRect (6, y, kNameWidth - 6, h);
+        const QRectF nameRect = this->nameRect (pad);
+        const char tag = state.soundTag (g, pad);     // C2 : 'M' coupe, 'S' solo, 'm' muet a cause d'un solo ailleurs
+        const bool silent = tag == 'M' || tag == 'm';
         const bool nameShown = area.intersects (nameRect.toAlignedRect());   // A2 : la barre ne touche pas les noms
         p.setPen (Qt::NoPen);
         p.setBrush (chosen ? acc.darker (230) : QColor (44, 45, 52));
@@ -154,26 +162,45 @@ void DrumsView::paintEvent (QPaintEvent* e)
         QFont f = font();
         f.setBold (chosen);
         p.setFont (f);
-        p.setPen (has ? QColor (240, 240, 245) : QColor (110, 110, 120));
+        p.setPen (has && ! silent ? QColor (240, 240, 245) : QColor (110, 110, 120));
+        const double room = muteRect (pad, false).left() - nameRect.left();   // C2 : la place du nom, avant M / S
         const QString own = soundName ? soundName (pad).simplified() : QString();
         const bool roles = nameShown && (! showRoles || showRoles());
         if (nameShown && ! roles)                                 // Drums 1a : roles caches : numero et nom du son (grille de samples)
         {
             p.drawText (nameRect.adjusted (8, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
-                        QFontMetrics (f).elidedText (QString ("%1 %2").arg (pad, 2, 10, QChar ('0')).arg (own), Qt::ElideRight, (int) nameRect.width() - 12));
+                        QFontMetrics (f).elidedText (QString ("%1 %2").arg (pad, 2, 10, QChar ('0')).arg (own), Qt::ElideRight, (int) room - 12));
         }
         const QString what = roleOf ? roleOf (pad) : roleName (pad);   // Drums 2c1
         const QString role = QString ("%1 %2").arg (pad, 2, 10, QChar ('0')).arg (what);
         if (roles)
-            p.drawText (nameRect.adjusted (8, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, role);
+            p.drawText (nameRect.adjusted (8, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, QFontMetrics (f).elidedText (role, Qt::ElideRight, (int) room - 10));
         if (roles && ! own.isEmpty() && own != session::soundName (pad)   // nom automatique (« Note C3 ») : rien
             && (what.isEmpty() || (! own.contains (what, Qt::CaseInsensitive) && ! what.contains (own, Qt::CaseInsensitive))))
         {                                            // choix D3a : le nom du son, en petit gris, s'il differe
             p.setFont (small);
             p.setPen (QColor (130, 130, 140));
             const int roleW = QFontMetrics (f).horizontalAdvance (role) + 14;
-            p.drawText (nameRect.adjusted (roleW, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
-                        QFontMetrics (small).elidedText ("· " + own, Qt::ElideRight, (int) nameRect.width() - roleW - 6));
+            if (room - roleW > 26)                   // C2 : trop court (M / S a cote) : le nom est dans l'info-bulle
+                p.drawText (nameRect.adjusted (roleW, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft,
+                            QFontMetrics (small).elidedText ("· " + own, Qt::ElideRight, (int) room - roleW - 4));
+        }
+        for (const bool solo : { false, true })       // C2 : boutons M et S
+            if (const QRectF r = muteRect (pad, solo); area.intersects (r.toAlignedRect()))
+            {
+                const bool on = tag == (solo ? 'S' : 'M') || (solo && state.soundSolo[(size_t) state.index (g, pad)]);
+                p.setPen (Qt::NoPen);
+                p.setBrush (on ? (solo ? QColor (240, 200, 40) : QColor (230, 70, 70)) : QColor (60, 61, 70));
+                p.drawRoundedRect (r, 3, 3);
+                p.setFont (small);
+                p.setPen (on ? QColor (20, 20, 24) : QColor (150, 150, 160));
+                p.drawText (r, Qt::AlignCenter, solo ? "S" : "M");
+            }
+        if (dropPad == pad && nameShown)              // C2 : un fichier va tomber ici
+        {
+            p.setBrush (Qt::NoBrush);
+            p.setPen (QPen (QColor (255, 170, 60), 2));
+            p.drawRoundedRect (nameRect, 4, 4);
         }
         for (int k = 0; k < shownSteps(); ++k)
         {
@@ -186,7 +213,7 @@ void DrumsView::paintEvent (QPaintEvent* e)
             const bool on = inside && ! c.empty(), accent = on && c.velocity >= 120;
             QColor col = ! inside ? QColor (36, 37, 42) : seq::beatOf (meter, s % perBar) % 2 == 0 ? QColor (54, 55, 63) : QColor (46, 47, 54);
             if (on)
-                col = accent ? acc.lighter (150) : acc.darker (110);
+                col = silent ? (accent ? QColor (140, 140, 148) : QColor (100, 100, 108)) : accent ? acc.lighter (150) : acc.darker (110);   // C2 : son muet : gris
             const bool selected = selPad0 >= 0 && pad >= std::min (selPad0, selPad1) && pad <= std::max (selPad0, selPad1)
                                && s >= std::min (selStep0, selStep1) && s <= std::max (selStep0, selStep1);
             p.setBrush (col);
@@ -209,8 +236,14 @@ void DrumsView::mousePressEvent (QMouseEvent* e)
     int pad = 0, step = 0;
     if (e->position().x() < kNameWidth)
     {
-        pad = (int) ((e->position().y() - kTop) / rowHeight()) + 1;
-        if (pad >= 1 && pad <= 16)
+        pad = rowAt (e->position().y());
+        for (const bool solo : { false, true })      // C2 : M / S (un peu plus large que le dessin)
+            if (pad && muteRect (pad, solo).adjusted (-1, -3, 1, 3).contains (e->position()))
+            {
+                emit muteClicked (pad, solo);
+                return;
+            }
+        if (pad)
             emit padChosen (pad);
         return;
     }
@@ -228,8 +261,65 @@ void DrumsView::mousePressEvent (QMouseEvent* e)
 void DrumsView::contextMenuEvent (QContextMenuEvent* e)
 {
     int pad = 0, step = 0;
-    if (cellAt (e->pos(), pad, step))
+    if (e->pos().x() < kNameWidth)                   // C2 : sur un nom : le son
+    {
+        if (const int row = rowAt (e->pos().y()))
+            emit soundMenuRequested (row, e->globalPos());
+    }
+    else if (cellAt (e->pos(), pad, step))
         emit menuRequested (pad, step, e->globalPos());
+}
+
+int DrumsView::rowAt (double y) const
+{
+    const int pad = y < kTop ? 0 : (int) ((y - kTop) / rowHeight()) + 1;
+    return pad <= 16 ? pad : 0;
+}
+
+QRectF DrumsView::nameRect (int pad) const
+{
+    return { 6, kTop + (pad - 1) * rowHeight(), kNameWidth - 6, rowHeight() - 4 };
+}
+
+QRectF DrumsView::muteRect (int pad, bool solo) const
+{
+    const QRectF n = nameRect (pad);
+    const double h = std::min (18.0, n.height() - 2), w = 18;
+    return { n.right() - (solo ? w + 3 : 2 * w + 6), n.center().y() - h / 2, w, h };
+}
+
+// C2 : glisser un fichier audio (ou un instrument) sur une ligne ; le reste (MIDI...) : comme avant
+void DrumsView::dragEnterEvent (QDragEnterEvent* e)
+{
+    if (! PadGrid::audioFiles (e->mimeData()).isEmpty())
+        e->acceptProposedAction();
+    else
+        e->ignore();
+}
+
+void DrumsView::dragMoveEvent (QDragMoveEvent* e)
+{
+    dropPad = rowAt (e->position().y());
+    dropPad ? e->acceptProposedAction() : e->ignore();
+    update();
+}
+
+void DrumsView::dragLeaveEvent (QDragLeaveEvent*)
+{
+    dropPad = 0;
+    update();
+}
+
+void DrumsView::dropEvent (QDropEvent* e)
+{
+    const int pad = rowAt (e->position().y());
+    const QStringList files = PadGrid::audioFiles (e->mimeData());
+    dropPad = 0;
+    update();
+    if (! pad || files.isEmpty())
+        return;
+    e->acceptProposedAction();
+    QMetaObject::invokeMethod (this, [this, pad, files] { emit filesDropped (pad, files); }, Qt::QueuedConnection);   // apres le glisser
 }
 
 void DrumsView::mouseMoveEvent (QMouseEvent* e)
@@ -267,6 +357,15 @@ bool DrumsView::event (QEvent* e)
             || k->key() == Qt::Key_Delete || k->key() == Qt::Key_Backspace)
         {
             e->accept();
+            return true;
+        }
+    if (e->type() == QEvent::ToolTip)                // C2 : le nom entier du son ; M / S
+        if (auto* h = static_cast<QHelpEvent*> (e); h->pos().x() < kNameWidth)
+        {
+            const int pad = rowAt (h->pos().y());
+            const QString text = ! pad ? QString() : muteRect (pad, false).contains (h->pos()) ? tr ("Mute this sound") : muteRect (pad, true).contains (h->pos()) ? tr ("Solo this sound")
+                               : tr ("%1\nRight-click: load, reset, empty. Drop an audio file here to load it.").arg (soundName ? soundName (pad) : QString());
+            pad ? QToolTip::showText (h->globalPos(), text, this) : QToolTip::hideText();
             return true;
         }
     return QWidget::event (e);

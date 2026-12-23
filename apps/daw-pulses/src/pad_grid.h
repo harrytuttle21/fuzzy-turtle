@@ -12,6 +12,7 @@ inline constexpr const char* kPadMime = "application/x-fuzzy-pad";   // pad glis
 inline constexpr const char* kSoundMime = "application/x-fuzzy-sound"; // "groupe:pad" (copier / deplacer le son)
 inline constexpr const char* kGroupMime = "application/x-fuzzy-group"; // groupe glisse (copier / deplacer)
 
+class QMimeData;
 class PadGrid : public QWidget
 {
     Q_OBJECT
@@ -53,6 +54,8 @@ public:
     void setEmpty (const std::array<bool, 16>& e) { empty = e; update(); }  // sons sans instrument
     bool hasHeightForWidth() const override { return true; }
     int heightForWidth (int w) const override { return w; }
+
+    static QStringList audioFiles (const QMimeData* mime);   // fichiers audio et instruments, par ordre de nom (C2 : aussi Drums)
 
 signals:
     void pressed (int pad, int velocity);

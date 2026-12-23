@@ -740,6 +740,8 @@ void MainWindow::refreshShiftLabels()
             l[(size_t) p - 1] = shiftLabel (p);
         pads->setShiftLabels (l);
     }
+    if (maschineMode == ModeDrums)                   // C2 : boutons 2-4 : LOAD, RESET, EMPTY (aussi leurs voyants)
+        refreshMaschine();
     if (maschine)
         maschine->updateScreens();
 }

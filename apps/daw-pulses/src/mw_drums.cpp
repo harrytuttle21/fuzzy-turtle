@@ -220,6 +220,7 @@ QWidget* MainWindow::buildDrums()
             drumsToggle (pad, step, accent);
     });
     connect (drumsView, &DrumsView::menuRequested, this, &MainWindow::drumsMenu);
+    connectDrumSounds();                             // C2 : M / S, menu du nom, fichiers glisses
     connect (drumsView, &DrumsView::copyRequested, this, &MainWindow::drumsCopy);
     connect (drumsView, &DrumsView::pasteRequested, this, &MainWindow::drumsPaste);
     connect (drumsView, &DrumsView::deleteRequested, this, &MainWindow::drumsDelete);
@@ -477,6 +478,11 @@ bool MainWindow::drumsModeButton (const QString& name)
 {
     if (! name.startsWith ("screen_") && ! name.startsWith ("nav_"))
         return false;
+    if (drumsSoundButton (name))                     // C2 : Shift + 2 LOAD, 3 RESET, 4 EMPTY
+    {
+        refreshMaschine();
+        return true;
+    }
     if (drumsStyleButton (name))                     // Drums 2a : 5 A, 6 B, 7 FILL, 8 STYLE ; clic du 4D : charger
     {
         refreshMaschine();
@@ -533,6 +539,8 @@ void MainWindow::paintDrumsLights (fc::Mk3Lights& l) const
     }
     l.setButton ("macro", fc::Shade::Bright);
     l.setButton ("screen_1", fc::Shade::Dim);        // Drums 1a : 32 STEPS / 16 SOUNDS
+    for (const char* b : { "screen_2", "screen_3", "screen_4" })   // C2 : LOAD, RESET, EMPTY (Shift tenu)
+        l.setButton (b, maschineShift ? fc::Shade::Dim : fc::Shade::Off);
     int variant = -1;                                // Drums 2a : A / B / FILL (vif : choisi), STYLE
     const std::string base = drumsBase (&variant);
     for (int v = 0; v < 3; ++v)
@@ -596,7 +604,7 @@ void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) con
     // Drums 2a : A / B / FILL / STYLE prennent le bandeau droit : la mesure et les messages passent a gauche
     if (half == 0)
         bar (c, showToast ? toastText.left (43) : "DRUMS  " + groupTitle (state, g),
-             showToast ? QString() : QString ("%1  BAR %2/%3").arg (seq::kMeters[(size_t) meter].name).arg (cur + 1).arg (bars), { legend, "", "", "" }, 0, acc);
+             showToast ? QString() : QString ("%1  BAR %2/%3").arg (seq::kMeters[(size_t) meter].name).arg (cur + 1).arg (bars), maschineShift ? QStringList { legend, "LOAD", "RESET", "EMPTY" } : QStringList { legend, "", "", "" }, 0, acc);   // C2
     else
     {
         int variant = -1;
@@ -622,11 +630,19 @@ void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) con
     {
         const int pad = (wide ? page * 8 : half * 8) + i + 1, y = 33 + i * 29;
         const bool chosen = pad == drumsView->selectedPad;
-        const bool has = state.hasInstrument[(size_t) state.index (g, pad)];
+        const char tag = state.soundTag (g, pad);     // C2 : 'M' coupe, 'S' solo, 'm' muet a cause d'un solo ailleurs
+        const bool silent = tag == 'M' || tag == 'm';
+        const bool has = state.hasInstrument[(size_t) state.index (g, pad)] && ! silent;
         if (x0 > 100)                                // colonne des noms
         {
             c.fillRect (2, y, 108, 25, chosen ? rgb (acc) : fc::Rgb { 30, 30, 38 });
-            c.text (6, y + 5, drumsRowName (pad, true).toStdString(), chosen ? fc::kBlack : has ? fc::kWhite : kGrey);
+            const bool mark = tag == 'M' || tag == 'S';   // C2 : la lettre, au bout du nom
+            c.text (6, y + 5, drumsRowName (pad, true).left (mark ? 10 : 13).toStdString(), chosen ? fc::kBlack : has ? fc::kWhite : kGrey);
+            if (mark)
+            {
+                c.fillRect (92, y + 4, 16, 18, tag == 'M' ? fc::Rgb { 230, 70, 70 } : fc::Rgb { 240, 200, 40 });
+                c.text (96, y + 5, std::string (1, tag), fc::kBlack);
+            }
         }
         else if (chosen)                             // ecran droit : la ligne choisie marquee a gauche
             c.fillRect (0, y + 3, 2, 19, rgb (acc));
@@ -637,9 +653,15 @@ void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) con
             const bool on = s < len && ! cell.empty();
             const bool odd = meter != seq::kMeter44 && seq::beatOf (meter, offset + k) % 2;   // Drums 2d : un temps sur deux plus sombre
             const fc::Rgb ink = s >= len ? fc::Rgb { 22, 22, 26 } : ! on ? (odd ? (chosen ? fc::Rgb { 58, 58, 68 } : fc::Rgb { 38, 38, 46 }) : chosen ? fc::Rgb { 78, 78, 90 } : fc::Rgb { 60, 60, 70 })
+                              : silent ? (cell.velocity >= 120 ? fc::Rgb { 140, 140, 148 } : fc::Rgb { 104, 104, 112 })   // C2 : muet : gris
                               : cell.velocity >= 120 ? rgb (acc.lighter (150)) : rgb (acc.darker (110));
             c.fillRect (x, y + 3, 18, 19, ink);
         }
+    }
+    if (half == 0 && showToast && maschineShift)     // C2 : Shift tenu : le bandeau est pris, le message passe en bas
+    {
+        c.fillRect (0, 250, 480, 22, fc::Rgb { 30, 30, 38 });
+        c.text (8, 253, toastText.left (58).toStdString(), rgb (acc));
     }
     if (wide && half == 1)                           // reperes, a droite des pas
     {

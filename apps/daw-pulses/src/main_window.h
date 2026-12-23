@@ -854,6 +854,8 @@ private:
     QStringList brAskPins;                           // favoris du pilote a reprendre ? (question une seule fois, choix 2a)
     int brSel = 0, brPresetSel = 0, brKnobAcc = 0, brVolAcc = 0;
     std::pair<int, int> brTarget { 0, 1 };           // (groupe, son) vise
+    static constexpr int kNotDrums = -2;
+    int brDrums = kNotDrums;                         // C2 : ouvert par DRUMS > LOAD : la vue d'avant DRUMS (viewBefore)
     QMap<int, QString> brTrial;                      // son (index) -> sample d'avant l'essai
     QString brDuePath;
     qint64 brDueMs = 0, brPlayMs = 0;
@@ -1234,6 +1236,16 @@ private:
     void drumsFill (int pad, int every, int fromStep = -1);   // la mesure affichee (R1a) ; every 0 = vider ;
                                                      // A4b : au rythme du pas clique (-1 : 1er pas affiche)
     void drumsAccent (bool on);                      // la selection
+    // C2 (23/12, mw_drum_sounds.cpp) : agir sur le son d'une ligne
+    void connectDrumSounds();
+    void drumsSoundMenu (int pad, const QPoint& at);
+    bool drumsSoundButton (const QString& name);     // Maschine : Shift + 2 LOAD, 3 RESET, 4 EMPTY
+    bool drumsHasNotes (int pad) const;
+    void drumsClearNotes (int pad);                  // tout le pattern
+    void resetSound (int group, int pad);            // reglages de depart (ceux du kit s'il en a), annulable
+    QJsonObject kitSound (const QString& file, QString& kit);
+    void emptyPads (int group, const QList<int>& list, bool empty);
+    void dropFilesOnPad (int pad, const QStringList& files);
     static QIcon lockIcon (bool open);               // le cadenas dessine (Roll, Drums)
     // Drums 2d (22/12) : signature du pattern
     QComboBox* drumsMeterBox = nullptr;

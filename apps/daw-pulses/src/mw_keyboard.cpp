@@ -1094,31 +1094,12 @@ void MainWindow::connectPadsAndKeys()
         else if (chosen == emptyPad || chosen == defaultSound)
         {
             rememberSounds (undoPads, {}, chosen == emptyPad ? QString ("Empty pad") : QString ("Default sound"));
-            for (int p : targets)
-            {
-                const size_t k = (size_t) state.index (g, p);
-                state.synth[k] = chosen == emptyPad ? 0 : -1;   // 0 = aucun instrument (« None » du pilote)
-                state.samples[k].clear();
-                state.soundLabel[k].clear();             // V6r : nom automatique
-                state.soundColor[k] = QColor();          // V6y13 : couleur du groupe
-                state.soundArp[k] = {};                  // V6s : pas d'Arp
-                noteRepeat->setArp ((int) k, {});
-            }
-            syncSamples();
-            refreshAll();
+            emptyPads (g, targets, chosen == emptyPad);
         }
     });
     connect (pads, &PadGrid::midiDropped, this, &MainWindow::importMidi);
     connect (pads, &PadGrid::soundDropped, this, &MainWindow::soundDropMenu);
-    connect (pads, &PadGrid::filesDropped, this, [this] (int pad, const QStringList& files)
-    {
-        if (session::isInstrumentPath (files.first()))   // instrument SFZ / Decent Sampler
-            return importInstrument (files.first(), pad);
-        // Un fichier = ce pad ; plusieurs = ce pad et les suivants (par ordre de nom)
-        for (int k = 0; k < files.size() && pad + k <= 16; ++k)
-            setPadSample (state.group, pad + k, files[k]);
-        selectSound (pad);
-    });
+    connect (pads, &PadGrid::filesDropped, this, &MainWindow::dropFilesOnPad);
     connect (piano, &PianoKeys::noteOn, this, [this] (int n, int v) { playKey (n, v, true); piano->setHeld (n, true); });
     connect (piano, &PianoKeys::noteOff, this, [this] (int n) { playKey (n, 0, false); piano->setHeld (n, false); });
 }

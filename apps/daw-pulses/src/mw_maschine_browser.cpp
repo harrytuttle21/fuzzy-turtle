@@ -131,9 +131,13 @@ void MainWindow::browserPressed()
 {
     if (maschineMode == ModeBrowser)
     {
-        setMaschineMode (ModeNone, true);            // browserClose remet les essais
+        const int view = std::exchange (brDrums, kNotDrums);
+        setMaschineMode (view == kNotDrums ? ModeNone : ModeDrums, true);   // browserClose remet les essais
+        if (view != kNotDrums)                       // C2 : ouvert par DRUMS > LOAD : retour a DRUMS
+            viewBefore = view;
         return;
     }
+    brDrums = kNotDrums;
     brTrial.clear();
     brDueMs = brPlayMs = 0;
     brSounding = -1;

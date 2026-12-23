@@ -39,6 +39,8 @@ public:
     int anchorPad = 1, anchorStep = 0;                // dernier clic (le collage part de la)
     QSize minimumSizeHint() const override { return { 600, 264 }; }   // Drums 2a : 300 avant (ligne des styles)
     QRectF cellRect (int pad, int step) const;        // case a l'ecran (les tests cliquent dedans)
+    QRectF nameRect (int pad) const;                  // C2 : le nom de la ligne, et ses boutons M / S au bout
+    QRectF muteRect (int pad, bool solo) const;
 
 signals:
     void stepClicked (int pad, int step, bool accent);   // allumer / eteindre (Shift : accent)
@@ -47,6 +49,9 @@ signals:
     void deleteRequested();
     void padChosen (int pad);                        // clic sur un nom : cette ligne
     void menuRequested (int pad, int step, const QPoint& global);   // Drums 1b : clic droit sur une case
+    void soundMenuRequested (int pad, const QPoint& global);        // C2 : clic droit sur un nom
+    void muteClicked (int pad, bool solo);                          // C2 : boutons M / S
+    void filesDropped (int pad, const QStringList& files);          // C2 : fichiers audio laches sur une ligne
 
 protected:
     void paintEvent (QPaintEvent*) override;
@@ -55,11 +60,17 @@ protected:
     void mouseReleaseEvent (QMouseEvent*) override;
     void keyPressEvent (QKeyEvent*) override;
     void contextMenuEvent (QContextMenuEvent*) override;
+    void dragEnterEvent (QDragEnterEvent*) override;
+    void dragMoveEvent (QDragMoveEvent*) override;
+    void dragLeaveEvent (QDragLeaveEvent*) override;
+    void dropEvent (QDropEvent*) override;
     bool event (QEvent*) override;
 
 private:
     static constexpr int kNameWidth = 170, kTop = 26;   // Drums 1a : place du bouton Roles
     bool cellAt (const QPointF& p, int& pad, int& step) const;
+    int rowAt (double y) const;                       // C2 : pad de cette hauteur (0 : aucun)
+    int dropPad = 0;
     double rowHeight() const;
     int gapsBefore (int k) const;                     // Drums 2d : temps commences avant la k-ieme case affichee
     double stepWidth() const;

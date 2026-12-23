@@ -3169,6 +3169,7 @@ void MainWindow::refreshMuteSolo()
     patternView->update();
     mixer->update();
     if (soundMixer) soundMixer->update();
+    if (drumsView) drumsView->update();              // C2 : M / S des lignes
     // Boutons de groupes (sans toucher au reste de l'affichage du groupe)
     const int bank = state.group >= 8 ? 8 : 0;
     for (int i = 0; i < 8; ++i)
