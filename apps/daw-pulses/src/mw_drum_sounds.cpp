@@ -1,6 +1,6 @@
 // Fuzzy John DAW Pulses — vue Drums : agir sur le son d'une ligne (C2, 23/12) : boutons M / S, clic droit sur le nom
 // (charger, fenetre du plugin, Sync, Reset, Empty, Clear Notes), fichiers glisses ; sur la Maschine, Shift tenu :
-// 2 LOAD (BROWSER), 3 RESET, 4 EMPTY pour la ligne choisie. Licence : GPLv3.
+// boutons au-dessus de l'ecran gauche : 2 LOAD (BROWSER), 3 RESET, 4 EMPTY pour la ligne choisie. Licence : GPLv3.
 #include "main_window_local.h"
 
 #include "drums_view.h"
@@ -59,6 +59,8 @@ void MainWindow::drumsSoundMenu (int pad, const QPoint& at)
     auto* empty = menu.addAction (tr ("Empty Sound (keeps the notes)"));
     reset->setEnabled (full);
     empty->setEnabled (full);
+    auto* fresh = menu.addAction (tr ("Default Sound (%1)").arg (g >= 8 ? tr ("empty in A2-H2") : soundName (pad)));   // C2b : comme dans la vue Pads
+    fresh->setEnabled (state.synth[i] != -1 || ! file.isEmpty());
     auto* notes = menu.addAction (tr ("Clear Notes (whole pattern)"));
     notes->setEnabled (drumsHasNotes (pad) && ! drumsLocked());
     menu.setToolTipsVisible (true);
@@ -77,6 +79,11 @@ void MainWindow::drumsSoundMenu (int pad, const QPoint& at)
     {
         rememberSounds ({ { g, pad } }, {}, tr ("Empty sound"));
         emptyPads (g, { pad }, true);
+    }
+    else if (chosen == fresh)
+    {
+        rememberSounds ({ { g, pad } }, {}, tr ("Default sound"));
+        emptyPads (g, { pad }, false);
     }
     else if (chosen == notes)
         drumsClearNotes (pad);
@@ -168,10 +175,7 @@ bool MainWindow::drumsSoundButton (const QString& name)
     const int g = state.group, pad = drumsView->selectedPad;
     if (name == "screen_2")
     {
-        selectSound (pad);                           // le BROWSER charge sur le son choisi
-        const int view = viewBefore;
-        browserPressed();
-        brDrums = view;                              // BROWSER a nouveau : retour ici
+        browserPressed();                            // sur la ligne choisie ; BROWSER a nouveau : retour ici
         toast (QString ("LOAD ON SOUND %1 (BROWSER: BACK)").arg (pad, 2, 10, QChar ('0')));
     }
     else if (soundIsEmpty (g, pad))

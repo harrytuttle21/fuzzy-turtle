@@ -133,11 +133,21 @@ void MainWindow::browserPressed()
     {
         const int view = std::exchange (brDrums, kNotDrums);
         setMaschineMode (view == kNotDrums ? ModeNone : ModeDrums, true);   // browserClose remet les essais
-        if (view != kNotDrums)                       // C2 : ouvert par DRUMS > LOAD : retour a DRUMS
+        if (view != kNotDrums)                       // C2 : ouvert depuis DRUMS : retour a DRUMS, sur le son qu'on vient de charger
+        {
             viewBefore = view;
+            drumsView->selectedPad = state.sound;
+            drumsView->update();
+            refreshMaschine();
+        }
         return;
     }
     brDrums = kNotDrums;
+    if (maschineMode == ModeDrums)                   // C2b : bouton BROWSER ou Shift + LOAD : le son de la ligne choisie
+    {
+        brDrums = viewBefore;
+        selectSound (drumsView->selectedPad);
+    }
     brTrial.clear();
     brDueMs = brPlayMs = 0;
     brSounding = -1;

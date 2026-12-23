@@ -113,6 +113,13 @@ FT_TEST_MAIN ("c2_drum_sounds_test", {
     ft::check (notes (2) == 0 && notes (1) == 16 && ! w->soundIsEmpty (0, 2), "Clear Notes : les notes du son 2, le son reste");
     w->undo (false);
     ft::check (notes (2) == 8, "Cmd + Z : les notes reviennent");
+    menu ("", 1);
+    ft::check (texts.contains ("Default Sound (Kick) (off)"), "Default Sound : gris si le pad l'a deja");
+    st.samples[at (0, 1)] = plain;
+    menu ("Default Sound (Kick)", 1);
+    ft::check (st.samples[at (0, 1)].isEmpty() && st.synth[at (0, 1)] == -1 && ! w->soundIsEmpty (0, 1) && notes (1) == 16, "Default Sound : le Kick du pad, les notes restent");
+    w->undo (false);
+    ft::check (st.samples[at (0, 1)] == plain, "Cmd + Z : le son d'avant");
     menu ("Reset Sound Settings", 7);
     ft::check (st.soundVolume[at (0, 7)] == 100, "Reset Sound Settings");
     w->drumsEditButton->setChecked (false);
@@ -145,9 +152,15 @@ FT_TEST_MAIN ("c2_drum_sounds_test", {
     ft::button (*w, "mute", true);
     ft::pad (*w, 6, true);
     ft::pad (*w, 6, false);
-    ft::button (*w, "mute", false);
     ft::wait (40);
     ft::check (st.soundMute[at (0, 6)], "MUTE + pad 6 : coupe");
+    {
+        const auto lit = [&] (int p) { fuzzy::control::Mk3Lights l; w->paintDrumsLights (l); auto m = l; m.setPad (p, fuzzy::control::kWhiteHue, fuzzy::control::Shade::Bright); return m.padFrame() == l.padFrame(); };
+        ft::check (lit (6) && ! lit (5), "MUTE tenu : le pad du son coupe est blanc, pas les autres");
+        ft::screens (*w).save ("c2_mute.png");
+        ft::button (*w, "mute", false);
+        ft::check (! lit (6), "MUTE relache : les pads sont les pas");
+    }
     v->selectedPad = 11;
     ft::press (*w, "screen_3");
     ft::press (*w, "screen_4");
@@ -171,6 +184,12 @@ FT_TEST_MAIN ("c2_drum_sounds_test", {
     ft::check (w->maschineMode == MainWindow::ModeBrowser && w->brTarget.second == 12, "Shift + 2 LOAD : BROWSER, pour le son 12");
     ft::press (*w, "browser");
     ft::check (w->maschineMode == MainWindow::ModeDrums && v->selectedPad == 12, "BROWSER a nouveau : retour a DRUMS");
+    v->selectedPad = 9;
+    ft::press (*w, "browser");
+    ft::check (w->maschineMode == MainWindow::ModeBrowser && w->brTarget.second == 9, "bouton BROWSER depuis DRUMS : le son de la ligne choisie");
+    w->selectSound (10);
+    ft::press (*w, "browser");
+    ft::check (w->maschineMode == MainWindow::ModeDrums && v->selectedPad == 10, "BROWSER a nouveau : DRUMS, sur le son vise");
     ft::press (*w, "macro");
     ft::check (w->maschineMode == MainWindow::ModeNone, "MACRO : DRUMS ferme");
     ft::press (*w, "browser");

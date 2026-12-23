@@ -530,7 +530,16 @@ void MainWindow::paintDrumsLights (fc::Mk3Lights& l) const
     for (int p = 1; p <= 16; ++p)                    // les pads : les pas de la ligne choisie
     {
         const int s = first + stepOfPad (p);
-        if (page * 16 + stepOfPad (p) >= perBar || s >= len)
+        if (muteHeld || soloHeld)                    // C2b : MUTE / SOLO tenu : les pads sont les sons ; blanc : deja coupe / solo
+        {
+            const size_t i = (size_t) state.index (g, p);
+            const bool on = soloHeld ? state.soundSolo[i].load() : state.soundMute[i].load();
+            if (on)
+                l.setPad (p, fc::kWhiteHue, fc::Shade::Bright);
+            else
+                l.setPad (p, hue, state.hasInstrument[i] ? fc::Shade::Dim : fc::Shade::Off);
+        }
+        else if (page * 16 + stepOfPad (p) >= perBar || s >= len)
             l.setPad (p, hue, fc::Shade::Off);
         else if (transport->playing() && s == stepPlayRow)
             l.setPad (p, fc::kWhiteHue, fc::Shade::Bright);
@@ -635,9 +644,12 @@ void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) con
         const bool has = state.hasInstrument[(size_t) state.index (g, pad)] && ! silent;
         if (x0 > 100)                                // colonne des noms
         {
-            c.fillRect (2, y, 108, 25, chosen ? rgb (acc) : fc::Rgb { 30, 30, 38 });
+            const bool white = tag == 'M';           // C2b : son coupe : case blanche (la ligne choisie garde un cadre)
+            c.fillRect (2, y, 108, 25, white ? fc::kWhite : chosen ? rgb (acc) : fc::Rgb { 30, 30, 38 });
+            if (white && chosen)
+                c.frameRect (2, y, 108, 25, rgb (acc), 3);
             const bool mark = tag == 'M' || tag == 'S';   // C2 : la lettre, au bout du nom
-            c.text (6, y + 5, drumsRowName (pad, true).left (mark ? 10 : 13).toStdString(), chosen ? fc::kBlack : has ? fc::kWhite : kGrey);
+            c.text (6, y + 5, drumsRowName (pad, true).left (mark ? 10 : 13).toStdString(), chosen || white ? fc::kBlack : has ? fc::kWhite : kGrey);
             if (mark)
             {
                 c.fillRect (92, y + 4, 16, 18, tag == 'M' ? fc::Rgb { 230, 70, 70 } : fc::Rgb { 240, 200, 40 });
@@ -671,7 +683,7 @@ void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) con
         c.text (364, 92, "4D: sound", kSoft);
         c.text (364, 108, "Enc1: 1-8/9-16", kSoft);
         c.text (364, 124, "< >: bar", kSoft);
-        c.text (364, 140, (isLong ? page16 ? QString ("Pads: 17-%1").arg (perBar) : QString ("Pads: 1-16") : QString ("Pads: bar %1").arg (cur + 1)).toStdString(), rgb (acc));
+        c.text (364, 140, (muteHeld || soloHeld ? QString (soloHeld ? "Pads: SOLO" : "Pads: MUTE") : isLong ? page16 ? QString ("Pads: 17-%1").arg (perBar) : QString ("Pads: 1-16") : QString ("Pads: bar %1").arg (cur + 1)).toStdString(), rgb (acc));
         c.text (364, 196, QString ("Enc2: %1").arg (seq::kMeters[(size_t) meter].name).toStdString(), fc::kWhite);
         c.text (364, 156, "Shift+pad:", kSoft);
         c.text (364, 170, " accent", kSoft);

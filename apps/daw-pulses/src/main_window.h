@@ -855,7 +855,7 @@ private:
     int brSel = 0, brPresetSel = 0, brKnobAcc = 0, brVolAcc = 0;
     std::pair<int, int> brTarget { 0, 1 };           // (groupe, son) vise
     static constexpr int kNotDrums = -2;
-    int brDrums = kNotDrums;                         // C2 : ouvert par DRUMS > LOAD : la vue d'avant DRUMS (viewBefore)
+    int brDrums = kNotDrums;                         // C2 : ouvert depuis DRUMS : la vue d'avant DRUMS (viewBefore)
     QMap<int, QString> brTrial;                      // son (index) -> sample d'avant l'essai
     QString brDuePath;
     qint64 brDueMs = 0, brPlayMs = 0;
