@@ -23,6 +23,10 @@
 // /midi/in, /midi/cc, /clock/in, /transport/in.
 // Licence : GPLv3 (JUCE utilise sous AGPLv3).
 
+#ifdef __APPLE__
+ #include <objc/message.h>                 // P1a3 : pour stayAwake() (sans elles, le moteur ne compile pas sur Mac)
+ #include <objc/runtime.h>
+#endif
 #include <juce_audio_devices/juce_audio_devices.h>
 #include <juce_audio_formats/juce_audio_formats.h>
 #include <juce_osc/juce_osc.h>
