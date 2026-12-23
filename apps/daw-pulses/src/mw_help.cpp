@@ -53,7 +53,7 @@ QString MainWindow::howToText() const
         "every plugin of the open project with its saved settings (about 1 minute each).</li>"
         "<li>The test runs in a separate program, without sound: it opens the plugin, plays it, changes the sample rate, closes it, several times. "
         "If the plugin crashes there, the project and the audio engine go on.</li>"
-        "<li>The result stays in the <b>Status</b> column with its date: <b>✓ Test OK</b>, or <b>⚠</b> and the moment of the problem. "
+        "<li>The result stays in the <b>Status</b> column with its date: <b>✓ Test OK</b> and how long the plugin takes to open, or <b>⚠</b> and the moment of the problem. "
         "<b>OK when open for 5 s or more</b>: the plugin crashes if it is closed too soon after opening; the audio engine waits 20 s, so it is safe there. "
         "It is only information: the plugin is not turned off. <b>Test OK</b> means that nothing crashed during the test, not that it never will.</li>"
         "<li><b>Play</b> stops the test. Test again after an update of the plugin or of macOS.</li></ul>"

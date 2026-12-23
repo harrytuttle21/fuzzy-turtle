@@ -1941,6 +1941,19 @@ static std::unique_ptr<Engine::ExportSet> openExport (Engine& engine, juce::Time
     return ex;
 }
 
+// P1a2 : le banc d'essai n'a ni fenetre ni son : macOS (App Nap) pourrait le ralentir. On lui dit que ce travail est attendu
+// (NSProcessInfo beginActivityWithOptions:reason:, sans fichier Objective-C)
+static void stayAwake()
+{
+   #if JUCE_MAC
+    const auto info = reinterpret_cast<id (*) (Class, SEL)> (objc_msgSend) (objc_getClass ("NSProcessInfo"), sel_registerName ("processInfo"));
+    const auto why = reinterpret_cast<id (*) (Class, SEL, const char*)> (objc_msgSend) (objc_getClass ("NSString"), sel_registerName ("stringWithUTF8String:"), "Plugin test");
+    const unsigned long long options = 0x00FFFFFFULL | 0xFF00000000ULL;   // NSActivityUserInitiated | NSActivityLatencyCritical
+    const auto activity = reinterpret_cast<id (*) (id, SEL, unsigned long long, id)> (objc_msgSend) (info, sel_registerName ("beginActivityWithOptions:reason:"), options, why);
+    reinterpret_cast<id (*) (id, SEL)> (objc_msgSend) (activity, sel_registerName ("retain"));   // jusqu'a la fin du processus
+   #endif
+}
+
 int main (int argc, char* argv[])
 {
     int wantedBuffer = 96;   // compromis entre 128 (tres sur) et 64 (tres reactif)
@@ -1980,6 +1993,7 @@ int main (int argc, char* argv[])
 
     if (benchFile.isNotEmpty())                      // P1a : banc d'essai (plugin_bench.h)
     {
+        stayAwake();
         const auto say = [] (const juce::String& t) { std::puts (t.toRawUTF8()); std::fflush (stdout); };
         auto* rack = new PluginRack;                 // jamais detruit : sortie immediate
         PluginBench bench { *rack, juce::File::getCurrentWorkingDirectory().getChildFile (benchFile) };

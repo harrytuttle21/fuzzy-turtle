@@ -4,6 +4,8 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <cmath>
 #include <cstdio>
 #include <functional>
@@ -20,6 +22,8 @@
 #include "../plugin_bench.h"
 #undef private
 
+static std::atomic<int> stuck { 0 };                  // fermetures restees bloquees (2 s)
+static std::atomic<bool> likeMassiveX { false };
 static std::atomic<int> made { 0 }, gone { 0 }, wrong { 0 }, prepared { 0 }, blocks { 0 }, notesOn { 0 };
 
 struct Fake : juce::AudioPluginInstance
@@ -28,9 +32,19 @@ struct Fake : juce::AudioPluginInstance
     double rate = 0;
     juce::String state;
     bool instrument;
+    int need = 0, got = 0;                           // comme Massive X : prepare son son avec les 30 premiers blocs
+    std::mutex lock;
+    std::condition_variable ready30;
     explicit Fake (bool synth) : juce::AudioPluginInstance (BusesProperties().withInput ("In", juce::AudioChannelSet::stereo())
-                                                                             .withOutput ("Out", juce::AudioChannelSet::stereo())), instrument (synth) { ++made; }
-    ~Fake() override { if (inside || ready) ++wrong; ++gone; }      // detruit pendant un bloc, ou sans releaseResources
+                                                                             .withOutput ("Out", juce::AudioChannelSet::stereo())), instrument (synth) { ++made; need = likeMassiveX ? 30 : 0; }
+    ~Fake() override
+    {
+        std::unique_lock<std::mutex> l (lock);
+        if (! ready30.wait_for (l, std::chrono::seconds (2), [this] { return got >= need; }))   // (lui attend sans fin)
+            ++stuck;
+        if (inside || ready) ++wrong;
+        ++gone;
+    }      // detruit pendant un bloc, ou sans releaseResources
     void processBlock (juce::AudioBuffer<float>& a, juce::MidiBuffer& m) override
     {
         inside = true;
@@ -39,6 +53,8 @@ struct Fake : juce::AudioPluginInstance
         for (int c = 0; c < a.getNumChannels(); ++c)
             for (int i = 0; i < a.getNumSamples(); ++i) a.setSample (c, i, 0.1f);
         ++blocks;
+        { const std::lock_guard<std::mutex> l (lock); ++got; }
+        ready30.notify_all();
         if (! ready) ++wrong;
         inside = false;
     }
@@ -108,6 +124,8 @@ int main()
         check (rack.retireMs == 2000 && rack.closeDelayMs == 20000, "par defaut : 2 s, et ouvert depuis 20 s au moins");
         rack.retireMs = 50;
         rack.closeDelayMs = 600;
+        check (rack.closeBlocks == 50, "et 50 blocs de silence recus");
+        rack.closeBlocks = 0;                        // (ici : seulement les durees)
         check (rack.replace (0, synth, 48000, 512, name).isEmpty(), "ouvert");
         const int before = gone;
         rack.clear (0);
@@ -178,6 +196,58 @@ int main()
         rack.freeRetired();
     }
     wrong = 0;
+    {
+        std::puts ("-- 2b. P1a2 : plugin qui attend des blocs audio pour se fermer (Massive X), remplace trop tot");
+        likeMassiveX = true;
+        PluginRack rack;
+        rack.formats.addFormat (std::make_unique<FakeFormat>());
+        rack.retireMs = 50;
+        rack.closeDelayMs = 0;
+        std::atomic<bool> quit { false };
+        std::thread audio ([&]
+        {
+            std::array<PluginSlot*, 256> active {};
+            while (! quit)
+            {
+                {
+                    PluginRack::Block b (rack);
+                    rack.noteOn (0, 60, 100, 0, 64);
+                    rack.process (96, active);
+                }
+                juce::Thread::sleep (2);
+            }
+        });
+        const int g = gone;
+        double longest = 0;
+        for (int k = 0; k < 4; ++k)
+        {
+            rack.replace (0, synth, 48000, 512, name);
+            juce::Thread::sleep (k * 5);             // 0 a 7 blocs recus
+        }
+        rack.clear (0);
+        for (int k = 0; k < 300 && rack.retiredCount() > 0; ++k)
+        {
+            const double t = juce::Time::getMillisecondCounterHiRes();
+            rack.freeRetired();
+            longest = std::max (longest, juce::Time::getMillisecondCounterHiRes() - t);
+            juce::Thread::sleep (5);
+        }
+        check (gone - g == 4 && stuck == 0, "4 plugins fermes, " + juce::String (stuck.load()) + " bloque(s)");
+        check (longest < 200, "fil principal jamais arrete plus de " + juce::String (longest, 1) + " ms");
+        check (wrong == 0, "jamais joue par deux fils a la fois, jamais sans etre pret");
+        quit = true;
+        audio.join();
+        rack.replace (0, synth, 48000, 512, name);   // fil audio bloque dans un bloc : on n'y touche pas
+        rack.enterBlock();
+        rack.clear (0);
+        for (int k = 0; k < 20; ++k) { rack.freeRetired(); juce::Thread::sleep (11); }
+        check (rack.retiredCount() == 1 && rack.retired[0]->fed == 0, "bloc en cours : ni silence ni fermeture");
+        rack.leaveBlock();
+        for (int k = 0; k < 80 && rack.retiredCount() > 0; ++k) { rack.freeRetired(); juce::Thread::sleep (11); }
+        check (rack.retiredCount() == 0 && stuck == 0, "bloc fini : ferme");
+        likeMassiveX = false;
+    }
+    wrong = 0;
     for (const bool isSynth : { true, false })
     {
         std::printf ("-- 3. Banc d'essai (%s)\n", isSynth ? "instrument" : "effet");
@@ -189,12 +259,12 @@ int main()
         bench.say = [&] (const juce::String& t) { lines.add (t); };
         const int m = made, g = gone, b = blocks, n = notesOn;
         const auto error = bench.run();
-        check (error.isEmpty() && made - m == 6 && gone - g == 6, "6 ouvertures, 6 fermetures : " + juce::String (made - m) + " / " + juce::String (gone - g));
+        check (error.isEmpty() && made - m == 6 && gone - g == 6 && stuck == 0, "6 ouvertures, 6 fermetures : " + juce::String (made - m) + " / " + juce::String (gone - g));
         check (wrong == 0 && blocks > b && (notesOn > n) == isSynth, "il a joue ; rien d'interdit");
         const auto all = lines.joinIntoString ("\n");
-        check (lines[0] == "STEP 0 open 2" && all.contains ("rate 10") && all.contains ("rate 20") && all.contains ("close 20") && all.contains ("replace 1") && all.contains ("after 3"), "etapes annoncees");
+        check (lines[0] == "STEP 0 open 2" && all.contains ("rate 10") && all.contains ("rate 20") && all.contains ("close 20") && all.contains ("replace 1") && all.contains ("OPENED ") && all.contains ("after 3"), "etapes annoncees");
         int last = 0; bool up = true;
-        for (auto& l : lines) { const int pc = l.fromFirstOccurrenceOf ("STEP ", false, false).getIntValue(); up = up && pc >= last && pc < 101; last = pc; }
+        for (auto& l : lines) if (l.startsWith ("STEP")) { const int pc = l.fromFirstOccurrenceOf ("STEP ", false, false).getIntValue(); up = up && pc >= last && pc < 101; last = pc; }
         check (up && last > 90, "pour-cent qui monte (" + juce::String (last) + ")");
     }
     {
@@ -204,6 +274,8 @@ int main()
         bench.scale = 0.03;
         bench.say = [] (const juce::String&) {};
         check (bench.run() == "it is absent", "plugin absent : l'erreur");
+        bench.file = juce::File ("/nowhere/x.fzplugin");
+        check (bench.run() == "file not found: /nowhere/x.fzplugin", "fichier absent : dit clairement");
     }
     for (auto& f : { synth, effect, absent }) f.deleteFile();
     std::printf ("%d echec(s)\n", failures);

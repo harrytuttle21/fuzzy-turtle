@@ -62,6 +62,10 @@ struct PluginSlot
     float peak = 0;                                   // vumetre du son
     double rate = 0;
     double born = juce::Time::getMillisecondCounterHiRes();   // P1a : heure d'ouverture
+    // P1a2 : remplace, en attente de fermeture : heure du remplacement, bloc audio en cours a ce moment-la, silence recu
+    double retiredAt = 0, fedAt = 0;
+    unsigned retiredBlock = 0;
+    int fed = 0;
 };
 
 class PluginRack
@@ -340,20 +344,24 @@ public:
     // Plugins remplaces : detruits apres retireMs (le moteur ne les lit plus), mais jamais avant d'avoir ete ouverts
     // closeDelayMs (P1a, choix 2a : 20 s ; variable FUZZY_PLUGIN_CLOSE_DELAY) : un plugin tout juste ouvert charge
     // encore ses sons dans ses propres taches ; le detruire a ce moment-la peut faire planter le moteur.
-    int retireMs = 2000, closeDelayMs = 20000;
+    // P1a2 (23/12, Massive X) : jusque-la, il recoit du silence (feedRetired), et au moins closeBlocks blocs : un plugin
+    // peut attendre un bloc audio pour finir de preparer son son, et attendre cette preparation pour se fermer. Sans
+    // blocs, sa fermeture ne finissait jamais et le fil principal du moteur restait bloque.
+    int retireMs = 2000, closeDelayMs = 20000, closeBlocks = 50;
     bool sayClosed = false;                          // une ligne dans le terminal a chaque plugin ferme
     void freeRetired()
     {
         const double now = juce::Time::getMillisecondCounterHiRes();
         for (size_t i = 0; i < retired.size();)
         {
-            PluginSlot& s = *retired[i].first;
-            if (now - retired[i].second < retireMs || now - s.born < closeDelayMs)
+            PluginSlot& s = *retired[i];
+            feedRetired (s, now);
+            if (now - s.retiredAt < retireMs || now - s.born < closeDelayMs || s.fed < closeBlocks)
             {
                 ++i;
                 continue;
             }
-            const auto gone = std::move (retired[i].first);
+            const auto gone = std::move (retired[i]);
             retired.erase (retired.begin() + (long) i);
             if (sayClosed)
             {
@@ -682,6 +690,27 @@ private:
         return false;
     }
 
+    // P1a2 : un bloc de silence (10 ms) a un plugin remplace, depuis le fil principal : le fil audio, lui, ne s'en sert
+    // plus (il a fini le bloc ou on l'a remplace). Ses notes s'arretent d'abord : presque rien a calculer.
+    void feedRetired (PluginSlot& s, double now)
+    {
+        if (s.plugin == nullptr)
+            s.fed = closeBlocks;
+        if (s.plugin == nullptr || now - s.fedAt < 10.0 || (s.retiredBlock % 2 != 0 && blockState.load() == s.retiredBlock))
+            return;
+        s.fedAt = now;
+        const juce::ScopedNoDenormals noDenormals;
+        s.midi.clear();
+        if (s.fed == 0)
+            for (const auto& m : { juce::MidiMessage::controllerEvent (1, 64, 0), juce::MidiMessage::allNotesOff (1), juce::MidiMessage::allSoundOff (1) })
+                s.midi.addEvent (m, 0);
+        const int n = std::min (s.buffer.getNumSamples(), std::max (64, (int) (s.rate / 100.0)));
+        juce::AudioBuffer<float> silence (s.buffer.getArrayOfWritePointers(), s.buffer.getNumChannels(), n);
+        silence.clear();
+        s.plugin->processBlock (silence, s.midi);
+        ++s.fed;
+    }
+
     // P1a : le bloc en cours est fini (les suivants ne voient plus les emplacements vides). Faux : toujours pas apres 2 s
     bool waitForAudio() const
     {
@@ -716,7 +745,13 @@ private:
     {
         auto& own = owned[(size_t) slot];
         slots[(size_t) slot].store (made.get(), std::memory_order_release);
-        if (own) retired.push_back ({ std::move (own), juce::Time::getMillisecondCounterHiRes() });
+        if (own)
+        {
+            std::atomic_thread_fence (std::memory_order_seq_cst);   // (le fil audio ne le voit plus au prochain bloc)
+            own->retiredAt = juce::Time::getMillisecondCounterHiRes();
+            own->retiredBlock = blockState.load();
+            retired.push_back (std::move (own));
+        }
         own = std::move (made);
     }
 
@@ -733,7 +768,7 @@ private:
     std::array<int, kSlots> tailLeft {};                 // echantillons de queue qui restent (0 = aucune)
     std::array<int, kSlots> tailQuiet {};                // echantillons de silence d'affilee
     std::vector<float> tailL = std::vector<float> (8192), tailR = std::vector<float> (8192);
-    std::vector<std::pair<std::unique_ptr<PluginSlot>, double>> retired;   // et l'heure du remplacement (ms)
+    std::vector<std::unique_ptr<PluginSlot>> retired;    // remplaces, pas encore fermes
     std::atomic<unsigned> blockState { 0 };              // P1a : impair = le fil audio est dans un bloc
     bool madeForeground = false;
 };

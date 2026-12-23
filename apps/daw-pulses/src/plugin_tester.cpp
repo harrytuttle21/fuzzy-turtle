@@ -71,6 +71,7 @@ void PluginTester::next()
     ++index;
     ages.clear();
     early.clear();
+    opens = openMs = 0;
     launch();
 }
 
@@ -80,7 +81,7 @@ void PluginTester::launch()
     failure.clear();
     passed = false;
     step = "open";
-    age = "2";
+    age = "1";
     const QString program = EngineLink::findEngine();
     if (program.isEmpty())
     {
@@ -154,6 +155,8 @@ void PluginTester::read()
             passed = true;
         else if (line.startsWith ("FAIL "))
             failure = line.mid (5);
+        else if (line.startsWith ("OPENED ") && openMs == 0)
+            openMs = line.mid (7).toInt();
         else if (line.startsWith ("STEP "))
         {
             const QStringList f = line.split (' ');
@@ -162,6 +165,8 @@ void PluginTester::read()
             silence.start (silentMs);
             step = f[2];
             age = f[3];
+            if (step == "open")
+                age = QString::number (++opens);
             say (tr ("Testing %1 (%2 of %3): %4% - %5").arg (now.name).arg (index).arg (total).arg (f[1], plugins::testStepText (step, {})));
         }
     }
@@ -169,7 +174,7 @@ void PluginTester::read()
 
 void PluginTester::done (const QString& state, const QString& detail)
 {
-    plugins::setTestResult (now.key, state, now.version, detail);
+    plugins::setTestResult (now.key, state, now.version, detail, openMs);
     state == "ok" || state == "early" ? (void) ++good : (void) (problems << now.name);
     cleanUp();
     emit tested();

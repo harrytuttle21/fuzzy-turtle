@@ -4,13 +4,14 @@
 // moteur (PluginRack) : l'ouvrir avec ses reglages, le jouer, changer la frequence, le fermer apres 2, 5, 10 puis 20 s,
 // et le remplacer deux fois de suite (comme deux changements de projet rapides). Environ une minute par plugin.
 // Dans le terminal (lu par DAW Pulses) : « STEP pour-cent action age » avant chaque action, puis « PASS » ou
-// « FAIL raison ». Pas de derniere ligne : il a plante pendant la derniere action annoncee.
+// « FAIL raison » ; « OPENED ms » apres la premiere ouverture (P1a2). Pas de derniere ligne : il a plante pendant la derniere action annoncee.
 // --test-ages 5,10,20 : seulement ces durees, sans le remplacement rapide (DAW Pulses relance ainsi apres un plantage a 2 s,
 // pour savoir a partir de quand le plugin se ferme bien).
 #pragma once
 #include "plugin_host.h"
 #include <functional>
 #include <thread>
+#include <utility>
 
 struct PluginBench
 {
@@ -77,6 +78,8 @@ struct PluginBench
     // Renvoie "" (rien n'a plante) ou l'erreur d'ouverture
     juce::String run()
     {
+        if (! file.existsAsFile())
+            return "file not found: " + file.getFullPathName();
         double total = 0, done = 0;
         for (double a : ages) total += a + 3;
         if (quickReplace) total += 6;
@@ -91,15 +94,28 @@ struct PluginBench
         rack.closeDelayMs = 0;                       // ici, c'est le banc qui choisit l'age
         std::thread player ([this] { audio(); });
         const auto finish = [&] (const juce::String& result) { quit = true; player.join(); return result; };
-        const auto open = [&] (double age)
+        bool timed = false;
+        const auto open = [&] (double age, const char* what)
         {
-            step ("open", age);
+            step (what, age);
             juce::String name;
-            return rack.replace (slot, file, rate, 4096, name);
+            const double start = juce::Time::getMillisecondCounterHiRes();
+            const auto error = rack.replace (slot, file, rate, 4096, name);
+            if (error.isEmpty() && ! std::exchange (timed, true))
+                say ("OPENED " + juce::String ((int) (juce::Time::getMillisecondCounterHiRes() - start)));
+            return error;
+        };
+        const auto closed = [&]                      // le temps de recevoir son silence, puis de se fermer (10 s au plus)
+        {
+            for (int k = 0; k < 1000 && rack.retiredCount() > 0; ++k)
+            {
+                pump (10);
+                rack.freeRetired();
+            }
         };
         for (double age : ages)
         {
-            if (const auto error = open (age); error.isNotEmpty())
+            if (const auto error = open (age, "open"); error.isNotEmpty())
                 return finish (error);
             step ("play", age);
             playing = true;
@@ -120,23 +136,23 @@ struct PluginBench
                 spend (age);
             step ("close", age);                     // les notes jouent encore, comme dans un vrai projet
             rack.clear (slot);
-            wait (0.2);
+            closed();
             step ("after", age);                     // ses taches de fond peuvent encore planter
             spend (3);
         }
         if (! quickReplace)
             return finish ({});
-        for (int k = 0; k < 2; ++k)                  // l'ancien se ferme pendant que le nouveau s'ouvre
+        for (const char* what : { "open", "replace" })   // l'ancien, ouvert depuis 1 s, se ferme juste apres l'arrivee du nouveau
         {
-            if (const auto error = open (1); error.isNotEmpty())
+            if (const auto error = open (1, what); error.isNotEmpty())
                 return finish (error);
             spend (1);
         }
-        step ("replace", 1);
+        closed();
         spend (2);
         step ("close", 3);
         rack.clear (slot);
-        wait (0.2);
+        closed();
         step ("after", 3);
         spend (2);
         return finish ({});

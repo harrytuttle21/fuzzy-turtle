@@ -39,14 +39,15 @@ bool waitEnd (PluginTester& t, int ms = 8000)
 FT_TEST_MAIN ("p1a_plugin_test_test", {
     ft::FakeEngine fake;
     QTemporaryDir dir;
-    put (plugins::listFile(), "<KNOWNPLUGINS>" + plug ("Good") + plug ("CloseCrash") + plug ("OpenFail") + plug ("Stuck") + plug ("Early") + plug ("Reverb", false) + "</KNOWNPLUGINS>");
+    put (plugins::listFile(), "<KNOWNPLUGINS>" + plug ("Good") + plug ("CloseCrash") + plug ("OpenFail") + plug ("Stuck") + plug ("Early") + plug ("Later") + plug ("Reverb", false) + "</KNOWNPLUGINS>");
     const QString log = dir.path() + "/log.txt";
     const QString engine = dir.path() + "/engine.sh";
     put (engine, ("#!/bin/sh\n[ \"$1\" = --test-plugin ] || exit 0\necho \"$2\" >> '" + log + "'\necho 'STEP 0 open 2'\n"
-                  "if grep -q 'name=\"Good\"\\|name=\"Reverb\"' \"$2\"; then echo 'STEP 50 play 5'; sleep 0.2; echo PASS; exit 0; fi\n"
+                  "if grep -q 'name=\"Good\"\\|name=\"Reverb\"' \"$2\"; then echo 'OPENED 1240'; echo 'STEP 50 play 5'; echo 'OPENED 90'; sleep 0.2; echo PASS; exit 0; fi\n"
                   "if grep -q 'name=\"CloseCrash\"' \"$2\"; then echo 'STEP 40 close 20'; kill -SEGV $$; fi\n"
                   "if grep -q 'name=\"Early\"' \"$2\"; then case \"$4\" in '') echo 'STEP 3 close 2'; kill -SEGV $$;; 5,10,20) echo 'STEP 3 after 5'; kill -SEGV $$;; 10,20) echo PASS; exit 0;; esac; fi\n"
                   "if grep -q 'name=\"OpenFail\"' \"$2\"; then echo 'FAIL no licence'; exit 2; fi\n"
+                  "if grep -q 'name=\"Later\"' \"$2\"; then echo 'STEP 9 open 5'; echo 'STEP 23 open 10'; exec sleep 30; fi\n"
                   "echo 'STEP 10 rate 10'; exec sleep 30\n").toUtf8(), true);
     auto w = ft::makeWindow();
     qputenv ("FUZZY_ENGINE", engine.toUtf8());
@@ -67,7 +68,7 @@ FT_TEST_MAIN ("p1a_plugin_test_test", {
     ft::check (one->isEnabled(), "plugin choisi : Test Plugin");
     one->click();
     ft::check (t.running() && stop->isEnabled() && ! one->isEnabled() && ! all->isEnabled(), "essai en cours : Stop seulement");
-    ft::check (waitEnd (t) && status ("Good").contains ("Test OK"), "Good : " + status ("Good"));
+    ft::check (waitEnd (t) && status ("Good").contains ("Test OK, opens in 1.2 s ("), "Good : " + status ("Good"));
     ft::check (one->isEnabled() && ! stop->isEnabled(), "fini, la ligne reste choisie");
     ft::check (lines().size() == 1 && ! QFile::exists (lines().first()), "le fichier provisoire est efface");
     ft::check (row ("Good")->checkState (0) == Qt::Checked, "toujours coche");
@@ -87,7 +88,10 @@ FT_TEST_MAIN ("p1a_plugin_test_test", {
     t.silentMs = 400;
     pick ("Stuck");
     one->click();
-    ft::check (waitEnd (t) && status ("Stuck").contains ("no answer (changing the sample rate)"), "Stuck : " + status ("Stuck"));
+    ft::check (waitEnd (t) && status ("Stuck").contains ("no answer for 2 min (changing the sample rate)"), "Stuck : " + status ("Stuck"));
+    pick ("Later");
+    one->click();
+    ft::check (waitEnd (t) && status ("Later").contains ("(opening no. 3)"), "Later : bloque a la 3e ouverture");
     t.silentMs = PluginTester::kSilentMs;
     pick ("CloseCrash");
     auto* clear = page->findChild<QPushButton*> ("clearLoadWarning");

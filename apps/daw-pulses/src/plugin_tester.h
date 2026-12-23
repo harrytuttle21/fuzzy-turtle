@@ -47,6 +47,7 @@ private:
     QList<int> ages;                                   // vide : l'essai complet ; sinon la suite apres un plantage a la fermeture
     QString early;                                     // « action;age » de ce plantage
     bool passed = false;
+    int opens = 0, openMs = 0;                         // P1a2 : numero de l'ouverture en cours ; duree de la 1re
     int index = 0, total = 0, good = 0;
     QStringList problems;
 };
