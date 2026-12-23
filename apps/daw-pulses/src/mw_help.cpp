@@ -31,6 +31,12 @@ QString MainWindow::howToText() const
         "<p>With <b>Pads</b>, these keys no longer change the octave or the velocity: use the boxes of the Keyboard tab. "
         "Choose <b>Notes</b> to play the selected sound like a piano, or to type notes in the Tracker.</p>"
 
+        "<h3>Chords on the pads, notes on the keyboard (or the opposite)</h3>"
+        "<ul><li><b>Settings &gt; General &gt; Computer keys chords: Separate</b>. The computer keys, the screen keyboard and a MIDI keyboard "
+        "then have their own chords, for each group; KEYBOARD and CHORDS on the Maschine only change the pads.</li>"
+        "<li>The <b>Chords</b> menu of the Keyboard tab sets the computer keys; its last line, <b>Pads and Maschine</b>, sets the pads. "
+        "Root and Scale stay the same for both.</li></ul>"
+
         "<h3>Use a plugin again after a crash</h3>"
         "<p><b>⚠ Window crashed</b>: in <b>Settings &gt; Plugins &gt; Manager</b>, check the plugin again. "
         "When you open its window, choose <b>Open and forget the warning</b>.</p>"
@@ -146,7 +152,9 @@ QString MainWindow::howToText() const
         "<b>Import Drum Pattern</b> copies a file there and loads it.</li>"
         "<li><b>File &gt; Export Drums as MIDI</b>: General MIDI drum notes, with the accents, the timing and the Shuffle. For an MC-101 / MC-707: put the file in <b>ROLAND/GROOVEBOX/MIDI</b> on its SD card (128 steps at most). "
         "<b>Import MIDI</b>, choice <b>Drums</b>: a new pattern, each note on the pad that has its role.</li>"
-        "<li><b>FOLLOW</b> (top bar, or FOLLOW on the Maschine): one setting for all the views (Tracker, Songs, Drums).</li>"
+        "<li><b>FOLLOW</b> (top bar, or FOLLOW on the Maschine): one setting for all the views (Tracker, Songs, Drums). "
+        "It also turns the page of <b>Pattern select</b> and of the scenes to what plays, when it changes. In PATTERN or SCENE mode on the Maschine, "
+        "a page you chose yourself stays until you leave the mode.</li>"
         "<li><b>Roles</b> (above the names): show the drum roles, or the sound names for a grid of samples. Kept per group in the project.</li>"
         "<li>On the Maschine, <b>MACRO</b> opens the DRUMS screens. <b>32 STEPS</b>: 8 sounds over 2 bars on the two screens; "
         "<b>encoder 1</b> shows sounds 1-8 or 9-16. Button <b>1</b> switches to <b>16 SOUNDS</b> (one bar) and back. "

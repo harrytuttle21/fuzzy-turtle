@@ -207,7 +207,7 @@ void MainWindow::trackerWrite (int row, int track, int note)
 {
     // Ecrit une note (ou l'accord du menu Chords) dans la case ; garde la longueur deja la
     const seq::Cell old = sequencer.pattern (state.group).rows[(size_t) row][(size_t) track];
-    QList<int> notes = keySettings.chordMode ? music::chordFor (note, keySettings) : QList<int> { note };
+    QList<int> notes = pcChordKeys.chordMode ? music::chordFor (note, pcChordKeys) : QList<int> { note };
     seq::Cell c { notes.isEmpty() ? note : notes.first(), state.velocity.load(), old.empty() ? 1 : old.length, 0 };
     c = PianoRollView::withNotes (c, notes);
     remember (state.group);
@@ -396,6 +396,38 @@ void MainWindow::setViewFollow (bool on)
         songView->follow = on;
         songView->followPlayhead();
     }
+    pageSeen = { -1, -1 };                           // C3 : la page de ce qui joue, tout de suite
+    pageSceneSeen = -1;
+    followPages();
+    refreshMaschine();
+}
+
+void MainWindow::followPages()
+{
+    if (maschineMode != ModePattern)
+        pageByHand = false;
+    if (maschineMode != ModeScene && ! arrangerMode)
+        scenePageByHand = false;
+    if (! viewFollow || ! patternBar || ! transport->playing() || gridOnScreen)
+        return;
+    const int g = state.group;
+    bool moved = false;
+    // Pads en train de choisir (bouton tenu) ou page choisie a la main : plus tard, au prochain passage
+    if (const std::pair<int, int> now { g, sequencer.currentPattern (g) }; now != pageSeen && ! sequencer.groupOff (g) && ! pageByHand && ! patternHeld)
+    {
+        pageSeen = now;
+        moved = std::exchange (patternBar->patternBank, now.second / seq::kSlotsPerBank) != now.second / seq::kSlotsPerBank;
+    }
+    if (const int scene = sequencer.currentScene(); scene >= 0 && scene != pageSceneSeen && ! scenePageByHand && ! sceneHeld && ! selectHeld)
+    {
+        pageSceneSeen = scene;
+        moved = (std::exchange (patternBar->sceneBank, scene / seq::kSlotsPerBank) != scene / seq::kSlotsPerBank) || moved;
+    }
+    if (! moved)
+        return;
+    patternBar->refresh (true);
+    if (groupColRefresh)
+        groupColRefresh();                           // Pattern select
     refreshMaschine();
 }
 

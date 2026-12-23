@@ -583,12 +583,18 @@ void MainWindow::connectTransport()
             maschine->updateLights();
             maschine->updateScreens();
         }
+        followPages();                               // C3 : la page de ce qui joue
         if (patternBar)
             patternBar->refresh();                   // pattern en attente : il vient de commencer ?
         drumsStylesTick();                           // Drums 2a : pareil pour l'onglet Drums
     });
     connect (transport, &Transport::playingChanged, this, [this] (bool on)
     {
+        if (on)
+        {
+            pageSeen = { -1, -1 };                   // C3 : Play : la page de ce qui joue
+            pageSceneSeen = -1;
+        }
         if (on && pluginTester)                      // P1a : l'essai d'un plugin prend du calcul : la lecture passe avant
             pluginTester->stop();
         if (! on)
@@ -1713,7 +1719,7 @@ void MainWindow::playPad (int pad, int velocity, bool down)
             padKey[(size_t) pad] = note;
             QMetaObject::invokeMethod (this, [this, note, velocity, chords]
             {
-                playKey (note, velocity, true, chords);
+                playKey (note, velocity, true, chords, true);
                 if (maschine)
                     maschine->updateScreens();       // V6f1 : la case du pad s'allume sur l'ecran gauche
             }, Qt::QueuedConnection);

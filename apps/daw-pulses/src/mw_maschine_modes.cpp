@@ -503,6 +503,7 @@ bool MainWindow::modeButton (const QString& name)
         int& bank = scenes ? patternBar->sceneBank : patternBar->patternBank;
         bank = std::clamp (bank + (name == "nav_next" ? 1 : -1), 0, 3);
         patternBar->refresh (true);
+        (scenes ? scenePageByHand : pageByHand) = true;   // C3 : elle reste tant que ce mode est ouvert
         toast (QString ("%1 BANK %2/4").arg (scenes ? "SCENES" : "PATTERNS").arg (bank + 1));
         refreshMaschine();
         return true;
@@ -1020,6 +1021,7 @@ void MainWindow::patternTurn (int delta)
     // 1er cran : le cadre part du pattern en cours ; la banque suit le cadre (< > changent toujours de banque)
     const int start = patFrame >= 0 ? patFrame : std::max (0, sequencer.currentPattern (state.group));
     patFrame = std::clamp (patFrame >= 0 ? start + delta : start, 0, seq::kPatternSlots - 1);
+    pageByHand = true;                               // C3
     if (patternBar->patternBank != patFrame / seq::kSlotsPerBank)
     {
         patternBar->patternBank = patFrame / seq::kSlotsPerBank;

@@ -494,7 +494,15 @@ private:
     QString sampleKey (int group, int sound, const QString& path) const;   // V5f : chemin + duree permise
     void syncMutes (bool all = false);               // V5i : sons coupes, pendant la lecture
     std::array<int, session::kGroups * 16> sentMuted {};
-    music::KeySettings keySettings;
+    music::KeySettings keySettings;                  // tonique, gamme, et accords des pads (Maschine)
+    // C3 (choix 2a) : accords des touches de l'ordinateur, du clavier de l'ecran et du clavier MIDI. Linked : les memes que
+    // les pads ; Separate (QSettings keyboard/pcChordsSeparate) : les leurs, par groupe. Tonique et gamme toujours communes.
+    music::KeySettings pcChordKeys;
+    bool pcChordsSeparate = false;
+    bool chordMenuForPads = false;                   // menu ouvert par Shift + CHORDS : celui des pads
+    void syncPcKeys();
+    void loadPcChords();                             // ceux du groupe choisi
+    void setPcChordsSeparate (bool on);
     QHash<int, QList<int>> keyChords;                // touche -> notes jouees (accord compris)
     bool chordMerge = false;                         // enregistrement : ajouter a l'accord de la case
     int viewBefore = -1;                             // Maschine : 2e appui sur une vue = retour
@@ -648,7 +656,7 @@ private:
         std::array<QSlider*, 4> sliders {};          // Volume, Pan, Pitch, Cutoff
         std::array<QLabel*, 4> values {};
     } soundUi;
-    void playKey (int key, int velocity, bool down, bool chords = true);   // touche de clavier : note ou accord
+    void playKey (int key, int velocity, bool down, bool chords = true, bool fromPads = false);   // touche de clavier : note ou accord
     std::atomic<bool> selectHeld { false };          // SELECT tenu (vue Song : SELECT + pad = ajouter la scene)
     std::atomic<bool> maschineShift { false };       // Shift tenu sur la Maschine (lu par la tache des pads)
     void shiftPad (int pad);                         // Shift + pad : fonctions de la serigraphie
@@ -1064,6 +1072,12 @@ private:
     // RC5d1 : un seul Follow (Tracker et Song, ordinateur et Maschine), bouton FOLLOW de la Maschine ;
     // le master agit aussi sur les pistes du Multi (multiMasterSent : dernier master envoye avec elles)
     bool viewFollow = true;
+    // C3 (choix 1a) : FOLLOW : les pages de Pattern Select et des scenes suivent ce qui joue, quand il change ; une page
+    // choisie a la main sur la Maschine reste tant que le mode PATTERN / SCENE est ouvert
+    void followPages();
+    std::pair<int, int> pageSeen { -1, -1 };         // (groupe, pattern) deja suivi
+    int pageSceneSeen = -1;
+    bool pageByHand = false, scenePageByHand = false;
     // Drums 1b (V2 a) : un seul bouton FOLLOW, dans la barre du haut (avant : un dans le Tracker, un dans les Songs)
     class QPushButton* followButton = nullptr;
     int multiMasterSent = -1;

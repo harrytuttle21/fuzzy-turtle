@@ -131,6 +131,19 @@ QWidget* MainWindow::prefGeneral()
                              "Separate: the computer keys keep their own octave, for each group (saved with the project)."));
     connect (keysOct, &QComboBox::activated, page, [this, keysOct] { setPcOctaveSeparate (keysOct->currentData().toBool()); });
     form->addRow (tr ("Computer keys octave"), keysOct);
+    // C3 : accords de l'ordinateur a part (CHORDS sur la Maschine, des notes seules au clavier...)
+    auto* keysChords = new QComboBox;
+    keysChords->setObjectName ("pcChordsSeparate");
+    keysChords->setMinimumWidth (200);
+    keysChords->addItem (tr ("Linked to the Maschine"), false);
+    keysChords->addItem (tr ("Separate"), true);
+    keysChords->setCurrentIndex (pcChordsSeparate ? 1 : 0);
+    keysChords->setToolTip (tr ("Chords of the computer keys (Chords menu of the Keyboard tab).\n"
+                                "Linked: the same chords for the computer keys and the pads (CHORDS on the Maschine).\n"
+                                "Separate: the computer keys, the screen keyboard and a MIDI keyboard have their own chords,\n"
+                                "for each group (saved with the project). Root and Scale stay the same for all."));
+    connect (keysChords, &QComboBox::activated, page, [this, keysChords] { setPcChordsSeparate (keysChords->currentData().toBool()); });
+    form->addRow (tr ("Computer keys chords"), keysChords);
     // Vue Scenes par defaut
     auto* scenes = new QComboBox;
     scenes->addItems ({ tr ("Grid (Maschine style)"), tr ("Advanced View (table)") });
@@ -531,11 +544,12 @@ void MainWindow::onMidiNote (int channel, int note, int velocity, const QString&
         // la fin de note suit meme si l'Arp a ete eteint entre-temps. Loop SP : jamais d'Arp (comme le pilote)
         const bool arp = (down && noteRepeat->arpOn (currentSoundIndex()) && ! state.latchedMode (state.group, state.sound))
                          || (! down && arpKeys.contains (note));
-        if (arp)
-            playKey (note, std::max (1, velocity), down, false);
+        const bool chords = pcChordsSeparate && (down ? pcChordKeys.chordMode != 0 : keyChords.contains (note));   // C3 (choix 3a) : Linked : des notes, comme avant
+        if (arp || chords)
+            playKey (note, std::max (1, velocity), down, chords);
         else
             playNote (note, std::max (1, velocity), down);   // RC3b : elle allume / eteint aussi la touche (Loop SP : allumee tant que la boucle tourne)
-        if (keyboardView && arp)
+        if (keyboardView && (arp || chords))
             keyboardView->setActive (note, down);
     }
     if (maschine)

@@ -81,8 +81,43 @@ void MainWindow::releaseAllKeys()
     keyChords.clear();
 }
 
-void MainWindow::playKey (int key, int velocity, bool down, bool chords)
+void MainWindow::syncPcKeys()
 {
+    if (! pcChordsSeparate)
+        pcChordKeys = keySettings;
+    pcChordKeys.root = keySettings.root;
+    pcChordKeys.scale = keySettings.scale;
+}
+
+void MainWindow::loadPcChords()
+{
+    const auto& c = state.groupPads[(size_t) state.group].pc;
+    pcChordKeys.harmony = std::clamp (c.harmony, 0, (int) music::harmonies().size() - 1);
+    pcChordKeys.chordSet = std::clamp (c.set, 0, (int) music::chordSets().size() - 1);
+    pcChordKeys.customChord = std::clamp (c.custom, 0, std::max (0, (int) music::customChords().size() - 1));
+    pcChordKeys.userBank = std::clamp (c.user, 0, music::kUserBanks - 1);
+    pcChordKeys.chordMode = c.mode == 3 && music::customChords().empty() ? 0 : std::clamp (c.mode, 0, 4);
+    syncPcKeys();
+}
+
+void MainWindow::setPcChordsSeparate (bool on)
+{
+    if (on == pcChordsSeparate)
+        return;
+    if (on)                                          // au depart : les memes accords, dans chaque groupe (rien ne change)
+        for (auto& p : state.groupPads)
+            if (p.pc.mode < 0 && p.chordMode != 0)
+                p.pc = { p.chordMode, p.harmony, p.chordSet, p.customChord, p.userBank };
+    pcChordsSeparate = on;
+    QSettings().setValue ("keyboard/pcChordsSeparate", on);
+    loadPcChords();
+    if (saveKeySettings)
+        saveKeySettings();
+}
+
+void MainWindow::playKey (int key, int velocity, bool down, bool chords, bool fromPads)
+{
+    const music::KeySettings& how = fromPads ? keySettings : pcChordKeys;   // C3
     // Une touche joue une note, ou un accord (Harmonizer, Chord Set) ; on garde les notes
     // jouees pour les relacher toutes, meme si les reglages changent entre-temps
     // V6s : son avec Arp : les notes vont a son arpege (qui les joue et les enregistre)
@@ -92,7 +127,7 @@ void MainWindow::playKey (int key, int velocity, bool down, bool chords)
             noteRepeat->release (kArpKeyBase + key);
         std::vector<NoteRepeat::Source> src;
         QList<int>& named = arpKeyNotes[key];        // C1 : clavier de l'ecran droit
-        named = chords ? music::chordFor (key, keySettings) : QList<int> { key };
+        named = chords ? music::chordFor (key, how) : QList<int> { key };
         for (int n : named)
         {
             src.push_back ({ state.group, state.sound, n, velocity });
@@ -114,7 +149,7 @@ void MainWindow::playKey (int key, int velocity, bool down, bool chords)
     {
         if (keyChords.contains (key))                 // la meme touche encore : son accord d'avant s'arrete
             playKey (key, 0, false);
-        const QList<int> notes = chords ? music::chordFor (key, keySettings) : QList<int> { key };
+        const QList<int> notes = chords ? music::chordFor (key, how) : QList<int> { key };
         keyChords[key] = notes;
         for (int i = 0; i < notes.size(); ++i)
         {
@@ -213,8 +248,11 @@ QWidget* MainWindow::buildKeyboardTab()
                                  "play 12 chords. Custom: your own chords"));
     auto* chordMenu = new QMenu (chordButton);
     chordButton->setMenu (chordMenu);
+    pcChordsSeparate = settings.value ("keyboard/pcChordsSeparate", false).toBool();   // C3
+    loadPcChords();
     auto save = [this, scaleButton, chordButton]
     {
+        syncPcKeys();                                // C3
         storeGroupKey();                             // lot 6b : root / gamme du groupe (et des groupes lies)
         storeGroupPads();                            // RC4b2c : accords du groupe
         QSettings s;
@@ -228,7 +266,7 @@ QWidget* MainWindow::buildKeyboardTab()
         if (keySettings.chordMode != 0)
             s.setValue ("keys/lastChordMode", keySettings.chordMode);   // repris par le mode CHORDS
         scaleButton->setText (music::scaleLabel (keySettings.scale));
-        chordButton->setText (music::chordLabel (keySettings));
+        chordButton->setText (music::chordLabel (pcChordKeys));   // C3 : ce que jouent les touches de l'ordinateur
         keyboardView->update();
         refreshAll();                                // pads en mode KEYBOARD : leurs notes
     };
@@ -239,22 +277,33 @@ QWidget* MainWindow::buildKeyboardTab()
     });
     connect (chordMenu, &QMenu::aboutToShow, this, [this, chordMenu, save]
     {
-        music::fillChordMenu (chordMenu, keySettings, [this, save] (int mode, int idx)
+        const auto fill = [this, save] (QMenu* menu, music::KeySettings& target)
         {
-            keySettings.chordMode = mode;
-            if (mode == 1)
-                keySettings.harmony = idx;
-            else if (mode == 2)
-                keySettings.chordSet = idx;
-            else if (mode == 3)
-                keySettings.customChord = idx;
-            else if (mode == 4)
-                keySettings.userBank = idx;
-            save();
-        }, this);
+            music::fillChordMenu (menu, target, [save, &target] (int mode, int idx)
+            {
+                target.chordMode = mode;
+                if (mode == 1)
+                    target.harmony = idx;
+                else if (mode == 2)
+                    target.chordSet = idx;
+                else if (mode == 3)
+                    target.customChord = idx;
+                else if (mode == 4)
+                    target.userBank = idx;
+                save();
+            }, this);
+        };
+        const bool pads = std::exchange (chordMenuForPads, false);
+        fill (chordMenu, pads || ! pcChordsSeparate ? keySettings : pcChordKeys);
+        if (pcChordsSeparate && ! pads)              // C3 : les accords des pads, aussi sans la Maschine
+        {
+            chordMenu->addSeparator();
+            auto* sub = chordMenu->addMenu (tr ("Pads and Maschine: %1").arg (music::chordLabel (keySettings)));
+            connect (sub, &QMenu::aboutToShow, sub, [this, sub, fill] { if (sub->isEmpty()) fill (sub, keySettings); });
+        }
     });
     scaleButton->setText (music::scaleLabel (keySettings.scale));
-    chordButton->setText (music::chordLabel (keySettings));
+    chordButton->setText (music::chordLabel (pcChordKeys));
     connect (rootBox, &QComboBox::currentIndexChanged, this, [this, save] (int i) { keySettings.root = i; save(); });
     // Clavier de l'ordinateur : le meme reglage que le panneau PC Keyboard
     auto* pcKeys = button (QStringLiteral ("\u2328 ") + tr ("PC KEYS"), tr ("Play with the computer keyboard (on / off)"));
@@ -378,7 +427,7 @@ QWidget* MainWindow::buildKeyboardTab()
         row2->addWidget (padsSpin);
     }
     col->addLayout (row2);
-    keyboardView = new KeyboardView (state, keySettings);
+    keyboardView = new KeyboardView (state, pcChordKeys);
     keyboardView->setColorScale (QSettings().value ("keys/color", true).toBool());
     connect (keyboardView, &KeyboardView::keyPressed, this, [this] (int n) { playKey (n, state.velocity, true); });
     connect (keyboardView, &KeyboardView::keyReleased, this, [this] (int n) { playKey (n, 0, false); });
@@ -413,6 +462,8 @@ void MainWindow::storeGroupPads()
         p.customChord = keySettings.customChord;
         p.userBank = keySettings.userBank;
     }
+    if (pcChordsSeparate && (p.pc.mode >= 0 || pcChordKeys.chordMode != 0))   // C3 (jamais choisis : rien dans le projet)
+        p.pc = { pcChordKeys.chordMode, pcChordKeys.harmony, pcChordKeys.chordSet, pcChordKeys.customChord, pcChordKeys.userBank };
 }
 
 void MainWindow::applyGroupPads()
@@ -434,6 +485,7 @@ void MainWindow::applyGroupPads()
     stepsKeys = arpStepsOpen() && ! padKeyboard;     // C1 : page STEPS ouverte : les pads y jouent toujours
     if (stepsKeys)
         padKeyboard = true;
+    loadPcChords();                                  // C3
     refreshPadModeButtons();
 }
 

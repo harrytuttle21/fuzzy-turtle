@@ -336,6 +336,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 gd.remove ("drum_role_names");
             else
                 gd["drum_role_names"] = QJsonArray::fromStringList (roleNames);
+            if (const auto pc = std::exchange (p.pc, {}); pc.mode >= 0)   // C3 : accords de l'ordinateur (cle de l'appli)
+                gd["pc_chords"] = Project::pcChordsToJson (pc);
+            else
+                gd.remove ("pc_chords");
             const bool roles = std::exchange (p.roles, true);   // Drums 1a : a part (le pilote garde les cles qu'il ne connait pas)
             if (p != session::State::GroupPads {})   // RC4b2c (cle de l'appli)
                 gd["app_pads"] = Project::padsToJson (p);
@@ -737,6 +741,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         }
         state.groupPads[(size_t) g] = Project::padsFromJson (gd["app_pads"].toObject());   // RC4b2c
         state.groupPads[(size_t) g].roles = gd["drum_roles"].toBool (true);   // Drums 1a
+        state.groupPads[(size_t) g].pc = pcChordsFromJson (gd["pc_chords"].toObject());   // C3
         state.groupPads[(size_t) g].roleNames = roleNamesFromJson (gd["drum_role_names"]);   // Drums 2c1
         state.keyLinked[(size_t) g] = linked.contains (QJsonValue (key (g)));
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
@@ -985,6 +990,18 @@ bool Project::save (const QString& projectsDir, QString& error)
     file = path;
     markSaved();
     return true;
+}
+
+QJsonObject Project::pcChordsToJson (const session::State::ChordChoice& c)
+{
+    return c.mode < 0 ? QJsonObject() : QJsonObject { { "mode", c.mode }, { "harmony", c.harmony }, { "set", c.set }, { "custom", c.custom }, { "user", c.user } };
+}
+
+session::State::ChordChoice Project::pcChordsFromJson (const QJsonObject& o)
+{
+    const session::State::ChordChoice d;
+    return { std::clamp (o["mode"].toInt (-1), -1, 4), std::max (0, o["harmony"].toInt (d.harmony)), std::max (0, o["set"].toInt()),
+             std::max (0, o["custom"].toInt()), std::max (0, o["user"].toInt()) };
 }
 
 QJsonObject Project::padsToJson (const session::State::GroupPads& p)

@@ -1349,6 +1349,7 @@ bool MainWindow::arrangerButton (const QString& name)
     {
         patternBar->sceneBank = std::clamp (patternBar->sceneBank + (name == "nav_next" ? 1 : -1), 0, 3);
         patternBar->refresh (true);
+        scenePageByHand = true;                      // C3
         toast (QString ("SCENES BANK %1").arg (patternBar->sceneBank + 1));
     }
     else

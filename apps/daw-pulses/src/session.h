@@ -214,6 +214,7 @@ struct State
     std::array<bool, kGroups> keyLinked {};
     bool keysInProject = false;                      // le projet lu avait des tonalites
     // RC4b2c : mode des pads de chaque groupe (0 Pad, 1 Keyboard, 2 Chords) et son reglage d'accords
+    struct ChordChoice { int mode = -1, harmony = 2, set = 0, custom = 0, user = 0; bool operator== (const ChordChoice&) const = default; };
     struct GroupPads
     {
         int mode = 0;
@@ -224,6 +225,8 @@ struct State
                                                      // projet : cle du groupe « drum_roles » (hors app_pads, que le pilote filtre)
         QStringList roleNames;                       // Drums 2c1 : roles du kit (roles.txt), 16 textes ; vide : roles fixes ;
                                                      // projet : cle du groupe « drum_role_names » (le pilote la garde)
+        ChordChoice pc;                              // C3 : accords de l'ordinateur quand ils sont separes (reglage) ; mode -1 : jamais choisis ;
+                                                     // projet : cle du groupe « pc_chords »
         bool operator== (const GroupPads&) const = default;
     };
     std::array<GroupPads, kGroups> groupPads {};

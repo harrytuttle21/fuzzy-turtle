@@ -1811,6 +1811,7 @@ bool MainWindow::exportGroupTo (const QString& path, bool copy)
                             { "sounds", sounds }, { "patterns", patterns },
                             { "app_pads", Project::padsToJson (state.groupPads[(size_t) g]) },   // RC4b2c
                             { "drum_roles", state.groupPads[(size_t) g].roles },   // Drums 1a
+                            { "pc_chords", Project::pcChordsToJson (state.groupPads[(size_t) g].pc) },   // C3
                             { "drum_role_names", QJsonArray::fromStringList (state.groupPads[(size_t) g].roleNames) } };   // Drums 2c1
     QSaveFile out (path);
     if (! out.open (QIODevice::WriteOnly) || out.write (QJsonDocument (doc).toJson (QJsonDocument::Indented)) < 0 || ! out.commit())
@@ -1935,6 +1936,7 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
     if (doc["app_pads"].isObject())                  // RC4b2c
         state.groupPads[(size_t) g] = Project::padsFromJson (doc["app_pads"].toObject());
     state.groupPads[(size_t) g].roles = doc["drum_roles"].toBool (true);   // Drums 1a
+    state.groupPads[(size_t) g].pc = Project::pcChordsFromJson (doc["pc_chords"].toObject());   // C3
     state.groupPads[(size_t) g].roleNames = Project::roleNamesFromJson (doc["drum_role_names"]);   // Drums 2c1
     loadGroupKey();
     syncSamples();

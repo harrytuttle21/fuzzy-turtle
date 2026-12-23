@@ -536,6 +536,7 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         if (shift)
         {
             showLeftTab (3);
+            chordMenuForPads = true;                 // C3 : Separate : les accords des pads
             if (chordMenuButton)
                 chordMenuButton->showMenu();
         }
