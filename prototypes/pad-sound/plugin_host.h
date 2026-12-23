@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdio>
+#include <cstdlib>
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <array>
@@ -100,12 +101,17 @@ public:
         note ("loading", slot, made->description.name, file);   // RC5e3 : s'il plante maintenant, l'appli le saura
         juce::String error;
        #if JUCE_MAC
-        // Mac : le moteur devient une vraie application (icone dans le Dock) AVANT d'ouvrir un
-        // plugin. Sans cela, les plugins dont l'interface utilise Qt (Kontakt, Battery, FM8 de
-        // Native Instruments...) ne trouvent pas l'ecran : leur fenetre plante ou reste cachee.
+        // Mac : le moteur devient une vraie application AVANT d'ouvrir un plugin. Sans cela, les plugins dont l'interface
+        // utilise Qt (Kontakt, Battery, FM8 de Native Instruments...) ne trouvent pas l'ecran : leur fenetre plante ou
+        // reste cachee. P1a4 : application « accessoire » (fenetres permises, mais pas d'icone « exec » dans le Dock).
+        // FUZZY_ENGINE_DOCK=1 : comme avant, avec l'icone (si la fenetre d'un plugin ne s'ouvre plus)
         if (! madeForeground)
         {
-            juce::Process::setDockIconVisible (true);
+            const char* dock = std::getenv ("FUZZY_ENGINE_DOCK");
+            const bool icon = dock != nullptr && *dock == '1';
+            if (! icon)                                  // sinon le Qt d'un plugin peut remettre l'icone
+                ::setenv ("QT_MAC_DISABLE_FOREGROUND_APPLICATION_TRANSFORM", "1", 0);
+            juce::Process::setDockIconVisible (icon);
             madeForeground = true;
         }
        #endif
