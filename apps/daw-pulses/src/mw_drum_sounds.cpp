@@ -49,6 +49,7 @@ void MainWindow::drumsSoundMenu (int pad, const QPoint& at)
     menu.addSeparator();
     auto* window = menu.addAction (tr ("Open Plugin Window"));
     window->setEnabled (plugin);
+    QAction* restart = crashedPlugins.contains ((int) i) ? menu.addAction (tr ("Restart Plugin")) : nullptr;   // P3b
     auto* sync = menu.addAction (tr ("Sync to Tempo and Play"));
     sync->setCheckable (true);
     sync->setEnabled (plugin);
@@ -71,6 +72,8 @@ void MainWindow::drumsSoundMenu (int pad, const QPoint& at)
         loadPluginDialog (pad);
     else if (chosen == window)
         openPluginWindow (g, pad);
+    else if (chosen && chosen == restart)
+        restartPlugin ((int) i);
     else if (chosen == sync)
         setPluginSync ({ file }, sync->isChecked());
     else if (chosen == reset)

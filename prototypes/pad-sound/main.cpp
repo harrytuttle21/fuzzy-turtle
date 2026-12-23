@@ -39,6 +39,7 @@
 #include "plugin_host.h"
 #include "plugin_bench.h"         // plugins VST3 / AU (V5a)
 #include "process_bench.h"        // P3a : un processus par plugin (mesure)
+#include "plugin_process.h"       // P3b : l'assistant d'un instrument
 
 #include <array>
 #include <atomic>
@@ -1995,6 +1996,9 @@ int main (int argc, char* argv[])
     double processRate = 48000;              // --rate 44100 (pour cette mesure)
     juce::StringArray processFiles;          // --files a.fzplugin b.fzplugin ... (tout le reste)
     juce::String helperName;                 // P3 : --plugin-host nom [fichiers...] : assistant (process_bench.h)
+    juce::String processMemory, processFile; // P3b : --plugin-process memoire son.fzplugin : l'assistant d'un instrument
+    bool separatePlugins = false;            // P3b : --separate-plugins : chaque instrument dans son processus
+    juce::StringArray insidePlugins;         // --inside "VST3|Nom" (plusieurs fois) : sauf ceux-la
     juce::String crashNote;                  // RC5e3 : --crash-note fichier : plugin en cours de chargement
     constexpr int kOscPort = 57390;   // port de test des prototypes (hors plage 57300-57306 des apps)
     for (int i = 1; i < argc; ++i)
@@ -2016,6 +2020,13 @@ int main (int argc, char* argv[])
             helperName = argv[++i];
             while (++i < argc) processFiles.add (juce::String::fromUTF8 (argv[i]));
         }
+        else if (arg == "--plugin-process" && i + 2 < argc)
+        {
+            processMemory = argv[++i];
+            processFile = juce::String::fromUTF8 (argv[++i]);
+        }
+        else if (arg == "--separate-plugins") separatePlugins = true;
+        else if (arg == "--inside" && i + 1 < argc) insidePlugins.add (juce::String::fromUTF8 (argv[++i]));
         else if (arg == "--files")
             while (++i < argc) processFiles.add (juce::File::getCurrentWorkingDirectory().getChildFile (juce::String::fromUTF8 (argv[i])).getFullPathName());
         else if (arg == "--crash-note" && i + 1 < argc) crashNote = argv[++i];   // RC5e3
@@ -2023,6 +2034,11 @@ int main (int argc, char* argv[])
 
     std::signal (SIGINT, [] (int) { gRunning.store (false); });
     juce::ScopedJuceInitialiser_GUI juceInit;
+    if (processMemory.isNotEmpty())                  // P3b : ne revient pas
+    {
+        stayAwake();
+        PluginProcess::run (processMemory, juce::File (processFile));
+    }
     if (helperName.isNotEmpty())                     // P3 : assistant : ne revient pas
     {
         stayAwake();
@@ -2094,6 +2110,12 @@ int main (int argc, char* argv[])
         rack.loadingNote = juce::File (crashNote);
         rack.loadingNote.getParentDirectory().createDirectory();
         rack.loadingNote.deleteFile();
+    }
+    if (separatePlugins)                             // P3b
+    {
+        rack.separateProgram = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
+        rack.inside = insidePlugins;
+        std::printf ("Instruments plugins : un processus chacun (sauf %d)\n", insidePlugins.size());
     }
     Engine engine (queue, bank, rack);
     engine.setClips (clips);                         // V6b : le moteur lit les blocs du Multi
@@ -2303,6 +2325,7 @@ int main (int argc, char* argv[])
             }
             pendingExport.reset();
         }
+        rack.audioFrames = std::max (16, engine.bufferSize);   // P3b
         for (const auto& r : sampleReqs)                 // samples a charger (kit, ou retour a la synthese)
         {
             const int pslot = r.tag * 16 + r.pad - 1;
@@ -2371,6 +2394,22 @@ int main (int argc, char* argv[])
         bank.freeRetired ([&] (const Sample* smp) { return engine.uses (smp); });   // anciens instruments
         clips.freeRetired();                             // V6b : blocs remplaces il y a plus de 3 s
         rack.freeRetired();
+        {                                                // P3b : un instrument separe a plante : lui seul se tait
+            int slot = 0;
+            juce::String name;
+            while (rack.takeCrashed (slot, name))
+            {
+                std::printf ("Plugin %s : son processus a plante\n", name.toRawUTF8());
+                juce::OSCMessage lost ("/fuzzy/proto/plugin/crashed");   // kind (0 instrument), a, b, nom
+                int kind = 0, a = 0, b = 0;
+                PluginRack::whereIs (slot, kind, a, b);
+                lost.addInt32 (kind);
+                lost.addInt32 (a);
+                lost.addInt32 (b);
+                lost.addString (name);
+                sendUi (lost);
+            }
+        }
         if (engine.sampleRate != pluginRate)              // nouvelle frequence : plugins prepares de nouveau (P1a)
         {
             pluginRate = engine.sampleRate;

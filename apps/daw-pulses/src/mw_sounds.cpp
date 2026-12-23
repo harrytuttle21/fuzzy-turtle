@@ -2566,6 +2566,12 @@ void MainWindow::openPluginWindow (int g, int pad, bool askIfRisky)
     const QString path = state.samples[(size_t) session::State::index (g, pad)];
     if (! plugins::isPluginSound (path))
         return;
+    if (const int slot = session::State::index (g, pad); crashedPlugins.contains (slot))   // P3b : d'abord le relancer
+    {
+        restartPlugin (slot);
+        pendingPluginWindow = slot;
+        return;
+    }
     const QString name = plugins::nameOf (path);
     if (QSettings().value ("plugins/badWindows").toStringList().contains (name))
     {

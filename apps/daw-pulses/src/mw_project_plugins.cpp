@@ -44,7 +44,7 @@ QList<MainWindow::PluginUse> MainWindow::projectPlugins() const
         if (! readable)
             place.status = tr ("settings file not found");
         else if (! error.isEmpty())
-            place.status = tr ("did not open");
+            place.status = slot < kGroups * 16 && crashedPlugins.contains (slot) ? tr ("crashed (right-click its pad > Restart Plugin)") : tr ("did not open");
         else if (pluginOff (path))
             place.status = tr ("turned off after a crash");
         else
@@ -237,7 +237,8 @@ void MainWindow::showProjectPlugins()
             item->setExpanded (opened.contains (key));
         }
         count->setText (all.isEmpty() ? tr ("This project has no plugin.")
-                                      : tr ("Plugins: %1. Used in %2 place(s).").arg (all.size()).arg (uses));
+                                      : tr ("Plugins: %1. Used in %2 place(s).").arg (all.size()).arg (uses)
+                                            + (engine->separatePlugins ? tr (" Each instrument runs in its own process.") : QString()));   // P3b
     };
     const auto buttons = [this, test, stop, tree]
     {
@@ -262,7 +263,7 @@ void MainWindow::showProjectPlugins()
             key += l + ",";
         QList<int> bad = pluginErrors.keys();
         std::sort (bad.begin(), bad.end());
-        for (int i : std::as_const (bad)) key += QString (" e%1").arg (i);
+        for (int i : std::as_const (bad)) key += QString (crashedPlugins.contains (i) ? " c%1" : " e%1").arg (i);
         bad = fxErrors.keys();
         std::sort (bad.begin(), bad.end());
         for (int i : std::as_const (bad)) key += QString (" f%1").arg (i);

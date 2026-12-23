@@ -53,8 +53,37 @@ QString MainWindow::afterPluginError (const QString& file, const QString& error,
     return made;
 }
 
+// --- P3b (23/12) : le processus d'un instrument a plante : son pad se tait, tout le reste joue --------------
+void MainWindow::onPluginCrashed (int kind, int a, int b, const QString& name)
+{
+    if (kind != 0 || a < 0 || a > 15 || b < 1 || b > 16)
+        return;
+    const int slot = a * 16 + b - 1;
+    crashedPlugins.insert (slot);
+    pluginErrors.insert (slot, tr ("it crashed"));   // enregistrer : son dernier fichier est garde, et c'est dit
+    if (pendingPluginWindow == slot)
+        pendingPluginWindow = -1;
+    const QString where = enginePlace (slot);
+    toast (QString ("%1 CRASHED: %2 IS SILENT").arg (name.toUpper().left (18), where));
+    statusBar()->showMessage (tr ("%1 (%2) crashed: this pad is silent, everything else plays. Right-click the pad > Restart Plugin.").arg (name, where), 20000);
+    refreshAll();
+}
+
+void MainWindow::restartPlugin (int slot)
+{
+    if (slot < 0 || slot >= (int) state.samples.size() || ! plugins::isPluginSound (state.samples[(size_t) slot]))
+        return;
+    crashedPlugins.remove (slot);
+    pluginErrors.remove (slot);
+    sentSamples[(size_t) slot] = "?";                // rouvert avec les reglages de son fichier
+    statusBar()->showMessage (tr ("Restarting %1 (%2)...").arg (plugins::nameOf (state.samples[(size_t) slot]), enginePlace (slot)), 5000);
+    syncSamples();
+    refreshAll();
+}
+
 void MainWindow::retryClosedPlugins()
 {
+    crashedPlugins.clear();                          // P3b
     for (auto it = pluginErrors.cbegin(); it != pluginErrors.cend(); ++it)
         sentSamples[(size_t) it.key()] = "?";
     for (auto it = fxErrors.cbegin(); it != fxErrors.cend(); ++it)

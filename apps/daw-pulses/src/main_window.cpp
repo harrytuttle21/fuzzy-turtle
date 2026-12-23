@@ -653,6 +653,9 @@ void MainWindow::connectEngine()
     {
         setEngineText (why);
         sentSamples = {};                              // un moteur relance ne connait plus rien
+        for (int slot : std::as_const (crashedPlugins))   // P3b : tous les plugins repartent
+            pluginErrors.remove (slot);
+        crashedPlugins.clear();
         sentLoops = {};
         sentReverse.fill (-1);
         sentAudio.fill (-1);
@@ -679,9 +682,11 @@ void MainWindow::connectEngine()
     connect (engine, &EngineLink::stopped, this, [this] { midiSetupSent = false; });
     connect (engine, &EngineLink::midiNote, this, &MainWindow::onMidiNote);
     connect (engine, &EngineLink::midiStateChanged, this, &MainWindow::reopenMidi);
+    connect (engine, &EngineLink::pluginCrashed, this, &MainWindow::onPluginCrashed);   // P3b
     connect (engine, &EngineLink::pluginLoaded, this, [this] (int g, int snd, const QString& name, const QString& error)
     {
         const int slot = g * 16 + snd - 1;
+        crashedPlugins.remove (slot);
         pluginErrors.remove (slot);                  // RC4b2 : la raison, pour la liste a l'enregistrement
         const QString path = state.samples[(size_t) slot];
         if (! error.isEmpty())
@@ -689,6 +694,8 @@ void MainWindow::connectEngine()
             if (! plugins::isPluginSound (path))
                 return;                              // remplace entre-temps
             pluginErrors.insert (slot, error);
+            if (error == "crashed while opening")    // P3b : dans son processus : le moteur ne l'a pas senti
+                plugins::markLoadCrash (name);
             pendingPluginWindow = -1;
             const QString next = afterPluginError (path, error, QString ("%1 %2").arg (groupName (g)).arg (snd, 2, 10, QChar ('0')), tr ("Plugin"));
             if (next != path && state.samples[(size_t) slot] == path)   // RC4b3

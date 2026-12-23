@@ -27,6 +27,8 @@ const char* kEngineRelative = "prototypes/pad-sound/build/fuzzy_pad_sound_artefa
 
 EngineLink::EngineLink (QObject* parent) : QObject (parent)
 {
+    separatePlugins = plugins::separate();
+    keptInside = plugins::keptInside();
     sendSocket = ::socket (AF_INET, SOCK_DGRAM, 0);
     // macOS : tampon d'envoi UDP de 9 Ko par defaut ; en rafale, les messages en trop sont
     // jetes (ENOBUFS). Une fin de note jetee = une note bloquee. On l'agrandit.
@@ -76,6 +78,20 @@ QString EngineLink::findEngine()
     return {};
 }
 
+QStringList EngineLink::startArguments (const QString& output) const
+{
+    QStringList args { "--osc", "--quiet", "--crash-note", plugins::loadingNoteFile() };   // RC5e3
+    if (! output.isEmpty())
+        args << "--output" << output;
+    if (separatePlugins)                             // P3b
+    {
+        args << "--separate-plugins";
+        for (const QString& name : keptInside)
+            args << "--inside" << name;
+    }
+    return args;
+}
+
 bool EngineLink::start (const QString& output)
 {
     if (running())
@@ -86,9 +102,7 @@ bool EngineLink::start (const QString& output)
         lastError = tr ("Audio engine not found in the app: build DAW Pulses again (cmake --build apps/daw-pulses/build)");
         return false;
     }
-    QStringList args { "--osc", "--quiet", "--crash-note", plugins::loadingNoteFile() };   // RC5e3
-    if (! output.isEmpty())
-        args << "--output" << output;
+    const QStringList args = startArguments (output);
 #ifndef Q_OS_WIN
     // Un ancien moteur reste parfois en marche (appli plantee) : il garde le port, le nouveau
     // ne peut pas demarrer et les samples ne sont plus envoyes. On l'arrete d'abord.
@@ -453,6 +467,8 @@ void EngineLink::readReplies()
         }
         else if (address == "/fuzzy/proto/plugin/loaded" && a.size() >= 4)
             emit pluginLoaded (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toString());
+        else if (address == "/fuzzy/proto/plugin/crashed" && a.size() >= 4)
+            emit pluginCrashed (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toString());
         else if (address == "/fuzzy/proto/params" && a.size() >= 5)   // V6z
         {
             QList<PluginParam> list;

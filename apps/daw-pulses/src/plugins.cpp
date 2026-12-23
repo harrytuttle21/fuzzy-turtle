@@ -495,6 +495,10 @@ QString withSettingsOf (const Info& plugin, const QString& soundFile)
     return f.open (QIODevice::WriteOnly) && f.write (bytes) == bytes.size() ? path : QString();
 }
 
+bool separate() { return QSettings().value ("plugins/separate", false).toBool(); }
+void setSeparate (bool on) { QSettings().setValue ("plugins/separate", on); }
+QStringList keptInside() { return QSettings().value ("plugins/inside").toStringList(); }
+void setKeptInside (const QStringList& names) { QSettings().setValue ("plugins/inside", names); }
 QStringList disabled() { return QSettings().value ("plugins/disabled").toStringList(); }
 void setDisabled (const QStringList& keys) { QSettings().setValue ("plugins/disabled", keys); }
 bool formatOn (const QString& format) { return QSettings().value ("plugins/use" + format, true).toBool(); }

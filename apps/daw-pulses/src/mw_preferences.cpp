@@ -1191,6 +1191,8 @@ QWidget* MainWindow::prefPlugins()
             const int plays = plugins::playCrashCount (p.name);   // 3b : plantages en jeu (rapports de macOS)
             if (plays > 0)
                 marks << QString::fromUtf8 ("⚠ ") + tr ("Crashed the audio engine %n time(s), last %1", nullptr, plays).arg (plugins::playCrashDate (p.name));
+            if (p.instrument && plugins::keptInside().contains (p.format + "|" + p.name))   // P3b
+                marks << tr ("Kept in the audio engine");
             const QString test = plugins::testText (p);   // P1a : dernier essai
             if (! test.isEmpty())
                 marks << test;
@@ -1326,19 +1328,83 @@ QWidget* MainWindow::prefPlugins()
     testRow->addWidget (testStop);
     testRow->addWidget (testStatus, 1);
     mcol->addLayout (testRow);
-    auto* processRow = new QHBoxLayout;              // P3a : mesure « un processus par plugin »
-    auto* separate = new QPushButton (tr ("Test Separate Processes..."));
-    separate->setObjectName ("testSeparate");
-    separate->setToolTip (tr ("Measures how this computer behaves with one process per plugin (time, late blocks, memory). Nothing changes in the app."));
-    connect (separate, &QPushButton::clicked, page, [this] { showProcessTest(); });
-    processRow->addWidget (separate);
-    processRow->addStretch (1);
-    mcol->addLayout (processRow);
     const auto chosenKey = [list]
     {
         const auto chosen = list->selectedItems();
         return chosen.isEmpty() ? QString() : chosen.first()->data (0, Qt::UserRole).toString();
     };
+    auto* processRow = new QHBoxLayout;              // P3a : mesure « un processus par plugin »
+    auto* separate = new QPushButton (tr ("Test Separate Processes..."));
+    separate->setObjectName ("testSeparate");
+    separate->setToolTip (tr ("Measures how this computer behaves with one process per plugin (time, late blocks, memory). Nothing changes in the app."));
+    connect (separate, &QPushButton::clicked, page, [this] { showProcessTest(); });
+    // P3b : un processus par instrument (choix 4a : non au depart ; 2a : au prochain lancement ; 1a : exceptions)
+    auto* mode = new QComboBox;
+    mode->setObjectName ("instrumentProcesses");
+    mode->addItems ({ tr ("In the audio engine"), tr ("Each in its own process") });
+    mode->setCurrentIndex (plugins::separate() ? 1 : 0);
+    mode->setToolTip (tr ("Each in its own process: an instrument plugin that crashes only silences its own pad, and the plugins share the processor better.\n"
+                          "Takes effect the next time DAW Pulses starts. The effects stay in the audio engine for now."));
+    auto* keepInside = new QPushButton (tr ("Keep in Engine"));
+    keepInside->setObjectName ("keepInside");
+    keepInside->setCheckable (true);
+    keepInside->setEnabled (false);
+    keepInside->setToolTip (tr ("The chosen instrument stays in the audio engine even with \"Each in its own process\" (if its window or its sound has a problem).\n"
+                                "Takes effect the next time DAW Pulses starts."));
+    auto* later = new QLabel (tr ("Quit and reopen DAW Pulses to apply."));
+    later->setObjectName ("processLater");
+    later->setWordWrap (true);
+    later->setStyleSheet ("color: #ffa020;");
+    const auto changed = [this, later]
+    {
+        const bool now = plugins::separate();
+        later->setVisible (now != engine->separatePlugins || (now && plugins::keptInside() != engine->keptInside));
+    };
+    const auto insideKey = [list]                    // « format|nom » de l'instrument choisi ("" : aucun, ou un effet)
+    {
+        const auto chosen = list->selectedItems();
+        const QString key = chosen.isEmpty() ? QString() : chosen.first()->data (0, Qt::UserRole).toString();
+        for (const auto& p : plugins::load())
+            if (! key.isEmpty() && p.instrument && p.key() == key)
+                return p.format + "|" + p.name;
+        return QString();
+    };
+    const auto showInside = [keepInside, insideKey]
+    {
+        const QString key = insideKey();
+        keepInside->setEnabled (! key.isEmpty());
+        keepInside->setChecked (! key.isEmpty() && plugins::keptInside().contains (key));
+    };
+    connect (mode, &QComboBox::activated, page, [changed] (int i) { plugins::setSeparate (i == 1); changed(); });
+    connect (list, &QTreeWidget::itemSelectionChanged, page, showInside);
+    connect (keepInside, &QPushButton::clicked, page, [insideKey, fill, changed, list, chosenKey] (bool on)
+    {
+        const QString key = insideKey(), row = chosenKey();
+        if (key.isEmpty())
+            return;
+        QStringList names = plugins::keptInside();
+        names.removeAll (key);
+        if (on)
+            names << key;
+        names.sort();
+        plugins::setKeptInside (names);
+        fill();
+        for (int i = 0; i < list->topLevelItemCount(); ++i)   // la ligne choisie reste choisie
+            if (list->topLevelItem (i)->data (0, Qt::UserRole).toString() == row)
+                list->topLevelItem (i)->setSelected (true);
+        changed();
+    });
+    processRow->addWidget (new QLabel (tr ("Instrument plugins run:")));
+    processRow->addWidget (mode);
+    processRow->addWidget (keepInside);
+    processRow->addWidget (later, 1);
+    processRow->addStretch (0);
+    mcol->addLayout (processRow);
+    auto* measureRow = new QHBoxLayout;
+    measureRow->addWidget (separate);
+    measureRow->addStretch (1);
+    mcol->addLayout (measureRow);
+    changed();
     if (! pluginTester)
         pluginTester = new PluginTester (this);
     const auto testButtons = [this, testOne, testAll, testStop, chosenKey]

@@ -109,7 +109,9 @@ void MainWindow::showProcessTest()
         open->activateWindow();
         return;
     }
-    auto* d = new QDialog (this);
+    // P3b : ouverte depuis Settings (fenetre qui bloque les autres) : elle lui appartient, sinon elle resterait dessous
+    QWidget* settings = QApplication::activeModalWidget();
+    auto* d = new QDialog (settings ? settings : this);
     d->setObjectName ("processTest");
     d->setAttribute (Qt::WA_DeleteOnClose);
     d->setWindowTitle (tr ("Test Separate Processes"));
@@ -119,7 +121,7 @@ void MainWindow::showProcessTest()
     auto* about = new QLabel (tr ("Measures how this computer behaves with one process per plugin: time, late blocks, memory. "
                                   "It is only a measurement, without sound: nothing changes in the app or in the project.\n"
                                   "Plugins of the open project: %1 (each one is opened twice). About 1 minute, plus the time to open them. "
-                                  "Close the other apps first.").arg (count));
+                                  "Close the other apps first, and keep this window and Settings open.").arg (count));
     about->setWordWrap (true);
     col->addWidget (about);
     auto* report = new QPlainTextEdit;

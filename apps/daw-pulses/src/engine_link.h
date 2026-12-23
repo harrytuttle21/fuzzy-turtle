@@ -47,6 +47,10 @@ public:
     // prototypes/pad-sound/build/... en remontant depuis l'application. Chaine vide si introuvable.
     static QString findEngine();
 
+    // P3b : lus une seule fois, au lancement de l'appli (un moteur relance garde le meme mode)
+    bool separatePlugins = false;
+    QStringList keptInside;
+    QStringList startArguments (const QString& output) const;
     bool start (const QString& output = {});    // demarre le moteur (s'il n'est pas deja la)
     void stop();
     bool running() const;
@@ -157,6 +161,7 @@ signals:
     void midiTransport (bool play);               // Start / Stop recu
     // Instrument SFZ / Decent Sampler charge : zones jouables, Mo, fichiers manquants, erreur
     void instrumentLoaded (int group, int sound, int zones, double megabytes, const QStringList& missing, const QString& error);
+    void pluginCrashed (int kind, int a, int b, const QString& name);   // P3b : son processus ; le moteur, lui, continue
     void pluginLoaded (int group, int sound, const QString& name, const QString& error);
     void crashed();                               // le moteur s'est arrete tout seul (plantage, souvent un plugin)
     void pluginSaved (int group, int sound, const QString& file, bool ok);

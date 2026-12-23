@@ -151,6 +151,9 @@ private:
     // P1a (22/12) : essai des plugins dans un processus a part ; arrete par Play
     class PluginTester* pluginTester = nullptr;
     void testPlugin (const QString& key);            // un plugin de la liste, sans reglages
+    QSet<int> crashedPlugins;                        // P3b : sons dont le processus a plante (muets, a relancer)
+    void onPluginCrashed (int kind, int a, int b, const QString& name);
+    void restartPlugin (int slot);                   // clic droit > Restart Plugin
     // P3a (mw_process_test.cpp) : mesure « un processus par plugin »
     class QProcess* processTest = nullptr;
     QString processReport, processStatus;

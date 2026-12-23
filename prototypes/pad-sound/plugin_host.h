@@ -19,6 +19,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "play_clock.h"
+#include "remote_plugin.h"
 #include <array>
 #include <atomic>
 #include <map>
@@ -54,6 +55,7 @@ struct PluginSlot
     }
     SlotPlayHead head;                                // P2 (avant le plugin : detruite apres lui)
     std::unique_ptr<juce::AudioPluginInstance> plugin;
+    RemotePlugin* remote = nullptr;                  // P3b : le meme, s'il tourne dans son processus
     std::unique_ptr<ParamWatch> watch;               // V6z (apres le preset : son chargement ne compte pas)
     juce::PluginDescription description;
     juce::AudioBuffer<float> buffer;
@@ -100,6 +102,8 @@ public:
         auto made = std::make_unique<PluginSlot>();
         if (auto* d = xml->getChildByName ("PLUGIN"); d == nullptr || ! made->description.loadFromXml (*d))
             return "plugin description missing";
+        if (isSeparate (slot, made->description))
+            return loadSeparate (slot, file, *xml, std::move (made), sampleRate, maxBlock, name);
         note ("loading", slot, made->description.name, file);   // RC5e3 : s'il plante maintenant, l'appli le saura
         juce::String error;
        #if JUCE_MAC
@@ -142,6 +146,59 @@ public:
         swap (slot, std::move (made));
         note ("done", slot, name, file);             // ouvert ET preset charge
         return {};
+    }
+
+    // P3b (choix 1a, 4a) : --separate-plugins : chaque INSTRUMENT dans son processus (un plantage ne coupe que lui) ; sauf
+    // ceux de `inside` (« format|nom », --inside : reglage du Manager) et les effets (P3c).
+    juce::String separateProgram;                    // "" : tous dans le moteur, comme avant
+    juce::StringArray inside;
+    int audioFrames = 128;                           // taille des blocs de la carte son
+    bool isSeparate (int slot, const juce::PluginDescription& d) const
+    {
+        return separateProgram.isNotEmpty() && slot < kSounds && ! inside.contains (d.pluginFormatName + "|" + d.name);
+    }
+    juce::String loadSeparate (int slot, const juce::File& file, const juce::XmlElement& xml, std::unique_ptr<PluginSlot> made,
+                               double sampleRate, int maxBlock, juce::String& name)
+    {
+        name = made->description.name;
+        auto remote = std::make_unique<RemotePlugin> (made->description);
+        const auto error = remote->open (separateProgram, file, sampleRate, audioFrames);
+        if (error.isNotEmpty())
+            return error;
+        if (auto* st = xml.getChildByName ("STATE"))   // s'il plante : ses derniers reglages connus
+        {
+            juce::MemoryBlock state;
+            if (state.fromBase64Encoding (st->getAllSubText().trim()))
+                remote->rememberState (state);
+        }
+        made->remote = remote.get();
+        made->plugin = std::move (remote);
+        attach (*made, slot);
+        made->buffer.setSize (2, maxBlock);
+        made->midi.ensureSize (2048);
+        made->rate = sampleRate;
+        files[(size_t) slot] = file;
+        swap (slot, std::move (made));
+        return {};
+    }
+    // Un instrument separe vient de planter ? (fil principal, a chaque tour) L'emplacement reste, silencieux
+    bool takeCrashed (int& slot, juce::String& name)
+    {
+        for (int i = 0; i < kSounds; ++i)
+            if (PluginSlot* s = owned[(size_t) i].get(); s && s->remote && s->remote->justCrashed())
+            {
+                slot = i;
+                name = s->description.name;
+                return true;
+            }
+        return false;
+    }
+    int separateCount() const
+    {
+        int n = 0;
+        for (int i = 0; i < kSounds; ++i)
+            n += owned[(size_t) i] && owned[(size_t) i]->remote && owned[(size_t) i]->remote->running() ? 1 : 0;
+        return n;
     }
 
     // RC5e3 : --crash-note fichier. Avant d'ouvrir un plugin, une ligne « loading » ; une fois ouvert et son
@@ -187,7 +244,10 @@ public:
         PluginSlot* s = owned[(size_t) slot].get();
         if (s == nullptr || s->plugin == nullptr) return false;
         juce::MemoryBlock state;
-        s->plugin->getStateInformation (state);
+        if (s->remote == nullptr)
+            s->plugin->getStateInformation (state);
+        else if (! s->remote->fetchState (state))    // P3b : il ne repond pas : pas de vieux reglages sans le dire
+            return false;
         juce::XmlElement root ("FUZZYPLUGIN");
         root.setAttribute ("name", s->description.name);
         root.addChildElement (s->description.createXml().release());
@@ -254,10 +314,21 @@ public:
     int paramCount (int slot) const
     {
         const PluginSlot* s = slot >= 0 && slot < kSlots ? owned[(size_t) slot].get() : nullptr;
+        if (s && s->remote)
+            return s->remote->paramCount();
         return s && s->plugin ? s->plugin->getParameters().size() : -1;   // -1 : pas de plugin ouvert
     }
+    RemotePlugin* remoteAt (int slot) const { return slot >= 0 && slot < kSlots && owned[(size_t) slot] ? owned[(size_t) slot]->remote : nullptr; }
     bool paramInfo (int slot, int index, ParamInfo& out) const
     {
+        if (auto* r = remoteAt (slot))               // P3b
+        {
+            RemotePlugin::ParamInfo i;
+            if (index < 0 || index >= r->paramCount() || ! r->paramInfo (index, i))
+                return false;
+            out = { i.name, i.text, i.value, i.steps };
+            return true;
+        }
         auto* p = param (slot, index);
         if (p == nullptr) return false;
         out.name = p->getName (40);
@@ -269,6 +340,8 @@ public:
     }
     bool setParam (int slot, int index, float value)
     {
+        if (auto* r = remoteAt (slot))
+            return index >= 0 && index < r->paramCount() && r->setParam (index, value);
         auto* p = param (slot, index);
         if (p == nullptr) return false;
         if (auto* w = owned[(size_t) slot]->watch.get())   // ce changement n'est pas un « touche » (LEARN)
@@ -284,6 +357,12 @@ public:
     // Un parametre touche dans la fenetre d'un plugin depuis le dernier appel ? (le dernier, par plugin)
     bool takeTouched (int& slot, int& index)
     {
+        for (int i = 0; i < kSounds; ++i)
+            if (auto* r = remoteAt (i); r && r->takeTouched (index))
+            {
+                slot = i;
+                return true;
+            }
         for (int i = 0; i < kSlots; ++i)
             if (PluginSlot* s = owned[(size_t) i].get(); s && s->watch)
                 if (const int q = s->watch->seq.load(); q != s->watch->reported)
@@ -302,6 +381,11 @@ public:
     {
         PluginSlot* s = owned[(size_t) slot].get();
         if (s == nullptr || s->plugin == nullptr) return;
+        if (s->remote != nullptr)                    // P3b : sa fenetre est dans son processus
+        {
+            s->remote->showEditor (title);
+            return;
+        }
         if (auto& w = windows[(size_t) slot]; w != nullptr)
         {
             w->toFront (true);
@@ -317,6 +401,8 @@ public:
 
     void closeEditor (int slot)
     {
+        if (auto* r = remoteAt (slot))
+            r->hideEditor();
         if (slot >= 0 && slot < kSlots && windows[(size_t) slot] != nullptr)
         {
             auto w = std::move (windows[(size_t) slot]);
@@ -384,8 +470,9 @@ public:
         for (size_t i = 0; i < retired.size();)
         {
             PluginSlot& s = *retired[i];
-            feedRetired (s, now);
-            if (now - s.retiredAt < retireMs || now - s.born < closeDelayMs || s.fed < closeBlocks)
+            if (s.remote == nullptr)                 // (P3b : un processus s'arrete d'un coup : ni silence, ni attente)
+                feedRetired (s, now);
+            if (now - s.retiredAt < retireMs || (s.remote == nullptr && (now - s.born < closeDelayMs || s.fed < closeBlocks)))
             {
                 ++i;
                 continue;
@@ -517,9 +604,13 @@ public:
     }
 
     // Calcule chaque plugin pour ce bloc. Renvoie les sons actifs (pour le melange).
+    // P3b : les instruments separes sont lances d'abord, tous ensemble ; ceux du moteur sont calcules pendant ce temps ;
+    // puis on prend les resultats (au plus tard a 60 % du bloc : un retardataire se tait, les autres jouent).
     int process (int numSamples, std::array<PluginSlot*, 256>& active)
     {
         int n = 0;
+        bool separate = false;
+        const double start = fzproc::nowMs();
         for (int i = 0; i < 256; ++i)
         {
             PluginSlot* s = get (i);
@@ -536,13 +627,30 @@ public:
                     else
                         o.samplesLeft -= numSamples;
                 }
-            const int len = std::min (numSamples, s->buffer.getNumSamples());
-            s->buffer.clear (0, len);
-            juce::AudioBuffer<float> view (s->buffer.getArrayOfWritePointers(), s->buffer.getNumChannels(), len);
-            s->plugin->processBlock (view, s->midi);
-            s->midi.clear();
             active[(size_t) n++] = s;
+            if (s->remote != nullptr)
+            {
+                separate = true;
+                s->remote->begin (s->midi, std::min (numSamples, s->buffer.getNumSamples()));
+                s->midi.clear();
+            }
         }
+        for (int k = 0; k < n; ++k)
+            if (PluginSlot* s = active[(size_t) k]; s->remote == nullptr)
+            {
+                const int len = std::min (numSamples, s->buffer.getNumSamples());
+                s->buffer.clear (0, len);
+                juce::AudioBuffer<float> view (s->buffer.getArrayOfWritePointers(), s->buffer.getNumChannels(), len);
+                s->plugin->processBlock (view, s->midi);
+                s->midi.clear();
+            }
+        if (separate)
+            for (int k = 0; k < n; ++k)
+                if (PluginSlot* s = active[(size_t) k]; s->remote != nullptr)
+                {
+                    juce::AudioBuffer<float> view (s->buffer.getArrayOfWritePointers(), 2, std::min (numSamples, s->buffer.getNumSamples()));
+                    s->remote->finish (view, start + 600.0 * numSamples / std::max (1.0, s->rate));
+                }
         return n;
     }
 
@@ -781,6 +889,8 @@ private:
             std::atomic_thread_fence (std::memory_order_seq_cst);   // (le fil audio ne le voit plus au prochain bloc)
             own->retiredAt = juce::Time::getMillisecondCounterHiRes();
             own->retiredBlock = blockState.load();
+            if (own->remote != nullptr)
+                own->remote->hideEditor();
             own->head.retired.store (true);
             retired.push_back (std::move (own));
         }

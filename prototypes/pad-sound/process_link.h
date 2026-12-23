@@ -13,10 +13,12 @@
 #include <cstdint>
 #include <cstring>
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <spawn.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
+#include <sys/socket.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -134,21 +136,22 @@ struct Shared
     float audio[2][kMaxFrames] {};
 };
 
-class Region
+template <typename Data>                             // Data : commence par `magic`
+class RegionOf
 {
 public:
-    ~Region() { if (data != nullptr) munmap (data, sizeof (Shared)); }
-    Region() = default;
-    Region (const Region&) = delete;
-    Region& operator= (const Region&) = delete;
+    ~RegionOf() { if (data != nullptr) munmap (data, sizeof (Data)); }
+    RegionOf() = default;
+    RegionOf (const RegionOf&) = delete;
+    RegionOf& operator= (const RegionOf&) = delete;
 
     bool create (const std::string& name)
     {
         shm_unlink (name.c_str());
         const int fd = shm_open (name.c_str(), O_CREAT | O_EXCL | O_RDWR, 0600);
-        if (fd < 0 || ftruncate (fd, (off_t) sizeof (Shared)) != 0 || ! map (fd))
+        if (fd < 0 || ftruncate (fd, (off_t) sizeof (Data)) != 0 || ! map (fd))
             return false;
-        new (data) Shared;
+        new (data) Data;
         return true;
     }
     bool open (const std::string& name)
@@ -157,20 +160,21 @@ public:
         shm_unlink (name.c_str());                   // les deux l'ont : le nom ne sert plus, rien ne reste apres eux
         return fd >= 0 && map (fd) && data->magic == kMagic;
     }
-    Shared* data = nullptr;
+    Data* data = nullptr;
 
 private:
     bool map (int fd)
     {
-        void* p = mmap (nullptr, sizeof (Shared), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        void* p = mmap (nullptr, sizeof (Data), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
         ::close (fd);
         if (p == MAP_FAILED)
             return false;
-        mlock (p, sizeof (Shared));                  // le fil audio ne doit pas attendre le disque
-        data = static_cast<Shared*> (p);
+        mlock (p, sizeof (Data));                  // le fil audio ne doit pas attendre le disque
+        data = static_cast<Data*> (p);
         return true;
     }
 };
+using Region = RegionOf<Shared>;
 
 // Memoire de ce processus (Mac : la meme valeur que le Moniteur d'activite)
 inline std::int64_t ownMemory()
@@ -193,23 +197,13 @@ inline double ownCpuSeconds()
     return (double) (u.ru_utime.tv_sec + u.ru_stime.tv_sec) + (double) (u.ru_utime.tv_usec + u.ru_stime.tv_usec) / 1.0e6;
 }
 
-// ------------------------------------------------------------ un assistant, vu du moteur
-class Helper
+// ------------------------------------------------------------ un processus lance par le moteur
+class Process
 {
 public:
-    ~Helper() { stop(); }
-
-    bool start (const juce::String& program, const juce::StringArray& extra, double rate, int frames)
+    // Son bavardage est jete ; `channel` (P3b) : une prise qu'il trouvera au numero 3
+    bool spawn (std::vector<std::string> words, int channel = -1)
     {
-        static std::atomic<int> count { 0 };
-        name = "/fz" + std::to_string (getpid()) + "." + std::to_string (++count);   // 31 lettres au plus sur Mac
-        if (! region.create (name))
-            return false;
-        region.data->rate.store (rate);              // avant de le lancer : il les lit en premier
-        region.data->frames.store ((std::uint32_t) frames);
-        std::vector<std::string> words { program.toStdString(), "--plugin-host", name };
-        for (const auto& e : extra)
-            words.push_back (e.toStdString());
         std::vector<char*> args;
         for (auto& w : words)
             args.push_back (w.data());
@@ -218,8 +212,20 @@ public:
         posix_spawn_file_actions_init (&files);
         posix_spawn_file_actions_addopen (&files, 0, "/dev/null", O_RDONLY, 0);
         posix_spawn_file_actions_addopen (&files, 1, "/dev/null", O_WRONLY, 0);
-        const int bad = posix_spawn (&pid, words[0].c_str(), &files, nullptr, args.data(), environ);
+        if (channel >= 0)
+            posix_spawn_file_actions_adddup2 (&files, channel, 3);
+        posix_spawnattr_t how;
+        posix_spawnattr_init (&how);
+        // Rien d'autre du moteur ne passe chez lui (port OSC, Maschine...) : sinon il les garderait apres un plantage
+       #if defined (__APPLE__)
+        posix_spawn_file_actions_addinherit_np (&files, 2);
+        posix_spawnattr_setflags (&how, POSIX_SPAWN_CLOEXEC_DEFAULT);
+       #elif defined (__GLIBC__) && __GLIBC_PREREQ (2, 34)
+        posix_spawn_file_actions_addclosefrom_np (&files, channel >= 0 ? 4 : 3);
+       #endif
+        const int bad = posix_spawn (&pid, words[0].c_str(), &files, &how, args.data(), environ);
         posix_spawn_file_actions_destroy (&files);
+        posix_spawnattr_destroy (&how);
         if (bad != 0)
             pid = -1;
         return bad == 0;
@@ -233,21 +239,53 @@ public:
         return pid > 0;
     }
 
+    // Lui laisse `ms` pour partir seul (sans fermer ses plugins), puis l'arrete
+    void finish (int ms = 400)
+    {
+        for (int k = 0; k < ms / 5 && alive(); ++k)
+            std::this_thread::sleep_for (std::chrono::milliseconds (5));
+        if (pid > 0)
+        {
+            kill (pid, SIGKILL);
+            waitpid (pid, &ended, 0);
+            pid = -1;
+        }
+    }
+
+    pid_t pid = -1;
+    int ended = 0;
+};
+
+inline std::string newName()                         // nom d'une memoire partagee (31 lettres au plus sur Mac)
+{
+    static std::atomic<int> count { 0 };
+    return "/fz" + std::to_string (getpid()) + "." + std::to_string (++count);
+}
+
+// ------------------------------------------------------------ un assistant de la mesure (P3a), vu du moteur
+class Helper : public Process
+{
+public:
+    ~Helper() { stop(); }
+
+    bool start (const juce::String& program, const juce::StringArray& extra, double rate, int frames)
+    {
+        name = newName();
+        if (! region.create (name))
+            return false;
+        region.data->rate.store (rate);              // avant de le lancer : il les lit en premier
+        region.data->frames.store ((std::uint32_t) frames);
+        std::vector<std::string> words { program.toStdString(), "--plugin-host", name };
+        for (const auto& e : extra)
+            words.push_back (e.toStdString());
+        return spawn (std::move (words));
+    }
+
     void stop()
     {
         if (region.data != nullptr)
             region.data->state.store (Quit);
-        if (pid > 0)
-        {
-            for (int k = 0; k < 20 && alive(); ++k)  // il s'arrete seul (sans fermer ses plugins) ; sinon 0,4 s plus tard
-                std::this_thread::sleep_for (std::chrono::milliseconds (20));
-            if (pid > 0)
-            {
-                kill (pid, SIGKILL);
-                waitpid (pid, &ended, 0);
-                pid = -1;
-            }
-        }
+        finish();
         if (! name.empty())
             shm_unlink (name.c_str());
         name.clear();
@@ -274,10 +312,133 @@ public:
 
     Region region;
     juce::String label;                              // les plugins qu'il a ouverts
-    pid_t pid = -1;
-    int ended = 0;
 
 private:
     std::string name;
+};
+
+// ------------------------------------------------------------ P3b : les commandes (fil principal des deux cotes)
+// Des paquets « longueur, type, numero, contenu » dans une prise. Le plus : si l'un des deux disparait, l'autre le sait
+// tout de suite. Jamais utilisee par le fil audio.
+struct Packet
+{
+    std::uint32_t type = 0, id = 0;
+    juce::MemoryBlock data;
+};
+
+class Channel
+{
+public:
+    explicit Channel (int socket = -1) : fd (socket) { quiet(); }
+    ~Channel() { close(); }
+    Channel (const Channel&) = delete;
+    Channel& operator= (const Channel&) = delete;
+
+    // Les deux bouts ; ils ne passent pas aux autres processus (sinon on ne saurait plus quand un bout disparait)
+    static bool pair (int& mine, int& other)
+    {
+        int two[2];
+        if (socketpair (AF_UNIX, SOCK_STREAM, 0, two) != 0)
+            return false;
+        mine = fcntl (two[0], F_DUPFD_CLOEXEC, 10);
+        other = fcntl (two[1], F_DUPFD_CLOEXEC, 10);
+        ::close (two[0]);
+        ::close (two[1]);
+        return mine >= 0 && other >= 0;
+    }
+    void set (int socket) { close(); fd = socket; quiet(); }
+    void close() { if (fd >= 0) ::close (fd); fd = -1; }
+    bool open() const { return fd >= 0; }
+
+    // ms : temps laisse a l'autre pour prendre le paquet (il ne lit plus : faux, et la prise est fermee : elle serait bancale)
+    bool send (std::uint32_t type, std::uint32_t id, const void* bytes, std::size_t size, int ms = 2000)
+    {
+        const std::uint32_t head[3] { (std::uint32_t) size, type, id };
+        return write (head, sizeof (head), ms) && write (bytes, size, ms);
+    }
+    bool send (std::uint32_t type, std::uint32_t id = 0, const juce::MemoryOutputStream& body = juce::MemoryOutputStream()) { return send (type, id, body.getData(), body.getDataSize()); }
+
+    // Attend au plus `ms` un paquet entier. Faux : rien (ou l'autre a disparu : open() devient faux)
+    bool receive (Packet& out, int ms)
+    {
+        const double end = nowMs() + ms;
+        while (true)
+        {
+            if (take (out))
+                return true;
+            if (fd < 0)
+                return false;
+            pollfd p { fd, POLLIN, 0 };
+            const int left = (int) std::max (0.0, std::ceil (end - nowMs()));
+            if (poll (&p, 1, left) <= 0)
+            {
+                if (nowMs() >= end)
+                    return false;
+                continue;
+            }
+            char some[65536];
+            const auto n = ::recv (fd, some, sizeof (some), 0);
+            if (n > 0)
+                in.append (some, (std::size_t) n);
+            else if (n == 0 || (errno != EINTR && errno != EAGAIN))
+                close();
+        }
+    }
+
+private:
+    void quiet()                                     // un bout disparu : une erreur, pas la fin du programme (SIGPIPE)
+    {
+       #if defined (__APPLE__)
+        const int on = 1;
+        if (fd >= 0)
+            setsockopt (fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof (on));
+       #endif
+    }
+    bool take (Packet& out)
+    {
+        std::uint32_t head[3];
+        if (in.getSize() < sizeof (head))
+            return false;
+        in.copyTo (head, 0, sizeof (head));
+        if (in.getSize() < sizeof (head) + head[0])
+            return false;
+        out.type = head[1];
+        out.id = head[2];
+        out.data = juce::MemoryBlock (static_cast<const char*> (in.getData()) + sizeof (head), head[0]);
+        in.removeSection (0, sizeof (head) + head[0]);
+        return true;
+    }
+    bool write (const void* bytes, std::size_t size, int ms)
+    {
+        const double end = nowMs() + ms;
+        auto* p = static_cast<const char*> (bytes);
+        while (size > 0 && fd >= 0)
+        {
+           #if defined (__APPLE__)
+            constexpr int flags = MSG_DONTWAIT;
+           #else
+            constexpr int flags = MSG_DONTWAIT | MSG_NOSIGNAL;
+           #endif
+            const auto n = ::send (fd, p, size, flags);
+            if (n > 0)
+            {
+                p += n;
+                size -= (std::size_t) n;
+            }
+            else if (n < 0 && errno != EINTR && errno != EAGAIN && errno != ENOBUFS)
+                close();
+            else if (nowMs() >= end)
+                close();
+            else
+            {
+                pollfd w { fd, POLLOUT, 0 };
+                poll (&w, 1, 5);
+            }
+        }
+        return size == 0 && fd >= 0;
+    }
+
+    int fd = -1;
+    juce::MemoryBlock in;
 };
 } // namespace fzproc

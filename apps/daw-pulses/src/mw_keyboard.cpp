@@ -1050,6 +1050,7 @@ void MainWindow::connectPadsAndKeys()
         connect (kitMenu, &QMenu::aboutToShow, this, [this, kitMenu] { fillKitMenu (kitMenu); });
         auto* pluginWindow = menu.addAction (tr ("Open Plugin Window"));
         pluginWindow->setEnabled (! many && plugins::isPluginSound (state.samples[i]));
+        QAction* restart = crashedPlugins.contains ((int) i) ? menu.addAction (tr ("Restart Plugin")) : nullptr;   // P3b
         QStringList synced;                          // P2 : tous les plugins choisis, comme le pad clique
         for (int p : targets)
             if (const QString& f = state.samples[(size_t) state.index (g, p)]; plugins::isPluginSound (f))
@@ -1133,6 +1134,8 @@ void MainWindow::connectPadsAndKeys()
             loadPluginDialog (pad);
         else if (chosen == pluginWindow)
             openPluginWindow (g, pad);
+        else if (chosen && chosen == restart)
+            restartPlugin ((int) i);
         else if (chosen == pluginSync)
             setPluginSync (synced, pluginSync->isChecked());
         else if (chosen && chosen == remove)
