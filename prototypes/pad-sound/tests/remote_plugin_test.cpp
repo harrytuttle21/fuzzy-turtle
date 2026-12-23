@@ -1,4 +1,4 @@
-// P3b (23/12) : un instrument dans son propre processus : son, notes, tempo, parametres, LEARN, reglages, frequence,
+// P3b, P3c (23/12) : un instrument ou un effet dans son propre processus : son, notes, tempo, parametres, LEARN, reglages, frequence,
 // remplacement, plantage, blocage, ouverture ratee. Faux plugin, sans carte son. remote_plugin_tests
 // Le programme de test est aussi l'assistant (--plugin-process), comme le moteur.
 #include <algorithm>
@@ -13,7 +13,13 @@ struct Fake : juce::AudioPluginInstance
     juce::String state;
     double rate = 0;
     int held = 0;
-    explicit Fake (const juce::String& name) : juce::AudioPluginInstance (BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo())), title (name)
+    // Effets (nom « Fx... ») : son x 2 x Gain ; FxMono : une seule sortie ; FxSlow : 3 ms par bloc ; FxEcho : + le bloc d'avant / 2
+    static BusesProperties shape (const juce::String& name)
+    {
+        const auto out = name == "FxMono" ? juce::AudioChannelSet::mono() : juce::AudioChannelSet::stereo();
+        return name.startsWith ("Fx") ? BusesProperties().withInput ("In", out).withOutput ("Out", out) : BusesProperties().withOutput ("Out", out);
+    }
+    explicit Fake (const juce::String& name) : juce::AudioPluginInstance (shape (name)), title (name)
     {
         addHostedParameter (std::make_unique<Gain> (*this));
     }
@@ -37,6 +43,18 @@ struct Fake : juce::AudioPluginInstance
     void processBlock (juce::AudioBuffer<float>& a, juce::MidiBuffer& m) override
     {
         const float g = getParameters()[0]->getValue();
+        if (title.startsWith ("Fx"))
+        {
+            if (title == "FxSlow") { const double t = fzproc::nowMs(); while (fzproc::nowMs() - t < 3) juce::Thread::sleep (1); }
+            for (int c = 0; c < std::min (2, a.getNumChannels()); ++c)
+                for (int i = 0; i < a.getNumSamples(); ++i)
+                {
+                    const float dry = a.getSample (c, i);
+                    a.setSample (c, i, title == "FxEcho" ? dry + echo[c] * 0.5f : dry * 2.0f * g);
+                    if (title == "FxEcho" && i == a.getNumSamples() - 1) echo[c] = a.getSample (c, i);
+                }
+            return;
+        }
         double tempo = 0;
         if (auto* h = getPlayHead())
             if (const auto p = h->getPosition())
@@ -58,6 +76,7 @@ struct Fake : juce::AudioPluginInstance
             juce::MessageManager::callAsync ([this] { getParameters()[0]->setValueNotifyingHost (0.25f); });
     }
     int blocks = 0;
+    float echo[2] {};
     void getStateInformation (juce::MemoryBlock& b) override
     {
         if (state == "stuck") juce::Thread::sleep (3000);
@@ -287,7 +306,105 @@ int main (int argc, char* argv[])
     play (4);
     check (near (level (0), 0.5f), "il rejoue");
 
-    std::puts ("-- 8. Ouverture ratee");
+    std::puts ("-- 8. Effets (P3c)");
+    {
+        std::array<float, kN> l1 {}, r1 {};
+        const auto pass = [&] (int chain, float in = 0.1f)   // un bloc de son constant dans cette chaine
+        {
+            l1.fill (in);
+            r1.fill (-in);
+            { const PluginRack::Block b (rack); rack.processChain (chain, l1.data(), r1.data(), kN); }
+            juce::Thread::sleep (2);
+        };
+        const int fx = PluginRack::fxSlot (0, 0), fx2 = PluginRack::fxSlot (0, 1), m = PluginRack::fxSlot (PluginRack::kMasterChain, 2);
+        const auto effect = [&] (const juce::String& t) { const auto f = sound (t); f.replaceWithText (f.loadFileAsString().replace ("isInstrument=\"1\"", "isInstrument=\"0\"")); return f; };
+        check (rack.load (fx, effect ("FxGain"), 44100, 4096, name).isEmpty() && rack.remoteAt (fx) != nullptr && rack.remoteAt (fx)->effect, "un effet du groupe A dans son processus");
+        for (int k = 0; k < 3; ++k) pass (0);
+        check (near (l1[kN - 1], 0.2f) && near (r1[kN - 1], -0.2f), "il traite le son, gauche et droite");
+        check (rack.setParam (fx, 0, 0.25f), "son parametre");
+        pass (0); pass (0);
+        check (near (l1[kN - 1], 0.05f), "le son suit");
+        rack.setParam (fx, 0, 1.0f);
+        rack.load (fx2, effect ("FxGain"), 44100, 4096, name);
+        for (int k = 0; k < 3; ++k) pass (0);
+        check (near (l1[kN - 1], 0.4f), "deux effets a la suite : x 4");
+        const auto first = rack.remoteAt (fx)->pid(), second = rack.remoteAt (fx2)->pid();
+        rack.moveFx (0, 0, 1);
+        check (rack.remoteAt (fx)->pid() == second && rack.remoteAt (fx2)->pid() == first, "deplace : chacun garde son processus");
+        rack.setBypass (fx2, true);
+        for (int k = 0; k < 3; ++k) pass (0);
+        check (near (l1[kN - 1], 0.2f), "bypass");
+        rack.setBypass (fx2, false);
+        rack.load (m, effect ("FxMono"), 44100, 4096, name);
+        for (int k = 0; k < 3; ++k) pass (PluginRack::kMasterChain);
+        check (near (l1[kN - 1], 0.2f) && near (r1[kN - 1], 0.2f), "effet mono (master) : sa sortie a gauche et a droite");
+        const auto saved2 = dir.getChildFile ("fx.fzplugin");
+        check (rack.save (m, saved2) && stateOf (saved2).toString().contains ("gain 1.00 start"), "enregistre");
+
+        // Bloque, puis plante : le son passe sans l'effet, sans saut
+        for (int k = 0; k < 3; ++k) pass (0);
+        kill (first, SIGSTOP);
+        juce::Thread::sleep (30);
+        pass (0);
+        float jump = 0;
+        for (int i = 1; i < kN; ++i) jump = std::max (jump, std::abs (l1[(size_t) i] - l1[(size_t) i - 1]));
+        check (near (l1[kN - 1], 0.2f) && jump < 0.01f, "bloque : le son passe sans lui, en fondu (plus grand pas " + juce::String (jump, 4) + ")");
+        const double t = fzproc::nowMs();
+        for (int k = 0; k < 10; ++k) { l1.fill (0.1f); const PluginRack::Block b (rack); rack.processChain (0, l1.data(), r1.data(), kN); }
+        check (fzproc::nowMs() - t < 20, "et on ne l'attend plus");
+        kill (first, SIGCONT);
+        for (int k = 0; k < 10; ++k) pass (0);
+        check (near (l1[kN - 1], 0.4f), "debloque : il traite de nouveau");
+        kill (first, SIGKILL);
+        for (int k = 0; k < 10; ++k) pass (0);
+        check (near (l1[kN - 1], 0.2f), "plante : le son passe sans lui, l'autre effet travaille");
+        check (rack.takeCrashed (slot, name) && slot == fx2 && name == "FxGain", "signale : le 2e effet du groupe A");
+        kill (rack.remoteAt (m)->pid(), SIGKILL);
+        for (int k = 0; k < 10; ++k) pass (PluginRack::kMasterChain);
+        check (near (l1[kN - 1], 0.1f) && near (r1[kN - 1], -0.1f), "effet du master plante : le son continue");
+        rack.takeCrashed (slot, name);
+        rack.clear (fx2);
+
+        // Queue d'un effet coupe (Ring out) : comme dans le moteur
+        rack.load (fx2, effect ("FxEcho"), 44100, 4096, name);
+        for (int k = 0; k < 6; ++k) pass (0);
+        rack.setBypass (fx2, true);
+        pass (0, 0.0f);
+        const float ring = std::abs (l1[kN - 1]);
+        for (int k = 0; k < 30; ++k) pass (0, 0.0f);
+        check (ring > 0.05f && std::abs (l1[kN - 1]) < 0.001f, "FX tails : la queue sonne puis s'eteint (" + juce::String (ring, 3) + ")");
+        rack.clear (fx); rack.clear (fx2); rack.setBypass (fx2, false);
+
+        // Plusieurs chaines ensemble : meme resultat, en meme temps
+        rack.inside.add ("Fake|FxEcho");
+        std::vector<std::array<float, kN>> bus (12);
+        std::vector<PluginRack::ChainRun> runs;
+        for (int c = 0; c < 6; ++c)
+        {
+            rack.load (PluginRack::fxSlot (c, 0), effect (c < 4 ? "FxSlow" : "FxGain"), 44100, 4096, name);
+            if (c % 2 == 0) rack.load (PluginRack::fxSlot (c, 1), effect (c == 0 ? "FxEcho" : "FxGain"), 44100, 4096, name);
+            runs.push_back ({ c, bus[(size_t) c * 2].data(), bus[(size_t) c * 2 + 1].data() });
+        }
+        check (rack.remoteAt (PluginRack::fxSlot (0, 1)) == nullptr && rack.remoteAt (PluginRack::fxSlot (2, 1)) != nullptr, "effets separes et effet reste dans le moteur, melanges");
+        double took = 0;
+        const int big = 1024;                                // (un bloc plus long : 23 ms, pour les effets lents)
+        std::vector<std::vector<float>> wide (12, std::vector<float> ((size_t) big));
+        for (size_t c = 0; c < 6; ++c) runs[c] = { (int) c, wide[c * 2].data(), wide[c * 2 + 1].data() };
+        for (int k = 0; k < 6; ++k)
+        {
+            for (auto& w : wide) std::fill (w.begin(), w.end(), 0.1f);
+            const double from = fzproc::nowMs();
+            { const PluginRack::Block b (rack); rack.processChains (runs.data(), 6, big); }
+            took = fzproc::nowMs() - from;
+            juce::Thread::sleep (5);
+        }
+        const auto end = [&] (int c) { return wide[(size_t) c * 2][(size_t) big - 1]; };
+        check (near (end (1), 0.2f) && near (end (2), 0.4f) && near (end (4), 0.4f) && near (end (5), 0.2f) && end (0) > 0.2f, "6 chaines : chacune son resultat");
+        check (took < 9, "4 effets de 3 ms : " + juce::String (took, 1) + " ms ensemble (12 l'un apres l'autre)");
+        for (int c = 0; c < 6; ++c) { rack.clear (PluginRack::fxSlot (c, 0)); rack.clear (PluginRack::fxSlot (c, 1)); }
+    }
+
+    std::puts ("-- 9. Ouverture ratee");
     check (rack.replace (4, sound ("OpenFail"), 44100, 4096, name) == "no licence" && ! rack.has (4), "refus du plugin : sa raison");
     check (rack.replace (4, sound ("OpenCrash"), 44100, 4096, name) == "crashed while opening" && ! rack.has (4), "plante en s'ouvrant : le moteur continue");
     {

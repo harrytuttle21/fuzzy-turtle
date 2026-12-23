@@ -48,7 +48,7 @@ FT_TEST_MAIN ("p3b_separate_test", {
     ft::check (! w->engine->startArguments ({}).contains ("--separate-plugins"), "meme si le moteur est relance entre-temps");
     const auto choose = [&] (const char* name) { list->clearSelection(); const auto f = list->findItems (name, Qt::MatchExactly); f.first()->setSelected (true); return f.first(); };
     choose ("Reverb");
-    ft::check (! keep->isEnabled(), "un effet : Keep in Engine grise");
+    ft::check (keep->isEnabled() && ! keep->isChecked(), "un effet aussi peut rester dans le moteur (P3c)");
     choose ("Massive X");
     ft::check (keep->isEnabled() && ! keep->isChecked(), "un instrument : possible");
     keep->click();
@@ -95,10 +95,44 @@ FT_TEST_MAIN ("p3b_separate_test", {
     ft::check (said.contains ("Kontakt 8"), "une fenetre le dit");
     ft::check (! plugins::loadCrashDate ("Kontakt 8").isEmpty(), "plante en s'ouvrant : signale dans le Manager");
     emit w->engine->pluginCrashed (1, 3, 0, "Reverb");
-    ft::check (w->crashedPlugins.isEmpty(), "message d'un effet : ignore pour l'instant (P3c)");
+    ft::check (w->crashedPlugins.isEmpty() && w->crashedFx.isEmpty(), "effet deja retire : rien");
     emit w->engine->pluginCrashed (0, 0, 5, "Kontakt 8");
     emit w->engine->stopped ("test");
     ft::check (w->crashedPlugins.isEmpty() && ! w->pluginErrors.contains (4), "moteur relance : tout repart");
+
+    ft::section ("2b. Un effet plante (P3c) : le son continue sans lui");
+    const QString verb = put (dir.path() + "/v.fzplugin", "<FUZZYPLUGIN name=\"Reverb\">" + plug ("Reverb", false) + "<STATE>abc</STATE></FUZZYPLUGIN>");
+    const QString other = put (dir.path() + "/o.fzplugin", "<FUZZYPLUGIN name=\"Reverb\">" + plug ("Reverb", false) + "<STATE>def</STATE></FUZZYPLUGIN>");
+    const auto sentFxFile = [&] (const QString& file) { int n = 0; for (const auto& m : fake.only ("/fuzzy/proto/fx/set")) n += m.args.contains (file) ? 1 : 0; return n; };
+    w->state.fxPath[16][0] = verb;
+    w->state.fxPath[16][1] = other;
+    w->syncFx();
+    ft::wait (60);
+    fake.clear();
+    emit w->engine->pluginCrashed (1, 16, 0, "Reverb");
+    ft::check (w->crashedFx.contains (64) && w->toastText == "REVERB CRASHED: EFFECT SKIPPED", "Maschine : " + w->toastText);
+    ft::check (w->statusBar()->currentMessage().contains ("Restart Effect"), "ordinateur : " + w->statusBar()->currentMessage());
+    bool told = false;
+    for (const auto& u : w->projectPlugins())
+        told |= u.info.name == "Reverb" && u.places.size() == 2 && u.places[0].status.contains ("Restart Effect") && ! u.places[1].bad;
+    ft::check (told, "Project Plugins : l'effet plante, pas l'autre");
+    w->syncFx();
+    ft::wait (40);
+    ft::check (sentFxFile (verb) == 0, "pas relance tout seul (P3d)");
+    w->moveFx (16, 0, 1);
+    ft::check (w->crashedFx == QSet<int> ({ 65 }) && w->fxErrors.contains (65) && ! w->fxErrors.contains (64), "deplace : le plantage suit l'effet");
+    w->restartFx (16, 1);
+    ft::wait (60);
+    ft::check (sentFxFile (verb) == 1 && w->crashedFx.isEmpty() && ! w->fxErrors.contains (65), "Restart Effect : rouvert avec son fichier");
+    emit w->engine->pluginCrashed (1, 16, 1, "Reverb");
+    fake.clear();
+    w->openFxWindow (16, 1);
+    ft::wait (60);
+    ft::check (sentFxFile (verb) == 1 && w->pendingFxWindow == 65, "Open Window sur un effet plante : relance, puis sa fenetre");
+    w->pendingFxWindow = -1;
+    emit w->engine->pluginCrashed (1, 16, 1, "Reverb");
+    emit w->engine->stopped ("test");
+    ft::check (w->crashedFx.isEmpty() && ! w->fxErrors.contains (65), "moteur relance : tout repart");
 
     ft::section ("3. La fenetre d'essai, ouverte depuis Settings");
     bool inside = false;

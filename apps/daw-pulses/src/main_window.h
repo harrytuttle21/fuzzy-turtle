@@ -152,6 +152,8 @@ private:
     class PluginTester* pluginTester = nullptr;
     void testPlugin (const QString& key);            // un plugin de la liste, sans reglages
     QSet<int> crashedPlugins;                        // P3b : sons dont le processus a plante (muets, a relancer)
+    QSet<int> crashedFx;                             // P3c : pareil pour les effets (voie x 4 + effet) : le son passe sans eux
+    void restartFx (int chain, int slot);            // clic droit dans le Mixer > Restart Effect
     void onPluginCrashed (int kind, int a, int b, const QString& name);
     void restartPlugin (int slot);                   // clic droit > Restart Plugin
     // P3a (mw_process_test.cpp) : mesure « un processus par plugin »

@@ -1245,12 +1245,16 @@ public:
                     dr[i] += (d1[i0] + (d1[i0 + 1] - d1[i0]) * f) * g;
                 }
             }
-            for (int i = 0; i < 256; ++i)                // V5g : effets de chaque son
+            int runs = 0;                                // P3c : les effets de tous les sons, en meme temps
+            for (int i = 0; i < 256; ++i)
+                if (fxSound[(size_t) i])
+                    fxRuns[(size_t) runs++] = { PluginRack::soundChain (i), soundBus[(size_t) i].getWritePointer (0), soundBus[(size_t) i].getWritePointer (1) };
+            rack.processChains (fxRuns.data(), runs, numSamples);
+            for (int i = 0; i < 256; ++i)                // V5g : apres les effets de chaque son
             {
                 if (! fxSound[(size_t) i]) continue;
                 float* sl = soundBus[(size_t) i].getWritePointer (0);
                 float* sr = soundBus[(size_t) i].getWritePointer (1);
-                rack.processChain (PluginRack::soundChain (i), sl, sr, numSamples);
                 const int g = i / 16;
                 float peak = 0;
                 for (int n = 0; n < numSamples; ++n)
@@ -1273,13 +1277,19 @@ public:
                 if (peak > 0)                            // vumetre du son : apres ses effets
                     raiseMeter (soundMeters[(size_t) i], peak);
             }
-            for (int g = 0; g < 16; ++g)                 // effets de chaque groupe, puis vers le master
+            runs = 0;                                    // P3c : puis ceux des groupes et des pistes du Multi, ensemble
+            for (int g = 0; g < 16; ++g)
+                if (fxGroup[(size_t) g])
+                    fxRuns[(size_t) runs++] = { g, groupBus[(size_t) g].getWritePointer (0), groupBus[(size_t) g].getWritePointer (1) };
+            for (int t = 0; t < kMultiTracks; ++t)
+                if (fxMulti[(size_t) t])
+                    fxRuns[(size_t) runs++] = { PluginRack::multiChain (t), multiBus[(size_t) t].getWritePointer (0), multiBus[(size_t) t].getWritePointer (1) };
+            rack.processChains (fxRuns.data(), runs, numSamples);
+            for (int g = 0; g < 16; ++g)                 // chaque groupe, apres ses effets, vers le master
             {
                 if (! busGroup[(size_t) g]) continue;
                 float* gl = groupBus[(size_t) g].getWritePointer (0);
                 float* gr = groupBus[(size_t) g].getWritePointer (1);
-                if (fxGroup[(size_t) g])
-                    rack.processChain (g, gl, gr, numSamples);
                 for (int i = 0; i < numSamples; ++i)
                 {
                     if (! std::isfinite (gl[i])) gl[i] = 0;   // un effet qui deraille ne casse pas tout
@@ -1291,13 +1301,11 @@ public:
                 if (ex != nullptr && ex->groups)         // V6j : le groupe, apres ses effets
                     writeStem (ex, 1 + g, gl, gr, numSamples);
             }
-            for (int t = 0; t < kMultiTracks; ++t)       // V6b : effets de chaque piste du Multi
+            for (int t = 0; t < kMultiTracks; ++t)       // V6b : chaque piste du Multi, apres ses effets
             {
                 if (! useBus[(size_t) t]) continue;
                 float* ml = multiBus[(size_t) t].getWritePointer (0);
                 float* mr = multiBus[(size_t) t].getWritePointer (1);
-                if (fxMulti[(size_t) t])
-                    rack.processChain (PluginRack::multiChain (t), ml, mr, numSamples);
                 // lot 3 (08/12) : pan de la piste, apres ses effets (comme une table de mixage) ; il glisse
                 // de l'ancienne valeur a la nouvelle sur ce bloc (pas de clic)
                 const float panFrom = trackPanNow[(size_t) t], panTo = trackPan[(size_t) t].load();
@@ -1412,6 +1420,7 @@ private:
     const SampleBank& bank;
     PluginRack& rack;                                // sons plugins (VST3 / AU)
     std::array<PluginSlot*, 256> activePlugins {};
+    std::array<PluginRack::ChainRun, PluginRack::kFxChains> fxRuns {};   // P3c
     // 08/12 : volume de chaque son (16 groupes x 16 sons ; 1 = tel quel), recu de l'appli / du pilote
     struct Volume { std::atomic<float> v { 1.0f }; };
     std::array<Volume, 256> soundVolume;
@@ -2115,7 +2124,7 @@ int main (int argc, char* argv[])
     {
         rack.separateProgram = juce::File::getSpecialLocation (juce::File::currentExecutableFile).getFullPathName();
         rack.inside = insidePlugins;
-        std::printf ("Instruments plugins : un processus chacun (sauf %d)\n", insidePlugins.size());
+        std::printf ("Plugins : un processus chacun (sauf %d)\n", insidePlugins.size());
     }
     Engine engine (queue, bank, rack);
     engine.setClips (clips);                         // V6b : le moteur lit les blocs du Multi
@@ -2394,13 +2403,13 @@ int main (int argc, char* argv[])
         bank.freeRetired ([&] (const Sample* smp) { return engine.uses (smp); });   // anciens instruments
         clips.freeRetired();                             // V6b : blocs remplaces il y a plus de 3 s
         rack.freeRetired();
-        {                                                // P3b : un instrument separe a plante : lui seul se tait
+        {                                                // P3b, P3c : un plugin separe a plante : lui seul s'arrete
             int slot = 0;
             juce::String name;
             while (rack.takeCrashed (slot, name))
             {
                 std::printf ("Plugin %s : son processus a plante\n", name.toRawUTF8());
-                juce::OSCMessage lost ("/fuzzy/proto/plugin/crashed");   // kind (0 instrument), a, b, nom
+                juce::OSCMessage lost ("/fuzzy/proto/plugin/crashed");   // kind (0 instrument, 1 effet), a, b, nom
                 int kind = 0, a = 0, b = 0;
                 PluginRack::whereIs (slot, kind, a, b);
                 lost.addInt32 (kind);

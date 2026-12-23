@@ -46,7 +46,7 @@ Info findElsewhere (const Info& wanted, bool sameFormat, const QString& cpu = th
 QString withSettingsOf (const Info& plugin, const QString& soundFile);
 // Settings > Plugins > Manager : plugins decoches, formats utilises, dossiers en plus
 QStringList disabled();
-// P3b (choix 1a, 2a, 4a) : chaque instrument dans son processus ; pris en compte au prochain lancement de l'appli
+// P3b (choix 1a, 2a, 4a) : chaque plugin dans son processus ; pris en compte au prochain lancement de l'appli
 bool separate();                                   // Settings > Plugins ; non au depart
 void setSeparate (bool on);
 QStringList keptInside();                          // « format|nom » : ceux que le Manager laisse dans le moteur

@@ -56,6 +56,21 @@ QString MainWindow::afterPluginError (const QString& file, const QString& error,
 // --- P3b (23/12) : le processus d'un instrument a plante : son pad se tait, tout le reste joue --------------
 void MainWindow::onPluginCrashed (int kind, int a, int b, const QString& name)
 {
+    using session::State;
+    if (kind == 1 && a >= 0 && a < State::kFxChains && b >= 0 && b < State::kFxSlots)   // P3c (choix 1a)
+    {
+        if (state.fxPath[(size_t) a][(size_t) b].isEmpty())
+            return;                                  // retire entre-temps
+        crashedFx.insert (a * State::kFxSlots + b);
+        fxErrors.insert (a * State::kFxSlots + b, tr ("it crashed"));
+        if (pendingFxWindow == a * State::kFxSlots + b)
+            pendingFxWindow = -1;
+        const QString where = fxPlace (a, b);
+        toast (QString ("%1 CRASHED: EFFECT SKIPPED").arg (name.toUpper().left (18)));
+        statusBar()->showMessage (tr ("%1 (%2) crashed: the sound goes on without this effect. Right-click it in the Mixer > Restart Effect.").arg (name, where), 20000);
+        updateMixers();
+        return;
+    }
     if (kind != 0 || a < 0 || a > 15 || b < 1 || b > 16)
         return;
     const int slot = a * 16 + b - 1;
@@ -81,9 +96,24 @@ void MainWindow::restartPlugin (int slot)
     refreshAll();
 }
 
+void MainWindow::restartFx (int chain, int slot)
+{
+    using session::State;
+    const QString path = state.fxPath[(size_t) chain][(size_t) slot];
+    if (path.isEmpty())
+        return;
+    crashedFx.remove (chain * State::kFxSlots + slot);
+    fxErrors.remove (chain * State::kFxSlots + slot);
+    sentFx[(size_t) chain][(size_t) slot] = "?";     // rouvert avec les reglages de son fichier
+    statusBar()->showMessage (tr ("Restarting %1 (%2)...").arg (plugins::nameOf (path), fxPlace (chain, slot)), 5000);
+    syncFx();
+    updateMixers();
+}
+
 void MainWindow::retryClosedPlugins()
 {
     crashedPlugins.clear();                          // P3b
+    crashedFx.clear();
     for (auto it = pluginErrors.cbegin(); it != pluginErrors.cend(); ++it)
         sentSamples[(size_t) it.key()] = "?";
     for (auto it = fxErrors.cbegin(); it != fxErrors.cend(); ++it)

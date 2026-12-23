@@ -1,9 +1,10 @@
-// Fuzzy Turtle - P3b (23/12) : un instrument dans son propre processus, vu du moteur.
+// Fuzzy Turtle - P3b, P3c (23/12) : un plugin (instrument ou effet) dans son propre processus, vu du moteur.
 //
 // RemotePlugin se presente comme un plugin ordinaire (juce::AudioPluginInstance) : PluginRack et le reste du moteur ne
 // font presque pas la difference. Derriere, le vrai plugin tourne dans l'assistant (plugin_process.h, --plugin-process).
 //   - Son (fil audio) : memoire partagee. begin() envoie notes et position, finish() prend le resultat. Entre les deux, le
 //     moteur lance les autres : les instruments calculent en meme temps. En retard : silence pour lui seul, ses notes l'attendent.
+//     Un effet recoit le son dans la meme memoire ; en retard ou plante (choix 1a), le son passe sans lui, en fondu.
 //   - Commandes (fil principal) : une prise. Fenetre, parametres, reglages, frequence. Une reponse trop longue ne bloque
 //     pas le moteur : apres un premier retard, on n'attend plus ce plugin jusqu'a ce qu'il donne des nouvelles.
 #pragma once
@@ -29,6 +30,7 @@ struct PluginShared
     Word lost { 0 };                                 // file pleine : l'assistant arrete toutes les notes
     std::uint32_t frames = 0;                        // (ecrits avant `request`, lus apres)
     bool hasPosition = false;
+    bool effect = false;                             // P3c : `audio` contient d'abord le son a traiter
     alignas (Position) unsigned char position[sizeof (Position)] {};
     std::atomic<double> rate { 48000 };
     std::atomic<std::uint32_t> blockFrames { 128 };  // taille des blocs de la carte son (priorite du fil audio)
@@ -53,8 +55,10 @@ enum Command : std::uint32_t
 class RemotePlugin : public juce::AudioPluginInstance
 {
 public:
-    explicit RemotePlugin (const juce::PluginDescription& d)
-        : juce::AudioPluginInstance (BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo())), what (d) {}
+    explicit RemotePlugin (const juce::PluginDescription& d, bool isEffect = false)
+        : juce::AudioPluginInstance (isEffect ? BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())
+                                              : BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo())), effect (isEffect), what (d) {}
+    const bool effect;
     ~RemotePlugin() override
     {
         channel.close();                             // il s'arrete des que la prise se ferme
@@ -76,6 +80,7 @@ public:
         channel.set (mine);
         region.data->rate.store (sampleRate);
         region.data->blockFrames.store ((std::uint32_t) std::max (16, blockFrames));
+        region.data->effect = effect;
         rate = sampleRate;
         const bool started = process.spawn ({ program.toStdString(), "--plugin-process", memoryName, file.getFullPathName().toStdString() }, other);
         ::close (other);
@@ -166,8 +171,8 @@ public:
     void setStateInformation (const void*, int) override {}   // l'assistant les a lus dans le fichier
 
     // --- fil audio ------------------------------------------------------------------------
-    // Envoie les notes, la position, et demande `n` echantillons. finish() doit suivre
-    void begin (const juce::MidiBuffer& notes, int n)
+    // Envoie les notes, la position (effet : et le son), et demande `n` echantillons. finish() ou finishFx() doit suivre
+    void begin (const juce::MidiBuffer& notes, int n, const float* left = nullptr, const float* right = nullptr)
     {
         asked = false;
         if (! ready.load (std::memory_order_acquire))
@@ -193,6 +198,11 @@ public:
         if (s.reply.load (std::memory_order_acquire) != last)
             return;                                  // le bloc d'avant n'est pas fini : il saute celui-ci
         s.frames = (std::uint32_t) std::min (n, fzproc::kMaxFrames);
+        if (left != nullptr)
+        {
+            std::copy (left, left + s.frames, s.audio[0]);
+            std::copy (right, right + s.frames, s.audio[1]);
+        }
         const auto position = getPlayHead() != nullptr ? getPlayHead()->getPosition() : juce::Optional<fzproc::Position>();
         s.hasPosition = position.hasValue();
         if (s.hasPosition)
@@ -226,6 +236,32 @@ public:
                     to[i] = i < kFade ? tail[c] * (1.0f - (float) (i + 1) / kFade) : 0.0f;
                 tail[c] = 0;
             }
+        }
+        silent = ! good;
+        if (asked && ! good)
+            lateBlocks.fetch_add (1, std::memory_order_relaxed);
+    }
+    // P3c : un effet : left / right contiennent encore le son d'avant l'effet. Pas pret : il reste tel quel (fondu)
+    void finishFx (float* left, float* right, int n, double untilMs)
+    {
+        n = std::min (n, fzproc::kMaxFrames);
+        auto* s = region.data;
+        const bool good = asked && fzproc::waitChange (s->reply, s->request.load (std::memory_order_relaxed) - 1, std::max (0.0, untilMs - fzproc::nowMs()));
+        constexpr int kFade = 64;
+        for (int c = 0; c < 2; ++c)
+        {
+            float* to = c == 0 ? left : right;
+            if (good)
+            {
+                const int fade = silent ? std::min (kFade, n) : 0;   // il revient : du son d'avant vers le sien
+                for (int i = 0; i < fade; ++i)
+                    to[i] += (s->audio[c][i] - to[i]) * (float) i / kFade;
+                std::copy (s->audio[c] + fade, s->audio[c] + n, to + fade);
+                tail[c] = n > 0 ? to[n - 1] : 0.0f;
+            }
+            else if (! silent)                       // il vient de manquer : de sa derniere valeur vers le son d'avant
+                for (int i = 0; i < std::min (kFade, n); ++i)
+                    to[i] = tail[c] + (to[i] - tail[c]) * (float) (i + 1) / kFade;
         }
         silent = ! good;
         if (asked && ! good)

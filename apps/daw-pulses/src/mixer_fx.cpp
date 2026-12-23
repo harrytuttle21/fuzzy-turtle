@@ -100,6 +100,9 @@ void MainWindow::connectFx()
         for (auto& c : sentFxBypass) c.fill (false);
         for (auto& c : sentFxSyncOff) c.fill (false);
         sentFxChainOff.fill (false);
+        for (int i : std::as_const (crashedFx))      // P3c : tous les effets repartent
+            fxErrors.remove (i);
+        crashedFx.clear();
     });
     connect (engine, &EngineLink::fxLoaded, this, [this] (int chain, int slot, const QString& name, const QString& error)
     {
@@ -107,11 +110,14 @@ void MainWindow::connectFx()
             return;
         updateMixers();
         fxErrors.remove (chain * State::kFxSlots + slot);
+        crashedFx.remove (chain * State::kFxSlots + slot);   // P3c
         if (state.fxPath[(size_t) chain][(size_t) slot].isEmpty())
             return;                                  // effet retire
         if (! error.isEmpty())
         {
             fxErrors.insert (chain * State::kFxSlots + slot, error);   // RC4b2
+            if (error == "crashed while opening")    // P3c
+                plugins::markLoadCrash (name);
             pendingFxWindow = -1;
             const QString path = state.fxPath[(size_t) chain][(size_t) slot];
             const QString next = afterPluginError (path, error, tr ("%1, effect %2").arg (fxChainName (chain)).arg (slot + 1), tr ("Effect"));
@@ -216,6 +222,13 @@ void MainWindow::moveFx (int chain, int from, int to, bool rememberIt)
     for (int k = 0; k < State::kFxSlots; ++k)
         errors[(size_t) k] = fxErrors.take (chain * State::kFxSlots + k);
     shift (errors);
+    std::array<bool, State::kFxSlots> crashed {};    // P3c
+    for (int k = 0; k < State::kFxSlots; ++k)
+        crashed[(size_t) k] = crashedFx.remove (chain * State::kFxSlots + k);
+    shift (crashed);
+    for (int k = 0; k < State::kFxSlots; ++k)
+        if (crashed[(size_t) k])
+            crashedFx.insert (chain * State::kFxSlots + k);
     for (int k = 0; k < State::kFxSlots; ++k)
         if (! errors[(size_t) k].isEmpty())
             fxErrors.insert (chain * State::kFxSlots + k, errors[(size_t) k]);
@@ -374,6 +387,8 @@ void MainWindow::fxMenu (int chain, int slot, const QPoint& where)
     else
     {
         menu.addAction (tr ("Open Window"), this, [this, chain, slot] { openFxWindow (chain, slot); });
+        if (crashedFx.contains (chain * State::kFxSlots + slot))   // P3c
+            menu.addAction (tr ("Restart Effect"), this, [this, chain, slot] { restartFx (chain, slot); });
         auto* bypass = menu.addAction (tr ("Bypass"));
         bypass->setCheckable (true);
         bypass->setChecked (state.fxBypass[(size_t) chain][(size_t) slot]);
@@ -412,6 +427,12 @@ void MainWindow::openFxWindow (int chain, int slot, bool askIfRisky)
     const QString path = state.fxPath[(size_t) chain][(size_t) slot];
     if (path.isEmpty())
         return;
+    if (crashedFx.contains (chain * State::kFxSlots + slot))   // P3c : d'abord le relancer
+    {
+        restartFx (chain, slot);
+        pendingFxWindow = chain * State::kFxSlots + slot;
+        return;
+    }
     const QString name = plugins::nameOf (path);
     if (QSettings().value ("plugins/badWindows").toStringList().contains (name))
     {

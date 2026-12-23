@@ -102,7 +102,7 @@ public:
         auto made = std::make_unique<PluginSlot>();
         if (auto* d = xml->getChildByName ("PLUGIN"); d == nullptr || ! made->description.loadFromXml (*d))
             return "plugin description missing";
-        if (isSeparate (slot, made->description))
+        if (isSeparate (made->description))
             return loadSeparate (slot, file, *xml, std::move (made), sampleRate, maxBlock, name);
         note ("loading", slot, made->description.name, file);   // RC5e3 : s'il plante maintenant, l'appli le saura
         juce::String error;
@@ -148,20 +148,20 @@ public:
         return {};
     }
 
-    // P3b (choix 1a, 4a) : --separate-plugins : chaque INSTRUMENT dans son processus (un plantage ne coupe que lui) ; sauf
-    // ceux de `inside` (« format|nom », --inside : reglage du Manager) et les effets (P3c).
+    // P3b, P3c (choix 1a, 4a) : --separate-plugins : chaque plugin dans son processus (un plantage ne coupe que lui) ; sauf
+    // ceux de `inside` (« format|nom », --inside : reglage du Manager).
     juce::String separateProgram;                    // "" : tous dans le moteur, comme avant
     juce::StringArray inside;
     int audioFrames = 128;                           // taille des blocs de la carte son
-    bool isSeparate (int slot, const juce::PluginDescription& d) const
+    bool isSeparate (const juce::PluginDescription& d) const
     {
-        return separateProgram.isNotEmpty() && slot < kSounds && ! inside.contains (d.pluginFormatName + "|" + d.name);
+        return separateProgram.isNotEmpty() && ! inside.contains (d.pluginFormatName + "|" + d.name);
     }
     juce::String loadSeparate (int slot, const juce::File& file, const juce::XmlElement& xml, std::unique_ptr<PluginSlot> made,
                                double sampleRate, int maxBlock, juce::String& name)
     {
         name = made->description.name;
-        auto remote = std::make_unique<RemotePlugin> (made->description);
+        auto remote = std::make_unique<RemotePlugin> (made->description, slot >= kSounds);
         const auto error = remote->open (separateProgram, file, sampleRate, audioFrames);
         if (error.isNotEmpty())
             return error;
@@ -181,10 +181,11 @@ public:
         swap (slot, std::move (made));
         return {};
     }
-    // Un instrument separe vient de planter ? (fil principal, a chaque tour) L'emplacement reste, silencieux
+    // Un plugin separe vient de planter ? (fil principal, a chaque tour) L'emplacement reste : un instrument se tait, un
+    // effet laisse passer le son
     bool takeCrashed (int& slot, juce::String& name)
     {
-        for (int i = 0; i < kSounds; ++i)
+        for (int i = 0; i < kSlots; ++i)
             if (PluginSlot* s = owned[(size_t) i].get(); s && s->remote && s->remote->justCrashed())
             {
                 slot = i;
@@ -196,7 +197,7 @@ public:
     int separateCount() const
     {
         int n = 0;
-        for (int i = 0; i < kSounds; ++i)
+        for (int i = 0; i < kSlots; ++i)
             n += owned[(size_t) i] && owned[(size_t) i]->remote && owned[(size_t) i]->remote->running() ? 1 : 0;
         return n;
     }
@@ -357,7 +358,7 @@ public:
     // Un parametre touche dans la fenetre d'un plugin depuis le dernier appel ? (le dernier, par plugin)
     bool takeTouched (int& slot, int& index)
     {
-        for (int i = 0; i < kSounds; ++i)
+        for (int i = 0; i < kSlots; ++i)
             if (auto* r = remoteAt (i); r && r->takeTouched (index))
             {
                 slot = i;
@@ -412,7 +413,7 @@ public:
 
     // P1a : le fil audio signale chaque bloc (impair : bloc en cours). enterBlock / leaveBlock : fil audio seulement.
     // (la barriere : sur Apple Silicon, une lecture d'emplacement ne doit pas passer avant ce signal)
-    void enterBlock() { blockState.fetch_add (1); std::atomic_thread_fence (std::memory_order_seq_cst); }
+    void enterBlock() { blockStart = fzproc::nowMs(); blockState.fetch_add (1); std::atomic_thread_fence (std::memory_order_seq_cst); }
     void leaveBlock() { blockState.fetch_add (1); }
     struct Block { PluginRack& r; explicit Block (PluginRack& rack) : r (rack) { r.enterBlock(); } ~Block() { r.leaveBlock(); } };
 
@@ -781,10 +782,58 @@ public:
         if (tail)
             for (int i = 0; i < tn; ++i) { left[i] += tailL[(size_t) i]; right[i] += tailR[(size_t) i]; }
     }
+    // P3c : plusieurs chaines independantes (les sons ; puis les groupes et les pistes) : leurs effets separes calculent en
+    // meme temps, etage par etage (tous les 1ers effets, puis les 2es...). Meme resultat que processChain pour chacune.
+    struct ChainRun { int chain; float* left; float* right; };
+    void processChains (const ChainRun* runs, int count, int n)
+    {
+        bool separate = false;
+        for (int r = 0; r < count && ! separate; ++r)
+            for (int k = 0; k < kFxPerChain; ++k)
+                if (const PluginSlot* s = get (fxSlot (runs[r].chain, k)); s != nullptr && s->remote != nullptr)
+                    separate = true;
+        int plain = 0;
+        for (int r = 0; r < count; ++r)
+        {
+            if (! separate || ! simple (runs[r].chain))   // rien a gagner, ou une queue d'effet en route : une par une
+                processChain (runs[r].chain, runs[r].left, runs[r].right, n);
+            else if (plain < (int) together.size())
+                together[(size_t) plain++] = runs[r];
+        }
+        for (int k = 0; k < kFxPerChain && plain > 0; ++k)
+        {
+            for (int pass = 0; pass < 3; ++pass)     // lancer les separes, calculer ceux du moteur, prendre les resultats
+                for (int r = 0; r < plain; ++r)
+                {
+                    const ChainRun& run = together[(size_t) r];
+                    PluginSlot* s = tailPlugin[(size_t) fxSlot (run.chain, k)];   // (celui vu par simple())
+                    if (s == nullptr || ! wasRunning[(size_t) fxSlot (run.chain, k)] || (s->remote == nullptr) != (pass == 1))
+                        continue;
+                    const int len = std::min (n, s->buffer.getNumSamples());
+                    if (pass == 0)
+                    {
+                        s->remote->begin (s->midi, len, run.left, run.right);
+                        s->midi.clear();
+                    }
+                    else if (pass == 1)
+                        runFx (*s, run.left, run.right, n);
+                    else
+                        s->remote->finishFx (run.left, run.right, len, fxDeadline (n, *s));
+                }
+        }
+    }
+
     // un effet traite left / right sur place
-    static void runFx (PluginSlot& s, float* left, float* right, int n)
+    void runFx (PluginSlot& s, float* left, float* right, int n)
     {
         const int len = std::min (n, s.buffer.getNumSamples());
+        if (s.remote != nullptr)                     // P3c
+        {
+            s.remote->begin (s.midi, len, left, right);
+            s.midi.clear();
+            s.remote->finishFx (left, right, len, fxDeadline (n, s));
+            return;
+        }
         const int chans = s.buffer.getNumChannels();
         s.buffer.clear (0, len);
         s.buffer.copyFrom (0, 0, left, len);
@@ -803,6 +852,28 @@ public:
     }
 
 private:
+    // Une chaine sans queue d'effet (V6u) : note ce qui tourne dans ce bloc, comme processChain. Faux : elle a une queue
+    bool simple (int chain)
+    {
+        for (int k = 0; k < kFxPerChain; ++k)
+            if (fxTailing (chain, k) && ! (fxRunning (chain, k) && tailLeft[(size_t) fxSlot (chain, k)] <= 0))
+                return false;
+        for (int k = 0; k < kFxPerChain; ++k)
+        {
+            const size_t slot = (size_t) fxSlot (chain, k);
+            tailPlugin[slot] = get ((int) slot);
+            tailLeft[slot] = 0;
+            wasRunning[slot] = tailPlugin[slot] != nullptr && ! isBypassed ((int) slot) && ! chainIsOff (chain);
+        }
+        return true;
+    }
+    // Un effet separe est attendu jusqu'a 85 % du bloc ; et toujours un peu (10 %), meme si les autres ont pris du temps
+    double fxDeadline (int n, const PluginSlot& s) const
+    {
+        const double block = 1000.0 * n / std::max (1.0, s.rate);
+        return std::max (blockStart + 0.85 * block, fzproc::nowMs() + 0.1 * block);
+    }
+
     struct Window : juce::DocumentWindow
     {
         Window (const juce::String& title, juce::AudioProcessorEditor* editor, std::function<void()> onClose)
@@ -905,7 +976,9 @@ private:
     std::array<std::atomic<bool>, kFxChains> chainOff {};   // V5d : chaine entiere court-circuitee
     // V6u : queues des effets coupes (fil audio seulement)
     std::atomic<bool> fxTails { true };                  // true = Ring out, false = Cut
-    std::array<const PluginSlot*, kSlots> tailPlugin {}; // l'effet que suivent les etats ci-dessous
+    std::array<PluginSlot*, kSlots> tailPlugin {};       // l'effet que suivent les etats ci-dessous
+    std::array<ChainRun, kFxChains> together {};         // P3c : chaines calculees ensemble
+    double blockStart = 0;                               // P3c : heure du bloc en cours
     std::array<bool, kSlots> wasRunning {};              // il tournait au bloc d'avant
     std::array<int, kSlots> tailLeft {};                 // echantillons de queue qui restent (0 = aucune)
     std::array<int, kSlots> tailQuiet {};                // echantillons de silence d'affilee

@@ -1,4 +1,4 @@
-// Fuzzy Turtle - P3b (23/12) : l'assistant d'un instrument : fuzzy_pad_sound --plugin-process memoire son.fzplugin
+// Fuzzy Turtle - P3b, P3c (23/12) : l'assistant d'un plugin (instrument ou effet) : fuzzy_pad_sound --plugin-process memoire son.fzplugin
 //
 // Lance par le moteur (remote_plugin.h). Il ouvre UN plugin avec le meme code que le moteur (PluginRack, emplacement 0),
 // calcule un bloc chaque fois que le moteur le demande, et repond aux commandes (fenetre, parametres, reglages, frequence).
@@ -177,16 +177,21 @@ private:
                 {
                     const int len = std::min (n, slot->buffer.getNumSamples()), channels = slot->buffer.getNumChannels();
                     slot->buffer.clear (0, len);
+                    if (s.effect)                    // P3c : le son a traiter
+                        for (int c = 0; c < std::min (2, channels); ++c)
+                            slot->buffer.copyFrom (c, 0, s.audio[c], len);
                     juce::AudioBuffer<float> view (slot->buffer.getArrayOfWritePointers(), channels, len);
                     slot->plugin->processBlock (view, midi);
-                    for (int c = 0; c < 2; ++c)      // les sorties 1 et 2 (le moteur n'utilise qu'elles)
+                    // les sorties 1 et 2 (le moteur n'utilise qu'elles) ; un effet mono sort a gauche et a droite
+                    const bool mono = channels < 2 || (s.effect && slot->plugin->getTotalNumOutputChannels() < 2);
+                    for (int c = 0; c < 2; ++c)
                     {
-                        const float* from = slot->buffer.getReadPointer (std::min (c, channels - 1));
+                        const float* from = slot->buffer.getReadPointer (mono ? 0 : c);
                         std::copy (from, from + len, s.audio[c]);
                         std::fill (s.audio[c] + len, s.audio[c] + n, 0.0f);
                     }
                 }
-                else
+                else if (! s.effect)                 // (un effet : le son ressort tel quel)
                     for (auto& c : s.audio)
                         std::fill (c, c + n, 0.0f);
                 s.reply.store (done + 1, std::memory_order_release);

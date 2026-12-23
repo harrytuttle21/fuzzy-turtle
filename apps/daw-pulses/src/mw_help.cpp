@@ -72,11 +72,11 @@ QString MainWindow::howToText() const
         "It is only information: the plugin is not turned off. <b>Test OK</b> means that nothing crashed during the test, not that it never will.</li>"
         "<li><b>Play</b> stops the test. Test again after an update of the plugin or of macOS.</li></ul>"
 
-        "<h3>One process per instrument (a plugin that crashes does not stop the sound)</h3>"
-        "<ul><li><b>Settings &gt; Plugins &gt; Manager</b>, <b>Instrument plugins run</b>: <b>Each in its own process</b>, then quit and reopen DAW Pulses. "
-        "The effects stay in the audio engine for now.</li>"
+        "<h3>One process per plugin (a plugin that crashes does not stop the sound)</h3>"
+        "<ul><li><b>Settings &gt; Plugins &gt; Manager</b>, <b>Plugins run</b>: <b>Each in its own process</b>, then quit and reopen DAW Pulses.</li>"
         "<li>If an instrument crashes, only its pad is silent. Right-click the pad, <b>Restart Plugin</b>: it comes back with the settings of its last save.</li>"
-        "<li><b>Keep in Engine</b>: the chosen instrument stays in the audio engine, if its window or its sound has a problem.</li>"
+        "<li>If an effect crashes, the sound goes on without it. Right-click the effect in the Mixer, <b>Restart Effect</b>.</li>"
+        "<li><b>Keep in Engine</b>: the chosen plugin stays in the audio engine, if its window or its sound has a problem.</li>"
         "<li><b>Test Separate Processes</b>: a measurement for this computer. It opens the plugins of the project twice, without sound, and writes a report to copy.</li></ul>"
 
         "<h3>Read a song at a glance (Songs tab, Columns)</h3>"
