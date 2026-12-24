@@ -54,34 +54,124 @@ QString MainWindow::afterPluginError (const QString& file, const QString& error,
 }
 
 // --- P3b (23/12) : le processus d'un instrument a plante : son pad se tait, tout le reste joue --------------
-void MainWindow::onPluginCrashed (int kind, int a, int b, const QString& name)
+// --- P3d (24/12) : un plugin qui plante revient tout seul (choix 2a : meme pendant la lecture) ----------------
+QString MainWindow::pluginPathAt (int key) const
 {
     using session::State;
-    if (kind == 1 && a >= 0 && a < State::kFxChains && b >= 0 && b < State::kFxSlots)   // P3c (choix 1a)
+    if (key < 0 || key >= kGroups * 16 + State::kFxChains * State::kFxSlots)
+        return {};
+    const int fx = key - kGroups * 16;
+    return fx < 0 ? state.samples[(size_t) key] : state.fxPath[(size_t) (fx / State::kFxSlots)][(size_t) (fx % State::kFxSlots)];
+}
+
+bool MainWindow::restarting (int key) const
+{
+    const Revival r = revivals.value (key);
+    return r.waiting && r.path == pluginPathAt (key);
+}
+
+void MainWindow::onPluginCrashed (int kind, int a, int b, const QString& name, bool frozen)
+{
+    using session::State;
+    const bool fx = kind == 1;
+    if (fx ? a < 0 || a >= State::kFxChains || b < 0 || b >= State::kFxSlots : kind != 0 || a < 0 || a > 15 || b < 1 || b > 16)
+        return;
+    const int slot = fx ? a * State::kFxSlots + b : a * 16 + b - 1, key = fx ? kGroups * 16 + slot : slot;
+    const bool test = crashTests.remove (key);
+    const QString path = pluginPathAt (key);
+    if (! plugins::isPluginSound (path))
+        return;                                      // retire entre-temps
+    if (! test)
+        plugins::markOwnCrash (name);                // ⚠ dans Settings > Plugins > Manager (nombre, date)
+    (fx ? crashedFx : crashedPlugins).insert (slot);
+    (fx ? fxErrors : pluginErrors).insert (slot, frozen ? tr ("it stopped answering") : tr ("it crashed"));   // enregistrer : son dernier fichier est garde, et c'est dit
+    if (int& pending = fx ? pendingFxWindow : pendingPluginWindow; pending == slot)
+        pending = -1;
+    const QString where = fx ? fxPlace (a, b) : enginePlace (slot), shown = name.toUpper().left (18);
+    const QString did = frozen ? "FROZE" : "CRASHED";
+    const Revival before = revivals.take (key);
+    const bool again = before.path == path && before.backAt > 0 && QDateTime::currentMSecsSinceEpoch() - before.backAt < kRevivalMs;
+    if (! again)
     {
-        if (state.fxPath[(size_t) a][(size_t) b].isEmpty())
-            return;                                  // retire entre-temps
-        crashedFx.insert (a * State::kFxSlots + b);
-        fxErrors.insert (a * State::kFxSlots + b, tr ("it crashed"));
-        if (pendingFxWindow == a * State::kFxSlots + b)
-            pendingFxWindow = -1;
-        const QString where = fxPlace (a, b);
-        toast (QString ("%1 CRASHED: EFFECT SKIPPED").arg (name.toUpper().left (18)));
-        statusBar()->showMessage (tr ("%1 (%2) crashed: the sound goes on without this effect. Right-click it in the Mixer > Restart Effect.").arg (name, where), 20000);
+        revivals.insert (key, { path, true, true, 0 });
+        if (fx)
+            restartFx (a, b);
+        else
+            restartPlugin (slot);
+        toast (QString ("%1 %2, RESTARTING").arg (shown, did));
+        statusBar()->showMessage ((frozen ? tr ("%1 (%2) stopped answering: it restarts by itself, everything else plays.")
+                                          : tr ("%1 (%2) crashed: it restarts by itself, everything else plays.")).arg (name, where), 20000);
+        return;
+    }
+    if (fx)
+    {
+        toast (QString ("%1 %2 AGAIN: EFFECT SKIPPED").arg (shown, did));
+        statusBar()->showMessage (tr ("%1 (%2) crashed twice within a minute: the sound goes on without this effect. Right-click it in the Mixer > Restart Effect.").arg (name, where), 20000);
         updateMixers();
         return;
     }
-    if (kind != 0 || a < 0 || a > 15 || b < 1 || b > 16)
-        return;
-    const int slot = a * 16 + b - 1;
-    crashedPlugins.insert (slot);
-    pluginErrors.insert (slot, tr ("it crashed"));   // enregistrer : son dernier fichier est garde, et c'est dit
-    if (pendingPluginWindow == slot)
-        pendingPluginWindow = -1;
-    const QString where = enginePlace (slot);
-    toast (QString ("%1 CRASHED: %2 IS SILENT").arg (name.toUpper().left (18), where));
-    statusBar()->showMessage (tr ("%1 (%2) crashed: this pad is silent, everything else plays. Right-click the pad > Restart Plugin.").arg (name, where), 20000);
+    toast (QString ("%1 %2 AGAIN: %3 IS SILENT").arg (shown, did, where));
+    statusBar()->showMessage (tr ("%1 (%2) crashed twice within a minute: this pad is silent, everything else plays. Right-click the pad > Restart Plugin.").arg (name, where), 20000);
     refreshAll();
+}
+
+// La reponse du moteur a une ouverture. Relance automatique ratee : il reste coupe, sans fenetre qui bloque en plein concert
+bool MainWindow::pluginCameBack (int key, const QString& name, const QString& error)
+{
+    if (! restarting (key))
+        return false;
+    Revival& r = revivals[key];
+    r.waiting = false;
+    const bool fx = key >= kGroups * 16;
+    const int slot = fx ? key - kGroups * 16 : key;
+    const QString where = fx ? fxPlace (slot / session::State::kFxSlots, slot % session::State::kFxSlots) : enginePlace (slot), shown = name.toUpper().left (18);
+    if (error.isEmpty())
+    {
+        r.backAt = QDateTime::currentMSecsSinceEpoch();
+        toast (QString ("%1 IS BACK").arg (shown));
+        if (maschineMode == ModeParams && prmKind == (fx ? 1 : 0) && (fx ? prmA * session::State::kFxSlots + prmB : prmA * 16 + prmB - 1) == slot)
+        {
+            prmTotal = -2;                           // ses parametres, relus
+            paramsRequest();
+        }
+        statusBar()->showMessage (tr ("%1 (%2) is back, with the settings of its last save.").arg (name, where), 8000);
+        return false;
+    }
+    const bool automatic = r.automatic;
+    revivals.remove (key);
+    if (! automatic)
+        return false;                                // demande a la main : la fenetre habituelle
+    (fx ? crashedFx : crashedPlugins).insert (slot);
+    (fx ? fxErrors : pluginErrors).insert (slot, error);
+    toast (QString ("%1 DID NOT COME BACK").arg (shown));
+    statusBar()->showMessage ((fx ? tr ("%1 (%2) could not restart (%3): the sound goes on without it. Right-click it in the Mixer > Restart Effect.")
+                                  : tr ("%1 (%2) could not restart (%3): this pad is silent. Right-click the pad > Restart Plugin.")).arg (name, where, error), 20000);
+    return true;
+}
+
+bool MainWindow::canCrashPlugin (int key) const
+{
+    const QString path = pluginPathAt (key);
+    if (! engine->running() || ! engine->separatePlugins || ! plugins::isPluginSound (path) || pluginOff (path) || restarting (key))
+        return false;
+    const int fx = key - kGroups * 16;
+    if (fx < 0 ? pluginErrors.contains (key) : fxErrors.contains (fx))
+        return false;
+    const auto info = plugins::infoOf (path);
+    return ! engine->keptInside.contains (info.format + "|" + info.name);
+}
+
+void MainWindow::crashPlugin (int key)
+{
+    using session::State;
+    if (! canCrashPlugin (key))
+        return;
+    crashTests.insert (key);
+    const int fx = key - kGroups * 16;
+    if (fx < 0)
+        engine->crashTest (0, key / 16, key % 16 + 1);
+    else
+        engine->crashTest (1, fx / State::kFxSlots, fx % State::kFxSlots);
 }
 
 void MainWindow::restartPlugin (int slot)
@@ -90,6 +180,8 @@ void MainWindow::restartPlugin (int slot)
         return;
     crashedPlugins.remove (slot);
     pluginErrors.remove (slot);
+    if (! restarting (slot))                         // P3d : a la main
+        revivals.insert (slot, { state.samples[(size_t) slot], true, false, 0 });
     sentSamples[(size_t) slot] = "?";                // rouvert avec les reglages de son fichier
     statusBar()->showMessage (tr ("Restarting %1 (%2)...").arg (plugins::nameOf (state.samples[(size_t) slot]), enginePlace (slot)), 5000);
     syncSamples();
@@ -104,6 +196,8 @@ void MainWindow::restartFx (int chain, int slot)
         return;
     crashedFx.remove (chain * State::kFxSlots + slot);
     fxErrors.remove (chain * State::kFxSlots + slot);
+    if (const int key = kGroups * 16 + chain * State::kFxSlots + slot; ! restarting (key))
+        revivals.insert (key, { path, true, false, 0 });
     sentFx[(size_t) chain][(size_t) slot] = "?";     // rouvert avec les reglages de son fichier
     statusBar()->showMessage (tr ("Restarting %1 (%2)...").arg (plugins::nameOf (path), fxPlace (chain, slot)), 5000);
     syncFx();
@@ -114,6 +208,7 @@ void MainWindow::retryClosedPlugins()
 {
     crashedPlugins.clear();                          // P3b
     crashedFx.clear();
+    revivals.clear();                                // P3d
     for (auto it = pluginErrors.cbegin(); it != pluginErrors.cend(); ++it)
         sentSamples[(size_t) it.key()] = "?";
     for (auto it = fxErrors.cbegin(); it != fxErrors.cend(); ++it)

@@ -246,30 +246,30 @@ void forgetLoadCrash (const QString& name)
     QVariantMap bad = QSettings().value ("plugins/badLoads").toMap();
     bad.remove (name);
     QSettings().setValue ("plugins/badLoads", bad);
-    QVariantMap plays = QSettings().value ("plugins/badPlays").toMap();   // 3b
-    plays.remove (name);
-    QSettings().setValue ("plugins/badPlays", plays);
+    for (const char* list : { "plugins/badPlays", "plugins/badProcesses" })   // 3b, P3d
+    {
+        QVariantMap plays = QSettings().value (list).toMap();
+        plays.remove (name);
+        QSettings().setValue (list, plays);
+    }
 }
 
-// 3b (22/12) : « nombre;date » par plugin
-void markPlayCrash (const QString& name)
+// 3b (22/12), P3d : « nombre;date » par plugin
+static QString crashNote (const char* list, const QString& name) { return QSettings().value (list).toMap().value (name).toString(); }
+static void addCrash (const char* list, const QString& name)
 {
     if (name.isEmpty())
         return;
-    QVariantMap bad = QSettings().value ("plugins/badPlays").toMap();
-    bad.insert (name, QString ("%1;%2").arg (playCrashCount (name) + 1).arg (QDateTime::currentDateTime().toString ("dd/MM/yyyy HH:mm")));
-    QSettings().setValue ("plugins/badPlays", bad);
+    QVariantMap bad = QSettings().value (list).toMap();
+    bad.insert (name, QString ("%1;%2").arg (crashNote (list, name).section (';', 0, 0).toInt() + 1).arg (QDateTime::currentDateTime().toString ("dd/MM/yyyy HH:mm")));
+    QSettings().setValue (list, bad);
 }
-
-int playCrashCount (const QString& name)
-{
-    return QSettings().value ("plugins/badPlays").toMap().value (name).toString().section (';', 0, 0).toInt();
-}
-
-QString playCrashDate (const QString& name)
-{
-    return QSettings().value ("plugins/badPlays").toMap().value (name).toString().section (';', 1);
-}
+void markPlayCrash (const QString& name) { addCrash ("plugins/badPlays", name); }
+int playCrashCount (const QString& name) { return crashNote ("plugins/badPlays", name).section (';', 0, 0).toInt(); }
+QString playCrashDate (const QString& name) { return crashNote ("plugins/badPlays", name).section (';', 1); }
+void markOwnCrash (const QString& name) { addCrash ("plugins/badProcesses", name); }
+int ownCrashCount (const QString& name) { return crashNote ("plugins/badProcesses", name).section (';', 0, 0).toInt(); }
+QString ownCrashDate (const QString& name) { return crashNote ("plugins/badProcesses", name).section (';', 1); }
 
 // --- P1a : essai des plugins (Settings > Plugins > Manager) ------------------------------------------
 TestResult testResult (const QString& key)

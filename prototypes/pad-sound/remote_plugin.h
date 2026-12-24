@@ -10,6 +10,7 @@
 #pragma once
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "process_link.h"
+#include <cmath>
 #include <deque>
 #include <type_traits>
 
@@ -35,6 +36,7 @@ struct PluginShared
     std::atomic<double> rate { 48000 };
     std::atomic<std::uint32_t> blockFrames { 128 };  // taille des blocs de la carte son (priorite du fil audio)
     std::atomic<std::int64_t> memory { 0 };
+    std::atomic<bool> editorOpen { false };          // P3d : sa fenetre est ouverte (dit par l'assistant)
     MidiEvent midi[kMidiRing] {};
     float audio[2][kMaxFrames] {};
 };
@@ -70,8 +72,20 @@ public:
     // --- fil principal --------------------------------------------------------------------
     int paramMs = 250, saveMs = 20000, prepareMs = 20000, openMs = 120000;
 
+    // P3d : un plugin dont le son ne repond plus pendant ce temps est arrete, comme s'il avait plante (choix 1a : 5 s).
+    // Sa fenetre est ouverte : 30 s, car certains font attendre le son pendant qu'ils chargent un gros preset.
+    double hangMs = 5000, hangOpenMs = 30000;
+
     // Lance l'assistant et attend qu'il ait ouvert le plugin avec ses reglages. "" ou l'erreur
     juce::String open (const juce::String& program, const juce::File& file, double sampleRate, int blockFrames)
+    {
+        auto error = start (program, file, sampleRate, blockFrames);
+        while (error.isEmpty() && ! opened (error, 20)) {}
+        return error;
+    }
+
+    // P3d : la meme chose sans attendre : start(), puis opened() de temps en temps jusqu'a « vrai » (error : "" = ouvert)
+    juce::String start (const juce::String& program, const juce::File& file, double sampleRate, int blockFrames)
     {
         int mine = -1, other = -1;
         memoryName = fzproc::newName();
@@ -86,17 +100,29 @@ public:
         ::close (other);
         if (! started)
             return "the separate process could not start";
-        fzproc::Packet p;
-        if (! wait (fzproc::Loaded, 0, p, openMs))
-            return channel.open() ? "no answer while opening" : "crashed while opening";
-        juce::MemoryInputStream in (p.data, false);
-        const auto error = in.readString();
-        params = in.readInt();
-        if (error.isNotEmpty())
-            return error;
-        memoryName.clear();                          // (l'assistant a deja efface le nom)
-        ready.store (true);
+        startedAt = fzproc::nowMs();
         return {};
+    }
+    bool opened (juce::String& error, int ms = 0)
+    {
+        fzproc::Packet p;
+        if (! wait (fzproc::Loaded, 0, p, ms))
+        {
+            if (! channel.open())
+                error = "crashed while opening";
+            else if (fzproc::nowMs() - startedAt > openMs)
+                error = "no answer while opening";
+            return error.isNotEmpty();
+        }
+        juce::MemoryInputStream in (p.data, false);
+        error = in.readString();
+        params = in.readInt();
+        if (error.isEmpty())
+        {
+            memoryName.clear();                      // (l'assistant a deja efface le nom)
+            ready.store (true);
+        }
+        return true;
     }
 
     // A chaque tour de la boucle principale : nouvelles de l'assistant. Vrai une seule fois : il vient de disparaitre
@@ -105,11 +131,19 @@ public:
         fzproc::Packet p;
         while (channel.open() && channel.receive (p, 0))
             keep (p);
+        if (ready.load() && hanging())
+        {
+            stopped = true;
+            process.finish (0);                      // arrete net
+            channel.close();
+        }
         if (channel.open() || ! ready.exchange (false))
             return false;
         process.finish (50);
         return true;
     }
+    bool stoppedAnswering() const { return stopped; }   // (apres justCrashed) il etait bloque, pas plante
+    void crashNow() { if (process.pid > 0) kill (process.pid, SIGKILL); }   // bouton Crash Test
     bool running() const { return ready.load(); }
     pid_t pid() const { return process.pid; }
     std::int64_t memoryUsed() const { return ready.load() ? region.data->memory.load() : 0; }
@@ -296,13 +330,25 @@ private:
         if (p.type == fzproc::Touched)
             touched = juce::MemoryInputStream (p.data, false).readInt();
     }
+    // P3d : un bloc demande et toujours pas de reponse. Regarde a chaque tour de la boucle principale ; si elle a ete
+    // occupee ailleurs (plus d'une seconde sans regarder), le compte repart de zero
+    bool hanging()
+    {
+        const double now = fzproc::nowMs();
+        const auto asked32 = region.data->request.load(), answered = region.data->reply.load();
+        if (asked32 == answered || answered != lastReply || now - lastLook > 1000)
+            movedAt = now;
+        lastReply = answered;
+        lastLook = now;
+        return now - movedAt > (region.data->editorOpen.load() ? std::max (hangMs, hangOpenMs) : hangMs);
+    }
     bool wait (std::uint32_t type, std::uint32_t id, fzproc::Packet& out, int ms)
     {
         const double end = fzproc::nowMs() + ms;
-        while (channel.open() && fzproc::nowMs() < end)
+        for (bool first = true; channel.open() && (first || fzproc::nowMs() < end); first = false)
         {
             fzproc::Packet p;
-            if (! channel.receive (p, std::max (1, (int) (end - fzproc::nowMs()))))
+            if (! channel.receive (p, std::max (0, (int) std::ceil (end - fzproc::nowMs()))))
                 continue;
             if (p.type == type && p.id == id)
             {
@@ -353,7 +399,9 @@ private:
     std::atomic<bool> ready { false };
     double rate = 0;
     int params = 0, touched = -1;
-    bool lazy = false;
+    bool lazy = false, stopped = false;
+    double startedAt = 0, movedAt = 0, lastLook = 0; // P3d
+    std::uint32_t lastReply = 0;
     std::uint32_t lastId = 0;
     juce::MemoryBlock lastState;
     bool asked = false, silent = true;               // fil audio

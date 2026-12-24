@@ -162,34 +162,121 @@ public:
     {
         name = made->description.name;
         auto remote = std::make_unique<RemotePlugin> (made->description, slot >= kSounds);
+        remember (*remote, xml);
         const auto error = remote->open (separateProgram, file, sampleRate, audioFrames);
         if (error.isNotEmpty())
             return error;
-        if (auto* st = xml.getChildByName ("STATE"))   // s'il plante : ses derniers reglages connus
-        {
-            juce::MemoryBlock state;
-            if (state.fromBase64Encoding (st->getAllSubText().trim()))
-                remote->rememberState (state);
-        }
         made->remote = remote.get();
         made->plugin = std::move (remote);
+        install (slot, file, std::move (made), sampleRate, maxBlock);
+        return {};
+    }
+    static void remember (RemotePlugin& remote, const juce::XmlElement& xml)   // s'il plante : ses derniers reglages connus
+    {
+        juce::MemoryBlock state;
+        if (auto* st = xml.getChildByName ("STATE"))
+            if (state.fromBase64Encoding (st->getAllSubText().trim()))
+                remote.rememberState (state);
+    }
+    void install (int slot, const juce::File& file, std::unique_ptr<PluginSlot> made, double sampleRate, int maxBlock)
+    {
         attach (*made, slot);
         made->buffer.setSize (2, maxBlock);
         made->midi.ensureSize (2048);
         made->rate = sampleRate;
         files[(size_t) slot] = file;
         swap (slot, std::move (made));
+    }
+
+    // --- P3d (24/12) : ouvrir sans attendre -------------------------------------------------------------------
+    // Un plugin separe s'ouvre dans son coin : le moteur continue de repondre (relance en plein concert), et plusieurs
+    // s'ouvrent en meme temps. Celui d'avant joue jusqu'a ce que le nouveau soit pret. later = vrai : la reponse viendra
+    // par takeOpened(). Un plugin garde dans le moteur : tout de suite, comme replace().
+    static constexpr int kOpenTogether = 4;
+    juce::String openSoon (int slot, const juce::File& file, double sampleRate, int maxBlock, juce::String& name, bool& later)
+    {
+        later = false;
+        cancelOpening (slot);
+        auto xml = juce::XmlDocument::parse (file);
+        auto made = std::make_unique<PluginSlot>();
+        auto* d = xml != nullptr && xml->hasTagName ("FUZZYPLUGIN") ? xml->getChildByName ("PLUGIN") : nullptr;
+        if (d == nullptr || ! made->description.loadFromXml (*d) || ! isSeparate (made->description))
+            return replace (slot, file, sampleRate, maxBlock, name);
+        name = made->description.name;
+        auto remote = std::make_unique<RemotePlugin> (made->description, slot >= kSounds);
+        remember (*remote, *xml);
+        made->remote = remote.get();
+        made->plugin = std::move (remote);
+        openings.push_back ({ slot, file, std::move (made) });
+        later = true;
         return {};
     }
+    // A chaque tour de la boucle principale. Vrai : une ouverture est finie (error : "" = ouvert, sinon l'emplacement est vide)
+    bool takeOpened (int& slot, juce::String& name, juce::String& error, double sampleRate, int maxBlock)
+    {
+        int busy = 0;
+        for (size_t i = 0; i < openings.size(); ++i)
+        {
+            auto& o = openings[i];
+            error.clear();
+            bool done = false;
+            if (! o.started && busy < kOpenTogether)
+            {
+                o.started = true;
+                error = o.made->remote->start (separateProgram, o.file, sampleRate, audioFrames);
+                done = error.isNotEmpty();
+            }
+            else if (o.started)
+                done = o.made->remote->opened (error);
+            busy += o.started && ! done ? 1 : 0;
+            if (! done)
+                continue;
+            Opening ended = std::move (o);
+            openings.erase (openings.begin() + (long) i);
+            slot = ended.slot;
+            name = ended.made->description.name;
+            if (error.isNotEmpty())
+            {
+                clear (slot);
+                return true;
+            }
+            ended.made->plugin->prepareToPlay (sampleRate, maxBlock);   // la frequence a pu changer entre-temps
+            const auto title = ended.title;
+            const bool sync = ended.sync;
+            install (slot, ended.file, std::move (ended.made), sampleRate, maxBlock);
+            setSync (slot, sync);
+            if (title.isNotEmpty())
+                openEditor (slot, title);
+            return true;
+        }
+        return false;
+    }
+    bool isOpening (int slot) const { return std::any_of (openings.begin(), openings.end(), [slot] (const Opening& o) { return o.slot == slot; }); }
+    void cancelOpening (int slot)
+    {
+        openings.erase (std::remove_if (openings.begin(), openings.end(), [slot] (const Opening& o) { return o.slot == slot; }), openings.end());
+    }
+    // Bouton Crash Test (P3d) : arrete net le processus de ce plugin. Faux : il est dans le moteur (on n'y touche pas)
+    bool crashNow (int slot)
+    {
+        auto* r = remoteAt (slot);
+        if (r == nullptr || ! r->running())
+            return false;
+        r->crashNow();
+        return true;
+    }
+
     // Un plugin separe vient de planter ? (fil principal, a chaque tour) L'emplacement reste : un instrument se tait, un
     // effet laisse passer le son
-    bool takeCrashed (int& slot, juce::String& name)
+    bool takeCrashed (int& slot, juce::String& name, bool* stopped = nullptr)   // stopped : il ne repondait plus (P3d)
     {
         for (int i = 0; i < kSlots; ++i)
             if (PluginSlot* s = owned[(size_t) i].get(); s && s->remote && s->remote->justCrashed())
             {
                 slot = i;
                 name = s->description.name;
+                if (stopped != nullptr)
+                    *stopped = s->remote->stoppedAnswering();
                 return true;
             }
         return false;
@@ -233,6 +320,7 @@ public:
 
     void clear (int slot)
     {
+        cancelOpening (slot);                        // P3d
         if (slot < 0 || slot >= kSlots || slots[(size_t) slot].load() == nullptr) return;
         closeEditor (slot);
         files[(size_t) slot] = juce::File();
@@ -242,6 +330,15 @@ public:
     // Ecrit description + etat actuel dans un .fzplugin (enregistrement du projet)
     bool save (int slot, const juce::File& file)
     {
+        for (auto& o : openings)                     // P3d : pas encore ouvert : ses reglages sont ceux de son fichier
+            if (o.slot == slot)
+            {
+                if (o.file != file && ! o.file.copyFileTo (file))
+                    return false;
+                if (! o.started)
+                    o.file = file;
+                return true;
+            }
         PluginSlot* s = owned[(size_t) slot].get();
         if (s == nullptr || s->plugin == nullptr) return false;
         juce::MemoryBlock state;
@@ -294,6 +391,12 @@ public:
     // Bouton Sync (choix 3a) : eteint, le plugin ne recoit ni tempo ni lecture. Allume a chaque chargement (l'appli le redit)
     void setSync (int slot, bool on)
     {
+        for (auto& o : openings)                     // P3d : pour celui qui s'ouvre
+            if (o.slot == slot)
+            {
+                o.sync = on;
+                return;
+            }
         if (slot >= 0 && slot < kSlots && owned[(size_t) slot])
             owned[(size_t) slot]->head.on.store (on);
     }
@@ -378,8 +481,15 @@ public:
     }
 
     // Fenetre du plugin (son interface)
+    bool editorIsOpen (int slot) const { return windows[(size_t) slot] != nullptr; }
     void openEditor (int slot, const juce::String& title)
     {
+        for (auto& o : openings)                     // P3d : des qu'il sera ouvert
+            if (o.slot == slot)
+            {
+                o.title = title;
+                return;
+            }
         PluginSlot* s = owned[(size_t) slot].get();
         if (s == nullptr || s->plugin == nullptr) return;
         if (s->remote != nullptr)                    // P3b : sa fenetre est dans son processus
@@ -682,6 +792,14 @@ public:
         rotate (owned);
         rotate (files);
         rotate (windows);
+        for (auto& o : openings)                     // P3d : celui qui s'ouvre change de place aussi
+            for (int k = 0; k < kFxPerChain; ++k)
+                if (o.slot == fxSlot (chain, k))
+                {
+                    const int now = k == from ? to : from < to && k > from && k <= to ? k - 1 : from > to && k >= to && k < from ? k + 1 : k;
+                    o.slot = fxSlot (chain, now);
+                    break;
+                }
         const bool held = bypassed[(size_t) fxSlot (chain, from)].load();
         for (int k = from; k != to; k += step)
             bypassed[(size_t) fxSlot (chain, k)].store (bypassed[(size_t) fxSlot (chain, k + step)].load());
@@ -968,6 +1086,15 @@ private:
         own = std::move (made);
     }
 
+    struct Opening                                       // P3d : un plugin separe qui s'ouvre
+    {
+        int slot;
+        juce::File file;
+        std::unique_ptr<PluginSlot> made;
+        bool started = false, sync = true;
+        juce::String title;                              // sa fenetre est demandee
+    };
+    std::vector<Opening> openings;
     std::array<std::atomic<PluginSlot*>, kSlots> slots {};
     std::array<std::unique_ptr<PluginSlot>, kSlots> owned;
     std::array<juce::File, kSlots> files;

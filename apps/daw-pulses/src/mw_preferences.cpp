@@ -1192,6 +1192,8 @@ QWidget* MainWindow::prefPlugins()
             const int plays = plugins::playCrashCount (p.name);   // 3b : plantages en jeu (rapports de macOS)
             if (plays > 0)
                 marks << QString::fromUtf8 ("⚠ ") + tr ("Crashed the audio engine %n time(s), last %1", nullptr, plays).arg (plugins::playCrashDate (p.name));
+            if (const int own = plugins::ownCrashCount (p.name); own > 0)   // P3d
+                marks << QString::fromUtf8 ("⚠ ") + tr ("Crashed or froze %1 time(s) in its own process, last %2").arg (own).arg (plugins::ownCrashDate (p.name));
             if (plugins::keptInside().contains (p.format + "|" + p.name))   // P3b
                 marks << tr ("Kept in the audio engine");
             const QString test = plugins::testText (p);   // P1a : dernier essai

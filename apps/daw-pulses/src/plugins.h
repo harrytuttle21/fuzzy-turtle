@@ -73,6 +73,10 @@ void forgetLoadCrash (const QString& name);        // (3b : efface aussi les pla
 void markPlayCrash (const QString& name);
 int playCrashCount (const QString& name);          // 0 : jamais
 QString playCrashDate (const QString& name);       // date du dernier
+// P3d : plantages ou blocages dans son propre processus (QSettings plugins/badProcesses)
+void markOwnCrash (const QString& name);
+int ownCrashCount (const QString& name);
+QString ownCrashDate (const QString& name);
 // --- P1a (22/12) : resultat du dernier essai (Test Plugin), par plugin (key) : QSettings plugins/tests
 struct TestResult { QString state, date, version, detail; int openMs = 0; };   // state : ok, early (plante si on le ferme trop tot), crash, hang, fail, ""
                                                    // (jamais) ; detail : « action;age » (early : + « ;bon a partir de ») ou l'erreur

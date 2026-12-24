@@ -154,7 +154,22 @@ private:
     QSet<int> crashedPlugins;                        // P3b : sons dont le processus a plante (muets, a relancer)
     QSet<int> crashedFx;                             // P3c : pareil pour les effets (voie x 4 + effet) : le son passe sans eux
     void restartFx (int chain, int slot);            // clic droit dans le Mixer > Restart Effect
-    void onPluginCrashed (int kind, int a, int b, const QString& name);
+    void onPluginCrashed (int kind, int a, int b, const QString& name, bool frozen = false);
+    // P3d (24/12) : relance automatique. Cle : son 0-255, puis kGroups x 16 + voie x 4 + effet
+    struct Revival
+    {
+        QString path;                                // le fichier relance (autre plugin mis a sa place : ne compte plus)
+        bool waiting = false, automatic = false;     // en train de se rouvrir ; de lui-meme
+        qint64 backAt = 0;                           // revenu a (ms) : un plantage dans la minute qui suit le laisse coupe
+    };
+    static constexpr int kRevivalMs = 60000;
+    QHash<int, Revival> revivals;
+    QSet<int> crashTests;                            // bouton Crash Test : ce plantage-la ne compte pas dans le Manager
+    QString pluginPathAt (int key) const;
+    bool restarting (int key) const;
+    bool pluginCameBack (int key, const QString& name, const QString& error);   // vrai : c'etait une relance automatique ratee
+    void crashPlugin (int key);                      // View > Project Plugins > Crash Test
+    bool canCrashPlugin (int key) const;             // il est dans son propre processus, et il tourne
     void restartPlugin (int slot);                   // clic droit > Restart Plugin
     // P3a (mw_process_test.cpp) : mesure « un processus par plugin »
     class QProcess* processTest = nullptr;

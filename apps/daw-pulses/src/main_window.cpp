@@ -656,6 +656,8 @@ void MainWindow::connectEngine()
         for (int slot : std::as_const (crashedPlugins))   // P3b : tous les plugins repartent
             pluginErrors.remove (slot);
         crashedPlugins.clear();
+        revivals.clear();                              // P3d : et le compte repart
+        crashTests.clear();
         sentLoops = {};
         sentReverse.fill (-1);
         sentAudio.fill (-1);
@@ -696,6 +698,11 @@ void MainWindow::connectEngine()
             pluginErrors.insert (slot, error);
             if (error == "crashed while opening")    // P3b : dans son processus : le moteur ne l'a pas senti
                 plugins::markLoadCrash (name);
+            if (pluginCameBack (slot, name, error))  // P3d : relance automatique ratee
+            {
+                refreshAll();
+                return;
+            }
             pendingPluginWindow = -1;
             const QString next = afterPluginError (path, error, QString ("%1 %2").arg (groupName (g)).arg (snd, 2, 10, QChar ('0')), tr ("Plugin"));
             if (next != path && state.samples[(size_t) slot] == path)   // RC4b3
@@ -712,6 +719,7 @@ void MainWindow::connectEngine()
         if (triedPlugins.remove (path))
             toast (tr ("%1: opened from another place. Save the project to keep it").arg (name));
         statusBar()->showMessage (tr ("Plugin %1 loaded on %2 %3").arg (name, groupName (g)).arg (snd, 2, 10, QChar ('0')), 3000);
+        pluginCameBack (slot, name, {});             // P3d
         if (slot == pendingPluginWindow)             // nouveau plugin : sa fenetre s'ouvre (sauf s'il est marque)
         {
             pendingPluginWindow = -1;

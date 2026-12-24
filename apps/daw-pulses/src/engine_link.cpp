@@ -384,6 +384,11 @@ void EngineLink::moveFx (int chain, int from, int to) const
     send (fuzzy::osc::message ("/fuzzy/proto/fx/move", { chain, from, to }));
 }
 
+void EngineLink::crashTest (int kind, int a, int b) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/plugin/crash", { kind, a, b }));
+}
+
 void EngineLink::editFx (int chain, int slot) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/fx/edit", { chain, slot }));
@@ -468,7 +473,7 @@ void EngineLink::readReplies()
         else if (address == "/fuzzy/proto/plugin/loaded" && a.size() >= 4)
             emit pluginLoaded (a[0].toInt(), a[1].toInt(), a[2].toString(), a[3].toString());
         else if (address == "/fuzzy/proto/plugin/crashed" && a.size() >= 4)
-            emit pluginCrashed (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toString());
+            emit pluginCrashed (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toString(), a.size() >= 5 && a[4].toInt() != 0);
         else if (address == "/fuzzy/proto/params" && a.size() >= 5)   // V6z
         {
             QList<PluginParam> list;

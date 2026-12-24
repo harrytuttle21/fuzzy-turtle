@@ -18,6 +18,7 @@
 //   /fuzzy/proto/midi/note   i canal, i note, i velocite, i duree ms ; /fuzzy/proto/midi/off
 //   /fuzzy/proto/transport   i lecture, f tempo
 //   /fuzzy/proto/transport/row   f tempo, i ligne, 16 x i signature (P2 : position donnee aux plugins, a chaque ligne)
+//   /fuzzy/proto/plugin/crash  i 0 instrument / 1 effet, i groupe / chaine, i son / effet : bouton Crash Test (P3d)
 //   /fuzzy/proto/plugin/sync   i 0 instrument / 1 effet, i groupe / chaine, i son / effet, i 1 = suit tempo et lecture
 //   /fuzzy/proto/export/start i bits, 33 x s chemin (mix, groupes, pistes) ; /export/stop ; /export/cancel
 //     -> /fuzzy/proto/export/ready f frequence ; /export/done i ok, f crete, i perdus, f secondes, s fichiers...
@@ -1607,6 +1608,7 @@ struct Requests
     std::vector<std::pair<int, int>> fxEdits;            // fenetre de l'effet
     std::vector<std::array<int, 3>> fxBypass;            // chaine, effet, 1 = bypass
     std::vector<std::array<int, 4>> pluginSyncs;         // P2 : kind (0 instrument, 1 effet), a, b, 1 = Sync allume
+    std::vector<std::array<int, 3>> crashTests;          // P3d : kind, a, b
     std::vector<std::pair<int, int>> fxChainOff;         // V5d : chaine, 1 = toute la chaine coupee
     std::vector<std::array<int, 3>> fxMoves;             // V5d : chaine, place de depart, place d'arrivee
     // V6j : export WAV : bits (16, 24, 32 = flottant) et un chemin par fichier ("" = pas de fichier)
@@ -1778,6 +1780,12 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.fxBypass.push_back ({ num (0), num (1), num (2) });
+            return;
+        }
+        if (address == "/fuzzy/proto/plugin/crash")   // P3d
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.crashTests.push_back ({ num (0), num (1), num (2) });
             return;
         }
         if (address == "/fuzzy/proto/plugin/sync")    // P2 : kind, a, b, 1 = suit le tempo et la lecture
@@ -2237,6 +2245,7 @@ int main (int argc, char* argv[])
         std::vector<std::pair<int, int>> fxEdits;
         std::vector<std::array<int, 3>> fxBypass;
         std::vector<std::array<int, 4>> pluginSyncs;
+        std::vector<std::array<int, 3>> crashTests;
         std::vector<std::pair<int, int>> fxChainOff;
         std::vector<std::array<int, 3>> fxMoves;
         std::optional<std::pair<int, std::vector<juce::String>>> exportStartReq;   // V6j
@@ -2258,6 +2267,7 @@ int main (int argc, char* argv[])
             fxEdits.swap (requests.fxEdits);
             fxBypass.swap (requests.fxBypass);
             pluginSyncs.swap (requests.pluginSyncs);
+            crashTests.swap (requests.crashTests);
             fxChainOff.swap (requests.fxChainOff);
             fxMoves.swap (requests.fxMoves);
             audioReq.swap (requests.audio);
@@ -2335,22 +2345,34 @@ int main (int argc, char* argv[])
             pendingExport.reset();
         }
         rack.audioFrames = std::max (16, engine.bufferSize);   // P3b
+        // Un plugin vient de s'ouvrir, ou pas (error) : l'ancien son de son pad s'en va, et l'appli le sait
+        const auto pluginOpened = [&] (int slot, const juce::String& name, const juce::String& error)
+        {
+            int kind = 0, a = 0, b = 0;
+            PluginRack::whereIs (slot, kind, a, b);
+            if (kind == 0)
+            {
+                bank.set (a, b, nullptr);                  // (RC4b3 : l'ancien son aussi si le plugin ne s'ouvre pas)
+                bank.setZones (a, b, nullptr);
+            }
+            std::printf ("%s %d %d %s : %s\n", kind == 0 ? "Plugin" : "Effet", a, b, name.toRawUTF8(), error.isEmpty() ? "ok" : error.toRawUTF8());
+            juce::OSCMessage info (kind == 0 ? "/fuzzy/proto/plugin/loaded" : "/fuzzy/proto/fx/loaded");   // groupe, son / chaine, effet ; nom, erreur
+            info.addInt32 (a);
+            info.addInt32 (b);
+            info.addString (name);
+            info.addString (error);
+            sendUi (info);
+        };
         for (const auto& r : sampleReqs)                 // samples a charger (kit, ou retour a la synthese)
         {
             const int pslot = r.tag * 16 + r.pad - 1;
             if (r.path.endsWithIgnoreCase (".fzplugin"))   // son plugin (VST3 / AU)
             {
                 juce::String name;
-                const auto error = rack.replace (pslot, juce::File (r.path), engine.sampleRate, std::max (4096, engine.bufferSize), name);
-                bank.set (r.tag, r.pad, nullptr);          // (RC4b3 : l'ancien son aussi si le plugin ne s'ouvre pas)
-                bank.setZones (r.tag, r.pad, nullptr);
-                std::printf ("Plugin %s : %s\n", name.toRawUTF8(), error.isEmpty() ? "ok" : error.toRawUTF8());
-                juce::OSCMessage info ("/fuzzy/proto/plugin/loaded");   // groupe, son, nom, erreur
-                info.addInt32 (r.tag);
-                info.addInt32 (r.pad);
-                info.addString (name);
-                info.addString (error);
-                sendUi (info);
+                bool later = false;                        // P3d : dans son processus : il s'ouvre sans bloquer le moteur
+                const auto error = rack.openSoon (pslot, juce::File (r.path), engine.sampleRate, std::max (4096, engine.bufferSize), name, later);
+                if (! later)
+                    pluginOpened (pslot, name, error);
                 continue;
             }
             rack.clear (pslot);                           // un sample (ou rien) remplace le plugin
@@ -2403,19 +2425,29 @@ int main (int argc, char* argv[])
         bank.freeRetired ([&] (const Sample* smp) { return engine.uses (smp); });   // anciens instruments
         clips.freeRetired();                             // V6b : blocs remplaces il y a plus de 3 s
         rack.freeRetired();
+        for (const auto& r : crashTests)                 // P3d : bouton Crash Test
+            rack.crashNow (PluginRack::slotOf (r[0], r[1], r[2]));
+        {                                                // P3d : plugins qui finissent de s'ouvrir
+            int slot = 0;
+            juce::String name, error;
+            while (rack.takeOpened (slot, name, error, engine.sampleRate, std::max (4096, engine.bufferSize)))
+                pluginOpened (slot, name, error);
+        }
         {                                                // P3b, P3c : un plugin separe a plante : lui seul s'arrete
             int slot = 0;
             juce::String name;
-            while (rack.takeCrashed (slot, name))
+            bool stopped = false;
+            while (rack.takeCrashed (slot, name, &stopped))
             {
-                std::printf ("Plugin %s : son processus a plante\n", name.toRawUTF8());
-                juce::OSCMessage lost ("/fuzzy/proto/plugin/crashed");   // kind (0 instrument, 1 effet), a, b, nom
+                std::printf ("Plugin %s : son processus %s\n", name.toRawUTF8(), stopped ? "ne repondait plus" : "a plante");
+                juce::OSCMessage lost ("/fuzzy/proto/plugin/crashed");   // kind (0 instrument, 1 effet), a, b, nom, 1 = ne repondait plus
                 int kind = 0, a = 0, b = 0;
                 PluginRack::whereIs (slot, kind, a, b);
                 lost.addInt32 (kind);
                 lost.addInt32 (a);
                 lost.addInt32 (b);
                 lost.addString (name);
+                lost.addInt32 (stopped ? 1 : 0);
                 sendUi (lost);
             }
         }
@@ -2516,20 +2548,14 @@ int main (int argc, char* argv[])
                 engine.ensureSoundBus (r.tag - PluginRack::kSoundChainBase);   // V5g : son avec effets
             const int slot = PluginRack::fxSlot (r.tag, r.pad);
             juce::String name, error;
+            bool later = false;                           // P3d
             rack.closeEditor (slot);                      // la fenetre de l'ancien effet se ferme
             if (r.path.isEmpty())
                 rack.clear (slot);
             else
-                error = rack.replace (slot, juce::File (r.path), engine.sampleRate, std::max (4096, engine.bufferSize), name);
-            if (r.path.isNotEmpty())
-                std::printf ("Effet %s %d %s : %s\n", chainName (r.tag).toRawUTF8(), r.pad + 1,
-                             name.toRawUTF8(), error.isEmpty() ? "ok" : error.toRawUTF8());
-            juce::OSCMessage info ("/fuzzy/proto/fx/loaded");   // chaine, effet, nom, erreur
-            info.addInt32 (r.tag);
-            info.addInt32 (r.pad);
-            info.addString (name);
-            info.addString (error);
-            sendUi (info);
+                error = rack.openSoon (slot, juce::File (r.path), engine.sampleRate, std::max (4096, engine.bufferSize), name, later);
+            if (! later)
+                pluginOpened (slot, name, error);
         }
         for (const auto& b : fxBypass)
             if (PluginRack::validFx (b[0], b[1]))

@@ -118,6 +118,11 @@ void MainWindow::connectFx()
             fxErrors.insert (chain * State::kFxSlots + slot, error);   // RC4b2
             if (error == "crashed while opening")    // P3c
                 plugins::markLoadCrash (name);
+            if (pluginCameBack (session::kGroups * 16 + chain * State::kFxSlots + slot, name, error))   // P3d
+            {
+                updateMixers();
+                return;
+            }
             pendingFxWindow = -1;
             const QString path = state.fxPath[(size_t) chain][(size_t) slot];
             const QString next = afterPluginError (path, error, tr ("%1, effect %2").arg (fxChainName (chain)).arg (slot + 1), tr ("Effect"));
@@ -135,6 +140,7 @@ void MainWindow::connectFx()
         if (triedPlugins.remove (state.fxPath[(size_t) chain][(size_t) slot]))
             toast (tr ("%1: opened from another place. Save the project to keep it").arg (name));
         statusBar()->showMessage (tr ("Effect %1 loaded on %2 (%3)").arg (name, fxChainName (chain)).arg (slot + 1), 3000);
+        pluginCameBack (session::kGroups * 16 + chain * State::kFxSlots + slot, name, {});   // P3d
         if (pendingFxWindow == chain * State::kFxSlots + slot)   // nouvel effet : sa fenetre s'ouvre
         {
             pendingFxWindow = -1;
@@ -232,6 +238,13 @@ void MainWindow::moveFx (int chain, int from, int to, bool rememberIt)
     for (int k = 0; k < State::kFxSlots; ++k)
         if (! errors[(size_t) k].isEmpty())
             fxErrors.insert (chain * State::kFxSlots + k, errors[(size_t) k]);
+    std::array<Revival, State::kFxSlots> back;       // P3d : la relance aussi
+    for (int k = 0; k < State::kFxSlots; ++k)
+        back[(size_t) k] = revivals.take (session::kGroups * 16 + chain * State::kFxSlots + k);
+    shift (back);
+    for (int k = 0; k < State::kFxSlots; ++k)
+        if (! back[(size_t) k].path.isEmpty())
+            revivals.insert (session::kGroups * 16 + chain * State::kFxSlots + k, back[(size_t) k]);
     engine->moveFx (chain, from, to);
     updateMixers();
 }

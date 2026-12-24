@@ -47,6 +47,8 @@ QList<MainWindow::PluginUse> MainWindow::projectPlugins() const
             place.status = slot < kGroups * 16 && crashedPlugins.contains (slot) ? tr ("crashed (right-click its pad > Restart Plugin)")
                            : slot >= kGroups * 16 && crashedFx.contains (slot - kGroups * 16) ? tr ("crashed (right-click it in the Mixer > Restart Effect)")
                                                                                               : tr ("did not open");
+        else if (restarting (slot))                  // P3d
+            place.status = tr ("restarting...");
         else if (pluginOff (path))
             place.status = tr ("turned off after a crash");
         else
@@ -197,14 +199,17 @@ void MainWindow::showProjectPlugins()
     auto* status = new QLabel (pluginTester->lastText());
     status->setObjectName ("hint");
     status->setWordWrap (true);
+    auto* crash = new QPushButton (tr ("Crash Test"));   // P3d (choix 3a)
+    crash->setObjectName ("crashTest");
     auto* copy = new QPushButton (tr ("Copy List"));
     copy->setToolTip (tr ("Copies the list as text, to paste in a mail or a note"));
     auto* close = new QPushButton (tr ("Close"));
-    for (auto* b : { test, stop, copy, close })
+    for (auto* b : { test, stop, crash, copy, close })
         b->setAutoDefault (false);
     row->addWidget (test);
     row->addWidget (stop);
     row->addWidget (status, 1);
+    row->addWidget (crash);
     row->addWidget (copy);
     row->addWidget (close);
     col->addLayout (row);
@@ -242,8 +247,17 @@ void MainWindow::showProjectPlugins()
                                       : tr ("Plugins: %1. Used in %2 place(s).").arg (all.size()).arg (uses)
                                             + (engine->separatePlugins ? tr (" Each plugin runs in its own process.") : QString()));   // P3b
     };
-    const auto buttons = [this, test, stop, tree]
+    const auto chosen = [tree]                       // la place choisie ; -1 : aucune, ou plusieurs
     {
+        const auto items = tree->selectedItems();
+        return items.isEmpty() ? -1 : items.first()->data (0, Qt::UserRole).toInt();
+    };
+    const auto buttons = [this, test, stop, tree, crash, chosen]
+    {
+        crash->setEnabled (canCrashPlugin (chosen()));
+        crash->setToolTip (! engine->separatePlugins ? tr ("Only when each plugin runs in its own process (Settings > Plugins > Manager)")
+                                                     : tr ("Stops the chosen plugin as if it had crashed, to see it come back by itself. "
+                                                           "Used in several places: open its line and choose one place"));
         test->setEnabled (! pluginTester->running() && tree->topLevelItemCount() > 0);
         stop->setEnabled (pluginTester->running());
     };
@@ -269,6 +283,9 @@ void MainWindow::showProjectPlugins()
         bad = fxErrors.keys();
         std::sort (bad.begin(), bad.end());
         for (int i : std::as_const (bad)) key += QString (crashedFx.contains (i) ? " g%1" : " f%1").arg (i);
+        for (auto it = revivals.cbegin(); it != revivals.cend(); ++it)   // P3d
+            if (it->waiting)
+                key += QString (" r%1").arg (it.key());
         return key;
     };
     fill();
@@ -291,6 +308,20 @@ void MainWindow::showProjectPlugins()
             goToPluginPlace (slot);
     });
     connect (test, &QPushButton::clicked, d, [this, buttons] { testProjectPlugins(); buttons(); });
+    connect (tree, &QTreeWidget::itemSelectionChanged, d, buttons);
+    connect (crash, &QPushButton::clicked, d, [this, d, chosen, status, buttons]
+    {
+        const int key = chosen();
+        const QString name = plugins::nameOf (pluginPathAt (key));
+        if (! canCrashPlugin (key)
+            || QMessageBox::question (d, tr ("Crash Test"), tr ("Stop %1 as if it had crashed?\n\nIt comes back by itself with the settings of its last save: "
+                                                                "what you changed in it since is lost. Save the project first if needed.").arg (name),
+                                      QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok)
+            return;
+        crashPlugin (key);
+        status->setText (tr ("Crash Test: %1").arg (name));
+        buttons();
+    });
     connect (stop, &QPushButton::clicked, d, [this] { pluginTester->stop(); });
     connect (pluginTester, &PluginTester::progress, d, [status, buttons] (const QString& t) { status->setText (t); buttons(); });
     connect (pluginTester, &PluginTester::tested, d, fill);

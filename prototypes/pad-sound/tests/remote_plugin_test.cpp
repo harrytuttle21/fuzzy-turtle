@@ -1,5 +1,5 @@
 // P3b, P3c (23/12) : un instrument ou un effet dans son propre processus : son, notes, tempo, parametres, LEARN, reglages, frequence,
-// remplacement, plantage, blocage, ouverture ratee. Faux plugin, sans carte son. remote_plugin_tests
+// remplacement, plantage, blocage, ouverture ratee ou en arriere-plan (P3d). Faux plugin, sans carte son. remote_plugin_tests
 // Le programme de test est aussi l'assistant (--plugin-process), comme le moteur.
 #include <algorithm>
 #include <array>
@@ -114,6 +114,7 @@ struct FakeFormat : juce::AudioPluginFormat
     {
         if (d.name == "OpenCrash") raise (SIGSEGV);
         if (d.name == "OpenStuck") juce::Thread::sleep (30000);
+        if (d.name == "OpenSlow") juce::Thread::sleep (600);
         if (d.name == "OpenFail") { done (nullptr, "no licence"); return; }
         done (std::make_unique<Fake> (d.name), {});
     }
@@ -153,7 +154,30 @@ int main (int argc, char* argv[])
             juce::Thread::sleep (2);
         }
         std::printf ("niveau %.3f, %d parametres, %d blocs en retard, %lld Mo\n", peak, rack.paramCount (0), rack.remoteAt (0)->lateBlocks.load(), (long long) (rack.remoteAt (0)->memoryUsed() >> 20));
-        return peak > 0 ? 0 : 1;
+        // P3d : arrete net, puis rouvert pendant que la boucle continue
+        int slot = -1;
+        bool later = false;
+        juce::String wrong;
+        rack.crashNow (0);
+        double longest = 0, back = 0;
+        for (const double t0 = fzproc::nowMs(); fzproc::nowMs() - t0 < 60000 && back == 0; juce::Thread::sleep (2))
+        {
+            const double t = fzproc::nowMs();
+            if (rack.takeCrashed (slot, name)) wrong = rack.openSoon (0, juce::File (argv[3]), 48000, 4096, name, later);
+            if (rack.takeOpened (slot, name, wrong, 48000, 4096)) back = fzproc::nowMs() - t0;
+            { const PluginRack::Block b (rack); rack.clock.beginBlock (kN, 48000); rack.process (kN, active); }
+            longest = std::max (longest, fzproc::nowMs() - t);
+        }
+        rack.noteOn (0, 60, 100, 0, 64);
+        float again = 0;
+        for (int k = 0; k < 200; ++k)
+        {
+            { const PluginRack::Block b (rack); rack.clock.beginBlock (kN, 48000); rack.process (kN, active); }
+            again = std::max (again, rack.get (0)->buffer.getMagnitude (0, kN));
+            juce::Thread::sleep (2);
+        }
+        std::printf ("relance : %s en %.0f ms, niveau %.3f, tour le plus long %.1f ms\n", wrong.isEmpty() ? "revenu" : wrong.toRawUTF8(), back, again, longest);
+        return peak > 0 && again > 0 ? 0 : 1;
     }
     const auto dir = juce::File::createTempFile ("p3b");
     dir.createDirectory();
@@ -411,6 +435,84 @@ int main (int argc, char* argv[])
         RemotePlugin r (juce::PluginDescription {});
         r.openMs = 400;
         check (r.open (rack.separateProgram, sound ("OpenStuck"), 48000, 128) == "no answer while opening", "ne finit pas de s'ouvrir : abandonne");
+    }
+    std::puts ("-- 10. Ouvrir sans attendre (P3d)");
+    {
+        bool later = false;
+        juce::String error;
+        std::array<juce::String, 16> said;               // la reponse de chaque instrument
+        const auto until = [&] (int want)                // la boucle principale : elle joue pendant l'ouverture ; le plus long tour
+        {
+            double longest = 0;
+            int got = 0;
+            for (double from = fzproc::nowMs(); got < want && fzproc::nowMs() - from < 15000;)
+            {
+                const double t0 = fzproc::nowMs();
+                while (rack.takeOpened (slot, name, error, 44100, 4096)) { ++got; if (slot < 16) said[(size_t) slot] = error; }
+                block();
+                longest = std::max (longest, fzproc::nowMs() - t0);
+                juce::Thread::sleep (2);
+            }
+            return got == want ? longest : 99999.0;
+        };
+        rack.load (6, sound ("Keys"), 44100, 4096, name);
+        rack.noteOn (6, 60, 100, 0, 64);
+        play (4);
+        const auto oldPid = rack.remoteAt (6)->pid();
+        double t0 = fzproc::nowMs();
+        check (rack.openSoon (6, sound ("OpenSlow"), 44100, 4096, name, later).isEmpty() && later && fzproc::nowMs() - t0 < 50, "demande : rendue tout de suite");
+        rack.setSync (6, false);
+        rack.takeOpened (slot, name, error, 44100, 4096);
+        play (4);
+        check (rack.isOpening (6) && rack.remoteAt (6)->pid() == oldPid && near (level (6), 0.5f), "l'ancien joue pendant ce temps");
+        const auto copy = dir.getChildFile ("copy.fzplugin");
+        check (rack.save (6, copy) && copy.loadFileAsString() == sound ("OpenSlow").loadFileAsString(), "enregistrer pendant l'ouverture : son fichier");
+        const double longest = until (1);
+        check (longest < 100 && slot == 6 && error.isEmpty() && name == "OpenSlow" && ! rack.isOpening (6), "ouvert ; le moteur n'a jamais attendu plus de " + juce::String (longest, 1) + " ms");
+        check (rack.remoteAt (6)->pid() != oldPid && ! rack.get (6)->head.on.load(), "remplace, avec son Sync eteint");
+        t0 = fzproc::nowMs();
+        for (int i = 7; i < 13; ++i) rack.openSoon (i, sound ("OpenSlow"), 44100, 4096, name, later);
+        rack.cancelOpening (12);
+        const double all5 = until (5);
+        t0 = fzproc::nowMs() - t0;
+        check (all5 < 100 && t0 < 2400 && ! rack.has (12), "cinq de 600 ms : quatre ensemble puis un (" + juce::String (t0, 0) + " ms) ; un annule");
+        rack.openSoon (7, sound ("OpenCrash"), 44100, 4096, name, later);
+        rack.openSoon (8, sound ("OpenFail"), 44100, 4096, name, later);
+        rack.openSoon (9, sound ("OpenSlow"), 44100, 4096, name, later);
+        rack.clear (9);
+        until (2);
+        check (said[7] == "crashed while opening" && said[8] == "no licence" && ! rack.has (7) && ! rack.has (8) && ! rack.has (9), "ratees : la raison, et l'emplacement se vide");
+        check (rack.openSoon (7, sound ("Piano"), 44100, 4096, name, later).isEmpty() && ! later && rack.has (7), "garde dans le moteur : tout de suite");
+        const int from = PluginRack::fxSlot (3, 0), to = PluginRack::fxSlot (3, 2);
+        rack.openSoon (from, sound ("OpenSlow"), 44100, 4096, name, later);
+        rack.moveFx (3, 0, 2);
+        until (1);
+        check (slot == to && rack.has (to) && ! rack.has (from), "effet deplace pendant son ouverture : il arrive a sa nouvelle place");
+        for (int i = 6; i < 13; ++i) rack.clear (i);
+        rack.clear (to);
+    }
+
+    std::puts ("-- 11. Muet, puis arrete (P3d) ; Crash Test");
+    {
+        bool stopped = false;
+        rack.load (6, sound ("Keys"), 44100, 4096, name);
+        auto* r = rack.remoteAt (6);
+        r->hangMs = 300;
+        r->hangOpenMs = 900;
+        const auto pid = r->pid();
+        const auto wait = [&] (int most) { const double t0 = fzproc::nowMs(); while (fzproc::nowMs() - t0 < most) { block(); if (rack.takeCrashed (slot, name, &stopped)) return fzproc::nowMs() - t0; juce::Thread::sleep (2); } return -1.0; };
+        check (wait (500) < 0, "il repond : rien");
+        kill (pid, SIGSTOP);
+        juce::Thread::sleep (1200);                      // la boucle principale etait occupee ailleurs
+        check (wait (150) < 0, "le compte part quand on regarde");
+        const double took = wait (2000);
+        check (took > 80 && took < 500 && slot == 6 && stopped && kill (pid, 0) != 0, "muet : arrete et signale comme bloque");
+        check (rack.save (6, after) && stateOf (after).toString() == "start", "ses reglages restent");
+        rack.load (6, sound ("Keys"), 44100, 4096, name);
+        check (rack.crashNow (6) && wait (500) >= 0 && slot == 6 && ! stopped, "Crash Test : signale comme plante");
+        rack.load (7, sound ("Piano"), 44100, 4096, name);
+        check (! rack.crashNow (7) && ! rack.crashNow (6) && ! rack.crashNow (20), "refuse : dans le moteur, deja plante, vide");
+        rack.clear (6); rack.clear (7);
     }
     rack.load (5, sound ("Keys", "stuck"), 44100, 4096, name);
     rack.remoteAt (5)->saveMs = 200;

@@ -52,6 +52,7 @@ private:
                 touched.writeInt (index);
                 send (fzproc::Touched, 0, touched);
             }
+            s.editorOpen.store (rack.editorIsOpen (0));   // P3d
             if (const double now = fzproc::nowMs(); now >= next)
             {
                 next = now + 1000;
