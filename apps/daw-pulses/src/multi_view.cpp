@@ -634,7 +634,8 @@ void MultiView::paintEvent (QPaintEvent*)
                            || st.multiSilencedByPads();          // V6i : solo commun, un solo cote pads
         g.setPen (silent ? QColor (105, 105, 115) : QColor (225, 228, 235));
         g.drawText (h.adjusted (8, 4, -8, 0), Qt::AlignTop | Qt::AlignLeft,
-                    g.fontMetrics().elidedText (tr.name, Qt::ElideRight, (int) h.width() - 16));
+                    g.fontMetrics().elidedText (tr.out > 0 ? QString (tr.out > session::State::kBoth ? "%1  \u2192 + %2-%3" : "%1  \u2192 %2-%3").arg (tr.name).arg (2 * (tr.out % session::State::kBoth) + 1).arg (2 * (tr.out % session::State::kBoth) + 2) : tr.name,   // E3 : sortie separee
+                                                 Qt::ElideRight, (int) h.width() - 16));
         QFont small = f;
         small.setPixelSize (10);
         g.setFont (small);

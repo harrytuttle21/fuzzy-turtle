@@ -21,6 +21,7 @@ struct AudioState
     double latencyMs = 0;
     int xruns = 0;
     QStringList outputs, inputs;
+    QStringList channels;                         // E3 : noms des sorties de la carte en cours (une par canal)
     QList<int> rates, buffers;                    // choix possibles pour la carte en cours
     double cpu = -1;                              // charge du calcul audio (%), -1 = inconnue
     bool valid() const { return rate > 0; }
@@ -79,6 +80,7 @@ public:
     void setSample (int group, int sound, const QString& path, int rootNote, int maxSeconds = 30) const;
     void setAudioMode (int group, int sound, bool on) const;   // V5f : lecture du fichier entier
     void setSoundMuted (int group, int sound, bool on) const;  // V5i : coupe pendant la lecture
+    void setOut (int kind, int index, int pair) const;   // E3 : 0 son, 1 groupe, 2 piste du Multi, 3 metronome ; 0 = Main (1-2), 1 = 3-4... ; son -1 = son groupe
     void setSoundVolume (int group, int sound, int permille) const;   // 08/12 : volume d'un son (1000 = tel quel)
     void loadClip (int slot, const QString& file) const;       // V6a : bloc Multi ("" = liberer)
     // V6b : lecture des blocs du Multi. La timeline est en secondes et ne reboucle pas.

@@ -63,6 +63,7 @@ void MainWindow::updateMixers()
 
 void MainWindow::connectFx()
 {
+    connectOutputs();                                // E3
     // Les deux vues du Mixer (groupes et sons) sont branchees de la meme facon : les effets d'un
     // groupe, du master et d'un son passent tous par les memes fonctions, seule la chaine change.
     for (MixerView* view : { mixer, soundMixer })

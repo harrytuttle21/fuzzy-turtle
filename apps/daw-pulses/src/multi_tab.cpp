@@ -363,6 +363,7 @@ void MainWindow::connectMulti()
             emit multiView->trackVolumeChanged (track, true);
             multiView->update();
         });
+        addOutputs (menu.addMenu (tr ("Output")), 2, track);   // E3
         menu.addSeparator();                         // V6l : aussi en glissant l'en-tete
         auto* up = menu.addAction (tr ("Move Up"), this, [this, track] { moveMultiTrack (track, track - 1); });
         up->setEnabled (track > 0);
@@ -810,6 +811,7 @@ void MainWindow::syncMultiTimeline()
     if (! engine->running())
         return;
     multiMasterSent = state.masterVolume.load();
+    syncOutputs();                                   // E3 : piste ajoutee, retiree ou deplacee
     for (int t = 0; t < session::State::kMultiFxTracks; ++t)
     {
         int index = 0;

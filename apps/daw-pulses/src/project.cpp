@@ -168,6 +168,8 @@ void writeMulti (QJsonObject& d, const session::State& state)
                          { "volume", t.volume }, { "height", t.height }, { "clips", clips } };
         if (t.pan != 64)                                 // lot 3 : pan de la piste (absent = centre)
             td["pan"] = t.pan;
+        if (t.out > 0)                                   // E3 : sortie separee (absente = Main)
+            td["out"] = t.out;
         if (i < session::State::kMultiFxTracks)          // effets de la piste (V6a1)
             writeFx (td, "fx", state, session::State::multiFxChain (i));
         tracks.append (td);
@@ -191,6 +193,7 @@ void readMulti (const QJsonObject& d, session::State& state)
         t.armed = o["armed"].toBool (false);
         t.volume = std::clamp (o["volume"].toInt (100), 0, 127);
         t.pan = std::clamp (o["pan"].toInt (64), 0, 127);   // lot 3
+        t.out = session::State::validOut (o["out"].toInt (0));   // E3
         t.height = std::clamp (o["height"].toInt (56), 32, 220);
         if (state.multi.size() < session::State::kMultiFxTracks)      // effets de la piste (V6a1)
             readFx (o, "fx", state, session::State::multiFxChain (state.multi.size()));
@@ -326,6 +329,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
         gd["volume"] = state.groupVolume[(size_t) g].load();
         if (state.groupPan[(size_t) g] != 64 || gd.contains ("pan"))
             gd["pan"] = state.groupPan[(size_t) g].load();   // meme cle que le pilote
+        if (state.groupOut[(size_t) g] > 0)              // E3 : sortie separee
+            gd["out"] = state.groupOut[(size_t) g];
+        else
+            gd.remove ("out");
         gd["off"] = sequencer.groupOff (g);
         gd["name"] = state.groupLabel[(size_t) g];     // meme cle que la Maschine
         if (session::customGroupColors()[(size_t) g].isValid())   // Settings > Colors : le pilote suit
@@ -450,6 +457,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 sd["volume"] = state.soundVolume[i].load();
                 sd["params"] = params;
             }
+            if (state.soundOut[i] >= 0)                   // E3 : sa propre sortie (absente = celle du groupe)
+                sd["out"] = state.soundOut[i];
+            else
+                sd.remove ("out");
             if (state.soundReverse[i])                    // sample a l'envers
                 sd["reverse"] = true;
             else
@@ -764,6 +775,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         state.keyLinked[(size_t) g] = linked.contains (QJsonValue (key (g)));
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
         state.groupPan[(size_t) g] = std::clamp (gd["pan"].toInt (64), 0, 127);
+        state.groupOut[(size_t) g] = session::State::validOut (gd["out"].toInt (0));   // E3
         state.padShift[(size_t) g] = std::clamp (gd["pad_shift"].toInt (0), -48, 48);   // lot 6
         state.groupLabel[(size_t) g] = gd["name"].toString().trimmed().left (session::kGroupLabelMax);   // RC5a : 16   // RC4b2c : minuscules gardees
         readFx (gd, "fx", state, g);                   // effets du groupe (V5b)
@@ -806,6 +818,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             const QJsonArray params = sd["params"].toArray();
             state.soundVolume[i] = std::clamp (sd["volume"].toInt (params.size() > 0 ? params[0].toInt (100) : 100), 0, 127);
             state.soundPan[i] = std::clamp (params.size() > 1 ? params[1].toInt (64) : 64, 0, 127);
+            state.soundOut[i] = session::State::validOut (sd["out"].toInt (-1), -1);   // E3
             state.soundPitch[i] = std::clamp (params.size() > 2 ? params[2].toInt (64) : 64, 0, 127);
             state.soundCutoff[i] = std::clamp (params.size() > 3 ? params[3].toInt (90) : 90, 0, 127);
             const QJsonObject env = sd["envelope"].toObject();

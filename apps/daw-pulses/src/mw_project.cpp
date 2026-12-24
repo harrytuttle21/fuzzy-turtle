@@ -77,6 +77,7 @@ void MainWindow::newProject()
     {
         state.groupVolume[(size_t) g] = 100;
         state.groupPan[(size_t) g] = 64;
+        state.groupOut[(size_t) g] = 0;              // E3
         state.padShift[(size_t) g] = 0;              // lot 6
         state.groupLabel[(size_t) g].clear();
     }

@@ -28,8 +28,11 @@ public:
     std::function<QString (int, int)> fxName;
     // Nom de l'instrument charge sur un son (vue Sounds) : "" = rien
     std::function<QString (int)> soundSource;
-    QSize sizeHint() const override { return { 460, soundsMode ? 260 : 300 }; }
-    QSize minimumSizeHint() const override { return { 300, soundsMode ? 200 : 230 }; }
+    // E3 : texte de la ligne OUT d'une voie (0-7 ou 0-15) ; second : 0 = Main, 1 = ailleurs, 2 = ailleurs mais absente de la carte
+    std::function<std::pair<QString, int> (int)> outText;
+    int groupAt (int strip) const { return groupOf (strip); }
+    QSize sizeHint() const override { return { 460, soundsMode ? 278 : 318 }; }
+    QSize minimumSizeHint() const override { return { 300, soundsMode ? 218 : 248 }; }
 
 signals:
     void volumeChanged();                                   // un volume (ou un pan) a bouge
@@ -39,6 +42,7 @@ signals:
     void fxMenuRequested (int chain, int slot, const QPoint& global);   // clic droit
     void fxChainToggled (int chain);                        // bouton FX : toute la chaine (V5d)
     void fxMoved (int chain, int from, int to);             // effet glisse a une autre place (V5d)
+    void outClicked (int strip, const QPoint& global);      // E3 : ligne OUT d'une voie : choisir sa sortie
 
 protected:
     void paintEvent (QPaintEvent*) override;
@@ -78,7 +82,8 @@ private:
     static constexpr double kMaxMeter = 240.0;
     double meterTop() const { return soundsMode ? 38.0 : 22.0; }
     double spare() const;
-    double fxArea() const { return soundsMode ? 22.0 : 76.0; }   // hauteur gardee sous les voies
+    static constexpr double kOutRow = 18.0;          // E3 : ligne OUT
+    double fxArea() const { return (soundsMode ? 22.0 : 76.0) + kOutRow; }   // hauteur gardee sous les voies
     double rackArea() const { return soundsMode ? 36.0 : 0.0; }  // bandeau du son deplie (V5g)
     double bandHeight() const { return rackArea() + std::min (spare(), 30.0); }
     double bandTop() const;                          // le bandeau se place sous les voies
@@ -86,6 +91,7 @@ private:
     int chainOf (int strip) const;
     int fxOpenSound = -1;                                   // Sounds : son dont le rack est ouvert
     QRectF fxLineRect (int strip) const;                    // ligne « FX 2 » d'un son
+    QRectF outRect (int strip) const;                       // E3 : ligne « OUT 3-4 » (vide : master)
     QRectF rackCloseRect() const;
     QRectF fxRect (int strip, int slot) const;              // case entiere
     QRectF fxBypassRect (int strip, int slot) const;        // bouton bypass (a droite)

@@ -1,9 +1,11 @@
 // Fuzzy John DAW Pulses — fenetre Settings. Licence : GPLv3.
 #include "settings_dialog.h"
 #include "engine_link.h"
+#include "session.h"
 
 #include <QScreen>
 #include <QScrollArea>
+#include <QAbstractItemView>
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFormLayout>
@@ -65,6 +67,20 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
         engine.setFxTails (i == 0);
     });
     form->addRow (tr ("FX tails"), fxTails);
+    // E3 (24/12) : le metronome sur sa propre sortie (un casque, par exemple). Reglage de l'ordinateur.
+    clickOut = new QComboBox;
+    clickOut->setObjectName ("clickOut");
+    clickOut->setMinimumWidth (220);
+    clickOut->setToolTip (tr ("Where the metronome plays. Main = with everything else.\n"
+                              "If the audio device does not have these outputs, it plays on Main.\n"
+                              "Groups and sounds: OUT, under each channel of the Mixer."));
+    connect (clickOut, &QComboBox::activated, this, [this] (int i)
+    {
+        QSettings().setValue ("audio/clickOut", clickOut->itemData (i).toInt());
+        if (clickOutChosen)
+            clickOutChosen (clickOut->itemData (i).toInt());
+    });
+    form->addRow (tr ("Metronome output"), clickOut);
     // V6y11 : boucles (Loop SP, Audio SP) encore en marche quand on ouvre un projet ou un nouveau
     projectLoops = new QComboBox;
     projectLoops->setObjectName ("projectLoops");
@@ -122,6 +138,24 @@ void SettingsDialog::refresh()
     for (int s : a.buffers)
         buffer->addItem (tr ("%1 samples (%2 ms)").arg (s).arg (a.rate > 0 ? s * 1000.0 / a.rate : 0, 0, 'f', 1), s);
     buffer->setCurrentIndex (buffer->findData (a.buffer));
+    using session::State;
+    const int click = QSettings().value ("audio/clickOut", 0).toInt(), pairs = std::clamp (std::max ((int) a.channels.size() / 2, click % State::kBoth + 1), 2, State::kPairs);
+    QStringList names;
+    QList<int> outs { 0 };
+    for (int p = 1; p < pairs; ++p)
+        outs << p << State::kBoth + p;
+    for (int p : outs)
+        names << (outputName ? outputName (p) : QString::number (p));
+    if (names != clickNames)                      // (pas pendant que la liste est ouverte)
+    {
+        clickNames = names;
+        const QSignalBlocker b5 (clickOut);
+        clickOut->clear();
+        for (int k = 0; k < names.size(); ++k)
+            clickOut->addItem (names[k], outs[k]);
+    }
+    if (! clickOut->view()->isVisible())
+        clickOut->setCurrentIndex (clickOut->findData (click));
     info->setText (a.valid()
         ? tr ("Total latency: %1 ms. Smaller buffer = less latency, but more risk of dropouts (%2 so far).")
               .arg (a.latencyMs, 0, 'f', 1).arg (a.xruns)

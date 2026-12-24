@@ -81,6 +81,13 @@ QString MainWindow::howToText() const
         "<li><b>Keep in Engine</b>: the chosen plugin stays in the audio engine, if its window or its sound has a problem.</li>"
         "<li><b>Test Separate Processes</b>: a measurement for this computer. It opens the plugins of the project twice, without sound, and writes a report to copy.</li></ul>"
 
+        "<h3>Send the metronome, the drums or one sound to other outputs</h3>"
+        "<ul><li><b>Mixer</b>, <b>OUT</b> under a group, or under a sound (Sounds view): <b>Main (1-2)</b>, <b>3-4 only</b>, or <b>Main + 3-4</b> (both: the audience and a headphone). A sound follows its group, unless it has its own output.</li>"
+        "<li><b>Multi Audio</b>: right-click the name of a track, <b>Output</b>.</li>"
+        "<li><b>Metronome</b>: <b>Settings &gt; Audio</b>, <b>Metronome output</b>. For example a drummer's headphones: the click and the tracks he needs.</li>"
+        "<li>On other outputs, the effects of the master do not apply; a sound sent there does not use the effects of its group either.</li>"
+        "<li>If the audio device does not have these outputs, everything plays on Main. <b>Export Audio</b>: the mix has everything, except the metronome.</li></ul>"
+
         "<h3>Read a song at a glance (Songs tab, Columns)</h3>"
         "<ul><li><b>Columns</b>: one column per block, all the same width, with the names in full. <b>Timeline</b>: the blocks at their real length. Both show the same song.</li>"
         "<li><b>Drag the right edge</b> of a column to widen it (only on the screen: its length does not change; kept in the project). <b>Double-click</b> the edge: normal width. <b>Zoom H</b>: all the columns.</li>"

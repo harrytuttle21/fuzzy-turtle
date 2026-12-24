@@ -314,6 +314,17 @@ private:
     class MultiView* multiView = nullptr;
     QDockWidget* multiDock = nullptr;
 
+    // E3 (24/12) : sorties separees (mw_outputs.cpp). kind : 0 son (0-255), 1 groupe, 2 piste du Multi, 3 metronome
+    void connectOutputs();
+    void syncOutputs (bool all = false);             // au moteur : seulement ce qui change
+    void outputMenu (int kind, int index, const QPoint& at);
+    void addOutputs (QMenu* menu, int kind, int index);
+    void setOutput (int kind, int index, int pair);
+    int outputOf (int kind, int index) const;
+    bool outputExists (int pair) const;              // la carte son a ces deux sorties
+    QString outputName (int pair) const;             // « Main (1-2) », « 3-4 », « 3-4 Headphones »
+    QHash<int, int> sentOutputs;                     // kind x 1000 + numero -> envoye
+    static int metronomeOut();                       // reglage de l'ordinateur (choix 3a)
     void updateMixers();                             // les deux vues du Mixer (groupes et sons)
     void toggleFxChain (int chain);
     void moveFx (int chain, int from, int to, bool rememberIt = true);   // V6x : rememberIt = Ctrl+Z
@@ -471,6 +482,7 @@ private:
         FxChainCopy fx;                              // V6d : les effets du son, si on les emporte
         QString sample;
         int mode = 0, release = 150, synth = -1, volume = 100, pan = 64, pitch = 64, cutoff = 90;
+        int out = -1;                                // E3 : sa sortie (suit le son)
         float loopStart = 0.0f, loopEnd = 1.0f;
         bool reverse = false;
         int poly = 4;

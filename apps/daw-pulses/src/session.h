@@ -151,6 +151,7 @@ struct MultiTrack
     int volume = 100;
     int pan = 64;                                    // lot 3 (08/12) : 0 gauche, 64 centre, 127 droite
     int height = 56;                                 // hauteur de la ligne, reglable (32 a 220)
+    int out = 0;                                     // E3 : sortie : 0 = Main (1-2), 1 = 3-4... ; 101 : Main et 3-4
     QVector<Clip> clips;
 };
 
@@ -194,6 +195,7 @@ struct State
     std::atomic<int> pcOctave { 3 };  // A2b : octave des touches de l'ordinateur quand elle est separee (reglage)
     std::atomic<int> velocity { 100 };
     std::array<std::atomic<int>, kGroups> groupVolume;   // mixeur, 0-127 (100 = normal)
+    std::array<int, kGroups> groupOut {};            // E3 (24/12) : sortie du groupe : 0 = Main (1-2), 1 = 3-4, 2 = 5-6... ; 101 : Main et 3-4
     std::array<std::atomic<int>, kGroups> groupPan;
     // lot 6 (09/12) : decalage des notes des pads du groupe (Pad mode), en demi-tons (-48..+48) ;
     // les samples simples et la batterie de synthese ne sont pas decales (une batterie reste juste)
@@ -399,6 +401,10 @@ struct State
     // Reglages de chaque son, comme le pilote (« volume » et « params » : Volume, Pan, Pitch, Cutoff)
     std::array<std::atomic<int>, kGroups * 16> soundVolume {};   // 0-127, 100 = tel quel
     std::array<std::atomic<int>, kGroups * 16> soundPan {};      // 0-127, 64 = centre
+    std::array<int, kGroups * 16> soundOut = [] { std::array<int, kGroups * 16> a {}; a.fill (-1); return a; }();   // E3 : -1 = comme son groupe
+    static constexpr int kPairs = 8;                 // paires de sorties au plus (comme le moteur)
+    static constexpr int kBoth = 100;                // kBoth + paire : sur le Main ET sur cette paire (casque d'un musicien)
+    static int validOut (int out, int least = 0) { return out > kBoth && out < kBoth + kPairs ? out : std::clamp (out, least, kPairs - 1); }
     std::array<std::atomic<int>, kGroups * 16> soundPitch {};    // 64 = hauteur d'origine, 1 pas = 1 demi-ton
     std::array<std::atomic<int>, kGroups * 16> soundCutoff {};   // garde pour le filtre (pas encore dans le moteur)
     std::array<std::atomic<bool>, kGroups * 16> soundReverse {}; // sample joue a l'envers
@@ -449,6 +455,7 @@ struct State
         soundParams[i].clear();                      // V6z1 : pas de liens PARAMS
         soundVolume[i] = 100;
         soundPan[i] = 64;
+        soundOut[i] = -1;                            // E3
         soundPitch[i] = 64;
         soundCutoff[i] = 90;
         soundReverse[i] = false;

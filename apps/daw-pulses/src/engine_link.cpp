@@ -270,6 +270,11 @@ void EngineLink::setSoundVolume (int group, int sound, int permille) const
     send (fuzzy::osc::message ("/fuzzy/proto/sound/volume", { group, sound, permille }));
 }
 
+void EngineLink::setOut (int kind, int index, int pair) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/out", { kind, index, pair }));
+}
+
 void EngineLink::loadClip (int slot, const QString& file) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/clip/load", { slot, file }));
@@ -445,6 +450,7 @@ void EngineLink::readReplies()
             audio.xruns = a[4].toInt();
             audio.outputs = a[5].toString().split ('\n', Qt::SkipEmptyParts);
             audio.cpu = a.size() >= 10 ? a[9].toDouble() : -1;
+            audio.channels = a.size() >= 11 ? a[10].toString().split ('\n', Qt::SkipEmptyParts) : QStringList();   // E3
             const auto ints = [] (const QVariant& v)
             {
                 QList<int> out;

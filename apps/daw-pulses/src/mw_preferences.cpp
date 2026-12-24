@@ -7,6 +7,9 @@ void MainWindow::openSettings (int page)
 {
     // Settings : General, Audio, Layout, Colors, Keys (puis MIDI et Hardware a venir)
     SettingsDialog dialog (*engine, this);
+    dialog.outputName = [this] (int pair) { return outputName (pair); };   // E3
+    dialog.clickOutChosen = [this] (int pair) { setOutput (3, 0, pair); };
+    dialog.refresh();
     engineLabel = dialog.engineStatus;               // lot 5 : l'etat du moteur, en haut de la page Audio
     engineLabel->setText (engineText);
     dialog.addPage (prefGeneral(), tr ("General"), 0);

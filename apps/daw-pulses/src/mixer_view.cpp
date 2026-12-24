@@ -26,7 +26,7 @@ double meterPos (float level)
 
 MixerView::MixerView (session::State& state, bool sounds, QWidget* parent) : QWidget (parent), soundsMode (sounds), st (state)
 {
-    setMinimumHeight (soundsMode ? 150 : 230);
+    setMinimumHeight (soundsMode ? 168 : 248);
     setMouseTracking (false);
     fall.setInterval (33);                                  // les barres retombent en douceur
     connect (&fall, &QTimer::timeout, this, [this]
@@ -141,7 +141,7 @@ QRectF MixerView::meterRect (int strip) const
 // Le bandeau du rack se range juste sous les voies ; sur une fenetre courte il reste colle en bas.
 double MixerView::bandTop() const
 {
-    return std::min (height() - bandHeight(), meterRect (0).bottom() + 70.0);
+    return std::min (height() - bandHeight(), meterRect (0).bottom() + 70.0 + kOutRow);
 }
 
 double MixerView::spare() const
@@ -162,7 +162,16 @@ QRectF MixerView::fxLineRect (int strip) const
 {
     const QRectF m = meterRect (strip);
     const double w = width() / 16.0;
-    return { stripLeft (strip) + 3, m.bottom() + 46, std::max (20.0, w - 6), 16.0 };
+    return { stripLeft (strip) + 3, m.bottom() + 46 + kOutRow, std::max (20.0, w - 6), 16.0 };
+}
+
+// E3 : sous le pan (au-dessus des effets)
+QRectF MixerView::outRect (int strip) const
+{
+    if (! outText || groupOf (strip) < 0)
+        return {};
+    const double w = soundsMode ? width() / 16.0 : width() / 9.4;
+    return { stripLeft (strip) + 3, meterRect (strip).bottom() + (soundsMode ? 46 : 60), std::max (20.0, w - 6), 16.0 };
 }
 
 QRectF MixerView::rackCloseRect() const
@@ -182,7 +191,7 @@ QRectF MixerView::fxRect (int strip, int slot) const
         return { x0 + slot * w + 2, bandTop() + 7, w - 6, bh - 14 };
     }
     const double w = width() / 9.4, step = fxStep();
-    const double y = meterRect (strip).bottom() + 60 + slot * step;
+    const double y = meterRect (strip).bottom() + 60 + kOutRow + slot * step;
     return { stripLeft (strip) + 3, y, std::max (20.0, w - 6), step - 2 };
 }
 
@@ -441,6 +450,19 @@ void MixerView::paintEvent (QPaintEvent*)
                             pan == 64 ? QString ("C") : pan < 64 ? QString ("L %1").arg (64 - pan) : QString ("R %1").arg (pan - 64));
             }
         }
+        if (const QRectF o = outRect (s); ! o.isEmpty())     // E3 : sortie de la voie ; en orange : pas le Main
+        {
+            const auto [text, kind] = outText (s);
+            QFont small = f;
+            small.setPixelSize (10);
+            g.setFont (small);
+            g.setPen (kind == 1 ? QColor (252, 140, 40) : QColor (52, 52, 62));
+            g.setBrush (kind ? QColor (30, 30, 38) : QColor (18, 18, 22));
+            g.drawRoundedRect (o, 3, 3);
+            g.setPen (kind == 1 ? QColor (252, 140, 40) : kind == 2 ? QColor (150, 100, 60) : QColor (110, 110, 122));
+            g.drawText (o, Qt::AlignCenter, g.fontMetrics().elidedText (text, Qt::ElideRight, (int) o.width() - 4));
+            g.setFont (f);
+        }
         // V5g, vue Sounds : une ligne « FX 2 » par son ; un clic ouvre son rack en bas
         if (soundsMode && fxName)
         {
@@ -533,6 +555,12 @@ void MixerView::mousePressEvent (QMouseEvent* e)
         update();
         return;
     }
+    for (int strip = 0; strip < strips(); ++strip)       // E3 : ligne OUT
+        if (outRect (strip).contains (e->position()))
+        {
+            emit outClicked (strip, mapToGlobal (outRect (strip).bottomLeft().toPoint()));
+            return;
+        }
     if (soundsMode && e->position().y() < 34 && soundClicked)   // nom du son : il passe au clavier
     {
         const int s = (int) (e->position().x() / (width() / 16.0));
@@ -617,6 +645,9 @@ void MixerView::mouseDoubleClickEvent (QMouseEvent* e)
     int fxStrip = -1, fxSlot = -1;
     if (fxAt (e->position(), fxStrip, fxSlot))           // effets : pas de volume a 100
         return;
+    for (int strip = 0; strip < strips(); ++strip)       // E3
+        if (outRect (strip).contains (e->position()))
+            return;
     for (int strip = 0; strip < strips(); ++strip)       // pan : double-clic = centre
         if (panRect (strip).adjusted (-4, -4, 4, 4).contains (e->position()))
         {

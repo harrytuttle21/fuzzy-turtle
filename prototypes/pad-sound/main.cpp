@@ -18,6 +18,8 @@
 //   /fuzzy/proto/midi/note   i canal, i note, i velocite, i duree ms ; /fuzzy/proto/midi/off
 //   /fuzzy/proto/transport   i lecture, f tempo
 //   /fuzzy/proto/transport/row   f tempo, i ligne, 16 x i signature (P2 : position donnee aux plugins, a chaque ligne)
+//   /fuzzy/proto/out           i 0 son (0-255) / 1 groupe / 2 piste du Multi / 3 metronome, i numero, i sortie : 0 = Main (1-2),
+//                              1 = 3-4, 2 = 5-6... ; 101 = Main et 3-4, 102 = Main et 5-6... ; son : -1 = celle de son groupe (E3)
 //   /fuzzy/proto/plugin/crash  i 0 instrument / 1 effet, i groupe / chaine, i son / effet : bouton Crash Test (P3d)
 //   /fuzzy/proto/plugin/copy   i 0 instrument / 1 effet, i groupe / chaine, i son / effet, s fichier : copie de ses reglages (P3e)
 //     -> /fuzzy/proto/plugin/copied : pareil, puis i 1 = ok ; /fuzzy/proto/plugin/window i, i, i, i 1 = ouverte, 0 = fermee
@@ -830,6 +832,8 @@ public:
                 soundBus[(size_t) i].setSize (2, busCapacity, false, true, false);
         for (auto& b : multiBus)                      // V6b : bus des pistes de l'onglet Multi
             b.setSize (2, busCapacity, false, true, false);
+        for (auto& b : directBus)                     // E3
+            b.setSize (2, busCapacity, false, true, false);
         exportMix.setSize (2, busCapacity, false, true, false);   // V6j
         exportSilence.setSize (2, busCapacity, false, true, false);
         exportSilence.clear();
@@ -898,6 +902,19 @@ public:
         trackSolo[(size_t) track].store (solo);
         trackGain[(size_t) track].store (std::clamp (gain, 0.0f, 2.0f));
         trackPan[(size_t) track].store (std::clamp (pan, 0.0f, 1.0f));   // lot 3 : 0 gauche, 0,5 centre, 1 droite
+    }
+    // --- E3 (24/12) : sorties separees. Une paire de sorties par son, groupe, piste du Multi, et pour le metronome : 0 = Main
+    // (1-2), 1 = 3-4... ; son : -1 = comme son groupe. Ce qui part ailleurs ne passe ni par le master ni par ses effets (un son
+    // qui a sa propre sortie : ni par ceux de son groupe). Paire absente de la carte : comme sans reglage, rien ne se tait.
+    // kBoth + paire : les deux : son chemin normal, et une copie sur la paire (le casque d'un musicien).
+    static constexpr int kPairs = 8, kBoth = 100;
+    void setOut (int kind, int index, int pair)
+    {
+        pair = pair > kBoth && pair < kBoth + kPairs ? pair : std::clamp (pair, kind == 0 ? -1 : 0, kPairs - 1);
+        if (kind == 0 && index >= 0 && index < 256) soundOut[(size_t) index].v.store (pair);
+        if (kind == 1 && index >= 0 && index < 16) groupOut[(size_t) index].store (pair);
+        if (kind == 2 && index >= 0 && index < kMultiTracks) multiOut[(size_t) index].store (pair);
+        if (kind == 3) clickOut.store (pair);
     }
     void playClips (double fromSeconds)
     {
@@ -1021,8 +1038,54 @@ public:
             if (fxGroup[(size_t) g])
                 groupBus[(size_t) g].clear (0, numSamples);
         }
+        // E3 : la sortie de chacun pour ce bloc. Pendant un export (choix 2a), tout passe par le Main : le fichier a tout.
+        const auto pairOf = [&] (int p) { return fxReady && p > 0 && p < kPairs && 2 * p + 1 < numOut ? p : 0; };
+        std::array<int, 16> groupTo {};
+        std::array<int, 256> soundTo;                    // -1 : avec son groupe
+        std::array<int, kMultiTracks> multiTo {};
+        soundTo.fill (-1);
+        // « Main et 3-4 » : une copie. Pas si cette paire recoit deja le mix (casque de la Maschine+) : il y serait deux fois.
+        std::array<int, 16> groupToo {};
+        std::array<int, 256> soundToo {};
+        std::array<int, kMultiTracks> multiToo {};
+        const auto copyOf = [&] (int v) { const int p = v > kBoth ? pairOf (v - kBoth) : 0; return p > 0 && ! playOn[2 * p] ? p : 0; };
+        const int clickTo = pairOf (clickOut.load()), clickToo = copyOf (clickOut.load());
+        std::array<bool, kPairs> direct {};
+        direct[(size_t) clickTo] = direct[(size_t) clickToo] = true;
+        for (size_t g = 0; g < 16; ++g)
+            direct[(size_t) (groupToo[g] = copyOf (groupOut[g].load()))] = true;
+        for (size_t t = 0; t < (size_t) kMultiTracks; ++t)
+            direct[(size_t) (multiToo[t] = copyOf (multiOut[t].load()))] = true;
+        for (size_t s = 0; s < 256; ++s)
+            direct[(size_t) (soundToo[s] = copyOf (soundOut[s].v.load (std::memory_order_relaxed)))] = true;
+        if (ex == nullptr)
+        {
+            for (size_t g = 0; g < 16; ++g)
+                direct[(size_t) (groupTo[g] = pairOf (groupOut[g].load()))] = true;
+            for (size_t t = 0; t < (size_t) kMultiTracks; ++t)
+                direct[(size_t) (multiTo[t] = pairOf (multiOut[t].load()))] = true;
+            for (size_t s = 0; s < 256; ++s)
+                if (const int p = soundOut[s].v.load (std::memory_order_relaxed); p >= 0 && pairOf (p) == p)
+                    direct[(size_t) (soundTo[s] = p)] = true;
+        }
+        direct[0] = false;                               // le Main a deja son chemin
+        const bool anyDirect = std::find (direct.begin(), direct.end(), true) != direct.end();
+        for (size_t p = 1; p < (size_t) kPairs; ++p)
+            if (direct[p])
+                directBus[p].clear (0, numSamples);
+        const auto toPair = [this] (int p, int i, float l, float r)
+        {
+            directBus[(size_t) p].getWritePointer (0)[i] += l;
+            directBus[(size_t) p].getWritePointer (1)[i] += r;
+        };
         // V6j : bus de groupe utilise (effets, ou export des groupes : chaque groupe a son fichier)
         std::array<bool, 16> busGroup = fxGroup;
+        for (int g = 0; g < 16; ++g)                     // E3 : ou sa propre sortie
+            if (groupTo[(size_t) g] + groupToo[(size_t) g] > 0 && ! busGroup[(size_t) g])
+            {
+                busGroup[(size_t) g] = true;
+                groupBus[(size_t) g].clear (0, numSamples);
+            }
         if (ex != nullptr && ex->groups && fxReady)
             for (int g = 0; g < 16; ++g)
                 if (! busGroup[(size_t) g])
@@ -1101,6 +1164,7 @@ public:
         }
         // Les blocs passent par les bus, comme les effets : le master doit donc exister
         const bool twoPass = anyFx || masterFx || anySoundFx || anyMultiFx || readCount > 0
+                             || anyDirect                     // E3
                              || (ex != nullptr && fxReady);   // V6j : l'export passe par le master
         float* masterL = twoPass ? masterBus.getWritePointer (0) : nullptr;
         float* masterR = twoPass ? masterBus.getWritePointer (1) : nullptr;
@@ -1142,9 +1206,16 @@ public:
                 const float vol = psnd >= 0 && psnd < 256 ? volAt (psnd, i) : 1.0f;   // 08/12 : volume du son
                 const float l = ps->buffer.getSample (0, i) * ps->gainL * vol;
                 const float r = ps->buffer.getSample (ps->buffer.getNumChannels() > 1 ? 1 : 0, i) * ps->gainR * vol;
+                if (psnd >= 0 && psnd < 256 && soundToo[(size_t) psnd] > 0 && ! fxSound[(size_t) psnd])   // E3 : copie
+                    toPair (soundToo[(size_t) psnd], i, l, r);
                 if (psnd >= 0 && psnd < 256 && fxSound[(size_t) psnd])
                     toSoundBus (psnd, i, l, r);      // V5g : effets de ce son
-                else if (pg >= 0 && pg < 16 && busGroup[(size_t) pg])
+                else if (psnd >= 0 && psnd < 256 && soundTo[(size_t) psnd] > 0)   // E3 : sa sortie
+                {
+                    toPair (soundTo[(size_t) psnd], i, l, r);
+                    group[(size_t) pg] += 0.5f * (l + r);
+                }
+                else if ((psnd < 0 || psnd >= 256 || soundTo[(size_t) psnd] < 0) && pg >= 0 && pg < 16 && busGroup[(size_t) pg])
                     toGroupBus (pg, i, l, r);
                 else
                 {
@@ -1165,14 +1236,28 @@ public:
                     const float s = v.render (sampleRate) * (vs >= 0 ? volAt (vs, i) : 1.0f);   // 08/12 : volume du son
                     if (vs >= 0 && bank.isMutedSound (vs))
                         continue;                        // V5i : coupe ; la lecture, elle, continue
+                    if (vs >= 0 && soundToo[(size_t) vs] > 0 && ! fxSound[(size_t) vs])   // E3 : copie
+                        toPair (soundToo[(size_t) vs], i, s * v.gainL, s * v.gainR);
                     if (vs >= 0 && fxSound[(size_t) vs])
                         toSoundBus (vs, i, s * v.gainL, s * v.gainR);   // V5g : effets de ce son
-                    else if (v.tag >= 0 && v.tag < 16 && busGroup[(size_t) v.tag])
+                    else if (vs >= 0 && soundTo[(size_t) vs] > 0)   // E3 : sa sortie
+                    {
+                        toPair (soundTo[(size_t) vs], i, s * v.gainL, s * v.gainR);
+                        group[(size_t) v.tag] += s;
+                    }
+                    else if (v.tag >= 0 && v.tag < 16 && (vs < 0 || soundTo[(size_t) vs] < 0) && busGroup[(size_t) v.tag])
                         toGroupBus (v.tag, i, s * v.gainL, s * v.gainR);
                     else if (v.tag < 0 && twoPass)
                     {
-                        afterL += s * v.gainL;
-                        afterR += s * v.gainR;
+                        if (clickToo > 0)
+                            toPair (clickToo, i, s * v.gainL, s * v.gainR);
+                        if (clickTo > 0)                 // E3 : le metronome a sa sortie
+                            toPair (clickTo, i, s * v.gainL, s * v.gainR);
+                        else
+                        {
+                            afterL += s * v.gainL;
+                            afterR += s * v.gainR;
+                        }
                     }
                     else
                     {
@@ -1265,7 +1350,14 @@ public:
                     if (! std::isfinite (sl[n])) sl[n] = 0;   // un effet qui deraille ne casse pas tout
                     if (! std::isfinite (sr[n])) sr[n] = 0;
                     peak = std::max (peak, std::max (std::abs (sl[n]), std::abs (sr[n])));
-                    if (busGroup[(size_t) g])
+                    if (soundToo[(size_t) i] > 0)        // E3 : copie, puis son chemin
+                        toPair (soundToo[(size_t) i], n, sl[n], sr[n]);
+                    if (const int to = soundTo[(size_t) i]; to > 0)   // E3
+                    {
+                        toPair (to, n, sl[n], sr[n]);
+                        groupPeak[(size_t) g] = std::max (groupPeak[(size_t) g], std::abs (0.5f * (sl[n] + sr[n])));
+                    }
+                    else if (to < 0 && busGroup[(size_t) g])
                     {
                         groupBus[(size_t) g].getWritePointer (0)[n] += sl[n];
                         groupBus[(size_t) g].getWritePointer (1)[n] += sr[n];
@@ -1297,8 +1389,15 @@ public:
                 {
                     if (! std::isfinite (gl[i])) gl[i] = 0;   // un effet qui deraille ne casse pas tout
                     if (! std::isfinite (gr[i])) gr[i] = 0;
-                    masterL[i] += gl[i];
-                    masterR[i] += gr[i];
+                    if (groupToo[(size_t) g] > 0)        // E3
+                        toPair (groupToo[(size_t) g], i, gl[i], gr[i]);
+                    if (groupTo[(size_t) g] > 0)
+                        toPair (groupTo[(size_t) g], i, gl[i], gr[i]);
+                    else
+                    {
+                        masterL[i] += gl[i];
+                        masterR[i] += gr[i];
+                    }
                     groupPeak[(size_t) g] = std::max (groupPeak[(size_t) g], std::max (std::abs (gl[i]), std::abs (gr[i])));
                 }
                 if (ex != nullptr && ex->groups)         // V6j : le groupe, apres ses effets
@@ -1321,8 +1420,15 @@ public:
                     const float p = panFrom + (panTo - panFrom) * (float) (i + 1) / (float) numSamples;
                     ml[i] *= std::min (1.0f, 2.0f * (1.0f - p));   // meme loi que le pan des sons
                     mr[i] *= std::min (1.0f, 2.0f * p);
-                    masterL[i] += ml[i];
-                    masterR[i] += mr[i];
+                    if (multiToo[(size_t) t] > 0)        // E3
+                        toPair (multiToo[(size_t) t], i, ml[i], mr[i]);
+                    if (multiTo[(size_t) t] > 0)
+                        toPair (multiTo[(size_t) t], i, ml[i], mr[i]);
+                    else
+                    {
+                        masterL[i] += ml[i];
+                        masterR[i] += mr[i];
+                    }
                     peak = std::max (peak, std::max (std::abs (ml[i]), std::abs (mr[i])));
                 }
                 raiseMeter (multiMeters[(size_t) t], peak);   // V6g : vumetre de la piste
@@ -1348,6 +1454,15 @@ public:
                 for (int ch = 0; ch < numOut; ++ch)
                     if (out[ch] != nullptr)
                         out[ch][i] = (ch < kMaxOut && playOn[ch]) ? (ch % 2 == 0 ? left : right) : 0.0f;
+                for (int p = 1; anyDirect && p < kPairs; ++p)   // E3 : les autres paires (le casque de la Maschine+ a deja le mix)
+                    if (direct[(size_t) p])
+                        for (int side = 0; side < 2; ++side)
+                            if (const int ch = 2 * p + side; out[ch] != nullptr)
+                            {
+                                const float d = directBus[(size_t) p].getSample (side, i);
+                                const float mix = ch < kMaxOut && playOn[ch] ? (side == 0 ? ml + postL[i] : mr + postR[i]) : 0.0f;
+                                out[ch][i] = std::tanh (mix + (std::isfinite (d) ? d : 0.0f));
+                            }
             }
         }
         if (ex != nullptr)                               // V6j : le mix (silence si le bloc est trop grand)
@@ -1446,6 +1561,12 @@ private:
     std::atomic<double> clipPos { 0 };                   // position de la timeline, en secondes
     std::atomic<double> clipLoopFrom { -1 }, clipLoopTo { -1 };   // lot 3 : boucle du Multi (s)
     std::array<std::atomic<bool>, 256> soundBusReady {};
+    struct Pair { std::atomic<int> v { -1 }; };
+    std::array<Pair, 256> soundOut;                      // E3 : sortie de chaque son (-1 : celle de son groupe)
+    std::array<std::atomic<int>, 16> groupOut {};
+    std::array<std::atomic<int>, kMultiTracks> multiOut {};
+    std::atomic<int> clickOut { 0 };
+    std::array<juce::AudioBuffer<float>, kPairs> directBus;   // une paire de sorties (la 1re, le Main, ne sert pas)
     juce::AudioBuffer<float> masterBus, postBus;          // master (avant / apres ses effets : metronome)
     juce::AudioBuffer<float> exportMix, exportSilence;    // V6j : sortie a ecrire ; piste muette
     void writeStem (ExportSet* ex, int k, const float* l, const float* r, int n)
@@ -1721,6 +1842,11 @@ private:
             const int slot = num (0) * 16 + num (1) - 1;
             if (slot >= 0 && slot < 256)
                 engine.setSoundVolume (slot, juce::jlimit (0, 4000, num (2)) / 1000.0f);
+            return;
+        }
+        if (address == "/fuzzy/proto/out")            // E3
+        {
+            engine.setOut (num (0), num (1), num (2));
             return;
         }
         if (address == "/fuzzy/proto/sound/mute")     // V5i : groupe, son, 1 = coupe (Mute / Solo)
@@ -2753,6 +2879,7 @@ int main (int argc, char* argv[])
             a.addString (d ? joinInts (d->getAvailableBufferSizes()) : juce::String());
             a.addString (inputs.joinIntoString ("\n"));
             a.addFloat32 ((float) (audio.getCpuUsage() * 100.0));    // charge du calcul audio (%)
+            a.addString (d ? d->getOutputChannelNames().joinIntoString ("\n") : juce::String());   // E3 : ses sorties
             sendUi (a);
 
             juce::OSCMessage m ("/fuzzy/proto/midi/state");
