@@ -13,8 +13,8 @@ Licence : GPLv3. Protocole MK3 repris du pilote Â« Maschine Zynthian Prototype Â
 | 1 | Connexion libusb, lecture des pads, boutons, encodeurs, molette 4D | valide le 20/11 |
 | 2 | Lumieres : pads, boutons, groupes (palette NI calibree, LOCK = 24) | valide le 20/11 |
 | 3 | Ecrans 480 x 272 : envoi d'images, zones modifiees, correction de couleur | valide le 20/11 |
-| 4 | Calibration dans un fichier (boutons, lumieres) ; Maschine+ | valide sur MK3 le 20/11 (Maschine+ a tester) |
-| 5 | Mode partage sans sudo : HID par le systeme, ecrans seuls par libusb, carte son conservee, agent NI mis en pause puis relance | en test |
+| 4 | Calibration dans un fichier (boutons, lumieres) ; Maschine+ | valide sur MK3 le 20/11, sur Maschine+ le 23/11 |
+| 5 | Mode partage sans sudo : HID par le systeme, ecrans seuls par libusb, carte son conservee, agent NI mis en pause puis relance | valide le 20/11 |
 
 ## Compiler et tester (Mac)
 

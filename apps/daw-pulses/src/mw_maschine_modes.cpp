@@ -371,10 +371,10 @@ void MainWindow::patternFunction (int pad)
         for (int t = quant ? 0 : 4; t < seq::kTracks; ++t)
         {
             seq::Cell& c = p.rows[(size_t) r][(size_t) t];
-            if (c.empty() || (quant && c.offset == 0))
+            if (c.empty() || (quant && c.anyOffset() == 0))
                 continue;
             if (quant)
-                c.offset = pad == 5 ? 0 : c.offset / 2;
+                c.pullToGrid (pad == 5 ? 0.0 : 0.5);
             else
             {
                 QList<int> notes = PianoRollView::notesOf (c);

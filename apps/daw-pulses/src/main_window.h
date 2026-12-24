@@ -1604,7 +1604,7 @@ private:
     void editLoop (int pad);
     void openGenerate();                             // remplissage aleatoire du son choisi
     void openHumanize();                             // V6y2 : HUMANIZE (fenetre, puis humanizeVelocity)
-    int humanizeVelocity (int amount);               // V6y2 : velocite +- amount ; renvoie le nombre de notes
+    int humanizeVelocity (int amount, int timing = 0);   // V6y2 : velocite +- amount ; E2c : decalage +- timing (1/24 de ligne) ; renvoie le nombre de notes
     std::mt19937 humanizeRng { std::random_device {}() };
     void importMidi (const QString& path, int sound);   // fichier .mid -> pattern du groupe
     void addNoteAtCursor (bool advance = true);      // Entree / appui molette : la note du son choisi (lot 2a : clic, sans avancer)

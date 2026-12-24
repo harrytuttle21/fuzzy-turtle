@@ -3,8 +3,8 @@
 //
 // Souris : clic dans le vide = une note (tirer = sa duree) ; tirer une note = la deplacer
 // (Option / Alt = la copier) ; tirer son bord droit = sa duree ; double-clic ou clic droit =
-// l'effacer ; molette sur une note = sa velocite, ailleurs = monter / descendre ; clic sur le
-// clavier = ecouter. Une case du pattern peut tenir un accord (meme duree, meme velocite).
+// l'effacer ; Shift + molette sur une note = sa velocite, molette = monter / descendre ; clic sur le
+// clavier = ecouter. Une case du pattern peut tenir un accord (meme duree ; velocite et decalage de chaque note).
 // Licence : GPLv3.
 #pragma once
 #include "sequencer.h"
@@ -93,9 +93,16 @@ private:
     static constexpr int kKeys = 44, kHeader = 18;   // clavier, en-tete
     int laneH() const { return height() > 220 ? 56 : 0; }   // barres de velocite en bas
     int notesBottom() const { return height() - laneH(); }
-    void setVelocityAt (const QPointF& p);           // barres de velocite : la note sous la souris
-    int laneRowAt (double x) const;                  // V6q : la barre dessinee sous la souris (-1 : aucune)
-    int laneRow = -1;                                // V6q : la barre attrapee (gardee jusqu'au relachement)
+    void setVelocityAt (const QPointF& p, bool whole);   // barres de velocite : la note sous la souris (whole : tout l'accord)
+    // E2c (24/12) : une barre par note d'un accord, du grave a l'aigu. Notes choisies dans l'accord : leurs barres seulement ;
+    // pas la place : une seule barre pour toutes (sa hauteur : la plus forte)
+    struct LaneBar { int row = -1; QList<int> pitches; double x = 0, w = 0; int velocity = 0; };
+    QList<LaneBar> laneBars (const seq::Pattern& pat) const;
+    QList<int> laneNotes (int row, const seq::Cell& c) const;   // notes de la case montrees dans la bande, du grave a l'aigu
+    LaneBar laneBarAt (double x) const;              // V6q : la barre dessinee sous la souris (row -1 : aucune)
+    LaneBar laneBar;                                 // V6q : la barre attrapee (gardee jusqu'au relachement)
+    static int loudest (const seq::Cell& c, const QList<int>& pitches);
+    static seq::Cell raised (seq::Cell c, const QList<int>& pitches, int by);   // ces notes, ecarts gardes
     bool snapOn = true;                              // V6q
     bool freeMove = false;                           // V6q : deplacement hors grille en cours
     int moveTicks = 0;                               // V6q : decalage en 1/24 de ligne (deplacement libre)
@@ -103,15 +110,15 @@ private:
     bool laneDrag = false;                           // reglage de velocite en cours
     // E2b (24/12) : tirer de cote dans la bande VEL dessine les velocites (choix 1a) : les barres suivent la souris, trait
     // lisse (2b) ; Shift : ligne droite. Tout est recalcule depuis les velocites du depart, donc un seul Undo.
-    void drawLane (const QPointF& p, bool straight);
+    void drawLane (const QPointF& p, bool straight, bool whole);
     double laneValue (double y) const;               // hauteur dans la bande -> velocite (1-127)
     double laneAt (double x) const;                  // le trait (lisse) a cet endroit
-    void applyLane (const QHash<int, int>& wanted);  // ligne -> velocite ; les autres barres deja touchees reprennent la leur
+    void applyLane (const QHash<int, seq::Cell>& wanted);   // ligne -> case ; les autres deja touchees reprennent la leur
     QPointF laneStart, laneLast;
     bool laneWide = false;                           // on dessine (la souris est partie de cote)
     bool laneTold = false;                           // aboutToEdit deja dit
     QMap<int, double> laneLine;                      // le trait : pixel -> velocite (repasser dessus le corrige)
-    QHash<int, int> laneBefore;                      // velocite d'avant de chaque barre touchee
+    QHash<int, seq::Cell> laneBefore;                // chaque case touchee, comme avant
     bool pendingNote = false;                        // Edit + Select : clic = note, glisser = cadre
     int rowPx = 12;                                  // hauteur d'une note (zoom vertical)
     int zoomPercent = 100;                           // zoom horizontal

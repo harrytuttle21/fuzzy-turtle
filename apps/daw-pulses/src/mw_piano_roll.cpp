@@ -28,8 +28,8 @@ QWidget* MainWindow::buildPianoRoll()
     auto* humanize = new QPushButton (tr ("Humanize"));
     humanize->setObjectName ("humanizeButton");
     humanize->setFocusPolicy (Qt::NoFocus);
-    humanize->setToolTip (tr ("Humanize: the velocity of the selected notes (or of all the notes of this sound) "
-                              "changes a little, at random (amount set in the window). Undo: Cmd+Z"));
+    humanize->setToolTip (tr ("Humanize: the velocity and the timing of the selected notes (or of all the notes of this sound) "
+                              "change a little, at random (amounts set in the window). Undo: Cmd+Z"));
     connect (humanize, &QPushButton::clicked, this, [this] { openHumanize(); });
     // Edit : ajouter / effacer a la souris ; Select : choisir des notes (cadre, Shift + clic)
     rollEditButton = new QPushButton (tr ("Edit"));   // lot 4 : le cadenas (Roll, Steps, Track)
@@ -555,14 +555,14 @@ int MainWindow::quantizeNotes (double amount, bool roll, int track)
         if (c.y() < 0 || c.y() >= p.length || c.x() < 0 || c.x() >= seq::kTracks)
             continue;
         seq::Cell cell = p.rows[(size_t) c.y()][(size_t) c.x()];
-        if (cell.empty() || cell.offset == 0)
+        if (cell.empty() || cell.anyOffset() == 0)
             continue;
         if (! remembered)                             // Cmd+Z : avant la premiere note deplacee
         {
             remember (g);
             remembered = true;
         }
-        cell.offset = amount >= 1.0 ? 0 : (int) (cell.offset * (1.0 - amount));
+        cell.pullToGrid (std::max (0.0, 1.0 - amount));
         sequencer.setCell (g, c.y(), c.x(), cell);
         ++moved;
     }
@@ -720,12 +720,13 @@ bool MainWindow::rollLocked() const
 }
 
 // V6y2 : HUMANIZE -----------------------------------------------------------------------------
-int MainWindow::humanizeVelocity (int amount)
+int MainWindow::humanizeVelocity (int amount, int timing)
 {
     // Les notes choisies (Roll : selection du Piano Roll ; Steps / Track : celle de la grille, piste du
     // son) ; sans selection : toutes les notes du son. Velocite + un ecart au hasard (-amount..+amount),
     // gardee entre 1 et 127 ; un seul pas d'annulation. E2 : chaque note d'un accord a son propre ecart ; Roll : seulement
-    // les notes choisies de l'accord.
+    // les notes choisies de l'accord. E2c : `timing` : pareil pour le decalage fin (en 1/24 de ligne), chaque note le sien ;
+    // sur la 1re ligne, jamais en avance : au Play, une note en avance de la ligne 1 ne serait pas jouee
     const int t = state.sound - 1;
     seq::Pattern p = sequencer.pattern (state.group);
     QSet<int> rows;
@@ -749,11 +750,11 @@ int MainWindow::humanizeVelocity (int amount)
     for (int r : rows)
         if (r >= 0 && r < p.length && ! p.rows[(size_t) r][(size_t) t].empty())
             todo.append (r);
-    if (todo.isEmpty() || amount <= 0)
+    if (todo.isEmpty() || (amount <= 0 && timing <= 0))
         return 0;
     std::sort (todo.begin(), todo.end());
     remember (state.group);
-    std::uniform_int_distribution<int> spread (-amount, amount);
+    std::uniform_int_distribution<int> spread (-std::max (0, amount), std::max (0, amount)), shift (-std::max (0, timing), std::max (0, timing));
     int changed = 0;
     for (int r : todo)
     {
@@ -761,7 +762,13 @@ int MainWindow::humanizeVelocity (int amount)
         for (int pitch : PianoRollView::notesOf (c))
             if (picked.isEmpty() || picked.contains (r * 128 + pitch))
             {
-                c.setVelocityOf (pitch, c.velocityOf (pitch) + spread (humanizeRng));
+                if (amount > 0)
+                    c.setVelocityOf (pitch, c.velocityOf (pitch) + spread (humanizeRng));
+                if (timing > 0)
+                {
+                    const int was = c.offsetOf (pitch), most = seq::kTiming / 2 - 1;
+                    c.setOffsetOf (pitch, std::clamp (was + shift (humanizeRng), r == 0 ? std::min (0, was) : -most, most));
+                }
                 ++changed;
             }
     }
@@ -779,26 +786,52 @@ void MainWindow::openHumanize()
     dialog.setObjectName ("humanizeDialog");
     dialog.setWindowTitle (tr ("Humanize"));
     auto* col = new QVBoxLayout (&dialog);
-    auto* text = new QLabel (tr ("Velocity of the selected notes (or of all the notes of this sound)\n"
-                                 "changes at random, up to this amount (1-127 kept)."));
+    auto* text = new QLabel (tr ("The selected notes (or all the notes of this sound) change at random,\n"
+                                 "up to these amounts. Quantize puts the timing back on the grid."));
     auto* amount = new QSpinBox;
     amount->setObjectName ("humanizeAmount");
-    amount->setRange (1, 64);
-    amount->setPrefix (tr ("Amount \u00B1"));
-    amount->setValue (std::clamp (QSettings().value ("roll/humanize", 10).toInt(), 1, 64));
-    amount->setMinimumWidth (140);
+    amount->setRange (0, 64);
+    amount->setPrefix (tr ("Velocity \u00B1"));
+    amount->setSpecialValueText (tr ("Velocity: off"));
+    amount->setValue (std::clamp (QSettings().value ("roll/humanize", 10).toInt(), 0, 64));
+    amount->setMinimumWidth (190);
+    // E2c : le decalage est garde en 1/24 de ligne ; les ms dependent du tempo
+    auto* timing = new QSpinBox;
+    timing->setObjectName ("humanizeTiming");
+    timing->setRange (0, seq::kTiming / 2 - 1);
+    timing->setPrefix (tr ("Timing \u00B1"));
+    timing->setSpecialValueText (tr ("Timing: off"));
+    timing->setMinimumWidth (190);
+    timing->setToolTip (tr ("Each note a little early or late. Notes on the first line are never early."));
+    const double tickMs = 60000.0 / std::max (1, bpmBox->value()) / 4 / seq::kTiming;
+    const auto showMs = [timing, tickMs] (int v) { timing->setSuffix (tr (" (%1 ms)").arg ((int) std::lround (v * tickMs))); };
+    connect (timing, &QSpinBox::valueChanged, timing, showMs);
+    timing->setValue (std::clamp (QSettings().value ("roll/humanizeTiming", 0).toInt(), 0, seq::kTiming / 2 - 1));
+    showMs (timing->value());
     auto* buttons = new QDialogButtonBox (QDialogButtonBox::Cancel);
-    buttons->addButton (tr ("Apply"), QDialogButtonBox::AcceptRole)->setObjectName ("humanizeApply");
+    auto* apply = buttons->addButton (tr ("Apply"), QDialogButtonBox::AcceptRole);
+    apply->setObjectName ("humanizeApply");
+    const auto allow = [=] { apply->setEnabled (amount->value() > 0 || timing->value() > 0); };
+    connect (amount, &QSpinBox::valueChanged, apply, allow);
+    connect (timing, &QSpinBox::valueChanged, apply, allow);
+    allow();
     connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect (buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     col->addWidget (text);
     col->addWidget (amount);
+    col->addWidget (timing);
     col->addWidget (buttons);
     if (dialog.exec() != QDialog::Accepted)
         return;
     QSettings().setValue ("roll/humanize", amount->value());   // le reglage reste pour la fois suivante
-    const int n = humanizeVelocity (amount->value());
-    toast (n ? QString ("HUMANIZE \u00B1%1 : %2 note(s)").arg (amount->value()).arg (n) : QString ("No note to humanize"));
+    QSettings().setValue ("roll/humanizeTiming", timing->value());
+    const int n = humanizeVelocity (amount->value(), timing->value());
+    QStringList what;
+    if (amount->value() > 0)
+        what << QString ("VEL \u00B1%1").arg (amount->value());
+    if (timing->value() > 0)
+        what << QString ("TIME \u00B1%1 MS").arg ((int) std::lround (timing->value() * tickMs));
+    toast (n ? QString ("HUMANIZE %1 : %2 note(s)").arg (what.join (", ")).arg (n) : QString ("No note to humanize"));
     showPatternState();
 }
 
@@ -883,13 +916,16 @@ void MainWindow::pasteRollNotes()
         seq::Cell& c = pat.rows[(size_t) row][(size_t) t];
         QList<int> notes = PianoRollView::notesOf (c);
         if (c.empty())
-            c = { n.pitch, n.cell.velocityOf (n.pitch), n.cell.length, n.cell.offset };
+            c = { n.pitch, n.cell.velocityOf (n.pitch), n.cell.length, n.cell.offsetOf (n.pitch) };
         const bool added = ! notes.contains (n.pitch) && notes.size() <= seq::kChordExtra;
         if (added)
             notes << n.pitch;
         c = PianoRollView::withNotes (c, notes);
         if (added)
+        {
             c.setVelocityOf (n.pitch, n.cell.velocityOf (n.pitch));   // E2
+            c.setOffsetOf (n.pitch, n.cell.offsetOf (n.pitch));       // E2c
+        }
         sequencer.setCell (g, row, t, c);
         pasted << QPoint (row, n.pitch);
     }

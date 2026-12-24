@@ -1,85 +1,73 @@
-# Fuzzy John DAW Pulses — application Qt (premier squelette)
+# Fuzzy DAW Pulses
 
-Licence : GPLv3. Premiere vraie fenetre de DAW Pulses sur l'ordinateur. Elle reprend :
+Boîte à rythmes et station de musique à pads et à patterns, dans l'esprit de Maschine. Elle se joue à l'ordinateur ou
+avec une **Maschine MK3 / Maschine+**. Licence : GPLv3.
 
-- `libs/fuzzy-control` : la Maschine MK3 / Maschine+ (pads, lumieres, ecrans), en mode partage, sans sudo ;
-- `prototypes/pad-sound` : le moteur audio JUCE, compile avec l'appli et range dedans (RC1, `Contents/Helpers`),
-  demarre automatiquement et pilote en OSC
-  (ports 57390 / 57391, les memes que le prototype).
+*Pad- and pattern-based music app (C++ / Qt 6), driven by the computer or by a Maschine MK3 / Maschine+.*
 
-## Disposition (inspiree de la Maschine)
+État : en développement, utilisable. macOS (Intel et Apple Silicon) et Linux. L'interface est en anglais ; l'aide est
+dans l'appli : **Help > How To**.
 
-Deux « ecrans » en haut (son + Maschine, audio), le mixeur et les groupes a gauche, les pads
-a droite, le clavier, puis la barre de transport tout en bas (⏮ ▶/❚❚ ■ ●, tempo, metronome).
-Barre du haut : CPU et memoire de l'ordinateur, charge du moteur audio, memoire de l'app
-(vert < 80 %, orange 80-95 %, rouge au-dela). Menu Settings (Cmd + ,) : sortie, entree,
-frequence et tampon audio.
+## Ce qu'elle fait
 
-## Ce que fait ce squelette
+- **16 groupes de 16 sons** : samples, instruments (SFZ, SoundFont, Decent Sampler), plugins, sons de synthèse.
+- **Patterns** : Piano Roll, Steps, Tracker, onglet Drums ; accords, arpège par son, Note Repeat, Humanize, Quantize.
+- **Scènes et Song**, avec lancement en direct.
+- **Batterie** : styles prêts (A / B / Fill), kits Fuzzy, signatures, fichiers `.fzdrum` et MIDI
+  ([kits](../../docs/drum-kits.md), [rythmes](../../docs/drum-patterns.md)).
+- **Mixer** : groupes et sons, effets par son, par groupe et sur le master, sorties séparées de la carte son.
+- **Multi Audio** : pistes audio à côté des patterns ; export du mix et des pistes.
+- **Plugins** VST3 et AU (pas VST2 ni CLAP) : ils suivent le tempo ; chacun peut tourner dans son propre processus.
+- **Maschine** : pads, lumières et les deux écrans (patterns, scènes, mixer, navigateur, plugins, batterie, réglages…).
+- **MIDI** : plusieurs entrées, une sortie, horloge envoyée ou reçue.
 
-- **16 groupes** A-H / A2-H2 (couleurs des boutons de la Maschine ; A2-H2 en ordre inverse).
-- **16 pads** a l'ecran : clic = jouer (plus fort en haut du pad) ; le pad clique devient le son du clavier.
-- **Clavier dessine** de 2 octaves, jouable a la souris et au **clavier de l'ordinateur**,
-  avec des **notes tenues tant que la touche est appuyee** (AZERTY ou QWERTY) :
-  W / X octave (QWERTY : Z / X), C / V velocite, espace = PLAY / STOP.
-- **Transport** : PLAY / STOP, tempo, **metronome** avec son volume ; l'horloge tourne dans sa
-  propre tache, a l'heure precise.
-- **Audio** : choix de la sortie, etat du moteur (frequence, tampon, latence, decrochages).
-- **Maschine** : les pads jouent (le son part directement depuis la tache des pads), groupes
-  A-H (Shift = A2-H2), PLAY, STOP, TAP (metronome ; TAP tenu + molette = volume), TEMPO tenu
-  + molette = tempo, molette = son choisi, fleches haut / bas = octave ; lumieres et deux
-  ecrans (sons du groupe, transport). Bouton « Give back to NI » : rend la Maschine au
-  logiciel NI sans quitter.
+## Compiler et lancer (Mac)
 
-- **Mixeur** : 8 voies (banque en cours) + master, vumetres en temps reel envoyes par le moteur ;
-  le volume est le petit trait blanc (glisser, molette, double-clic = 100), applique aux notes.
-
-A venir : sequenceur (patterns, scenes), projets `.fuzzy`, puis tout ce qui a ete valide dans
-le prototype.
-
-## Installer et lancer (Mac)
-
-Une seule fois, Qt 6 avec Homebrew (libusb et hidapi sont deja la avec MacPorts) :
+Une seule fois :
 
 ```
-brew install qt
+brew install qtbase libusb hidapi pkgconf cmake
+cd ~/Developer/fuzzy-turtle
+cmake -S apps/daw-pulses -B apps/daw-pulses/build -DCMAKE_PREFIX_PATH="$(brew --prefix)"
 ```
 
-Compiler (le moteur audio est compile en meme temps et range dans l'appli ; la premiere fois, JUCE est
-telecharge ; `-DFUZZY_BUNDLE_ENGINE=OFF` : l'appli seule) :
+Puis à chaque version :
 
 ```
-cd ~/Developer/fuzzy-turtle/apps/daw-pulses
-cmake -S . -B build -DCMAKE_PREFIX_PATH="$(brew --prefix qt)"
-cmake --build build
+cmake --build apps/daw-pulses/build -j8
+open "apps/daw-pulses/build/Fuzzy DAW Pulses.app"
 ```
 
-Lancer depuis le terminal (on y voit les messages du moteur audio) :
+- Le moteur audio est compilé en même temps et rangé dans l'appli. La première fois, JUCE est téléchargé.
+- Avec MacPorts : installer Qt 6, libusb et hidapi par `port`, sans l'option `CMAKE_PREFIX_PATH`.
+- Appli pour Apple Silicon sans rien installer : GitHub > Actions > **Mac app (Apple Silicon)**.
+- L'appli et le pilote Python (`prototypes/maschine-hid`) ne tournent pas en même temps : même Maschine, mêmes ports.
 
-```
-"./build/Fuzzy DAW Pulses.app/Contents/MacOS/Fuzzy DAW Pulses"
-```
+## Options
 
-Ou double-cliquer sur `build/Fuzzy DAW Pulses.app` dans le Finder.
+| Au lancement | Effet |
+| --- | --- |
+| `--no-maschine` | ne pas ouvrir la Maschine |
+| `--no-engine` | ne pas démarrer le moteur audio |
+| `--screenshot FICHIER` | enregistre une image de la fenêtre, puis quitte |
 
-Le prototype Python et l'app ne peuvent pas tourner en meme temps : ils utilisent la meme
-Maschine et les memes ports. Quitte l'un avant de lancer l'autre.
+| Variable | Effet |
+| --- | --- |
+| `FUZZY_ENGINE` | chemin d'un autre moteur audio |
+| `FUZZY_PLUGIN_CLOSE_DELAY` | âge minimum d'un plugin avant de le fermer, en secondes (2 à 120 ; 20 au départ) |
+| `FUZZY_SCREEN_TIMING=1` | mesure des envois aux écrans de la Maschine |
+| `FUZZY_CPU_LOG=1` | CPU de l'appli, toutes les 5 s |
+| `FUZZY_KNOB_COUNT=1` | compte les crans de l'encodeur 1 |
 
-Options : `--no-maschine` (ne pas ouvrir la Maschine), `--no-engine` (pas de moteur audio),
-`--screenshot FICHIER` (image de la fenetre, pour les tests). Variable `FUZZY_ENGINE` : chemin
-d'un autre moteur audio.
-Variable `FUZZY_PLUGIN_CLOSE_DELAY` (2 a 120, 20 par defaut) : un plugin remplace n'est ferme que s'il est ouvert depuis au
-moins ce nombre de secondes ; le moteur ecrit une ligne dans le terminal a chaque plugin ferme.
-Essai d'un plugin dans le terminal : `fuzzy_pad_sound --test-plugin son.fzplugin [--test-ages 5,10,20]`.
+Compilation sans le moteur : `-DFUZZY_BUNDLE_ENGINE=OFF`.
 
 ## Organisation du code
 
-| Fichier | Role |
-| --- | --- |
-| `src/main_window.*` | fenetre, liaison de tous les elements |
-| `src/engine_link.*` | demarre le moteur audio, lui envoie les notes, lit son etat |
-| `src/maschine_link.*` | la Maschine (fuzzy-control) dans l'app Qt |
-| `src/transport.*` | lecture / arret, tempo, metronome (tache a part) |
-| `src/pad_grid.*`, `src/piano_keys.*` | les pads et le clavier dessines |
-| `src/osc.*` | messages OSC |
-| `src/session.h` | groupes, sons, couleurs, octave (partage avec la tache des pads) |
+- `src/main_window.*` : la fenêtre. Ses fonctions sont rangées **par thème** dans `src/mw_*.cpp`
+  (`mw_sounds.cpp`, `mw_drums.cpp`, `mw_project.cpp`…) ; `src/mw_maschine_*.cpp` : un fichier par mode de la Maschine.
+- `src/sequencer.*`, `src/transport.*` : patterns, scènes, morceau ; lecture et tempo.
+- `src/session.h` : l'état partagé (groupes, sons, couleurs).
+- `src/engine_link.*`, `src/osc.*` : messages au moteur (OSC, ports 57390 et 57391).
+- [`prototypes/pad-sound`](../../prototypes/pad-sound) : le moteur audio (JUCE), programme à part.
+- [`libs/fuzzy-control`](../../libs/fuzzy-control) : la Maschine (pads, lumières, écrans).
+- [`tests`](tests) : les tests.

@@ -116,11 +116,11 @@ void PatternView::paintEvent (QPaintEvent*)
                 if (! state.soundAudible (state.group, t + 1))       // piste muette : grisee
                     fill = QColor (70, 70, 78);
                 g.fillRect (r, fill);
-                if (c.offset != 0)                    // timing fin : petit triangle, a gauche = en avance
+                if (const int off = c.anyOffset(); off != 0)   // timing fin : petit triangle, a gauche = en avance
                 {
                     const double s = std::min (7.0, r.height() * 0.4);
-                    const double xs = c.offset < 0 ? r.left() : r.right();
-                    const double dir = c.offset < 0 ? 1 : -1;
+                    const double xs = off < 0 ? r.left() : r.right();
+                    const double dir = off < 0 ? 1 : -1;
                     const QPointF tri[3] { { xs, r.top() }, { xs + dir * s, r.top() }, { xs, r.top() + s } };
                     g.setPen (Qt::NoPen);
                     g.setBrush (QColor (255, 255, 255, 190));

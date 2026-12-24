@@ -105,6 +105,46 @@ struct Cell
             if (extra[i] == pitch)
                 gap[i] = v - velocity;
     }
+    // E2c (24/12, choix 2) : chaque note d'un accord a son propre decalage fin : ecart avec `offset` (celui de `note`)
+    std::array<int, kChordExtra> late {};
+    static int inRow (int o) { return o < -kTiming / 2 ? -kTiming / 2 : o > kTiming / 2 ? kTiming / 2 : o; }
+    int offsetOf (int pitch) const
+    {
+        for (size_t i = 0; i < extra.size() && pitch != note; ++i)
+            if (extra[i] == pitch)
+                return inRow (offset + late[i]);
+        return inRow (offset);
+    }
+    void setOffsetOf (int pitch, int o)              // elle seule : les autres gardent le leur
+    {
+        o = inRow (o);
+        if (pitch == note)
+        {
+            for (size_t i = 0; i < extra.size(); ++i)
+                if (extra[i] >= 0)
+                    late[i] += offset - o;
+            offset = o;
+            return;
+        }
+        for (size_t i = 0; i < extra.size(); ++i)
+            if (extra[i] == pitch)
+                late[i] = o - offset;
+    }
+    int anyOffset() const                            // le 1er decalage de la case (0 : tout est sur la grille)
+    {
+        int o = inRow (offset);
+        for (size_t i = 0; i < extra.size() && o == 0; ++i)
+            if (extra[i] >= 0)
+                o = inRow (offset + late[i]);
+        return o;
+    }
+    void pullToGrid (double keep)                    // Quantize : 0 = sur la grille, 0.5 = a mi-chemin
+    {
+        const Cell was = *this;
+        offset = (int) (was.offset * keep);
+        for (size_t i = 0; i < extra.size(); ++i)
+            late[i] = extra[i] >= 0 ? (int) (was.offsetOf (extra[i]) * keep) - offset : 0;
+    }
     bool operator== (const Cell&) const = default;
     bool empty() const { return note < 0; }
     int chordSize() const { int n = empty() ? 0 : 1; for (int e : extra) n += e >= 0; return n; }

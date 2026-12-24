@@ -6,7 +6,7 @@
 
 *Suite d'applications créatives légères, indépendantes et reliées entre elles (audio, vidéo, VJing, musique) — pour macOS, Linux et Raspberry Pi.*
 
-> ⚠️ **Status: early design stage.** Specifications are written, development is starting. Nothing is ready to install yet.
+> ⚠️ **Status: in development.** Fuzzy DAW Pulses is usable but not finished; three other apps have a first version. There is no ready-made download yet: each app is built from its source code.
 
 ---
 
@@ -23,14 +23,14 @@ Instead of one huge, complex application, Fuzzy Turtle is a family of small apps
 
 | App | What it does | Status |
 | --- | --- | --- |
+| **Fuzzy DAW Pulses** | Pattern- and pad-based DAW in the spirit of Maschine, driven by Maschine MK3 / Maschine+ — [`apps/daw-pulses`](apps/daw-pulses) | In development (C++ / Qt 6, macOS and Linux) |
 | **Fuzzy Audio Converter** | Audio format conversion (60+ input formats, 22 output formats) — [`apps/fuzzy-audio-converter`](apps/fuzzy-audio-converter) | v0.1.1 (Tauri / Rust, macOS) |
-| **Fuzzy Commander** | Dual-pane file manager — [`apps/fuzzy-commander`](apps/fuzzy-commander) | v1.0.1 (Python / Qt 6) |
+| **Fuzzy Commander** | Dual-pane file manager — [`apps/fuzzy-commander`](apps/fuzzy-commander) | v1.0.3 (Python / Qt 6) |
 | **Fuzzy Deck Connect** | SSH / SFTP / FTP / VNC / RDP connection manager with encrypted vault — [`apps/fuzzy-deck-connect`](apps/fuzzy-deck-connect) | v1.7 (Swift / SwiftUI, macOS) |
 | **Fuzzy Hub** | Dashboard: launches the apps and passes files between them | Specified |
 | **Fuzzy Quick Audio Editor** | Quick audio editing, effects, VST3/AU/LV2/CLAP plugins, stem separation, light multitrack | Specified |
 | **Fuzzy VJing Player** | Live video mixing, cameras, BPM-synced effects, MIDI & Maschine control, DMX | Specified |
 | **Fuzzy Quick Video Editor** | Multitrack video editing, light GPU effects, transitions, LUTs, subtitles | Specified |
-| **Fuzzy John DAW Pulses** | Pattern- and pad-based DAW in the spirit of Maschine, driven by Maschine MK3 / Maschine+ | Specified |
 
 ## Platforms
 
@@ -42,13 +42,19 @@ Instead of one huge, complex application, Fuzzy Turtle is a family of small apps
 | Raspberry Pi 4 / Pi 400 | Best effort |
 | Windows | Later |
 
-## Hardware support (planned)
+## Hardware support
+
+Working in DAW Pulses:
 
 - Any **USB class-compliant** audio interface (Core Audio, ALSA, PipeWire)
-- **Native Instruments Maschine MK3 & Maschine+** (controller mode), driven directly over HID — pads, encoders, LEDs and both 480 × 272 colour screens, on macOS *and* Linux / Pi
-- USB and DIN **MIDI** controllers through a simple mapping bridge (Akai MPD, Novation Launchpad / Circuit, Ableton Push, Roland SP-404…)
+- **Native Instruments Maschine MK3 & Maschine+** (controller mode), driven directly over HID — pads, encoders, LEDs and both 480 × 272 colour screens
+- **MIDI** in and out, MIDI Clock
+
+Planned:
+
+- MIDI controller mappings shared by all the apps (Akai MPD, Novation Launchpad / Circuit, Ableton Push, Roland SP-404…)
 - Webcams, Pi cameras and USB HDMI capture devices
-- **Ableton Link** and **MIDI Clock** for tempo sync
+- **Ableton Link** for tempo sync
 
 ## Technology
 
@@ -56,43 +62,41 @@ Instead of one huge, complex application, Fuzzy Turtle is a family of small apps
 | --- | --- |
 | Language | C++20 (Python for prototyping) |
 | User interface | Qt 6 (Widgets + QML) |
-| Audio engine | JUCE (headless), Tracktion Engine (DAW) |
-| Video | FFmpeg, MLT Framework, GLSL shaders (`fuzzy-fx`) |
-| Analysis | aubio (tempo, onsets), libKeyFinder (key) |
-| Control | hidapi, RtMidi, OSC, Ableton Link |
+| Audio engine | Our own engine, written with JUCE |
+| Video (planned) | FFmpeg, MLT Framework, GLSL shaders (`fuzzy-fx`) |
+| Analysis (planned) | aubio (tempo, onsets), libKeyFinder (key) |
+| Control | hidapi, libusb, OSC; planned: Ableton Link |
 | Build | CMake, GitHub Actions |
 
-## Repository layout (planned)
+## Repository layout
 
 ```
 fuzzy-turtle/
-├── docs/            Specifications (project format, OSC protocol, app specs)
+├── docs/            User guides (drum kits, drum patterns)
 ├── libs/
-│   ├── fuzzy-core/     Hardware probe, .fuzzy project format, OSC, settings
-│   ├── fuzzy-ui/       Shared Qt theme and widgets
-│   ├── fuzzy-audio/    Audio engine, plugin host, audio effects
-│   ├── fuzzy-fx/       Video effects (GLSL shaders) and renderer
-│   └── fuzzy-control/  MIDI, HID, Maschine driver, controller mapping
+│   ├── fuzzy-core/     Shared headers; planned: project format, OSC, hardware probe
+│   ├── fuzzy-ui/       Planned: shared Qt theme and widgets
+│   ├── fuzzy-audio/    Planned: shared audio engine and effects
+│   ├── fuzzy-fx/       Planned: video effects (GLSL shaders)
+│   └── fuzzy-control/  Maschine MK3 / Maschine+: pads, lights, screens
 ├── apps/
-│   ├── hub/
+│   ├── daw-pulses/
 │   ├── fuzzy-audio-converter/
 │   ├── fuzzy-commander/
 │   ├── fuzzy-deck-connect/
-│   ├── audio-editor/
-│   ├── vjing-player/
-│   ├── video-editor/
-│   └── daw-pulses/
-└── prototypes/      Throw-away experiments (Maschine HID, Qt + JUCE, Pi shaders)
+│   ├── hub/                  (planned)
+│   ├── audio-editor/         (planned)
+│   ├── vjing-player/         (planned)
+│   └── video-editor/         (planned)
+└── prototypes/      DAW Pulses audio engine, Python Maschine driver, drum kits
 ```
 
 ## Roadmap
 
-1. **Foundation** — `.fuzzy` project format, OSC protocol, hardware probe, shared theme, first Hub
-2. **Fuzzy Quick Audio Editor** V1.0
-3. **Fuzzy Control** — Maschine MK3 / Maschine+ and MIDI bridge
-4. **Fuzzy VJing Player**
-5. **Fuzzy Quick Video Editor**
-6. **Fuzzy John DAW Pulses**
+1. **Fuzzy DAW Pulses** V1.0 — in progress
+2. **Foundation** — shared `.fuzzy` project format, OSC protocol, hardware probe, shared theme, first Hub
+3. **Fuzzy Quick Audio Editor**, **Fuzzy VJing Player**, **Fuzzy Quick Video Editor**
+4. **Raspberry Pi 5** — tested at the end of the project
 
 ## Licence
 
@@ -108,4 +112,4 @@ Ready-to-use builds and content packs (effects, LUTs, sample kits) will be avail
 
 ## Contributing
 
-The project is at a very early stage. Ideas, feedback and testing on Raspberry Pi are welcome — feel free to open an issue.
+Ideas, feedback and testing on Raspberry Pi are welcome — feel free to open an issue.

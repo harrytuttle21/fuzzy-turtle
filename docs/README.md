@@ -1,10 +1,8 @@
 # docs
 
-Specifications of the Fuzzy Turtle suite.
+User guides / *Guides d'utilisation* :
 
-- Common foundation (vision, architecture, licences)
-- `.fuzzy` project format and OSC protocol
-- One specification per app
 - [Make a drum kit by hand / Créer un kit de batterie](drum-kits.md)
+- [Drum patterns and MIDI / Rythmes `.fzdrum` et MIDI](drum-patterns.md)
 
-*Spécifications de la suite : socle commun, format .fuzzy et protocole OSC, un cahier des charges par app.*
+The specifications of the suite are kept outside this repository. / *Les cahiers des charges ne sont pas dans ce dépôt.*

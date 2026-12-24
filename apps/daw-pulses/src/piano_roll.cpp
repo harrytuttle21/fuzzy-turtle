@@ -82,20 +82,29 @@ seq::Cell PianoRollView::withNotes (seq::Cell base, const QList<int>& notes)
     bool shifted = shift != 0 && old.size() == notes.size();
     for (int i = 0; shifted && i < notes.size(); ++i)
         shifted = notes[i] - old[i] == shift;
+    const auto place = [&] (int i) { return shifted ? i : (int) old.indexOf (notes[i]); };
     const auto force = [&] (int i)                   // (sans limite : les ecarts restent justes)
     {
-        const int at = shifted ? i : (int) old.indexOf (notes[i]);
+        const int at = place (i);
         return base.velocity + (at > 0 ? base.gap[(size_t) at - 1] : 0);
+    };
+    const auto when = [&] (int i)                    // E2c : pareil pour le decalage fin
+    {
+        const int at = place (i);
+        return base.offset + (at > 0 ? base.late[(size_t) at - 1] : 0);
     };
     seq::Cell out = base;
     out.note = notes[0];
     out.velocity = seq::Cell::limited (force (0));
+    out.offset = seq::Cell::inRow (when (0));
     out.extra.fill (-1);
     out.gap.fill (0);
+    out.late.fill (0);
     for (int i = 1; i < notes.size() && i <= seq::kChordExtra; ++i)
     {
         out.extra[(size_t) i - 1] = notes[i];
         out.gap[(size_t) i - 1] = force (i) - out.velocity;
+        out.late[(size_t) i - 1] = when (i) - out.offset;
     }
     return out;
 }
@@ -165,7 +174,7 @@ bool PianoRollView::noteAt (const QPointF& p, int& row, int& pitch, bool& edge) 
         if (! notesOf (c).contains (y))
             continue;
         // RC5e1 : une note qui deborde du pattern s'attrape au bord qu'on voit (la fin du pattern)
-        const double x0 = xOfRow (r + c.offset / double (seq::kTiming)), x1 = xOfRow (std::min (r + c.length, pat.length));
+        const double x0 = xOfRow (r + c.offsetOf (y) / double (seq::kTiming)), x1 = xOfRow (std::min (r + c.length, pat.length));
         if (p.x() >= x0 && p.x() <= x1)
         {
             row = r;
@@ -188,8 +197,8 @@ void PianoRollView::removeNote (int row, int pitch)
 QRectF PianoRollView::noteBox (int r, const seq::Cell& c, int pitch) const
 {
     const double cw = colWidth();
-    return QRectF (xOfRow (r + c.offset / double (seq::kTiming)) + 1, yOfPitch (pitch) + 1,
-                   std::max (4.0, c.length * cw - c.offset / double (seq::kTiming) * cw - 2), rowPx - 2);
+    const double late = c.offsetOf (pitch) / double (seq::kTiming);
+    return QRectF (xOfRow (r + late) + 1, yOfPitch (pitch) + 1, std::max (4.0, (c.length - late) * cw - 2), rowPx - 2);
 }
 
 QList<QPoint> PianoRollView::selection() const
@@ -272,11 +281,11 @@ bool PianoRollView::moveNotes (const QList<int>& keys, int dr, int dp, bool copy
         const int r = k / 128, p = k % 128;
         N n { r, p, pat.rows[(size_t) r][(size_t) t] };
         if (free)                                    // V6q : hors grille
-            freePlace (r, n.from.offset, ticks, n.toRow, n.toOffset);
+            freePlace (r, n.from.offsetOf (p), ticks, n.toRow, n.toOffset);
         else
         {
             n.toRow = r + dr;
-            n.toOffset = dr == 0 ? n.from.offset : 0;
+            n.toOffset = dr == 0 ? n.from.offsetOf (p) : 0;
         }
         if (n.toRow < 0 || n.toRow >= pat.length || p + dp < 0 || p + dp > 127)
             return false;
@@ -298,22 +307,18 @@ bool PianoRollView::moveNotes (const QList<int>& keys, int dr, int dp, bool copy
         QList<int> notes = notesOf (to);
         if (to.empty())
             to = { n.pitch + dp, n.from.velocityOf (n.pitch), n.from.length, n.toOffset };
-        else if (free && notes.isEmpty())
-            to.offset = n.toOffset;
         const bool added = ! notes.contains (n.pitch + dp) && notes.size() <= seq::kChordExtra;
         if (added)
             notes << n.pitch + dp;
         to = withNotes (to, notes);
         if (added)
             to.setVelocityOf (n.pitch + dp, n.from.velocityOf (n.pitch));   // E2
+        if (added && (free || dr == 0))
+            to.setOffsetOf (n.pitch + dp, n.toOffset);                       // E2c
         placed.insert (key (n.toRow, n.pitch + dp));
     }
-    auto same = [] (const seq::Cell& a, const seq::Cell& b)
-    {
-        return a.note == b.note && a.extra == b.extra && a.gap == b.gap && a.velocity == b.velocity && a.length == b.length && a.offset == b.offset;
-    };
     for (int r = 0; r < pat.length; ++r)
-        if (! same (pat.rows[(size_t) r][(size_t) t], before.rows[(size_t) r][(size_t) t]))
+        if (pat.rows[(size_t) r][(size_t) t] != before.rows[(size_t) r][(size_t) t])
             sequencer.setCell (state.group, r, t, pat.rows[(size_t) r][(size_t) t]);
     if (! sel.isEmpty())
         sel = placed;                                // la selection suit les notes
@@ -410,8 +415,8 @@ void PianoRollView::paintEvent (QPaintEvent* e)
         {
             const bool dragged = drag != Drag::None && moved && r == dragRow && pitch == dragPitch;
             const int length = dragged && drag == Drag::Resize ? newLength : c.length;
-            QRectF box (xOfRow (r + c.offset / double (seq::kTiming)) + 1, yOfPitch (pitch) + 1,
-                        std::max (4.0, length * cw - c.offset / double (seq::kTiming) * cw - 2), rowPx - 2);
+            const double late = c.offsetOf (pitch) / double (seq::kTiming);
+            QRectF box (xOfRow (r + late) + 1, yOfPitch (pitch) + 1, std::max (4.0, (length - late) * cw - 2), rowPx - 2);
             QColor fill = color;
             fill.setAlphaF (0.4 + 0.6 * c.velocityOf (pitch) / 127.0);   // plus vif = plus fort
             if (dragged && drag == Drag::Move)
@@ -440,7 +445,7 @@ void PianoRollView::paintEvent (QPaintEvent* e)
         for (int k : keys)
         {
             const seq::Cell& c = pat.rows[(size_t) (k / 128)][(size_t) track()];
-            const double at = freeMove ? k / 128 + (c.offset + moveTicks) / double (seq::kTiming)   // V6q : hors grille
+            const double at = freeMove ? k / 128 + (c.offsetOf (k % 128) + moveTicks) / double (seq::kTiming)   // V6q : hors grille
                                        : k / 128 + dr;
             g.drawRect (QRectF (xOfRow (at) + 1, yOfPitch (k % 128 + dp) + 1, std::max (4.0, c.length * cw - 2), rowPx - 2));
         }
@@ -472,7 +477,7 @@ void PianoRollView::paintEvent (QPaintEvent* e)
         const double x = xOfRow (std::fmod (playPos, (double) std::max (1, pat.length)));
         g.fillRect (QRectF (x - 1, kHeader, 2, notesBottom() - kHeader), QColor (255, 255, 255, 170));
     }
-    // Barres de velocite (une par case : la 1re note d'un accord, les autres gardent leur ecart) ; tirer = regler ou dessiner
+    // Barres de velocite (E2c : une par note, celles d'un accord cote a cote) ; tirer = regler ou dessiner
     if (laneH() > 0)
     {
         g.setClipping (false);
@@ -486,18 +491,11 @@ void PianoRollView::paintEvent (QPaintEvent* e)
         g.setFont (lf);
         g.drawText (QRectF (0, top, kKeys - 4, laneH()), Qt::AlignCenter, "VEL");
         g.setClipRect (QRectF (kKeys, top, width() - kKeys, laneH()));
-        for (int r = 0; r < pat.length; ++r)
+        for (const LaneBar& b : laneBars (pat))
         {
-            const seq::Cell& c = pat.rows[(size_t) r][(size_t) track()];
-            if (c.empty())
-                continue;
-            bool chosen = false;
-            for (int pitch : notesOf (c))
-                chosen |= sel.contains (key (r, pitch));
-            const double x = xOfRow (r + c.offset / double (seq::kTiming));
-            const double h = (laneH() - 8) * c.velocity / 127.0;
-            const double w = std::clamp (cw * 0.5, 3.0, 10.0);
-            g.fillRect (QRectF (x + 1, top + laneH() - 3 - h, w, h), chosen ? QColor (252, 140, 40) : color);
+            const bool chosen = std::any_of (b.pitches.begin(), b.pitches.end(), [&] (int pitch) { return sel.contains (key (b.row, pitch)); });
+            const double h = (laneH() - 8) * b.velocity / 127.0;
+            g.fillRect (QRectF (b.x, top + laneH() - 3 - h, b.w, h), chosen ? QColor (252, 140, 40) : color);
         }
         if (laneWide && laneLine.size() > 1)         // E2b : le trait qu'on dessine
         {
@@ -518,40 +516,119 @@ double PianoRollView::laneValue (double y) const
     return std::clamp ((height() - 3 - y) / (laneH() - 8) * 127.0, 1.0, 127.0);
 }
 
-void PianoRollView::setVelocityAt (const QPointF& p)
+QList<int> PianoRollView::laneNotes (int row, const seq::Cell& c) const
+{
+    QList<int> all = notesOf (c), chosen;
+    for (int pitch : all)
+        if (sel.contains (key (row, pitch)))
+            chosen << pitch;
+    if (! chosen.isEmpty())
+        all = chosen;
+    std::sort (all.begin(), all.end());
+    return all;
+}
+
+int PianoRollView::loudest (const seq::Cell& c, const QList<int>& pitches)
+{
+    int best = 0;
+    for (int pitch : pitches)
+        best = std::max (best, c.velocityOf (pitch));
+    return best;
+}
+
+QList<PianoRollView::LaneBar> PianoRollView::laneBars (const seq::Pattern& pat) const
+{
+    QList<LaneBar> out;
+    const double cw = colWidth(), alone = std::clamp (cw * 0.5, 3.0, 10.0);
+    const int first = std::max (0, firstRowShown - 1), last = std::min (pat.length - 1, firstRowShown + visibleRows());
+    for (int r = first; r <= last; ++r)
+    {
+        const seq::Cell& c = pat.rows[(size_t) r][(size_t) track()];
+        if (c.empty())
+            continue;
+        const QList<int> notes = laneNotes (r, c);
+        const double slot = std::min (11.0, (cw - 3) / notes.size());
+        if (notes.size() == 1 || slot < 4)           // une note, ou pas la place : une seule barre
+        {
+            const int at = notes.size() == 1 ? c.offsetOf (notes[0]) : c.offsetOf (c.note);
+            out << LaneBar { r, notes, xOfRow (r + at / double (seq::kTiming)) + 1, alone, loudest (c, notes) };
+            continue;
+        }
+        const double x = xOfRow (r + c.offsetOf (c.note) / double (seq::kTiming)) + 1;
+        for (int i = 0; i < notes.size(); ++i)
+            out << LaneBar { r, { notes[i] }, x + i * slot, slot - 1, c.velocityOf (notes[i]) };
+    }
+    return out;
+}
+
+seq::Cell PianoRollView::raised (seq::Cell c, const QList<int>& pitches, int by)
+{
+    if (pitches.size() < c.chordSize())
+    {
+        for (int pitch : pitches)
+            c.setVelocityOf (pitch, c.velocityOf (pitch) + by);
+        return c;
+    }
+    const int first = c.velocity + by;               // tout l'accord : les ecarts restent, meme au bout de l'echelle
+    c.velocity = seq::Cell::limited (first);
+    for (size_t i = 0; i < c.extra.size(); ++i)
+        if (c.extra[i] >= 0)
+            c.gap[i] += first - c.velocity;
+    return c;
+}
+
+void PianoRollView::setVelocityAt (const QPointF& p, bool whole)
 {
     // V6q : la barre attrapee au clic, pas celle de la ligne
     const seq::Pattern pat = sequencer.pattern (state.group);
-    if (laneRow < 0 || laneRow >= pat.length || pat.rows[(size_t) laneRow][(size_t) track()].empty())
+    if (laneBar.row < 0 || laneBar.row >= pat.length)
+        return;
+    const auto before = [&] (int row) { return laneBefore.value (row, pat.rows[(size_t) row][(size_t) track()]); };
+    const seq::Cell cell = before (laneBar.row);
+    if (cell.empty())
         return;
     const int v = (int) std::lround (laneValue (p.y()));
-    QHash<int, int> wanted { { laneRow, v } };
-    // Barre d'une note choisie : toutes les notes choisies prennent cette velocite
-    bool inSel = false;
-    for (int pitch : notesOf (pat.rows[(size_t) laneRow][(size_t) track()]))
-        inSel |= sel.contains (key (laneRow, pitch));
-    if (inSel)
+    // Option : tout l'accord ; barre d'une note choisie : toutes les notes choisies prennent cette velocite (les notes choisies
+    // d'un meme accord gardent leurs ecarts)
+    QList<int> notes = whole ? notesOf (cell) : laneBar.pitches;
+    QHash<int, seq::Cell> wanted;
+    if (! whole && std::any_of (laneBar.pitches.begin(), laneBar.pitches.end(), [&] (int n) { return sel.contains (key (laneBar.row, n)); }))
+    {
+        notes = laneNotes (laneBar.row, cell);
         for (int k : sel)
-            wanted.insert (k / 128, v);
+            if (const int row = k / 128; row != laneBar.row && row < pat.length && ! wanted.contains (row))
+                if (const seq::Cell c = before (row); ! c.empty())
+                {
+                    const QList<int> theirs = laneNotes (row, c);
+                    wanted.insert (row, raised (c, theirs, v - loudest (c, theirs)));
+                }
+    }
+    wanted.insert (laneBar.row, raised (cell, notes, v - loudest (cell, laneBar.pitches)));
     applyLane (wanted);
+    if (cell.chordSize() > 1)                        // quelle note de l'accord ?
+    {
+        QStringList names;
+        for (int n : laneBar.pitches)
+            names << session::noteName (n);
+        QToolTip::showText (mapToGlobal (p.toPoint()), QString ("%1 : %2").arg (whole ? tr ("Chord") : names.join (' ')).arg (v), this);
+    }
 }
 
-void PianoRollView::applyLane (const QHash<int, int>& wanted)
+void PianoRollView::applyLane (const QHash<int, seq::Cell>& wanted)
 {
     const seq::Pattern pat = sequencer.pattern (state.group);
-    const auto set = [&] (int row, int v)
+    const auto set = [&] (int row, const seq::Cell& to)
     {
         if (row < 0 || row >= pat.length)
             return;
-        seq::Cell c = pat.rows[(size_t) row][(size_t) track()];
-        if (c.empty() || c.velocity == v)
+        const seq::Cell& c = pat.rows[(size_t) row][(size_t) track()];
+        if (c.empty() || c == to)
             return;
         if (! std::exchange (laneTold, true))
             emit aboutToEdit();
         if (! laneBefore.contains (row))
-            laneBefore.insert (row, c.velocity);
-        c.velocity = v;                              // E2 : un accord garde ses ecarts
-        sequencer.setCell (state.group, row, track(), c);
+            laneBefore.insert (row, c);
+        sequencer.setCell (state.group, row, track(), to);
     };
     const auto touched = laneBefore;
     for (auto it = touched.cbegin(); it != touched.cend(); ++it)
@@ -562,13 +639,14 @@ void PianoRollView::applyLane (const QHash<int, int>& wanted)
     update();
 }
 
-void PianoRollView::drawLane (const QPointF& p, bool straight)
+void PianoRollView::drawLane (const QPointF& p, bool straight, bool whole)
 {
     if (! laneWide)
     {
         // Presque tout droit vers le haut ou le bas : une seule barre, comme avant
-        if (std::abs (p.x() - laneStart.x()) < std::clamp (colWidth() * 0.5, 8.0, 24.0))
-            return setVelocityAt (p);
+        // (E2c : Option : on regle un accord, jamais de trait)
+        if (whole || std::abs (p.x() - laneStart.x()) < std::clamp (colWidth() * 0.5, 8.0, 24.0))
+            return setVelocityAt (p, whole);
         laneWide = true;
         laneLast = laneStart;
     }
@@ -588,18 +666,26 @@ void PianoRollView::drawLane (const QPointF& p, bool straight)
         line (laneLast, p);
     laneLast = p;
     const seq::Pattern pat = sequencer.pattern (state.group);
-    QSet<int> only;                                  // plusieurs notes choisies : elles seules
-    for (int k : sel)
-        only.insert (k / 128);
-    const double w = std::clamp (colWidth() * 0.5, 3.0, 10.0);
-    QHash<int, int> wanted;
-    for (int r = 0; r < pat.length; ++r)
+    // Plusieurs notes choisies : elles seules. Un accord suit le trait par sa note la plus forte et garde ses ecarts (choix A)
+    struct Span { double from, to; QList<int> notes; };
+    QMap<int, Span> spans;
+    for (const LaneBar& b : laneBars (pat))
     {
-        const seq::Cell& c = pat.rows[(size_t) r][(size_t) track()];
-        const double x = xOfRow (r + c.offset / double (seq::kTiming)) + 1 + w / 2;
-        if (! c.empty() && (only.size() < 2 || only.contains (r)) && x + w / 2 >= laneLine.firstKey() && x - w / 2 <= laneLine.lastKey())
-            wanted.insert (r, std::clamp ((int) std::lround (laneAt (x)), 1, 127));
+        const bool chosen = std::any_of (b.pitches.begin(), b.pitches.end(), [&] (int n) { return sel.contains (key (b.row, n)); });
+        if (sel.size() > 1 && ! chosen)
+            continue;
+        Span& s = spans.contains (b.row) ? spans[b.row] : *spans.insert (b.row, { b.x, b.x, {} });
+        s.to = b.x + b.w;
+        s.notes << b.pitches;
     }
+    QHash<int, seq::Cell> wanted;
+    for (auto it = spans.cbegin(); it != spans.cend(); ++it)
+        if (it->to >= laneLine.firstKey() && it->from <= laneLine.lastKey())
+        {
+            const seq::Cell c = laneBefore.value (it.key(), pat.rows[(size_t) it.key()][(size_t) track()]);
+            const int v = std::clamp ((int) std::lround (laneAt ((it->from + it->to) / 2)), 1, 127);
+            wanted.insert (it.key(), raised (c, it->notes, v - loudest (c, it->notes)));
+        }
     applyLane (wanted);
 }
 
@@ -655,16 +741,16 @@ void PianoRollView::mousePressEvent (QMouseEvent* e)
     moved = false;
     if (laneH() > 0 && p.y() >= notesBottom())       // barres de velocite
     {
-        laneRow = -1;
+        laneBar = {};
         if (locked || p.x() < kKeys)                 // lot 4 : cadenas ferme
             return;
-        laneRow = laneRowAt (p.x());                 // V6q : la barre sous la souris, gardee pendant le glisser (-1 : a cote)
+        laneBar = laneBarAt (p.x());                 // V6q : la barre sous la souris, gardee pendant le glisser (-1 : a cote)
         laneDrag = true;                             // E2b : on peut commencer un trait a cote d'une barre
         laneWide = laneTold = false;
         laneStart = laneLast = p;
         laneLine.clear();
         laneBefore.clear();
-        setVelocityAt (p);
+        setVelocityAt (p, e->modifiers() & Qt::AltModifier);
         return;
     }
     int row = 0, pitch = 0;
@@ -750,7 +836,7 @@ void PianoRollView::mouseMoveEvent (QMouseEvent* e)
     const QPointF p = e->position();
     if (laneDrag)
     {
-        drawLane (p, e->modifiers() & Qt::ShiftModifier);
+        drawLane (p, e->modifiers() & Qt::ShiftModifier, e->modifiers() & Qt::AltModifier);
         return;
     }
     if (banding && pendingNote && (p - pressPos).manhattanLength() < 5)
@@ -801,7 +887,7 @@ void PianoRollView::mouseMoveEvent (QMouseEvent* e)
         {
             const seq::Cell c = sequencer.pattern (state.group).rows[(size_t) dragRow][(size_t) track()];
             int nr = 0, no = 0;
-            freePlace (dragRow, c.offset, moveTicks, nr, no);
+            freePlace (dragRow, c.offsetOf (dragPitch), moveTicks, nr, no);
             targetRow = std::clamp (nr, 0, length - 1);
         }
         setCursor (e->modifiers() & Qt::AltModifier ? Qt::DragCopyCursor : Qt::ClosedHandCursor);
@@ -823,7 +909,8 @@ void PianoRollView::mouseReleaseEvent (QMouseEvent* e)
     if (laneDrag)
     {
         laneDrag = laneWide = false;
-        laneRow = -1;
+        laneBar = {};
+        QToolTip::hideText();
         laneLine.clear();
         laneBefore.clear();
         update();
@@ -900,13 +987,15 @@ void PianoRollView::mouseReleaseEvent (QMouseEvent* e)
         seq::Cell to = sequencer.pattern (state.group).rows[(size_t) targetRow][(size_t) track()];
         QList<int> notes = notesOf (to);
         if (to.empty())
-            to = { targetPitch, from.velocityOf (dragPitch), from.length, targetRow == dragRow ? from.offset : 0 };
+            to = { targetPitch, from.velocityOf (dragPitch), from.length, targetRow == dragRow ? from.offsetOf (dragPitch) : 0 };
         const bool added = ! notes.contains (targetPitch) && notes.size() <= seq::kChordExtra;
         if (added)
             notes << targetPitch;
         to = withNotes (to, notes);
         if (added)
             to.setVelocityOf (targetPitch, from.velocityOf (dragPitch));   // E2
+        if (added && targetRow == dragRow)
+            to.setOffsetOf (targetPitch, from.offsetOf (dragPitch));       // E2c
         sequencer.setCell (state.group, targetRow, track(), to);
         emit edited();
     }
@@ -998,24 +1087,17 @@ void PianoRollView::dropEvent (QDropEvent* e)
 
 // V6q : la barre de velocite dessinee sous la souris (les notes jouees en avance ou en retard ont
 // leur barre decalee : la ligne cliquee ne suffit pas)
-int PianoRollView::laneRowAt (double x) const
+PianoRollView::LaneBar PianoRollView::laneBarAt (double x) const
 {
-    const seq::Pattern pat = sequencer.pattern (state.group);
-    const double cw = colWidth();
-    const double w = std::clamp (cw * 0.5, 3.0, 10.0);
-    int best = -1;
-    double bestDist = std::max (cw * 0.6, 6.0);       // assez pres d'une barre
-    for (int r = 0; r < pat.length; ++r)
+    LaneBar best;
+    double bestDist = std::max (colWidth() * 0.6, 6.0);   // assez pres d'une barre
+    for (const LaneBar& b : laneBars (sequencer.pattern (state.group)))
     {
-        const seq::Cell& c = pat.rows[(size_t) r][(size_t) track()];
-        if (c.empty())
-            continue;
-        const double left = xOfRow (r + c.offset / double (seq::kTiming)) + 1;
-        const double d = x < left ? left - x : x > left + w ? x - (left + w) : 0.0;
+        const double d = x < b.x ? b.x - x : x > b.x + b.w ? x - (b.x + b.w) : 0.0;
         if (d < bestDist || (d == 0.0 && bestDist == 0.0))
         {
             bestDist = d;
-            best = r;
+            best = b;
         }
     }
     return best;

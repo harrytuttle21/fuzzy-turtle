@@ -37,6 +37,14 @@ QString MainWindow::howToText() const
         "<li>The <b>Chords</b> menu of the Keyboard tab sets the computer keys; its last line, <b>Pads and Maschine</b>, sets the pads. "
         "Root and Scale stay the same for both.</li></ul>"
 
+        "<h3>Velocity of the notes, and a less mechanical pattern (Piano Roll)</h3>"
+        "<ul><li>In the <b>VEL</b> strip, each note has its bar; the notes of a chord are side by side, from the lowest to the highest. "
+        "Drag one bar up or down. <b>Option + drag</b>: the whole chord.</li>"
+        "<li>Select notes first to see and change only their bars. Zoom in if a chord shows only one bar.</li>"
+        "<li><b>Drag sideways</b> to draw the velocities (Shift: a straight line). A chord keeps its differences.</li>"
+        "<li><b>Humanize</b> changes the velocity and the timing of the selected notes (or of all the notes of the sound) at random. "
+        "<b>Quantize</b> puts the timing back on the grid.</li></ul>"
+
         "<h3>Use a plugin again after a crash</h3>"
         "<p><b>⚠ Window crashed</b>: in <b>Settings &gt; Plugins &gt; Manager</b>, check the plugin again. "
         "When you open its window, choose <b>Open and forget the warning</b>.</p>"

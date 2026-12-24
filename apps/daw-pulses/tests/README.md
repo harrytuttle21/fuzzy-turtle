@@ -1,34 +1,41 @@
 # Tests de Fuzzy DAW Pulses
 
-Des petits programmes qui ouvrent la vraie fenêtre de l'appli **sans écran**, **sans Maschine** et
-**sans moteur audio**. Un « faux moteur » écoute le port OSC du moteur (57390) et compte ce que
-l'appli lui envoie (notes, panic, mute…).
+Des petits programmes qui ouvrent la vraie fenêtre de l'appli, **sans écran**, **sans Maschine** et **sans moteur audio**.
+Un faux moteur écoute le port 57390 et note ce que l'appli lui envoie.
 
 ## Lancer
 
-Depuis la racine du dépôt (le moteur audio et l'appli doivent être **arrêtés**, ils prennent le port 57390) :
+**Quitter d'abord l'appli** : elle prend le même port. Ne jamais lancer deux fois `run.sh` en même temps.
 
 ```
-apps/daw-pulses/tests/run.sh          # compile puis lance tous les tests
-apps/daw-pulses/tests/run.sh arp      # seulement ceux dont le nom contient « arp »
+apps/daw-pulses/tests/run.sh          # tous les tests
+apps/daw-pulses/tests/run.sh drums    # seulement ceux dont le nom contient « drums »
 ```
 
-Le résultat de chaque test est dans `tests/build/<nom>.txt` ; les images (fenêtre, écrans de la
-Maschine) dans `tests/build/*.png`. Le dossier `build/` n'est pas suivi par git.
+Résultats : `tests/build/<nom>.txt` ; images de la fenêtre et des écrans de la Maschine : `tests/build/*.png`
+(dossier non suivi par git).
 
-Tests du pilote Maschine : `python3 prototypes/maschine-hid/tests/test_driver.py`.
-
-## Les tests
-
-| Fichier | Ce qu'il vérifie |
-|---|---|
-| `smoke_test.cpp` | la fenêtre s'ouvre, un pad joue une note, Shift + MUTE envoie panic |
-| `arp_test.cpp` | Arp par son (V6s), Randomize et ordre des onglets (V6s2), vitesse 1/2 et vitesses par nom (V6s3), Shift + MUTE, copier / coller, Export / Import Group (V6s4) |
-| `maschine_arp_test.cpp` | page ARP sur la Maschine : Shift + NOTE REPEAT, ARP ON, STEPS, RANDOM, HOLD (images des écrans) |
-| `minw_test.cpp` | largeur minimale de la fenêtre (1 332 px au 05/12) + image de la fenêtre |
+Pilote Python : `python3 prototypes/maschine-hid/tests/test_driver.py`.
+Moteur : configurer `prototypes/pad-sound` avec `-DFUZZY_ENGINE_TESTS=ON`.
 
 ## Écrire un test
 
-Un fichier `quelquechose_test.cpp` dans ce dossier devient un programme (rien à ajouter ailleurs).
-Les aides communes sont dans `harness.h` : `makeWindow()`, `FakeEngine`, `pad()`, `press()`,
-`shift()`, `screens()`, `pickInNextMenu()`, `answerNextBox()`, `typeInNextNameBox()`, `topTabs()`.
+Un fichier `quelquechose_test.cpp` dans ce dossier devient un programme ; rien à ajouter ailleurs. Son en-tête dit ce
+qu'il vérifie. Le test d'une correction doit échouer sur l'ancien code.
+
+Aides de `harness.h` :
+
+| Besoin | Aide |
+|---|---|
+| Fenêtre, faux moteur | `makeWindow()`, `FakeEngine` (`only`, `hits`) |
+| Maschine | `press()`, `button()`, `shift()`, `screens()` ; vrai pad : `w.maschinePad (…)` |
+| Pad joué à l'écran | `pad()` |
+| Menus et boîtes | `pickInNextMenu()`, `readMenuAndPick()`, `answerNextBox()`, `typeInNextNameBox()` |
+| Résultat | `check()`, `section()`, `finish()` |
+
+Pièges :
+
+- une boîte de dialogue oubliée bloque le test (arrêt au bout de 5 min) ;
+- `newProject()` pose une question si le projet est modifié : appeler `markSaved()` avant ;
+- pour tourner les encodeurs, fermer d'abord Multi Audio : il les prend ;
+- `minw_test` vérifie la largeur minimale de la fenêtre : à relancer après un changement de la barre du haut.

@@ -53,13 +53,22 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
     std::lock_guard<std::mutex> g (lock);
     playedSongRow = -1;                              // V6h
     // Toutes les notes de la case (accord compris)
-    auto add = [&out, rowMs] (int grp, int t, const Cell& c, double delay)
+    // early : la case est celle de la ligne suivante : seulement ses notes en avance ; sinon celles a l'heure ou en retard
+    // (E2 : chaque note a sa force ; E2c : et son decalage, donc un accord peut etre a cheval sur les deux)
+    auto add = [&out, rowMs] (int grp, int t, const Cell& c, bool early)
     {
+        if (c.empty())
+            return;
         const int gate = (int) (rowMs * (c.length - 0.1));
-        out.push_back ({ grp, t, c.note, c.velocity, gate, delay });
+        const auto one = [&] (int n)
+        {
+            if (const int o = c.offsetOf (n); early == (o < 0))
+                out.push_back ({ grp, t, n, c.velocityOf (n), gate, (early ? 1.0 : 0.0) + o / double (kTiming) });
+        };
+        one (c.note);
         for (int n : c.extra)
             if (n >= 0)
-                out.push_back ({ grp, t, n, c.velocityOf (n), gate, delay });   // E2 : chacune la sienne
+                one (n);
     };
     // SONG allume (ou saut demande) pendant la lecture : on attend le debut de la mesure
     const bool waiting = songOn && songJump >= 0 && row % kRowsPerBar != 0;
@@ -134,12 +143,9 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
             }
             for (int t = 0; t < kTracks; ++t)
             {
-                if (const Cell& c = f.rows[(size_t) pos][(size_t) t]; ! c.empty() && c.offset >= 0)
-                    add (grp, t, c, c.offset / double (kTiming));
-                if (! after)
-                    continue;
-                if (const Cell& e = after->rows[(size_t) next][(size_t) t]; ! e.empty() && e.offset < 0)
-                    add (grp, t, e, 1.0 + e.offset / double (kTiming));
+                add (grp, t, f.rows[(size_t) pos][(size_t) t], false);
+                if (after)
+                    add (grp, t, after->rows[(size_t) next][(size_t) t], true);
             }
             if (last && --o.more < 0)
             {
@@ -155,12 +161,8 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
         const int r = local, next = (local + 1) % p.length;
         for (int t = 0; t < kTracks; ++t)
         {
-            const Cell& c = p.rows[(size_t) r][(size_t) t];        // a l'heure ou en retard
-            if (! c.empty() && c.offset >= 0)
-                add (grp, t, c, c.offset / double (kTiming));
-            const Cell& e = p.rows[(size_t) next][(size_t) t];     // ligne suivante, en avance
-            if (! e.empty() && e.offset < 0)
-                add (grp, t, e, 1.0 + e.offset / double (kTiming));
+            add (grp, t, p.rows[(size_t) r][(size_t) t], false);     // a l'heure ou en retard
+            add (grp, t, p.rows[(size_t) next][(size_t) t], true);   // ligne suivante, en avance
         }
     }
     if (songPlays && ++songRows >= songLen)          // entree finie : la suivante

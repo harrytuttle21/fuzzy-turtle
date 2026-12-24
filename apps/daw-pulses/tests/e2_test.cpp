@@ -1,5 +1,5 @@
 // E2 (24/12) : une velocite par note d'accord : lecture, projet, transposition, deplacement, copie, enregistrement (choix 3a),
-// barre VEL (choix 2a : les ecarts restent), molette sur une note, Humanize dans un accord.
+// barre VEL (une par note depuis l'E2c), molette sur une note, Humanize dans un accord.
 #include "harness.h"
 #include "midi_import.h"
 #include "note_dialog.h"
@@ -110,7 +110,7 @@ FT_TEST_MAIN ("e2_test", {
     mouse (r, QEvent::MouseButtonPress, { x, y0 - (r->laneH() - 8) * 50 / 127.0 }, Qt::LeftButton);
     mouse (r, QEvent::MouseButtonRelease, { x, y0 - (r->laneH() - 8) * 50 / 127.0 }, Qt::NoButton);
     const int low = cell().velocity;
-    ft::check (std::abs (low - 50) <= 2 && vels (cell()) == QList<int> ({ low, low - 20, low + 20 }), "barre baissee : " + text (vels (cell())) + " (2a)");
+    ft::check (std::abs (low - 50) <= 2 && vels (cell()) == QList<int> ({ low, 80, 120 }), "E2c : la barre du C4 seule : " + text (vels (cell())));
     sq.setCell (0, 0, t, chord());
     const QPointF e4 (r->xOfRow (1), r->yOfPitch (64) + r->rowPx / 2.0);
     QWheelEvent wheel (e4, r->mapToGlobal (e4), {}, { 0, 120 }, Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
