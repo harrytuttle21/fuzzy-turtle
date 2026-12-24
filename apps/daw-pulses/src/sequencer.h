@@ -245,7 +245,7 @@ public:
     // Renvoie l'adresse de la case ecrite (pour lui donner sa duree au relachement).
     struct Written { int group = -1, row = -1, track = -1; };
     // merge : ajouter a l'accord de la case. held (E2) : cases des touches encore tenues ; la meme case : c'est un accord joue
-    // a plusieurs touches (avant : chaque note effacait la precedente)
+    // a plusieurs touches (avant : chaque note effacait la precedente) ; E2d : chacune garde sa force et son moment
     Written record (int group, int track, int note, int velocity, double rowPos, bool merge = false, const std::vector<Written>& held = {});
     void setLength (const Written& w, double rows);       // duree, au relachement
 

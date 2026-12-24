@@ -43,7 +43,8 @@ QString MainWindow::howToText() const
         "<li>Select notes first to see and change only their bars. Zoom in if a chord shows only one bar.</li>"
         "<li><b>Drag sideways</b> to draw the velocities (Shift: a straight line). A chord keeps its differences.</li>"
         "<li><b>Humanize</b> changes the velocity and the timing of the selected notes (or of all the notes of the sound) at random. "
-        "<b>Quantize</b> puts the timing back on the grid.</li></ul>"
+        "<b>Quantize</b> puts the timing back on the grid.</li>"
+        "<li>A chord recorded with several keys keeps the exact moment of each finger; Quantize makes it straight.</li></ul>"
 
         "<h3>Use a plugin again after a crash</h3>"
         "<p><b>⚠ Window crashed</b>: in <b>Settings &gt; Plugins &gt; Manager</b>, check the plugin again. "

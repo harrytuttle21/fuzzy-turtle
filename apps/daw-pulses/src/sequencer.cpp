@@ -519,6 +519,7 @@ Sequencer::Written Sequencer::record (int group, int track, int note, int veloci
     }
     row = ((row % p.length) + p.length) % p.length;
     Cell& c = p.rows[(size_t) row][(size_t) track];
+    const bool oneKey = merge;                       // accord d'une seule touche (Chords, Arp) : toutes ses notes ensemble
     for (const Written& w : held)
         merge |= w.group == group && w.row == row && w.track == track;
     if (merge && ! c.empty())                        // accord joue : les notes vont dans la meme case
@@ -533,6 +534,8 @@ Sequencer::Written Sequencer::record (int group, int track, int note, int veloci
             {
                 e = note;
                 c.setVelocityOf (note, velocity);    // E2 (choix 3a) : la force jouee
+                if (! oneKey)
+                    c.setOffsetOf (note, offset);    // E2d (choix 1a) : a plusieurs touches, le moment de chaque doigt
                 break;
             }
         }

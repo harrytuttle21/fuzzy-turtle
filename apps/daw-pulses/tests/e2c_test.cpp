@@ -234,4 +234,24 @@ FT_TEST_MAIN ("e2c_test", {
     int left = 0;
     for (int k = 0; k < 16; ++k) left += cell (k).anyOffset() != 0;
     ft::check (left == 0, "Shift + pad 5 en mode PATTERN : tout droit");
+
+    ft::section ("10. Enregistrer un accord : le moment de chaque doigt (E2d, choix 1a)");
+    clear();
+    const auto a = sq.record (0, t, 60, 100, 2.0);
+    const auto b = sq.record (0, t, 64, 100, 2.125, false, { a });
+    sq.record (0, t, 67, 100, 2.25, false, { a, b });
+    ft::check (lates (cell (2)) == QList<int> ({ 0, 3, 6 }), "trois doigts, trois moments : " + text (lates (cell (2))));
+    now.clear();
+    for (const auto& h : sq.hitsForRow (2, 100)) if (h.group == 0) now[h.note] = h.delayRows;
+    ft::check (now == QMap<int, double> ({ { 60, 0.0 }, { 64, 0.125 }, { 67, 0.25 } }), "rejoue comme joue");
+    w->quantizeNotes (1.0, true);
+    ft::check (cell (2).anyOffset() == 0 && cell (2).chordSize() == 3, "Quantize : l'accord est droit");
+    clear();
+    sq.record (0, t, 60, 100, 2.125);
+    sq.record (0, t, 64, 100, 2.17, true);
+    ft::check (lates (cell (2)) == QList<int> ({ 3, 3 }), "accord d'une seule touche (Chords) : ses notes restent ensemble");
+    clear();
+    const auto ahd = sq.record (0, t, 60, 100, 1.875);
+    sq.record (0, t, 64, 100, 2.125, false, { ahd });
+    ft::check (lates (cell (2)) == QList<int> ({ -3, 3 }), "un doigt en avance, l'autre en retard : le meme accord");
 })
