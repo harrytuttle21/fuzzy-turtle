@@ -187,6 +187,26 @@ public:
         out = lastState;
         return true;
     }
+    // P3e : la meme chose sans attendre (copie automatique) : copySoon(), puis takeCopy() a chaque tour. La reponse arrive
+    // par justCrashed() ou pendant une autre question ; les reglages sont alors dans lastSettings()
+    bool copySoon()
+    {
+        if (! ready.load() || copyId != 0 || ! channel.send (fzproc::Save, ++lastId))
+            return false;
+        copyId = lastId;
+        copyAt = fzproc::nowMs();
+        return true;
+    }
+    bool takeCopy (bool& ok)
+    {
+        ok = std::exchange (copied, false);
+        if (! ok && (copyId == 0 || (ready.load() && fzproc::nowMs() - copyAt < saveMs)))
+            return false;
+        copyId = 0;
+        return true;
+    }
+    const juce::MemoryBlock& lastSettings() const { return lastState; }
+    bool windowOpen() const { return ready.load() && region.data->editorOpen.load(); }
     void rememberState (const juce::MemoryBlock& state) { lastState = state; }   // ceux du fichier ouvert
 
     void prepareToPlay (double sampleRate, int) override
@@ -329,6 +349,12 @@ private:
         lazy = false;                                // il donne des nouvelles : on peut de nouveau l'attendre
         if (p.type == fzproc::Touched)
             touched = juce::MemoryInputStream (p.data, false).readInt();
+        if (p.type == fzproc::Save && p.id == copyId && copyId != 0)   // P3e
+        {
+            lastState = p.data;
+            copyId = 0;
+            copied = true;
+        }
     }
     // P3d : un bloc demande et toujours pas de reponse. Regarde a chaque tour de la boucle principale ; si elle a ete
     // occupee ailleurs (plus d'une seconde sans regarder), le compte repart de zero
@@ -340,7 +366,7 @@ private:
             movedAt = now;
         lastReply = answered;
         lastLook = now;
-        return now - movedAt > (region.data->editorOpen.load() ? std::max (hangMs, hangOpenMs) : hangMs);
+        return now - movedAt > (region.data->editorOpen.load() || copyId != 0 ? std::max (hangMs, hangOpenMs) : hangMs);
     }
     bool wait (std::uint32_t type, std::uint32_t id, fzproc::Packet& out, int ms)
     {
@@ -402,6 +428,9 @@ private:
     bool lazy = false, stopped = false;
     double startedAt = 0, movedAt = 0, lastLook = 0; // P3d
     std::uint32_t lastReply = 0;
+    std::uint32_t copyId = 0;                        // P3e : copie demandee, pas encore recue
+    double copyAt = 0;
+    bool copied = false;
     std::uint32_t lastId = 0;
     juce::MemoryBlock lastState;
     bool asked = false, silent = true;               // fil audio

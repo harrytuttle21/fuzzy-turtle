@@ -47,6 +47,7 @@ void MainWindow::newProject()
     if (! maybeSave())
         return;
     transport->stop();
+    forgetAllCopies();                               // P3e
     loopsBeforeProject();                            // V6y11
     project.reset();
     sequencer.reset();                               // patterns, scenes : tout repart de zero
@@ -171,6 +172,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
         return false;
     }
     transport->stop();
+    forgetAllCopies();                               // P3e : ce projet repart de ses fichiers
     loopsBeforeProject();                            // V6y11 : couper les boucles, ou les garder
     project = loaded;
     int bpm = 120;

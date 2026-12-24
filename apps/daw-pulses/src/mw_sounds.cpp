@@ -200,7 +200,7 @@ void MainWindow::syncSamples (bool all)
             const bool reload = all || sentSamples[i] != sendKey;
             if (reload)
             {
-                engine->setSample (g, s, send, defaultNote (s), maxSec);
+                engine->setSample (g, s, openFileOf (send), defaultNote (s), maxSec);   // P3e : la copie des reglages d'un plugin, si elle est plus recente
                 sentSamples[i] = sendKey;
             }
             // P2 : bouton Sync d'un plugin (un plugin tout juste charge suit le tempo)
@@ -945,8 +945,10 @@ void MainWindow::refreshFxFiles (const std::vector<int>& chains)
     QTimer timeout;
     timeout.setSingleShot (true);
     connect (&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
-    auto conn = connect (engine, &EngineLink::fxSaved, &loop, [&] (int, int, const QString& file, bool)
+    auto conn = connect (engine, &EngineLink::fxSaved, &loop, [&] (int, int, const QString& file, bool ok)
     {
+        if (ok && waiting.contains (file))
+            forgetCopy (file);                       // P3e : son fichier est a jour
         waiting.remove (file);
         if (waiting.isEmpty())
             loop.quit();
@@ -982,8 +984,10 @@ void MainWindow::refreshPluginFiles (const std::vector<std::pair<int, int>>& pad
     QTimer timeout;
     timeout.setSingleShot (true);
     connect (&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
-    auto conn = connect (engine, &EngineLink::pluginSaved, &loop, [&] (int, int, const QString& file, bool)
+    auto conn = connect (engine, &EngineLink::pluginSaved, &loop, [&] (int, int, const QString& file, bool ok)
     {
+        if (ok && waiting.contains (file))
+            forgetCopy (file);                       // P3e : son fichier est a jour
         waiting.remove (file);
         if (waiting.isEmpty())
             loop.quit();
@@ -2249,6 +2253,11 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
 {
     // Chaque son plugin : son etat actuel dans NOM.fuzzy/plugins/A-05.fzplugin (le moteur l'ecrit)
     unsavedPlugins.clear();                          // RC4b2
+    QHash<int, QString> before;                      // P3e : les copies automatiques ne servent plus
+    for (int key : pluginKeys())
+        before.insert (key, pluginPathAt (key));
+    savedPluginKeys.clear();
+    const auto done = qScopeGuard ([&] { copiesAfterSave (before); });
     const bool fxOk = saveFxStates (projectFolder);  // effets en insert (V5b) : FX-A-1.fzplugin...
     QHash<QString, int> waiting;                     // fichier -> son
     // RC4b3 : comme les effets : lire d'abord, puis questionner le moteur pour les plugins ouverts seulement
@@ -2312,6 +2321,7 @@ bool MainWindow::savePluginStates (const QString& projectFolder)
             keepOldFormat (files.value (file), file);
             plugins::forgetName (file);
             plugins::setSyncOn (file, files.value (file).sync);   // P2
+            savedPluginKeys.insert (i);              // P3e
             state.samples[(size_t) i] = file;        // le son pointe sur le fichier du projet
             sentSamples[(size_t) i] = sampleKey ((int) i / 16, (int) i % 16 + 1, file);   // deja charge
         }

@@ -114,6 +114,7 @@ public:
     void setFxTails (bool ringOut) const;             // V6u : effet coupe : sa queue sonne (Ring out) ou Cut
     void moveFx (int chain, int from, int to) const;  // V5d : ordre des effets (plugins gardes)
     void editFx (int chain, int slot) const;
+    void copyPlugin (int kind, int a, int b, const QString& file) const;   // P3e : copie de ses reglages, sans attendre ; reponse : pluginCopied
     void crashTest (int kind, int a, int b) const;   // P3d : arrete net le processus de ce plugin (0 instrument, 1 effet)
     void saveFx (int chain, int slot, const QString& file) const;
     // Groupe joue par un instrument MIDI externe : canal 1-16 (0 = sons de l'app)
@@ -162,6 +163,8 @@ signals:
     void midiTransport (bool play);               // Start / Stop recu
     // Instrument SFZ / Decent Sampler charge : zones jouables, Mo, fichiers manquants, erreur
     void instrumentLoaded (int group, int sound, int zones, double megabytes, const QStringList& missing, const QString& error);
+    void pluginCopied (const QString& file, bool ok);
+    void pluginWindow (int kind, int a, int b, bool open);   // P3e : fenetre d'un plugin separe ouverte ou fermee
     void pluginCrashed (int kind, int a, int b, const QString& name, bool frozen = false);   // P3b : son processus ; le moteur, lui, continue (frozen, P3d : il ne repondait plus)
     void pluginLoaded (int group, int sound, const QString& name, const QString& error);
     void crashed();                               // le moteur s'est arrete tout seul (plantage, souvent un plugin)

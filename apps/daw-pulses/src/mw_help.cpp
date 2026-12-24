@@ -74,8 +74,9 @@ QString MainWindow::howToText() const
 
         "<h3>One process per plugin (a plugin that crashes does not stop the sound)</h3>"
         "<ul><li><b>Settings &gt; Plugins &gt; Manager</b>, <b>Plugins run</b>: <b>Each in its own process</b>, then quit and reopen DAW Pulses.</li>"
-        "<li>If a plugin crashes, only this plugin stops, and <b>it comes back by itself</b> with the settings of its last save. A plugin that does not answer for 5 seconds (30 if its window is open) is restarted too.</li>"
-        "<li>If it crashes again within a minute, it stays off: right-click the pad, <b>Restart Plugin</b>; for an effect, right-click it in the Mixer, <b>Restart Effect</b>.</li>"
+        "<li>If a plugin crashes, only this plugin stops, and <b>it comes back by itself</b>. A plugin that does not answer for 5 seconds (30 if its window is open) is restarted too.</li>"
+        "<li><b>Its settings are copied by themselves</b> when you press Stop, when you close its window, and a few seconds after you turn an encoder while stopped. It comes back with the last copy, else with its last save. Your project is not changed: only Save writes in it.</li>"
+        "<li>If it crashes again within a minute, it stays off: right-click the pad, <b>Restart Plugin</b>; for an effect, right-click it in the Mixer, <b>Restart Effect</b>. It then uses its last save.</li>"
         "<li><b>View &gt; Project Plugins</b>, <b>Crash Test</b>: stops the chosen plugin, to see it come back.</li>"
         "<li><b>Keep in Engine</b>: the chosen plugin stays in the audio engine, if its window or its sound has a problem.</li>"
         "<li><b>Test Separate Processes</b>: a measurement for this computer. It opens the plugins of the project twice, without sound, and writes a report to copy.</li></ul>"

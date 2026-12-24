@@ -24,6 +24,7 @@
 #include <QSet>
 #include <QElapsedTimer>
 #include <functional>
+#include <QTemporaryDir>
 #include <QTimer>
 
 #include <array>
@@ -161,7 +162,28 @@ private:
         QString path;                                // le fichier relance (autre plugin mis a sa place : ne compte plus)
         bool waiting = false, automatic = false;     // en train de se rouvrir ; de lui-meme
         qint64 backAt = 0;                           // revenu a (ms) : un plantage dans la minute qui suit le laisse coupe
+        qint64 copyAt = 0;                           // P3e : heure de la copie reprise ; 0 : dernier enregistrement
     };
+    // P3e (24/12) : copie automatique des reglages (choix 1a : seulement les plugins touches ; 2a : jamais pendant la lecture,
+    // sauf fenetre fermee). Par FICHIER de reglages : un son ou un effet deplace garde la sienne. Le projet n'est pas touche.
+    struct SettingsCopy { QString file; qint64 at = 0; };
+    QHash<QString, SettingsCopy> settingsCopies;     // fichier du plugin -> sa copie, plus recente
+    QHash<QString, QPair<QString, qint64>> pendingCopies;   // copie demandee -> fichier du plugin, heure
+    QSet<QString> touchedPlugins, pluginWindows;     // regles depuis la derniere copie ; fenetre ouverte
+    QSet<int> savedPluginKeys;                       // enregistres dans le projet (savePluginStates)
+    QTimer copyTimer;
+    std::unique_ptr<QTemporaryDir> copyDir;        // les copies (efface en quittant)
+    int copyCount = 0;
+    void connectCopies();
+    bool ownProcess (const QString& path) const;     // ce plugin est dans son propre processus
+    QList<int> pluginKeys (const QString& path = {}) const;   // ou il sert ; "" : tous les plugins du projet
+    void touchPlugin (const QString& path);          // un reglage a change
+    void copySettings (const QString& path);
+    void copyTouched();
+    QString openFileOf (const QString& path) const;  // ce que le moteur doit ouvrir : la copie, ou le fichier
+    void forgetCopy (const QString& path);
+    void forgetAllCopies();                          // autre projet
+    void copiesAfterSave (const QHash<int, QString>& before);
     static constexpr int kRevivalMs = 60000;
     QHash<int, Revival> revivals;
     QSet<int> crashTests;                            // bouton Crash Test : ce plantage-la ne compte pas dans le Manager

@@ -314,8 +314,7 @@ void MainWindow::showProjectPlugins()
         const int key = chosen();
         const QString name = plugins::nameOf (pluginPathAt (key));
         if (! canCrashPlugin (key)
-            || QMessageBox::question (d, tr ("Crash Test"), tr ("Stop %1 as if it had crashed?\n\nIt comes back by itself with the settings of its last save: "
-                                                                "what you changed in it since is lost. Save the project first if needed.").arg (name),
+            || QMessageBox::question (d, tr ("Crash Test"), tr ("Stop %1 as if it had crashed?\n\nIt comes back by itself with the settings of its last automatic copy (Stop, or its window closed), else of its last save.").arg (name),
                                       QMessageBox::Ok | QMessageBox::Cancel) != QMessageBox::Ok)
             return;
         crashPlugin (key);

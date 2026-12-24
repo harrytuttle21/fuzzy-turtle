@@ -351,6 +351,7 @@ bool MainWindow::paramsKnob (int knob, int delta)
         return true;
     v.value = value;                                 // tout de suite a l'ecran ; le texte vient du moteur
     engine->setParam (prmKind, prmA, prmB, index, value);
+    touchPlugin (paramsFile());                      // P3e
     refreshMaschine();
     return true;
 }

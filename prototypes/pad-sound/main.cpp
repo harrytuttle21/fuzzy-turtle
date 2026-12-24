@@ -19,6 +19,8 @@
 //   /fuzzy/proto/transport   i lecture, f tempo
 //   /fuzzy/proto/transport/row   f tempo, i ligne, 16 x i signature (P2 : position donnee aux plugins, a chaque ligne)
 //   /fuzzy/proto/plugin/crash  i 0 instrument / 1 effet, i groupe / chaine, i son / effet : bouton Crash Test (P3d)
+//   /fuzzy/proto/plugin/copy   i 0 instrument / 1 effet, i groupe / chaine, i son / effet, s fichier : copie de ses reglages (P3e)
+//     -> /fuzzy/proto/plugin/copied : pareil, puis i 1 = ok ; /fuzzy/proto/plugin/window i, i, i, i 1 = ouverte, 0 = fermee
 //   /fuzzy/proto/plugin/sync   i 0 instrument / 1 effet, i groupe / chaine, i son / effet, i 1 = suit tempo et lecture
 //   /fuzzy/proto/export/start i bits, 33 x s chemin (mix, groupes, pistes) ; /export/stop ; /export/cancel
 //     -> /fuzzy/proto/export/ready f frequence ; /export/done i ok, f crete, i perdus, f secondes, s fichiers...
@@ -1609,6 +1611,7 @@ struct Requests
     std::vector<std::array<int, 3>> fxBypass;            // chaine, effet, 1 = bypass
     std::vector<std::array<int, 4>> pluginSyncs;         // P2 : kind (0 instrument, 1 effet), a, b, 1 = Sync allume
     std::vector<std::array<int, 3>> crashTests;          // P3d : kind, a, b
+    std::vector<std::pair<std::array<int, 3>, juce::String>> pluginCopies;   // P3e : kind, a, b, fichier
     std::vector<std::pair<int, int>> fxChainOff;         // V5d : chaine, 1 = toute la chaine coupee
     std::vector<std::array<int, 3>> fxMoves;             // V5d : chaine, place de depart, place d'arrivee
     // V6j : export WAV : bits (16, 24, 32 = flottant) et un chemin par fichier ("" = pas de fichier)
@@ -1780,6 +1783,12 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.fxBypass.push_back ({ num (0), num (1), num (2) });
+            return;
+        }
+        if (address == "/fuzzy/proto/plugin/copy")    // P3e
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.pluginCopies.push_back ({ { num (0), num (1), num (2) }, str (3) });
             return;
         }
         if (address == "/fuzzy/proto/plugin/crash")   // P3d
@@ -2246,6 +2255,7 @@ int main (int argc, char* argv[])
         std::vector<std::array<int, 3>> fxBypass;
         std::vector<std::array<int, 4>> pluginSyncs;
         std::vector<std::array<int, 3>> crashTests;
+        std::vector<std::pair<std::array<int, 3>, juce::String>> pluginCopies;
         std::vector<std::pair<int, int>> fxChainOff;
         std::vector<std::array<int, 3>> fxMoves;
         std::optional<std::pair<int, std::vector<juce::String>>> exportStartReq;   // V6j
@@ -2268,6 +2278,7 @@ int main (int argc, char* argv[])
             fxBypass.swap (requests.fxBypass);
             pluginSyncs.swap (requests.pluginSyncs);
             crashTests.swap (requests.crashTests);
+            pluginCopies.swap (requests.pluginCopies);
             fxChainOff.swap (requests.fxChainOff);
             fxMoves.swap (requests.fxMoves);
             audioReq.swap (requests.audio);
@@ -2449,6 +2460,39 @@ int main (int argc, char* argv[])
                 lost.addString (name);
                 lost.addInt32 (stopped ? 1 : 0);
                 sendUi (lost);
+            }
+        }
+        {                                                // P3e : copies automatiques, et fenetres ouvertes ou fermees
+            const auto sayCopied = [&] (int kind, int a, int b, const juce::String& file, bool ok)
+            {
+                juce::OSCMessage done ("/fuzzy/proto/plugin/copied");
+                done.addInt32 (kind);
+                done.addInt32 (a);
+                done.addInt32 (b);
+                done.addString (file);
+                done.addInt32 (ok ? 1 : 0);
+                sendUi (done);
+            };
+            for (const auto& [w, file] : pluginCopies)
+                if (! rack.copySoon (PluginRack::slotOf (w[0], w[1], w[2]), juce::File (file)))
+                    sayCopied (w[0], w[1], w[2], file, false);
+            int slot = 0, kind = 0, a = 0, b = 0;
+            juce::File file;
+            bool yes = false;
+            while (rack.takeCopied (slot, file, yes))
+            {
+                PluginRack::whereIs (slot, kind, a, b);
+                sayCopied (kind, a, b, file.getFullPathName(), yes);
+            }
+            while (rack.takeWindow (slot, yes))
+            {
+                PluginRack::whereIs (slot, kind, a, b);
+                juce::OSCMessage window ("/fuzzy/proto/plugin/window");
+                window.addInt32 (kind);
+                window.addInt32 (a);
+                window.addInt32 (b);
+                window.addInt32 (yes ? 1 : 0);
+                sendUi (window);
             }
         }
         if (engine.sampleRate != pluginRate)              // nouvelle frequence : plugins prepares de nouveau (P1a)

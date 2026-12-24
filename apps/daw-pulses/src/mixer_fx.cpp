@@ -177,7 +177,7 @@ void MainWindow::syncFx (bool all)
             const bool changed = all || sent != send;
             if (changed)
             {
-                engine->setFx (c, k, send);
+                engine->setFx (c, k, openFileOf (send));   // P3e : la copie de ses reglages, si elle est plus recente
                 sent = send;
             }
             if (changed ? syncOff : syncOff != sentFxSyncOff[(size_t) c][(size_t) k])   // (tout juste charge, il suit le tempo)
@@ -537,6 +537,7 @@ bool MainWindow::saveFxStates (const QString& projectFolder)
             keepOldFormat (files.value (file), file);
             plugins::forgetName (file);
             plugins::setSyncOn (file, files.value (file).sync);   // P2
+            savedPluginKeys.insert (session::kGroups * 16 + c * State::kFxSlots + k);   // P3e
             state.fxPath[(size_t) c][(size_t) k] = file;   // l'effet pointe sur le fichier du projet
             sentFx[(size_t) c][(size_t) k] = file;         // deja charge : pas de rechargement
         }

@@ -514,6 +514,44 @@ int main (int argc, char* argv[])
         check (! rack.crashNow (7) && ! rack.crashNow (6) && ! rack.crashNow (20), "refuse : dans le moteur, deja plante, vide");
         rack.clear (6); rack.clear (7);
     }
+    std::puts ("-- 12. Copie automatique, sans attendre (P3e)");
+    {
+        bool ok = false, open = false;
+        juce::File file;
+        const auto copy = dir.getChildFile ("copies").getChildFile ("1.fzplugin");
+        double longest = 0;
+        const auto wait = [&] (auto done) { for (const double t0 = fzproc::nowMs(); fzproc::nowMs() - t0 < 6000;) { const double t = fzproc::nowMs(); block(); rack.takeCrashed (slot, name); const bool now = done(); longest = std::max (longest, fzproc::nowMs() - t); if (now) return true; juce::Thread::sleep (2); } return false; };
+        const auto copied = [&] { return rack.takeCopied (slot, file, ok); };
+        rack.load (6, sound ("Keys"), 44100, 4096, name);
+        rack.setParam (6, 0, 0.25f);
+        check (rack.copySoon (6, copy) && ! rack.copySoon (6, copy), "demandee ; pas deux a la fois");
+        check (wait (copied) && ok && slot == 6 && file == copy && stateOf (copy).toString() == "rate 44100 gain 0.25 start", "ecrite, avec ses reglages du moment");
+        check (juce::XmlDocument::parse (copy)->getChildByName ("PLUGIN") != nullptr && ! copied(), "un vrai fichier de son, signale une fois");
+        rack.setParam (6, 0, 0.75f);
+        rack.copySoon (6, copy);
+        check (rack.save (6, after) && stateOf (after).toString().contains ("0.75") && wait (copied) && ok, "enregistrer pendant une copie : les deux arrivent");
+        rack.load (7, sound ("Keys", "stuck"), 44100, 4096, name);
+        rack.remoteAt (7)->hangMs = 500;                 // (sa copie prend 3 s)
+        rack.noteOn (6, 60, 100, 0, 64);
+        rack.noteOn (7, 60, 100, 0, 64);
+        longest = 0;
+        check (rack.copySoon (7, copy) && wait (copied) && ok && slot == 7, "un plugin qui met 3 s : elle arrive");
+        check (longest < 100 && near (level (6), 0.375f) && near (level (7), 0.5f), "le moteur n'a jamais attendu plus de " + juce::String (longest, 1) + " ms, et tout joue");
+        rack.copySoon (7, copy);
+        rack.crashNow (7);
+        check (wait (copied) && ! ok && slot == 7, "plante pendant sa copie : dit que non");
+        check (! rack.copySoon (7, copy) && ! rack.copySoon (3, copy) && ! rack.copySoon (20, copy) && ! rack.copySoon (-1, copy), "refuse : plante, dans le moteur, vide");
+        const auto window = [&] { return rack.takeWindow (slot, open); };
+        check (! window(), "aucune fenetre");
+        rack.openEditor (6, "A-07");
+        check (wait (window) && slot == 6 && open, "fenetre ouverte : signalee");
+        rack.closeEditor (6);
+        check (wait (window) && slot == 6 && ! open && ! window(), "fermee : signalee");
+        check (rack.openSoon (7, copy, 44100, 4096, name, ok).isEmpty() && ok, "relance avec la copie");
+        juce::String error;
+        check (wait ([&] { return rack.takeOpened (slot, name, error, 44100, 4096); }) && error.isEmpty(), "ouvert");
+        rack.clear (6); rack.clear (7);
+    }
     rack.load (5, sound ("Keys", "stuck"), 44100, 4096, name);
     rack.remoteAt (5)->saveMs = 200;
     check (! rack.save (5, after), "ne repond pas : l'enregistrement le dit (pas de vieux reglages en silence)");

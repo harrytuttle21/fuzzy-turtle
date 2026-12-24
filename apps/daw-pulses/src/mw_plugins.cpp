@@ -81,6 +81,8 @@ void MainWindow::onPluginCrashed (int kind, int a, int b, const QString& name, b
     const QString path = pluginPathAt (key);
     if (! plugins::isPluginSound (path))
         return;                                      // retire entre-temps
+    pluginWindows.remove (path);                     // P3e
+    touchedPlugins.remove (path);
     if (! test)
         plugins::markOwnCrash (name);                // ⚠ dans Settings > Plugins > Manager (nombre, date)
     (fx ? crashedFx : crashedPlugins).insert (slot);
@@ -93,7 +95,7 @@ void MainWindow::onPluginCrashed (int kind, int a, int b, const QString& name, b
     const bool again = before.path == path && before.backAt > 0 && QDateTime::currentMSecsSinceEpoch() - before.backAt < kRevivalMs;
     if (! again)
     {
-        revivals.insert (key, { path, true, true, 0 });
+        revivals.insert (key, { path, true, true, 0, 0 });
         if (fx)
             restartFx (a, b);
         else
@@ -103,6 +105,7 @@ void MainWindow::onPluginCrashed (int kind, int a, int b, const QString& name, b
                                           : tr ("%1 (%2) crashed: it restarts by itself, everything else plays.")).arg (name, where), 20000);
         return;
     }
+    forgetCopy (path);                               // P3e : elle est peut-etre la cause : Restart reprend le dernier enregistrement
     if (fx)
     {
         toast (QString ("%1 %2 AGAIN: EFFECT SKIPPED").arg (shown, did));
@@ -118,6 +121,10 @@ void MainWindow::onPluginCrashed (int kind, int a, int b, const QString& name, b
 // La reponse du moteur a une ouverture. Relance automatique ratee : il reste coupe, sans fenetre qui bloque en plein concert
 bool MainWindow::pluginCameBack (int key, const QString& name, const QString& error)
 {
+    if (error.isEmpty())
+        pluginWindows.remove (pluginPathAt (key));   // P3e : tout juste ouvert
+    else
+        forgetCopy (pluginPathAt (key));             // (elle est peut-etre la cause)
     if (! restarting (key))
         return false;
     Revival& r = revivals[key];
@@ -134,7 +141,8 @@ bool MainWindow::pluginCameBack (int key, const QString& name, const QString& er
             prmTotal = -2;                           // ses parametres, relus
             paramsRequest();
         }
-        statusBar()->showMessage (tr ("%1 (%2) is back, with the settings of its last save.").arg (name, where), 8000);
+        statusBar()->showMessage ((r.copyAt > 0 ? tr ("%1 (%2) is back, with its settings of %3 (automatic copy).").arg (name, where, QDateTime::fromMSecsSinceEpoch (r.copyAt).toString ("HH:mm:ss"))
+                                                : tr ("%1 (%2) is back, with the settings of its last save.").arg (name, where)), 8000);
         return false;
     }
     const bool automatic = r.automatic;
@@ -151,14 +159,8 @@ bool MainWindow::pluginCameBack (int key, const QString& name, const QString& er
 
 bool MainWindow::canCrashPlugin (int key) const
 {
-    const QString path = pluginPathAt (key);
-    if (! engine->running() || ! engine->separatePlugins || ! plugins::isPluginSound (path) || pluginOff (path) || restarting (key))
-        return false;
     const int fx = key - kGroups * 16;
-    if (fx < 0 ? pluginErrors.contains (key) : fxErrors.contains (fx))
-        return false;
-    const auto info = plugins::infoOf (path);
-    return ! engine->keptInside.contains (info.format + "|" + info.name);
+    return ownProcess (pluginPathAt (key)) && ! restarting (key) && ! (fx < 0 ? pluginErrors.contains (key) : fxErrors.contains (fx));
 }
 
 void MainWindow::crashPlugin (int key)
@@ -181,8 +183,9 @@ void MainWindow::restartPlugin (int slot)
     crashedPlugins.remove (slot);
     pluginErrors.remove (slot);
     if (! restarting (slot))                         // P3d : a la main
-        revivals.insert (slot, { state.samples[(size_t) slot], true, false, 0 });
-    sentSamples[(size_t) slot] = "?";                // rouvert avec les reglages de son fichier
+        revivals.insert (slot, { state.samples[(size_t) slot], true, false, 0, 0 });
+    revivals[slot].copyAt = settingsCopies.value (state.samples[(size_t) slot]).at;   // P3e
+    sentSamples[(size_t) slot] = "?";                // rouvert avec sa copie (P3e), sinon son fichier
     statusBar()->showMessage (tr ("Restarting %1 (%2)...").arg (plugins::nameOf (state.samples[(size_t) slot]), enginePlace (slot)), 5000);
     syncSamples();
     refreshAll();
@@ -196,12 +199,172 @@ void MainWindow::restartFx (int chain, int slot)
         return;
     crashedFx.remove (chain * State::kFxSlots + slot);
     fxErrors.remove (chain * State::kFxSlots + slot);
-    if (const int key = kGroups * 16 + chain * State::kFxSlots + slot; ! restarting (key))
-        revivals.insert (key, { path, true, false, 0 });
-    sentFx[(size_t) chain][(size_t) slot] = "?";     // rouvert avec les reglages de son fichier
+    {
+        const int key = kGroups * 16 + chain * State::kFxSlots + slot;
+        if (! restarting (key))
+            revivals.insert (key, { path, true, false, 0, 0 });
+        revivals[key].copyAt = settingsCopies.value (path).at;   // P3e
+    }
+    sentFx[(size_t) chain][(size_t) slot] = "?";     // rouvert avec sa copie (P3e), sinon son fichier
     statusBar()->showMessage (tr ("Restarting %1 (%2)...").arg (plugins::nameOf (path), fxPlace (chain, slot)), 5000);
     syncFx();
     updateMixers();
+}
+
+// --- P3e (24/12) : copie automatique des reglages ------------------------------------------------------------
+void MainWindow::connectCopies()
+{
+    copyDir = std::make_unique<QTemporaryDir>();
+    copyTimer.setSingleShot (true);
+    connect (&copyTimer, &QTimer::timeout, this, [this] { if (! transport->playing()) copyTouched(); });
+    connect (transport, &Transport::playingChanged, this, [this] (bool on)
+    {
+        if (on)
+            copyTimer.stop();                        // choix 2a : rien pendant la lecture
+        else
+            copyTimer.start (700);                   // Stop puis Play tout de suite : ce sera pour le prochain Stop
+    });
+    connect (engine, &EngineLink::pluginWindow, this, [this] (int kind, int a, int b, bool open)
+    {
+        using session::State;
+        const QString path = pluginPathAt (kind == 1 ? kGroups * 16 + a * State::kFxSlots + b : a * 16 + b - 1);
+        if (! ownProcess (path))
+            return;
+        touchedPlugins.insert (path);
+        if (open)
+            pluginWindows.insert (path);
+        else if (pluginWindows.remove (path))
+            copySettings (path);                     // meme pendant la lecture
+    });
+    connect (engine, &EngineLink::pluginCopied, this, [this] (const QString& file, bool ok)
+    {
+        const auto [path, at] = pendingCopies.take (file);
+        if (path.isEmpty() || ! ok)                  // plus voulue (enregistre, retire), ou ratee
+        {
+            QFile::remove (file);
+            if (! path.isEmpty())
+                touchedPlugins.insert (path);        // au prochain Stop
+            return;
+        }
+        if (settingsCopies.contains (path))
+            QFile::remove (settingsCopies.value (path).file);
+        settingsCopies.insert (path, { file, at });
+        if (touchedPlugins.contains (path) && ! pluginWindows.contains (path) && ! transport->playing())
+            copyTimer.start (700);                   // touche pendant la copie
+    });
+    connect (engine, &EngineLink::stopped, this, [this]   // relance : tout se rouvre, avec les copies
+    {
+        pendingCopies.clear();
+        touchedPlugins.clear();
+        pluginWindows.clear();
+    });
+}
+
+bool MainWindow::ownProcess (const QString& path) const
+{
+    if (! engine->running() || ! engine->separatePlugins || ! plugins::isPluginSound (path) || pluginOff (path))
+        return false;
+    const auto info = plugins::infoOf (path);
+    return ! engine->keptInside.contains (info.format + "|" + info.name);
+}
+
+QList<int> MainWindow::pluginKeys (const QString& path) const
+{
+    QList<int> out;
+    for (int key = 0; key < kGroups * 16 + session::State::kFxChains * session::State::kFxSlots; ++key)
+        if (const QString at = pluginPathAt (key); path.isEmpty() ? plugins::isPluginSound (at) : at == path)
+            out << key;
+    return out;
+}
+
+void MainWindow::touchPlugin (const QString& path)
+{
+    if (! ownProcess (path))
+        return;
+    touchedPlugins.insert (path);
+    if (! transport->playing())
+        copyTimer.start (3000);                      // arrete : 3 s apres le dernier reglage
+}
+
+void MainWindow::copySettings (const QString& path)
+{
+    using session::State;
+    const QList<int> keys = pluginKeys (path);
+    if (keys.isEmpty() || ! ownProcess (path) || ! copyDir || ! copyDir->isValid())
+        return;
+    const int key = keys.first(), fx = key - kGroups * 16;
+    if (restarting (key) || (fx < 0 ? pluginErrors.contains (key) : fxErrors.contains (fx)))
+        return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    for (auto it = pendingCopies.begin(); it != pendingCopies.end();)
+        if (it->first != path)
+            ++it;
+        else if (now - it->second < 40000)
+            return;                                  // deja en route : il reste « touche », une autre suivra
+        else
+            it = pendingCopies.erase (it);           // jamais de reponse
+    const QString file = copyDir->filePath (QString ("%1.fzplugin").arg (++copyCount));
+    pendingCopies.insert (file, { path, now });
+    if (! pluginWindows.contains (path))
+        touchedPlugins.remove (path);
+    engine->copyPlugin (fx < 0 ? 0 : 1, fx < 0 ? key / 16 : fx / State::kFxSlots, fx < 0 ? key % 16 + 1 : fx % State::kFxSlots, file);
+}
+
+void MainWindow::copyTouched()
+{
+    const auto all = touchedPlugins.values();
+    for (const QString& path : all)
+        copySettings (path);
+}
+
+QString MainWindow::openFileOf (const QString& path) const
+{
+    const auto it = settingsCopies.constFind (path);
+    return it != settingsCopies.cend() && QFile::exists (it->file) ? it->file : path;
+}
+
+// Son fichier est a jour (enregistre), ou sa copie est peut-etre la cause d'un plantage
+void MainWindow::forgetCopy (const QString& path)
+{
+    if (settingsCopies.contains (path))
+        QFile::remove (settingsCopies.take (path).file);
+    for (auto it = pendingCopies.begin(); it != pendingCopies.end();)
+        it = it->first == path ? pendingCopies.erase (it) : std::next (it);
+    if (! pluginWindows.contains (path))
+        touchedPlugins.remove (path);
+}
+
+void MainWindow::forgetAllCopies()
+{
+    pluginWindows.clear();
+    touchedPlugins.clear();
+    const auto all = settingsCopies.keys();
+    for (const QString& path : all)
+        forgetCopy (path);
+    pendingCopies.clear();
+}
+
+// Projet enregistre : plus besoin des copies, sauf pour un plugin coupe (son dernier fichier a ete garde). Les fichiers des
+// plugins ont pu changer de nom (« before » : avant)
+void MainWindow::copiesAfterSave (const QHash<int, QString>& before)
+{
+    QHash<QString, SettingsCopy> kept;
+    QSet<QString> open, touched;
+    for (auto it = before.cbegin(); it != before.cend(); ++it)
+    {
+        const QString& old = it.value();
+        const QString now = pluginPathAt (it.key());
+        if (pluginWindows.contains (old))
+            open.insert (now);
+        if (pluginWindows.contains (old) || (touchedPlugins.contains (old) && ! savedPluginKeys.contains (it.key())))
+            touched.insert (now);
+        if (! savedPluginKeys.contains (it.key()) && settingsCopies.contains (old))
+            kept.insert (now, settingsCopies.take (old));
+    }
+    forgetAllCopies();
+    settingsCopies = kept;
+    pluginWindows = open;
+    touchedPlugins = touched;
 }
 
 void MainWindow::retryClosedPlugins()

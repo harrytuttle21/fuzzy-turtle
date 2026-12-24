@@ -675,6 +675,7 @@ void MainWindow::connectEngine()
     });
     connect (engine, &EngineLink::crashed, this, &MainWindow::restartAfterCrash);
     connectFx();                                     // effets en insert dans le Mixer (V5b)
+    connectCopies();                                 // P3e : copies automatiques des reglages
     if (opts.engine && ! engine->start (settings.value ("output").toString()))
         setEngineText (engine->error());
 

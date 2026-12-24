@@ -56,6 +56,8 @@ struct PluginSlot
     SlotPlayHead head;                                // P2 (avant le plugin : detruite apres lui)
     std::unique_ptr<juce::AudioPluginInstance> plugin;
     RemotePlugin* remote = nullptr;                  // P3b : le meme, s'il tourne dans son processus
+    juce::File copyTo;                               // P3e : copie automatique demandee (vide : aucune)
+    bool windowSeen = false;                         // P3e : sa fenetre etait ouverte au dernier tour
     std::unique_ptr<ParamWatch> watch;               // V6z (apres le preset : son chargement ne compte pas)
     juce::PluginDescription description;
     juce::AudioBuffer<float> buffer;
@@ -346,14 +348,52 @@ public:
             s->plugin->getStateInformation (state);
         else if (! s->remote->fetchState (state))    // P3b : il ne repond pas : pas de vieux reglages sans le dire
             return false;
-        juce::XmlElement root ("FUZZYPLUGIN");
-        root.setAttribute ("name", s->description.name);
-        root.addChildElement (s->description.createXml().release());
-        root.createNewChildElement ("STATE")->addTextElement (state.toBase64Encoding());
-        file.getParentDirectory().createDirectory();
-        const bool ok = root.writeTo (file);
+        const bool ok = write (s->description, state, file);
         if (ok) files[(size_t) slot] = file;
         return ok;
+    }
+    static bool write (const juce::PluginDescription& d, const juce::MemoryBlock& state, const juce::File& file)
+    {
+        juce::XmlElement root ("FUZZYPLUGIN");
+        root.setAttribute ("name", d.name);
+        root.addChildElement (d.createXml().release());
+        root.createNewChildElement ("STATE")->addTextElement (state.toBase64Encoding());
+        file.getParentDirectory().createDirectory();
+        return root.writeTo (file);
+    }
+
+    // --- P3e (24/12) : copie automatique des reglages d'un plugin separe, dans un fichier a part, sans attendre. Faux :
+    // pas possible (dans le moteur, plante, en train de s'ouvrir, ou une copie est deja en route)
+    bool copySoon (int slot, const juce::File& file)
+    {
+        auto* r = isOpening (slot) ? nullptr : remoteAt (slot);
+        if (r == nullptr || owned[(size_t) slot]->copyTo != juce::File() || ! r->copySoon())
+            return false;
+        owned[(size_t) slot]->copyTo = file;
+        return true;
+    }
+    bool takeCopied (int& slot, juce::File& file, bool& ok)   // a chaque tour, apres takeCrashed
+    {
+        for (int i = 0; i < kSlots; ++i)
+            if (PluginSlot* s = owned[(size_t) i].get(); s && s->remote && s->copyTo != juce::File() && s->remote->takeCopy (ok))
+            {
+                slot = i;
+                file = std::exchange (s->copyTo, juce::File());
+                ok = ok && write (s->description, s->remote->lastSettings(), file);
+                return true;
+            }
+        return false;
+    }
+    bool takeWindow (int& slot, bool& open)          // la fenetre d'un plugin separe vient de s'ouvrir ou de se fermer
+    {
+        for (int i = 0; i < kSlots; ++i)
+            if (PluginSlot* s = owned[(size_t) i].get(); s && s->remote && s->remote->running() && s->remote->windowOpen() != s->windowSeen)
+            {
+                slot = i;
+                open = s->windowSeen = ! s->windowSeen;
+                return true;
+            }
+        return false;
     }
 
     bool has (int slot) const { return slot >= 0 && slot < kSlots && slots[(size_t) slot].load() != nullptr; }
