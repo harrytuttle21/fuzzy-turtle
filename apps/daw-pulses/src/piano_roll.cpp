@@ -1,6 +1,7 @@
 // Fuzzy John DAW Pulses — vue Piano Roll. Licence : GPLv3.
 #include "piano_roll.h"
 
+#include <QToolTip>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QDragEnterEvent>
@@ -670,6 +671,10 @@ void PianoRollView::mouseMoveEvent (QMouseEvent* e)
     {
         int row = 0, pitch = 0;
         bool edge = false;
+        if (p.x() < kKeys && p.y() >= kHeader && p.y() < notesBottom())   // E1 : le nom de la touche sous la souris
+            QToolTip::showText (e->globalPosition().toPoint(), session::noteName (pitchAt (p.y())), this);
+        else if (QToolTip::isVisible())
+            QToolTip::hideText();
         setCursor (p.x() < kKeys ? Qt::PointingHandCursor
                    : noteAt (p, row, pitch, edge) ? (edge ? Qt::SizeHorCursor : Qt::OpenHandCursor) : Qt::ArrowCursor);
         return;
@@ -831,13 +836,19 @@ void PianoRollView::wheelEvent (QWheelEvent* e)
 {
     int row = 0, pitch = 0;
     bool edge = false;
-    const int dy = e->angleDelta().y() != 0 ? e->angleDelta().y() : e->angleDelta().x();
-    const int step = dy > 0 ? 1 : dy < 0 ? -1 : 0;
+    const int dy = e->angleDelta().y() != 0 ? e->angleDelta().y() : e->angleDelta().x();   // (Mac : Shift + molette arrive en horizontal)
+    int step = dy > 0 ? 1 : dy < 0 ? -1 : 0;
     if (! step)
         return;
-    if (! locked && ! (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier))
-        && noteAt (e->position(), row, pitch, edge))   // sur une note : velocite (lot 4 : pas si cadenas)
+    // E1 (24/12) : Shift + molette sur une note : velocite (avant : sans Shift, donc changee sans le vouloir ; lot 4 : pas si cadenas)
+    if (! locked && (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::ShiftModifier)) == Qt::ShiftModifier
+        && noteAt (e->position(), row, pitch, edge))
     {
+        wheelAcc = wheelAcc * dy < 0 ? dy : wheelAcc + dy;   // un cran = 120 ; le trackpad envoie beaucoup de petits morceaux
+        step = wheelAcc / 120;
+        wheelAcc %= 120;
+        if (! step)
+            return;
         seq::Cell c = sequencer.pattern (state.group).rows[(size_t) row][(size_t) track()];
         emit aboutToEdit();
         c.velocity = std::clamp (c.velocity + step * 5, 1, 127);

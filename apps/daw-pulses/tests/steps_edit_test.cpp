@@ -58,7 +58,7 @@ FT_TEST_MAIN ("steps_edit_test", {
     QApplication::sendEvent (w.get(), &del);
     ft::wait (40);
     ft::check (hasStep (*w, 4), "Suppr refuse");
-    QWheelEvent wheel (QPointF (p4), QPointF (v->mapToGlobal (p4)), {}, { 0, 120 }, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QWheelEvent wheel (QPointF (p4), QPointF (v->mapToGlobal (p4)), {}, { 0, 120 }, Qt::NoButton, Qt::ShiftModifier, Qt::NoScrollPhase, false);
     QApplication::sendEvent (v, &wheel);
     ft::check (w->sequencer.pattern (w->state.group).rows[4][(size_t) (w->state.sound - 1)].velocity == 100, "molette refusee (velocite 100)");
     w->sequencer.setCell (w->state.group, 4, w->state.sound - 1, {});

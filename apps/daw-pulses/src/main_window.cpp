@@ -3866,6 +3866,7 @@ bool MainWindow::nothingToPlay() const
 
 bool MainWindow::refusePlay()
 {
+    playPickedBlock();                               // E1 : vue Song, PLAY SONG eteint
     if (! nothingToPlay())
         return false;
     toast ("SELECT SOMETHING TO PLAY");               // ecran de la Maschine

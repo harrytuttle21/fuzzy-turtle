@@ -259,7 +259,12 @@ void StepView::contextMenuEvent (QContextMenuEvent* e)
 void StepView::wheelEvent (QWheelEvent* e)
 {
     const int r = rowAt (e->position());
-    const int steps = (e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x()) / 120;
+    if (! (e->modifiers() & Qt::ShiftModifier))      // E1 (24/12) : la velocite seulement avec Shift, comme dans le Roll
+        return e->ignore();
+    const int d = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
+    wheelAcc = wheelAcc * d < 0 ? d : wheelAcc + d;
+    const int steps = wheelAcc / 120;
+    wheelAcc %= 120;
     if (r >= 0 && steps && ! locked && ! sequencer.pattern (state.group).rows[(size_t) r][(size_t) track()].empty())
         emit valueWheel (r, steps);
 }

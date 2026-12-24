@@ -1556,6 +1556,11 @@ private:
     QString sampleStartDir (const char* lastKey) const;   // lot 2b : dossier de depart de la boite des samples
     QString sessionSampleDir;                        // lot 2b : dernier dossier de samples de cette session
     bool nothingToPlay() const;                      // lot 2b : rien a jouer (pattern, Song, Multi) et Record coupe
+    // E1 (24/12) : vue Song, PLAY SONG eteint : Play joue en boucle la scene du bloc choisi (choix 1a : un clic pendant la
+    // lecture ne change rien, il compte pour le prochain Play)
+    bool songBlockPicked = false;                    // un bloc choisi depuis le dernier pattern ou la derniere scene
+    bool songCursorPlaced = false;                   // curseur pose sans PLAY SONG : il servira quand on l'allumera
+    void playPickedBlock();
     bool refusePlay();                               // lot 2b : message « Select something to play » ; vrai = refuse
     void syncSoundVolumes();                         // 08/12 : volume des sons -> moteur (option B)
     std::array<int, 256> sentSoundVolume = [] { std::array<int, 256> a {}; a.fill (1000); return a; }();   // 16 groupes x 16 sons

@@ -938,6 +938,8 @@ QWidget* MainWindow::buildSong()
         songView->update();
     });
     connect (songView, &SongView::cellClicked, this, &MainWindow::songCellMenu);
+    connect (songView, &SongView::selectedChanged, this, [this] { songBlockPicked = ! sequencer.songMode(); });   // E1
+    connect (patternBar, &PatternBar::changed, this, [this] { songBlockPicked = false; });   // autre pattern ou scene : Play le joue
     zoomH->setValue (songView->barWidth());
     zoomV->setValue (songView->laneHeight());
     // C5 : les deux curseurs reglent la vue montree ; ceux de Columns sont gardes
@@ -1124,12 +1126,16 @@ QWidget* MainWindow::buildSong()
     connect (songView, &SongView::cursorAt, this, [this] (int row)
     {
         // Curseur libre : lecture en cours = saut a la fin de la mesure ; sinon Play part d'ici
-        if (! sequencer.songMode())                  // le curseur du morceau : le mode SONG s'allume
-            setSongMode (true);
+        // E1 (24/12) : PLAY SONG eteint, il le reste : le curseur attend qu'on l'allume (les patterns qui jouent ne bougent pas)
         const bool playing = transport->playing() && sequencer.songMode();
         sequencer.songSeekRow (row, playing);
+        if (! sequencer.songMode())
+        {
+            sequencer.takeSeekRow();                 // sinon Play ferait partir les patterns de cette ligne
+            songCursorPlaced = true;
+        }
         const int bar = row / seq::kRowsPerBar + 1, beat = row % seq::kRowsPerBar / 4 + 1;
-        toast (QString ("SONG CURSOR %1.%2%3").arg (bar).arg (beat).arg (playing ? " (next bar)" : ""));
+        toast (QString ("SONG CURSOR %1.%2%3").arg (bar).arg (beat).arg (playing ? " (next bar)" : sequencer.songMode() ? "" : " (PLAY SONG is off)"));
         refreshCounter (counterRow);
         songView->update();
     });
@@ -1338,9 +1344,22 @@ void MainWindow::songEdit (const QString& label, const std::function<void (std::
     refreshMaschine();
 }
 
+void MainWindow::playPickedBlock()
+{
+    const auto song = sequencer.song();
+    const int i = songView ? songView->selected : -1;
+    if (! std::exchange (songBlockPicked, false) || sequencer.songMode() || ! songView->isVisible() || i < 0 || i >= (int) song.size())
+        return;
+    if (const int scene = song[(size_t) i].scene; scene >= 0 && sequencer.scene (scene).used)
+        patternBar->chooseScene (scene);
+}
+
 void MainWindow::setSongMode (bool on)
 {
     sequencer.setSongMode (on);
+    songBlockPicked = false;                         // E1
+    if (on && std::exchange (songCursorPlaced, false) && ! transport->playing())
+        sequencer.songSeekRow (sequencer.songCursorRow());   // le curseur pose quand PLAY SONG etait eteint
     for (auto* b : { songButton, songTransportButton })
         if (b)
         {

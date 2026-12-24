@@ -26,7 +26,7 @@ signals:
     void removeRequested (int row);                   // lot 3 : mode Edit, clic sur un pas : l'enlever
     void cellMenu (int row, int track, const QPoint& globalPos);
     void cellDoubleClicked (int row, int track);      // double-clic sur une note : ses options
-    void valueWheel (int row, int steps);             // molette sur une note : velocite
+    void valueWheel (int row, int steps);             // Shift + molette sur une note : velocite
     void cellsMoved (const QList<QPoint>& cells, int rows, int tracks, bool copy);   // glisser la selection
     void selectionShown (int count);                  // nombre de notes choisies (barre d'etat)
 
@@ -57,6 +57,7 @@ private:
     QRectF bandRect;                                 // cadre dessine pendant le glisser
     int anchorRow = -1;                              // derniere note cliquee (Shift + clic = plage)
     void publish();                                  // selection changee : redessiner + compter
+    int wheelAcc = 0;                                // E1 : reste d'un cran de molette
     bool playing = false;
     bool editOn = false;                              // lot 3 : bouton Edit du mode Steps
     bool locked = false;                              // lot 4

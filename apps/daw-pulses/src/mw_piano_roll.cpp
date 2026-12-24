@@ -11,7 +11,7 @@ QWidget* MainWindow::buildPianoRoll()
     rollTitle = new QLabel;
     rollTitle->setObjectName ("section");
     rollTitle->setFixedWidth (150);                  // V6q2 : « SND » au lieu de « SOUND »                  // largeur fixe : la barre ne bouge plus (nom raccourci)
-    auto* hint = new QLabel (tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 right-click = menu (Note Options) \u00B7 bottom bars = velocity")
+    auto* hint = new QLabel (tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 right-click = menu (Note Options) \u00B7 bottom bars or Shift + wheel = velocity")
                                  .arg (PatternView::copyKey()));
     hint->setObjectName ("hint");
     registerHint (hint, "PIANO ROLL");
@@ -334,8 +334,8 @@ QWidget* MainWindow::buildPianoRoll()
         for (auto* w : trackOnly)
             w->setVisible (id == 2);
         hint->setText (rollLocked() ? tr ("Locked: click = choose \u00B7 drag = frame \u00B7 right-click = Copy \u00B7 open the lock (Edit) to change notes")
-                     : id == 0 ? tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 right-click = menu (Note Options) \u00B7 bottom bars = velocity").arg (PatternView::copyKey())
-                     : id == 1 ? tr ("click an empty step = add \u00B7 click a step = remove \u00B7 drag in empty space = frame \u00B7 Cmd + click = choose \u00B7 wheel = velocity \u00B7 Del = erase")
+                     : id == 0 ? tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 right-click = menu (Note Options) \u00B7 bottom bars or Shift + wheel = velocity").arg (PatternView::copyKey())
+                     : id == 1 ? tr ("click an empty step = add \u00B7 click a step = remove \u00B7 drag in empty space = frame \u00B7 Cmd + click = choose \u00B7 Shift + wheel = velocity \u00B7 Del = erase")
                                : tr ("keys = notes \u00B7 digits = velocity / length \u00B7 Del = erase \u00B7 %1 + wheel = value").arg (PatternView::copyKey()));
     };
     connect (modes, &QButtonGroup::idClicked, this, [showMode] (int id)

@@ -425,10 +425,16 @@ void KeyboardView::paintEvent (QPaintEvent*)
     g.setPen (QColor (150, 150, 160));
     static const char* roots[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
     const QString chordText = music::chordLabel (keys);
-    g.drawText (QRectF (width() * 0.45, 0, width() * 0.55 - 10, kTop - 4), Qt::AlignVCenter | Qt::AlignRight,
-                QString ("%1 %2   |   %3   |   SND %4")
-                    .arg (roots[keys.root]).arg (music::scaleLabel (keys.scale)).arg (chordText)
-                    .arg (state.sound.load(), 2, 10, QChar ('0')));
+    // E1 (24/12) : le numero du son a une place fixe (les chiffres n'ont pas tous la meme largeur) : rien ne bouge en le changeant
+    const QString before = "   |   SND ";
+    int digits = 0;
+    for (int d = 0; d < 10; ++d)
+        digits = std::max (digits, g.fontMetrics().horizontalAdvance (QString (2, QChar ('0' + d))));
+    const double numberX = width() - 10 - digits, beforeX = numberX - g.fontMetrics().horizontalAdvance (before);
+    g.drawText (QRectF (numberX, 0, digits + 4, kTop - 4), Qt::AlignVCenter | Qt::AlignLeft, QString ("%1").arg (state.sound.load(), 2, 10, QChar ('0')));
+    g.drawText (QRectF (beforeX, 0, numberX - beforeX + 4, kTop - 4), Qt::AlignVCenter | Qt::AlignLeft, before);
+    g.drawText (QRectF (width() * 0.35, 0, beforeX - width() * 0.35, kTop - 4), Qt::AlignVCenter | Qt::AlignRight,
+                QString ("%1 %2   |   %3").arg (roots[keys.root]).arg (music::scaleLabel (keys.scale)).arg (chordText));
 
     // Touches : blanches puis noires ; gamme teintee, tonique marquee, notes jouees allumees
     const int first = firstNote(), last = first + 12 * kOctaves;

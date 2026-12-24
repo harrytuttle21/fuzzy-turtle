@@ -128,6 +128,7 @@ private:
     const seq::Pattern& patternFor (const QRect& area);
     QRectF playBand (double pos) const;              // A2 : la bande a redessiner autour de la tete
     int cursorRow = 0;                               // curseur (depart de Play)
+    int wheelAcc = 0;                                // E1 : Shift + molette : reste d'un cran
     int rulerDrag = -1;                              // glisser dans la regle : ligne en cours
     int snapRow (double x, bool step) const;
     bool playing = false;
