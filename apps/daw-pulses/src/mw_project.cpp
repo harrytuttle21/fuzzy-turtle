@@ -403,11 +403,11 @@ bool MainWindow::maybeSave()
 void MainWindow::remember (int group)
 {
     std::lock_guard<std::mutex> lk (undoLock);
-    UndoStep step;
+    // Rien de gros sur la pile : appele aussi par l'Arp et par les pads de la Maschine (REC), 512 Ko de pile sur Mac
+    UndoStep& step = undoStack.emplace_back();
     step.group = group;
     step.patternIndex = sequencer.currentPattern (group);
-    step.pattern = sequencer.pattern (group);
-    undoStack.push_back (std::move (step));
+    sequencer.copyPattern (group, step.pattern);
     if (undoStack.size() > 100)                       // 100 pas en arriere (patterns de 256 lignes)
         undoStack.erase (undoStack.begin());
     redoStack.clear();

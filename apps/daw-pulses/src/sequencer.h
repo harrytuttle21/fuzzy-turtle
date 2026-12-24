@@ -251,7 +251,10 @@ public:
 
     Sequencer();
     // Les fonctions ci-dessous (pattern, setCell...) agissent sur le pattern CHOISI du groupe.
-    Pattern pattern (int group) const;                    // copie, pour l'affichage
+    // copie, pour l'affichage. Un pattern pese 400 Ko et une tache a part n'a que 512 Ko de pile sur Mac : hors de la tache
+    // principale (Arp, pads de la Maschine, lecture), utiliser copyPattern
+    Pattern pattern (int group) const;
+    void copyPattern (int group, Pattern& to) const;
     void setPattern (int group, const Pattern& p);        // remet un pattern entier (annuler)
     void setCell (int group, int row, int track, const Cell& c);
     void setPatternLength (int group, int length);

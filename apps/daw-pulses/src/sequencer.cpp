@@ -557,6 +557,12 @@ void Sequencer::setLength (const Written& w, double rows)
         c.length = std::clamp ((int) std::lround (rows), 1, kMaxRows);
 }
 
+void Sequencer::copyPattern (int group, Pattern& to) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    to = cur (group);
+}
+
 Pattern Sequencer::pattern (int group) const
 {
     std::lock_guard<std::mutex> g (lock);
