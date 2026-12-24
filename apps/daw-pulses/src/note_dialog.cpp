@@ -101,6 +101,9 @@ seq::Cell NoteDialog::cell() const
         return {};
     while (list.size() > seq::kChordExtra + 1)
         list.removeLast();
-    seq::Cell c { list[0], velocity->value(), length->value(), timing->value() };
+    seq::Cell c = base;                              // E2 : les ecarts de velocite d'un accord restent
+    c.velocity = velocity->value();
+    c.length = length->value();
+    c.offset = timing->value();
     return PianoRollView::withNotes (c, list);
 }

@@ -11,6 +11,8 @@
 #include "session.h"
 
 #include <QColor>
+#include <QHash>
+#include <QMap>
 #include <QSet>
 #include <QTimer>
 #include <QWidget>
@@ -99,6 +101,17 @@ private:
     int moveTicks = 0;                               // V6q : decalage en 1/24 de ligne (deplacement libre)
     static void freePlace (int row, int offset, int ticks, int& newRow, int& newOffset);
     bool laneDrag = false;                           // reglage de velocite en cours
+    // E2b (24/12) : tirer de cote dans la bande VEL dessine les velocites (choix 1a) : les barres suivent la souris, trait
+    // lisse (2b) ; Shift : ligne droite. Tout est recalcule depuis les velocites du depart, donc un seul Undo.
+    void drawLane (const QPointF& p, bool straight);
+    double laneValue (double y) const;               // hauteur dans la bande -> velocite (1-127)
+    double laneAt (double x) const;                  // le trait (lisse) a cet endroit
+    void applyLane (const QHash<int, int>& wanted);  // ligne -> velocite ; les autres barres deja touchees reprennent la leur
+    QPointF laneStart, laneLast;
+    bool laneWide = false;                           // on dessine (la souris est partie de cote)
+    bool laneTold = false;                           // aboutToEdit deja dit
+    QMap<int, double> laneLine;                      // le trait : pixel -> velocite (repasser dessus le corrige)
+    QHash<int, int> laneBefore;                      // velocite d'avant de chaque barre touchee
     bool pendingNote = false;                        // Edit + Select : clic = note, glisser = cadre
     int rowPx = 12;                                  // hauteur d'une note (zoom vertical)
     int zoomPercent = 100;                           // zoom horizontal

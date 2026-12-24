@@ -59,7 +59,7 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
         out.push_back ({ grp, t, c.note, c.velocity, gate, delay });
         for (int n : c.extra)
             if (n >= 0)
-                out.push_back ({ grp, t, n, c.velocity, gate, delay });
+                out.push_back ({ grp, t, n, c.velocityOf (n), gate, delay });   // E2 : chacune la sienne
     };
     // SONG allume (ou saut demande) pendant la lecture : on attend le debut de la mesure
     const bool waiting = songOn && songJump >= 0 && row % kRowsPerBar != 0;
@@ -502,7 +502,7 @@ bool Sequencer::takeSongEnd()
     return was;
 }
 
-Sequencer::Written Sequencer::record (int group, int track, int note, int velocity, double rowPos, bool merge)
+Sequencer::Written Sequencer::record (int group, int track, int note, int velocity, double rowPos, bool merge, const std::vector<Written>& held)
 {
     std::lock_guard<std::mutex> g (lock);
     Pattern& p = cur (group);
@@ -517,6 +517,8 @@ Sequencer::Written Sequencer::record (int group, int track, int note, int veloci
     }
     row = ((row % p.length) + p.length) % p.length;
     Cell& c = p.rows[(size_t) row][(size_t) track];
+    for (const Written& w : held)
+        merge |= w.group == group && w.row == row && w.track == track;
     if (merge && ! c.empty())                        // accord joue : les notes vont dans la meme case
     {
         if (c.note == note)
@@ -528,6 +530,7 @@ Sequencer::Written Sequencer::record (int group, int track, int note, int veloci
             if (e < 0)
             {
                 e = note;
+                c.setVelocityOf (note, velocity);    // E2 (choix 3a) : la force jouee
                 break;
             }
         }

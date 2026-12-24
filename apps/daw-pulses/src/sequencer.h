@@ -79,6 +79,32 @@ struct Cell
     int offset = 0;         // decalage fin, en 1/24 de ligne
     // Accord : notes en plus de `note` (-1 = aucune), comme [n1, n2...] dans le .fuzzy
     std::array<int, kChordExtra> extra { -1, -1, -1, -1, -1, -1, -1 };
+    // E2 (24/12) : velocite de chaque note en plus : ecart avec `velocity` (celle de `note`). Changer `velocity` monte ou baisse
+    // donc tout l'accord en gardant les ecarts (choix 2a), meme apres un passage par 1 ou 127
+    std::array<int, kChordExtra> gap {};
+    static int limited (int v) { return v < 1 ? 1 : v > 127 ? 127 : v; }
+    int velocityOf (int pitch) const                 // la velocite jouee de cette note
+    {
+        for (size_t i = 0; i < extra.size() && pitch != note; ++i)
+            if (extra[i] == pitch)
+                return limited (velocity + gap[i]);
+        return limited (velocity);
+    }
+    void setVelocityOf (int pitch, int v)            // elle seule : les autres gardent la leur
+    {
+        v = limited (v);
+        if (pitch == note)
+        {
+            for (size_t i = 0; i < extra.size(); ++i)
+                if (extra[i] >= 0)
+                    gap[i] += velocity - v;
+            velocity = v;
+            return;
+        }
+        for (size_t i = 0; i < extra.size(); ++i)
+            if (extra[i] == pitch)
+                gap[i] = v - velocity;
+    }
     bool operator== (const Cell&) const = default;
     bool empty() const { return note < 0; }
     int chordSize() const { int n = empty() ? 0 : 1; for (int e : extra) n += e >= 0; return n; }
@@ -178,7 +204,9 @@ public:
     // Enregistrement : `rowPos` = position de lecture en lignes (avec la fraction).
     // Renvoie l'adresse de la case ecrite (pour lui donner sa duree au relachement).
     struct Written { int group = -1, row = -1, track = -1; };
-    Written record (int group, int track, int note, int velocity, double rowPos, bool merge = false);   // merge : ajouter a l'accord
+    // merge : ajouter a l'accord de la case. held (E2) : cases des touches encore tenues ; la meme case : c'est un accord joue
+    // a plusieurs touches (avant : chaque note effacait la precedente)
+    Written record (int group, int track, int note, int velocity, double rowPos, bool merge = false, const std::vector<Written>& held = {});
     void setLength (const Written& w, double rows);       // duree, au relachement
 
     Sequencer();

@@ -1923,7 +1923,11 @@ void MainWindow::recordStart (RecNote& slot, int track, int note, int velocity)
         return;
     if (! takeSaved[(size_t) state.group].exchange (true))
         remember (state.group);                       // avant la 1re note de la prise
-    slot.where = sequencer.record (state.group, track, note, velocity, transport->position(), chordMerge);
+    std::vector<seq::Sequencer::Written> held;       // E2 : touches du clavier encore tenues
+    for (auto it = noteRec.cbegin(); it != noteRec.cend(); ++it)
+        if (it->active && &*it != &slot)
+            held.push_back (it->where);
+    slot.where = sequencer.record (state.group, track, note, velocity, transport->position(), chordMerge, held);
     slot.start = std::chrono::steady_clock::now();
     slot.active = true;
     QMetaObject::invokeMethod (this, [this] { patternView->update(); }, Qt::QueuedConnection);

@@ -11,7 +11,7 @@ QWidget* MainWindow::buildPianoRoll()
     rollTitle = new QLabel;
     rollTitle->setObjectName ("section");
     rollTitle->setFixedWidth (150);                  // V6q2 : « SND » au lieu de « SOUND »                  // largeur fixe : la barre ne bouge plus (nom raccourci)
-    auto* hint = new QLabel (tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 right-click = menu (Note Options) \u00B7 bottom bars or Shift + wheel = velocity")
+    auto* hint = new QLabel (tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 right-click = menu (Note Options) \u00B7 bottom bars = velocity (drag sideways = draw, Shift = straight line)")
                                  .arg (PatternView::copyKey()));
     hint->setObjectName ("hint");
     registerHint (hint, "PIANO ROLL");
@@ -334,7 +334,7 @@ QWidget* MainWindow::buildPianoRoll()
         for (auto* w : trackOnly)
             w->setVisible (id == 2);
         hint->setText (rollLocked() ? tr ("Locked: click = choose \u00B7 drag = frame \u00B7 right-click = Copy \u00B7 open the lock (Edit) to change notes")
-                     : id == 0 ? tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 right-click = menu (Note Options) \u00B7 bottom bars or Shift + wheel = velocity").arg (PatternView::copyKey())
+                     : id == 0 ? tr ("click = note \u00B7 drag in empty space = select \u00B7 drag a note = move (%1 copy) \u00B7 double-click = erase \u00B7 right-click = menu (Note Options) \u00B7 bottom bars = velocity (drag sideways = draw, Shift = straight line)").arg (PatternView::copyKey())
                      : id == 1 ? tr ("click an empty step = add \u00B7 click a step = remove \u00B7 drag in empty space = frame \u00B7 Cmd + click = choose \u00B7 Shift + wheel = velocity \u00B7 Del = erase")
                                : tr ("keys = notes \u00B7 digits = velocity / length \u00B7 Del = erase \u00B7 %1 + wheel = value").arg (PatternView::copyKey()));
     };
@@ -724,10 +724,12 @@ int MainWindow::humanizeVelocity (int amount)
 {
     // Les notes choisies (Roll : selection du Piano Roll ; Steps / Track : celle de la grille, piste du
     // son) ; sans selection : toutes les notes du son. Velocite + un ecart au hasard (-amount..+amount),
-    // gardee entre 1 et 127 ; un seul pas d'annulation.
+    // gardee entre 1 et 127 ; un seul pas d'annulation. E2 : chaque note d'un accord a son propre ecart ; Roll : seulement
+    // les notes choisies de l'accord.
     const int t = state.sound - 1;
     seq::Pattern p = sequencer.pattern (state.group);
     QSet<int> rows;
+    QSet<int> picked;                                // Roll : ligne x 128 + note
     if (rollStack && rollStack->currentIndex() != 0)
     {
         for (const QPoint& q : patternView->selection())   // x = piste, y = ligne
@@ -736,7 +738,10 @@ int MainWindow::humanizeVelocity (int amount)
     }
     else
         for (const QPoint& q : pianoRoll->selection())     // x = ligne, y = note
+        {
             rows.insert (q.x());
+            picked.insert (q.x() * 128 + q.y());
+        }
     if (rows.isEmpty())
         for (int r = 0; r < p.length; ++r)
             rows.insert (r);
@@ -749,15 +754,21 @@ int MainWindow::humanizeVelocity (int amount)
     std::sort (todo.begin(), todo.end());
     remember (state.group);
     std::uniform_int_distribution<int> spread (-amount, amount);
+    int changed = 0;
     for (int r : todo)
     {
         seq::Cell& c = p.rows[(size_t) r][(size_t) t];
-        c.velocity = std::clamp (c.velocity + spread (humanizeRng), 1, 127);
+        for (int pitch : PianoRollView::notesOf (c))
+            if (picked.isEmpty() || picked.contains (r * 128 + pitch))
+            {
+                c.setVelocityOf (pitch, c.velocityOf (pitch) + spread (humanizeRng));
+                ++changed;
+            }
     }
     sequencer.setPattern (state.group, p);
     pianoRoll->update();
     patternView->update();
-    return (int) todo.size();
+    return changed;
 }
 
 void MainWindow::openHumanize()
@@ -872,10 +883,13 @@ void MainWindow::pasteRollNotes()
         seq::Cell& c = pat.rows[(size_t) row][(size_t) t];
         QList<int> notes = PianoRollView::notesOf (c);
         if (c.empty())
-            c = { n.pitch, n.cell.velocity, n.cell.length, n.cell.offset };
-        if (! notes.contains (n.pitch) && notes.size() <= seq::kChordExtra)
+            c = { n.pitch, n.cell.velocityOf (n.pitch), n.cell.length, n.cell.offset };
+        const bool added = ! notes.contains (n.pitch) && notes.size() <= seq::kChordExtra;
+        if (added)
             notes << n.pitch;
         c = PianoRollView::withNotes (c, notes);
+        if (added)
+            c.setVelocityOf (n.pitch, n.cell.velocityOf (n.pitch));   // E2
         sequencer.setCell (g, row, t, c);
         pasted << QPoint (row, n.pitch);
     }

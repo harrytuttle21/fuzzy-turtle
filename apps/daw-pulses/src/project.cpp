@@ -43,7 +43,17 @@ QJsonArray cellToJson (int row, int track, const seq::Cell& c)
     else
         cell.append (c.note);
     cell.append (c.velocity);
-    if (c.offset != 0)                                  // make_cell du prototype
+    if (c.gap != decltype (c.gap) {})                   // E2 : ecart de velocite de chaque note en plus (7e valeur ; le pilote l'ignore)
+    {
+        cell.append (std::max (1, c.length));
+        cell.append (c.offset);
+        QJsonArray gaps;
+        for (size_t i = 0; i < c.extra.size(); ++i)
+            if (c.extra[i] >= 0)
+                gaps.append (c.gap[i]);
+        cell.append (gaps);
+    }
+    else if (c.offset != 0)                             // make_cell du prototype
     {
         cell.append (std::max (1, c.length));
         cell.append (c.offset);
@@ -76,6 +86,10 @@ bool cellFromJson (const QJsonArray& a, int& row, int& track, seq::Cell& c)
     c.velocity = std::clamp (a[3].toInt (100), 1, 127);
     c.length = a.size() > 4 ? std::clamp (a[4].toInt (1), 1, seq::kMaxRows) : 1;
     c.offset = a.size() > 5 ? std::clamp (a[5].toInt (0), -seq::kTiming / 2, seq::kTiming / 2) : 0;
+    const QJsonArray gaps = a.size() > 6 ? a[6].toArray() : QJsonArray();   // E2
+    for (int i = 0; i < gaps.size() && i < seq::kChordExtra; ++i)
+        if (c.extra[(size_t) i] >= 0)
+            c.gap[(size_t) i] = std::clamp (gaps[i].toInt(), -126, 126);
     return c.note >= 0 && c.note < 128;
 }
 

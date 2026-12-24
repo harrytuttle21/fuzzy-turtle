@@ -276,6 +276,7 @@ Placed apply (const File& file, seq::Pattern& pattern, Target target, int firstS
             c.length = std::max (c.length, length);
         chord << pitch;
         c = PianoRollView::withNotes (c, chord);
+        c.setVelocityOf (pitch, std::clamp (n.velocity, 1, 127));   // E2
         ++result.notes;
     }
     return result;
