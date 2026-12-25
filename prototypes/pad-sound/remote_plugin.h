@@ -37,6 +37,7 @@ struct PluginShared
     std::atomic<std::uint32_t> blockFrames { 128 };  // taille des blocs de la carte son (priorite du fil audio)
     std::atomic<std::int64_t> memory { 0 };
     std::atomic<bool> editorOpen { false };          // P3d : sa fenetre est ouverte (dit par l'assistant)
+    std::atomic<bool> editorKept { false };          // W1 : cachee, prete a revenir
     MidiEvent midi[kMidiRing] {};
     float audio[2][kMaxFrames] {};
 };
@@ -45,8 +46,8 @@ enum Command : std::uint32_t
 {
     Loaded = 1,      // -> moteur : erreur ("" = ouvert), nombre de parametres
     Save,            // -> plugin ; reponse : ses reglages
-    Edit,            // -> plugin : titre ; ouvre sa fenetre
-    CloseEdit,       // -> plugin
+    Edit,            // -> plugin : titre, garder (W1 : la croix la cache) ; ouvre sa fenetre
+    CloseEdit,       // -> plugin : detruit sa fenetre
     Param,           // -> plugin : numero ; reponse : trouve, nom, valeur, texte, crans, nombre de parametres
     SetParam,        // -> plugin : numero, valeur ; meme reponse
     Touched,         // -> moteur : numero du parametre touche dans la fenetre
@@ -148,10 +149,11 @@ public:
     pid_t pid() const { return process.pid; }
     std::int64_t memoryUsed() const { return ready.load() ? region.data->memory.load() : 0; }
 
-    void showEditor (const juce::String& title)
+    void showEditor (const juce::String& title, bool keep = false)
     {
         juce::MemoryOutputStream body;
         body.writeString (title);
+        body.writeBool (keep);
         channel.send (fzproc::Edit, 0, body);
     }
     void hideEditor() { channel.send (fzproc::CloseEdit); }
@@ -207,6 +209,7 @@ public:
     }
     const juce::MemoryBlock& lastSettings() const { return lastState; }
     bool windowOpen() const { return ready.load() && region.data->editorOpen.load(); }
+    bool windowKept() const { return ready.load() && region.data->editorKept.load(); }   // W1
     void rememberState (const juce::MemoryBlock& state) { lastState = state; }   // ceux du fichier ouvert
 
     void prepareToPlay (double sampleRate, int) override

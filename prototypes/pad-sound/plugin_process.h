@@ -53,6 +53,7 @@ private:
                 send (fzproc::Touched, 0, touched);
             }
             s.editorOpen.store (rack.editorIsOpen (0));   // P3d
+            s.editorKept.store (rack.editorIsKept (0));   // W1
             if (const double now = fzproc::nowMs(); now >= next)
             {
                 next = now + 1000;
@@ -76,7 +77,13 @@ private:
                 channel.send (fzproc::Save, p.id, state.getData(), state.getSize(), 20000);
                 break;
             }
-            case fzproc::Edit:      rack.openEditor (0, in.readString()); break;
+            case fzproc::Edit:
+            {
+                const auto title = in.readString();
+                rack.keepWindows = in.readBool() ? 1 : 0;      // W1 : le moteur decide (nombre, exceptions) et detruit par CloseEdit
+                rack.openEditor (0, title);
+                break;
+            }
             case fzproc::CloseEdit: rack.closeEditor (0); break;
             case fzproc::SetParam:
             case fzproc::Param:

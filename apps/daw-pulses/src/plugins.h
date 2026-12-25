@@ -51,6 +51,12 @@ bool separate();                                   // Settings > Plugins ; non a
 void setSeparate (bool on);
 QStringList keptInside();                          // « format|nom » : ceux que le Manager laisse dans le moteur
 void setKeptInside (const QStringList& names);
+// W1 (25/12, choix 1a, 2a) : fenetres gardees pretes : la croix les cache, les 4 dernieres au plus ; non au depart
+constexpr int kKeptWindows = 4;
+bool keepWindows();
+void setKeepWindows (bool on);
+QStringList closedWindows();                       // « format|nom » : fenetre toujours detruite (Manager)
+void setClosedWindows (const QStringList& names);
 void setDisabled (const QStringList& keys);
 bool formatOn (const QString& format);            // "VST3", "AudioUnit"
 QStringList extraPaths();

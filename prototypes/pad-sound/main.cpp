@@ -1732,6 +1732,8 @@ struct Requests
     std::vector<std::array<int, 3>> fxBypass;            // chaine, effet, 1 = bypass
     std::vector<std::array<int, 4>> pluginSyncs;         // P2 : kind (0 instrument, 1 effet), a, b, 1 = Sync allume
     std::vector<std::array<int, 3>> crashTests;          // P3d : kind, a, b
+    std::optional<std::pair<int, juce::StringArray>> windowRules;   // W1 : fenetres gardees (nombre), plugins sauf
+    bool askWindows = false;                             // W1 : combien, et la memoire
     std::vector<std::pair<std::array<int, 3>, juce::String>> pluginCopies;   // P3e : kind, a, b, fichier
     std::vector<std::pair<int, int>> fxChainOff;         // V5d : chaine, 1 = toute la chaine coupee
     std::vector<std::array<int, 3>> fxMoves;             // V5d : chaine, place de depart, place d'arrivee
@@ -1865,6 +1867,22 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.peaks.push_back ({ num (0), num (1) });
+            return;
+        }
+        if (address == "/fuzzy/proto/plugin/windows")   // W1 : nombre de fenetres gardees cachees (0 : aucune), plugins sauf (s...)
+        {
+            juce::StringArray names;
+            for (int k = 1; k < m.size(); ++k)
+                if (m[k].isString())
+                    names.add (m[k].getString());
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.windowRules = { num (0), names };
+            return;
+        }
+        if (address == "/fuzzy/proto/plugin/windows/ask")   // -> /fuzzy/proto/plugin/windows : gardees, Mo du moteur, Mo des plugins separes
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.askWindows = true;
             return;
         }
         if (address == "/fuzzy/proto/plugin/edit")    // groupe, son : ouvrir la fenetre du plugin
@@ -2381,6 +2399,8 @@ int main (int argc, char* argv[])
         std::vector<std::array<int, 3>> fxBypass;
         std::vector<std::array<int, 4>> pluginSyncs;
         std::vector<std::array<int, 3>> crashTests;
+        std::optional<std::pair<int, juce::StringArray>> windowRules;
+        bool askWindows = false;
         std::vector<std::pair<std::array<int, 3>, juce::String>> pluginCopies;
         std::vector<std::pair<int, int>> fxChainOff;
         std::vector<std::array<int, 3>> fxMoves;
@@ -2404,6 +2424,8 @@ int main (int argc, char* argv[])
             fxBypass.swap (requests.fxBypass);
             pluginSyncs.swap (requests.pluginSyncs);
             crashTests.swap (requests.crashTests);
+            windowRules.swap (requests.windowRules);
+            std::swap (askWindows, requests.askWindows);
             pluginCopies.swap (requests.pluginCopies);
             fxChainOff.swap (requests.fxChainOff);
             fxMoves.swap (requests.fxMoves);
@@ -2620,6 +2642,17 @@ int main (int argc, char* argv[])
                 window.addInt32 (yes ? 1 : 0);
                 sendUi (window);
             }
+        }
+        if (windowRules)                                  // W1 : fenetres gardees pretes
+            rack.setWindowRules (windowRules->first, windowRules->second);
+        rack.trimWindows();
+        if (askWindows)
+        {
+            juce::OSCMessage kept ("/fuzzy/proto/plugin/windows");
+            kept.addInt32 (rack.keptWindows());
+            kept.addInt32 ((int) (fzproc::ownMemory() / 1000000));
+            kept.addInt32 ((int) (rack.separateMemory() / 1000000));
+            sendUi (kept);
         }
         if (engine.sampleRate != pluginRate)              // nouvelle frequence : plugins prepares de nouveau (P1a)
         {

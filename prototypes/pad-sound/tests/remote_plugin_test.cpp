@@ -8,6 +8,7 @@
 #include "../plugin_process.h"
 
 // Sortie 1 : 0,5 x Gain par note tenue ; sortie 2 : tempo / 1000 pendant la lecture. Note 1 : plante ; note 2 : se bloque 1 s
+void pressClose();
 struct Fake : juce::AudioPluginInstance
 {
     juce::String state;
@@ -67,6 +68,7 @@ struct Fake : juce::AudioPluginInstance
             const auto msg = e.getMessage();
             if (msg.isNoteOn() && msg.getNoteNumber() == 1) raise (SIGSEGV);
             if (msg.isNoteOn() && msg.getNoteNumber() == 2) juce::Thread::sleep (1000);
+            if (msg.isNoteOn() && msg.getNoteNumber() == 3) juce::MessageManager::callAsync ([] { pressClose(); });   // W1
             if (msg.isNoteOn()) ++held;
             if (msg.isNoteOff()) held = std::max (0, held - 1);
             if (msg.isAllNotesOff()) held = 0;
@@ -98,6 +100,12 @@ struct Fake : juce::AudioPluginInstance
     const juce::String getProgramName (int) override { return {}; }
     void changeProgramName (int, const juce::String&) override {}
 };
+void pressClose()                                        // W1 : la croix de la fenetre, dans ce processus
+{
+    for (int i = juce::Desktop::getInstance().getNumComponents(); --i >= 0;)
+        if (auto* w = dynamic_cast<juce::DocumentWindow*> (juce::Desktop::getInstance().getComponent (i)); w != nullptr && w->isVisible())
+            return w->closeButtonPressed();
+}
 struct FakeFormat : juce::AudioPluginFormat
 {
     juce::String getName() const override { return "Fake"; }
@@ -551,6 +559,68 @@ int main (int argc, char* argv[])
         juce::String error;
         check (wait ([&] { return rack.takeOpened (slot, name, error, 44100, 4096); }) && error.isEmpty(), "ouvert");
         rack.clear (6); rack.clear (7);
+    }
+    std::puts ("-- 13. Fenetres gardees pretes (W1)");
+    {
+        bool open = false;
+        const auto turn = [&] (int ms) { for (const double t0 = fzproc::nowMs(); fzproc::nowMs() - t0 < ms;) { block(); juce::MessageManager::getInstance()->runDispatchLoopUntil (5); rack.trimWindows(); while (rack.takeWindow (slot, open)) {} } };
+        const auto until = [&] (auto done) { for (const double t0 = fzproc::nowMs(); fzproc::nowMs() - t0 < 5000; turn (10)) if (done()) return true; return false; };
+        // un son : « Piano » est dans le moteur, « Keys » a son processus
+        const auto cross = [&] (int i) { if (rack.remoteAt (i)) { rack.noteOn (i, 3, 100, 0, 64); } else rack.dismissEditor (i); };
+        for (const char* kind : { "Piano", "Keys" })
+        {
+            const juce::String who (kind);
+            for (int i = 6; i < 12; ++i) rack.load (i, sound (kind), 44100, 4096, name);
+            rack.setWindowRules (0, {});
+            rack.openEditor (6, "A-07");
+            check (until ([&] { return rack.remoteAt (6) ? rack.remoteAt (6)->windowOpen() : rack.editorIsOpen (6); }), who + " : fenetre ouverte");
+            cross (6);
+            check (until ([&] { return ! (rack.remoteAt (6) ? rack.remoteAt (6)->windowOpen() : rack.editorIsOpen (6)); }) && ! rack.editorIsKept (6), "option eteinte : la croix la detruit, comme avant");
+            rack.setWindowRules (4, {});
+            for (int i = 6; i < 12; ++i)
+            {
+                rack.openEditor (i, "son");
+                until ([&] { return rack.remoteAt (i) ? rack.remoteAt (i)->windowOpen() : rack.editorIsOpen (i); });
+                if (i == 6 && ! rack.remoteAt (6)) rack.windowAtForTest (6).setTopLeftPosition (33, 44);
+                cross (i);
+                until ([&] { return rack.editorIsKept (i); });
+            }
+            turn (100);
+            check (rack.keptWindows() == 4 && ! rack.editorIsKept (6) && ! rack.editorIsKept (7) && rack.editorIsKept (8) && rack.editorIsKept (11), "6 fermees : les 4 dernieres sont gardees");
+            if (! rack.remoteAt (8)) rack.windowAtForTest (8).setTopLeftPosition (33, 44);
+            rack.openEditor (8, "son 9");
+            check (until ([&] { return rack.remoteAt (8) ? rack.remoteAt (8)->windowOpen() : rack.editorIsOpen (8); }) && rack.keptWindows() == 3, "rouverte : elle revient");
+            if (! rack.remoteAt (8))
+                check (rack.windowAtForTest (8).getX() == 33 && rack.windowAtForTest (8).getName().startsWith ("son 9 - "), "a sa place, avec son titre");
+            cross (8);
+            until ([&] { return rack.editorIsKept (8); });
+            rack.openEditor (6, "son"); until ([&] { return rack.remoteAt (6) ? rack.remoteAt (6)->windowOpen() : rack.editorIsOpen (6); }); cross (6);
+            until ([&] { return rack.editorIsKept (6); });
+            turn (100);
+            check (rack.keptWindows() == 4 && rack.editorIsKept (8) && ! rack.editorIsKept (9), "une de plus : la moins recente (pas celle qui vient de servir) est detruite");
+            rack.clear (11);
+            check (rack.keptWindows() == 3, "plugin retire : sa fenetre aussi");
+            rack.setWindowRules (4, { "Fake|" + who });
+            check (until ([&] { return rack.keptWindows() == 0; }), "exception : detruites tout de suite");
+            rack.openEditor (6, "son"); until ([&] { return rack.remoteAt (6) ? rack.remoteAt (6)->windowOpen() : rack.editorIsOpen (6); }); cross (6);
+            check (until ([&] { return ! (rack.remoteAt (6) ? rack.remoteAt (6)->windowOpen() : rack.editorIsOpen (6)); }) && ! rack.editorIsKept (6), "et la croix la detruit");
+            rack.setWindowRules (4, { "Autre" });
+            rack.openEditor (6, "son"); until ([&] { return rack.remoteAt (6) ? rack.remoteAt (6)->windowOpen() : rack.editorIsOpen (6); }); cross (6);
+            check (until ([&] { return rack.editorIsKept (6); }), "exception enlevee : gardee");
+            rack.setWindowRules (0, {});
+            check (until ([&] { return rack.keptWindows() == 0; }), "option eteinte : tout est libere");
+            for (int i = 6; i < 12; ++i) rack.clear (i);
+        }
+        // un effet deplace emporte sa fenetre : la croix ferme la bonne
+        rack.setWindowRules (0, {});
+        const int one = PluginRack::fxSlot (0, 0), two = PluginRack::fxSlot (0, 1);
+        rack.load (one, sound ("Piano"), 44100, 4096, name);
+        rack.load (two, sound ("Piano"), 44100, 4096, name);
+        rack.openEditor (one, "FX 1");
+        rack.moveFx (0, 0, 1);
+        rack.windowAtForTest (two).closeButtonPressed();
+        check (until ([&] { return ! rack.editorIsOpen (two); }), "effet deplace, fenetre ouverte : la croix marche");
+        rack.clear (one); rack.clear (two);
     }
     rack.load (5, sound ("Keys", "stuck"), 44100, 4096, name);
     rack.remoteAt (5)->saveMs = 200;

@@ -260,6 +260,13 @@ void MainWindow::connectCopies()
     });
 }
 
+void MainWindow::sendWindowRules() const
+{
+    // Une fenetre qui a deja fait planter le moteur (⚠) n'est jamais gardee
+    engine->setKeptWindows (plugins::keepWindows() ? plugins::kKeptWindows : 0,
+                            plugins::closedWindows() + QSettings().value ("plugins/badWindows").toStringList());
+}
+
 bool MainWindow::ownProcess (const QString& path) const
 {
     if (! engine->running() || ! engine->separatePlugins || ! plugins::isPluginSound (path) || pluginOff (path))

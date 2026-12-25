@@ -259,6 +259,7 @@ private:
     QString enginePath (int slot) const;             // son ou effet du projet a cet emplacement
     // Plugins dont la fenetre a fait planter le moteur : marques, l'appli previent avant de la rouvrir
     void openPluginWindow (int group, int pad, bool askIfRisky = true);
+    void sendWindowRules() const;                    // W1 : fenetres gardees pretes (option, exceptions) -> moteur
     QString lastWindowPlugin, lastWindowKey;         // fenetre demandee juste avant un plantage ?
     // Effets en insert (V5b, mixer_fx.cpp) : 4 par groupe et 4 sur le master, dans le Mixer
     void connectFx();                                // signaux du Mixer et du moteur

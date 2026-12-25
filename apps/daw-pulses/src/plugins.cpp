@@ -499,6 +499,10 @@ bool separate() { return QSettings().value ("plugins/separate", false).toBool();
 void setSeparate (bool on) { QSettings().setValue ("plugins/separate", on); }
 QStringList keptInside() { return QSettings().value ("plugins/inside").toStringList(); }
 void setKeptInside (const QStringList& names) { QSettings().setValue ("plugins/inside", names); }
+bool keepWindows() { return QSettings().value ("plugins/keepWindows", false).toBool(); }
+void setKeepWindows (bool on) { QSettings().setValue ("plugins/keepWindows", on); }
+QStringList closedWindows() { return QSettings().value ("plugins/closeWindows").toStringList(); }
+void setClosedWindows (const QStringList& names) { QSettings().setValue ("plugins/closeWindows", names); }
 QStringList disabled() { return QSettings().value ("plugins/disabled").toStringList(); }
 void setDisabled (const QStringList& keys) { QSettings().setValue ("plugins/disabled", keys); }
 bool formatOn (const QString& format) { return QSettings().value ("plugins/use" + format, true).toBool(); }

@@ -108,6 +108,9 @@ public:
     void setTransport (bool playing, double bpm) const;   // horloge MIDI envoyee
     // Plugins (V5a) : fenetre du plugin, etat enregistre dans son fichier .fzplugin
     void editPlugin (int group, int sound) const;
+    // W1 : combien de fenetres de plugins garder cachees (0 : aucune), et les plugins dont la fenetre est toujours detruite
+    void setKeptWindows (int count, const QStringList& except) const;
+    void askKeptWindows() const;                   // -> keptWindows
     void savePlugin (int group, int sound, const QString& file) const;
     // Effets en insert (V5b) : chaine 0-15 = groupe, 16 = master ; effet 0-3
     void setFx (int chain, int slot, const QString& file) const;   // "" = retirer
@@ -166,6 +169,7 @@ signals:
     // Instrument SFZ / Decent Sampler charge : zones jouables, Mo, fichiers manquants, erreur
     void instrumentLoaded (int group, int sound, int zones, double megabytes, const QStringList& missing, const QString& error);
     void pluginCopied (const QString& file, bool ok);
+    void keptWindows (int count, int engineMB, int pluginsMB);   // W1 : fenetres gardees ; memoire du moteur, des plugins separes
     void pluginWindow (int kind, int a, int b, bool open);   // P3e : fenetre d'un plugin separe ouverte ou fermee
     void pluginCrashed (int kind, int a, int b, const QString& name, bool frozen = false);   // P3b : son processus ; le moteur, lui, continue (frozen, P3d : il ne repondait plus)
     void pluginLoaded (int group, int sound, const QString& name, const QString& error);

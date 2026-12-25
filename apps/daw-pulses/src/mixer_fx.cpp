@@ -155,7 +155,10 @@ void MainWindow::syncFx (bool all)
     if (! engine->running())
         return;
     if (all)                                         // V6u : moteur (re)demarre : reglage FX tails
+    {
         engine->setFxTails (fxTailsRingOut());
+        sendWindowRules();                           // W1
+    }
     for (int c = 0; c < State::kFxChains; ++c)
     {
         // V5d : bouton FX de la voie (toute la chaine court-circuitee)
@@ -467,6 +470,7 @@ void MainWindow::openFxWindow (int chain, int slot, bool askIfRisky)
             QStringList bad = QSettings().value ("plugins/badWindows").toStringList();
             bad.removeAll (name);
             QSettings().setValue ("plugins/badWindows", bad);
+            sendWindowRules();                       // W1
         }
         else if (box.clickedButton() != open)
             return;

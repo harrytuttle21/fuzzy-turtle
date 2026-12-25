@@ -63,6 +63,11 @@ QString MainWindow::howToText() const
         "(not on this computer, did not open, bypassed, last test). Open a line to see each place; double-click a place to go there. "
         "<b>Copy List</b> copies it as text, for example to prepare another computer.</p>"
 
+        "<h3>Open plugin windows faster</h3>"
+        "<ul><li><b>Settings &gt; Plugins</b>: turn on <b>Keep the last 4 plugin windows ready</b>. Closing a window hides it, and it comes back almost at once. The first opening is not faster.</li>"
+        "<li>It uses more memory: the line next to it shows how much the audio engine and the plugins use. Compare with the option on and off.</li>"
+        "<li>If the window of a plugin comes back black or frozen, choose it in the list and turn on <b>Always Close Its Window</b>.</li></ul>"
+
         "<h3>Plugins that follow the tempo (Sync)</h3>"
         "<ul><li>Every plugin receives the tempo, Play / Stop, the position and the time signature, so its arpeggios, delays and LFOs set to sync follow the music.</li>"
         "<li>With <b>PLAY SONG</b> the position is the one in the song; without it, it counts from Play. The signature is the one of the pattern "

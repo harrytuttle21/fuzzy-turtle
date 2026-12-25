@@ -1199,6 +1199,8 @@ QWidget* MainWindow::prefPlugins()
                 marks << QString::fromUtf8 ("⚠ ") + tr ("Crashed or froze %1 time(s) in its own process, last %2").arg (own).arg (plugins::ownCrashDate (p.name));
             if (plugins::keptInside().contains (p.format + "|" + p.name))   // P3b
                 marks << tr ("Kept in the audio engine");
+            if (plugins::closedWindows().contains (p.format + "|" + p.name))   // W1
+                marks << tr ("Window always closed");
             const QString test = plugins::testText (p);   // P1a : dernier essai
             if (! test.isEmpty())
                 marks << test;
@@ -1407,6 +1409,62 @@ QWidget* MainWindow::prefPlugins()
     processRow->addWidget (later, 1);
     processRow->addStretch (0);
     mcol->addLayout (processRow);
+    // W1 (25/12) : fenetres gardees pretes ; la memoire est toujours montree, pour comparer avec et sans
+    auto* windowRow = new QHBoxLayout;
+    auto* keepWindows = new QCheckBox (tr ("Keep the last %1 plugin windows ready").arg (plugins::kKeptWindows));
+    keepWindows->setObjectName ("keepWindows");
+    keepWindows->setChecked (plugins::keepWindows());
+    keepWindows->setToolTip (tr ("Closing the window of a plugin hides it: it comes back almost at once, where it was. The first opening is not faster.\n"
+                                 "Uses more memory. Off: the hidden windows are freed right away."));
+    auto* alwaysClose = new QPushButton (tr ("Always Close Its Window"));
+    alwaysClose->setObjectName ("alwaysClose");
+    alwaysClose->setCheckable (true);
+    alwaysClose->setEnabled (false);
+    alwaysClose->setToolTip (tr ("The window of the chosen plugin is really closed, not hidden: if it comes back black, frozen, or slows the computer down."));
+    auto* windowInfo = new QLabel;
+    windowInfo->setObjectName ("windowInfo");
+    windowRow->addWidget (keepWindows);
+    windowRow->addWidget (alwaysClose);
+    windowRow->addWidget (windowInfo, 1);
+    mcol->addLayout (windowRow);
+    connect (keepWindows, &QCheckBox::toggled, page, [this] (bool on)
+    {
+        plugins::setKeepWindows (on);
+        sendWindowRules();
+        engine->askKeptWindows();
+    });
+    connect (list, &QTreeWidget::itemSelectionChanged, page, [alwaysClose, insideKey]
+    {
+        const QString key = insideKey();
+        alwaysClose->setEnabled (! key.isEmpty());
+        alwaysClose->setChecked (! key.isEmpty() && plugins::closedWindows().contains (key));
+    });
+    connect (alwaysClose, &QPushButton::clicked, page, [this, insideKey, fill, list, chosenKey] (bool on)
+    {
+        const QString key = insideKey(), row = chosenKey();
+        if (key.isEmpty())
+            return;
+        QStringList names = plugins::closedWindows();
+        names.removeAll (key);
+        if (on)
+            names << key;
+        names.sort();
+        plugins::setClosedWindows (names);
+        sendWindowRules();
+        fill();
+        for (int i = 0; i < list->topLevelItemCount(); ++i)   // la ligne choisie reste choisie
+            if (list->topLevelItem (i)->data (0, Qt::UserRole).toString() == row)
+                list->topLevelItem (i)->setSelected (true);
+    });
+    connect (engine, &EngineLink::keptWindows, page, [windowInfo] (int count, int engineMB, int pluginsMB)
+    {
+        windowInfo->setText (tr ("Kept now: %1. Memory: audio engine %2 MB").arg (count).arg (engineMB)
+                             + (pluginsMB > 0 ? tr (", plugins %1 MB").arg (pluginsMB) : QString()));
+    });
+    auto* askWindows = new QTimer (page);
+    connect (askWindows, &QTimer::timeout, page, [this, manager] { if (manager->isVisible()) engine->askKeptWindows(); });
+    askWindows->start (1000);
+    engine->askKeptWindows();
     auto* measureRow = new QHBoxLayout;
     measureRow->addWidget (separate);
     measureRow->addStretch (1);

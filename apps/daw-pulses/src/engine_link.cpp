@@ -359,6 +359,19 @@ void EngineLink::editPlugin (int group, int sound) const
     send (fuzzy::osc::message ("/fuzzy/proto/plugin/edit", { group, sound }));
 }
 
+void EngineLink::setKeptWindows (int count, const QStringList& except) const
+{
+    QVariantList args { count };
+    for (const QString& name : except)
+        args << name;
+    send (fuzzy::osc::message ("/fuzzy/proto/plugin/windows", args));
+}
+
+void EngineLink::askKeptWindows() const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/plugin/windows/ask", {}));
+}
+
 void EngineLink::savePlugin (int group, int sound, const QString& file) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/plugin/save", { group, sound, file }));
@@ -487,6 +500,8 @@ void EngineLink::readReplies()
             emit pluginCopied (a[3].toString(), a[4].toInt() != 0);
         else if (address == "/fuzzy/proto/plugin/window" && a.size() >= 4)
             emit pluginWindow (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toInt() != 0);
+        else if (address == "/fuzzy/proto/plugin/windows" && a.size() >= 3)   // W1
+            emit keptWindows (a[0].toInt(), a[1].toInt(), a[2].toInt());
         else if (address == "/fuzzy/proto/plugin/crashed" && a.size() >= 4)
             emit pluginCrashed (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toString(), a.size() >= 5 && a[4].toInt() != 0);
         else if (address == "/fuzzy/proto/params" && a.size() >= 5)   // V6z

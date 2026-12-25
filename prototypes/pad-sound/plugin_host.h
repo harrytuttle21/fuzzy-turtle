@@ -58,6 +58,7 @@ struct PluginSlot
     RemotePlugin* remote = nullptr;                  // P3b : le meme, s'il tourne dans son processus
     juce::File copyTo;                               // P3e : copie automatique demandee (vide : aucune)
     bool windowSeen = false;                         // P3e : sa fenetre etait ouverte au dernier tour
+    double windowAt = 0;                             // W1 : derniere fois qu'elle a servi (-1 : detruite, l'assistant va le faire)
     std::unique_ptr<ParamWatch> watch;               // V6z (apres le preset : son chargement ne compte pas)
     juce::PluginDescription description;
     juce::AudioBuffer<float> buffer;
@@ -391,6 +392,7 @@ public:
             {
                 slot = i;
                 open = s->windowSeen = ! s->windowSeen;
+                s->windowAt = fzproc::nowMs();       // W1
                 return true;
             }
         return false;
@@ -521,7 +523,67 @@ public:
     }
 
     // Fenetre du plugin (son interface)
-    bool editorIsOpen (int slot) const { return windows[(size_t) slot] != nullptr; }
+    // W1 (25/12) : fenetres gardees pretes. keepWindows > 0 : la croix cache la fenetre au lieu de la detruire (la rouvrir est
+    // presque immediat) ; les plus anciennes sont detruites au-dela de ce nombre. closeForReal : « format|nom » ou nom des
+    // plugins dont la fenetre est toujours detruite. Changer, retirer, recreer un plugin : closeEditor, detruite comme avant
+    int keepWindows = 0;
+    juce::StringArray closeForReal;
+    bool keeps (const juce::PluginDescription& d) const
+    {
+        return keepWindows > 0 && ! closeForReal.contains (d.pluginFormatName + "|" + d.name) && ! closeForReal.contains (d.name);
+    }
+    void setWindowRules (int count, const juce::StringArray& names)
+    {
+        keepWindows = std::max (0, count);
+        closeForReal = names;
+        trimWindows();
+    }
+    bool editorIsOpen (int slot) const { return windows[(size_t) slot] != nullptr && windows[(size_t) slot]->isVisible(); }
+    bool editorIsKept (int slot) const                       // cachee, prete a revenir
+    {
+        if (slot < 0 || slot >= kSlots)
+            return false;
+        if (const auto& w = windows[(size_t) slot]; w != nullptr)
+            return ! w->isVisible();
+        const PluginSlot* s = owned[(size_t) slot].get();
+        return s != nullptr && s->remote != nullptr && s->windowAt >= 0 && s->remote->windowKept();
+    }
+    juce::DocumentWindow& windowAtForTest (int slot) { return *windows[(size_t) slot]; }   // (tests)
+    int keptWindows() const { int n = 0; for (int i = 0; i < kSlots; ++i) n += editorIsKept (i) ? 1 : 0; return n; }
+    std::int64_t separateMemory() const                      // memoire des plugins qui ont leur processus
+    {
+        std::int64_t sum = 0;
+        for (const auto& s : owned)
+            sum += s && s->remote ? s->remote->memoryUsed() : 0;
+        return sum;
+    }
+    // La croix de la fenetre
+    void dismissEditor (int slot)
+    {
+        if (slot < 0 || slot >= kSlots || windows[(size_t) slot] == nullptr)
+            return;
+        PluginSlot* s = owned[(size_t) slot].get();
+        if (s == nullptr || ! keeps (s->description))
+            return closeEditor (slot);
+        windows[(size_t) slot]->setVisible (false);
+        s->windowAt = fzproc::nowMs();
+        trimWindows();
+    }
+    // A chaque tour de la boucle principale : detruit les fenetres cachees en trop, la plus ancienne d'abord
+    void trimWindows()
+    {
+        std::vector<std::pair<double, int>> kept;
+        for (int i = 0; i < kSlots; ++i)
+            if (editorIsKept (i))
+                kept.push_back ({ owned[(size_t) i] && keeps (owned[(size_t) i]->description) ? owned[(size_t) i]->windowAt : -1.0, i });
+        std::sort (kept.begin(), kept.end());
+        for (size_t k = 0; k < kept.size() && (kept[k].first < 0 || kept.size() - k > (size_t) keepWindows); ++k)
+        {
+            closeEditor (kept[k].second);
+            if (PluginSlot* s = owned[(size_t) kept[k].second].get())
+                s->windowAt = -1;
+        }
+    }
     void openEditor (int slot, const juce::String& title)
     {
         for (auto& o : openings)                     // P3d : des qu'il sera ouvert
@@ -534,11 +596,19 @@ public:
         if (s == nullptr || s->plugin == nullptr) return;
         if (s->remote != nullptr)                    // P3b : sa fenetre est dans son processus
         {
-            s->remote->showEditor (title);
+            s->remote->showEditor (title, keeps (s->description));
+            s->windowAt = fzproc::nowMs();
             return;
         }
         if (auto& w = windows[(size_t) slot]; w != nullptr)
         {
+            if (! w->isVisible())                    // W1 : elle etait gardee : elle revient ou elle etait
+            {
+                w->setName (title + " - " + s->description.name);   // un effet a pu changer de place
+                w->backOnScreen();
+                juce::Process::makeForegroundProcess();
+                w->setVisible (true);
+            }
             w->toFront (true);
             return;
         }
@@ -546,7 +616,12 @@ public:
         if (editor == nullptr)
             editor = new juce::GenericAudioProcessorEditor (*s->plugin);   // plugin sans interface : ses reglages
         juce::Process::makeForegroundProcess();          // la fenetre passe devant l'appli
-        windows[(size_t) slot] = std::make_unique<Window> (title + " - " + s->description.name, editor, [this, slot] { closeEditor (slot); });
+        windows[(size_t) slot] = std::make_unique<Window> (title + " - " + s->description.name, editor, [this] (const Window* w)
+        {
+            for (int i = 0; i < kSlots; ++i)         // W1 : cherchee : un effet deplace a emporte sa fenetre
+                if (w != nullptr && windows[(size_t) i].get() == w)
+                    return dismissEditor (i);
+        });
         windows[(size_t) slot]->toFront (true);
     }
 
@@ -1034,7 +1109,7 @@ private:
 
     struct Window : juce::DocumentWindow
     {
-        Window (const juce::String& title, juce::AudioProcessorEditor* editor, std::function<void()> onClose)
+        Window (const juce::String& title, juce::AudioProcessorEditor* editor, std::function<void (const Window*)> onClose)
             : DocumentWindow (title, juce::Colours::darkgrey, DocumentWindow::closeButton), closed (std::move (onClose))
         {
             setUsingNativeTitleBar (true);
@@ -1046,8 +1121,17 @@ private:
             setAlwaysOnTop (true);                    // toujours au-dessus de DAW Pulses (sinon cachee dessous)
             setVisible (true);
         }
-        void closeButtonPressed() override { juce::MessageManager::callAsync (closed); }
-        std::function<void()> closed;
+        void closeButtonPressed() override { juce::MessageManager::callAsync ([to = closed, w = this] { to (w); }); }
+        // W1 : l'ecran ou elle etait n'est plus la (ecran externe debranche) : au centre du principal
+        void backOnScreen()
+        {
+            const auto bar = getBounds().withHeight (40).reduced (std::min (40, getWidth() / 4), 0);
+            for (const auto& d : juce::Desktop::getInstance().getDisplays().displays)
+                if (d.userArea.intersects (bar))
+                    return;
+            setBounds (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea.withSizeKeepingCentre (getWidth(), getHeight()));
+        }
+        std::function<void (const Window*)> closed;
     };
 
     static bool scheduled (const PluginSlot& s, int note)

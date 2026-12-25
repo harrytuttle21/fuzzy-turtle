@@ -2619,6 +2619,7 @@ void MainWindow::openPluginWindow (int g, int pad, bool askIfRisky)
             QStringList bad = QSettings().value ("plugins/badWindows").toStringList();
             bad.removeAll (name);
             QSettings().setValue ("plugins/badWindows", bad);
+            sendWindowRules();                       // W1
         }
         else if (box.clickedButton() != open)
             return;
