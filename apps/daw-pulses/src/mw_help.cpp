@@ -125,6 +125,7 @@ QString MainWindow::howToText() const
         "<ul><li>Click the small button in the title bar of <b>Pattern select</b> or <b>Pads</b> (or menu <b>View</b>): squares, or a list. The choice is kept.</li>"
         "<li><b>Pattern select</b>: all the patterns of the group, with their full name and their length. <b>+ New pattern</b>, at the end, makes one. "
         "Click, right-click, drag, copy, paste and delete work as with the squares. With FOLLOW on, the list goes to the pattern that plays.</li>"
+        "<li>The <b>Palette</b> of the Scenes (<b>Advanced View</b>) has the same button, on its first line.</li>"
         "<li><b>Pads</b>: sound 1 is at the top; two columns when the panel is low. A click plays the sound at the velocity of the Keyboard tab.</li></ul>"
 
         "<h3>Read the name of a chord</h3>"

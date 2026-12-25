@@ -1979,7 +1979,7 @@ void MainWindow::recordEnd (RecNote& slot)
 
 void MainWindow::selectGroup (int group)
 {
-    QTimer::singleShot (0, this, [this] { if (patternManagerRefresh) patternManagerRefresh(); if (palette) palette->update(); if (soundMixRefresh) soundMixRefresh(); if (songView) songView->update(); });   // la liste suit le groupe
+    QTimer::singleShot (0, this, [this] { if (patternManagerRefresh) patternManagerRefresh(); if (palette) palette->refresh(); if (soundMixRefresh) soundMixRefresh(); if (songView) songView->update(); });   // la liste suit le groupe
     const int old = state.group;
     state.group = qBound (0, group, kGroups - 1);
     if (old != state.group)                          // V6y4 : chaque groupe retrouve son dernier son
@@ -2860,6 +2860,8 @@ void MainWindow::buildViewMenu (QMenu* menu)
         for (QWidget* v : { (QWidget*) songView, (QWidget*) sceneView, (QWidget*) sceneGrid })
             if (v)
                 v->update();
+        if (palette)                                 // L2
+            palette->refresh();
         refreshCounter (counterRow);
         refreshMaschine();
     });

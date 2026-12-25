@@ -11,6 +11,7 @@
 #include <array>
 
 class PatternBar;
+class QPainter;
 class QDockWidget;
 
 class PatternRow : public QPushButton
@@ -26,6 +27,9 @@ public:
     };
     void setLook (const Look& l) { if (! (l == look)) { look = l; update(); } }
     const Look& shown() const { return look; }
+    // L2 : aussi pour la palette des Scenes : ce qu'une ligne montre d'un pattern (il existe), et son dessin
+    static Look of (const seq::Sequencer& s, int group, int index, const QColor& color);
+    static void draw (QPainter& g, const QRectF& r, const Look& l, bool drop = false);
 
 protected:
     void paintEvent (QPaintEvent*) override;
@@ -55,6 +59,8 @@ private:
     PatternRow* fresh = nullptr;
     int freeIndex = -1;
 };
+
+void drawListIcon (QPainter& g, const QPointF& at, bool list, const QColor& c);   // 13 x 12 : 4 traits, ou 3 x 3 cases
 
 class ListToggle : public QToolButton
 {

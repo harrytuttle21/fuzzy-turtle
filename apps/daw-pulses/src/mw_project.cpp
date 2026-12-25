@@ -700,7 +700,7 @@ void MainWindow::undo (bool redoIt)
     if (songSceneListRefresh)                        // 09/12 : scenes de la vue Song aussi
         songSceneListRefresh();
     if (palette)
-        palette->update();
+        palette->refresh();
     if (groupColRefresh)
         groupColRefresh();                           // L1 : Pattern select aussi (un pattern efface revient)
     statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"),

@@ -10,7 +10,7 @@ void MainWindow::patternsChanged()
     if (songSceneListRefresh)
         songSceneListRefresh();                      // les scenes de la vue Song
     if (palette)
-        palette->update();
+        palette->refresh();
     if (sceneGrid)
         sceneGrid->update();
     if (sceneListRefresh)
@@ -83,7 +83,7 @@ QWidget* MainWindow::buildScenes()
     paletteBtn->setCheckable (true);
     paletteBtn->setFocusPolicy (Qt::NoFocus);
     paletteBtn->setObjectName ("keys");
-    paletteBtn->setToolTip (tr ("16 pattern squares of the chosen group: drag one into a scene cell (Edit on)"));
+    paletteBtn->setToolTip (tr ("The patterns of the chosen group, as squares or as a list: drag one into a scene cell (Edit on)"));
     head->addWidget (paletteBtn);
     lockBtn->setToolTip (tr ("Lock on: scenes can't be changed, but clicks still play (live tries, nothing saved). Off: clicks change the scenes"));
     auto* hint = new QLabel;
@@ -198,10 +198,26 @@ QWidget* MainWindow::buildScenes()
     {
         // Toujours a gauche : en bas, elle prenait trop de hauteur aux groupes (Rotate)
         area->setDirection (QBoxLayout::LeftToRight);
-        area->setAlignment (palette, Qt::AlignTop);
+        area->setAlignment (palette, palette->isList() ? Qt::Alignment() : Qt::AlignTop);   // L2 : la liste prend toute la hauteur
         palette->setVisible (paletteBtn->isChecked());
         Q_UNUSED (rotate);
     };
+    palette->setFixedWidth (palette->sizeHint().width());
+    palette->mayFollow = [this] { return viewFollow || ! transport || ! transport->playing(); };
+    palette->setList (QSettings().value ("scenes/paletteList", false).toBool());   // L2
+    connect (palette, &PaletteView::listChanged, this, [this, area] (bool on)
+    {
+        QSettings().setValue ("scenes/paletteList", on);
+        area->setAlignment (palette, on ? Qt::Alignment() : Qt::AlignTop);
+    });
+    connect (palette, &PaletteView::newRequested, this, [this] (int i)
+    {
+        if (scenesLocked())                          // comme le clic droit : Lock protege aussi la palette
+            return toast ("Turn Lock off to make a new pattern");
+        if (sequencer.songMode())
+            setSongMode (false);
+        patternBar->choosePattern (i);
+    });
     paletteBtn->setChecked (QSettings().value ("scenes/palette", false).toBool());
     connect (paletteBtn, &QPushButton::toggled, this, [placePalette] (bool on) { QSettings().setValue ("scenes/palette", on); placePalette(); });
     connect (rotate, &QPushButton::toggled, this, [placePalette] { placePalette(); });
@@ -215,7 +231,7 @@ QWidget* MainWindow::buildScenes()
             return;
         }
         patternBar->patternMenu (i, at);
-        palette->update();
+        palette->refresh();
     });
     connect (palette, &PaletteView::playRequested, this, [this] (int g, int i)
     {
@@ -2186,6 +2202,8 @@ QWidget* MainWindow::buildGroupColumn()
         const int cur = sequencer.groupOff (g) ? -1 : sequencer.currentPattern (g);
         const int queued = sequencer.queuedPattern (g);
         const QColor c = groupColor (g);
+        if (palette)                                 // L2 : la palette des Scenes suit aussi la lecture (avant : seulement un clic ou un changement)
+            palette->refresh();
         patternSelShown = { g, sequencer.currentPattern (g), queued, sequencer.groupOff (g) ? 1 : 0 };
         if (! patternList->isHidden())               // L1 : la liste ; elle se place sur le pattern qui change (FOLLOW, ou a l'arret)
         {

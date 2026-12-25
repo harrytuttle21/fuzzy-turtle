@@ -12,13 +12,16 @@ void PatternRow::paintEvent (QPaintEvent*)
 {
     QPainter g (this);
     g.setRenderHint (QPainter::Antialiasing);
-    const QRectF r = QRectF (rect()).adjusted (1, 1, -1, -1);
-    const bool drop = property ("dropHere").toBool();
+    draw (g, QRectF (rect()).adjusted (1, 1, -1, -1), look, property ("dropHere").toBool());
+}
+
+void PatternRow::draw (QPainter& g, const QRectF& r, const Look& look, bool drop)
+{
     g.setBrush (look.current ? look.color : look.fresh ? QColor (20, 20, 24) : look.color.darker (260));
     g.setPen (drop ? QPen (Qt::white, 2, Qt::DashLine) : look.queued ? QPen (QColor (252, 140, 40), 2, Qt::DashLine)
               : look.current ? QPen (Qt::white, 2) : QPen (look.fresh ? QColor (38, 38, 46) : look.color.darker (180), 1));
     g.drawRoundedRect (r, 4, 4);
-    QFont f = font();
+    QFont f = g.font();
     f.setPixelSize (12);
     f.setBold (look.current);
     g.setFont (f);
@@ -41,6 +44,20 @@ void PatternRow::paintEvent (QPaintEvent*)
     g.setPen (ink);
     if (right > x)
         g.drawText (QRectF (x, r.top(), right - x, r.height()), Qt::AlignVCenter | Qt::AlignLeft, fm.elidedText (look.name, Qt::ElideRight, right - x));
+}
+
+PatternRow::Look PatternRow::of (const seq::Sequencer& s, int g, int i, const QColor& color)
+{
+    const QString given = QString::fromStdString (s.patternName (g, i));
+    const auto [length, meter] = s.patternShape (g, i);
+    Look l;
+    l.number = PatternBar::namesOnly && ! given.isEmpty() ? QString() : QString ("%1").arg (i + 1, 2, 10, QChar ('0'));
+    l.name = given.isEmpty() ? PatternBar::patternName (s, g, i) : given;
+    l.info = (meter != seq::kMeter44 ? QString (seq::kMeters[(size_t) meter].name) + "  " : QString()) + QString::number (length);
+    l.color = color;
+    l.current = ! s.groupOff (g) && i == s.currentPattern (g);
+    l.queued = i == s.queuedPattern (g);
+    return l;
 }
 
 PatternList::PatternList (const seq::Sequencer& s, PatternBar* bar, QWidget* parent) : QScrollArea (parent), sequencer (s)
@@ -80,7 +97,7 @@ PatternList::PatternList (const seq::Sequencer& s, PatternBar* bar, QWidget* par
 
 void PatternList::refresh (int g, const QColor& color)
 {
-    const int cur = sequencer.groupOff (g) ? -1 : sequencer.currentPattern (g), queued = sequencer.queuedPattern (g);
+    const int queued = sequencer.queuedPattern (g);
     freeIndex = -1;
     for (int i = 0; i < seq::kPatternSlots; ++i)
     {
@@ -90,17 +107,9 @@ void PatternList::refresh (int g, const QColor& color)
             freeIndex = i;
         if (exists)
         {
-            const QString given = QString::fromStdString (sequencer.patternName (g, i));
-            const auto [length, meter] = sequencer.patternShape (g, i);
-            PatternRow::Look l;
-            l.number = PatternBar::namesOnly && ! given.isEmpty() ? QString() : QString ("%1").arg (i + 1, 2, 10, QChar ('0'));
-            l.name = given.isEmpty() ? PatternBar::patternName (sequencer, g, i) : given;
-            l.info = (meter != seq::kMeter44 ? QString (seq::kMeters[(size_t) meter].name) + "  " : QString()) + QString::number (length);
-            l.color = color;
-            l.current = i == cur;
-            l.queued = i == queued;
+            const PatternRow::Look l = PatternRow::of (sequencer, g, i, color);
             b->setLook (l);
-            b->setToolTip (tr ("%1 %2 (%3 lines) \u00B7 click = play \u00B7 drag = move \u00B7 right-click = more").arg (i + 1).arg (l.name).arg (length));
+            b->setToolTip (tr ("%1 %2 (%3 lines) \u00B7 click = play \u00B7 drag = move \u00B7 right-click = more").arg (i + 1).arg (l.name).arg (sequencer.patternShape (g, i).first));
         }
         if (b->isHidden() == exists)
             b->setVisible (exists);
@@ -174,16 +183,20 @@ bool ListToggle::eventFilter (QObject* watched, QEvent* e)
     return QToolButton::eventFilter (watched, e);
 }
 
+void drawListIcon (QPainter& g, const QPointF& at, bool list, const QColor& c)
+{
+    g.setPen (Qt::NoPen);
+    g.setBrush (c);
+    if (list)                                        // liste : 4 traits
+        for (int k = 0; k < 4; ++k)
+            g.drawRect (QRectF (at.x(), at.y() + k * 3.4, 12, 1.8));
+    else                                             // cases : 3 x 3
+        for (int k = 0; k < 9; ++k)
+            g.drawRect (QRectF (at.x() + (k % 3) * 4.4, at.y() + (k / 3) * 4.4, 3.2, 3.2));
+}
+
 void ListToggle::paintEvent (QPaintEvent*)
 {
     QPainter g (this);
-    g.setPen (Qt::NoPen);
-    g.setBrush (underMouse() ? QColor (255, 255, 255) : isChecked() ? QColor (252, 140, 40) : QColor (170, 170, 182));
-    const double x = 4, y = 2;
-    if (isChecked())                                 // liste : 4 traits
-        for (int k = 0; k < 4; ++k)
-            g.drawRect (QRectF (x, y + k * 3.4, 12, 1.8));
-    else                                             // cases : 3 x 3
-        for (int k = 0; k < 9; ++k)
-            g.drawRect (QRectF (x + (k % 3) * 4.4, y + (k / 3) * 4.4, 3.2, 3.2));
+    drawListIcon (g, { 4, 2 }, isChecked(), underMouse() ? QColor (255, 255, 255) : isChecked() ? QColor (252, 140, 40) : QColor (170, 170, 182));
 }
