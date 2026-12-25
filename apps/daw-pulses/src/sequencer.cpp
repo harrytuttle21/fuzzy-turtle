@@ -804,6 +804,15 @@ bool Sequencer::groupHasNotes (int group) const
     return false;
 }
 
+std::pair<int, int> Sequencer::patternShape (int group, int index) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    if (index < 0 || index >= kPatternSlots || ! store[(size_t) group][(size_t) index])
+        return { 0, kMeter44 };
+    const Pattern& p = *store[(size_t) group][(size_t) index];
+    return { p.length, p.meter };
+}
+
 Pattern Sequencer::patternAt (int group, int index) const
 {
     std::lock_guard<std::mutex> g (lock);

@@ -16,6 +16,7 @@
 #include "step_view.h"
 #include "drums_view.h"
 #include "pattern_bar.h"
+#include "pattern_list.h"
 #include "scene_view.h"
 #include "scene_grid_view.h"
 #include "sound_links.h"

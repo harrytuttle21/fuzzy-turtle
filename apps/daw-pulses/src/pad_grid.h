@@ -7,18 +7,24 @@
 #include <QWidget>
 
 #include <array>
+#include <functional>
 
 inline constexpr const char* kPadMime = "application/x-fuzzy-pad";   // pad glisse (numero, pour le pattern)
 inline constexpr const char* kSoundMime = "application/x-fuzzy-sound"; // "groupe:pad" (copier / deplacer le son)
 inline constexpr const char* kGroupMime = "application/x-fuzzy-group"; // groupe glisse (copier / deplacer)
 
 class QMimeData;
+class QPainter;
 class PadGrid : public QWidget
 {
     Q_OBJECT
 public:
     explicit PadGrid (QWidget* parent = nullptr);
 
+    // L1 (25/12, 5a) : les 16 sons en liste, 1 en haut (2 colonnes si le panneau est bas) ; memes gestes que les pads
+    void setListMode (bool on);
+    bool listMode() const { return list; }
+    std::function<int()> clickVelocity;              // liste : velocite d'un clic (une ligne est trop basse pour « en haut = fort »)
     void setColor (const QColor& c) { color = c; update(); }
     // V6y13 : couleur propre a chaque pad (non valide = celle du groupe)
     void setPadColors (const std::array<QColor, 16>& c) { if (c != padColors) { padColors = c; update(); } }
@@ -52,7 +58,7 @@ public:
     // RC4b2 : touche de l'ordinateur qui joue ce pad, a cote du numero (vide : rien)
     void setKeyLabels (const std::array<QString, 16>& l) { if (l != keyLabels) { keyLabels = l; update(); } }
     void setEmpty (const std::array<bool, 16>& e) { empty = e; update(); }  // sons sans instrument
-    bool hasHeightForWidth() const override { return true; }
+    bool hasHeightForWidth() const override { return ! list; }
     int heightForWidth (int w) const override { return w; }
 
     static QStringList audioFiles (const QMimeData* mime);   // fichiers audio et instruments, par ordre de nom (C2 : aussi Drums)
@@ -78,6 +84,9 @@ protected:
     void dropEvent (QDropEvent*) override;
 
 private:
+    bool list = false;
+    int listColumns() const { return height() >= 16 * 18 ? 1 : 2; }
+    void paintRow (QPainter& g, int pad) const;      // L1
     int padAt (const QPointF& p) const;
     QRectF padRect (int pad) const;
     QFont mainFont() const;                          // police des numeros (taille selon les pads)

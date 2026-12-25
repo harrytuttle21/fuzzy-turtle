@@ -701,6 +701,8 @@ void MainWindow::undo (bool redoIt)
         songSceneListRefresh();
     if (palette)
         palette->update();
+    if (groupColRefresh)
+        groupColRefresh();                           // L1 : Pattern select aussi (un pattern efface revient)
     statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"),
                                                        step.label.isEmpty() ? groupName (shown) : step.label), 1500);
 }

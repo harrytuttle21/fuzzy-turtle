@@ -24,8 +24,23 @@ PadGrid::PadGrid (QWidget* parent) : QWidget (parent)
     setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Expanding);
 }
 
+void PadGrid::setListMode (bool on)
+{
+    if (list == on)
+        return;
+    list = on;
+    updateGeometry();
+    update();
+}
+
 QRectF PadGrid::padRect (int pad) const
 {
+    if (list)
+    {
+        const int cols = listColumns(), per = 16 / cols, k = pad - 1;
+        const double gap = 6, cw = (width() - gap * (cols - 1)) / (double) cols, ch = std::min (30.0, height() / (double) per);
+        return { (k / per) * (cw + gap) + 1, (k % per) * ch + 1, cw - 2, ch - 2 };
+    }
     // Pads aussi grands que la place le permet ; un peu plus larges que hauts si le panneau
     // est large (jusqu'a 1,35 fois) : plus de place pour les noms
     const double ch = std::min (width(), height()) / 4.0;
@@ -100,6 +115,12 @@ void PadGrid::paintEvent (QPaintEvent*)
     const QFont f = mainFont();                      // V6y9 : meme police que soloMuteRect
     g.setFont (f);
     const QFontMetricsF fm (f);
+    if (list)                                        // L1
+    {
+        for (int pad = 1; pad <= 16; ++pad)
+            paintRow (g, pad);
+        return;
+    }
     for (int pad = 1; pad <= 16; ++pad)
     {
         const QRectF r = padRect (pad);
@@ -211,6 +232,69 @@ void PadGrid::paintEvent (QPaintEvent*)
     }
 }
 
+void PadGrid::paintRow (QPainter& g, int pad) const
+{
+    // Une ligne : numero, touche de l'ordinateur, nom entier ; a droite : LINK / CUT, ARP, LOOP / SP, M / S. Memes couleurs que le pad
+    const size_t i = (size_t) pad - 1;
+    const QRectF r = padRect (pad);
+    const bool hit = down[i];
+    const QColor base = padColors[i].isValid() ? padColors[i] : color;
+    const bool silent = tags[i] == 'M' || tags[i] == 'm';
+    const QColor fill = hit ? base : empty[i] ? QColor (22, 22, 26) : silent ? QColor (34, 34, 38) : base.darker (pad == selected ? 260 : 420);
+    g.setPen (pad == dropPad ? QPen (Qt::white, 2, Qt::DashLine) : pad == selected ? QPen (Qt::white, 2) : QPen (base.darker (200), 1));
+    g.setBrush (fill);
+    g.drawRoundedRect (r, 4, 4);
+    g.setBrush (Qt::NoBrush);
+    const auto frame = [&] (const QPen& pen) { g.setPen (pen); g.drawRoundedRect (r.adjusted (2, 2, -2, -2), 3, 3); };
+    if (chosen.contains (pad))
+        frame (QPen (QColor (252, 140, 40), 2));
+    if (latched[i])
+        frame (QPen (blink ? QColor (90, 230, 120) : QColor (40, 120, 60), 2));
+    if (pad == cursorPad)
+        frame (QPen (hit ? QColor (20, 20, 20) : QColor (255, 255, 255), 2, Qt::DotLine));
+    QFont f = font();
+    f.setPixelSize (std::clamp ((int) (r.height() * 0.62), 9, 14));
+    QFont small = f;
+    small.setPixelSize (std::max (8, f.pixelSize() - 3));
+    small.setBold (true);
+    const QFontMetricsF fm (f), sm (small);
+    double x = r.left() + 7, right = r.right() - 7;
+    const auto left = [&] (const QString& s, const QColor& ink, double w)
+    {
+        g.setFont (f);
+        g.setPen (hit ? QColor (20, 20, 20) : ink);
+        g.drawText (QRectF (x, r.top(), w, r.height()), Qt::AlignVCenter | Qt::AlignLeft, s);
+        x += w;
+    };
+    const auto tag = [&] (const QString& s, const QColor& ink)
+    {
+        if (s.isEmpty() || right - x < 60)           // le nom garde sa place
+            return;
+        const double w = sm.horizontalAdvance (s);
+        g.setFont (small);
+        g.setPen (hit ? QColor (20, 20, 20) : ink);
+        g.drawText (QRectF (right - w, r.top(), w + 1, r.height()), Qt::AlignVCenter | Qt::AlignRight, s);
+        right -= w + 7;
+    };
+    left (QString ("%1").arg (pad, 2, 10, QChar ('0')), QColor (170, 170, 182), fm.horizontalAdvance ("00") + 7);
+    if (std::any_of (keyLabels.begin(), keyLabels.end(), [] (const QString& k) { return ! k.isEmpty(); }))
+        left (keyLabels[i], QColor (252, 150, 50), fm.horizontalAdvance ("W") + 7);
+    if (! shiftLabels[i].isEmpty())                  // Shift tenu : sa fonction
+        tag (shiftLabels[i], QColor (235, 190, 110));
+    else
+    {
+        if (tags[i] == 'M' || tags[i] == 'S')
+            tag (QString (QChar (tags[i])), tags[i] == 'S' ? QColor (250, 210, 60) : QColor (96, 136, 210));
+        const QString lt = loopText (pad);
+        tag (lt, lt == "LOOP" ? QColor (100, 150, 255) : latched[i] ? QColor (120, 240, 150) : QColor (60, 135, 80));
+        if (arps[i])
+            tag (QStringLiteral ("ARP"), QColor (140, 200, 255));
+        tag (marks[i], QColor (150, 200, 255));
+    }
+    const double room = std::max (0.0, right - x);
+    left (fm.elidedText (labels[i], Qt::ElideRight, room), silent || empty[i] ? QColor (110, 110, 118) : QColor (235, 235, 240), room);
+}
+
 void PadGrid::mousePressEvent (QMouseEvent* e)
 {
     // Clic secondaire (bouton droit, ou Ctrl + clic sur Mac) : pas de son, le menu arrive
@@ -231,8 +315,11 @@ void PadGrid::mousePressEvent (QMouseEvent* e)
         else
         {
             const int from = anchor ? anchor : selected;
+            if (list)                                // L1 : toutes les lignes entre les deux
+                for (int p = std::min (from, at); p <= std::max (from, at); ++p)
+                    chosen.insert (p);
             const int r0 = (from - 1) / 4, c0 = (from - 1) % 4, r1 = (at - 1) / 4, c1 = (at - 1) % 4;
-            for (int r = std::min (r0, r1); r <= std::max (r0, r1); ++r)
+            for (int r = std::min (r0, r1); r <= std::max (r0, r1) && ! list; ++r)
                 for (int c = std::min (c0, c1); c <= std::max (c0, c1); ++c)
                     chosen.insert (r * 4 + c + 1);
         }
@@ -251,7 +338,8 @@ void PadGrid::mousePressEvent (QMouseEvent* e)
     anchor = mousePad;
     // Velocite selon la hauteur du clic dans le pad : en haut = fort
     const QRectF r = padRect (mousePad);
-    const int vel = qBound (20, int (127 - (e->position().y() - r.top()) / r.height() * 90), 127);
+    const int vel = list ? qBound (1, clickVelocity ? clickVelocity() : 100, 127)
+                         : qBound (20, int (127 - (e->position().y() - r.top()) / r.height() * 90), 127);
     pressPos = e->position();
     emit pressed (mousePad, vel);
 }
@@ -267,6 +355,8 @@ void PadGrid::selectAll()
 void PadGrid::moveKeyCursor (int dx, int dy)
 {
     const int from = (cursorPad ? cursorPad : selected) - 1;
+    if (list)                                        // L1 : haut / bas : la ligne d'a cote ; gauche / droite : l'autre colonne
+        return setKeyCursor (std::clamp (from - dy + (listColumns() == 2 ? dx * 8 : 0), 0, 15) + 1);
     const int col = std::clamp (from % 4 + dx, 0, 3), row = std::clamp (from / 4 + dy, 0, 3);
     setKeyCursor (row * 4 + col + 1);
 }

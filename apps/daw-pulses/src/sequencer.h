@@ -342,6 +342,7 @@ public:
     // --- Patterns d'un groupe (emplacements 0-63)
     int currentPattern (int group) const;
     bool hasPattern (int group, int index) const;
+    std::pair<int, int> patternShape (int group, int index) const;   // L1 : longueur et signature, sans copier le pattern (800 Ko)
     // T1 : tous les patterns, lignes cachees comprises (pattern raccourci) ; noteUse : seulement ce qui se voit
     std::array<NoteUse, kTracks> noteUse (int group) const;
     ShiftCheck checkShift (const NoteShift& shift) const;

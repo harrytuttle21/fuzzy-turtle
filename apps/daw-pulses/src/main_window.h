@@ -793,6 +793,14 @@ private:
     QDockWidget* groupColDock = nullptr;
     QDockWidget* patternSelDock = nullptr;           // les 16 cases de patterns (sous la colonne, detachable)
     QWidget* patternSelPanel = nullptr;
+    // L1 (25/12, 5a) : Pattern select et Pads en liste, au choix : bouton dans la barre de titre, ou menu View
+    class PatternList* patternList = nullptr;
+    class ListToggle* patternListToggle = nullptr;
+    class ListToggle* padsListToggle = nullptr;
+    std::function<void (bool)> showPatternList;
+    void buildListToggles();
+    std::pair<int, int> patternListSeen { -1, -1 };  // (groupe, pattern) deja montre dans la liste
+    std::array<int, 4> patternSelShown { -1, -1, -1, -1 };   // ce que montre Pattern select : groupe, pattern, attente, eteint
     void updateColumnFor();
     // ^ colonne selon la vue de devant (Mixer / Scenes / Song)
     int counterRow = 0;

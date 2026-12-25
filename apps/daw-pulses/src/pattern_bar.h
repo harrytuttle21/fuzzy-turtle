@@ -35,6 +35,7 @@ public:
     // Les cases a glisser : celles de la barre et de Pattern select (slot = 0-15 dans la banque) ;
     // un bouton de banque survole pendant le glisser change de banque (by = -1 / +1)
     void makeDraggable (QPushButton* cell, int slot);
+    void makeRowDraggable (QPushButton* row);        // L1 : une ligne de la liste : son pattern est dans « patternIndex » (0-63)
     void makeBankTarget (QPushButton* button, int by);
     bool copyPattern (int group, int index);         // lot 2b : faux si le pattern n'existe pas
     bool pastePattern (int group, int index);        // lot 2b : faux si rien n'est copie

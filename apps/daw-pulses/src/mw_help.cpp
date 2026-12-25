@@ -121,6 +121,12 @@ QString MainWindow::howToText() const
         "<ul><li>Choose the signature of a pattern in the <b>Drums</b> tab. In the song, a block takes the signature of its scene: the first pattern that is not in 4/4.</li>"
         "<li>The bar numbers, the lengths, the metronome, the count-in, the jumps to another block and Multi Audio follow the signature of each block. A song all in 4/4 works as before.</li></ul>"
 
+        "<h3>Patterns and pads as a list</h3>"
+        "<ul><li>Click the small button in the title bar of <b>Pattern select</b> or <b>Pads</b> (or menu <b>View</b>): squares, or a list. The choice is kept.</li>"
+        "<li><b>Pattern select</b>: all the patterns of the group, with their full name and their length. <b>+ New pattern</b>, at the end, makes one. "
+        "Click, right-click, drag, copy, paste and delete work as with the squares. With FOLLOW on, the list goes to the pattern that plays.</li>"
+        "<li><b>Pads</b>: sound 1 is at the top; two columns when the panel is low. A click plays the sound at the velocity of the Keyboard tab.</li></ul>"
+
         "<h3>Read the name of a chord</h3>"
         "<ul><li><b>Tracker</b> and <b>Piano Roll</b>: <b>Chord</b>, in the bar, names the notes of the chosen sound on the cursor line: D F A = <b>Dm</b>, F A D = <b>Dm/F</b> (F is the lowest note). "
         "While playing with FOLLOW on: the last chord played.</li>"

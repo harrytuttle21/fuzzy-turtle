@@ -290,6 +290,7 @@ void MainWindow::buildLayout()
     // et sous elle les cases des patterns (panneau a part, detachable)
     groupColDock = makeDock (tr ("Groups"), "groupColumnDock", buildGroupColumn());
     patternSelDock = makeDock (tr ("Pattern select"), "patternSelectDock", patternSelPanel);
+    buildListToggles();                              // L1
     // Zone centrale vide (0 x 0) : sans elle, Qt elargit la colonne de gauche de quelques pixels
     // a chaque remise en page (la fenetre « glissait » toute seule, chaque seconde)
     {
@@ -588,6 +589,10 @@ void MainWindow::connectTransport()
         followPages();                               // C3 : la page de ce qui joue
         if (patternBar)
             patternBar->refresh();                   // pattern en attente : il vient de commencer ?
+        // L1 : Pattern select aussi (avant : la case allumee ne changeait qu'avec la page)
+        if (const std::array<int, 4> now { state.group, sequencer.currentPattern (state.group), sequencer.queuedPattern (state.group), sequencer.groupOff (state.group) ? 1 : 0 };
+            now != patternSelShown && groupColRefresh)
+            groupColRefresh();
         drumsStylesTick();                           // Drums 2a : pareil pour l'onglet Drums
     });
     connect (transport, &Transport::playingChanged, this, [this] (bool on)
@@ -2319,6 +2324,12 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
                 lastArea = Area::Song;
                 break;
             }
+            if (w->property ("patternIndex").isValid())  // L1 : une ligne de la liste
+            {
+                lastArea = Area::PatternSelect;
+                patternSelTarget = w->property ("patternIndex").toInt();
+                break;
+            }
             if (w->property ("patternSlot").isValid())   // lot 2b : une case de Pattern select
             {
                 lastArea = Area::PatternSelect;
@@ -2664,6 +2675,25 @@ void MainWindow::closeEvent (QCloseEvent* event)
 
 // ------------------------------------------------------------------------------- panneaux et vues
 
+void MainWindow::buildListToggles()
+{
+    patternListToggle = new ListToggle (patternSelDock);
+    padsListToggle = new ListToggle (padsDock);
+    pads->clickVelocity = [this] { return state.velocity.load(); };
+    connect (patternListToggle, &QToolButton::toggled, this, [this] (bool on)
+    {
+        showPatternList (on);
+        QSettings().setValue ("patternSelect/list", on);
+    });
+    connect (padsListToggle, &QToolButton::toggled, this, [this] (bool on)
+    {
+        pads->setListMode (on);
+        QSettings().setValue ("pads/list", on);
+    });
+    patternListToggle->setChecked (QSettings().value ("patternSelect/list", false).toBool());
+    padsListToggle->setChecked (QSettings().value ("pads/list", false).toBool());
+}
+
 QDockWidget* MainWindow::makeDock (const QString& title, const QString& name, QWidget* content)
 {
     auto* dock = new QDockWidget (title, this);
@@ -2824,6 +2854,17 @@ void MainWindow::buildViewMenu (QMenu* menu)
         refreshCounter (counterRow);
         refreshMaschine();
     });
+    if (patternListToggle && padsListToggle)         // L1
+    {
+        const std::pair<QString, ListToggle*> lists[] { { tr ("Pattern Select as a List"), patternListToggle }, { tr ("Pads as a List"), padsListToggle } };
+        for (const auto& [text, button] : lists)
+        {
+            auto* a = menu->addAction (text, this, [button = button] (bool on) { button->setChecked (on); });
+            a->setCheckable (true);
+            a->setChecked (button->isChecked());
+            connect (button, &QToolButton::toggled, a, &QAction::setChecked);
+        }
+    }
     namesAction->setCheckable (true);
     namesAction->setChecked (PatternBar::namesOnly);
     // Vues : toutes faites, puis celles qu'on a enregistrees

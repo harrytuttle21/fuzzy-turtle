@@ -2119,6 +2119,37 @@ QWidget* MainWindow::buildGroupColumn()
         squares->cells[(size_t) k] = c;
     }
     pcol->addWidget (squares, 1);
+    patternList = new PatternList (sequencer, patternBar);   // L1 : la meme chose en liste
+    for (int i = -1; i < seq::kPatternSlots; ++i)
+    {
+        auto* r = i < 0 ? patternList->newRow() : patternList->row (i);
+        connect (r, &QPushButton::clicked, this, [this, i]
+        {
+            const int index = i < 0 ? patternList->newIndex() : i;
+            if (index < 0)
+                return;
+            if (sequencer.songMode())                // comme une case : Play joue ce pattern (Song eteinte)
+                setSongMode (false);
+            patternBar->choosePattern (index);
+        });
+        connect (r, &QPushButton::customContextMenuRequested, this, [this, i, r] (const QPoint& p)
+        {
+            if (const int index = i < 0 ? patternList->newIndex() : i; index >= 0)
+                patternBar->patternMenu (index, r->mapToGlobal (p));
+        });
+    }
+    pcol->addWidget (patternList, 1);
+    patternList->hide();
+    showPatternList = [this, squares, prev, next, bankLabel] (bool on)
+    {
+        squares->setVisible (! on);
+        for (QWidget* b : std::initializer_list<QWidget*> { prev, next, bankLabel })   // pas de pages dans la liste
+            b->setVisible (! on);
+        patternList->setVisible (on);
+        patternListSeen = { -1, -1 };
+        if (groupColRefresh)
+            groupColRefresh();
+    };
     patternBar->makeBankTarget (prev, -1);           // V6y12
     patternBar->makeBankTarget (next, 1);
     connect (patternBar, &PatternBar::patternMoved, this, [this] (int to) { patternSelTarget = to; });   // Copy / Suppr : le pattern deplace
@@ -2155,6 +2186,18 @@ QWidget* MainWindow::buildGroupColumn()
         const int cur = sequencer.groupOff (g) ? -1 : sequencer.currentPattern (g);
         const int queued = sequencer.queuedPattern (g);
         const QColor c = groupColor (g);
+        patternSelShown = { g, sequencer.currentPattern (g), queued, sequencer.groupOff (g) ? 1 : 0 };
+        if (! patternList->isHidden())               // L1 : la liste ; elle se place sur le pattern qui change (FOLLOW, ou a l'arret)
+        {
+            patternList->refresh (g, c);
+            const std::pair<int, int> now { g, sequencer.currentPattern (g) };
+            if (now != patternListSeen && (viewFollow || ! transport->playing()))
+            {
+                patternListSeen = now;
+                patternList->reveal (now.second);
+            }
+            return;
+        }
         for (int k = 0; k < 16; ++k)
         {
             const int i = patternBar->patternBank * 16 + k;

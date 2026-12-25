@@ -589,6 +589,13 @@ void PatternBar::makeDraggable (QPushButton* cell, int slot)
     cell->installEventFilter (this);
 }
 
+void PatternBar::makeRowDraggable (QPushButton* row)
+{
+    row->setProperty ("moveRow", true);
+    row->setAcceptDrops (true);
+    row->installEventFilter (this);
+}
+
 void PatternBar::makeBankTarget (QPushButton* button, int by)
 {
     button->setProperty ("moveBank", by);
@@ -613,7 +620,10 @@ bool PatternBar::eventFilter (QObject* watched, QEvent* event)
     auto* b = qobject_cast<QPushButton*> (watched);
     if (! b)
         return QWidget::eventFilter (watched, event);
-    const QVariant slot = b->property ("moveSlot"), bank = b->property ("moveBank");
+    // L1 : une ligne de la liste porte son numero (0-63), une case sa place dans la page
+    const bool listRow = b->property ("moveRow").toBool();
+    const QVariant slot = listRow ? b->property ("patternIndex") : b->property ("moveSlot"), bank = b->property ("moveBank");
+    const auto indexOf = [&] { return listRow ? slot.toInt() : patternBank * seq::kSlotsPerBank + slot.toInt(); };
     const auto dragged = [this] (const QMimeData* m) // pattern glisse (du groupe affiche), sinon -1
     {
         const QList<QByteArray> v = m->data (kMoveMime).split (',');
@@ -624,8 +634,8 @@ bool PatternBar::eventFilter (QObject* watched, QEvent* event)
         case QEvent::MouseButtonPress:
             if (auto* m = static_cast<QMouseEvent*> (event); slot.isValid())
             {
-                const int i = patternBank * seq::kSlotsPerBank + slot.toInt();
-                dragIndex = m->button() == Qt::LeftButton && sequencer.hasPattern (state.group, i) ? i : -1;
+                const int i = indexOf();
+                dragIndex = m->button() == Qt::LeftButton && i >= 0 && sequencer.hasPattern (state.group, i) ? i : -1;
                 dragPress = m->position().toPoint();
             }
             break;
@@ -650,7 +660,12 @@ bool PatternBar::eventFilter (QObject* watched, QEvent* event)
                 return true;
             }
             d->acceptProposedAction();
-            if (event->type() == QEvent::DragEnter && slot.isValid())   // la case visee : cadre pointille
+            if (event->type() == QEvent::DragEnter && listRow)
+            {
+                b->setProperty ("dropHere", true);
+                b->update();
+            }
+            else if (event->type() == QEvent::DragEnter && slot.isValid())   // la case visee : cadre pointille
             {
                 dropStyle = b->styleSheet();
                 b->setStyleSheet (dropStyle + "QPushButton { border: 2px dashed #ffffff; }");
@@ -676,7 +691,12 @@ bool PatternBar::eventFilter (QObject* watched, QEvent* event)
         {
             if (bankTimer)
                 bankTimer->stop();
-            if (slot.isValid() && ! dropStyle.isNull())
+            if (listRow)
+            {
+                b->setProperty ("dropHere", false);
+                b->update();
+            }
+            else if (slot.isValid() && ! dropStyle.isNull())
                 b->setStyleSheet (std::exchange (dropStyle, QString()));
             if (event->type() == QEvent::Drop)
             {
@@ -685,7 +705,7 @@ bool PatternBar::eventFilter (QObject* watched, QEvent* event)
                 if (from >= 0 && slot.isValid())
                 {
                     d->acceptProposedAction();
-                    const int to = patternBank * seq::kSlotsPerBank + slot.toInt();
+                    const int to = indexOf();
                     QMetaObject::invokeMethod (this, [this, g, from, to] { movePattern (g, from, to); }, Qt::QueuedConnection);
                 }
             }
