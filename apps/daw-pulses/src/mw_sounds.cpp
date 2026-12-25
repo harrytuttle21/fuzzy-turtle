@@ -1900,6 +1900,7 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
         QString sample = sd["sample"].toString();
         if (! sample.isEmpty() && QFileInfo (sample).isRelative())
             sample = base.filePath (sample);          // samples copies a cote du fichier
+        sample = Project::renamedKit (sample);
         if (! sample.isEmpty() && ! QFileInfo::exists (session::instrumentFile (sample)))
             ++missing;
         s.sample = sample;

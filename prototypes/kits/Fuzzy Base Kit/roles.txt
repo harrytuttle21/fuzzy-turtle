@@ -1,4 +1,4 @@
-# Fuzzy Test Kit - roles of the pads: number, then name
+# Fuzzy Base Kit - roles of the pads: number, then name
 01 Kick
 02 Snare
 03 Closed HH

@@ -2209,9 +2209,16 @@ int MainWindow::counterRoom() const
 
 void MainWindow::refreshCounter (int row)
 {
-    const auto number = [this] (int scene)           // RC4b2d : Names Only : pas de numero s'il y a un nom
+    // R1 (25/12, choix 2b) : « S03 Refrain » (avant : « SCENE 03 Refrain ») ; RC4b2d : Names Only : pas de numero s'il y a un nom
+    const auto sceneText = [] (int scene, const QString& name)
     {
-        return PatternBar::namesOnly && ! sequencer.scene (scene).name.empty() ? QString() : QString ("%1").arg (scene + 1, 2, 10, QChar ('0'));
+        const QString number = QString ("S%1").arg (scene + 1, 2, 10, QChar ('0'));
+        return name.isEmpty() ? number : PatternBar::namesOnly ? name : number + " " + name;
+    };
+    // Numero du bloc : meme largeur du premier au dernier (« 9/12 » puis « 10/12 »)
+    const auto blockText = [] (int entry, int count)
+    {
+        return QString ("%1/%2").arg (entry, (int) QString::number (count).size(), 10, QChar (0xA0)).arg (count);
     };
     // Position : mesure.temps (16 lignes = 1 mesure), temps ecoule ; en Song : dans le morceau
     if (! counterLabel)
@@ -2274,28 +2281,23 @@ void MainWindow::refreshCounter (int row)
         const QString songName = cs >= 0 && cs < (int) songs.size() ? QString::fromStdString (songs[(size_t) cs].name) : QString();
         const int sc = song[(size_t) std::clamp (entry, 0, (int) song.size() - 1)].scene;
         const QString scName = cut (QString::fromStdString (sequencer.scene (sc).name), 16);
-        text += QString ("&nbsp;&nbsp;<span style='color:#f5c9a0'>SONG <b>%1</b> %2 / %3 \u00B7 Block %4/%5 \u00B7 SCENE %6%7</span>")
+        text += QString ("&nbsp;&nbsp;<span style='color:#f5c9a0'>SONG <b>%1</b> %2 / %3 \u00B7 Block %4 \u00B7 %5</span>")
                     .arg (cut (songName, 12), clock (std::min (total, before + inEntry), false), clock (total, false))
-                    .arg (std::min (entry + 1, (int) song.size())).arg (song.size())
-                    .arg (number (sc)).arg (scName.isEmpty() ? QString() : " " + scName);
+                    .arg (blockText (std::min (entry + 1, (int) song.size()), (int) song.size()), sceneText (sc, scName));
     }
     else if (const int q = sequencer.queuedScene(); q >= 0)   // scene en attente (fin des patterns) : orange
     {
         const int now = sequencer.currentScene();
         if (now >= 0)
             text += QString ("&nbsp;&nbsp;<span style='color:#9a9aa6'>S%1</span>").arg (now + 1, 2, 10, QChar ('0'));
-        text += QString ("&nbsp;&nbsp;<span style='color:#fc8c28'>\u2192 SCENE %1%2</span>")
-                    .arg (number (q))
-                    .arg (cut (QString::fromStdString (sequencer.scene (q).name), 12).isEmpty() ? QString()
-                          : " " + cut (QString::fromStdString (sequencer.scene (q).name), 12));
+        text += QString ("&nbsp;&nbsp;<span style='color:#fc8c28'>\u2192 %1</span>").arg (sceneText (q, cut (QString::fromStdString (sequencer.scene (q).name), 12)));
     }
     else if (sequencer.currentScene() >= 0)          // mode Patterns : la derniere scene lancee
     {
         const int sc = sequencer.currentScene();
         const QString scName = cut (QString::fromStdString (sequencer.scene (sc).name), 16);
-        text += QString ("&nbsp;&nbsp;<span style='color:%1'>SCENE %2%3</span>")
-                    .arg (css (seq::sceneColor (sc, sequencer.scene (sc).color).lighter (140)))
-                    .arg (number (sc)).arg (scName.isEmpty() ? QString() : " " + scName);
+        text += QString ("&nbsp;&nbsp;<span style='color:%1'>%2</span>")
+                    .arg (css (seq::sceneColor (sc, sequencer.scene (sc).color).lighter (140)), sceneText (sc, scName));
     }
     // Song 2a (25/12) : pas la place (ecran du M2) : le meme texte en plus court, au lieu d'etre coupe
     QString full;
@@ -2317,10 +2319,9 @@ void MainWindow::refreshCounter (int row)
         {
             full = plain;
             const QString time = clock (row, true), all = "/" + clock (total, false);
-            const QString block = QString ("B%1/%2").arg (entry + 1).arg (song.size());
-            QString scene = QString::fromStdString (sequencer.scene (song[(size_t) entry].scene).name);
-            if (scene.isEmpty())
-                scene = "SCENE " + number (song[(size_t) entry].scene);
+            QString block = "B" + blockText (entry + 1, (int) song.size());
+            const int sc = song[(size_t) entry].scene;
+            const QString scene = QString::fromStdString (sequencer.scene (sc).name);
             const int chars = (int) (room / one), base = (int) (head.size() + 2 + time.size());
             text = QString ("<b>%1</b>&nbsp;&nbsp;<span style='color:#b8b8c4'>%2</span>").arg (head, time);
             int used = base;
@@ -2330,12 +2331,22 @@ void MainWindow::refreshCounter (int row)
                 text += QString ("<span style='color:#77777f'>%1</span>").arg (all);
                 used += (int) all.size();
             }
-            if (used + 2 + (int) block.size() <= chars)
+            // R1 (25/12) : la scene passe avant le reste : « B9/12 S03 Refrain », sinon « B9/12 S03 », sinon « B9 S03 »,
+            // sinon « S03 »
+            if (used + 2 + (int) block.size() + 4 > chars)
+                block = block.left (block.indexOf ('/'));
+            if (used + 2 + (int) block.size() + 4 > chars)
+                block.clear();                       // meme pas : « S03 » seul
+            if (used + 2 + 3 <= chars)
             {
-                text += QString ("&nbsp;&nbsp;<span style='color:#f5c9a0'>%1").arg (block);
-                used += 2 + (int) block.size();
-                if (const int left = chars - used - 1; left >= 3)
-                    text += "&nbsp;<b>" + (scene.size() > left ? scene.left (left - 1) + QChar (0x2026) : scene).toHtmlEscaped() + "</b>";
+                text += QString ("&nbsp;&nbsp;<span style='color:#f5c9a0'>%1").arg (block + (block.isEmpty() ? "" : "&nbsp;"));
+                used += 2 + (int) block.size() + (block.isEmpty() ? 0 : 1);
+                const int left = chars - used;
+                QString shown = sceneText (sc, scene);
+                if (longest + 4 > left && left < 4 + 6 && ! (PatternBar::namesOnly && ! scene.isEmpty()))
+                    shown = sceneText (sc, {});      // pas la place d'un nom lisible : le numero seul
+                if (left >= 3)
+                    text += "<b>" + (shown.size() > left ? shown.left (left - 1) + QChar (0x2026) : shown).toHtmlEscaped() + "</b>";
                 text += "</span>";
             }
         }
@@ -2343,8 +2354,8 @@ void MainWindow::refreshCounter (int row)
     counterLabel->setText (text);
     // Largeur fixe selon le mode (mesuree sur un texte modele, police a chasse fixe)
     const bool songText = sequencer.songMode() && ! sequencer.song().empty();
-    const QString model = songText ? QString ("001.1  0:00.0  SONG WWWWWWWWWWWW 00:00 / 00:00 - Block 00/00 - SCENE 00 WWWWWWWWWWWWWWWW")
-                                   : QString ("001.1  0:00.0  SCENE 00 WWWWWWWWWWWWWWWW");
+    const QString model = songText ? QString ("001.1  0:00.0  SONG WWWWWWWWWWWW 00:00 / 00:00 - Block 00/00 - S00 WWWWWWWWWWWWWWWW")
+                                   : QString ("001.1  0:00.0  S00 WWWWWWWWWWWWWWWW");
     const int w = counterLabel->fontMetrics().horizontalAdvance (model) + 26;
     // V6q2 : plus de largeur fixe : le compteur prend cette largeur s'il y a la place, mais peut se
     // reduire jusqu'a « 001.1  0:00.0 » (la fin du texte est alors cachee) : la fenetre tient sur l'ecran

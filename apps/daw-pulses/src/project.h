@@ -41,6 +41,7 @@ public:
     // 08/12 : chemin d'un fichier du projet, relatif au dossier du projet (s'il y est rangé) / complet
     static QString relativePath (const QString& path, const QString& folder);
     static QString absolutePath (const QString& path, const QString& folder);
+    static QString renamedKit (const QString& path);  // R1 : « Fuzzy Test Kit » devenu « Fuzzy Base Kit »
     static QString folderFor (const QString& projectsDir, const QString& name);
     static QString defaultDir();                      // RC1 : ~/Documents/Fuzzy Projects
     static QString repoDir();                         // anciens projets (depot, partages avec le pilote) ; vide si absents

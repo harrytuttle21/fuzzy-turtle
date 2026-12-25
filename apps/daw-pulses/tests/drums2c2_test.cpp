@@ -110,7 +110,7 @@ FT_TEST_MAIN ("drums2c2_test", {
         st.soundVolume[at (2, 3)] = 66;
         int good = 0;
         for (const QString& k : MainWindow::listKits())
-            if (const QString n = QFileInfo (k).fileName(); n.startsWith ("Fuzzy ") && n != "Fuzzy Test Kit")
+            if (const QString n = QFileInfo (k).fileName(); n.startsWith ("Fuzzy ") && n != "Fuzzy Base Kit")
             {
                 w->loadKit (k);
                 good += st.cutMask[at (2, 3)][0] == 1ull << at (2, 4) && ! S::anyBit (st.cutMask[at (2, 4)]) && st.soundVolume[at (2, 3)] == 66
@@ -136,8 +136,8 @@ FT_TEST_MAIN ("drums2c2_test", {
             else if (m.address == "/fuzzy/proto/hit" && (m.arg (0) == 3 || m.arg (0) == 4))
                 order << (m.arg (0) == 3 ? "fermee" : "ouverte");
         ft::check (order.mid (0, 6) == QStringList ({ "ouverte", "coupe", "fermee", "coupe", "fermee", "ouverte" }), "ordre : " + order.join (" "));
-        w->loadKit (MainWindow::listKits().filter ("Fuzzy Test Kit").value (0));
-        ft::check (! S::anyBit (st.cutMask[at (2, 3)]), "Fuzzy Test Kit ensuite : la coupure du kit d'avant part");
+        w->loadKit (MainWindow::listKits().filter ("Fuzzy Base Kit").value (0));
+        ft::check (! S::anyBit (st.cutMask[at (2, 3)]), "Fuzzy Base Kit ensuite : la coupure du kit d'avant part");
     }
 
     ft::section ("5. Menu et fenetre : nom propose, nom deja pris, groupe vide");

@@ -148,6 +148,7 @@ public:
     SongBanner (const seq::Sequencer& sequencer, SongView* view, QWidget* parent = nullptr);
     struct Now { int entry = -1, next = -1, row = 0, rows = 1, at = 0, total = 0; bool playing = false; };
     Now now() const;                                 // next -1 : fin du morceau
+    double barX = -1;                                // R1 : debut de la barre au dernier dessin (-1 : pas la place)
 
 protected:
     void paintEvent (QPaintEvent*) override;

@@ -693,6 +693,14 @@ QString Project::relativePath (const QString& path, const QString& folder)
     return path;
 }
 
+QString Project::renamedKit (const QString& path)
+{
+    // R1 (25/12) : « Fuzzy Test Kit » s'appelle « Fuzzy Base Kit » (memes sons) : un projet ou un groupe d'avant retrouve les siens
+    QString now = path;
+    now.replace (QLatin1String ("/Fuzzy Test Kit/"), QLatin1String ("/Fuzzy Base Kit/"));
+    return now != path && ! QFileInfo::exists (path) && QFileInfo::exists (now) ? now : path;
+}
+
 QString Project::absolutePath (const QString& path, const QString& folder)
 {
     if (QDir::isRelativePath (path))
@@ -701,6 +709,8 @@ QString Project::absolutePath (const QString& path, const QString& folder)
     // un dossier .fuzzy, on le cherche au même endroit du projet ouvert
     if (QFileInfo::exists (path))
         return path;
+    if (const QString kit = renamedKit (path); kit != path)
+        return kit;
     const int at = path.lastIndexOf (".fuzzy/", -1, Qt::CaseInsensitive);
     if (at < 0)
         return path;

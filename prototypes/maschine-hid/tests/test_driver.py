@@ -3740,5 +3740,14 @@ class DriverTest(unittest.TestCase):
         press(st, 'screen_7')                         # EDIT : le 1er son choisi
         self.assertIn(('/fuzzy/proto/plugin/edit', 0, 1), m.SOUND.sent)
 
+    def test_r1_renamed_kit(self):
+        # 25/12 : « Fuzzy Test Kit » devenu « Fuzzy Base Kit » : un projet d'avant retrouve ses sons
+        now = m.KIT_DIRS[0] / 'Fuzzy Base Kit' / '01 Kick.wav'
+        self.assertTrue(now.exists())
+        old = str(now).replace('Fuzzy Base Kit', 'Fuzzy Test Kit')
+        self.assertEqual(m.abs_path(old, Path('/tmp')), str(now))
+        self.assertEqual(m.abs_path('/ailleurs/Fuzzy Test Kit/01 Kick.wav', Path('/tmp')), '/ailleurs/Fuzzy Test Kit/01 Kick.wav')
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

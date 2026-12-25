@@ -144,7 +144,13 @@ void MainWindow::refreshRepeatButton()
         return;
     const QSignalBlocker block (repeatButton);
     repeatButton->setChecked (noteRepeat->on);
-    repeatButton->setText (QString ("%1 %2%3").arg (tr ("Rpt"), NoteRepeat::rateName (noteRepeat->rate), noteRepeat->lock ? " L" : ""));
+    repeatButton->setText (QString ("%1 %2").arg (tr ("Rpt"), NoteRepeat::rateName (noteRepeat->rate)));
+    if (const bool lock = noteRepeat->lock; repeatButton->property ("locked").toBool() != lock)   // R1 (25/12) : LOCK = contour orange (avant : « L », plus large)
+    {
+        repeatButton->setProperty ("locked", lock);
+        repeatButton->style()->unpolish (repeatButton);
+        repeatButton->style()->polish (repeatButton);
+    }
     refreshArpPanel();
 }
 

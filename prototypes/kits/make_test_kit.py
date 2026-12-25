@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Fabrique le kit de test « Fuzzy Test Kit » : 16 sons de batterie synthetises
+"""Fabrique le kit de base « Fuzzy Base Kit » : 16 sons de batterie synthetises
 (aucun enregistrement : libres de droits, GPLv3 comme le reste du projet).
-Usage : python3 make_test_kit.py [dossier]   (par defaut : le dossier Fuzzy Test Kit a cote du script)"""
+Usage : python3 make_test_kit.py [dossier]   (par defaut : le dossier Fuzzy Base Kit a cote du script)"""
 import sys, wave
 from pathlib import Path
 import numpy as np
@@ -170,7 +170,7 @@ def write(path: Path, x: np.ndarray) -> None:
 
 
 def main() -> int:
-    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / 'Fuzzy Test Kit'
+    folder = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).parent / 'Fuzzy Base Kit'
     folder.mkdir(parents=True, exist_ok=True)
     for i, (name, fn) in enumerate(SOUNDS, 1):
         path = folder / f'{i:02d} {name}.wav'

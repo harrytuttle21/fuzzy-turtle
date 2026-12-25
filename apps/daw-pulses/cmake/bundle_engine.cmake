@@ -35,5 +35,6 @@ if(same)
     file(RENAME "${target}.new" "${target}")
     message(STATUS "Audio engine copied into the app")
 endif()
-file(GLOB kits LIST_DIRECTORIES true "${KITS_SRC}/Fuzzy *")          # Drums 2c1 : le kit de test et les 6 kits
+file(GLOB kits LIST_DIRECTORIES true "${KITS_SRC}/Fuzzy *")          # Drums 2c1 : le kit de base et les 6 autres
 file(COPY ${kits} DESTINATION "${KITS_DEST}")
+file(REMOVE_RECURSE "${KITS_DEST}/Fuzzy Test Kit")                   # R1 (25/12) : il s'appelle maintenant Fuzzy Base Kit

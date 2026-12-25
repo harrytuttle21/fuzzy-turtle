@@ -1443,11 +1443,17 @@ QWidget* MainWindow::buildTransportBar()
     repeatButton->setPopupMode (QToolButton::MenuButtonPopup);
     // V6q2 : largeur fixe, juste celle du texte le plus long + la fleche du menu. Song 2a (25/12) : « Rpt » au lieu de « Repeat »,
     // plus etroit : la place va au compteur, coupe sur l'ecran du M2
-    repeatButton->setFixedSize (repeatButton->fontMetrics().horizontalAdvance ("Rpt 1/32T L") + 30, 30);
+    // R1 (25/12) : sans le « L » de LOCK (contour orange a la place) ; mesure en gras : le texte est gras quand Repeat est allume
+    {
+        QFont bold = repeatButton->font();
+        bold.setBold (true);
+        repeatButton->setFixedSize (QFontMetrics (bold).horizontalAdvance ("Rpt 1/32T") + 28, 30);
+    }
     repeatButton->setStyleSheet ("QToolButton#repeat { padding-left: 4px; }"
                                  "QToolButton#repeat:checked { background: #8cc8ff; color: #0b1724; font-weight: bold;"
-                                 " border: 1px solid #b8ddff; border-radius: 4px; }");   // allume : bleu clair
-    repeatButton->setToolTip (tr ("Note Repeat: held pads repeat at the chosen rate (Maschine: NOTE REPEAT, LOCK). The arpeggio is a setting of each sound (pad menu > Arp)."));
+                                 " border: 1px solid #b8ddff; border-radius: 4px; }"     // allume : bleu clair
+                                 "QToolButton#repeat[locked=\"true\"] { border: 2px solid #fc8c28; border-radius: 4px; }");
+    repeatButton->setToolTip (tr ("Note Repeat: held pads repeat at the chosen rate (Maschine: NOTE REPEAT; LOCK: orange frame). The arpeggio is a setting of each sound (pad menu > Arp)."));
     connect (repeatButton, &QToolButton::clicked, this, [this] (bool on) { setNoteRepeat (on); });
     {
         auto* m = new QMenu (repeatButton);
@@ -1588,7 +1594,7 @@ QWidget* MainWindow::buildTransportBar()
     followButton->setCheckable (true);               // Drums, Pattern Select) et la Maschine (bouton FOLLOW)
     followButton->setObjectName ("keys");
     followButton->setFocusPolicy (Qt::NoFocus);
-    followButton->setToolTip (tr ("While playing, the views follow the play line (Tracker, Songs, Drums). Maschine: FOLLOW"));
+    followButton->setToolTip (tr ("While playing, the views follow what plays (Patterns, Tracker, Piano Roll, Songs, Drums, the pages of Pattern select and of the scenes). Maschine: FOLLOW"));
     followButton->setChecked (followSetting());
     connect (followButton, &QPushButton::toggled, this, [this] (bool on) { setViewFollow (on); });
     // A3 (20/12, 18 h 52) : PLAY SONG et FOLLOW juste apres Count-in ; Repeat et Swing a leur ancienne place (apres METRO)

@@ -111,7 +111,7 @@ FT_TEST_MAIN ("v6y11_test", {
     QStringList names;
     for (const QString& k : MainWindow::listKits())
         names << QFileInfo (k).fileName();
-    ft::check (names == QStringList ({ "Fuzzy Acoustic", "Fuzzy Boom", "Fuzzy Box", "Fuzzy Electro", "Fuzzy Lo-Fi", "Fuzzy Punch", "Fuzzy Test Kit", "Grand & Fort", "Petit" }), "kits : " + names.join (", "));
+    ft::check (names == QStringList ({ "Fuzzy Acoustic", "Fuzzy Base Kit", "Fuzzy Boom", "Fuzzy Box", "Fuzzy Electro", "Fuzzy Lo-Fi", "Fuzzy Punch", "Grand & Fort", "Petit" }), "kits : " + names.join (", "));
     QMenu menu;
     w->fillKitMenu (&menu);
     ft::check (menu.actions().size() == 11 && menu.actions().last()->text() == "Other Folder...", "menu : 9 kits, trait, Other Folder...");
@@ -141,7 +141,7 @@ FT_TEST_MAIN ("v6y11_test", {
                && w->state.loopStart[c] == 0.5f, "Ctrl / Cmd + Z : l'ancien son revient");
     w->loadKit (kits + "Grand & Fort");
     ft::check (file (16) == "16.wav", "20 fichiers : les 16 premiers");
-    w->loadKit (MainWindow::listKits()[6]);
+    w->loadKit (MainWindow::listKits().filter ("Fuzzy Base Kit").value (0));
     ft::wait (60);
     w->grab().save ("v6y11_kit.png");
     ft::check (file (1) == "01 Kick.wav" && file (16) == "16 Zap.wav", "kit de test du pilote : 16 pads");

@@ -33,7 +33,7 @@ FT_TEST_MAIN ("drums2c1_test", {
     {
         int good = 0;
         for (const QString& k : MainWindow::listKits())
-            if (const QString n = QFileInfo (k).fileName(); n.startsWith ("Fuzzy ") && n != "Fuzzy Test Kit")
+            if (const QString n = QFileInfo (k).fileName(); n.startsWith ("Fuzzy ") && n != "Fuzzy Base Kit")
             {
                 const QStringList pads = MainWindow::kitPads (k);
                 bool ok = pads.size() == 16;
@@ -129,7 +129,7 @@ FT_TEST_MAIN ("drums2c1_test", {
     put (trous + "roles.txt", "01 Encore\n");
     ft::wait (900);
     ft::check (w->drumsRole (1) == "Encore", "enregistre une 2e fois : suivi aussi");
-    w->loadKit (MainWindow::listKits()[6]);
-    ft::check (w->drumsRole (13) == "Shaker" && w->drumsRole (15) == "Bass C2" && w->drumsRole (5) == "Rim" && w->drumsRole (6) == "Clap" && w->drumsPadOf (14) == 14 && w->drumsPadOf (15) == 0, "Fuzzy Test Kit : ses vrais roles");
+    w->loadKit (MainWindow::listKits().filter ("Fuzzy Base Kit").value (0));
+    ft::check (w->drumsRole (13) == "Shaker" && w->drumsRole (15) == "Bass C2" && w->drumsRole (5) == "Rim" && w->drumsRole (6) == "Clap" && w->drumsPadOf (14) == 14 && w->drumsPadOf (15) == 0, "Fuzzy Base Kit : ses vrais roles");
     ft::screens (*w).save ("drums2c1_maschine.png");
 })

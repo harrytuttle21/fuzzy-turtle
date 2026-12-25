@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <set>
 
 using namespace session;
 
@@ -489,10 +490,22 @@ void SongBanner::paintEvent (QPaintEvent*)
     };
     text (! songOn ? tr ("Song mode off") : at.playing ? tr ("Now") : tr ("Start"), small, grey, 100);
     x = std::max (x + 12, 64.0);
+    // R1 (25/12) : chaque texte a une place fixe, celle du plus long du morceau : rien ne bouge avec les chiffres ni les noms
+    const auto widest = [&p] (QString s)             // les chiffres n'ont pas tous la meme largeur : tous comme le plus large
+    {
+        QChar big = '0';
+        for (char d = '1'; d <= '9'; ++d)
+            if (p.fontMetrics().horizontalAdvance (QChar (d)) > p.fontMetrics().horizontalAdvance (big))
+                big = QChar (d);
+        for (QChar& ch : s)
+            if (ch.isDigit())
+                ch = big;
+        return (double) p.fontMetrics().horizontalAdvance (s);
+    };
     // A droite : le temps, puis le suivant ; la barre prend ce qui reste
-    const QString time = view->timeOf (at.at) + " / " + view->timeOf (at.total);
+    const QString total = view->timeOf (at.total), time = view->timeOf (at.at) + " / " + total;
     p.setFont (sized (font(), 16, true));
-    const double timeW = p.fontMetrics().horizontalAdvance (time);
+    const double timeW = widest (total + " / " + total);
     const bool showTime = width() > 560;
     if (showTime)
     {
@@ -501,19 +514,52 @@ void SongBanner::paintEvent (QPaintEvent*)
         right -= timeW + 24;
     }
     const QString nextName = at.next < 0 ? tr ("END") : PatternBar::sceneLabel (sequencer, song[(size_t) at.next].scene);
-    const QFont nextFont = sized (font(), 20, true);
-    p.setFont (nextFont);
-    const double nextW = std::min<double> (p.fontMetrics().horizontalAdvance (nextName) + 2, width() * 0.22);
+    const QFont nameFont = sized (font(), 27, true), nextFont = sized (font(), 20, true), barFont = sized (font(), 17, true);
+    const auto grid = sequencer.songBars();          // Song 3
+    const auto barsOf = [&] (int entry, int rows, int& perBar)
+    {
+        perBar = grid.plain || entry < 0 || entry >= (int) grid.meters.size() ? seq::kRowsPerBar : grid.steps (entry);
+        return (int) std::ceil (rows / double (perBar) - 0.001);
+    };
+    double nameW = 0, nextW = 0, barTextW = 0;
+    {
+        std::set<int> scenes;
+        int most = 1, perBar = 0;
+        for (int i = 0; i < (int) song.size(); ++i)
+        {
+            scenes.insert (song[(size_t) i].scene);
+            most = std::max (most, barsOf (i, sequencer.entryRows (song[(size_t) i]), perBar));
+        }
+        const QFontMetrics nameM (nameFont), nextM (nextFont);
+        nextW = nextM.horizontalAdvance (tr ("END"));
+        for (const int s : scenes)
+        {
+            const QString label = PatternBar::sceneLabel (sequencer, s);
+            nameW = std::max (nameW, (double) nameM.horizontalAdvance (label));
+            nextW = std::max (nextW, (double) nextM.horizontalAdvance (label));
+        }
+        p.setFont (barFont);
+        barTextW = widest (tr ("bar %1 of %2").arg (most).arg (most));
+    }
+    nameW = std::min (nameW + 2, width() * 0.3);
+    nextW = std::min (nextW + 2, width() * 0.22);
     p.setFont (small);
     const double nextL = p.fontMetrics().horizontalAdvance (tr ("Next")) + 10;
-    text (PatternBar::sceneLabel (sequencer, scene), sized (font(), 27, true), c, width() * 0.3);
-    x += 18;
-    const auto grid = sequencer.songBars();          // Song 3
-    const int perBar = grid.plain || at.entry < 0 || at.entry >= (int) grid.meters.size() ? seq::kRowsPerBar : grid.steps (at.entry);
-    const int bars = (int) std::ceil (at.rows / double (perBar) - 0.001);
-    text (tr ("bar %1 of %2").arg (at.row / perBar + 1).arg (bars), sized (font(), 17, true), white, std::max (0.0, right - x));
-    x += 20;
-    const double barW = std::min (320.0, right - nextL - nextW - 24 - x);
+    const auto roomForBar = [&] { return right - nextL - nextW - 24 - (x + nameW + 18 + barTextW + 20); };
+    if (const double lack = 60 - roomForBar(); lack > 0)   // vue etroite : les noms cedent un peu de place a la barre
+        nameW -= std::clamp (lack, 0.0, std::max (0.0, nameW - width() * 0.18));
+    if (const double lack = 60 - roomForBar(); lack > 0)
+        nextW -= std::clamp (lack, 0.0, std::max (0.0, nextW - width() * 0.12));
+    const double barW = std::min (320.0, roomForBar());
+    const double nameX = x;
+    text (PatternBar::sceneLabel (sequencer, scene), nameFont, c, nameW);
+    x = nameX + nameW + 18;
+    int perBar = 0;
+    const int bars = barsOf (at.entry, at.rows, perBar);
+    const double barTextX = x;
+    text (tr ("bar %1 of %2").arg (at.row / perBar + 1).arg (bars), barFont, white, std::max (0.0, right - x));
+    x = barTextX + barTextW + 20;
+    barX = barW >= 60 ? x : -1;                      // (lu par les tests)
     if (barW >= 60)
     {
         p.setPen (Qt::NoPen);

@@ -408,17 +408,22 @@ void MainWindow::followPages()
         pageByHand = false;
     if (maschineMode != ModeScene && ! arrangerMode)
         scenePageByHand = false;
-    if (! viewFollow || ! patternBar || ! transport->playing() || gridOnScreen)
+    if (! viewFollow || ! patternBar || ! transport->playing())
         return;
+    // R1 (25/12) : la vue Scene Grid a l'ecran ne bloque plus tout. Seule la grille de la Maschine garde ses pages : elles sont
+    // sous les pads (mode PATTERN : les patterns ; mode PATTERN ou SCENE : les scenes)
+    const bool grid = gridActive(), gridHeld = gridOnScreen && (patternHeld || sceneHeld);
     const int g = state.group;
     bool moved = false;
     // Pads en train de choisir (bouton tenu) ou page choisie a la main : plus tard, au prochain passage
-    if (const std::pair<int, int> now { g, sequencer.currentPattern (g) }; now != pageSeen && ! sequencer.groupOff (g) && ! pageByHand && ! patternHeld)
+    if (const std::pair<int, int> now { g, sequencer.currentPattern (g) }; now != pageSeen && ! sequencer.groupOff (g) && ! pageByHand && ! patternHeld
+        && ! gridHeld && ! (grid && maschineMode == ModePattern))
     {
         pageSeen = now;
         moved = std::exchange (patternBar->patternBank, now.second / seq::kSlotsPerBank) != now.second / seq::kSlotsPerBank;
     }
-    if (const int scene = sequencer.currentScene(); scene >= 0 && scene != pageSceneSeen && ! scenePageByHand && ! sceneHeld && ! selectHeld)
+    if (const int scene = sequencer.currentScene(); scene >= 0 && scene != pageSceneSeen && ! scenePageByHand && ! sceneHeld && ! selectHeld
+        && ! gridHeld && ! grid)
     {
         pageSceneSeen = scene;
         moved = (std::exchange (patternBar->sceneBank, scene / seq::kSlotsPerBank) != scene / seq::kSlotsPerBank) || moved;

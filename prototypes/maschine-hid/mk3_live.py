@@ -5919,6 +5919,9 @@ def abs_path(path: str, folder: Path) -> str:
         return os.path.normpath(str(folder.resolve() / p))
     if p.exists():
         return path
+    kit = path.replace('/Fuzzy Test Kit/', '/Fuzzy Base Kit/')   # 25/12 : le kit a change de nom (memes sons)
+    if kit != path and Path(kit).exists():
+        return kit
     at = path.lower().rfind('.fuzzy/')                # ancien projet deplace : meme place dans ce projet
     if at >= 0:
         moved = folder.resolve() / path[at + 7:]
