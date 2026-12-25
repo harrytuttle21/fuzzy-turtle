@@ -165,8 +165,14 @@ QString MainWindow::exportKitTo (const QString& base, const QString& name, QStri
         return f.open (QIODevice::WriteOnly) && f.write (data) == data.size() && f.commit();
     };
     QString roles = QString ("# %1 - roles of the pads: number, then name\n").arg (name);
-    for (const Sound& s : sounds)                    // ce que montre la grille : les roles, ou les noms des sons
-        roles += QString ("%1 %2\n").arg (s.pad, 2, 10, QChar ('0')).arg (drumsRowName (s.pad, false).remove (number));
+    const QStringList& own = state.groupPads[(size_t) state.group].roleNames;
+    for (const Sound& s : sounds)                    // ce que montre la grille : les roles, ou les noms des sons ;
+    {                                                // Song 2a : les roles d'un kit charge, meme caches (les styles en ont besoin)
+        QString kept = own.value (s.pad - 1);
+        if (kept.isEmpty())
+            kept = drumsRowName (s.pad, false);
+        roles += QString ("%1 %2\n").arg (s.pad, 2, 10, QChar ('0')).arg (kept.remove (number));
+    }
     if (! write ("roles.txt", roles.toUtf8()))
         return fail (part + "/roles.txt");
     const QJsonObject doc { { "format", "fuzzy-kit" }, { "version", 1 }, { "sounds", settings } };

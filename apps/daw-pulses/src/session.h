@@ -223,7 +223,8 @@ struct State
         int chordMode = 0;                           // menu Chords (0 = off)
         int lastChord = 0;                           // dernier menu Chords choisi (0 = jamais : reglages en cours)
         int harmony = 0, chordSet = 0, customChord = 0, userBank = 0;
-        bool roles = true;                           // Drums 1a : onglet Drums : roles des lignes (01 Kick...) montres ;
+        bool roles = false;                          // Drums 1a : onglet Drums : roles des lignes (01 Kick...) montres ;
+                                                     // Song 2a (25/12) : eteint au depart ; un projet deja enregistre ne change pas (cle absente = montres)
                                                      // projet : cle du groupe « drum_roles » (hors app_pads, que le pilote filtre)
         QStringList roleNames;                       // Drums 2c1 : roles du kit (roles.txt), 16 textes ; vide : roles fixes ;
                                                      // projet : cle du groupe « drum_role_names » (le pilote la garde)

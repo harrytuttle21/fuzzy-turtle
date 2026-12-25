@@ -187,6 +187,10 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     refreshMuteSolo();
     groupSound.fill (0);                             // V6y4 : memoire des sons par groupe : projet neuf
     applyProjectKeys();                              // lot 6b : tonalite des groupes (ou l'actuelle)
+    for (int g = 0; g < kGroups; ++g)                // Song 2a : un groupe encore vide est « nouveau » : Drums Roles eteint
+        if (std::all_of (&state.samples[(size_t) state.index (g, 1)], &state.samples[(size_t) state.index (g, 1)] + 16, [] (const QString& s) { return s.isEmpty(); })
+            && ! sequencer.groupHasNotes (g) && state.groupPads[(size_t) g].roleNames.isEmpty())
+            state.groupPads[(size_t) g].roles = false;
     bpmBox->setValue (bpm);
     project.fromApp (sequencer, state, bpm);          // reference pour savoir s'il est modifie
     retryClosedPlugins();                            // RC4b3 : disque rebranche, plugin installe entre-temps

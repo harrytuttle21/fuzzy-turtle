@@ -192,7 +192,7 @@ QString MainWindow::howToText() const
         "<li><b>FOLLOW</b> (top bar, or FOLLOW on the Maschine): one setting for all the views (Tracker, Songs, Drums). "
         "It also turns the page of <b>Pattern select</b> and of the scenes to what plays, when it changes. In PATTERN or SCENE mode on the Maschine, "
         "a page you chose yourself stays until you leave the mode.</li>"
-        "<li><b>Roles</b> (above the names): show the drum roles, or the sound names for a grid of samples. Kept per group in the project.</li>"
+        "<li><b>Roles</b> (above the names): show the drum roles, or the sound names for a grid of samples (off in a new group). Kept per group in the project.</li>"
         "<li>On the Maschine, <b>MACRO</b> opens the DRUMS screens. <b>32 STEPS</b>: 8 sounds over 2 bars on the two screens; "
         "<b>encoder 1</b> shows sounds 1-8 or 9-16. Button <b>1</b> switches to <b>16 SOUNDS</b> (one bar) and back. "
         "The <b>pads</b> are the 16 steps of the chosen row in the framed bar (<b>Shift + pad</b>: accent), the <b>4D wheel</b> "

@@ -3,6 +3,7 @@
 #include "main_window_local.h"
 
 #include <QPainterPath>
+#include <QTextDocumentFragment>
 
 void MainWindow::patternsChanged()
 {
@@ -2187,6 +2188,16 @@ QWidget* MainWindow::buildGroupColumn()
     return outer;
 }
 
+int MainWindow::counterRoom() const
+{
+    // La place du texte du compteur jusqu'au bout de la barre du haut (apres lui, il n'y a que du vide)
+    // Largeurs voulues, pas la position du compteur : les autres cases s'ecartent quand son texte est court
+    const QWidget* bar = counterLabel ? counterLabel->parentWidget() : nullptr;
+    if (! bar || ! bar->isVisible() || ! bar->layout())
+        return 0;
+    return bar->width() - (bar->layout()->sizeHint().width() - counterLabel->sizeHint().width()) - 23;   // 23 : ses marges et ses bords
+}
+
 void MainWindow::refreshCounter (int row)
 {
     const auto number = [this] (int scene)           // RC4b2d : Names Only : pas de numero s'il y a un nom
@@ -2257,6 +2268,50 @@ void MainWindow::refreshCounter (int row)
                     .arg (css (seq::sceneColor (sc, sequencer.scene (sc).color).lighter (140)))
                     .arg (number (sc)).arg (scName.isEmpty() ? QString() : " " + scName);
     }
+    // Song 2a (25/12) : pas la place (ecran du M2) : le meme texte en plus court, au lieu d'etre coupe
+    QString full;
+    if (const int room = counterRoom(); room > 0 && sequencer.songMode() && ! sequencer.song().empty())
+    {
+        const double one = QFontMetricsF (counterLabel->font(), counterLabel).horizontalAdvance (QString (20, '0')) / 20;   // police a chasse fixe
+        const auto song = sequencer.song();
+        int entry = 0, inEntry = 0, total = 0, longest = 0;
+        sequencer.songPosition (entry, inEntry);
+        entry = std::clamp (entry, 0, (int) song.size() - 1);
+        for (const auto& e : song)                   // selon le nom le plus long du morceau : la forme ne change pas d'un bloc a l'autre
+        {
+            total += sequencer.entryRows (e);
+            longest = std::max (longest, std::min (16, (int) sequencer.scene (e.scene).name.size()));
+        }
+        const QString plain = QTextDocumentFragment::fromHtml (text).toPlainText();
+        const int now = std::min (16, (int) sequencer.scene (song[(size_t) entry].scene).name.size());
+        if (((int) plain.size() + longest - now) * one > room)
+        {
+            full = plain;
+            const QString head = QString ("%1.%2").arg (row / seq::kRowsPerBar + 1, 3, 10, QChar ('0')).arg (row % seq::kRowsPerBar / 4 + 1);
+            const QString time = clock (row, true), all = "/" + clock (total, false);
+            const QString block = QString ("B%1/%2").arg (entry + 1).arg (song.size());
+            QString scene = QString::fromStdString (sequencer.scene (song[(size_t) entry].scene).name);
+            if (scene.isEmpty())
+                scene = "SCENE " + number (song[(size_t) entry].scene);
+            const int chars = (int) (room / one), base = (int) (head.size() + 2 + time.size());
+            text = QString ("<b>%1</b>&nbsp;&nbsp;<span style='color:#b8b8c4'>%2</span>").arg (head, time);
+            int used = base;
+            const bool withAll = used + (int) (all.size() + 2 + block.size() + 1 + 6) <= chars;   // la duree totale : si le nom garde 6 lettres
+            if (withAll)
+            {
+                text += QString ("<span style='color:#77777f'>%1</span>").arg (all);
+                used += (int) all.size();
+            }
+            if (used + 2 + (int) block.size() <= chars)
+            {
+                text += QString ("&nbsp;&nbsp;<span style='color:#f5c9a0'>%1").arg (block);
+                used += 2 + (int) block.size();
+                if (const int left = chars - used - 1; left >= 3)
+                    text += "&nbsp;<b>" + (scene.size() > left ? scene.left (left - 1) + QChar (0x2026) : scene).toHtmlEscaped() + "</b>";
+                text += "</span>";
+            }
+        }
+    }
     counterLabel->setText (text);
     // Largeur fixe selon le mode (mesuree sur un texte modele, police a chasse fixe)
     const bool songText = sequencer.songMode() && ! sequencer.song().empty();
@@ -2272,6 +2327,8 @@ void MainWindow::refreshCounter (int row)
         counterLabel->setMaximumWidth (w);
         counterLabel->setSizePolicy (QSizePolicy::Preferred, QSizePolicy::Preferred);
     }
+    if (! full.isEmpty())
+        return counterLabel->setToolTip (full);      // le texte entier
     counterLabel->setToolTip (tip.isEmpty() ? tr ("Playback position (bar.beat) and time; in Song mode: time in the song / length and block") : tip);
 }
 

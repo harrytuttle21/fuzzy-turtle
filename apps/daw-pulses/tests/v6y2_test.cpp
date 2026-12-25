@@ -61,9 +61,9 @@ FT_TEST_MAIN ("v6y2_test", {
     }
     {
         const QString keep = w->repeatButton->text();     // bouton Repeat resserre : le texte le plus long tient
-        w->repeatButton->setText ("Repeat 1/32T L");
+        w->repeatButton->setText ("Rpt 1/32T L");
         ft::check (w->repeatButton->sizeHint().width() <= w->repeatButton->width(),
-                   QString ("Repeat 1/32T L tient (%1 / %2 px)").arg (w->repeatButton->sizeHint().width()).arg (w->repeatButton->width()));
+                   QString ("Rpt 1/32T L tient (%1 / %2 px)").arg (w->repeatButton->sizeHint().width()).arg (w->repeatButton->width()));
         w->repeatButton->setText (keep);
     }
     w->resize (1332, 980);

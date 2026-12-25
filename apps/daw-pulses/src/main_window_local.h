@@ -111,6 +111,7 @@
 #include <QStackedWidget>
 #include <QGraphicsOpacityEffect>
 #include <QStatusBar>
+#include <QStyleOptionSpinBox>
 #include <QVBoxLayout>
 
 #include <cstring>
@@ -129,5 +130,44 @@ const KeyLayout kQwerty { "awsedftgyhujkolp;", 'z', 'x', 'c', 'v' };
 inline QString css (const QColor& c) { return c.name(); }
 
 inline fc::Rgb rgb (const QColor& c) { return { (uint8_t) c.red(), (uint8_t) c.green(), (uint8_t) c.blue() }; }
+
+// Case a chiffres : sa largeur = le texte le plus long + la place des fleches et des bords, demandee au style de la machine
+inline void fitSpin (QSpinBox* box, const QString& longest)
+{
+    box->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Fixed);
+    const auto fit = [box, longest]
+    {
+        box->ensurePolished();
+        QStyleOptionSpinBox opt;
+        opt.initFrom (box);
+        opt.rect = QRect (0, 0, 400, std::max (box->height(), 24));
+        opt.subControls = QStyle::SC_All;
+        opt.buttonSymbols = box->buttonSymbols();
+        opt.frame = box->hasFrame();
+        const QRect edit = box->style()->subControlRect (QStyle::CC_SpinBox, &opt, QStyle::SC_SpinBoxEditField, box);
+        const QLineEdit* le = box->findChild<QLineEdit*>();
+        const QMargins tm = le->textMargins(), cm = le->contentsMargins();
+        const int inner = tm.left() + tm.right() + cm.left() + cm.right() + 4;   // QLineEdit : 2 px de chaque cote
+        box->setFixedWidth (box->fontMetrics().horizontalAdvance (longest) + (400 - edit.width()) + inner + 3);
+    };
+    fit();
+    QTimer::singleShot (0, box, fit);                // police / style definitifs (feuille de style appliquee)
+}
+
+// Liste : son texte le plus long tient en entier, fleche comprise (sur Mac elle etait trop etroite : comme la case Root)
+inline void fitCombo (QComboBox* box)
+{
+    const auto fit = [box]
+    {
+        box->ensurePolished();
+        int w = 0;
+        for (int i = 0; i < box->count(); ++i)
+            w = std::max (w, box->fontMetrics().horizontalAdvance (box->itemText (i)));
+        box->setMinimumWidth (w + 48);               // texte + fleche + marges
+        box->view()->setMinimumWidth (w + 56);
+    };
+    fit();
+    QTimer::singleShot (0, box, fit);
+}
 
 } // namespace   (O3 : css / rgb « inline » : pas d'avertissement dans les fichiers qui ne s'en servent pas)

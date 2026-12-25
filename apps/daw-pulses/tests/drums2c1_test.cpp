@@ -25,6 +25,7 @@ void put (const QString& path, const QByteArray& text = "x")
 FT_TEST_MAIN ("drums2c1_test", {
     ft::FakeEngine fake;
     auto w = ft::makeWindow();
+    w->state.groupPads[0].roles = true;              // Song 2a (25/12) : caches au depart
     QTemporaryDir dir;
     const auto file = [&] (int p) { return QFileInfo (w->state.samples[(size_t) session::State::index (w->state.group, p)]).fileName(); };
 

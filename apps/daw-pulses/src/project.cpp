@@ -371,7 +371,7 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 gd["pc_chords"] = Project::pcChordsToJson (pc);
             else
                 gd.remove ("pc_chords");
-            const bool roles = std::exchange (p.roles, true);   // Drums 1a : a part (le pilote garde les cles qu'il ne connait pas)
+            const bool roles = std::exchange (p.roles, session::State::GroupPads {}.roles);   // Drums 1a : a part (le pilote garde les cles qu'il ne connait pas)
             if (p != session::State::GroupPads {})   // RC4b2c (cle de l'appli)
                 gd["app_pads"] = Project::padsToJson (p);
             else

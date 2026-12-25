@@ -82,7 +82,10 @@ FT_TEST_MAIN ("drums1a_test", {
     ft::press (*w, "macro");
 
     ft::section ("B1a. Bouton Roles : par groupe, dans le projet ; le pilote garde la cle");
-    ft::check (w->drumsRolesButton && w->drumsRolesButton->isChecked() && w->drumsRowName (1, false) == "Kick", "roles montres au depart");
+    ft::check (w->drumsRolesButton && ! w->drumsRolesButton->isChecked(), "roles caches au depart (Song 2a, 25/12 ; avant : montres)");
+    w->drumsRolesButton->setChecked (true);
+    ft::check (w->state.groupPads[0].roles && w->drumsRowName (1, false) == "Kick", "allume : les roles");
+    w->state.groupPads[1].roles = true;
     w->state.soundLabel[(size_t) S::index (0, 1)] = "Bell Loop";
     w->drumsRolesButton->setChecked (false);
     ft::check (! w->state.groupPads[0].roles && w->drumsRowName (1, false) == "Bell Loop", "roles caches : le nom du son");

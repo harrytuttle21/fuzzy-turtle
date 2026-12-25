@@ -1440,9 +1440,10 @@ QWidget* MainWindow::buildTransportBar()
     repeatButton->setCheckable (true);
     repeatButton->setFocusPolicy (Qt::NoFocus);
     repeatButton->setPopupMode (QToolButton::MenuButtonPopup);
-    // V6q2 : largeur fixe, juste celle du texte le plus long (« Repeat 1/32T L ») + la fleche du menu
-    repeatButton->setFixedSize (repeatButton->fontMetrics().horizontalAdvance ("Repeat 1/32T L") + 34, 30);   // V6s : plus de mode Arp ; V6y2 : 42 -> 34
-    repeatButton->setStyleSheet ("QToolButton#repeat { padding-left: 8px; }"
+    // V6q2 : largeur fixe, juste celle du texte le plus long + la fleche du menu. Song 2a (25/12) : « Rpt » au lieu de « Repeat »,
+    // plus etroit : la place va au compteur, coupe sur l'ecran du M2
+    repeatButton->setFixedSize (repeatButton->fontMetrics().horizontalAdvance ("Rpt 1/32T L") + 30, 30);
+    repeatButton->setStyleSheet ("QToolButton#repeat { padding-left: 4px; }"
                                  "QToolButton#repeat:checked { background: #8cc8ff; color: #0b1724; font-weight: bold;"
                                  " border: 1px solid #b8ddff; border-radius: 4px; }");   // allume : bleu clair
     repeatButton->setToolTip (tr ("Note Repeat: held pads repeat at the chosen rate (Maschine: NOTE REPEAT, LOCK). The arpeggio is a setting of each sound (pad menu > Arp)."));
@@ -1500,28 +1501,7 @@ QWidget* MainWindow::buildTransportBar()
     // donc changeait d'un projet ou d'une taille de fenetre a l'autre ; Swing pouvait etre coupe)
     // V6y3 : la place des fleches et des bords est demandee au style de la machine (Mac, Linux...) ;
     // largeur = texte le plus long + cette place + 3 px (avant : + 62 px partout, trop large sur Mac).
-    // Calcule quand la fenetre est affichee (police et style definitifs), puis a chaque changement de style.
-    const auto fitSpin = [] (QSpinBox* box, const QString& longest)
-    {
-        box->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Fixed);
-        const auto fit = [box, longest]
-        {
-            box->ensurePolished();
-            QStyleOptionSpinBox opt;
-            opt.initFrom (box);
-            opt.rect = QRect (0, 0, 400, std::max (box->height(), 24));
-            opt.subControls = QStyle::SC_All;
-            opt.buttonSymbols = box->buttonSymbols();
-            opt.frame = box->hasFrame();
-            const QRect edit = box->style()->subControlRect (QStyle::CC_SpinBox, &opt, QStyle::SC_SpinBoxEditField, box);
-            const QLineEdit* le = box->findChild<QLineEdit*>();
-            const QMargins tm = le->textMargins(), cm = le->contentsMargins();
-            const int inner = tm.left() + tm.right() + cm.left() + cm.right() + 4;   // QLineEdit : 2 px de chaque cote
-            box->setFixedWidth (box->fontMetrics().horizontalAdvance (longest) + (400 - edit.width()) + inner + 3);
-        };
-        fit();
-        QTimer::singleShot (0, box, fit);            // police / style definitifs (feuille de style appliquee)
-    };
+    // (fitSpin, dans main_window_local.h : sert aussi a l'onglet Keyboard)
     fitSpin (bpmBox, "300 BPM");
     row->addWidget (bpmBox);
     swingBox = new QSpinBox;                         // SWING : une double-croche sur deux plus tard
@@ -2246,6 +2226,8 @@ void MainWindow::refreshEngine()
 
 bool MainWindow::eventFilter (QObject* watched, QEvent* event)
 {
+    if (event->type() == QEvent::Resize && counterLabel && watched == counterLabel->parentWidget())   // Song 2a : sa forme suit la place
+        QTimer::singleShot (0, this, [this] { refreshCounter (counterRow); });
     // V6w3 : Ctrl / Cmd + Z (et Redo) dans une case Length : l'annulation de l'appli, pas celle du
     // texte de la case (avant : rien ne se passait tant que la case etait active)
     if (event->type() == QEvent::ShortcutOverride && undoAction && lengthBoxFocused())

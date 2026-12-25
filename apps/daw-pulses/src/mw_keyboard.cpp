@@ -12,6 +12,7 @@ QWidget* MainWindow::buildKeyboardPanel()
     title->setObjectName ("section");
     layoutBox = new QComboBox;
     layoutBox->addItems ({ "AZERTY", "QWERTY" });
+    fitCombo (layoutBox);
     layoutBox->setCurrentText (QSettings().value ("layout", "AZERTY").toString());
     connect (layoutBox, &QComboBox::currentTextChanged, this, [this] (const QString& t)
     {
@@ -209,6 +210,8 @@ QWidget* MainWindow::buildKeyboardTab()
     velocitySpin = spinBox (1, 127, state.velocity, tr ("Velocity "), tr ("Velocity of the notes played (computer keys C / V)"));
     connect (octaveSpin, &QSpinBox::valueChanged, this, [this] (int v) { if (v != state.octave) setOctave (v); keyboardView->update(); });
     connect (velocitySpin, &QSpinBox::valueChanged, this, [this] (int v) { state.velocity = v; refreshAll(); });
+    fitSpin (octaveSpin, tr ("Octave ") + "7");      // Song 2a (25/12) : juste la largeur du texte le plus long
+    fitSpin (velocitySpin, tr ("Velocity ") + "127");
     for (auto* b : { octaveSpin, velocitySpin })
         connect (b, &QSpinBox::editingFinished, b, [b] { b->clearFocus(); });
     auto keyHint = [] (const QString& t)
@@ -316,6 +319,7 @@ QWidget* MainWindow::buildKeyboardTab()
     for (int i = 0; i < layoutBox->count(); ++i)
         layout2->addItem (layoutBox->itemText (i));
     layout2->setCurrentIndex (layoutBox->currentIndex());
+    fitCombo (layout2);                              // Song 2a : AZERTY / QWERTY en entier sur Mac
     connect (layout2, &QComboBox::currentIndexChanged, layoutBox, &QComboBox::setCurrentIndex);
     connect (layoutBox, &QComboBox::currentIndexChanged, layout2, &QComboBox::setCurrentIndex);
 

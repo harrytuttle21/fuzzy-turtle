@@ -79,6 +79,7 @@ QComboBox* MainWindow::makePcModeBox()
     box->setObjectName ("pcMode");
     box->addItems ({ tr ("Notes"), tr ("Pads") });
     box->setCurrentIndex (pcPads ? 1 : 0);
+    fitCombo (box);
     box->setFocusPolicy (Qt::ClickFocus);
     box->setToolTip (tr ("What the computer keys play:\n"
                          "Notes = the selected sound, like a piano\n"

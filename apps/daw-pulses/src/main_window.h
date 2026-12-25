@@ -795,6 +795,7 @@ private:
     QPushButton *colUnmute = nullptr, *colUnsolo = nullptr;
     QToolBar* transportTool = nullptr;               // le Transport : barre en haut (detachable, flottante)
     QLabel* counterLabel = nullptr;                  // compteur de lecture
+    int counterRoom() const;                         // Song 2a : place de son texte (0 : pas encore affiche)
     void refreshCounter (int row);
     void stopPressed();
     void rememberRecent (const QString& file);       // File > Open Recent (10 derniers)
