@@ -39,6 +39,7 @@
 #include <juce_osc/juce_osc.h>
 #include <hidapi.h>
 
+#include "clip_timeline.h"        // T2 : timeline du Multi Audio
 #include "midi_bridge.h"
 #include "fuzzy/instrument_format.h"   // SFZ / Decent Sampler (29/11) ; libs/fuzzy-core (O1)
 #include "plugin_host.h"
@@ -787,8 +788,6 @@ public:
         {
             trackGain[(size_t) t].store (1.0f);
             trackPan[(size_t) t].store (0.5f);           // lot 3 : au centre
-            for (int k = 0; k < kSpots; ++k)
-                spotSlot[(size_t) t][(size_t) k].store (-1);
         }
     }
 
@@ -850,10 +849,9 @@ public:
     }
     // ------------------------------------------------- V6b : blocs audio de l'onglet Multi
     // La timeline est en secondes, en ligne droite : elle ne reboucle pas avec les patterns.
-    // Tout passe par des valeurs atomiques, ecrites par l'arrivee OSC et lues par le fil audio,
-    // sans attendre le fil principal (sinon le depart aurait jusqu'a 50 ms de retard).
-    static constexpr int kMultiTracks = 16;
-    static constexpr int kSpots = 32;                 // blocs par piste
+    // L'arrivee OSC donne les ordres directement au fil audio, sans attendre le fil principal (sinon le
+    // depart aurait jusqu'a 50 ms de retard). T2 (25/12) : la timeline est dans clip_timeline.h.
+    static constexpr int kMultiTracks = ClipTimeline::kTracks;
 
     void setClips (const ClipBank& c) { clipBank = &c; }
 
@@ -876,23 +874,14 @@ public:
     std::atomic<unsigned long long> callbacks { 0 };   // blocs de calcul faits (pour liberer l'export)
     // V6e : fileIn = point d'entree dans le fichier (s), keep = duree gardee (s, 0 = jusqu'a la fin)
     // V6f : fadeIn / fadeOut = fondus (s), courbe a puissance constante ; 2 ms au moins (anti-clic)
+    // T2 : rate = tempo du projet / tempo du bloc (1 : le meme)
     void setSpot (int track, int index, int slot, double start, double fileIn = 0, double keep = 0,
-                  double fadeIn = 0, double fadeOut = 0)
+                  double fadeIn = 0, double fadeOut = 0, double rate = 1)
     {
-        if (track < 0 || track >= kMultiTracks || index < 0 || index >= kSpots) return;
-        spotStart[(size_t) track][(size_t) index].store (start);
-        spotFadeIn[(size_t) track][(size_t) index].store (std::max (0.0, fadeIn));
-        spotFadeOut[(size_t) track][(size_t) index].store (std::max (0.0, fadeOut));
-        spotIn[(size_t) track][(size_t) index].store (std::max (0.0, fileIn));
-        spotKeep[(size_t) track][(size_t) index].store (std::max (0.0, keep));
-        spotSlot[(size_t) track][(size_t) index].store (slot);   // en dernier : le debut est deja pose
+        timeline.setSpot (track, index, { slot, start, std::max (0.0, fileIn), std::max (0.0, keep), std::max (0.0, fadeIn),
+                                          std::max (0.0, fadeOut), rate > 0.05 && rate < 20.0 ? rate : 1.0 });
     }
-    void clearSpots (int track)
-    {
-        if (track < 0 || track >= kMultiTracks) return;
-        for (int k = 0; k < kSpots; ++k)
-            spotSlot[(size_t) track][(size_t) k].store (-1);
-    }
+    void clearSpots (int track) { timeline.clear (track); }
     PlayClock& clock() { return rack.clock; }        // P2 : tempo, lecture, position (ecrits par le fil des messages)
     void setFxTails (bool ringOut) { rack.setFxTails (ringOut); }   // V6u : FX tails Ring out / Cut
     void setTrack (int track, bool mute, bool solo, float gain, float pan = 0.5f)
@@ -916,19 +905,12 @@ public:
         if (kind == 2 && index >= 0 && index < kMultiTracks) multiOut[(size_t) index].store (pair);
         if (kind == 3) clickOut.store (pair);
     }
-    void playClips (double fromSeconds)
-    {
-        clipPos.store (std::max (0.0, fromSeconds));
-        clipsOn.store (true);
-    }
-    void stopClips() { clipsOn.store (false); }
+    void playClips (double fromSeconds, double within = 0) { timeline.play (fromSeconds, within); }
+    void stopClips() { timeline.stop(); }
+    void holdClips() { timeline.hold(); }            // T2 : les places qui suivent attendent le prochain depart
     // lot 3 (08/12) : boucle du Multi quand il ne suit pas la Song (zone de boucle de la Song, en s) ;
     // to <= from : pas de boucle
-    void setClipLoop (double from, double to)
-    {
-        clipLoopFrom.store (from);
-        clipLoopTo.store (to);
-    }
+    void setClipLoop (double from, double to) { timeline.setLoop (from, to); }
 
     void audioDeviceStopped() override {}
 
@@ -1112,8 +1094,9 @@ public:
         // bloc de calcul (une poignee au plus) ; le son lui-meme est melange plus bas, en un
         // seul passage par bloc, jamais echantillon par echantillon sur les 16 x 32 places.
         struct ClipRead { const Sample* smp; double pos; double step; float gain; int track; double first, last;
-                          double fadeIn, fadeOut; };   // V6f : fondus, en echantillons du fichier
-        std::array<ClipRead, 64> reads {};
+                          double fadeIn, fadeOut;      // V6f : fondus, en echantillons du fichier
+                          float ramp, rampStep; };     // T2 : fondu d'un saut, par echantillon de sortie
+        std::array<ClipRead, ClipTimeline::kReads> reads {};
         int readCount = 0;
         std::array<bool, kMultiTracks> fxMulti {};
         bool anyMultiFx = false;
@@ -1125,41 +1108,32 @@ public:
                 multiBus[(size_t) t].clear (0, numSamples);
         }
         const double blockSeconds = numSamples / sampleRate;
-        const double clipFrom = clipPos.load();
-        if (clipsOn.load() && clipBank != nullptr && fxReady)
+        std::array<ClipTimeline::Read, ClipTimeline::kReads> passages;
+        const int passageCount = timeline.block (blockSeconds, passages, [this] (int slot)
+        {
+            const Sample* smp = clipBank != nullptr ? clipBank->playing (slot) : nullptr;
+            return smp != nullptr && smp->rate > 0 ? (smp->data.getNumSamples() - 1) / smp->rate : 0.0;
+        });
+        if (passageCount > 0 && fxReady)
         {
             bool anySolo = false;
             for (int t = 0; t < kMultiTracks; ++t)
                 anySolo |= trackSolo[(size_t) t].load();
-            for (int t = 0; t < kMultiTracks && readCount < (int) reads.size(); ++t)
+            for (int k = 0; k < passageCount; ++k)
             {
-                if (trackMute[(size_t) t].load() || (anySolo && ! trackSolo[(size_t) t].load()))
+                const ClipTimeline::Read& c = passages[(size_t) k];
+                const Sample* smp = clipBank->playing (c.slot);
+                if (smp == nullptr || trackMute[(size_t) c.track].load() || (anySolo && ! trackSolo[(size_t) c.track].load()))
                     continue;                         // coupee : elle avance quand meme, sans son
-                const float gain = trackGain[(size_t) t].load();
-                for (int k = 0; k < kSpots && readCount < (int) reads.size(); ++k)
-                {
-                    const int slot = spotSlot[(size_t) t][(size_t) k].load();
-                    if (slot < 0) continue;
-                    const Sample* smp = clipBank->playing (slot);
-                    if (smp == nullptr || smp->rate <= 0) continue;
-                    const double start = spotStart[(size_t) t][(size_t) k].load();
-                    const double fileLength = (smp->data.getNumSamples() - 1) / smp->rate;
-                    // V6e : bloc rogne = seulement [fileIn, fileIn + keep] du fichier
-                    const double fileIn = std::min (spotIn[(size_t) t][(size_t) k].load(), fileLength);
-                    const double keep = spotKeep[(size_t) t][(size_t) k].load();
-                    const double length = keep > 0 ? std::min (keep, fileLength - fileIn) : fileLength - fileIn;
-                    if (length <= 0 || clipFrom + blockSeconds <= start || clipFrom >= start + length)
-                        continue;                     // pas encore commence, ou deja fini
-                    // V6f : fondus (2 ms au moins, contre le clic d'un bloc coupe net), jamais plus que le bloc
-                    constexpr double kAntiClick = 0.002;
-                    double fadeOut = std::min (length, std::max (kAntiClick, spotFadeOut[(size_t) t][(size_t) k].load()));
-                    double fadeIn = std::min (length - fadeOut, std::max (kAntiClick, spotFadeIn[(size_t) t][(size_t) k].load()));
-                    if (fadeIn < 0) { fadeIn = length / 2; fadeOut = length / 2; }
-                    reads[(size_t) readCount++] = { smp, (clipFrom - start + fileIn) * smp->rate,
-                                                    smp->rate / sampleRate, gain, t,
-                                                    fileIn * smp->rate, (fileIn + length) * smp->rate,
-                                                    fadeIn * smp->rate, fadeOut * smp->rate };
-                }
+                // V6f : fondus (2 ms au moins, contre le clic d'un bloc coupe net), jamais plus que le bloc
+                constexpr double kAntiClick = 0.002;
+                double fadeOut = std::min (c.length, std::max (kAntiClick, c.fadeOut));
+                double fadeIn = std::min (c.length - fadeOut, std::max (kAntiClick, c.fadeIn));
+                if (fadeIn < 0) { fadeIn = c.length / 2; fadeOut = c.length / 2; }
+                reads[(size_t) readCount++] = { smp, c.at * smp->rate, smp->rate / sampleRate, trackGain[(size_t) c.track].load(), c.track,
+                                                c.first * smp->rate, (c.first + c.length) * smp->rate,
+                                                fadeIn * smp->rate, fadeOut * smp->rate,
+                                                (float) c.ramp, (float) (c.rampStep / sampleRate) };
             }
         }
         // Les blocs passent par les bus, comme les effets : le master doit donc exister
@@ -1329,6 +1303,8 @@ public:
                         g *= (float) std::sin (juce::MathConstants<double>::halfPi * fromStart / c.fadeIn);
                     if (toEnd < c.fadeOut)
                         g *= (float) std::sin (juce::MathConstants<double>::halfPi * std::max (0.0, toEnd) / c.fadeOut);
+                    if (c.rampStep != 0.0f)              // T2 : saut : l'ancien passage s'eteint, le nouveau monte
+                        g *= std::clamp (c.ramp + c.rampStep * (float) i, 0.0f, 1.0f);
                     dl[i] += (d0[i0] + (d0[i0 + 1] - d0[i0]) * f) * g;
                     dr[i] += (d1[i0] + (d1[i0 + 1] - d1[i0]) * f) * g;
                 }
@@ -1495,14 +1471,6 @@ public:
                 if (! fxSound[(size_t) vs])             // avec effets : le vumetre vient du bus
                     raiseMeter (soundMeters[(size_t) vs], voicePeak[k]);
             }
-        if (clipsOn.load())                              // V6b : la timeline avance d'un bloc
-        {
-            double next = clipFrom + blockSeconds;
-            const double lf = clipLoopFrom.load(), lt = clipLoopTo.load();
-            if (lt > lf && lf >= 0 && clipFrom < lt && next >= lt)   // lot 3 : boucle du Multi
-                next = lf + (next - lt);
-            clipPos.store (next);
-        }
     }
     // V5f : sons en Audio SP arrives au bout (lus et remis a zero par le fil principal)
     std::array<std::atomic<bool>, 256> audioEnded {};
@@ -1547,19 +1515,11 @@ private:
     std::array<juce::AudioBuffer<float>, 256> soundBus;  // V5g : un bus par son qui a des effets
     std::array<juce::AudioBuffer<float>, kMultiTracks> multiBus;   // V6b : un bus par piste du Multi
     const ClipBank* clipBank = nullptr;                  // blocs charges (pose au demarrage)
-    std::array<std::array<std::atomic<int>, kSpots>, kMultiTracks> spotSlot {};
-    std::array<std::array<std::atomic<double>, kSpots>, kMultiTracks> spotStart {};
-    std::array<std::array<std::atomic<double>, kSpots>, kMultiTracks> spotIn {};     // V6e : entree dans le fichier (s)
-    std::array<std::array<std::atomic<double>, kSpots>, kMultiTracks> spotKeep {};   // V6e : duree gardee (s, 0 = tout)
-    std::array<std::array<std::atomic<double>, kSpots>, kMultiTracks> spotFadeIn {};  // V6f : fondus (s)
-    std::array<std::array<std::atomic<double>, kSpots>, kMultiTracks> spotFadeOut {};
+    ClipTimeline timeline;                               // T2 : ou en sont les blocs du Multi
     std::array<std::atomic<bool>, kMultiTracks> trackMute {}, trackSolo {};
     std::array<std::atomic<float>, kMultiTracks> trackGain {};
     std::array<std::atomic<float>, kMultiTracks> trackPan {};   // lot 3 : 0,5 = centre (pose dans le constructeur)
     std::array<float, kMultiTracks> trackPanNow = [] { std::array<float, kMultiTracks> a {}; a.fill (0.5f); return a; }();
-    std::atomic<bool> clipsOn { false };                 // lecture des blocs en cours
-    std::atomic<double> clipPos { 0 };                   // position de la timeline, en secondes
-    std::atomic<double> clipLoopFrom { -1 }, clipLoopTo { -1 };   // lot 3 : boucle du Multi (s)
     std::array<std::atomic<bool>, 256> soundBusReady {};
     struct Pair { std::atomic<int> v { -1 }; };
     std::array<Pair, 256> soundOut;                      // E3 : sortie de chaque son (-1 : celle de son groupe)
@@ -1803,13 +1763,15 @@ private:
             if (address == "/fuzzy/proto/clip/spot")      // piste, place, emplacement (-1 = vide), debut (s)
                 engine.setSpot (num (0), num (1), num (2), fine (8, flt (3, 0)),   // V6e : + entree, duree gardee (s)
                                 fine (9, flt (4, 0)), fine (10, flt (5, 0)), fine (11, flt (6, 0)),
-                                fine (12, flt (7, 0)));          // V6f : + fondus (s) ; V6w1 : + 5 restes
+                                fine (12, flt (7, 0)), flt (13, 1));   // V6f : + fondus (s) ; V6w1 : + 5 restes ; T2 : + rate
             else if (address == "/fuzzy/proto/clip/clear")        // piste : toutes ses places videes
                 engine.clearSpots (num (0));
             else if (address == "/fuzzy/proto/clip/track")        // piste, mute, solo, volume (1 = plein), pan (lot 3 : 0-1)
                 engine.setTrack (num (0), num (1) != 0, num (2) != 0, flt (3, 1), flt (4, 0.5f));
             else if (address == "/fuzzy/proto/clip/play")         // depart a cette position (s)
-                engine.playClips (fine (1, flt (0, 0)));      // V6w1 : + reste
+                engine.playClips (fine (1, flt (0, 0)), flt (2, 0));   // V6w1 : + reste ; T2 : + ecart accepte (s)
+            else if (address == "/fuzzy/proto/clip/hold")         // T2 : le tempo a change pendant la lecture
+                engine.holdClips();
             else if (address == "/fuzzy/proto/clip/stop")
                 engine.stopClips();
             else if (address == "/fuzzy/proto/clip/loop")         // lot 3 : debut, fin (s) ; fin <= debut : aucune

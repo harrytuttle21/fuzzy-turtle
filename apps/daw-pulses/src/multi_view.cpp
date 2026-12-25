@@ -579,7 +579,9 @@ void MultiView::drawClip (QPainter& g, int track, int index, bool lifted) const
     f.setPixelSize (10);
     g.setFont (f);
     g.setPen (QColor (235, 240, 248));
-    const QString label = c.error.isEmpty() ? QFileInfo (c.file).fileName()
+    const double project = bpmNow ? bpmNow() : bpm;
+    const QString label = c.error.isEmpty() ? QFileInfo (c.file).fileName()   // T2 : son tempo, s'il n'est pas celui du projet
+                                              + (c.bpm > 0 && std::abs (c.bpm - project) > 0.005 ? QString ("  \u00B7 %1 BPM").arg (c.bpm, 0, 'g', 5) : QString())
                                             : QFileInfo (c.file).fileName() + "  (" + c.error + ")";
     const QRectF tr = r.adjusted (12, 2, -12, 0);              // V6f : entre les deux poignees
     g.drawText (tr, Qt::AlignTop | Qt::AlignLeft,

@@ -30,7 +30,10 @@ public:
     int rowIndexNow() const { return rowIndex.load(); }                       // Piano Roll / Tracker : la lecture continue a cette ligne
     bool playing() const { return isPlaying; }
 
-    void setBpm (double bpm);
+    // T2 (25/12) : pendant la lecture, l'audio du Multi se recale au debut de la mesure suivante, une fois le tempo stable.
+    // within : ecart (s) laisse tel quel (horloge MIDI recue : le tempo peut varier sans arret)
+    void setBpm (double bpm, double within = 0.012);
+    void realignMulti();                         // T2 : meme recalage a la mesure suivante (tempo d'un bloc corrige)
     double bpm() const { return tempo; }
     void setMetronome (bool on) { metro = on; }
     bool metronome() const { return metro; }
@@ -71,6 +74,7 @@ signals:
 
 private:
     void run();
+    double lineAt (long long ns) const;          // T2 : position de la timeline Multi a cette heure (s)
 
     const EngineLink& engine;
     seq::Sequencer& sequencer;
@@ -87,6 +91,12 @@ private:
     std::atomic<double> multiBase { 0 };         // V6b : position de la timeline au dernier depart
     std::atomic<long long> multiStartNs { 0 };   // heure de ce depart (steady_clock)
     std::atomic<bool> multiFollow { true };      // V6h
+    // T2 : la timeline est en secondes au tempo `lineSec` (duree d'une ligne). L'horloge la passe au nouveau tempo sur une
+    // ligne : elle garde sa place dans les mesures. tempoTurns : nombre de changements ; le moteur se recale pour le dernier.
+    std::atomic<double> lineSec { 0.125 };
+    std::atomic<int> tempoTurns { 0 };
+    std::atomic<long long> tempoNs { 0 };        // heure du dernier changement
+    std::atomic<double> tempoWithin { 0.012 };
     std::atomic<double> loopFrom { -1 }, loopTo { -1 };   // lot 3 : boucle du Multi seul (s)
     std::mutex loopLock;                         // lot 3 : updateMultiLoop depuis 2 taches
     std::atomic<int> stopSongRow { -1 };         // V6j

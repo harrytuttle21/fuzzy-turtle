@@ -428,6 +428,7 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
     {
         now.hasMulti = true;
         now.multi = state.multi;
+        now.multiBpm = state.multiBpm;               // T2
         for (int t = 0; t < session::State::kMultiFxTracks; ++t)
         {
             const int c = session::State::multiFxChain (t);
@@ -468,6 +469,8 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
             now.clip.keep = c.keep;
             now.clip.fadeIn = c.fadeIn;               // V6f
             now.clip.fadeOut = c.fadeOut;
+            now.clip.bpm = c.bpm;                     // T2
+            now.clip.tempo = state.multiBpm;
         }
     }
     if (like.hasScenes)
@@ -527,7 +530,7 @@ void MainWindow::rememberClip (int track, int index, const QString& label)
     const session::Clip& c = state.multi[track].clips[index];
     UndoStep step;
     step.label = label;
-    step.clip = { track, index, c.file, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut };
+    step.clip = { track, index, c.file, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut, c.bpm, state.multiBpm };
     std::lock_guard<std::mutex> lk (undoLock);
     undoStack.push_back (std::move (step));
     if (undoStack.size() > 100)
@@ -649,7 +652,8 @@ void MainWindow::undo (bool redoIt)
             && state.multi[cp.track].clips[cp.index].file == cp.file)
         {
             session::Clip& c = state.multi[cp.track].clips[cp.index];
-            c.start = cp.start;
+            c.start = cp.tempo > 0 && cp.tempo != state.multiBpm ? cp.start * cp.tempo / state.multiBpm : cp.start;   // T2 : a sa mesure
+            c.bpm = cp.bpm;
             c.fileIn = cp.fileIn;
             c.keep = cp.keep;
             c.fadeIn = cp.fadeIn;                     // V6f

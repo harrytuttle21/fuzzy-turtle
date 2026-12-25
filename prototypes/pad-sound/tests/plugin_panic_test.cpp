@@ -255,14 +255,14 @@ int main()
             b.eng.setClipLoop (0.5, 1.0);
             b.eng.playClips (0.9);
             b.render (38);                                // 38 x 256 / 48000 = 0,203 s
-            const double at = b.eng.clipPos.load();
+            const double at = b.eng.timeline.position();
             std::printf ("  (position apres 0,203 s depuis 0,9 s : %.3f s)\n", at);
             check (std::abs (at - 0.603) < 0.01, "la timeline est revenue au debut de la boucle");
             check (b.level() > 0.1f, "le son continue apres le retour");
             b.eng.setClipLoop (-1, -1);
             b.eng.playClips (0.9);
             b.render (38);
-            check (std::abs (b.eng.clipPos.load() - 1.103) < 0.01, "sans boucle : elle continue tout droit");
+            check (std::abs (b.eng.timeline.position() - 1.103) < 0.01, "sans boucle : elle continue tout droit");
         }
         wav.deleteFile();
     }

@@ -245,25 +245,25 @@ int main()
         for (double t : { start, fileIn, keep, fadeIn, fadeOut }) spot.addFloat32 (r (t));
         osc.oscMessageReceived (spot);
         const auto near = [] (double a, double b) { return std::abs (a - b) < 1e-9; };
-        check (near (eng.spotStart[3][1].load(), start) && near (eng.spotIn[3][1].load(), fileIn)
-                   && near (eng.spotKeep[3][1].load(), keep) && near (eng.spotFadeIn[3][1].load(), fadeIn)
-                   && near (eng.spotFadeOut[3][1].load(), fadeOut),
+        const auto& got = eng.timeline.asked[3];
+        check (near (got[1].start, start) && near (got[1].in, fileIn) && near (got[1].keep, keep) && near (got[1].fadeIn, fadeIn)
+                   && near (got[1].fadeOut, fadeOut) && got[1].rate == 1.0,
                "clip/spot : debut, entree, duree, fondus exacts (1 ns)");
         juce::OSCMessage old ("/fuzzy/proto/clip/spot");   // ancienne appli : sans les restes
         old.addInt32 (3); old.addInt32 (2); old.addInt32 (-1);
         for (double t : { start, fileIn, keep, fadeIn, fadeOut }) old.addFloat32 (f (t));
         osc.oscMessageReceived (old);
-        check (eng.spotStart[3][2].load() == (double) f (start) && std::abs (eng.spotStart[3][2].load() - start) > 1e-5,
+        check (got[2].start == (double) f (start) && std::abs (got[2].start - start) > 1e-5,
                "ancienne appli (sans restes) : lue comme avant (float32)");
         juce::OSCMessage play ("/fuzzy/proto/clip/play");
         play.addFloat32 (f (start)); play.addFloat32 (r (start));
         osc.oscMessageReceived (play);
-        check (near (eng.clipPos.load(), start), "clip/play : position exacte");
+        check (near (eng.timeline.jumpTo, start), "clip/play : position exacte");
         juce::OSCMessage loop ("/fuzzy/proto/clip/loop");
         loop.addFloat32 (f (600.000021)); loop.addFloat32 (f (1199.999987));
         loop.addFloat32 (r (600.000021)); loop.addFloat32 (r (1199.999987));
         osc.oscMessageReceived (loop);
-        check (near (eng.clipLoopFrom.load(), 600.000021) && near (eng.clipLoopTo.load(), 1199.999987),
+        check (near (eng.timeline.askedFrom, 600.000021) && near (eng.timeline.askedTo, 1199.999987),
                "clip/loop : debut et fin exacts");
     }
     std::printf ("\n%d controles, %d echec(s)\n", checks, failures);

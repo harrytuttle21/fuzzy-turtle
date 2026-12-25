@@ -293,13 +293,16 @@ private:
     struct SentClipSpot
     {
         int slot = -1;
-        double start = 0, fileIn = 0, keep = 0, fadeIn = 0, fadeOut = 0;
+        double start = 0, fileIn = 0, keep = 0, fadeIn = 0, fadeOut = 0, rate = 1;   // T2 : rate
         bool operator== (const SentClipSpot&) const = default;
     };
     std::array<SentClipTrack, session::State::kMultiFxTracks> sentClipTracks {};
     std::array<std::array<SentClipSpot, kClipSpots>, session::State::kMultiFxTracks> sentClipSpots {};
     QWidget* buildMulti();
     void connectMulti();
+    void retimeMulti();                              // T2 : le tempo a change : chaque bloc reste a sa mesure
+    void setClipTempo (int track, int index, double bpm);   // T2 : tempo du bloc (clic droit)
+    bool tempoFromClock = false;                     // T2 : le changement vient de l'horloge MIDI recue
     void addMultiTrack (bool remember = true);        // V6m : remember = Cmd+Z possible
     void rememberMulti (const QString& label);       // V6m : photo du Multi avant un changement
 
@@ -1478,12 +1481,14 @@ private:
         std::vector<seq::SongSlot> songs;            // les songs (avec les scenes)
         int songIndex = 0;
         // V6e : un bloc du Multi (rognage) : piste, place, fichier (pour verifier), debut, entree, duree
-        struct ClipPlace { int track = -1, index = -1; QString file; double start = 0, fileIn = 0, keep = 0, fadeIn = 0, fadeOut = 0; };
+        struct ClipPlace { int track = -1, index = -1; QString file; double start = 0, fileIn = 0, keep = 0, fadeIn = 0, fadeOut = 0;
+                           double bpm = 0, tempo = 0; };   // T2 : tempo du bloc ; tempo du projet quand start a ete pris
         ClipPlace clip;
         int trackFrom = -1, trackTo = -1;            // V6l : piste du Multi deplacee de from a to
         // V6m : tout le Multi (pistes, blocs, et effets des 16 premieres pistes) avant un ajout de piste
         // ou un depot de fichiers : l'annulation remet cette photo
         bool hasMulti = false;
+        double multiBpm = 120;                       // T2 : tempo du projet a ce moment-la
         QVector<session::MultiTrack> multi;
         std::vector<std::array<QString, session::State::kFxSlots>> multiFxPath;
         std::vector<std::array<bool, session::State::kFxSlots>> multiFxBypass;

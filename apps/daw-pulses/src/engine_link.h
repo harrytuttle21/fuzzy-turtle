@@ -85,10 +85,11 @@ public:
     void loadClip (int slot, const QString& file) const;       // V6a : bloc Multi ("" = liberer)
     // V6b : lecture des blocs du Multi. La timeline est en secondes et ne reboucle pas.
     void setClipSpot (int track, int index, int slot, double start, double fileIn = 0, double keep = 0,
-                      double fadeIn = 0, double fadeOut = 0) const;   // slot -1 = place vide ; V6e : rognage ; V6f : fondus
+                      double fadeIn = 0, double fadeOut = 0, double rate = 1) const;   // T2 : rate = tempo du projet / du bloc ; slot -1 = place vide ; V6e : rognage ; V6f : fondus
     void clearClipSpots (int track) const;
     void setClipTrack (int track, bool mute, bool solo, int volume, int pan = 64) const;   // volume 0-100 ; lot 3 : pan 0-127
-    void playClips (double fromSeconds) const;
+    void playClips (double fromSeconds, double within = 0) const;   // T2 : within : ecart (s) laisse tel quel
+    void holdClips() const;                          // T2 : les places envoyees apres attendent le prochain playClips
     void stopClips() const;
     void setClipLoop (double from, double to) const;   // lot 3 : boucle du Multi seul (s) ; to <= from : aucune
     // Boucle d'un son (debut et fin en fractions du fichier) ; forme d'onde pour l'editeur

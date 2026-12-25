@@ -393,6 +393,25 @@ void MainWindow::connectMulti()
         if (onClip)
         {
             menu.addSeparator();
+            {   // T2 : le tempo auquel ce son a ete joue : au retour dans la mesure, on lit le bon passage
+                const double own = state.multi[track].clips[index].bpm > 0 ? state.multi[track].clips[index].bpm : transport->bpm();
+                const auto shown = [] (double v) { return QString::number (v, 'f', 2).remove (QRegularExpression ("\\.?0+$")); };
+                auto* tempo = menu.addMenu (tr ("Audio Tempo: %1 BPM").arg (shown (own)));
+                tempo->setToolTipsVisible (true);
+                auto* same = tempo->addAction (tr ("Same as the Project (%1)").arg (shown (transport->bpm())), this,
+                                               [this, track, index] { setClipTempo (track, index, transport->bpm()); });
+                same->setEnabled (own != transport->bpm());
+                auto* other = tempo->addAction (tr ("Other Tempo..."), this, [this, track, index, own]
+                {
+                    bool ok = false;
+                    const double v = QInputDialog::getDouble (this, tr ("Audio Tempo"),
+                        tr ("Tempo at which this audio was played (BPM).\nThe audio is never stretched: this only finds the right place in it."), own, 20, 400, 2, &ok);
+                    if (ok)
+                        setClipTempo (track, index, v);
+                });
+                other->setToolTip (tr ("The tempo at which this audio was played"));
+            }
+            menu.addSeparator();
             menu.addAction (tr ("Remove"), this, [this, track, index] { emit multiView->clipRemoved (track, index); });
         }
         menu.exec (where);
@@ -654,6 +673,7 @@ void MainWindow::pasteClip (int track)
         state.multi[track].clips.back().keep = multiClipboard.keep;
         state.multi[track].clips.back().fadeIn = multiClipboard.fadeIn;     // V6f
         state.multi[track].clips.back().fadeOut = multiClipboard.fadeOut;
+        state.multi[track].clips.back().bpm = multiClipboard.bpm;           // T2
         syncMultiTimeline();
         multiView->update();
     }
@@ -680,6 +700,10 @@ void MainWindow::restoreMulti (const UndoStep& step)
         chains.push_back (session::State::multiFxChain (t));
     refreshFxFiles (chains);                         // les reglages du moment, avant de les deplacer
     state.multi = step.multi;
+    if (step.multiBpm != state.multiBpm)             // T2 : le tempo a change depuis : a leur mesure
+        for (session::MultiTrack& t : state.multi)
+            for (session::Clip& c : t.clips)
+                c.toTempo (step.multiBpm, state.multiBpm);
     for (int t = 0; t < session::State::kMultiFxTracks && t < (int) step.multiFxPath.size(); ++t)
     {
         const int c = session::State::multiFxChain (t);
@@ -738,6 +762,7 @@ void MainWindow::addClip (int track, const QString& file, double start)
     c.file = file;
     c.start = std::max (0.0, start);
     c.slot = slot;
+    c.bpm = transport->bpm();                        // T2 : corrige au clic droit si le fichier a un autre tempo
     if (engine->running())
         c.length = 1.0;                                  // place provisoire, la vraie duree arrive
     else
@@ -804,6 +829,35 @@ void MainWindow::setLoopOn (bool on)
     toast (on ? "LOOP ON" : "LOOP OFF");
 }
 
+void MainWindow::retimeMulti()
+{
+    // T2 (25/12, choix 2b) : les debuts sont en secondes : au nouveau tempo, la meme mesure tombe a un autre moment. En lecture,
+    // le moteur garde ces nouvelles places pour la mesure suivante (Transport::setBpm l'a prevenu)
+    const double now = transport->bpm();
+    if (state.multiBpm == now)
+        return;
+    for (session::MultiTrack& t : state.multi)
+        for (session::Clip& c : t.clips)
+            c.toTempo (state.multiBpm, now);
+    state.multiBpm = now;
+    syncMultiTimeline();
+    if (multiView)
+        multiView->update();
+}
+
+void MainWindow::setClipTempo (int track, int index, double bpm)
+{
+    if (track < 0 || track >= state.multi.size() || index < 0 || index >= state.multi[track].clips.size())
+        return;
+    rememberClip (track, index, tr ("Audio Tempo"));
+    session::Clip& c = state.multi[track].clips[index];
+    c.bpm = std::clamp (bpm, 20.0, 400.0);
+    transport->realignMulti();
+    syncMultiTimeline();
+    multiView->update();
+    statusBar()->showMessage (tr ("%1: played at %2 BPM").arg (QFileInfo (c.file).fileName()).arg (c.bpm, 0, 'g', 5), 3000);
+}
+
 void MainWindow::syncMultiTimeline()
 {
     // V6b : le moteur garde en permanence la liste des blocs et leur position, pour que le Play
@@ -833,10 +887,10 @@ void MainWindow::syncMultiTimeline()
             for (const session::Clip& c : track.clips)
                 if (c.slot >= 0 && index < kClipSpots)
                 {
-                    const SentClipSpot spot { c.slot, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut };
+                    const SentClipSpot spot { c.slot, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut, c.rate (transport->bpm()) };
                     if (! (spot == spots[(size_t) index]))
                     {
-                        engine->setClipSpot (t, index, c.slot, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut);
+                        engine->setClipSpot (t, index, c.slot, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut, spot.rate);
                         spots[(size_t) index] = spot;
                     }
                     ++index;

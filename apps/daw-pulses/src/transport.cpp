@@ -26,19 +26,47 @@ Transport::~Transport()
         clock.join();
 }
 
-void Transport::setBpm (double bpm)
+void Transport::setBpm (double bpm, double within)
 {
-    tempo = std::clamp (bpm, 30.0, 300.0);
+    bpm = std::clamp (bpm, 30.0, 300.0);
+    if (bpm == tempo)
+        return;
+    if (! isPlaying)                             // T2 : a l'arret, la tete du Multi reste a sa mesure
+    {
+        std::lock_guard<std::mutex> g (loopLock);
+        const double before = rowSeconds();
+        tempo = bpm;
+        multiBase.store (multiBase.load() * rowSeconds() / before);
+        lineSec = rowSeconds();
+        return;
+    }
+    engine.holdClips();                          // avant : les places des blocs, envoyees ensuite, attendent la mesure
+    tempoWithin = within;
+    tempoNs = std::chrono::duration_cast<std::chrono::nanoseconds> (Clock::now().time_since_epoch()).count();
+    tempo = bpm;
+    ++tempoTurns;                                // en dernier : l'horloge qui le voit lit deja le nouveau tempo
+}
+
+void Transport::realignMulti()
+{
+    if (! isPlaying)
+        return;
+    engine.holdClips();
+    tempoNs = 0;                                 // rien a attendre
+    ++tempoTurns;
 }
 
 double Transport::multiSeconds() const
 {
     if (! isPlaying)
         return multiBase.load();
-    const long long now = std::chrono::duration_cast<std::chrono::nanoseconds> (
-                              Clock::now().time_since_epoch()).count();
+    return lineAt (std::chrono::duration_cast<std::chrono::nanoseconds> (Clock::now().time_since_epoch()).count());
+}
+
+double Transport::lineAt (long long ns) const
+{
     const double base = multiBase.load();
-    double at = base + double (now - multiStartNs.load()) * 1e-9;
+    double at = base + double (ns - multiStartNs.load()) * 1e-9;
     const double lf = loopFrom.load(), lt = loopTo.load();
     if (lt > lf && lf >= 0 && base < lt && at >= lt)      // lot 3 : boucle du Multi seul
         at = lf + std::fmod (at - lt, lt - lf);
@@ -71,8 +99,9 @@ void Transport::updateMultiLoop()
                 if (i == b)
                     rb = rows;
             }
-            lf = ra * rowSeconds();
-            lt = rb * rowSeconds();
+            const double rowSec = isPlaying ? lineSec.load() : rowSeconds();   // T2
+            lf = ra * rowSec;
+            lt = rb * rowSec;
         }
     }
     if (std::abs (lf - loopFrom.load()) < 1e-9 && std::abs (lt - loopTo.load()) < 1e-9)
@@ -91,6 +120,7 @@ void Transport::updateMultiLoop()
 
 void Transport::setMultiSeconds (double seconds)
 {
+    std::lock_guard<std::mutex> g (loopLock);    // T2 : l'horloge change aussi la timeline (tempo)
     multiBase.store (std::max (0.0, seconds));
     multiStartNs.store (std::chrono::duration_cast<std::chrono::nanoseconds> (
                             Clock::now().time_since_epoch()).count());
@@ -127,6 +157,7 @@ void Transport::play()
         if (multiFollow && sequencer.songMode() && ! sequencer.song().empty())
             multiBase.store (seek * rowSeconds());
     }
+    lineSec = rowSeconds();                      // T2
     updateMultiLoop();                           // lot 3 : avant le depart
     isPlaying = true;
     multiStartNs.store (std::chrono::duration_cast<std::chrono::nanoseconds> (
@@ -212,6 +243,8 @@ void Transport::run()
 
     auto at = Clock::now();                      // heure de la prochaine ligne
     int prevSongRow = -2;                        // V6h : ligne du morceau a la ligne precedente
+    int turnsDone = tempoTurns;                  // T2 : changements de tempo deja pris par le moteur
+    int barsWaited = 0;
     while (! quit)
     {
         // Attendre la ligne, en jouant les notes decalees qui tombent avant
@@ -233,6 +266,7 @@ void Transport::run()
         if (const int j = jumpRow.exchange (-1); j >= 0)
             rowIndex = j;                        // Piano Roll / Tracker : saut tout de suite
         const int r = rowIndex;
+        const int turns = tempoTurns;                // T2 : avant de lire le tempo
         const double rowSec = rowSeconds();
         currentRow = r;
         currentRowStartNs = std::chrono::duration_cast<std::chrono::nanoseconds> (at.time_since_epoch()).count();
@@ -245,12 +279,26 @@ void Transport::run()
         if (metro && onBeat)
             engine.click (inBar == 0, metroVolume);
         doneRow = r;                                 // V6o : les notes de cette ligne sont prises
-        updateMultiLoop();                           // lot 3 : tempo, zone ou Loop changes
+        const long long atNs = std::chrono::duration_cast<std::chrono::nanoseconds> (at.time_since_epoch()).count();
+        if (const double line = lineSec; line != rowSec)   // T2 : le tempo a change : la timeline garde sa place dans les mesures
+        {
+            std::lock_guard<std::mutex> g (loopLock);
+            multiBase.store (lineAt (atNs) * rowSec / line);
+            multiStartNs.store (atNs);
+            lineSec = rowSec;
+            if (loopTo > loopFrom)
+            {
+                loopFrom = loopFrom * rowSec / line;
+                loopTo = loopTo * rowSec / line;
+                engine.setClipLoop (loopFrom, loopTo);   // le moteur la prend avec les places
+            }
+        }
+        updateMultiLoop();                           // lot 3 : zone ou Loop changes
+        bool started = false;                        // T2 : le moteur vient de repartir d'ici
         // V6h : le morceau a saute (retour de boucle, bloc choisi, depart) : la timeline Multi
         // repart au meme endroit, a l'heure de cette ligne. Sans saut, on la laisse avancer seule.
         if (const int sr = sequencer.lastSongRow(); sr >= 0 && multiFollow)
         {
-            const long long atNs = std::chrono::duration_cast<std::chrono::nanoseconds> (at.time_since_epoch()).count();
             const double multiAt = multiBase.load() + double (atNs - multiStartNs.load()) * 1e-9;
             const double wanted = sr * rowSec;
             if (sr != prevSongRow + 1 && std::abs (multiAt - wanted) > rowSec * 0.25)
@@ -258,11 +306,26 @@ void Transport::run()
                 multiBase.store (wanted);
                 multiStartNs.store (atNs);
                 engine.playClips (wanted);
+                started = true;
             }
             prevSongRow = sr;
         }
         else
             prevSongRow = -2;
+        if (turns != turnsDone && ! started && inBar == 0)
+        {
+            // T2 (1a) : au debut d'une mesure, si le tempo n'a plus bouge depuis 1/4 s ; il bouge encore : une mesure de plus, pas davantage
+            if (atNs - tempoNs >= 250'000'000LL || ++barsWaited >= 2)
+            {
+                engine.playClips (lineAt (atNs), tempoWithin);
+                started = true;
+            }
+        }
+        if (started)
+        {
+            turnsDone = turns;
+            barsWaited = 0;
+        }
         const int stopAt = stopSongRow.load();       // V6j : export : fin demandee a cette ligne
         const bool stopHere = stopAt >= 0 && sequencer.lastSongRow() >= stopAt;
         if (sequencer.takeSongEnd() || stopHere)     // fin du morceau (sans boucle) : STOP

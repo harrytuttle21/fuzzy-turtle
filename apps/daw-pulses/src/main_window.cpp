@@ -57,6 +57,7 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         QMetaObject::invokeMethod (this, [this] { patternView->update(); }, Qt::QueuedConnection);
     };
     transport->setBpm (settings.value ("bpm", 120).toDouble());
+    state.multiBpm = transport->bpm();               // T2
     transport->setMetronome (settings.value ("metronome", true).toBool());
     transport->setMetronomeVolume (settings.value ("metronomeVolume", 90).toInt());
     state.octave = settings.value ("octave", 3).toInt();
@@ -754,7 +755,11 @@ void MainWindow::connectEngine()
     connect (engine, &EngineLink::midiClock, this, [this] (double bpm)
     {
         if (QSettings().value ("midi/clock", 0).toInt() == 2 && bpm >= 40 && bpm <= 300)
+        {
+            tempoFromClock = true;
             bpmBox->setValue (qRound (bpm));         // horloge recue : le tempo suit
+            tempoFromClock = false;
+        }
     });
     connect (engine, &EngineLink::midiTransport, this, [this] (bool play)
     {
@@ -1498,7 +1503,8 @@ QWidget* MainWindow::buildTransportBar()
     connect (bpmBox, &QSpinBox::editingFinished, bpmBox, [this] { bpmBox->clearFocus(); });
     connect (bpmBox, &QSpinBox::valueChanged, this, [this] (int v)
     {
-        transport->setBpm (v);
+        transport->setBpm (v, tempoFromClock ? 0.020 : 0.012);
+        retimeMulti();                               // T2 : les blocs de Multi Audio restent a leur mesure
         QSettings().setValue ("bpm", v);
         refreshMaschine();
     });

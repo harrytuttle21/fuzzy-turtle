@@ -115,8 +115,8 @@ inline QString soundName (int sound)
 inline bool adsr (int sound) { return sound > 4; }
 
 // --- Onglet Multi (V6a) : des blocs audio poses sur une ligne de temps -----------------
-// La regle affiche les mesures, mais un bloc est ancre dans le temps reel (en secondes) : changer
-// le tempo ne deplace pas un enregistrement. Un bloc = un fichier entier ; le rognage viendra plus tard.
+// Un bloc est place en secondes, au tempo du moment (State::multiBpm). T2 (25/12, choix 2b) : quand le tempo change, il reste
+// a sa mesure (toTempo) ; le son n'est jamais etire. bpm : le tempo auquel il a ete joue, pour lire le bon passage.
 struct Clip
 {
     QString file;                                    // fichier audio
@@ -138,6 +138,20 @@ struct Clip
         fadeOut = std::clamp (fadeOut, 0.0, len);
         fadeIn = std::clamp (fadeIn, 0.0, len - fadeOut);
     }
+    double bpm = 0;                                  // T2 : tempo du bloc (0 : celui du projet) ; pris quand on le depose
+    // T2 : la place d'origine, pour y revenir exactement quand on remet l'ancien tempo (et ne pas « modifier » le projet)
+    double homeStart = 0, homeBpm = 0, homeNow = -1;
+    void toTempo (double from, double to)
+    {
+        if (homeBpm <= 0 || start != homeNow)        // depose, deplace ou rogne depuis : nouvelle origine
+        {
+            homeStart = start;
+            homeBpm = from;
+        }
+        start = to == homeBpm ? homeStart : homeStart * homeBpm / to;
+        homeNow = start;
+    }
+    double rate (double projectBpm) const { return bpm > 0 ? projectBpm / bpm : 1.0; }
     int slot = -1;                                   // emplacement dans le moteur (-1 = pas charge)
     QString error;                                   // fichier illisible : la raison
     QVector<float> peaks;                            // 256 crêtes, pour le dessin
@@ -238,6 +252,7 @@ struct State
 
     // Onglet Multi (V6a) : pistes ajoutees a la demande. Lu et ecrit par la tache de l'interface.
     QVector<MultiTrack> multi;
+    double multiBpm = 120;                           // T2 : tempo pour lequel les debuts des blocs sont donnes
 
     // Effets en insert (V5b) : 4 par groupe (chaines 0-15) et 4 sur le master (chaine 16).
     // V5g : 4 de plus par son (chaines 17 et au-dela, 17 + groupe x 16 + son - 1).

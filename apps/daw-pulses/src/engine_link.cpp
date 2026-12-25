@@ -288,12 +288,17 @@ static double rest (double seconds)
 }
 
 void EngineLink::setClipSpot (int track, int index, int slot, double start, double fileIn, double keep,
-                              double fadeIn, double fadeOut) const
+                              double fadeIn, double fadeOut, double rate) const
 {
     // V6e : + entree dans le fichier et duree gardee (s) ; V6f : + fondus (s). Un ancien moteur les ignore.
+    if (rate == 1.0)
+        return send (fuzzy::osc::message ("/fuzzy/proto/clip/spot", { track, index, slot, start, fileIn, keep, fadeIn, fadeOut,
+                                                                      rest (start), rest (fileIn), rest (keep), rest (fadeIn),
+                                                                      rest (fadeOut) }));
+    // T2 : + tempo du projet / tempo du bloc
     send (fuzzy::osc::message ("/fuzzy/proto/clip/spot", { track, index, slot, start, fileIn, keep, fadeIn, fadeOut,
                                                            rest (start), rest (fileIn), rest (keep), rest (fadeIn),
-                                                           rest (fadeOut) }));
+                                                           rest (fadeOut), rate }));
 }
 
 void EngineLink::clearClipSpots (int track) const
@@ -314,8 +319,15 @@ void EngineLink::setClipTrack (int track, bool mute, bool solo, int volume, int 
                                { track, mute ? 1 : 0, solo ? 1 : 0, volume / 100.0, panToEngine (pan) }));
 }
 
-void EngineLink::playClips (double fromSeconds) const
+void EngineLink::holdClips() const
 {
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/hold"));
+}
+
+void EngineLink::playClips (double fromSeconds, double within) const
+{
+    if (within > 0)
+        return send (fuzzy::osc::message ("/fuzzy/proto/clip/play", { fromSeconds, rest (fromSeconds), within }));
     send (fuzzy::osc::message ("/fuzzy/proto/clip/play", { fromSeconds, rest (fromSeconds) }));   // V6w1 : + reste
 }
 
