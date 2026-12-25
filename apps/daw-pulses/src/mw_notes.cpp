@@ -326,7 +326,31 @@ void MainWindow::showLiveNotes()
     }
     liveNotesDock->show();
     liveNotesDock->raise();
+    liveKeys = true;                                 // N1a : les fleches tout de suite, sans clic dans la vue
+    notesView->setFocus();
     refreshLiveNotes();
+}
+
+void MainWindow::liveKeysPress (QWidget* w, const QPoint& at)
+{
+    // Dans la vue (ou sa barre de titre), ou sur son onglet : elle prend les fleches. Barre du haut (Play, Stop, tempo...) et cadre
+    // de la fenetre : rien ne change. Ailleurs : les fleches reprennent leur travail
+    if (! liveNotesDock || w == this)
+        return;
+    if (auto* bar = qobject_cast<QTabBar*> (w); bar && bar->property ("dockTabs").toBool())
+    {
+        const int tab = bar->tabAt (at);
+        if (tab < 0)
+            return;
+        liveKeys = bar->tabText (tab) == liveNotesDock->windowTitle();
+        if (liveKeys)                                // une fois l'onglet devant : plus de champ de saisie actif ailleurs
+            QTimer::singleShot (0, notesView, [this] { if (liveKeysOn()) notesView->setFocus(); });
+        return;
+    }
+    for (QWidget* x = w; x && x != this; x = x->parentWidget())
+        if (qobject_cast<QToolBar*> (x))
+            return;
+    liveKeys = w == liveNotesDock || liveNotesDock->isAncestorOf (w);
 }
 
 bool MainWindow::liveKeysOn() const

@@ -1,5 +1,5 @@
 // Fuzzy DAW Pulses — Live Notes (N1, 25/12) : les notes de la scene qui joue, en tres gros, pour la scene (lecture seule : on ecrit
-// dans l'onglet Notes). En PLAY SONG, la ligne en cours avance toute seule sur la duree du bloc ; molette, fleches ou < > : a la main,
+// dans l'onglet Notes). En PLAY SONG, la ligne en cours avance toute seule sur la duree du bloc (N1a : une ligne = une ligne affichee) ; molette, fleches ou < > : a la main,
 // jusqu'au bloc suivant. Licence : GPLv3.
 #pragma once
 
@@ -36,7 +36,7 @@ public:
 
     enum class Follow { Auto, Held, Off };           // Held : a la main jusqu'au bloc suivant (3a) ; Off : bouton Auto eteint
     Follow follow() const { return mode; }
-    int line() const;                                // la ligne en blanc (dans lines ; -1 : aucune)
+    int line() const;                                // la ligne en blanc (dans rows ; -1 : aucune)
     void move (int d);                               // lignes : -1 avant, +1 apres
     void toggleAuto();
     bool key (QKeyEvent* e);                         // fleches, < > (true : prise)
@@ -52,9 +52,12 @@ protected:
     void mousePressEvent (QMouseEvent*) override;
 
 private:
-    struct Row { double y = 0, h = 0; };
+    // N1a : une ligne affichee : un texte ecrit d'un seul trait en fait plusieurs, et defile. at : ou elle commence dans le temps
+    // (0 a 1) : chaque ligne tapee a la meme duree, ses lignes affichees se la partagent
+    struct Row { QString text; double y = 0, h = 0, at = 0; bool blank = false; int source = 0; };
     double unit() const;                             // 1 = maquette de 1280 x 720
     QFont sized (double px, bool bold) const;
+    int placeOf (int row) const;                     // rang dans texts
     void place();                                    // hauteurs des lignes et boutons
     void scrollTo (bool animate);
     void refreshButtons();
@@ -62,8 +65,8 @@ private:
     double target() const;                           // defilement pour que la ligne en cours soit bien placee
 
     Now now;
-    std::vector<int> texts;                          // lignes qui ne sont pas vides : les vides ne prennent pas de temps
-    std::vector<Row> rows;                           // une par ligne
+    std::vector<Row> rows;
+    std::vector<int> texts;                          // celles qui ne sont pas vides (dans rows) : les vides ne prennent pas de temps
     Follow mode = Follow::Auto;
     int hand = 0;                                    // place choisie a la main, dans texts
     double amberPx = 34;                             // point important : plus petit s'il est long, jamais coupe

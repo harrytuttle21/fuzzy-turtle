@@ -76,7 +76,7 @@ FT_TEST_MAIN ("k1_test", {
     w->selectSound (5);
     w->trackerDock->show();
     w->trackerDock->raise();
-    const auto cursor = [&] (int row, int track = 4) { w->patternView->setCurrentCell (row, track); w->tracker->update(); w->pianoRoll->setCursorRow (row); w->rollTracker->update(); w->stepView->update(); ft::wait (60); };
+    const auto cursor = [&] (int row, int track = 4) { w->patternView->setCurrentCell (row, track); w->tracker->update(); w->pianoRoll->setCursorRow (row); w->rollTracker->update(); w->stepView->update(); ft::wait (250); };   // 60 : trop court une fois sur quatre, juste apres un changement d'onglet
     auto* t = w->trackerChord;
     cursor (0);
     ft::check (t->isVisible() && t->text() == "Chord: Dm", "ligne 1 : " + t->text());

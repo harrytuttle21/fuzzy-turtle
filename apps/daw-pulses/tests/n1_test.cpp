@@ -1,5 +1,5 @@
 // N1 (25/12) : Live Notes : les notes de la scene en tres gros, une ligne apres l'autre sur la duree du bloc (2b) ; molette, fleches, < > :
-// a la main jusqu'au bloc suivant (3a) ; hors PLAY SONG, rien ne bouge tout seul ; ferme au depart ; ancienne disposition.
+// a la main jusqu'au bloc suivant (3a) ; N1a : un texte ecrit d'un seul trait defile, fleches des l'ouverture ; hors PLAY SONG, rien ne bouge tout seul ; ferme au depart ; ancienne disposition.
 #include "harness.h"
 #define private public
 #define protected public
@@ -135,13 +135,23 @@ FT_TEST_MAIN ("n1_test", {
     ft::check (v->follow() == F::Auto && off == 0, "reclic : allume");
     w->transport->stop();
 
-    ft::section ("5. Fleches du clavier : seulement apres un clic dans la vue");
+    ft::section ("5. Fleches du clavier : des l'ouverture, jusqu'a un clic dans une autre vue");
     w->setSongMode (true);
     sq.songSeekRow (16);
     until ([&] { return v->now.title == "S03 Refrain"; });
-    w->liveKeys = false;
+    ft::check (w->liveKeysOn(), "ouverte par le menu : les fleches marchent, sans clic");
+    click (w->pads);
     press (*w, Qt::Key_Right);
-    ft::check (v->line() == 0, "pas de clic ici : les fleches gardent leur travail");
+    ft::check (v->line() == 0, "clic sur un pad : les fleches ne sont plus pour elle");
+    click (v);
+    click (w->playButton);
+    ft::wait (30);
+    click (w->playButton);
+    until ([&] { return ! w->transport->playing(); });
+    ft::check (w->liveKeysOn(), "clic sur Play en haut : elle les garde");
+    sq.songSeekRow (16);
+    v->move (-20);
+    ft::wait (350);
     click (v);
     press (*w, Qt::Key_Right);
     press (*w, Qt::Key_Right);
@@ -208,14 +218,51 @@ FT_TEST_MAIN ("n1_test", {
         ft::check (inside && v->body.height() > 40 && row.y - v->scroll >= -1 && row.y - v->scroll < v->body.height() - 10,
                    QString ("%1 x %2 : boutons entiers, ligne en cours visible, texte %3 px de haut").arg (size.width()).arg (size.height()).arg (v->body.height()));
         const double room = v->width() - 64 * v->unit();
-        ft::check (! (LiveNotes::wrapFlags (v->now.lines[0], v->sized (42, true), room) & Qt::TextWrapAnywhere)
-                   && (LiveNotes::wrapFlags (v->now.lines[3], v->sized (42, true), room) & Qt::TextWrapAnywhere), "les mots restent entiers ; seul un mot plus large que la vue est coupe");
+        QString all;                                 // tout le texte est la, mots entiers sauf celui qui ne tient pas
+        for (const auto& l : v->rows)
+            if (l.source == 0)
+                all += (all.isEmpty() ? "" : " ") + l.text;
+        const QFontMetricsF big (v->sized (42, true));
+        const bool fits = std::all_of (v->rows.begin(), v->rows.end(), [&] (const auto& l) { return big.horizontalAdvance (l.text) <= room + 1; });
+        ft::check (all == v->now.lines[0] && fits, "mots entiers, rien ne depasse a droite");
         const QFont f = v->sized (v->amberPx, true);
         ft::check (QFontMetricsF (f).boundingRect (QRectF (0, 0, room, 1e5), LiveNotes::wrapFlags (v->now.important, f, room), v->now.important).height() < v->amber.height(), "point important en entier");
         v->grab().save (QString ("n1_%1.png").arg (size.width()));
     }
 
-    ft::section ("9. Disposition enregistree avant (sans cette vue), vues Live et Mix");
+    ft::section ("9. N1a : texte ecrit d'un seul trait : il defile en entier, a la main et en Auto");
+    w->liveNotesDock->resize (1280, 748);
+    const QString para = QString ("Un long texte ecrit d'un seul trait sans retour a la ligne, comme dans un message. ").repeated (14).trimmed();
+    scene (2, "Refrain", "", para);
+    w->setSongMode (true);
+    sq.songSeekRow (16);
+    until ([&] { return v->now.lines == QStringList { para }; });
+    const int many = (int) v->texts.size();
+    ft::check (many > 8 && v->next->isEnabled(), QString ("%1 lignes affichees, bouton > actif").arg (many));
+    v->next->click();
+    ft::check (v->line() == 1, "> : la ligne affichee suivante");
+    v->move (100);
+    until ([&] { return std::abs (v->scroll - v->target()) < 1; }, 500);
+    ft::check (v->line() == many - 1 && v->rows.back().y + v->rows.back().h - v->scroll <= v->body.height() + 1, "la fin du texte se lit");
+    v->grab().save ("n1_para.png");
+    v->autoButton->click();
+    w->transport->play();
+    std::set<int> passed;
+    until ([&] { if (v->now.title == "S03 Refrain") passed.insert (v->line()); return v->now.title == "S04 Pont"; }, 12000);
+    ft::check ((int) passed.size() == many, QString ("en Auto : %1 lignes sur %2 pendant le bloc").arg (passed.size()).arg (many));
+    w->transport->stop();
+    scene (2, "Refrain", "", "court\n" + para + "\nfin");
+    until ([&] { return v->now.lines.size() == 3; });
+    ft::check (std::abs (v->rows[1].at - 1 / 3.0) < 1e-6 && std::abs (v->rows.back().at - 2 / 3.0) < 1e-6, "chaque ligne tapee garde la meme duree");
+    v->move (-100);
+    v->move (6);
+    const double was2 = v->rows[(size_t) v->line()].at;
+    w->liveNotesDock->resize (700, 500);
+    ft::wait (100);
+    ft::check (std::abs (v->rows[(size_t) v->line()].at - was2) < 0.05, "autre taille : elle garde sa place dans le texte");
+
+    ft::section ("10. Disposition enregistree avant (sans cette vue), vues Live et Mix");
+    w->setSongMode (false);
     w->liveNotesDock->setFloating (false);
     w->liveNotesDock->hide();
     const QByteArray old = [&]                       // une fenetre qui ne connait pas le panneau : son nom change

@@ -153,9 +153,9 @@ QString MainWindow::howToText() const
         "<h3>Read the notes from far, on stage</h3>"
         "<ul><li>Menu <b>View &gt; Live Notes</b>: the notes of the scene in very big letters; you still write them in the <b>Notes</b> tab. "
         "Drag the tab out of the window, then double-click its title bar: the whole screen.</li>"
-        "<li>With <b>PLAY SONG</b>, the white line moves by itself. All the lines last as long as the block: 8 lines in 8 bars = one line per bar. "
+        "<li>With <b>PLAY SONG</b>, the white line moves by itself. All the lines last as long as the block: 8 lines in 8 bars = one line per bar. A long line without Return scrolls too. "
         "Empty lines take no time. The notes of the project last as long as the whole song.</li>"
-        "<li><b>By hand</b>: wheel, <b>&lt; &gt;</b>, or the arrow keys after a click in the view. <b>Auto</b> comes back by itself at the next block; "
+        "<li><b>By hand</b>: wheel, <b>&lt; &gt;</b>, or the arrow keys, until you click in another view. <b>Auto</b> comes back by itself at the next block; "
         "click <b>Auto</b> to come back now, or to stop it for good.</li></ul>"
 
         "<h3>A plugin of the project does not open</h3>"

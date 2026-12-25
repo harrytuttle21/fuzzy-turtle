@@ -1116,8 +1116,9 @@ private:
     void buildLiveNotes();
     void showLiveNotes();
     void refreshLiveNotes();
-    bool liveKeys = false;                           // dernier clic dans cette vue : les fleches font defiler
+    bool liveKeys = false;                           // vue ouverte, ou dernier clic dans cette vue : les fleches font defiler
     bool liveKeysOn() const;
+    void liveKeysPress (QWidget* w, const QPoint& at);   // N1a : un clic : les fleches restent, viennent ou s'en vont
     bool notesModeButton (const QString& name);
     bool notesKnob (int index, int delta);
     void notesMove (int d);

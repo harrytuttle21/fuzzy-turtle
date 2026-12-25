@@ -2305,7 +2305,7 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
         && ! qobject_cast<QMenuBar*> (watched))      // menu Edit > Select All : garde la zone
     {
         padKeys = watched == pads;
-        liveKeys = notesView && (watched == notesView || notesView->isAncestorOf (static_cast<QWidget*> (watched)));   // N1
+        liveKeysPress (static_cast<QWidget*> (watched), static_cast<QMouseEvent*> (event)->position().toPoint());   // N1a
         if (pads)
             pads->setKeyCursor (0);                  // le cadre pointille revient a la prochaine fleche
     }

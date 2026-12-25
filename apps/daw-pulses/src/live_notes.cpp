@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QTextLayout>
 
 #include <algorithm>
 #include <cmath>
@@ -30,8 +31,8 @@ LiveNotes::LiveNotes (QWidget* parent) : QWidget (parent)
         b->setToolTip (tip);
         return b;
     };
-    back = button ("<", "liveBack", tr ("Previous line (wheel, or left arrow after a click in this view)"));
-    next = button (">", "liveNext", tr ("Next line (wheel, or right arrow after a click in this view)"));
+    back = button ("<", "liveBack", tr ("Previous line (wheel, or left arrow)"));
+    next = button (">", "liveNext", tr ("Next line (wheel, or right arrow)"));
     autoButton = button (tr ("Auto"), "liveAuto", {});
     play = button (tr ("Play"), "livePlay", tr ("Play / pause (space bar)"));
     connect (back, &QPushButton::clicked, this, [this] { move (-1); });
@@ -73,9 +74,16 @@ int LiveNotes::line() const
 {
     if (texts.empty())
         return -1;
-    const int n = (int) texts.size();
-    const int at = mode == Follow::Auto && now.part >= 0 ? (int) std::floor (now.part * n) : hand;
-    return texts[(size_t) std::clamp (at, 0, n - 1)];
+    int at = hand;
+    if (mode == Follow::Auto && now.part >= 0)
+        for (at = 0; at + 1 < (int) texts.size() && rows[(size_t) texts[(size_t) at + 1]].at <= now.part + 1e-9;)
+            ++at;
+    return texts[(size_t) std::clamp (at, 0, (int) texts.size() - 1)];
+}
+
+int LiveNotes::placeOf (int row) const
+{
+    return std::max (0, (int) (std::find (texts.begin(), texts.end(), row) - texts.begin()));
 }
 
 void LiveNotes::setNow (const Now& n)
@@ -86,13 +94,6 @@ void LiveNotes::setNow (const Now& n)
     const Now old = std::exchange (now, n);
     const bool text = now.lines != old.lines || now.important != old.important;
     const bool source = now.from != old.from || now.title != old.title || now.song != old.song;
-    if (now.lines != old.lines)
-    {
-        texts.clear();
-        for (int i = 0; i < now.lines.size(); ++i)
-            if (! now.lines[i].trimmed().isEmpty())
-                texts.push_back (i);
-    }
     // Un autre bloc (ou le meme qui recommence), ou Play : l'automatique reprend (choix 3a). Bouton Auto eteint : il reste eteint
     const bool again = now.playing && old.playing && now.at < old.at;
     const bool block = now.song && (now.entry != old.entry || again);
@@ -118,8 +119,7 @@ void LiveNotes::move (int d)
 {
     if (texts.empty() || d == 0)
         return;
-    const int shown = (int) (std::find (texts.begin(), texts.end(), line()) - texts.begin());
-    hand = std::clamp (shown + d, 0, (int) texts.size() - 1);
+    hand = std::clamp (placeOf (line()) + d, 0, (int) texts.size() - 1);
     if (mode == Follow::Auto && now.part >= 0)
         mode = Follow::Held;
     scrollTo (true);
@@ -131,8 +131,7 @@ void LiveNotes::toggleAuto()
 {
     if (mode == Follow::Auto)                        // il s'arrete ou il en est
     {
-        const int at = line();
-        hand = at < 0 ? 0 : (int) (std::find (texts.begin(), texts.end(), at) - texts.begin());
+        hand = texts.empty() ? 0 : placeOf (line());
         mode = Follow::Off;
     }
     else
@@ -200,18 +199,49 @@ void LiveNotes::place()
     const double footH = std::max (28.0, 72 * u);
     foot = QRectF (0, height() - footH, w, footH);
     body = QRectF (0, y, w, std::max (0.0, foot.top() - y));
+    // Autre largeur : les lignes affichees changent ; la ligne choisie a la main garde sa place dans le texte
+    const double kept = ! texts.empty() ? rows[(size_t) texts[(size_t) std::clamp (hand, 0, (int) texts.size() - 1)]].at : 0;
     rows.clear();
+    texts.clear();
     const QFont big = sized (42, true);
     const QFontMetricsF fm (big);
     const double gap = 20 * u;
     total = gap;
-    for (const QString& line : std::as_const (now.lines))
+    const auto filled = std::count_if (now.lines.begin(), now.lines.end(), [] (const QString& l) { return ! l.trimmed().isEmpty(); });
+    int written = 0;
+    for (int i = 0; i < now.lines.size(); ++i)
     {
-        const double h = line.trimmed().isEmpty() ? fm.lineSpacing() * 0.45
-                                                  : fm.boundingRect (QRectF (0, 0, room, 1e5), wrapFlags (line, big, room), line).height() + gap;
-        rows.push_back ({ total, h });
-        total += h;
+        const QString& line = now.lines[i];
+        if (line.trimmed().isEmpty())
+        {
+            rows.push_back ({ {}, total, fm.lineSpacing() * 0.45, 0, true, i });
+            total += rows.back().h;
+            continue;
+        }
+        QTextLayout layout (line, big);
+        QTextOption option;
+        option.setWrapMode (QTextOption::WrapAtWordBoundaryOrAnywhere);   // entre les mots ; dans un mot seulement s'il ne tient pas
+        layout.setTextOption (option);
+        QStringList parts;
+        layout.beginLayout();
+        for (QTextLine l = layout.createLine(); l.isValid(); l = layout.createLine())
+        {
+            l.setLineWidth (room);
+            parts << line.mid (l.textStart(), l.textLength()).trimmed();
+        }
+        layout.endLayout();
+        for (int k = 0; k < parts.size(); ++k)
+        {
+            const double h = fm.lineSpacing() + (k + 1 == parts.size() ? gap : 0);
+            texts.push_back ((int) rows.size());
+            rows.push_back ({ parts[k], total, h, (written + double (k) / (double) parts.size()) / (double) filled, false, i });
+            total += h;
+        }
+        ++written;
     }
+    hand = 0;
+    while (hand + 1 < (int) texts.size() && rows[(size_t) texts[(size_t) hand + 1]].at <= kept + 1e-9)
+        ++hand;
     const double bh = std::max (22.0, 44 * u), top = foot.top() + (footH - bh) / 2, px = std::max (11.0, 19 * u);
     double right = w - pad;
     for (auto [b, bw] : { std::pair { play, 96.0 }, std::pair { autoButton, 78.0 }, std::pair { next, 48.0 }, std::pair { back, 48.0 } })
@@ -366,8 +396,7 @@ void LiveNotes::paintEvent (QPaintEvent* e)
             if (y > body.bottom() || y + rows[(size_t) i].h < body.top())
                 continue;
             p.setPen (i == at ? kWhite : i < at ? kRead : kToCome);
-            const double room = std::max (40.0, width() - 2 * pad);
-            p.drawText (QRectF (pad, y, room, rows[(size_t) i].h), wrapFlags (now.lines[i], p.font(), room), now.lines[i]);
+            p.drawText (QRectF (pad, y, width() - pad, rows[(size_t) i].h), Qt::AlignLeft | Qt::AlignTop | Qt::TextSingleLine, rows[(size_t) i].text);
         }
         const double fade = std::min (40 * u, body.height() / 5);   // fondu : il reste du texte au-dessus, au-dessous
         const auto shade = [&] (double from, double to)
