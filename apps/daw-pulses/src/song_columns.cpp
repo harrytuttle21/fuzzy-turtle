@@ -50,9 +50,9 @@ void SongView::setColumns (bool on)
     update();
 }
 
-QString SongView::barsText (int rows)
+QString SongView::barsText (int rows, int meter)
 {
-    const double bars = std::round (rows / double (seq::kRowsPerBar) * 100) / 100;
+    const double bars = std::round (rows / double (seq::kMeters[(size_t) meter].steps) * 100) / 100;
     return bars == 1 ? QString ("1 bar") : QString ("%1 bars").arg (bars);
 }
 
@@ -161,7 +161,7 @@ void SongView::paintOverview (QPainter& p, const std::vector<int>& rows)
     // Duree totale, a gauche
     p.setPen (QColor (200, 200, 210));
     p.drawText (QRectF (6, 0, labelW - 8, kTop), Qt::AlignVCenter | Qt::AlignLeft,
-                QString ("%1 bars · %2").arg (rows.back() / double (seq::kRowsPerBar)).arg (timeOf (rows.back())));
+                QString ("%1 bars · %2").arg (sequencer.songBars().plain ? rows.back() / double (seq::kRowsPerBar) : seq::round2 (bars().total())).arg (timeOf (rows.back())));
 }
 
 void SongView::paintLabels (QPainter& p, const std::vector<int>& groups)
@@ -241,13 +241,14 @@ void SongView::paintColumns (QPainter& p)
         p.fillRect (QRectF (a, kTop + 2, b - a, kRulerH - kTop - 4), QColor (245, 201, 160, sequencer.songLoop() ? 150 : 70));
         p.fillRect (QRectF (a, kRulerH, b - a, height() - kRulerH), QColor (245, 201, 160, 18));
     }
+    const auto grid = bars();                        // Song 3
     for (int i = 0; i < n; ++i)
     {
         const double w = x[(size_t) i + 1] - x[(size_t) i];
         const bool looped = i >= la && i <= lb && la >= 0 && sequencer.songLoop();
         p.setFont (sized (font(), 12, true));
         p.setPen (looped ? QColor (17, 17, 17) : QColor (225, 225, 232));
-        const QString bar = QString::number (std::floor (rows[(size_t) i] / double (seq::kRowsPerBar) * 10) / 10 + 1);
+        const QString bar = QString::number (grid.plain ? std::floor (rows[(size_t) i] / double (seq::kRowsPerBar) * 10) / 10 + 1 : grid.at (rows[(size_t) i]).bar + 1.0);
         const double bw = p.fontMetrics().horizontalAdvance (bar);
         p.drawText (QRectF (x[(size_t) i] + 6, kTop, w - 6, kRulerH - kTop), Qt::AlignVCenter | Qt::AlignLeft, bar);
         p.setFont (sized (font(), 11, false));
@@ -296,7 +297,12 @@ void SongView::paintColumns (QPainter& p)
         }
         const int length = rows[(size_t) i + 1] - rows[(size_t) i];
         p.setFont (sized (font(), 12, false));
-        const QString bars = barsText (length), full = e.bars > 0 ? bars : QString::fromUtf8 ("×%1 · ").arg (e.repeats) + bars;
+        const QString bars = barsText (length, grid.plain ? seq::kMeter44 : grid.meters[(size_t) i]);
+        QString full = e.bars > 0 ? bars : QString::fromUtf8 ("×%1 · ").arg (e.repeats) + bars;
+        if (! grid.plain)                            // Song 3 : la signature du bloc, s'il y a la place
+            if (const QString more = full + QString::fromUtf8 (" · ") + seq::kMeters[(size_t) grid.meters[(size_t) i]].name;
+                p.fontMetrics().horizontalAdvance (more) <= len.width())
+                full = more;
         p.drawText (len, Qt::AlignCenter, p.fontMetrics().horizontalAdvance (full) <= len.width() ? full
                                           : elided (p, e.bars > 0 ? bars : QString::fromUtf8 ("×%1").arg (e.repeats), len.width()));
         // Les repetitions de la scene (16 marques au plus, sinon une seule barre)
@@ -502,8 +508,10 @@ void SongBanner::paintEvent (QPaintEvent*)
     const double nextL = p.fontMetrics().horizontalAdvance (tr ("Next")) + 10;
     text (PatternBar::sceneLabel (sequencer, scene), sized (font(), 27, true), c, width() * 0.3);
     x += 18;
-    const int bars = (int) std::ceil (at.rows / double (seq::kRowsPerBar) - 0.001);
-    text (tr ("bar %1 of %2").arg (at.row / seq::kRowsPerBar + 1).arg (bars), sized (font(), 17, true), white, std::max (0.0, right - x));
+    const auto grid = sequencer.songBars();          // Song 3
+    const int perBar = grid.plain || at.entry < 0 || at.entry >= (int) grid.meters.size() ? seq::kRowsPerBar : grid.steps (at.entry);
+    const int bars = (int) std::ceil (at.rows / double (perBar) - 0.001);
+    text (tr ("bar %1 of %2").arg (at.row / perBar + 1).arg (bars), sized (font(), 17, true), white, std::max (0.0, right - x));
     x += 20;
     const double barW = std::min (320.0, right - nextL - nextW - 24 - x);
     if (barW >= 60)

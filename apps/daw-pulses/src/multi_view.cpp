@@ -284,8 +284,20 @@ double MultiView::snapped (double seconds) const
 {
     if (! snapToBar)
         return std::max (0.0, seconds);
-    const double bar = barSeconds();
-    return std::max (0.0, std::round (seconds / bar) * bar);
+    double best = 0;                                         // Song 3 : la mesure la plus proche, selon la signature des blocs
+    for (const double t : barLines (std::max (0.0, seconds) + barSeconds() * 2))
+        if (std::abs (t - seconds) <= std::abs (best - seconds))
+            best = t;
+    return best;
+}
+
+std::vector<double> MultiView::barLines (double toSeconds) const
+{
+    const double rowSec = barSeconds() / 16.0;
+    std::vector<double> out;
+    for (const int row : (songBars ? songBars() : seq::SongBars()).lines ((int) std::ceil (toSeconds / rowSec)))
+        out.push_back (row * rowSec);
+    return out;
 }
 
 bool MultiView::clipAt (const QPointF& p, int& track, int& index) const
@@ -593,8 +605,7 @@ void MultiView::paintEvent (QPaintEvent*)
     }
 
     updateScrollBar();
-    const double bar = barSeconds();
-    const int firstBar = (int) std::floor (scrollSeconds / bar);
+    const std::vector<double> lines = barLines (std::max (0.0, secondsOf (width())));   // Song 3 : les vraies mesures
     g.save();
     g.setClipRect (QRectF (0, kTop, (double) width(), laneBottom() - kTop));   // V6e : sous la regle (V6f : au-dessus de la barre)
     for (int t = 0; t < trackCount(); ++t)
@@ -603,9 +614,9 @@ void MultiView::paintEvent (QPaintEvent*)
         const QRectF lane = laneRect (t);
         g.fillRect (lane, t % 2 ? kLaneAlt : kLane);
         // traits de mesure dans la piste
-        for (int b = firstBar; ; ++b)
+        for (const double line : lines)
         {
-            const double x = xOf (b * bar);
+            const double x = xOf (line);
             if (x > width()) break;
             if (x < kHeader) continue;
             g.setPen (QColor (42, 42, 52));
@@ -733,9 +744,9 @@ void MultiView::paintEvent (QPaintEvent*)
     g.fillRect (QRectF (0, 0, (double) width(), kRuler), QColor (20, 20, 25));
     g.setPen (kLine);
     g.drawLine (QPointF (0, kRuler), QPointF ((double) width(), kRuler));
-    for (int b = firstBar; ; ++b)
+    for (int b = 0; b < (int) lines.size(); ++b)
     {
-        const double x = xOf (b * bar);
+        const double x = xOf (lines[(size_t) b]);
         if (x > width())
             break;
         if (x < kHeader - 1)

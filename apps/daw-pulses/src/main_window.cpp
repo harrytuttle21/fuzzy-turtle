@@ -550,7 +550,7 @@ void MainWindow::connectTransport()
     {
         beatShown = b;
         QString dots;
-        for (int i = 0; i < seq::beatCount (sequencer.patternMeter (state.group)); ++i)   // Drums 2d
+        for (int i = 0; i < seq::beatCount (sequencer.meterNow (state.group)); ++i)   // Drums 2d
             dots += i == b ? QStringLiteral ("● ") : QStringLiteral ("○ ");
         beatLabel->setText (dots.trimmed());
         if (maschine)
@@ -843,7 +843,7 @@ void MainWindow::startCountIn()
         t = false;
     countInBeat = 0;
     countInTimer.setTimerType (Qt::PreciseTimer);
-    const int meter = sequencer.patternMeter (state.group), inBar = seq::beatCount (meter);
+    const int meter = sequencer.meterNow (state.group), inBar = seq::beatCount (meter);   // Song 3 : en PLAY SONG, le bloc du curseur
     countInTotal = inBar <= 2 ? inBar * 2 : inBar;
     const double rowMs = 15000.0 / std::max (20.0, transport->bpm());
     auto beat = [this, meter, inBar, rowMs]
@@ -4081,8 +4081,12 @@ void MainWindow::playFromPatternRow (int localRow)
     patternCursor = localRow;
     pianoRoll->setCursorRow (localRow);
     transport->jumpTo (sequencer.alignRow (g, now, localRow));
-    const int bar = localRow / seq::kRowsPerBar + 1, beat = localRow % seq::kRowsPerBar / 4 + 1;
-    toast (QString ("CURSOR %1.%2.%3").arg (bar).arg (beat).arg (localRow % 4 + 1));
+    const int meter = sequencer.patternMeter (g), steps = seq::kMeters[(size_t) meter].steps;   // Song 3 : la signature du pattern
+    const int beat = seq::beatOf (meter, localRow % steps);
+    int first = localRow % steps;                    // le 1er pas de ce temps
+    while (first > 0 && seq::beatOf (meter, first - 1) == beat)
+        --first;
+    toast (QString ("CURSOR %1.%2.%3").arg (localRow / steps + 1).arg (beat + 1).arg (localRow % steps - first + 1));
 }
 
 void MainWindow::backToPatternCursor()

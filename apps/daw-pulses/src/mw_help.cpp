@@ -112,6 +112,10 @@ QString MainWindow::howToText() const
         "<li><b>Keep below</b>: the notes below this one stay in place. Use it for the function keys of some basses and guitars (slap, slide...).</li></ol>"
         "<p>The Root of the groups follows. Audio loops, Multi Audio, the notes of the pads and the chords written in the Notes tab do not change. One <b>Undo</b> puts everything back.</p>"
 
+        "<h3>A song in 3/4, 6/8, 7/8...</h3>"
+        "<ul><li>Choose the signature of a pattern in the <b>Drums</b> tab. In the song, a block takes the signature of its scene: the first pattern that is not in 4/4.</li>"
+        "<li>The bar numbers, the lengths, the metronome, the count-in, the jumps to another block and Multi Audio follow the signature of each block. A song all in 4/4 works as before.</li></ul>"
+
         "<h3>Loop a part of the song</h3>"
         "<ul><li>The <b>two arrows</b> next to <b>PLAY SONG</b> are the <b>Loop</b> of the song, the same switch as in Songs and Multi Audio.</li>"
         "<li><b>Right-click</b> them: loop the chosen blocks, or the whole song. You can also drag in the ruler of the Songs tab.</li>"

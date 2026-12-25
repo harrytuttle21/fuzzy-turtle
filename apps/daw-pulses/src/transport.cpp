@@ -236,14 +236,14 @@ void Transport::run()
         const double rowSec = rowSeconds();
         currentRow = r;
         currentRowStartNs = std::chrono::duration_cast<std::chrono::nanoseconds> (at.time_since_epoch()).count();
-        // Un coup par temps, accent sur la mesure. Drums 2d (1a) : la signature du pattern du groupe choisi ; 4/4 : comme avant
-        const int meter = sequencer.patternMeter (state.group), inBar = meter == seq::kMeter44 ? r % 16
-                        : sequencer.localRow (state.group, r) % seq::kMeters[(size_t) meter].steps;
+        const std::vector<seq::Hit> hits = sequencer.hitsForRow (r, rowSec * 1000.0);   // Song 3 : avant le metronome (un bloc commence ici)
+        // Un coup par temps, accent sur la mesure. Drums 2d (1a) : la signature du pattern du groupe choisi ; Song 3 : en PLAY SONG,
+        // celle du bloc ; tout en 4/4 : comme avant
+        const auto [meter, inBar] = sequencer.pulse (r, state.group);
         bool onBeat = false;
         const int beatNow = seq::beatOf (meter, inBar, &onBeat);
         if (metro && onBeat)
             engine.click (inBar == 0, metroVolume);
-        const std::vector<seq::Hit> hits = sequencer.hitsForRow (r, rowSec * 1000.0);
         doneRow = r;                                 // V6o : les notes de cette ligne sont prises
         updateMultiLoop();                           // lot 3 : tempo, zone ou Loop changes
         // V6h : le morceau a saute (retour de boucle, bloc choisi, depart) : la timeline Multi

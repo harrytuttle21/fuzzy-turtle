@@ -71,7 +71,7 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
                 one (n);
     };
     // SONG allume (ou saut demande) pendant la lecture : on attend le debut de la mesure
-    const bool waiting = songOn && songJump >= 0 && row % kRowsPerBar != 0;
+    const bool waiting = songOn && songJump >= 0 && waitInBar (row) != 0;   // Song 3 : une vraie mesure (avant : toujours 16 lignes)
     const bool songPlays = songOn && ! entries.empty() && ! waiting;
     if (songPlays && songJump >= 0)                  // saut demande : en debut de mesure
     {
@@ -80,6 +80,7 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
         songJump = -1;
         songSeek = songJumpSeek;                     // curseur libre : au milieu du bloc
         songJumpSeek = 0;
+        gridShift = ((row % kRowsPerBar) + kRowsPerBar) % kRowsPerBar;   // toujours 0 si tout etait en 4/4
     }
     if (songPlays)                                   // morceau : debut d'une entree ?
     {
@@ -208,6 +209,74 @@ void Sequencer::startEntry (int row)
     songLen = std::max (1, entryRowsLocked (e));
     songRows = std::clamp (songSeek, 0, songLen - 1);
     songSeek = 0;
+    anchorRow = row - songRows;                      // Song 3 : le bloc commence une mesure
+    anchorMeter = sceneMeterLocked (e.scene);
+}
+
+// ------------------------------------------------------------ signature des blocs (Song 3)
+
+int Sequencer::sceneMeterLocked (int scene) const
+{
+    if (scene < 0 || scene >= kPatternSlots || ! scenes[(size_t) scene].used)
+        return kMeter44;
+    for (int grp = 0; grp < session::kGroups; ++grp)
+    {
+        const int v = scenes[(size_t) scene].pattern[(size_t) grp];
+        if (v >= 0 && store[(size_t) grp][(size_t) v] && store[(size_t) grp][(size_t) v]->meter != kMeter44)
+            return store[(size_t) grp][(size_t) v]->meter;
+    }
+    return kMeter44;
+}
+
+bool Sequencer::plainSong() const
+{
+    return std::all_of (entries.begin(), entries.end(), [this] (const SongEntry& e) { return sceneMeterLocked (e.scene) == kMeter44; });
+}
+
+static int into (int row, int from, int steps) { return ((row - from) % steps + steps) % steps; }
+
+int Sequencer::waitInBar (int row) const
+{
+    if (anchorRow >= 0)                              // le morceau joue deja
+        return plainSong() && anchorMeter == kMeter44 ? into (row, gridShift, kRowsPerBar) : into (row, anchorRow, kMeters[(size_t) anchorMeter].steps);
+    for (int grp = 0; grp < session::kGroups; ++grp)   // des patterns jouent : le 1er qui n'est pas en 4/4 donne la mesure
+        if (const Pattern& p = cur (grp); ! off[(size_t) grp] && p.meter != kMeter44)
+            return into (row, start[(size_t) grp], p.length) % kMeters[(size_t) p.meter].steps;
+    return into (row, gridShift, kRowsPerBar);
+}
+
+Sequencer::Pulse Sequencer::pulse (int row, int group) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    if (songOn && anchorRow >= 0 && ! (plainSong() && anchorMeter == kMeter44))
+        return { anchorMeter, into (row, anchorRow, kMeters[(size_t) anchorMeter].steps) };
+    const Pattern& p = cur (group);
+    if (p.meter == kMeter44)
+        return { kMeter44, into (row, gridShift, kRowsPerBar) };
+    return { p.meter, into (row, start[(size_t) group], p.length) % kMeters[(size_t) p.meter].steps };
+}
+
+int Sequencer::meterNow (int group) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    if (! songOn || entries.empty() || plainSong())
+        return cur (group).meter;
+    if (anchorRow >= 0)
+        return anchorMeter;
+    return sceneMeterLocked (entries[(size_t) std::clamp (songJump >= 0 ? songJump : songPos, 0, (int) entries.size() - 1)].scene);
+}
+
+SongBars Sequencer::songBars() const
+{
+    std::lock_guard<std::mutex> g (lock);
+    SongBars b;
+    for (const SongEntry& e : entries)
+    {
+        b.rows.push_back (b.rows.back() + std::max (1, entryRowsLocked (e)));
+        b.meters.push_back (sceneMeterLocked (e.scene));
+        b.plain = b.plain && b.meters.back() == kMeter44;
+    }
+    return b;
 }
 
 int Sequencer::sceneRowsLocked (int scene) const
@@ -289,7 +358,12 @@ void Sequencer::setSongMode (bool on)
         songJumpSeek = songStartOff;
     }
     if (! on)
+    {
         songJump = -1;
+        if (anchorRow >= 0 && ! (plainSong() && anchorMeter == kMeter44))   // Song 3 : les patterns continuent sur la mesure du bloc
+            gridShift = anchorRow % kRowsPerBar;
+        anchorRow = -1;
+    }
     songOn = on;
 }
 
@@ -321,6 +395,7 @@ void Sequencer::songStartFrom (int entry, bool atBar)
     songRows = 0;
     songStartOff = songSeek = 0;
     seekRow = rowsBefore (songStart);                // l'horloge repart de la (mesures justes)
+    anchorRow = -1;                                  // Song 3 : jusqu'au depart du bloc
 }
 
 int Sequencer::rowsBefore (int entry) const
@@ -364,6 +439,8 @@ void Sequencer::songSeekRow (int absRow, bool atBar)
     songRows = 0;
     songSeek = songStartOff;
     seekRow = absRow;
+    anchorRow = -1;                                  // Song 3
+    gridShift = 0;
 }
 
 int Sequencer::songCursorRow() const
@@ -426,6 +503,7 @@ void Sequencer::loadSong (int index)
     songStart = songPos = songRows = 0;
     songStartOff = songSeek = songJumpSeek = 0;
     songJump = -1;
+    anchorRow = -1;                                  // Song 3
 }
 
 std::vector<SongSlot> Sequencer::allSongs() const
@@ -951,6 +1029,8 @@ void Sequencer::resetPlayback()
     songJump = -1;
     songSeek = songStartOff;
     seekRow = songOn ? rowsBefore (songStart) + songStartOff : -1;
+    anchorRow = -1;                                  // Song 3
+    gridShift = 0;
     for (int grp = 0; grp < session::kGroups; ++grp)
     {
         const size_t gi = (size_t) grp;

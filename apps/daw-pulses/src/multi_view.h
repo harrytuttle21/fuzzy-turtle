@@ -9,6 +9,7 @@
 // V6g : volume de chaque piste (fader dans l'en-tete) et vumetre.
 // V6h : bande des scenes sous la regle (les blocs de la song choisie, en lecture seule).
 #pragma once
+#include "sequencer.h"
 #include "session.h"
 
 #include <QColor>
@@ -63,6 +64,7 @@ public:
         int loopFrom = -1, loopTo = -1;                     // zone de boucle (blocs ; -1 : tout)
     };
     std::function<SceneBand()> sceneBand;
+    std::function<seq::SongBars()> songBars;                // Song 3 : les mesures du morceau (vide : 4/4)
     std::function<int()> songEntryNow;                      // bloc qui joue (-1 : aucun)
 
 signals:
@@ -140,6 +142,7 @@ private:
     double xOf (double seconds) const { return kHeader + (seconds - scrollSeconds) * pxPerSecond; }
     double secondsOf (double x) const { return scrollSeconds + (x - kHeader) / pxPerSecond; }
     double snapped (double seconds) const;
+    std::vector<double> barLines (double toSeconds) const;  // Song 3 : debut de chaque mesure, en secondes
     bool clipAt (const QPointF& p, int& track, int& index) const;
     void drawClip (QPainter& g, int track, int index, bool lifted) const;
 

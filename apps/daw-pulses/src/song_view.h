@@ -50,7 +50,8 @@ public:
     int columnWidth() const { return colPx; }
     void reveal (int entry);                         // colonnes : ce bloc est dans la vue (clavier, Maschine)
     QString timeOf (int rows) const;                 // lignes -> « m:ss »
-    static QString barsText (int rows);              // « 8 bars », « 1 bar »
+    static QString barsText (int rows, int meter = seq::kMeter44);   // « 8 bars », « 1 bar »
+    seq::SongBars bars() const;                      // Song 3 : les mesures, avec le bord en train d'etre tire
     QWidget* banner = nullptr;                       // bandeau NOW / NEXT : redessine avec la vue
     int laneHeight() const { return laneH; }
     std::function<bool()> isPlaying;

@@ -194,6 +194,7 @@ void MainWindow::connectMulti()
         sequencer.songLoopRange (band.loopFrom, band.loopTo);
         return band;
     };
+    multiView->songBars = [this] { return sequencer.songBars(); };   // Song 3
     multiView->songEntryNow = [this]
     {
         if (! transport->playing() || ! sequencer.songMode())
@@ -461,7 +462,8 @@ void MainWindow::connectMulti()
                 transport->setMultiSeconds (row * rowSec);
             else if (! transport->multiFollowsSong())
                 transport->setMultiSeconds (seconds);
-            const int bar = row / seq::kRowsPerBar + 1, beat = row % seq::kRowsPerBar / 4 + 1;
+            const auto pos = sequencer.songBars().at (row);   // Song 3
+            const int bar = pos.bar + 1, beat = pos.beat + 1;
             statusBar()->showMessage (tr ("Song and audio timeline at bar %1.%2%3").arg (bar).arg (beat)
                                           .arg (playing ? tr (" (next bar)") : QString()), 2500);
             if (songView)

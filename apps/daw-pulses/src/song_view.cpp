@@ -98,6 +98,14 @@ std::vector<int> SongView::startRows() const
     return rows;
 }
 
+seq::SongBars SongView::bars() const
+{
+    seq::SongBars b = sequencer.songBars();
+    b.rows = startRows();
+    b.meters.resize (b.rows.size() - 1, seq::kMeter44);
+    return b;
+}
+
 int SongView::entryAtX (double x) const
 {
     const auto e = edges();
@@ -207,12 +215,14 @@ bool SongView::event (QEvent* e)
             const seq::SongEntry& en = song[(size_t) i];
             const seq::Scene sc = sequencer.scene (en.scene);
             const int len = rows[(size_t) i + 1] - rows[(size_t) i];
+            const auto grid = bars();                // Song 3
             QToolTip::showText (h->globalPos(),
                 QString ("<b>Block %1: S%2 %3</b><br>Starts bar %4 (%5)<br>Length %6 bars (%7)<br>%8")
                     .arg (i + 1).arg (en.scene + 1).arg (QString::fromStdString (sc.name).toHtmlEscaped())
-                    .arg (rows[(size_t) i] / double (seq::kRowsPerBar) + 1).arg (timeOf (rows[(size_t) i]))
-                    .arg (len / double (seq::kRowsPerBar)).arg (timeOf (len))
+                    .arg (grid.plain ? rows[(size_t) i] / double (seq::kRowsPerBar) + 1 : grid.at (rows[(size_t) i]).bar + 1.0).arg (timeOf (rows[(size_t) i]))
+                    .arg (grid.plain ? len / double (seq::kRowsPerBar) : seq::round2 (grid.length (i))).arg (timeOf (len))
                     .arg (en.bars > 0 ? QString ("Fixed length") : QString ("Repeats x%1").arg (en.repeats))
+                    + (grid.plain ? QString() : tr ("<br>Signature %1").arg (seq::kMeters[(size_t) grid.meters[(size_t) i]].name))
                     + (columns ? tr ("<br>Click the length to change it. Drag the right edge: column width (display only).") : QString()), this);
         }
         else
@@ -264,22 +274,28 @@ void SongView::paintEvent (QPaintEvent*)
     }
     const int every = barPx >= 40 ? 1 : barPx >= 20 ? 2 : 4;
     const bool showTime = barPx * every >= 64;
-    const int bars = std::max (8, (int) std::ceil (totalRows / double (seq::kRowsPerBar)) + 4);
-    for (int b = 0; b <= bars; ++b)
+    // Song 3 : les mesures de chaque bloc ; tout en 4/4 : comme avant (un numero toutes les 1, 2 ou 4 mesures)
+    const auto grid = bars();
+    const std::vector<int> lines = grid.lines (std::max (8, (int) std::ceil (totalRows / double (seq::kRowsPerBar)) + 4) * seq::kRowsPerBar);
+    double freeX = -1e9;                             // autres signatures : un numero s'il y a la place
+    for (int b = 0; b < (int) lines.size(); ++b)
     {
-        const double x = xOfRow (b * seq::kRowsPerBar);
+        const double x = xOfRow (lines[(size_t) b]);
         if (x < labelW || x > width())
             continue;
         p.setPen (QColor (44, 44, 54));
         p.drawLine (QPointF (x, kRulerH), QPointF (x, height()));
-        if (b % every == 0)
+        const double room = b + every < (int) lines.size() ? xOfRow (lines[(size_t) (b + every)]) - x : barPx * every;
+        if (grid.plain ? b % every == 0 : x >= freeX)
         {
+            const bool withTime = grid.plain ? showTime : room >= 64;
+            freeX = x + (withTime ? 60 : 30);
             p.setPen (QColor (225, 225, 232));
             p.drawText (QRectF (x + 3, kTop, 30, kRulerH - kTop), Qt::AlignVCenter | Qt::AlignLeft, QString::number (b + 1));
-            if (showTime)
+            if (withTime)
             {
                 p.setPen (QColor (130, 130, 142));
-                p.drawText (QRectF (x + 22, kTop, 50, kRulerH - kTop), Qt::AlignVCenter | Qt::AlignLeft, timeOf (b * seq::kRowsPerBar));
+                p.drawText (QRectF (x + 22, kTop, 50, kRulerH - kTop), Qt::AlignVCenter | Qt::AlignLeft, timeOf (lines[(size_t) b]));
             }
         }
     }
@@ -338,7 +354,10 @@ void SongView::paintEvent (QPaintEvent*)
         p.drawRoundedRect (r, 5, 5);
         p.setPen (now ? QColor (15, 15, 18) : QColor (240, 240, 245));
         const QString name = PatternBar::sceneLabel (sequencer, e.scene);   // RC4b2d : Names Only
-        const QString len = e.bars > 0 ? QString ("%1 bars").arg (e.bars) : QString::fromUtf8 ("×%1").arg (e.repeats);
+        QString len = e.bars > 0 ? QString ("%1 bars").arg (e.bars) : QString::fromUtf8 ("×%1").arg (e.repeats);
+        if (! grid.plain)                            // Song 3 : longueur en mesures du bloc, et sa signature
+            len = (e.bars > 0 ? barsText (rows[(size_t) i + 1] - rows[(size_t) i], grid.meters[(size_t) i]) : len)
+                  + QString::fromUtf8 (" · ") + seq::kMeters[(size_t) grid.meters[(size_t) i]].name;
         p.drawText (r.adjusted (6, 2, -4, -r.height() / 2), Qt::AlignLeft | Qt::AlignVCenter,
                     p.fontMetrics().elidedText (sc.used ? name : name + tr (" (empty)"), Qt::ElideRight, (int) r.width() - 10));
         p.drawText (r.adjusted (6, r.height() / 2, -4, -2), Qt::AlignLeft | Qt::AlignVCenter,
@@ -631,7 +650,9 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
     if (drag == Drag::Resize)
     {
         const double raw = (pos.x() - entryRect (pressEntry).left()) / barPx;
-        resizeBars = std::max (step, std::round (raw / step) * step);
+        const auto grid = bars();                    // Song 3 : le pas : une vraie mesure du bloc (ou 1/2, 1/3, 1/4)
+        const double by = grid.plain ? step : step * grid.steps (pressEntry) / seq::kRowsPerBar;
+        resizeBars = std::max (by, std::round (raw / by) * by);
         update();
         return;
     }
@@ -650,9 +671,11 @@ void SongView::mouseReleaseEvent (QMouseEvent* e)
     if (drag == Drag::Ruler)                         // simple clic : le curseur ici (au pas choisi ; la zone reste)
     {
         // Au step pres (une ligne) ; Shift + clic : cale sur le temps (1/4 de mesure), comme le Piano Roll
-        const double snap = (e->modifiers() & Qt::ShiftModifier) ? seq::kRowsPerBar / 4.0 : 1.0;
-        const auto rows = startRows();
-        const int row = (int) std::clamp (std::floor (rowOfX (pressPos.x()) / snap) * snap, 0.0, (double) std::max (0, rows.back() - 1));
+        const auto grid = bars();
+        int row = (int) std::clamp (std::floor (rowOfX (pressPos.x())), 0.0, (double) std::max (0, grid.rows.back() - 1));
+        if (e->modifiers() & Qt::ShiftModifier)      // Song 3 : le temps de la signature du bloc (4/4 : 4 lignes, comme avant)
+            for (const int beat = grid.at (row).beat; grid.at (row).inBar > 0 && grid.at (row - 1).beat == beat && grid.at (row - 1).inBar < grid.at (row).inBar;)
+                --row;
         emit cursorAt (row);
     }
     else if (drag == Drag::Label)

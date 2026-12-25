@@ -251,6 +251,52 @@ struct NoteShift
 };
 struct ShiftCheck { int notes = 0, track = -1, note = -1; };   // track >= 0 : cette note ne peut pas bouger
 
+// Song 3 (25/12) : les mesures du morceau. Un bloc a une signature (choix 3a : celle du 1er pattern de sa scene qui n'est pas en
+// 4/4) ; chaque bloc commence une mesure. Tout en 4/4 (plain) : la grille d'avant, une mesure toutes les 16 lignes
+struct SongBars
+{
+    std::vector<int> rows { 0 };                     // debut de chaque bloc, + la fin
+    std::vector<int> meters;                         // signature de chaque bloc
+    bool plain = true;
+    struct At { int bar = 0, beat = 0, inBar = 0, meter = kMeter44; };   // a partir de 0
+    int steps (int block) const { return kMeters[(size_t) meters[(size_t) block]].steps; }
+    At at (int row) const
+    {
+        row = row < 0 ? 0 : row;
+        if (plain || meters.empty())
+            return { row / kRowsPerBar, row % kRowsPerBar / 4, row % kRowsPerBar, kMeter44 };
+        int bar = 0;
+        for (int i = 0;; ++i)
+        {
+            const int s = steps (i), into = row - rows[(size_t) i];
+            if (row < rows[(size_t) i + 1] || i + 1 == (int) meters.size())   // apres la fin : la grille du dernier bloc continue
+                return { bar + into / s, beatOf (meters[(size_t) i], into % s), into % s, meters[(size_t) i] };
+            bar += (rows[(size_t) i + 1] - rows[(size_t) i] + s - 1) / s;     // une mesure entamee compte
+        }
+    }
+    std::vector<int> lines (int to) const            // la ligne ou commence chaque mesure, jusqu'a `to`
+    {
+        std::vector<int> out;
+        if (plain || meters.empty())
+            for (int r = 0; r <= to; r += kRowsPerBar)
+                out.push_back (r);
+        else
+            for (int i = 0; i < (int) meters.size(); ++i)
+                for (int r = rows[(size_t) i]; r <= to && (r < rows[(size_t) i + 1] || i + 1 == (int) meters.size()); r += steps (i))
+                    out.push_back (r);
+        return out;
+    }
+    double length (int block) const { return (rows[(size_t) block + 1] - rows[(size_t) block]) / double (plain ? kRowsPerBar : steps (block)); }
+    double total() const
+    {
+        double sum = plain ? rows.back() / double (kRowsPerBar) : 0;
+        for (int i = 0; ! plain && i < (int) meters.size(); ++i)
+            sum += length (i);
+        return sum;
+    }
+};
+inline double round2 (double v) { return (long long) (v * 100 + 0.5) / 100.0; }   // 5.33
+
 // Une note a jouer (lue par l'horloge)
 struct Hit { int group, track, note, velocity, gateMs; double delayRows; };
 
@@ -282,6 +328,12 @@ public:
     void clear (int group);
     int patternLength (int group) const;
     int patternMeter (int group) const;                   // Drums 2d
+    // Song 3 : la mesure en cours a cette ligne de l'horloge, comme le metronome : celle du bloc si le morceau joue et n'est pas
+    // tout en 4/4, sinon celle du pattern du groupe. meterNow : la signature seule, aussi a l'arret (bloc du curseur)
+    struct Pulse { int meter = kMeter44, inBar = 0; };
+    Pulse pulse (int row, int group) const;
+    int meterNow (int group) const;
+    SongBars songBars() const;
     // Le pattern dans une autre signature : meme nombre de mesures, chaque mesure garde son temps 1 (choix 2a)
     static Pattern withMeter (const Pattern& p, int meter);
     void setGroupOff (int group, bool off);               // groupe coupe (« off » du prototype)
@@ -400,6 +452,11 @@ private:
     int songSeek = 0, songJumpSeek = 0;                  // a appliquer au prochain debut de bloc
     int seekRow = -1;                                    // l'horloge doit repartir de cette ligne
     int playedSongRow = -1;                              // V6h : voir lastSongRow()
+    int anchorRow = -1, anchorMeter = kMeter44;          // Song 3 : ligne de l'horloge ou le bloc en cours a commence (-1 : aucun)
+    int gridShift = 0;                                   // Song 3 : la grille 4/4 de l'horloge, decalee si une autre signature vient de jouer
+    int sceneMeterLocked (int scene) const;
+    bool plainSong() const;                              // tous les blocs en 4/4
+    int waitInBar (int row) const;                       // ou en est la mesure (0 : un saut demande peut partir)
     int rowsBefore (int entry) const;                    // lignes des blocs avant celui-ci (verrou pris)
     std::vector<SongSlot> songList { SongSlot() };       // les songs ; songList[songIndex] = la choisie
     int songIndex = 0;

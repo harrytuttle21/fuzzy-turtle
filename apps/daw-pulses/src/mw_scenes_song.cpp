@@ -1139,7 +1139,8 @@ QWidget* MainWindow::buildSong()
             sequencer.takeSeekRow();                 // sinon Play ferait partir les patterns de cette ligne
             songCursorPlaced = true;
         }
-        const int bar = row / seq::kRowsPerBar + 1, beat = row % seq::kRowsPerBar / 4 + 1;
+        const auto pos = sequencer.songBars().at (row);   // Song 3
+        const int bar = pos.bar + 1, beat = pos.beat + 1;
         toast (QString ("SONG CURSOR %1.%2%3").arg (bar).arg (beat).arg (playing ? " (next bar)" : sequencer.songMode() ? "" : " (PLAY SONG is off)"));
         refreshCounter (counterRow);
         songView->update();
@@ -1198,7 +1199,8 @@ QWidget* MainWindow::buildSong()
             if (i >= 0 && i < (int) s.size())
                 s[(size_t) i].bars = bars;           // longueur fixe, en mesures
         });
-        toast (QString ("BLOCK %1: %2 BARS").arg (i + 1).arg (bars));
+        const auto all = sequencer.songBars();       // Song 3 : en mesures du bloc (`bars` : en mesures de 16 lignes, comme le projet)
+        toast (QString ("BLOCK %1: %2 BARS").arg (i + 1).arg (all.plain || i >= (int) all.meters.size() ? bars : seq::round2 (all.length (i))));
     });
     connect (songView, &SongView::insertScene, this, [this] (int scene, int before) { addSongScene (scene, before); });
     connect (songView, &SongView::chooseScene, this, [this] (int i, const QPoint& at)
@@ -1315,15 +1317,17 @@ void MainWindow::songLengthMenu (QMenu& menu, int i)
             });
         });
     }
-    auto* lengths = menu.addMenu (tr ("Fixed length (bars)"));
+    const auto all = sequencer.songBars();           // Song 3 : des mesures du bloc ; dans le projet, toujours en mesures de 16 lignes
+    const double unit = all.plain ? 1.0 : all.steps (i) / double (seq::kRowsPerBar);
+    auto* lengths = menu.addMenu (all.plain ? tr ("Fixed length (bars)") : tr ("Fixed length (bars of %1)").arg (seq::kMeters[(size_t) all.meters[(size_t) i]].name));
     for (double b : { 0.5, 1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0, 32.0 })
     {
         auto* a = lengths->addAction (QString ("%1").arg (b));
         a->setCheckable (true);
-        a->setChecked (e.bars == b);
-        connect (a, &QAction::triggered, this, [this, i, b]
+        a->setChecked (std::abs (e.bars - b * unit) < 1e-6);
+        connect (a, &QAction::triggered, this, [this, i, b, unit]
         {
-            songEdit (tr ("Block length"), [i, b] (std::vector<seq::SongEntry>& s) { s[(size_t) i].bars = b; });
+            songEdit (tr ("Block length"), [i, b, unit] (std::vector<seq::SongEntry>& s) { s[(size_t) i].bars = b * unit; });
         });
     }
     auto* autoLen = menu.addAction (tr ("Length auto (scene x repeats)"));
@@ -1587,9 +1591,11 @@ void MainWindow::arrangerKnob (int index, int delta)
     else
     {
         const seq::SongEntry e = song[(size_t) sel];
-        const double now = e.bars > 0 ? e.bars : sequencer.entryRows (e) / double (seq::kRowsPerBar);
+        const auto all = sequencer.songBars();       // Song 3 : par vraies mesures du bloc
+        const double one = all.plain ? 1.0 : all.steps (sel) / double (seq::kRowsPerBar);
+        const double now = (e.bars > 0 ? e.bars : sequencer.entryRows (e) / double (seq::kRowsPerBar)) / one;
         const double b = std::clamp (std::round ((now + steps * unit) * 2) / 2, 0.5, 64.0);
-        songEdit (tr ("Block length"), [sel, b] (std::vector<seq::SongEntry>& s) { s[(size_t) sel].bars = b; });
+        songEdit (tr ("Block length"), [sel, b, one] (std::vector<seq::SongEntry>& s) { s[(size_t) sel].bars = b * one; });
         toast (QString ("BLOCK %1: %2 BARS").arg (sel + 1).arg (b));
     }
     songView->update();
@@ -2229,8 +2235,28 @@ void MainWindow::refreshCounter (int row)
     };
     if (sequencer.songMode() && ! sequencer.song().empty())   // Song : la position dans le morceau
         row = transport && (transport->playing() || transport->position() > 0) ? sequencer.songPlayRow() : sequencer.songCursorRow();
-    QString text = QString ("<b>%1.%2</b>&nbsp;&nbsp;<span style='color:#b8b8c4'>%3</span>")
-                       .arg (row / seq::kRowsPerBar + 1, 3, 10, QChar ('0')).arg (row % seq::kRowsPerBar / 4 + 1).arg (clock (row, true));
+    // Song 3 : mesure et temps selon la signature : celle du bloc en PLAY SONG, sinon celle du pattern du groupe (4/4 : comme avant)
+    int bar = 0, beat = 0;
+    if (sequencer.songMode() && ! sequencer.song().empty())
+    {
+        const auto at = sequencer.songBars().at (row);
+        bar = at.bar;
+        beat = at.beat;
+    }
+    else
+    {
+        const int meter = sequencer.patternMeter (state.group), steps = seq::kMeters[(size_t) meter].steps;
+        bar = row / steps;
+        beat = seq::beatOf (meter, row % steps);
+        if (meter != seq::kMeter44)                  // comme le metronome : depuis le debut du pattern
+        {
+            const int in = sequencer.pulse (row, state.group).inBar;
+            bar = (std::max (0, row - in) + steps / 2) / steps;
+            beat = seq::beatOf (meter, in);
+        }
+    }
+    const QString head = QString ("%1.%2").arg (bar + 1, 3, 10, QChar ('0')).arg (beat + 1);
+    QString text = QString ("<b>%1</b>&nbsp;&nbsp;<span style='color:#b8b8c4'>%2</span>").arg (head, clock (row, true));
     if (sequencer.songMode() && ! sequencer.song().empty())
     {
         const auto song = sequencer.song();
@@ -2290,7 +2316,6 @@ void MainWindow::refreshCounter (int row)
         if (((int) plain.size() + longest - now) * one > room)
         {
             full = plain;
-            const QString head = QString ("%1.%2").arg (row / seq::kRowsPerBar + 1, 3, 10, QChar ('0')).arg (row % seq::kRowsPerBar / 4 + 1);
             const QString time = clock (row, true), all = "/" + clock (total, false);
             const QString block = QString ("B%1/%2").arg (entry + 1).arg (song.size());
             QString scene = QString::fromStdString (sequencer.scene (song[(size_t) entry].scene).name);

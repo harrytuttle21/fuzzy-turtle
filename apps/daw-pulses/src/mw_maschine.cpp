@@ -1269,12 +1269,10 @@ void MainWindow::setupMaschine()
         if (arrangerMode && maschineMode == ModeNone)
         {
             const auto song = sequencer.song();
-            int total = 0;
-            for (const auto& e : song)
-                total += sequencer.entryRows (e);
+            const auto grid = sequencer.songBars();  // Song 3 : mesures de chaque bloc
             right.fill (fc::kBlack);
             right.fillRect (0, 0, 480, 26, rgb (acc));
-            right.text (8, 5, QString ("ARRANGER  %1 bars").arg (total / double (seq::kRowsPerBar)).toStdString(), fc::kBlack);
+            right.text (8, 5, QString ("ARRANGER  %1 bars").arg (grid.plain ? grid.total() : seq::round2 (grid.total())).toStdString(), fc::kBlack);
             right.text (8, 34, ((sequencer.songMode() ? QString ("SONG ON   ") : QString ("SONG off  "))
                                    + (sequencer.songLoop() ? "LOOP" : "no loop") + (songHalf ? "   HALF" : "")).toStdString(), fc::kWhite);
             if (song.empty())
@@ -1299,7 +1297,8 @@ void MainWindow::setupMaschine()
                 if (i == sel)
                     right.fillRect (0, y - 3, 480, 24, fc::Rgb { 60, 60, 72 });
                 const fc::Rgb ink = i == playEntry ? rgb (acc) : fc::kWhite;
-                const double bars = e.bars > 0 ? e.bars : sequencer.entryRows (e) / double (seq::kRowsPerBar);
+                const double bars = ! grid.plain && i < (int) grid.meters.size() ? seq::round2 (grid.length (i))
+                                  : e.bars > 0 ? e.bars : sequencer.entryRows (e) / double (seq::kRowsPerBar);
                 mid (0, 110, y, QString (bars == 1 ? "%1 bar" : "%1 bars").arg (bars), e.bars > 0 ? ink : fc::Rgb { 140, 140, 150 });   // gris : longueur automatique
                 mid (110, 90, y, QString ("%1%2").arg (i == playEntry ? "> " : "").arg (i + 1), ink);
                 mid (200, 190, y, PatternBar::sceneLabel (sequencer, e.scene), ink);
@@ -1398,7 +1397,7 @@ void MainWindow::setupMaschine()
         }
         right.text (8, 50, QString ("%1 BPM").arg (transport->bpm(), 0, 'f', 0).toStdString(), fc::kWhite, 3);
         right.text (8, 120, transport->playing() ? "PLAY" : "STOP", transport->playing() ? rgb (acc) : fc::kWhite, 2);
-        for (int i = 0; i < seq::beatCount (sequencer.patternMeter (state.group)); ++i)
+        for (int i = 0; i < seq::beatCount (sequencer.meterNow (state.group)); ++i)   // Song 3
             right.fillRect (200 + i * 40, 122, 28, 28, transport->playing() && i == beatShown ? rgb (acc) : fc::Rgb { 40, 40, 48 });
         {
             // Scene en cours et pattern du groupe choisi (noms)
