@@ -410,6 +410,8 @@ struct State
     std::array<std::atomic<int>, kGroups * 16> soundCutoff {};   // garde pour le filtre (pas encore dans le moteur)
     std::array<std::atomic<bool>, kGroups * 16> soundReverse {}; // sample joue a l'envers
     std::array<QString, kGroups * 16> soundParams {};   // V6z1 : liens PARAMS du son (comme fxParams)
+    std::array<int, kGroups * 16> soundMoves {};                 // T1 : Transpose Notes : 0 = selon le son, 1 = toujours, 2 = jamais
+    std::array<int, kGroups * 16> soundKeepBelow {};             // T1 : notes sous celle-ci : jamais transposees (touches de fonction) ; 0 = aucune
     std::array<std::atomic<int>, kGroups * 16> soundPoly {};     // polyphonie : notes en meme temps (1-16, 4 par defaut)
     int pitchSemitones (int g, int sound) const { return std::clamp (soundPitch[(size_t) index (g, sound)].load() - 64, -24, 24); }
     int pitched (int g, int sound, int note) const { return std::clamp (note + pitchSemitones (g, sound), 0, 127); }
@@ -461,6 +463,7 @@ struct State
         soundCutoff[i] = 90;
         soundReverse[i] = false;
         soundPoly[i] = 4;
+        soundMoves[i] = soundKeepBelow[i] = 0;       // T1
     }
     int poly (int g, int sound) const { return std::clamp (soundPoly[(size_t) index (g, sound)].load(), 1, 16); }
     int mode (int g, int sound) const { return playMode[(size_t) index (g, sound)]; }

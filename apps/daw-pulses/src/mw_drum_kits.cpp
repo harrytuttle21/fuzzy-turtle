@@ -77,9 +77,23 @@ void MainWindow::exportKit()
         // jamais remplace : d'autres projets jouent peut-etre ses sons
         QMessageBox::information (this, tr ("Export Drum Kit"), tr ("The kit \"%1\" already exists. Choose another name.").arg (name));
     }
+    // T1 (25/12) : Drums Roles eteint et pas de kit charge : on demande, au lieu d'ecrire les noms des sons sans le dire
+    bool drumRoles = false;
+    if (const auto& gp = state.groupPads[(size_t) g]; ! gp.roles && gp.roleNames.isEmpty())
+    {
+        QMessageBox box (QMessageBox::Question, tr ("Export Drum Kit"), tr ("Drums Roles is off for group %1. Which names should the kit keep?").arg (groupName (g)), QMessageBox::Cancel, this);
+        box.setInformativeText (tr ("Drum roles (01 Kick, 02 Snare...): the drum styles find their sounds.\nSound names: for a grid of samples that is not a drum kit."));
+        auto* yes = box.addButton (tr ("Drum Roles"), QMessageBox::AcceptRole);
+        auto* names = box.addButton (tr ("Sound Names"), QMessageBox::ActionRole);
+        box.setDefaultButton (yes);
+        box.exec();
+        if (box.clickedButton() != yes && box.clickedButton() != names)
+            return;
+        drumRoles = box.clickedButton() == yes;
+    }
     QStringList skipped;
     QString error;
-    const QString folder = exportKitTo (base, name, skipped, error);
+    const QString folder = exportKitTo (base, name, skipped, error, drumRoles);
     if (folder.isEmpty())
     {
         QMessageBox::warning (this, tr ("Export Drum Kit"), error + (skipped.isEmpty() ? QString() : "\n\n" + skipped.join ("\n")));
@@ -93,7 +107,7 @@ void MainWindow::exportKit()
                                       + "\n\n" + skipped.join ("\n"));
 }
 
-QString MainWindow::exportKitTo (const QString& base, const QString& name, QStringList& skipped, QString& error)
+QString MainWindow::exportKitTo (const QString& base, const QString& name, QStringList& skipped, QString& error, bool drumRoles)
 {
     const int g = state.group;
     const QString target = base + "/" + name, part = base + "/." + name + ".part";
@@ -169,6 +183,8 @@ QString MainWindow::exportKitTo (const QString& base, const QString& name, QStri
     for (const Sound& s : sounds)                    // ce que montre la grille : les roles, ou les noms des sons ;
     {                                                // Song 2a : les roles d'un kit charge, meme caches (les styles en ont besoin)
         QString kept = own.value (s.pad - 1);
+        if (kept.isEmpty() && drumRoles)
+            kept = drumsRole (s.pad);
         if (kept.isEmpty())
             kept = drumsRowName (s.pad, false);
         roles += QString ("%1 %2\n").arg (s.pad, 2, 10, QChar ('0')).arg (kept.remove (number));

@@ -1939,6 +1939,7 @@ void MainWindow::groupContextMenu (int g, const QPoint& at)
     auto* deleteGroup = menu.addAction (several ? tr ("Delete %1 groups...").arg (count) : tr ("Delete Group %1...").arg (groupName (g)));
     menu.addSeparator();
     auto* renameAction = menu.addAction (tr ("Rename Group %1...").arg (groupName (g)));
+    auto* transposeAction = menu.addAction (several ? tr ("Transpose Notes of %1 groups...").arg (count) : tr ("Transpose Notes of %1...").arg (groupName (g)));   // T1
     auto* exportAction = menu.addAction (tr ("Export Group %1...").arg (groupName (g)));
     auto* kitAction = menu.addAction (tr ("Export %1 as Drum Kit...").arg (groupName (g)));   // Drums 2c2
     auto* importAction = menu.addAction (tr ("Import Group into %1...").arg (groupName (g)));
@@ -1960,6 +1961,8 @@ void MainWindow::groupContextMenu (int g, const QPoint& at)
         pasteGroups (g);
     else if (picked == renameAction)
         renameGroup (g);
+    else if (picked == transposeAction)
+        openTranspose (targets);
     else if (picked == kitAction)
     {
         if (g != state.group)

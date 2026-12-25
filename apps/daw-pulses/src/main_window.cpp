@@ -434,6 +434,7 @@ void MainWindow::buildMenus()
     dbl->setShortcut (QKeySequence ("Ctrl+D"));
     auto* genAction = editMenu->addAction (tr ("Generate Notes..."), this, [this] { openGenerate(); });
     genAction->setShortcut (QKeySequence ("Ctrl+G"));
+    editMenu->addAction (tr ("Transpose Notes..."), this, [this] { openTranspose ({ state.group.load() }); });   // T1
     editMenu->addSeparator();                        // 03/12 : Quantize (Cmd+U est deja pris par la vue Sound)
     editMenu->addAction (tr ("Quantize"), this, [this] { quantize (1.0); })->setShortcut (QKeySequence ("Ctrl+J"));
     editMenu->addAction (tr ("Quantize 50 %"), this, [this] { quantize (0.5); })->setShortcut (QKeySequence ("Ctrl+Shift+J"));

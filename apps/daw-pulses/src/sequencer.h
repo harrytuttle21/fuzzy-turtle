@@ -230,6 +230,27 @@ struct SongSlot
 };
 constexpr int kRowsPerBar = 16;
 
+// T1 (25/12) : Transpose Notes. Ce qu'un son joue dans tous les patterns de son groupe
+struct NoteUse { int notes = 0, low = -1, high = -1, pitches = 0; };   // pitches : hauteurs differentes
+// Decaler des notes : pour chaque son (groupe * 16 + piste), les notes a partir de `from` bougent (128 : aucune) ; en
+// descendant, elles ne vont pas sous `floor` (les touches de fonction). `back` : le `from` du decalage inverse
+struct NoteShift
+{
+    int step = 0;
+    std::array<int, session::kGroups * 16> from = filled (128), floor {};
+    static std::array<int, session::kGroups * 16> filled (int v) { std::array<int, session::kGroups * 16> a; a.fill (v); return a; }
+    NoteShift inverse() const                        // exact : les notes restees sont toutes sous celles qui ont bouge
+    {
+        NoteShift n;
+        n.step = -step;
+        n.floor = floor;
+        for (size_t i = 0; i < from.size(); ++i)
+            n.from[i] = from[i] >= 128 ? 128 : step > 0 ? floor[i] + step : floor[i];
+        return n;
+    }
+};
+struct ShiftCheck { int notes = 0, track = -1, note = -1; };   // track >= 0 : cette note ne peut pas bouger
+
 // Une note a jouer (lue par l'horloge)
 struct Hit { int group, track, note, velocity, gateMs; double delayRows; };
 
@@ -269,6 +290,10 @@ public:
     // --- Patterns d'un groupe (emplacements 0-63)
     int currentPattern (int group) const;
     bool hasPattern (int group, int index) const;
+    // T1 : tous les patterns, lignes cachees comprises (pattern raccourci) ; noteUse : seulement ce qui se voit
+    std::array<NoteUse, kTracks> noteUse (int group) const;
+    ShiftCheck checkShift (const NoteShift& shift) const;
+    void shiftNotes (const NoteShift& shift);
     bool groupHasNotes (int group) const;                 // Drums 1a : une note dans un de ses patterns
     Pattern patternAt (int group, int index) const;       // vide s'il n'existe pas
     void setPatternAt (int group, int index, const Pattern& p);   // cree ou remplace

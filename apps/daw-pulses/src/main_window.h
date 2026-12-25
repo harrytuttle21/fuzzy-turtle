@@ -491,6 +491,7 @@ private:
         QColor color;                                // V6y13 : couleur donnee au son (suit le son)
         session::SoundArp arp;                       // V6s : arpege du son (suit le son)
         QString params;                              // V6z1 : liens PARAMS (suivent le son)
+        int moves = 0, keepBelow = 0;                // T1 : Transpose Notes (suivent le son)
     };
     void remapSoundRefs (int from, int to, bool swap);   // deplacer / echanger : les liens des autres suivent
     SoundCopy takeSound (int group, int pad) const;
@@ -1408,7 +1409,7 @@ private:
     static QString kitSettingsError (const QString& folder);   // kit.json illisible : ou (vide : bon, ou absent)
     class QSplitter* songSplit = nullptr;            // vue Song : liste des scenes | timeline
     static QString kitName (const QString& text);    // nom de dossier permis partout
-    QString exportKitTo (const QString& base, const QString& name, QStringList& skipped, QString& error);   // dossier cree, "" si echec
+    QString exportKitTo (const QString& base, const QString& name, QStringList& skipped, QString& error, bool drumRoles = false);   // drumRoles (T1) : les roles, meme si Drums Roles est eteint   // dossier cree, "" si echec
     static QJsonObject kitSettings (const QString& folder);   // pad (« 1 ») -> reglages ; vide : kit sans kit.json
     void applyKitSettings (int group, const QJsonObject& now, const QJsonObject& before);
     QString rolesFolder;
@@ -1494,12 +1495,19 @@ private:
         std::array<QString, session::State::kFxSlots> fxParams {};   // V6z1
         bool fxOff = false;
         int fxMoveFrom = -1, fxMoveTo = -1;
+        // T1 : Transpose Notes : le decalage a faire pour revenir, et la tonalite des groupes
+        seq::NoteShift shift;
+        std::array<session::State::GroupKey, session::kGroups> keys {};
         QString label;
     };
     void rememberFx (int chain, const QString& label, int moveFrom = -1, int moveTo = -1);   // V6x
     void rememberClip (int track, int index, const QString& label);   // V6e : avant de rogner un bloc
     void restoreMulti (const UndoStep& step);        // V6m : remet une photo du Multi
     void rememberPatterns (int group, const QString& label);   // tous les patterns du groupe + les scenes
+    // T1 (25/12, mw_transpose.cpp) : Transpose Notes : tous les patterns des groupes choisis
+    void openTranspose (const QList<int>& groups);
+    int transposeGroups (const struct TransposePlan& plan);   // nombre de notes (0 : impossible, rien n'a change)
+    void notesShifted();
     void openPatternManager();                       // Pattern > List : la liste du groupe
     void openSceneList();                            // Scenes > List : les scenes et leurs patterns
     class PaletteView* palette = nullptr;            // Scenes > Palette : carres a glisser

@@ -1032,6 +1032,8 @@ MainWindow::SoundCopy MainWindow::takeSound (int g, int p) const
     s.color = state.soundColor[i];                   // V6y13
     s.arp = state.soundArp[i];                       // V6s
     s.params = state.soundParams[i];                 // V6z1 : liens PARAMS (suivent le son)
+    s.moves = state.soundMoves[i];                   // T1
+    s.keepBelow = state.soundKeepBelow[i];
     return s;
 }
 
@@ -1062,6 +1064,8 @@ void MainWindow::putSound (int g, int p, const SoundCopy& s)
     state.soundColor[i] = s.color;                   // V6y13 : la couleur suit le son
     state.soundArp[i] = s.arp;                       // V6s : l'Arp suit le son
     state.soundParams[i] = s.params;                 // V6z1
+    state.soundMoves[i] = s.moves;                   // T1
+    state.soundKeepBelow[i] = s.keepBelow;
     noteRepeat->setArp ((int) i, s.arp);
 }
 
@@ -1785,6 +1789,10 @@ bool MainWindow::exportGroupTo (const QString& path, bool copy)
             sd["label"] = s.label;
         if (s.color.isValid())                        // V6y13
             sd["color"] = s.color.name();
+        if (s.moves != 0)                             // T1
+            sd["transpose"] = s.moves == 1;
+        if (s.keepBelow > 0)
+            sd["keep_below"] = s.keepBelow;
         if (! s.sample.isEmpty())
         {
             QString where = s.sample;
@@ -1909,6 +1917,8 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
         };
         s.label = sd.contains ("label") ? clean (sd["label"].toString()) : QString();
         s.color = session::colorFrom (sd["color"].toString());   // V6y13
+        s.moves = ! sd["transpose"].isBool() ? 0 : sd["transpose"].toBool() ? 1 : 2;   // T1
+        s.keepBelow = std::clamp (sd["keep_below"].toInt (0), 0, 126);
         putSound (g, p, s);
         if (! sd.contains ("label"))
         {

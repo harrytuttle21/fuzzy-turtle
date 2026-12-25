@@ -105,6 +105,13 @@ QString MainWindow::howToText() const
         "<li><b>Now / Next</b>: the band with the block that plays, the next one and the time. Stopped, it shows where PLAY will start.</li>"
         "<li><b>PLAY SONG off</b>: click a block, then Play: its scene plays in a loop. A click in the ruler only moves the cursor, used when PLAY SONG is on.</li></ul>"
 
+        "<h3>Change the key of a song</h3>"
+        "<ol><li><b>Edit &gt; Transpose Notes...</b> (or right-click a group). Choose the groups: <b>All</b> for the whole song.</li>"
+        "<li>Choose the new <b>Key</b>, or a number of semitones. All the patterns of these groups move.</li>"
+        "<li>Untick the sounds that must not move. Drum sounds of the app are already unticked; a drum kit played by a plugin is not: untick it. The choice is kept in the project.</li>"
+        "<li><b>Keep below</b>: the notes below this one stay in place. Use it for the function keys of some basses and guitars (slap, slide...).</li></ol>"
+        "<p>The Root of the groups follows. Audio loops, Multi Audio, the notes of the pads and the chords written in the Notes tab do not change. One <b>Undo</b> puts everything back.</p>"
+
         "<h3>Loop a part of the song</h3>"
         "<ul><li>The <b>two arrows</b> next to <b>PLAY SONG</b> are the <b>Loop</b> of the song, the same switch as in Songs and Multi Audio.</li>"
         "<li><b>Right-click</b> them: loop the chosen blocks, or the whole song. You can also drag in the ruler of the Songs tab.</li>"

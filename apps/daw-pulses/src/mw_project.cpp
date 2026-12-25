@@ -446,6 +446,11 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
         now.fxParams = state.fxParams[(size_t) like.fxChain];   // V6z1
         now.fxOff = state.fxChainOff[(size_t) like.fxChain];
     }
+    if (like.shift.step != 0)                        // T1 : le meme decalage, dans l'autre sens
+    {
+        now.shift = like.shift.inverse();
+        now.keys = state.groupKey;
+    }
     if (like.group >= 0)
         now.pattern = sequencer.patternAt (like.group, like.patternIndex);
     for (const auto& gs : like.groups)
@@ -655,6 +660,15 @@ void MainWindow::undo (bool redoIt)
         }
         statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
         return;                                       // rien d'autre dans ce pas
+    }
+    if (step.shift.step != 0)                         // T1 : Transpose Notes
+    {
+        sequencer.shiftNotes (step.shift);
+        state.groupKey = step.keys;
+        loadGroupKey();
+        notesShifted();
+        statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
+        return;
     }
     for (const auto& [i, s] : step.sounds)
         putSound (i / 16, i % 16 + 1, s);

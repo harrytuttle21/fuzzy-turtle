@@ -479,6 +479,14 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 sd["polyphony"] = state.poly (g, s);
             else
                 sd.remove ("polyphony");
+            if (state.soundMoves[i] == 0)                 // T1 : Transpose Notes (cles de l'appli)
+                sd.remove ("transpose");
+            else
+                sd["transpose"] = state.soundMoves[i] == 1;
+            if (state.soundKeepBelow[i] > 0)
+                sd["keep_below"] = state.soundKeepBelow[i];
+            else
+                sd.remove ("keep_below");
             // Sons lies et coupures : "B-03" = groupe B, son 3 (meme format pour le pilote)
             for (const bool cuts : { false, true })
             {
@@ -807,6 +815,8 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             state.synth[i] = syn == "None" ? 0 : synthNames.contains (syn) ? (int) synthNames.indexOf (syn) + 1 : -1;
             state.soundReverse[i] = sd["reverse"].toBool (false);
             state.soundPoly[i] = std::clamp (sd["polyphony"].toInt (4), 1, 16);
+            state.soundMoves[i] = ! sd["transpose"].isBool() ? 0 : sd["transpose"].toBool() ? 1 : 2;   // T1
+            state.soundKeepBelow[i] = std::clamp (sd["keep_below"].toInt (0), 0, 126);
             for (const bool cuts : { false, true })      // sons lies et coupures ("B-03")
             {
                 auto& m = (cuts ? state.cutMask : state.linkMask)[i];

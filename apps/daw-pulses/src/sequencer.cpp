@@ -628,6 +628,90 @@ bool Sequencer::hasPattern (int group, int index) const
     return index >= 0 && index < kPatternSlots && store[(size_t) group][(size_t) index] != nullptr;
 }
 
+std::array<NoteUse, kTracks> Sequencer::noteUse (int group) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    std::array<NoteUse, kTracks> out {};
+    std::array<std::array<bool, 128>, kTracks> seen {};
+    for (const auto& p : store[(size_t) group])
+        if (p)
+            for (int r = 0; r < std::min (p->length, kMaxRows); ++r)
+                for (int t = 0; t < kTracks; ++t)
+                {
+                    const Cell& c = p->rows[(size_t) r][(size_t) t];
+                    const auto one = [&] (int n)
+                    {
+                        if (n < 0 || n > 127)
+                            return;
+                        NoteUse& u = out[(size_t) t];
+                        ++u.notes;
+                        u.low = u.low < 0 ? n : std::min (u.low, n);
+                        u.high = std::max (u.high, n);
+                        u.pitches += ! std::exchange (seen[(size_t) t][(size_t) n], true);
+                    };
+                    one (c.note);
+                    for (int n : c.extra)
+                        if (! c.empty())
+                            one (n);
+                }
+    return out;
+}
+
+ShiftCheck Sequencer::checkShift (const NoteShift& s) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    ShiftCheck out;
+    for (int grp = 0; grp < session::kGroups; ++grp)
+        for (const auto& p : store[(size_t) grp])
+            for (int r = 0; p && r < kMaxRows; ++r)
+                for (int t = 0; t < kTracks; ++t)
+                {
+                    const Cell& c = p->rows[(size_t) r][(size_t) t];
+                    const size_t i = (size_t) (grp * kTracks + t);
+                    if (c.empty() || s.from[i] >= 128)
+                        continue;
+                    const auto one = [&] (int n)
+                    {
+                        if (n < 0 || n < s.from[i])
+                            return;
+                        out.notes += r < p->length;
+                        if (const int to = n + s.step; out.track < 0 && (to < 0 || to > 127 || to < s.floor[i]))
+                        {
+                            out.track = (int) i;
+                            out.note = n;
+                        }
+                    };
+                    one (c.note);
+                    for (int n : c.extra)
+                        one (n);
+                }
+    return out;
+}
+
+void Sequencer::shiftNotes (const NoteShift& s)
+{
+    // Sur place : velocites, durees et decalages fins ne bougent pas. L'appelant a verifie (checkShift)
+    std::lock_guard<std::mutex> g (lock);
+    for (int grp = 0; grp < session::kGroups; ++grp)
+        for (const auto& p : store[(size_t) grp])
+            for (int r = 0; p && r < kMaxRows; ++r)
+                for (int t = 0; t < kTracks; ++t)
+                {
+                    Cell& c = p->rows[(size_t) r][(size_t) t];
+                    const int from = s.from[(size_t) (grp * kTracks + t)];
+                    if (c.empty() || from >= 128)
+                        continue;
+                    const auto one = [&] (int& n)
+                    {
+                        if (n >= 0 && n >= from && n + s.step >= 0 && n + s.step <= 127)
+                            n += s.step;
+                    };
+                    one (c.note);
+                    for (int& n : c.extra)
+                        one (n);
+                }
+}
+
 bool Sequencer::groupHasNotes (int group) const
 {
     std::lock_guard<std::mutex> g (lock);
