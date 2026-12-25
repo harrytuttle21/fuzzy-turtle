@@ -69,6 +69,9 @@ QWidget* MainWindow::buildTracker()
     trackerStep->setToolTip (tr ("Lines the cursor goes down after each note (0 = stays)"));
     head->addWidget (stepLabel);
     head->addWidget (trackerStep);
+    head->addSpacing (8);
+    trackerChord = new ChordField;                   // K1 (25/12) : l'accord de la ligne du curseur
+    head->addWidget (trackerChord);
     auto* hint = new QLabel (tr ("keys = notes · digits = velocity / length · Del = erase · arrows, Tab · double-click = note · %1 + wheel = value")
                                  .arg (PatternView::copyKey()));
     hint->setObjectName ("hint");
@@ -81,6 +84,7 @@ QWidget* MainWindow::buildTracker()
     col->addLayout (head);
     tracker = new TrackerView (sequencer, state, *patternView);
     connect (tracker, &TrackerView::cursorAt, this, &MainWindow::playFromPatternRow);
+    tracker->chordSeen = [this] (const seq::Cell& c, bool playing) { trackerChord->show (c, playing); };
     col->addWidget (tracker, 1);
 
     QSettings s;
@@ -89,6 +93,7 @@ QWidget* MainWindow::buildTracker()
     viewFollow = followSetting();                    // RC5d1 : un seul Follow (Tracker et Song) ; Drums 1b : bouton FOLLOW du haut
     tracker->setEditMode (trackerEditButton->isChecked());
     tracker->setFollow (viewFollow);
+    tracker->chordFollow = viewFollow;
     patternView->setFollow (viewFollow);             // A1 : vue Pattern (Follow Off : pas de defilement)
     connect (trackerEditButton, &QPushButton::toggled, this, [this] (bool on)
     {
@@ -388,9 +393,19 @@ void MainWindow::setViewFollow (bool on)
             b->setChecked (on);
         }
     if (tracker)
+    {
+        tracker->chordFollow = on;                   // K1
         tracker->setFollow (on);
+    }
     if (patternView)
         patternView->setFollow (on);                 // A1 : vue Pattern
+    if (rollTracker)                                 // K1 : le champ Chord suit la lecture, ou reste au curseur
+    {
+        rollTracker->chordFollow = on;
+        stepView->setFollow (on);
+        pianoRoll->setFollow (on);
+        rollStack->update();
+    }
     if (songView)
     {
         songView->follow = on;

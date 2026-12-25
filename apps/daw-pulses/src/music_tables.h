@@ -195,6 +195,16 @@ inline const std::vector<ChordName>& chordNames()
         { { 0, 2, 7 }, "sus2" },
         { { 0, 5, 7 }, "sus4" },
         { { 0, 7 }, "5" },
+        // K1 (25/12, choix 1a) : la note la plus grave est essayee d'abord : C E G A = C6, A C E G = Am7
+        { { 0, 3, 6, 9 }, "dim7" },
+        { { 0, 3, 7, 11 }, "mMaj7" },
+        { { 0, 4, 7, 9 }, "6" },
+        { { 0, 3, 7, 9 }, "m6" },
+        { { 0, 2, 4, 7, 10 }, "9" },
+        { { 0, 2, 4, 7, 11 }, "maj9" },
+        { { 0, 2, 3, 7, 10 }, "m9" },
+        { { 0, 2, 4, 7 }, "add9" },
+        { { 0, 2, 3, 7 }, "madd9" },
     };
     return list;
 }

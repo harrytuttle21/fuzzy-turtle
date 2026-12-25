@@ -255,6 +255,38 @@ QList<int> chordFor (int note, const KeySettings& k)
     return clean;
 }
 
+QList<int> notesOf (const seq::Cell& c)
+{
+    QList<int> out;
+    if (c.note >= 0)
+        out << c.note;
+    for (const int n : c.extra)
+        if (n >= 0 && c.note >= 0 && ! out.contains (n))
+            out << n;
+    return out;
+}
+
+QString chordTitle (const QList<int>& notes)
+{
+    if (notes.size() < 2)
+        return {};
+    const QString name = chordName (notes);          // sans nom connu : la liste des notes, separees par des espaces
+    return name.contains (' ') || name.back().isSpace() ? QString() : name;
+}
+
+QString chordTip (const QList<int>& notes)
+{
+    if (notes.size() < 2)
+        return {};
+    QList<int> sorted = notes;
+    std::sort (sorted.begin(), sorted.end());
+    QStringList names;
+    for (const int n : sorted)
+        names << session::noteName (n);
+    const QString name = chordTitle (notes);
+    return (name.isEmpty() ? QString() : name + "     ") + names.join ("  ");
+}
+
 QString chordName (QList<int> notes)
 {
     std::sort (notes.begin(), notes.end());

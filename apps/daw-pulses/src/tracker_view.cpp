@@ -1,7 +1,10 @@
 // Vue TRACKER : voir tracker_view.h
+#include "keyboard_view.h"
 #include "tracker_view.h"
 #include "pattern_view.h"
 
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QContextMenuEvent>
 #include <QFontDatabase>
 #include <QMouseEvent>
@@ -187,6 +190,32 @@ void TrackerView::paintEvent (QPaintEvent*)
     }
     g.setPen (QColor (40, 40, 50));
     g.drawLine (nw - 1, 0, nw - 1, height());
+    if (chordSeen && pat.length > 0)                 // K1
+    {
+        const bool there = playing && chordFollow;
+        chordSeen (pat.rows[(size_t) (there ? std::max (0, playRow) % pat.length : std::clamp (curRow, 0, pat.length - 1))][(size_t) curTrack], there);
+    }
+}
+
+bool TrackerView::event (QEvent* e)
+{
+    if (e->type() == QEvent::ToolTip)                // K1 : l'accord de cette case
+    {
+        auto* h = static_cast<QHelpEvent*> (e);
+        int row = 0, track = 0, f = 0;
+        QString tip;
+        if (hit (h->pos(), row, track, f) && row >= 0)
+            tip = music::chordTip (music::notesOf (sequencer.pattern (state.group).rows[(size_t) row][(size_t) track]));
+        if (tip.isEmpty())
+        {
+            QToolTip::hideText();
+            e->ignore();
+        }
+        else
+            QToolTip::showText (h->globalPos(), tip, this);
+        return true;
+    }
+    return QWidget::event (e);
 }
 
 void TrackerView::mousePressEvent (QMouseEvent* e)

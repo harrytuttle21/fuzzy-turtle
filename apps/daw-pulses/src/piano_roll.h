@@ -16,6 +16,7 @@
 #include <QSet>
 #include <QTimer>
 #include <QWidget>
+#include <functional>
 
 class PianoRollView : public QWidget
 {
@@ -66,6 +67,9 @@ public:
     void setSelection (const QList<QPoint>& notes);  // x = ligne, y = note
     static seq::Cell withNotes (seq::Cell base, const QList<int>& notes);
 
+    void setFollow (bool on) { follow = on; }        // K1
+    std::function<void (const seq::Cell&, bool playing)> chordSeen;   // K1 : la case du curseur, ou celle qui joue (FOLLOW)
+
 signals:
     void aboutToEdit();                              // juste avant une modification (annuler)
     void edited();                                   // apres une modification
@@ -78,6 +82,7 @@ signals:
     void cursorAt (int row);                         // regle : clic ou glisser, la lecture va la (pas ; Shift = temps)
 
 protected:
+    bool event (QEvent*) override;                   // K1 : info-bulle : nom de l'accord
     void paintEvent (QPaintEvent*) override;
     void mousePressEvent (QMouseEvent*) override;
     void mouseMoveEvent (QMouseEvent*) override;
@@ -152,6 +157,7 @@ private:
     int rulerDrag = -1;                              // glisser dans la regle : ligne en cours
     int snapRow (double x, bool step) const;
     bool playing = false;
+    bool follow = true;                              // K1
     // Glisser en cours
     enum class Drag { None, Move, Resize } drag = Drag::None;
     int dragRow = 0, dragPitch = 0, targetRow = 0, targetPitch = 0, newLength = 1, keyDown = -1;

@@ -2,6 +2,7 @@
 #include "sequencer.h"
 
 #include <QWidget>
+#include <functional>
 
 class PatternView;
 
@@ -21,6 +22,9 @@ public:
     bool isLocked() const { return locked; }
     QSize minimumSizeHint() const override { return { 300, 120 }; }
 
+    void setFollow (bool on) { follow = on; }        // K1
+    std::function<void (const seq::Cell&, bool playing)> chordSeen;   // K1 : comme TrackerView
+
 signals:
     void addRequested (int row);                      // clic sur un pas vide : une note
     void removeRequested (int row);                   // lot 3 : mode Edit, clic sur un pas : l'enlever
@@ -31,6 +35,7 @@ signals:
     void selectionShown (int count);                  // nombre de notes choisies (barre d'etat)
 
 protected:
+    bool event (QEvent*) override;                   // K1 : info-bulle : nom de l'accord
     void paintEvent (QPaintEvent*) override;
     void mousePressEvent (QMouseEvent*) override;
     void mouseDoubleClickEvent (QMouseEvent*) override;
@@ -49,6 +54,7 @@ private:
     const session::State& state;
     PatternView& cursor;
     int playRow = 0;
+    bool follow = true;                              // K1
     // Souris : clic dans le vide = note ; glisser dans le vide = cadre ; glisser une note = deplacer
     enum class Drag { None, Pending, PendingAdd, Band, Move } drag = Drag::None;
     QPointF pressPos;

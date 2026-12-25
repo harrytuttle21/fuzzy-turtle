@@ -1,6 +1,8 @@
 // Fuzzy John DAW Pulses — vue Piano Roll. Licence : GPLv3.
+#include "keyboard_view.h"
 #include "piano_roll.h"
 
+#include <QHelpEvent>
 #include <QToolTip>
 #include <QApplication>
 #include <QContextMenuEvent>
@@ -338,6 +340,21 @@ const seq::Pattern& PianoRollView::patternFor (const QRect& area)
     return paintCache;
 }
 
+bool PianoRollView::event (QEvent* e)
+{
+    if (e->type() == QEvent::ToolTip)                // K1 : l'accord de la note sous la souris
+    {
+        auto* h = static_cast<QHelpEvent*> (e);
+        int row = 0, pitch = 0;
+        bool edge = false;
+        if (h->pos().x() >= kKeys && h->pos().y() < notesBottom() && noteAt (h->pos(), row, pitch, edge))
+            if (const QString tip = music::chordTip (notesOf (sequencer.pattern (state.group).rows[(size_t) row][(size_t) track()])); ! tip.isEmpty())
+                QToolTip::showText (h->globalPos(), tip, this);
+        return true;
+    }
+    return QWidget::event (e);
+}
+
 void PianoRollView::paintEvent (QPaintEvent* e)
 {
     QPainter g (this);
@@ -471,6 +488,11 @@ void PianoRollView::paintEvent (QPaintEvent* e)
             g.drawLine (QPointF (x, kHeader), QPointF (x, notesBottom()));
             g.restore();
         }
+    }
+    if (chordSeen && pat.length > 0)                 // K1
+    {
+        const bool there = playing && follow && playPos >= 0;
+        chordSeen (pat.rows[(size_t) (there ? (int) playPos % pat.length : std::clamp (cursorRow, 0, pat.length - 1))][(size_t) track()], there);
     }
     if (playing && playPos >= 0)                     // A2 : fine barre qui glisse entre les cases
     {

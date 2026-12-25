@@ -1,8 +1,11 @@
 // Vue STEPS : voir step_view.h
+#include "keyboard_view.h"
 #include "step_view.h"
 #include "pattern_view.h"
 #include "tracker_view.h"
 
+#include <QHelpEvent>
+#include <QToolTip>
 #include <QContextMenuEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -110,6 +113,31 @@ void StepView::paintEvent (QPaintEvent*)
         g.setBrush (QColor (252, 140, 40, 40));
         g.drawRect (bandRect);
     }
+    if (chordSeen && pat.length > 0)                 // K1
+    {
+        const bool there = playing && follow;
+        chordSeen (pat.rows[(size_t) (there ? std::max (0, playRow) % pat.length : std::clamp (cursor.selectedRow(), 0, pat.length - 1))][(size_t) t], there);
+    }
+}
+
+bool StepView::event (QEvent* e)
+{
+    if (e->type() == QEvent::ToolTip)                // K1 : l'accord de ce pas
+    {
+        auto* h = static_cast<QHelpEvent*> (e);
+        const int row = rowAt (h->pos());
+        const seq::Pattern pat = sequencer.pattern (state.group);
+        const QString tip = row >= 0 && row < pat.length ? music::chordTip (music::notesOf (pat.rows[(size_t) row][(size_t) track()])) : QString();
+        if (tip.isEmpty())
+        {
+            QToolTip::hideText();
+            e->ignore();
+        }
+        else
+            QToolTip::showText (h->globalPos(), tip, this);
+        return true;
+    }
+    return QWidget::event (e);
 }
 
 void StepView::publish()

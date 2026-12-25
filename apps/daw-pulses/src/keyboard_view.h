@@ -3,6 +3,7 @@
 // Chord Sets) identiques au pilote. Licence : GPLv3.
 #pragma once
 #include "session.h"
+#include "sequencer.h"
 
 #include <functional>
 #include <QHash>
@@ -45,6 +46,9 @@ int customScaleId (int index);                          // index personnalise ->
 
 bool inScale (int note, const KeySettings& k);
 QList<int> chordFor (int note, const KeySettings& k);   // notes jouees pour une touche (accord compris)
+QString chordTitle (const QList<int>& notes);            // K1 : « Dm » seulement si l'accord est connu (3 notes, ou une quinte), sinon vide
+QString chordTip (const QList<int>& notes);              // K1 : info-bulle : « Dm    D4  F4  A4 » ; vide pour une note seule
+QList<int> notesOf (const seq::Cell& c);                 // K1 : les notes d'une case
 QString chordName (QList<int> notes);                    // « Cm7 », sinon les notes
 QString scaleLabel (int index);                          // « Major : Lydian », « Custom : Ma gamme »
 QString chordLabel (const KeySettings& k);              // « Harmonizer 1-3-5 », « Custom : Jazz 9 »...

@@ -251,6 +251,18 @@ void MainWindow::trackerLegend (fc::Canvas& c, const QColor& acc, bool on, const
     c.text (472 - fc::Canvas::textWidth (r), 5, r, fc::kBlack);
 }
 
+QString MainWindow::maschineChord (const seq::Pattern& p) const
+{
+    // Comme sur l'ordinateur : la ligne du curseur ; en lecture avec FOLLOW, le dernier accord joue (une mesure en arriere au plus)
+    const int length = std::max (1, p.length), track = state.sound - 1;
+    if (! (transport->playing() && viewFollow && stepPlayRow >= 0))
+        return music::chordTitle (music::notesOf (p.rows[(size_t) std::clamp (patternView->selectedRow(), 0, length - 1)][(size_t) track]));
+    for (int back = 0; back < std::min (16, length); ++back)
+        if (const seq::Cell& c = p.rows[(size_t) (((stepPlayRow - back) % length + length) % length)][(size_t) track]; ! c.empty())
+            return music::chordTitle (music::notesOf (c));
+    return {};
+}
+
 void MainWindow::paintTrackerPage (fc::Canvas& c, const QColor& acc, int first, bool leftScreen) const
 {
     // 8 pistes (first+1 a first+8) ; leftScreen : l'ecran gauche (legende TRACKER, ligne d'infos)
@@ -312,6 +324,8 @@ void MainWindow::paintTrackerPage (fc::Canvas& c, const QColor& acc, int first, 
                                  .arg (row + 1, 2, 10, QChar ('0')).arg (track + 1, 2, 10, QChar ('0'))
                                  .arg (cell.empty() ? QString ("---") : cellText (cell)).arg (cell.empty() ? QString ("--") : QString::number (cell.velocity));
         c.text (6, 254, info.toStdString(), kSoft);
+        if (const std::string chord = maschineChord (p).toStdString(); ! chord.empty())   // K1 : a droite
+            c.text (472 - fc::Canvas::textWidth (chord), 254, chord, fc::kWhite);
     }
     else
         c.text (6, 254, "4D: line / track. Hold + turn: move. Double: cut / paste", kSoft);

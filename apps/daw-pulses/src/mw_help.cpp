@@ -121,6 +121,12 @@ QString MainWindow::howToText() const
         "<ul><li>Choose the signature of a pattern in the <b>Drums</b> tab. In the song, a block takes the signature of its scene: the first pattern that is not in 4/4.</li>"
         "<li>The bar numbers, the lengths, the metronome, the count-in, the jumps to another block and Multi Audio follow the signature of each block. A song all in 4/4 works as before.</li></ul>"
 
+        "<h3>Read the name of a chord</h3>"
+        "<ul><li><b>Tracker</b> and <b>Piano Roll</b>: <b>Chord</b>, in the bar, names the notes of the chosen sound on the cursor line: D F A = <b>Dm</b>, F A D = <b>Dm/F</b> (F is the lowest note). "
+        "While playing with FOLLOW on: the last chord played.</li>"
+        "<li>Leave the mouse on a chord: its name and its notes.</li>"
+        "<li>It takes 3 different notes on the <b>same line</b>; with 2 notes, only a fifth has a name (D5). A dash: no chord, or no usual name.</li></ul>"
+
         "<h3>Change the tempo with audio in Multi Audio</h3>"
         "<ul><li>The audio is never stretched: it keeps its speed. Each block stays at its bar and starts at the right time.</li>"
         "<li>While playing, the audio is put back in place at the start of the next bar, once the tempo no longer moves. At a slightly different tempo it drifts a little, then comes back at the next jump or tempo change.</li>"

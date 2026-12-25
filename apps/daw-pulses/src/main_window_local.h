@@ -26,6 +26,7 @@
 #include "generate_dialog.h"
 #include "midi_import.h"
 #include "keyboard_view.h"
+#include "chord_field.h"
 #include "arp_view.h"
 #include "music_tables.h"
 #include "note_dialog.h"

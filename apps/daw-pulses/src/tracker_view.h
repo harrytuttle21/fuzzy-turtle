@@ -4,6 +4,7 @@
 #include <QStringList>
 #include <algorithm>
 #include <QWidget>
+#include <functional>
 
 class PatternView;
 
@@ -35,6 +36,9 @@ public:
     static QString noteText (int note);               // « C-4 », « C#4 »
     QSize minimumSizeHint() const override { return { 300, 150 }; }
 
+    bool chordFollow = true;                         // K1 : FOLLOW, pour chordSeen seulement (la vue Track du Piano Roll defile toujours)
+    std::function<void (const seq::Cell&, bool playing)> chordSeen;   // K1 : la case du curseur, ou celle qui joue (FOLLOW)
+
 signals:
     void cellMenu (int row, int track, const QPoint& globalPos);   // clic droit
     void cellDoubleClicked (int row, int track, int field);        // double-clic
@@ -44,6 +48,7 @@ signals:
     void cursorAt (int row);                                       // clic sur un numero de ligne : la lecture va la
 
 protected:
+    bool event (QEvent*) override;                   // K1 : info-bulle : nom de l'accord
     void paintEvent (QPaintEvent*) override;
     void mousePressEvent (QMouseEvent*) override;
     void mouseMoveEvent (QMouseEvent*) override;

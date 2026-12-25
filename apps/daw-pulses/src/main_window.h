@@ -1269,6 +1269,9 @@ private:
     void paintModeRight (fuzzy::control::Canvas& c, const QColor& acc) const;
     QDialog* openLoopDialog = nullptr;
     QSpinBox* polyBox = nullptr;                     // onglet Sound : polyphonie               // fenetre Edit Loop ouverte (SAMPLING la ferme)
+    class ChordField* trackerChord = nullptr;        // K1 : « Chord: Dm », Tracker et Piano Roll
+    class ChordField* rollChord = nullptr;
+    QString maschineChord (const seq::Pattern& p) const;   // K1 : page TRACKER : l'accord de la ligne en cours
     class TrackerView* rollTracker = nullptr;        // Piano Roll, affichage Tracker (une piste)
     class StepView* stepView = nullptr;              // Piano Roll, affichage Steps
     // Drums 1 (19/12) : onglet Drums (mw_drums.cpp, drums_view.cpp) et ecran DRUMS de la Maschine (bouton MACRO)

@@ -292,6 +292,7 @@ QWidget* MainWindow::buildPianoRoll()
         modeBox->addWidget (page);
     }
     head->addWidget (modeBox);
+    rollChord = new ChordField;                      // K1 (25/12) : l'accord de la ligne du curseur (Roll, Steps, Track)
     head->addWidget (humanize);                      // V6y2 : 1re ligne (la 2e est pleine a 1 332 px)
     // V6w2 : 2 lignes en haut. 1re : titre, Roll / Steps / Track, Edit / Select / Snap (l'aide a droite) ;
     // 2e : la barre de Patterns / Tracker (Length, x2, Generate, Clear, SEMI / OCT), puis Zoom H / V.
@@ -311,6 +312,18 @@ QWidget* MainWindow::buildPianoRoll()
     head2->addSpacing (16);
     head2->addWidget (zoomBox);
     head2->addStretch (1);
+    head->addSpacing (8);
+    head->addWidget (rollChord);
+    {
+        const auto seen = [this] (const seq::Cell& c, bool playing) { rollChord->show (c, playing); };
+        pianoRoll->chordSeen = seen;
+        stepView->chordSeen = seen;
+        rollTracker->chordSeen = seen;
+        const bool on = followSetting();
+        pianoRoll->setFollow (on);
+        stepView->setFollow (on);
+        rollTracker->chordFollow = on;
+    }
     const QList<QWidget*> rollOnly { zoomBox };       // V6q2 : Edit / Select / Snap et Edit / Step : la pile modeBox
     const QList<QWidget*> trackOnly {};
     head->addWidget (hint, 1);
