@@ -1325,13 +1325,13 @@ void MainWindow::setupMaschine()
             right.text (240 - fc::Canvas::textWidth ("STOP = CANCEL", 2) / 2, 210, "STOP = CANCEL", fc::Rgb { 230, 60, 60 }, 2);
             return;
         }
-        // V6g : decompte avant REC : 4 3 2 1 en grand
+        // V6g : decompte avant REC : 4 3 2 1 en grand (Song 2 : 3 2 1 en 3/4...)
         if (countInBeat >= 0)
         {
             right.fill (fc::kBlack);
             right.fillRect (0, 0, 480, 26, rgb (acc));
             right.text (8, 5, "COUNT-IN", fc::kBlack);
-            const std::string n = std::to_string (std::max (1, 5 - countInBeat));
+            const std::string n = std::to_string (std::max (1, countInTotal + 1 - countInBeat));
             right.text (240 - fc::Canvas::textWidth (n, 8) / 2, 60, n, fc::kWhite, 8);
             right.text (240 - fc::Canvas::textWidth ("REC", 2) / 2, 210, "REC", fc::Rgb { 230, 60, 60 }, 2);
             return;

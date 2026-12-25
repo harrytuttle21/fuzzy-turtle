@@ -408,8 +408,34 @@ void KeyboardView::paintEvent (QPaintEvent*)
     QPainter g (this);
     g.setRenderHint (QPainter::Antialiasing);
     const QColor color = session::groupColor (state.group);
-    const QList<int> active = activeNotes();
+    QList<int> active = activeNotes(), soft, named;
+    const ArpLights arp = arpLights ? arpLights() : ArpLights();
+    for (int n : arp.keys)                           // touche MIDI donnee a l'Arp : tenue, mais c'est lui qui joue
+        if (! flashes.contains (n))
+            active.removeAll (n);
+    for (int n : arp.sounding)
+        if (! active.contains (n))
+            active << n;
+    for (int n : arp.held)
+        if (! active.contains (n) && ! soft.contains (n))
+            soft << n;
+    named = arp.held.isEmpty() ? active : arp.held;  // les notes tenues : le nom ne change pas a chaque pas de l'Arp
     g.fillRect (rect(), QColor (16, 16, 20));
+    double nameX = 10;
+    if (arp.on)
+    {
+        const QRectF badge (10, (kTop - 4) / 2.0 - 10, 40, 20);
+        g.setPen (Qt::NoPen);
+        g.setBrush (color);
+        g.drawRoundedRect (badge, 4, 4);
+        QFont bf = font();
+        bf.setPixelSize (12);
+        bf.setBold (true);
+        g.setFont (bf);
+        g.setPen (QColor (15, 15, 15));
+        g.drawText (badge, Qt::AlignCenter, QStringLiteral ("ARP"));
+        nameX = badge.right() + 10;
+    }
 
     // En haut : l'accord ou les notes jouees, en grand ; a droite : gamme et accords
     QFont big = font();
@@ -417,8 +443,8 @@ void KeyboardView::paintEvent (QPaintEvent*)
     big.setBold (true);
     g.setFont (big);
     g.setPen (color);
-    g.drawText (QRectF (10, 0, width() * 0.55, kTop - 4), Qt::AlignVCenter | Qt::AlignLeft,
-                active.isEmpty() ? QStringLiteral ("—") : music::chordName (active));
+    g.drawText (QRectF (nameX, 0, width() * 0.55 + 10 - nameX, kTop - 4), Qt::AlignVCenter | Qt::AlignLeft,
+                named.isEmpty() ? QStringLiteral ("—") : music::chordName (named));
     QFont small = font();
     small.setPixelSize (12);
     g.setFont (small);
@@ -450,7 +476,10 @@ void KeyboardView::paintEvent (QPaintEvent*)
                 fill = black ? color.darker (220) : color.lighter (185);   // dans la gamme (Color)
             if (active.contains (n))
                 fill = color;                         // jouee
-            g.setPen (QColor (10, 10, 12));
+            const bool isSoft = soft.contains (n);    // tenue, l'Arp la joue : a moitie, avec un bord de couleur
+            if (isSoft)
+                fill = black ? color.darker (190) : color.lighter (150);
+            g.setPen (isSoft ? QPen (color, 2) : QPen (QColor (10, 10, 12)));
             g.setBrush (fill);
             g.drawRoundedRect (r, 3, 3);
             if (scaleNote && (n - keys.root) % 12 != 0 && ! active.contains (n))   // Color ou non : les points restent

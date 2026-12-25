@@ -823,8 +823,9 @@ void MainWindow::multiKnob (int index, int delta)
 
 void MainWindow::startCountIn()
 {
-    // V6g : decompte du metronome : 4 temps (le 1er accentue), puis l'enregistrement et la lecture
-    // demarrent ensemble. Pendant la lecture, REC arme directement (pas de decompte).
+    // V6g : decompte du metronome (1er temps accentue), puis l'enregistrement et la lecture demarrent ensemble.
+    // Song 2 (25/12, choix 2a) : une mesure de la signature que suit le metronome ; deux si elle n'a que 2 temps ; 4/4 : 4 temps.
+    // Pendant la lecture, REC arme directement (pas de decompte).
     if (transport->playing())
     {
         recButton->setChecked (true);
@@ -841,19 +842,25 @@ void MainWindow::startCountIn()
         t = false;
     countInBeat = 0;
     countInTimer.setTimerType (Qt::PreciseTimer);
-    countInTimer.setInterval ((int) std::lround (60000.0 / std::max (20.0, transport->bpm())));
-    auto beat = [this]
+    const int meter = sequencer.patternMeter (state.group), inBar = seq::beatCount (meter);
+    countInTotal = inBar <= 2 ? inBar * 2 : inBar;
+    const double rowMs = 15000.0 / std::max (20.0, transport->bpm());
+    auto beat = [this, meter, inBar, rowMs]
     {
-        if (countInBeat >= 4)
+        if (countInBeat >= countInTotal)
         {
             countInTimer.stop();
             countInBeat = -1;
-            transport->play();                        // fin du 4e temps : REC + lecture
+            transport->play();                        // fin du dernier temps : REC + lecture
             refreshMaschine();
             return;
         }
-        engine->click (countInBeat == 0, std::max (60, transport->metronomeVolume()));
-        const int shown = 4 - countInBeat;
+        engine->click (countInBeat % inBar == 0, std::max (60, transport->metronomeVolume()));
+        // 5/8, 7/8 : les temps n'ont pas tous la meme duree ; sinon la minuterie n'est pas touchee (elle garde son pas)
+        const int ms = (int) std::lround (rowMs * seq::kMeters[(size_t) meter].beats[(size_t) (countInBeat % inBar)]);
+        if (countInTimer.interval() != ms)
+            countInTimer.setInterval (ms);
+        const int shown = countInTotal - countInBeat;
         statusBar()->showMessage (tr ("Count-in %1...").arg (shown), 1500);
         toast (QString ("COUNT-IN %1").arg (shown));
         ++countInBeat;
@@ -1421,7 +1428,8 @@ QWidget* MainWindow::buildTransportBar()
     countInBox = new QCheckBox (tr ("Count-in"));    // V6g : decompte de 4 temps avant d'enregistrer
     countInBox->setFocusPolicy (Qt::NoFocus);
     countInBox->setChecked (QSettings().value ("countIn", false).toBool());
-    countInBox->setToolTip (tr ("REC while stopped: 4 metronome beats (4 3 2 1), then recording and playback start together. "
+    countInBox->setToolTip (tr ("REC while stopped: one bar of metronome (4 3 2 1 in 4/4, two bars when the signature has only 2 beats),\n"
+                                "then recording and playback start together.\n"
                                 "Maschine: hold REC + press TAP. PLAY or STOP cancels."));
     connect (countInBox, &QCheckBox::toggled, this, [] (bool on) { QSettings().setValue ("countIn", on); });
     row->addWidget (countInBox);
@@ -1529,12 +1537,13 @@ QWidget* MainWindow::buildTransportBar()
         refreshMaschine();
     });
 
-    metroButton = new QPushButton (QStringLiteral ("♩  ") + tr ("METRO"));
+    metroButton = new QPushButton (QStringLiteral ("♩"));   // Song 2 (25/12) : sans le mot METRO, pour la place de LOOP
     metroButton->setCheckable (true);
     metroButton->setChecked (transport->metronome());
     metroButton->setFocusPolicy (Qt::NoFocus);
     metroButton->setToolTip (tr ("Metronome (Maschine: TAP)"));
-    metroButton->setFixedSize (88, 30);              // V6y2 : 104 -> 92 ; V6y3 : 88
+    metroButton->setStyleSheet ("font-size: 20px; padding: 0px;");
+    metroButton->setFixedSize (40, 30);              // V6y3 : 88 avec le mot METRO
     connect (metroButton, &QPushButton::toggled, this, [this] (bool on)
     {
         transport->setMetronome (on);
@@ -1574,6 +1583,26 @@ QWidget* MainWindow::buildTransportBar()
     songTransportButton->setToolTip (tr ("Song mode: PLAY follows the song (Song view)"));
     songTransportButton->setChecked (sequencer.songMode());
     connect (songTransportButton, &QPushButton::clicked, this, [this] (bool on) { setSongMode (on); });
+    loopTransportButton = new QPushButton;           // Song 2 (25/12, 1a) : le Loop des Songs et du Multi, toujours sous la main
+    loopTransportButton->setCheckable (true);
+    loopTransportButton->setObjectName ("keys");
+    loopTransportButton->setStyleSheet ("padding: 0px;");
+    loopTransportButton->setFocusPolicy (Qt::NoFocus);
+    loopTransportButton->setFixedSize (34, 30);
+    loopTransportButton->setIcon (loopIcon());
+    loopTransportButton->setIconSize ({ 18, 18 });
+    loopTransportButton->setToolTip (tr ("Loop of the song: at the end, start again (same switch as Loop in Songs and Multi Audio).\n"
+                                         "Used when PLAY SONG is on. Turned off while a loop zone plays: the song goes on.\n"
+                                         "Right click: loop the chosen blocks, or the whole song"));
+    loopTransportButton->setChecked (sequencer.songLoop());
+    connect (loopTransportButton, &QPushButton::clicked, this, [this] (bool on) { setLoopOn (on); });
+    loopTransportButton->setContextMenuPolicy (Qt::CustomContextMenu);
+    connect (loopTransportButton, &QPushButton::customContextMenuRequested, this, [this] (const QPoint& at)
+    {
+        QMenu menu (this);
+        loopMenu (menu);
+        menu.exec (loopTransportButton->mapToGlobal (at));
+    });
     followButton = new QPushButton (tr ("FOLLOW"));  // Drums 1b (V2 a) : un seul Follow pour toutes les vues (Tracker, Songs,
     followButton->setCheckable (true);               // Drums, Pattern Select) et la Maschine (bouton FOLLOW)
     followButton->setObjectName ("keys");
@@ -1586,6 +1615,7 @@ QWidget* MainWindow::buildTransportBar()
         int at = row->indexOf (countInBox) + 1;
         row->insertSpacing (at++, 4);
         row->insertWidget (at++, songTransportButton);
+        row->insertWidget (at++, loopTransportButton);
         row->insertWidget (at, followButton);
     }
     top->addWidget (repeatButton);

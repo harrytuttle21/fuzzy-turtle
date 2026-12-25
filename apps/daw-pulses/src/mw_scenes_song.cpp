@@ -2,6 +2,8 @@
 // Partie de MainWindow (etape O3 : main_window.cpp decoupe par themes). Licence : GPLv3.
 #include "main_window_local.h"
 
+#include <QPainterPath>
+
 void MainWindow::patternsChanged()
 {
     if (songSceneListRefresh)
@@ -1017,6 +1019,8 @@ QWidget* MainWindow::buildSong()
             loopButton->setChecked (sequencer.songLoop());
         if (multiLoopButton)
             multiLoopButton->setChecked (sequencer.songLoop());   // lot 3
+        if (loopTransportButton)
+            loopTransportButton->setChecked (sequencer.songLoop());   // Song 2
         songView->selectOnly (0);
     };
     connect (songList, &QComboBox::currentIndexChanged, this, [this] (int i)
@@ -1352,6 +1356,71 @@ void MainWindow::playPickedBlock()
         return;
     if (const int scene = song[(size_t) i].scene; scene >= 0 && sequencer.scene (scene).used)
         patternBar->chooseScene (scene);
+}
+
+QIcon MainWindow::loopIcon()
+{
+    QIcon icon;                                      // deux fleches qui tournent, dessinees (pas de police)
+    for (const bool on : { false, true })
+    {
+        QPixmap pm (36, 36);
+        pm.fill (Qt::transparent);
+        QPainter g (&pm);
+        g.setRenderHint (QPainter::Antialiasing);
+        const QColor c = on ? QColor (20, 20, 24) : QColor (225, 228, 236);
+        for (int half = 0; half < 2; ++half)
+        {
+            g.setPen (QPen (c, 3.4, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin));
+            g.setBrush (Qt::NoBrush);
+            QPainterPath line;                       // du bas a gauche, par le coin, jusqu'a la pointe en haut a droite
+            line.moveTo (5, 19);
+            line.lineTo (5, 15);
+            line.quadTo (5, 9, 11, 9);
+            line.lineTo (24, 9);
+            g.drawPath (line);
+            g.setPen (Qt::NoPen);
+            g.setBrush (c);
+            g.drawPolygon (QPolygonF ({ QPointF (23, 2), QPointF (32, 9), QPointF (23, 16) }));
+            g.translate (36, 36);                    // l'autre moitie : la meme, retournee
+            g.rotate (180);
+        }
+        g.end();
+        icon.addPixmap (pm, QIcon::Normal, on ? QIcon::On : QIcon::Off);
+    }
+    return icon;
+}
+
+void MainWindow::loopMenu (QMenu& menu)
+{
+    const int n = (int) sequencer.song().size();
+    int la = -1, lb = -1;
+    sequencer.songLoopRange (la, lb);
+    const auto name = [] (int a, int b) { return a == b ? QString::number (a + 1) : QString ("%1 - %2").arg (a + 1).arg (b + 1); };
+    const auto loop = [this] (int a, int b, const QString& what)   // regle la zone et allume Loop
+    {
+        sequencer.setSongLoopRange (a, b);
+        setLoopOn (true);                            // recale aussi le Multi
+        songView->update();
+        toast (what);
+    };
+    const QList<int> chosen = songView->chosenList();
+    const int a = chosen.isEmpty() ? 0 : std::clamp (chosen.first(), 0, std::max (0, n - 1));
+    const int b = chosen.isEmpty() ? 0 : std::clamp (chosen.last(), a, std::max (a, n - 1));
+    auto* blocks = menu.addAction (a == b ? tr ("Loop the chosen block (%1)").arg (name (a, b)) : tr ("Loop the chosen blocks (%1)").arg (name (a, b)),
+                                   this, [loop, a, b, name] { loop (a, b, "LOOP BLOCKS " + name (a, b)); });
+    auto* whole = menu.addAction (tr ("Loop the whole song"), this, [loop] { loop (-1, -1, "LOOP: WHOLE SONG"); });
+    for (auto* act : { blocks, whole })
+    {
+        act->setCheckable (true);
+        act->setEnabled (n > 0);
+    }
+    blocks->setChecked (n > 0 && sequencer.songLoop() && la == a && lb == b);
+    whole->setChecked (n > 0 && sequencer.songLoop() && la < 0);
+    if (la >= 0 && ! (la == a && lb == b))           // une autre zone est reglee : on la montre
+    {
+        menu.addSeparator();
+        menu.addAction (tr ("Loop zone now: blocks %1").arg (name (la, lb)))->setEnabled (false);
+    }
 }
 
 void MainWindow::setSongMode (bool on)

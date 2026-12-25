@@ -742,7 +742,8 @@ private:
     void refreshSoloLamp();
     void clearAllSolos();
     QTimer countInTimer;
-    int countInBeat = -1;                            // -1 : pas de decompte ; 0-3 : temps deja battus
+    int countInBeat = -1;                            // -1 : pas de decompte ; sinon : temps deja battus
+    int countInTotal = 4;                            // Song 2 : une mesure de la signature (deux si elle n'a que 2 temps)
     void startCountIn();                             // 4 temps de metronome, puis REC + lecture
     bool cancelCountIn();                            // PLAY / STOP pendant le decompte : renvoie true s'il tournait
     void noteOptions (int row, int track);           // vue avancee d'une note
@@ -833,6 +834,9 @@ private:
     QPushButton* songTransportButton = nullptr;
     QPushButton* loopButton = nullptr;
     QPushButton* multiLoopButton = nullptr;            // lot 3 : Loop du Multi (meme interrupteur)
+    QPushButton* loopTransportButton = nullptr;        // Song 2 : le meme, dans la barre du haut (choix 1a : une icone)
+    static QIcon loopIcon();
+    void loopMenu (QMenu& menu);                       // Song 2 : son clic droit : boucler les blocs choisis, ou tout le morceau
     void setLoopOn (bool on);                          // lot 3 : Song + Multi + moteur
     void songLengthMenu (QMenu& menu, int entry);     // repetitions, longueur fixe / auto
     void songEdit (const QString& label, const std::function<void (std::vector<seq::SongEntry>&)>& change);

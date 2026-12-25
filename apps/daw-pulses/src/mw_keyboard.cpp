@@ -429,6 +429,21 @@ QWidget* MainWindow::buildKeyboardTab()
     col->addLayout (row2);
     keyboardView = new KeyboardView (state, pcChordKeys);
     keyboardView->setColorScale (QSettings().value ("keys/color", true).toBool());
+    keyboardView->arpLights = [this]                 // Song 2 : les memes donnees que l'ecran droit de la Maschine (keyLights)
+    {
+        KeyboardView::ArpLights a;
+        a.on = noteRepeat->arpOn (currentSoundIndex());
+        a.keys = arpKeyNotes.keys();
+        for (const QList<int>& notes : arpKeyNotes)
+            for (int n : notes)
+                if (! a.held.contains (n))
+                    a.held << n;
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        for (int n = 0; n < 128; ++n)
+            if (now < arpUntil[(size_t) n].load())
+                a.sounding << n;
+        return a;
+    };
     connect (keyboardView, &KeyboardView::keyPressed, this, [this] (int n) { playKey (n, state.velocity, true); });
     connect (keyboardView, &KeyboardView::keyReleased, this, [this] (int n) { playKey (n, 0, false); });
     col->addWidget (keyboardView, 1);

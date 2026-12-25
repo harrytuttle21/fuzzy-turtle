@@ -4,6 +4,7 @@
 #pragma once
 #include "session.h"
 
+#include <functional>
 #include <QHash>
 #include <QSet>
 #include <QMap>
@@ -63,6 +64,11 @@ public:
     void setColorScale (bool on) { colorScale = on; update(); }   // gamme en couleur, ou touches classiques
     QSize sizeHint() const override { return { 900, 260 }; }
     QSize minimumSizeHint() const override { return { 420, 140 }; }
+
+    // Song 2 (25/12) : l'Arp du son choisi, comme sur l'ecran droit de la Maschine : notes tenues allumees doucement, celle qui
+    // sonne en plein ; « ARP » en haut a gauche tant qu'il est allume (sinon rien n'expliquait ce qu'on entend)
+    struct ArpLights { bool on = false; QList<int> keys, held, sounding; };   // keys : touches appuyees ; held : leurs notes (accord)
+    std::function<ArpLights()> arpLights;
 
     // C1 (22/12) : pour le clavier de l'ecran droit de la Maschine
     const QSet<int>& heldNotes() const { return held; }

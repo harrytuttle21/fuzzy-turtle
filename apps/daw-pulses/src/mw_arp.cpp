@@ -452,6 +452,8 @@ void MainWindow::arpChanged (int si)
     projectModified = true;
     updateTitle();
     refreshArpPanel();
+    if (keyboardView)
+        keyboardView->update();                      // Song 2 : son repere ARP
     if (maschine)
     {
         maschine->updateLights();

@@ -794,6 +794,8 @@ void MainWindow::setLoopOn (bool on)
         loopButton->setChecked (on);
     if (multiLoopButton)
         multiLoopButton->setChecked (on);
+    if (loopTransportButton)
+        loopTransportButton->setChecked (on);        // Song 2
     transport->updateMultiLoop();
     if (multiView)
         multiView->update();
