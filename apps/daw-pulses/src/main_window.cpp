@@ -2,6 +2,7 @@
 #include "plugin_tester.h"
 #include "main_window_local.h"
 #include "dock_title_bar.h"
+#include "live_notes.h"
 
 #include <QScreen>
 
@@ -259,6 +260,7 @@ void MainWindow::buildLayout()
                                      makePluginButton (0, true)));   // Plugin, puis A/M sur A/S, a droite
         padsCol->addLayout (row);
     }
+    buildLiveNotes();                                // N1 : apres Songs (bandeau) et le bouton Play
     padsDock = makeDock (tr ("Pads"), "padsDock", padsPanel);
     addDockWidget (Qt::BottomDockWidgetArea, groupsDock);
     addDockWidget (Qt::BottomDockWidgetArea, keysTabDock);
@@ -315,6 +317,8 @@ void MainWindow::buildLayout()
     tabifyDockWidget (keysTabDock, soundDock);       // Keyboard et Sound en onglets (apres les pads)
     tabifyDockWidget (soundDock, arpDock);           // V6p : puis Repeat
     tabifyDockWidget (arpDock, notesDock);           // RC4b4 : puis Notes
+    tabifyDockWidget (notesDock, liveNotesDock);     // N1 : sa place, mais ferme : menu View > Live Notes
+    liveNotesDock->hide();
     keysTabDock->raise();
 
 
@@ -2301,6 +2305,7 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
         && ! qobject_cast<QMenuBar*> (watched))      // menu Edit > Select All : garde la zone
     {
         padKeys = watched == pads;
+        liveKeys = notesView && (watched == notesView || notesView->isAncestorOf (static_cast<QWidget*> (watched)));   // N1
         if (pads)
             pads->setKeyCursor (0);                  // le cadre pointille revient a la prochaine fleche
     }
@@ -2516,6 +2521,8 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
 {
     if (down && padKeysOn() && ! (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) && padsKey (e))
         return true;                                 // V6y10 : fleches et Entree sur les pads
+    if (down && liveKeysOn() && ! (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) && notesView->key (e))
+        return true;                                 // N1 : fleches, < > dans Live Notes
     if (e->isAutoRepeat())
         return keyNotes.contains (e->key()) || e->key() == Qt::Key_Space || (pcPadsOn() && padOfPcKey (e) > 0);   // touche tenue : on ignore
     if (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier))
@@ -2817,6 +2824,8 @@ void MainWindow::buildViewMenu (QMenu* menu)
     keysAction->setShortcut (QKeySequence ("Ctrl+K"));
     auto* soundAction = menu->addAction (tr ("Sound"), this, [this] { showLeftTab (4); });
     soundAction->setShortcut (QKeySequence ("Ctrl+U"));
+    auto* liveAction = menu->addAction (tr ("Live Notes"), this, [this] { showLiveNotes(); });   // N1
+    liveAction->setShortcut (QKeySequence ("Ctrl+Shift+L"));
     menu->addAction (tr ("Project Plugins..."), this, [this] { showProjectPlugins(); });   // C4 (choix 1a)
     // Les onglets du haut dans l'ordre : Cmd+Option+1 a 9 (Drums : 9)
     {
@@ -3734,6 +3743,7 @@ void MainWindow::showShortcuts()
         "<tr><td><b>%1+1 / %1+2</b></td><td>Show Pads / Groups</td></tr>"
         "<tr><td><b>%1+I</b></td><td>Status window</td></tr>"
         "<tr><td><b>%1+U</b></td><td>Sound tab</td></tr>"
+        "<tr><td><b>%1+Shift+L</b></td><td>Live Notes</td></tr>"
         "<tr><td><b>F12</b></td><td>Display diagnostics</td></tr>"
         "<tr><td><b>W / X (Z / X)</b></td><td>Octave - / + (PC keys)</td></tr>"
         "<tr><td><b>C / V</b></td><td>Velocity - / + (PC keys)</td></tr>"

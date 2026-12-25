@@ -150,6 +150,14 @@ QString MainWindow::howToText() const
         "reminder of the scene, else of the pattern, else of the project. <b>Settings &gt; General &gt; Show notes on</b> "
         "chooses the Maschine, the app, or both.</p>"
 
+        "<h3>Read the notes from far, on stage</h3>"
+        "<ul><li>Menu <b>View &gt; Live Notes</b>: the notes of the scene in very big letters; you still write them in the <b>Notes</b> tab. "
+        "Drag the tab out of the window, then double-click its title bar: the whole screen.</li>"
+        "<li>With <b>PLAY SONG</b>, the white line moves by itself. All the lines last as long as the block: 8 lines in 8 bars = one line per bar. "
+        "Empty lines take no time. The notes of the project last as long as the whole song.</li>"
+        "<li><b>By hand</b>: wheel, <b>&lt; &gt;</b>, or the arrow keys after a click in the view. <b>Auto</b> comes back by itself at the next block; "
+        "click <b>Auto</b> to come back now, or to stop it for good.</li></ul>"
+
         "<h3>A plugin of the project does not open</h3>"
         "<p>The message gives the reason: not installed, Intel only, VST2, disk not connected... Its last saved settings stay in the "
         "project, also with <b>Save As</b>. Install the plugin or plug in the disk, then open the project again.</p>"

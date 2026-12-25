@@ -1108,7 +1108,16 @@ private:
     void notesPressed();
     int notesPart = 0, notesSource = 0, notesKnobAcc = 0, notesScroll = 0;   // partie ; 0 auto, 1 projet, 2 scene, 3 pattern ; 1re ligne des notes
     struct NotesMemo { QString where, important, notes; };
-    NotesMemo notesMemo() const;                     // ce que montre l'ecran droit (choix b3 en auto)
+    NotesMemo notesMemo() const { return notesMemoFor (sequencer.currentScene(), sequencer.currentPattern (state.group), notesSource); }   // ce que montre l'ecran droit (choix b3 en auto)
+    NotesMemo notesMemoFor (int scene, int pattern, int source) const;
+    // N1 : Live Notes (live_notes.h) : les memes notes en tres gros, qui avancent avec le morceau ; ferme au depart (menu View)
+    QDockWidget* liveNotesDock = nullptr;
+    class LiveNotes* notesView = nullptr;
+    void buildLiveNotes();
+    void showLiveNotes();
+    void refreshLiveNotes();
+    bool liveKeys = false;                           // dernier clic dans cette vue : les fleches font defiler
+    bool liveKeysOn() const;
     bool notesModeButton (const QString& name);
     bool notesKnob (int index, int delta);
     void notesMove (int d);

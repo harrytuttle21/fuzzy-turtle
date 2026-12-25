@@ -1,0 +1,74 @@
+// Fuzzy DAW Pulses — Live Notes (N1, 25/12) : les notes de la scene qui joue, en tres gros, pour la scene (lecture seule : on ecrit
+// dans l'onglet Notes). En PLAY SONG, la ligne en cours avance toute seule sur la duree du bloc ; molette, fleches ou < > : a la main,
+// jusqu'au bloc suivant. Licence : GPLv3.
+#pragma once
+
+#include <QColor>
+#include <QStringList>
+#include <QVariantAnimation>
+#include <QWidget>
+
+#include <functional>
+#include <vector>
+
+class QKeyEvent;
+class QPushButton;
+
+class LiveNotes : public QWidget
+{
+public:
+    explicit LiveNotes (QWidget* parent = nullptr);
+
+    // Ce qu'il y a a montrer (rempli par MainWindow::refreshLiveNotes)
+    struct Now
+    {
+        bool song = false, playing = false;          // song : PLAY SONG, les places ci-dessous sont connues
+        int entry = -1, at = 0;                      // bloc, et lignes depuis le debut du morceau
+        double part = -1;                            // ou en est le texte, 0 a 1 (-1 : pas de duree connue)
+        double block = -1;                           // ou en est le bloc, 0 a 1 (barre)
+        bool whole = false;                          // texte du projet : il dure tout le morceau
+        QString title, bars, key, bpm, time, from, important, nextTitle, nextImportant;   // from : « Project », « Pattern A1 03 »
+        QColor color, nextColor;
+        QStringList lines;
+        bool operator== (const Now&) const = default;
+    };
+    void setNow (const Now& n);
+
+    enum class Follow { Auto, Held, Off };           // Held : a la main jusqu'au bloc suivant (3a) ; Off : bouton Auto eteint
+    Follow follow() const { return mode; }
+    int line() const;                                // la ligne en blanc (dans lines ; -1 : aucune)
+    void move (int d);                               // lignes : -1 avant, +1 apres
+    void toggleAuto();
+    bool key (QKeyEvent* e);                         // fleches, < > (true : prise)
+    std::function<void()> playPause;
+
+    QSize minimumSizeHint() const override { return { 200, 120 }; }
+    QSize sizeHint() const override { return { 640, 360 }; }
+
+protected:
+    void paintEvent (QPaintEvent*) override;
+    void resizeEvent (QResizeEvent*) override;
+    void wheelEvent (QWheelEvent*) override;
+    void mousePressEvent (QMouseEvent*) override;
+
+private:
+    struct Row { double y = 0, h = 0; };
+    double unit() const;                             // 1 = maquette de 1280 x 720
+    QFont sized (double px, bool bold) const;
+    void place();                                    // hauteurs des lignes et boutons
+    void scrollTo (bool animate);
+    void refreshButtons();
+    static int wrapFlags (const QString& text, const QFont& f, double room);   // entre les mots ; dans un mot seulement s'il ne tient pas
+    double target() const;                           // defilement pour que la ligne en cours soit bien placee
+
+    Now now;
+    std::vector<int> texts;                          // lignes qui ne sont pas vides : les vides ne prennent pas de temps
+    std::vector<Row> rows;                           // une par ligne
+    Follow mode = Follow::Auto;
+    int hand = 0;                                    // place choisie a la main, dans texts
+    double amberPx = 34;                             // point important : plus petit s'il est long, jamais coupe
+    double wheelRest = 0, total = 0, scroll = 0;
+    QRectF head, bar, amber, body, foot;
+    QVariantAnimation slide;
+    QPushButton *back = nullptr, *next = nullptr, *autoButton = nullptr, *play = nullptr;
+};

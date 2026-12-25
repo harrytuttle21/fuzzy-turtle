@@ -4,6 +4,10 @@
 // ecran gauche la fiche, ecran droit le memo (celui de la scene s'il existe, sinon celui du pattern, sinon
 // celui du projet). Licence : GPLv3.
 #include "maschine_draw.h"
+#include "live_notes.h"
+#include "pattern_bar.h"
+#include "song_view.h"
+#include "transport.h"
 
 #include <QButtonGroup>
 #include <QPlainTextEdit>
@@ -291,6 +295,118 @@ QWidget* MainWindow::buildNotesTab()
     return page;
 }
 
+// ------------------------------------------------------------------------------ Live Notes (N1)
+
+void MainWindow::buildLiveNotes()
+{
+    notesView = new LiveNotes;
+    notesView->playPause = [this] { playButton->click(); };   // comme le bouton du haut (decompte, rien a jouer...)
+    liveNotesDock = makeDock (tr ("Live Notes"), "liveNotesDock", notesView);
+    connect (transport, &Transport::row, notesView, [this] { refreshLiveNotes(); });
+    connect (transport, &Transport::playingChanged, notesView, [this] { refreshLiveNotes(); });
+    connect (liveNotesDock, &QDockWidget::visibilityChanged, notesView, [this] { refreshLiveNotes(); });
+    auto* follow = new QTimer (notesView);           // a l'arret : scene choisie, notes ecrites, tempo, curseur du morceau
+    connect (follow, &QTimer::timeout, notesView, [this] { refreshLiveNotes(); });
+    follow->start (300);
+}
+
+void MainWindow::showLiveNotes()
+{
+    // Une disposition enregistree avant ne connait pas ce panneau : il se range avec Notes, sinon en bas
+    if (! liveNotesDock->isFloating() && ! liveNotesDock->isVisible())
+    {
+        QDockWidget* with = nullptr;
+        for (auto* d : { notesDock, arpDock, soundDock, keysTabDock })
+            if (! with && d->isVisible() && ! d->isFloating())
+                with = d;
+        if (with)
+            moveTab (with, liveNotesDock);
+        else
+            addDockWidget (Qt::BottomDockWidgetArea, liveNotesDock);
+    }
+    liveNotesDock->show();
+    liveNotesDock->raise();
+    refreshLiveNotes();
+}
+
+bool MainWindow::liveKeysOn() const
+{
+    return liveKeys && notesView && ! notesView->visibleRegion().isEmpty();
+}
+
+void MainWindow::refreshLiveNotes()
+{
+    if (! notesView || ! songView || ! songView->banner || notesView->visibleRegion().isEmpty())
+        return;
+    LiveNotes::Now n;
+    const auto title = [this] (int s)
+    {
+        const seq::Scene sc = sequencer.scene (s);
+        return PatternBar::namesOnly && ! sc.name.empty() ? QString::fromStdString (sc.name) : sceneLabel (s, sc);
+    };
+    const auto color = [this] (int s)
+    {
+        const seq::Scene sc = sequencer.scene (s);
+        return sc.used ? seq::sceneColor (s, sc.color) : QColor (150, 150, 162);
+    };
+    const auto song = sequencer.song();
+    n.playing = transport->playing();
+    n.key = notesKeyText();
+    n.bpm = tr ("%1 BPM").arg (bpmBox ? bpmBox->value() : 120);
+    int scene = sequencer.currentScene(), pattern = sequencer.currentPattern (state.group), next = -1;
+    double whole = -1;
+    if (sequencer.songMode() && ! song.empty())      // PLAY SONG : le bloc qui joue, ou celui du curseur
+    {
+        const auto at = static_cast<SongBanner*> (songView->banner)->now();
+        const int count = (int) song.size();
+        if (at.entry >= 0 && at.entry < count)
+        {
+            n.song = true;
+            n.entry = at.entry;
+            n.at = at.at;
+            scene = song[(size_t) at.entry].scene;
+            const seq::Scene sc = sequencer.scene (scene);
+            if (! at.playing && sc.used && sc.pattern[(size_t) state.group] >= 0)   // a l'arret : le pattern qu'il jouera
+                pattern = sc.pattern[(size_t) state.group];
+            n.part = double (at.row) / at.rows;
+            n.block = double (at.playing ? at.row + 1 : at.row) / at.rows;
+            whole = at.total > 0 ? double (at.at) / at.total : 0;
+            const auto grid = sequencer.songBars();
+            const int bar = grid.plain || at.entry >= (int) grid.meters.size() ? seq::kRowsPerBar : grid.steps (at.entry);
+            n.bars = tr ("bar %1 of %2").arg (at.row / bar + 1).arg ((int) std::ceil (at.rows / double (bar) - 0.001));
+            n.time = songView->timeOf (at.at) + " / " + songView->timeOf (at.total);
+            if (at.next >= 0 && at.next < count)
+                next = song[(size_t) at.next].scene;
+            else
+                n.nextTitle = tr ("END");
+        }
+    }
+    else
+        next = sequencer.queuedScene();
+    const NotesMemo m = notesMemoFor (scene, pattern, 0);   // la scene, sinon le pattern, sinon le projet
+    const bool used = scene >= 0 && sequencer.scene (scene).used;
+    n.title = used ? title (scene) : project.name.isEmpty() ? tr ("Live Notes") : project.name;
+    n.color = used ? color (scene) : QColor (150, 150, 162);
+    n.whole = m.where == "PROJECT";
+    if (n.whole)
+        n.part = whole;                              // les notes du projet durent tout le morceau, pas un bloc
+    n.from = n.whole ? tr ("project notes") : m.where.startsWith ("PATTERN")
+                 ? tr ("pattern %1").arg (QString ("%1 %2").arg (groupName (state.group)).arg (pattern + 1, 2, 10, QChar ('0'))) : QString();
+    n.important = m.important.simplified();
+    n.lines = m.notes.split ('\n');
+    while (! n.lines.isEmpty() && n.lines.last().trimmed().isEmpty())
+        n.lines.removeLast();
+    while (! n.lines.isEmpty() && n.lines.first().trimmed().isEmpty())
+        n.lines.removeFirst();
+    if (next >= 0)
+    {
+        n.nextTitle = title (next);
+        n.nextColor = color (next);
+        n.nextImportant = QString::fromStdString (sequencer.scene (next).memo.important);
+    }
+    notesView->setNow (n);
+}
+
 // ------------------------------------------------------------------------------ Maschine : bouton NOTES
 
 void MainWindow::notesPressed()
@@ -315,10 +431,10 @@ void MainWindow::notesPressed()
     }
 }
 
-MainWindow::NotesMemo MainWindow::notesMemo() const
+MainWindow::NotesMemo MainWindow::notesMemoFor (int s, int p, int source) const
 {
     // b3 : le memo de la scene s'il existe, sinon celui du pattern du groupe choisi ; sinon la fiche du projet
-    const int s = sequencer.currentScene(), g = state.group, p = sequencer.currentPattern (g);
+    const int g = state.group;
     const seq::Scene sc = s >= 0 ? sequencer.scene (s) : seq::Scene();
     const seq::Memo pm = sequencer.patternMemo (g, p);
     const auto make = [] (const QString& where, const seq::Memo& m)
@@ -328,7 +444,7 @@ MainWindow::NotesMemo MainWindow::notesMemo() const
     const QString sceneWhere = sc.used ? "SCENE " + sceneLabel (s, sc) : QString ("NO SCENE");
     const QString patWhere = QString ("PATTERN %1 %2").arg (groupName (g)).arg (p + 1, 2, 10, QChar ('0'));
     const NotesMemo project { "PROJECT", state.notes.important, state.notes.notes };
-    switch (notesSource)
+    switch (source)
     {
     case 1: return project;
     case 2: return sc.used ? make (sceneWhere, sc.memo) : NotesMemo { sceneWhere, {}, {} };
