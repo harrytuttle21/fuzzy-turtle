@@ -36,6 +36,9 @@ void MainWindow::connectBuses()
     {
         state.showBuses = on;
         soundMixer->setShowBuses (on);
+        soundBusesButton->setChecked (on);           // BUS2a
+        if (busesAction)
+            busesAction->setChecked (on);
         multiChanged();
     };
     connect (mixer, &MixerView::showBusesChanged, this, [show] (bool on) { QSettings().setValue ("mixer/buses", on); show (on); });

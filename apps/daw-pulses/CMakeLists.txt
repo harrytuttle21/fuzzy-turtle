@@ -5,7 +5,11 @@
 #   - libs/fuzzy-control  : la Maschine MK3 / Maschine+ (pads, lumieres, ecrans)
 #   - prototypes/pad-sound : le moteur audio JUCE (programme a part, pilote en OSC), range dans l'appli (RC1)
 cmake_minimum_required(VERSION 3.22)
-project(FuzzyDawPulses VERSION 0.2.0 LANGUAGES CXX)
+# Le numero de version est ecrit dans src/version.cpp (About) ; ici, il sert au paquet Mac
+file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/src/version.cpp versionLine REGEX "kVersion.. = ")
+string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" appVersion "${versionLine}")
+project(FuzzyDawPulses VERSION ${appVersion} LANGUAGES CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/version.cpp)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -55,7 +59,7 @@ qt_add_executable(fuzzy-daw-pulses MACOSX_BUNDLE
     src/piano_roll.cpp src/piano_roll.h
     src/generate_dialog.cpp src/generate_dialog.h
     src/midi_import.cpp src/midi_import.h
-    src/keyboard_view.cpp src/keyboard_view.h src/chord_field.h src/pattern_list.cpp src/pattern_list.h src/live_notes.cpp src/live_notes.h src/song_audio.cpp src/mw_song_audio.cpp src/mw_buses.cpp src/send_panel.cpp src/send_panel.h src/audio_blocks.h src/track_header.cpp src/track_header.h src/wave_loader.cpp src/wave_loader.h src/music_tables.h
+    src/keyboard_view.cpp src/keyboard_view.h src/chord_field.h src/pattern_list.cpp src/pattern_list.h src/live_notes.cpp src/live_notes.h src/song_audio.cpp src/mw_song_audio.cpp src/mw_buses.cpp src/send_panel.cpp src/send_panel.h src/version.cpp src/version.h src/audio_blocks.h src/track_header.cpp src/track_header.h src/wave_loader.cpp src/wave_loader.h src/music_tables.h
     src/arp_view.cpp src/arp_view.h
     src/note_dialog.cpp src/note_dialog.h
     src/scale_menu.cpp src/scale_menu.h
@@ -103,8 +107,7 @@ if(FUZZY_BUNDLE_ENGINE)
     add_dependencies(engine_in_app fuzzy-daw-pulses)
 endif()
 
-# Version affichee dans About ; logo (About et icone) si resources/logo.png existe
-target_compile_definitions(fuzzy-daw-pulses PRIVATE FUZZY_VERSION="${PROJECT_VERSION}")
+# Logo (About et icone) si resources/logo.png existe
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/resources/logo.png)
     target_sources(fuzzy-daw-pulses PRIVATE resources/logo.qrc)
     target_compile_definitions(fuzzy-daw-pulses PRIVATE FUZZY_HAS_LOGO)

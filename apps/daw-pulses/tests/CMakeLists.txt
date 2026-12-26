@@ -26,7 +26,6 @@ file(GLOB APP_SOURCES ${APP}/src/*.cpp ${APP}/src/*.h)
 list(REMOVE_ITEM APP_SOURCES ${APP}/src/main.cpp)
 add_library(daw_core STATIC ${APP_SOURCES})
 target_include_directories(daw_core PUBLIC ${APP}/src ${CMAKE_CURRENT_SOURCE_DIR} ${APP}/../../libs/fuzzy-core/include)
-target_compile_definitions(daw_core PUBLIC FUZZY_VERSION="test")
 target_link_libraries(daw_core PUBLIC Qt6::Widgets Qt6::Network fuzzy_control)
 
 file(GLOB TESTS ${CMAKE_CURRENT_SOURCE_DIR}/*_test.cpp)

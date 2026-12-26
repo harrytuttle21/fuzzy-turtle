@@ -1579,6 +1579,8 @@ private:
     std::array<session::BusSends, session::State::kMultiFxTracks> sentTrackSends {};
     void openTrackSends (int track, const QPoint& at);   // petite fenetre : les 4 envois d'une piste audio
     QPointer<class SendPanel> sendPanel;
+    QPushButton* soundBusesButton = nullptr;         // BUS2a : « Buses » dans Mix Sounds ; busesAction : dans le menu View
+    QPointer<QAction> busesAction;
     std::array<std::array<int, 4>, session::State::kBuses> sentBuses { { { 0, 0, 100, 64 }, { 0, 0, 100, 64 }, { 0, 0, 100, 64 }, { 0, 0, 100, 64 } } };   // mute, solo, volume, pan
     UndoStep::TrackMix mixBefore;                    // F2 : avant le geste en cours
     void rememberFx (int chain, const QString& label, int moveFrom = -1, int moveTo = -1);   // V6x

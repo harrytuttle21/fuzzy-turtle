@@ -1,5 +1,6 @@
 // Fuzzy John DAW Pulses — fenetre principale (squelette Qt). Licence : GPLv3.
 #include "plugin_tester.h"
+#include "version.h"
 #include "main_window_local.h"
 #include "dock_title_bar.h"
 #include "live_notes.h"
@@ -1073,6 +1074,17 @@ QWidget* MainWindow::buildSoundMixer()
     auto* hint = new QLabel (tr ("click a name = play it on the keyboard \u00B7 drag = volume \u00B7 double-click = 100 \u00B7 Cmd + wheel = volume"));
     hint->setObjectName ("hint");
     head->addWidget (title);
+    soundBusesButton = new QPushButton (tr ("Buses"));   // BUS2a : le meme que sous MASTER, dans le Mixer
+    soundBusesButton->setObjectName ("soundBuses");
+    soundBusesButton->setCheckable (true);
+    soundBusesButton->setFocusPolicy (Qt::NoFocus);
+    soundBusesButton->setFixedHeight (22);
+    soundBusesButton->setToolTip (tr ("Show or hide what each sound sends to the 4 effect buses (they keep playing).\nSame button in the Mixer, under MASTER"));
+    soundBusesButton->setStyleSheet ("QPushButton#soundBuses { color: #96969e; border: 1px solid #3c3c46; border-radius: 3px; background: #16161b; padding: 0 10px; }"
+                                     "QPushButton#soundBuses:checked { background: #224258; color: #bee1f5; }");
+    connect (soundBusesButton, &QPushButton::clicked, this, [this] (bool on) { mixer->setShowBuses (on); });
+    head->addSpacing (8);
+    head->addWidget (soundBusesButton);
     head->addStretch();
     head->addWidget (hint);
     col->addLayout (head);
@@ -2829,6 +2841,10 @@ void MainWindow::buildViewMenu (QMenu* menu)
         soundMixDock->raise();
         QTimer::singleShot (0, this, [this] { refreshMaschine(); });
     });
+    delete busesAction;                              // BUS2a : le menu est refait de temps en temps
+    busesAction = menu->addAction (tr ("Effect Buses and Sends"), this, [this] (bool on) { mixer->setShowBuses (on); });
+    busesAction->setCheckable (true);
+    busesAction->setChecked (state.showBuses);
     auto* patternAction = menu->addAction (tr ("Patterns"), this, [this] { showLeftTab (1); });
     patternAction->setShortcut (QKeySequence ("Ctrl+P"));
     auto* scenesAction = menu->addAction (tr ("Scenes"), this, [this] { showLeftTab (6); });
@@ -3608,10 +3624,12 @@ void MainWindow::showAbout()
                             "<span style='font-size:28px; color:%1'> DAW Pulses</span>").arg (css (kAccent)));
 #endif
     col->addWidget (logo);
-    auto* text = new QLabel (tr ("<p align='center'><b>Fuzzy John DAW Pulses</b><br>Version %1</p>"
+    auto* text = new QLabel (tr ("<p align='center'><b>Fuzzy John DAW Pulses</b><br>Version %1 &middot; %2<br>%3</p>"
                                  "<p align='center'>Fuzzy Turtle Software<br>Free software, GPLv3 license</p>"
-                                 "<p align='center' style='color:#8a8a92'>Qt %2 &middot; JUCE engine &middot; Maschine MK3 / Maschine+</p>")
-                                 .arg (QString (FUZZY_VERSION), qVersion()));
+                                 "<p align='center' style='color:#8a8a92'>Qt %4 &middot; JUCE engine &middot; Maschine MK3 / Maschine+</p>")
+                                 .arg (appVersion(), appVersionName(), appVersionDate(), qVersion()));
+    text->setObjectName ("aboutText");
+    text->setTextInteractionFlags (Qt::TextSelectableByMouse);   // a copier dans un message
     text->setTextFormat (Qt::RichText);
     col->addWidget (text);
     // Contact : l'adresse a lire (selectionnable a la souris ; pas de lien mailto)

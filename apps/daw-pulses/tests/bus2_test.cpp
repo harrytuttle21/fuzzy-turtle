@@ -14,6 +14,7 @@
 #undef protected
 #include "harness.h"
 #include "transport.h"
+#include "version.h"
 
 namespace
 {
@@ -203,6 +204,10 @@ FT_TEST_MAIN ("bus2_test", {
     ft::check (! s->showBuses && s->sendRect (0, 0).isEmpty() && s->minimumSizeHint().height() == 218 && m->header (2).sends().isEmpty() && ! m->header (1).sends().isEmpty(), "bouton Buses eteint : caches partout, sauf sur une piste qui envoie");
     w->mixer->setShowBuses (true);
     ft::check (s->showBuses && ! m->header (2).sends().isEmpty(), "rallume");
+    w->soundBusesButton->click();                           // BUS2a : aussi depuis Mix Sounds et le menu View
+    ft::check (! w->mixer->showBuses && ! s->showBuses && w->busesAction && ! w->busesAction->isChecked() && ! QSettings().value ("mixer/buses", true).toBool(), "Buses dans Mix Sounds : eteint partout, garde");
+    w->busesAction->trigger();
+    ft::check (w->mixer->showBuses && s->showBuses && w->soundBusesButton->isChecked(), "View > Effect Buses and Sends : rallume partout");
 
     ft::section ("5. Moteur relance, projet");
     sent();
@@ -240,6 +245,19 @@ FT_TEST_MAIN ("bus2_test", {
     ft::check (none && w->sentSoundSends[1] == Sends {} && w->sentTrackSends[1] == Sends {}, "rien ne reste de l'autre, moteur compris");
     w->project.markSaved();
     w->openProjectFile (file.file, true);
+
+    {
+        auto again = ft::makeWindow (false);                // le reglage garde, eteint, au demarrage suivant
+        again->mixer->setShowBuses (false);
+        auto third = ft::makeWindow (false);
+        ft::check (! third->mixer->showBuses && ! third->soundMixer->showBuses && ! third->soundBusesButton->isChecked() && ! third->busesAction->isChecked(), "eteint au dernier arret : eteint au demarrage, et les boutons le disent");
+        third->mixer->setShowBuses (true);
+        ft::check (third->soundMixer->showBuses && ! third->soundMixer->sendRect (0, 0).isEmpty(), "un clic : tout revient");
+        QString text;
+        QTimer::singleShot (100, third.get(), [&text] { if (auto* d = qobject_cast<QDialog*> (QApplication::activeModalWidget())) { if (auto* l = d->findChild<QLabel*> ("aboutText")) text = l->text(); d->accept(); } });
+        third->showAbout();
+        ft::check (text.contains (appVersion()) && text.contains (appVersionName()) && text.contains (appVersionDate()) && appVersion() != "0.2.0", "About : " + appVersion() + " " + appVersionName());
+    }
 
     ft::section ("6. Export : un fichier par bus");
     {

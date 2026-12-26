@@ -5,6 +5,7 @@
 //   --no-engine          ne pas demarrer le moteur audio
 //   --screenshot FICHIER enregistre une image de la fenetre puis quitte (tests)
 #include "main_window.h"
+#include "version.h"
 
 #include <QApplication>
 #include <QIcon>
@@ -16,10 +17,10 @@ int main (int argc, char** argv)
     QApplication app (argc, argv);
     QApplication::setOrganizationName ("Fuzzy Turtle Software");
     QApplication::setApplicationName ("DAW Pulses");
-    QApplication::setApplicationVersion (FUZZY_VERSION);
+    QApplication::setApplicationVersion (appVersion());
 #ifdef FUZZY_HAS_LOGO
     QApplication::setWindowIcon (QIcon (":/logo_icon.png"));   // icone de l'app (resources/logo.png)
-#endif   // la version du projet (CMakeLists.txt)
+#endif
 
     QCommandLineParser parser;
     parser.addHelpOption();
