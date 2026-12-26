@@ -226,10 +226,11 @@ void SongView::paintColumns (QPainter& p)
 {
     const auto song = sequencer.song();
     const auto rows = startRows();
-    const auto groups = lanes();
+    const auto groups = headOnly ? std::vector<int>() : lanes();   // F2
     const auto x = edges();
     const int n = (int) song.size();
-    fitRows ((int) groups.size());
+    if (! headOnly)
+        fitRows ((int) groups.size());
     const double laneTop = kRulerH + kHeadH, bottom = laneTop + (double) groups.size() * laneH;
     paintOverview (p, rows);
 
@@ -242,7 +243,7 @@ void SongView::paintColumns (QPainter& p)
     // La regle : mesure et temps du debut de chaque bloc ; zone de boucle et curseur comme dans la Timeline
     p.fillRect (QRectF (0, kTop, width(), kRulerH - kTop), QColor (24, 24, 30));
     p.save();
-    p.setClipRect (QRectF (labelW, kTop, width() - labelW, height() - kTop));
+    p.setClipRect (QRectF (labelW, kTop, width() - labelW, height() - kTop), Qt::IntersectClip);
     int la = -1, lb = -1;
     sequencer.songLoopRange (la, lb);
     if (drag == Drag::Region)
@@ -402,6 +403,8 @@ void SongView::paintColumns (QPainter& p)
     p.restore();
 
     paintLabels (p, groups);
+    if (headOnly)                                    // F2
+        return;
     paintEmptyRow (p, (int) groups.size());
     const int need = (int) bottom + (emptyGroups() > 0 ? kEmptyH : 0) + 4;
     if (minimumHeight() != need)

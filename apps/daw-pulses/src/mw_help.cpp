@@ -146,6 +146,9 @@ QString MainWindow::howToText() const
         "Double-click: Multi Audio, for the volume, the fades and the effects.</li>"
         "<li>To place a sound exactly: click it, then <b>Zoom H</b> (or <b>Cmd + wheel</b> over it). The wave shows every hit, "
         "the lines are the beats, then the 1/16; the small marks in the group rows are the notes of the patterns (<b>View > Pattern Notes in Songs</b> hides them).</li>"
+        "<li><b>White squares</b> at the top of a block: fade in and fade out.</li>"
+        "<li>When <b>PLAY SONG</b> is off (or with <b>Free run</b>), a <b>light blue line</b> shows where the audio is. Stopped, click the ruler to place it, also after the end of the song.</li>"
+        "<li><b>Cmd+Z</b> puts back the volume, the pan, the fades and the place of the blocks (not M and S).</li>"
         "<li>If you insert or remove a scene, the audio stays at its place in time.</li></ul>"
 
         "<h3>Change the tempo with audio in Multi Audio</h3>"

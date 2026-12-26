@@ -80,6 +80,7 @@ signals:
     // V6e : bloc rogne par un bord (debut sur la ligne de temps, entree dans le fichier, duree gardee)
     void clipTrimmed (int track, int index, double startSeconds, double fileIn, double keep);
     void clipFadesChanged (int track, int index, double fadeIn, double fadeOut);   // V6f
+    void mixStarting (int track);                           // F2 : avant un changement de volume ou de pan (Cmd+Z)
     void trackVolumeChanged (int track, bool done);         // V6g : fader tire (done : relache)
     void trackPanChanged (int track, bool done);            // lot 3 : bouton rond de pan (done : relache)
     void trackMuteSoloChanged();

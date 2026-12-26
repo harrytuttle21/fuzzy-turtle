@@ -64,12 +64,14 @@ public:
     void setAudioOpen (bool on) { audioOpen = on; update(); }
     void setAudioSnap (int mode) { audioSnap = mode; update(); }
     bool audioPicked() const;                        // un bloc audio est choisi (Suppr, Cmd+C, Cmd+D : lui)
+    QString placeText (double seconds) const;        // « bar 13.3 · S3 Refrain »
     void clearAudioPick() { audioTrack = audioClip = -1; update(); }
     int audioTrack = -1, audioClip = -1;             // bloc audio choisi
     enum AudioOption { AddTrack = 0, FreeRun, SoloAll, UnMute, UnSolo, kAudioOptions };   // F1
     void setMeters (const std::vector<float>& peaks);
     std::function<QString (int, int)> trackFxName;   // F1 : comme Multi Audio
     std::function<int (int)> trackFxState;
+    std::function<double()> audioSeconds;            // F2 : ou en est l'audio (comme Multi Audio)
     std::function<bool()> audioFollows;              // faux : Free run, l'audio ne suit pas les scenes
     std::function<bool()> isPlaying;
     std::function<double()> bpm;                     // pour le temps (min:s)
@@ -93,6 +95,8 @@ signals:
     void audioOption (int which);                    // AudioOption
     void audioMoved (int track, int index, int newTrack, double startSeconds);
     void audioTrimmed (int track, int index, double startSeconds, double fileIn, double keep);
+    void audioFades (int track, int index, double fadeIn, double fadeOut);   // F2
+    void audioCursorAt (double seconds);             // F2 : regle, hors du morceau : la tete de l'audio seul
     void audioFilesDropped (int track, const QStringList& files, double startSeconds);   // track -1 : nouvelle piste
     void audioTrackMenu (int track, const QPoint& globalPos);
     void audioClipMenu (int track, int index, const QPoint& globalPos);
@@ -185,7 +189,6 @@ private:
     double xOfSec (double seconds) const;
     double secOfX (double x) const;
     double snapSec (double seconds) const;
-    QString placeText (double seconds) const;
     QRectF audioLane (int track) const;              // vide : repliee, avec plusieurs pistes
     int audioLaneAt (double y) const;
     QRectF audioMuteBox (int track, bool solo) const { return audioHeader (track).button (solo ? 1 : 0); }
@@ -206,6 +209,26 @@ private:
     void paintAudio (QPainter& p);
     void paintAudioLabels (QPainter& p);
     void paintGuide (QPainter& p);
+    // F2 : fondus (poignees en haut des blocs, comme dans Multi Audio)
+    int fadeSide = -1;
+    double fadeInNow = 0, fadeOutNow = 0;
+    void audioClipFades (int track, int index, double& in, double& out) const;   // secondes ; pendant le geste : proposes
+    int audioFadeAt (const QPointF& p, int& track, int& index) const;            // 0 ouverture, 1 fermeture, -1
+    double pxPerSec() const { return barPx / seq::kRowsPerBar / rowSeconds(); }
+    // F2 : tete de lecture de l'audio quand il ne suit pas la Song (PLAY SONG eteint, Free run, Song vide)
+    bool audioAlone() const;
+    double audioHeadX() const;                       // -1 : rien a montrer
+    void refreshAudioHead();
+    double lastHeadX = -1;
+    QTimer headTimer;
+    // F2 : apercu, regle et ligne SONG restent en haut quand on descend dans les pistes et les groupes
+    double headHeight() const { return kRulerH + songH(); }
+    double stuck() const;                            // de combien on est descendu (0 : rien a faire)
+    QPointF unstuck (const QPointF& p) const;        // un point de l'ecran -> le meme, dans le dessin normal
+    bool pressedBelow = false;                       // geste commence sous la partie fixe : elle ne le gene pas
+    bool headOnly = false;                           // on dessine seulement cette partie
+    QRectF dirty;                                    // ce qui est a redessiner
+    void paintAll (QPainter& p);
     void setBarPx (double px, double anchorX = -1);  // anchorX : ce point de l'ecran ne bouge pas (-1 : le bloc audio choisi, le curseur)
     void paintBeats (QPainter& p, const seq::SongBars& grid, bool overAudio = false);
     void paintTicks (QPainter& p, const QRectF& box, int startRow, int endRow, const std::vector<seq::Tick>& ticks, const QColor& color) const;
@@ -223,7 +246,7 @@ private:
     const seq::Sequencer& sequencer;
     const session::State& state;
     double barPx = 64, scrollPx = 0;
-    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label, Column, AudioPending, AudioMove, AudioTrim, AudioVolume, AudioPan, AudioHeight, AudioOrder } drag = Drag::None;
+    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label, Column, AudioPending, AudioMove, AudioTrim, AudioVolume, AudioPan, AudioHeight, AudioOrder, AudioFade } drag = Drag::None;
     int regionA = -1, regionB = -1;                  // zone en cours de glisser
     QPointF pressPos;
     int pressEntry = -1, dropIndex = -1;

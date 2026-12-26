@@ -304,6 +304,12 @@ private:
     void setClipTempo (int track, int index, double bpm);   // T2 : tempo du bloc (clic droit)
     bool tempoFromClock = false;                     // T2 : le changement vient de l'horloge MIDI recue
     // S2a (26/12) : l'audio dans Songs (mw_song_audio.cpp)
+    // F2 : Cmd+Z du volume et du pan : begin au debut du geste, end quand la souris est relachee (rien n'a change : pas d'etape ;
+    // deux gestes en moins d'une seconde sur le meme reglage, comme un double-clic ou la molette : une seule)
+    void mixBegin (int track);
+    void mixEnd (const QString& what);
+    QString mixLast;
+    qint64 mixLastMs = 0;
     void multiChanged();                             // pistes ou blocs changes : les deux vues
     void fillWaves();                                // S2b : l'onde detaillee des blocs qui ne l'ont pas
     class WaveLoader* waves = nullptr;
@@ -1518,6 +1524,9 @@ private:
                            double bpm = 0, tempo = 0; };   // T2 : tempo du bloc ; tempo du projet quand start a ete pris
         ClipPlace clip;
         int trackFrom = -1, trackTo = -1;            // V6l : piste du Multi deplacee de from a to
+        // F2 : volume et pan d'une piste audio
+        struct TrackMix { int track = -1, volume = 100, pan = 64; };
+        TrackMix mix;
         // V6m : tout le Multi (pistes, blocs, et effets des 16 premieres pistes) avant un ajout de piste
         // ou un depot de fichiers : l'annulation remet cette photo
         bool hasMulti = false;
@@ -1540,6 +1549,7 @@ private:
         std::array<session::State::GroupKey, session::kGroups> keys {};
         QString label;
     };
+    UndoStep::TrackMix mixBefore;                    // F2 : avant le geste en cours
     void rememberFx (int chain, const QString& label, int moveFrom = -1, int moveTo = -1);   // V6x
     void rememberClip (int track, int index, const QString& label);   // V6e : avant de rogner un bloc
     void restoreMulti (const UndoStep& step);        // V6m : remet une photo du Multi

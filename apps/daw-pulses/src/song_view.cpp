@@ -47,6 +47,9 @@ SongView::SongView (const seq::Sequencer& seqr, const session::State& st, QWidge
         if (audioShown() && audioSplit())
             update (audioHeadRect (0).united (audioHeadRect ((int) state.multi.size() - 1)).toRect());
     });
+    headTimer.setInterval (40);                      // F2 : la tete de l'audio avance en continu
+    connect (&headTimer, &QTimer::timeout, this, [this] { refreshAudioHead(); });
+    headTimer.start();
 }
 
 QList<int> SongView::chosenList() const
@@ -229,20 +232,94 @@ void SongView::scrollFromOverview (double x)
     update();
 }
 
+// ------------------------------------------------------------ F2 : la partie fixe en haut
+
+double SongView::stuck() const
+{
+    const auto* view = parentWidget();
+    return view && y() < 0 && view->height() > headHeight() + 40 ? -y() : 0;   // vue trop basse : tout defile, comme avant
+}
+
+QPointF SongView::unstuck (const QPointF& p) const
+{
+    const double down = stuck();
+    return down > 0 && ! pressedBelow && p.y() >= down && p.y() < down + headHeight() ? QPointF (p.x(), p.y() - down) : p;
+}
+
 bool SongView::event (QEvent* e)
 {
+    // F2 : un point de la partie fixe est ramene a sa vraie place ; tout le reste de la vue l'ignore
+    switch (e->type())
+    {
+        case QEvent::MouseButtonPress:
+            if (static_cast<QMouseEvent*> (e)->button() == Qt::LeftButton)
+                pressedBelow = false;                // reste d'un geste interrompu
+            [[fallthrough]];
+        case QEvent::MouseMove:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseButtonDblClick:
+        {
+            auto* m = static_cast<QMouseEvent*> (e);
+            const QPointF at = unstuck (m->position());
+            const bool below = at == m->position();
+            QMouseEvent moved (m->type(), at, m->scenePosition(), m->globalPosition(), m->button(), m->buttons(), m->modifiers(), m->pointingDevice());
+            const bool done = QWidget::event (&moved);
+            if (e->type() == QEvent::MouseButtonPress || e->type() == QEvent::MouseButtonDblClick)
+                pressedBelow = below && stuck() > 0 && m->button() == Qt::LeftButton;
+            else if (e->type() == QEvent::MouseButtonRelease)
+                pressedBelow = false;
+            e->setAccepted (moved.isAccepted());
+            return done;
+        }
+        case QEvent::ContextMenu:
+        {
+            auto* c = static_cast<QContextMenuEvent*> (e);
+            QContextMenuEvent moved (c->reason(), unstuck (c->pos()).toPoint(), c->globalPos(), c->modifiers());
+            const bool done = QWidget::event (&moved);
+            e->setAccepted (moved.isAccepted());
+            return done;
+        }
+        case QEvent::DragMove:
+        case QEvent::Drop:
+            if (auto* d = static_cast<QDropEvent*> (e); unstuck (d->position()) != d->position())
+            {
+                const QPointF at = unstuck (d->position());
+                const auto pass = [&] (QDropEvent& moved)
+                {
+                    moved.setDropAction (d->dropAction());
+                    moved.setAccepted (d->isAccepted());
+                    const bool done = QWidget::event (&moved);
+                    d->setDropAction (moved.dropAction());
+                    d->setAccepted (moved.isAccepted());
+                    return done;
+                };
+                if (e->type() == QEvent::Drop)
+                {
+                    QDropEvent moved (at, d->possibleActions(), d->mimeData(), d->buttons(), d->modifiers());
+                    return pass (moved);
+                }
+                QDragMoveEvent moved (at.toPoint(), d->possibleActions(), d->mimeData(), d->buttons(), d->modifiers());
+                return pass (moved);
+            }
+            break;
+        case QEvent::Move:                           // on a defile : la partie fixe est a redessiner
+            update();
+            break;
+        default: break;
+    }
     if (e->type() == QEvent::ToolTip)                // infobulle : scene, debut, longueur, repetitions
     {
         auto* h = static_cast<QHelpEvent*> (e);
-        if (inAudio (h->pos()))                      // S2a
+        const QPoint at = unstuck (h->pos()).toPoint();   // F2
+        if (inAudio (at))                            // S2a
         {
-            const QString tip = audioTip (h->pos());
+            const QString tip = audioTip (at);
             tip.isEmpty() ? QToolTip::hideText() : QToolTip::showText (h->globalPos(), tip, this);
             return true;
         }
-        const int i = entryAt (h->pos());
+        const int i = entryAt (at);
         const auto song = sequencer.song();
-        if (i >= 0 && h->pos().y() < kRulerH + songH())
+        if (i >= 0 && at.y() < kRulerH + songH())
         {
             const auto rows = startRows();
             const seq::SongEntry& en = song[(size_t) i];
@@ -268,19 +345,35 @@ bool SongView::event (QEvent* e)
 void SongView::paintEvent (QPaintEvent* e)
 {
     QPainter p (this);
+    p.setRenderHint (QPainter::Antialiasing);
+    dirty = e->rect();
+    headOnly = false;
     if (! columns && audioShown() && audioSplit() && ! e->rect().isEmpty()   // F1 : les vumetres seuls
         && e->rect().right() < labelW - 2 && e->rect().top() >= kRulerH + songH() + kAudioHead && e->rect().bottom() <= lanesTop())
-    {
-        p.setRenderHint (QPainter::Antialiasing);
         paintAudioLabels (p);
-        return;
+    else
+        paintAll (p);
+    if (const double down = stuck(); down > 0 && e->rect().top() < down + headHeight() + 3)   // F2 : la partie fixe, par-dessus
+    {
+        p.save();
+        p.translate (0, down);
+        p.fillRect (QRectF (0, headHeight(), width(), 3), QColor (0, 0, 0, 130));   // une ombre : le reste passe dessous
+        p.setClipRect (QRectF (0, 0, width(), headHeight()));
+        headOnly = true;
+        dirty = QRectF (0, 0, width(), headHeight());
+        paintAll (p);
+        headOnly = false;
+        p.restore();
     }
-    p.setRenderHint (QPainter::Antialiasing);
+}
+
+void SongView::paintAll (QPainter& p)
+{
     p.fillRect (rect(), QColor (14, 14, 18));
     QFont f = font();
     f.setPixelSize (11);
     p.setFont (f);
-    if (banner)
+    if (banner && ! headOnly)
         banner->update();
     if (columns)                                     // C5
     {
@@ -289,7 +382,7 @@ void SongView::paintEvent (QPaintEvent* e)
     }
     const auto song = sequencer.song();
     const auto rows = startRows();
-    const auto groups = lanes();
+    const auto groups = headOnly ? std::vector<int>() : lanes();   // F2
     const int totalRows = rows.back();
     const double laneTop = lanesTop();
 
@@ -361,7 +454,7 @@ void SongView::paintEvent (QPaintEvent* e)
     paintLabels (p, groups);
     p.setFont (f);
     p.save();
-    p.setClipRect (QRectF (labelW, kRulerH, width() - labelW, height() - kRulerH));
+    p.setClipRect (QRectF (labelW, kRulerH, width() - labelW, height() - kRulerH), Qt::IntersectClip);
 
     // Pendant un glisser de blocs : ils s'ecartent pour montrer ou ils vont tomber
     std::vector<double> shift (song.size() + 1, 0.0);
@@ -435,7 +528,8 @@ void SongView::paintEvent (QPaintEvent* e)
         }
     }
 
-    paintAudio (p);                                  // S2a
+    if (! headOnly)
+        paintAudio (p);                              // S2a
     p.setFont (f);
 
     // Une ligne par groupe : le pattern de chaque bloc, repete sur sa longueur
@@ -445,6 +539,8 @@ void SongView::paintEvent (QPaintEvent* e)
     {
         const int g = groups[k];
         const double y = laneTop + k * laneH;
+        if (y > dirty.bottom() || y + laneH < dirty.top())   // F2 : pas a redessiner
+            continue;
         if (g == hoverLane)                          // groupe sous la souris : ligne eclaircie
             p.fillRect (QRectF (labelW, y, width() - labelW, laneH), QColor (255, 255, 255, 30));
         p.setPen (QColor (30, 30, 36));
@@ -517,6 +613,8 @@ void SongView::paintEvent (QPaintEvent* e)
     }
     p.restore();
     paintGuide (p);                                  // S2a : aussi sur la regle
+    if (headOnly)                                    // F2
+        return;
     paintEmptyRow (p, (int) groups.size());
     // Hauteur : toutes les lignes de groupes (la fenetre defile verticalement)
     const int need = (int) lanesTop() + (int) groups.size() * laneH + (emptyGroups() > 0 ? kEmptyH : 0) + 4;
@@ -549,8 +647,12 @@ void SongView::mousePressEvent (QMouseEvent* e)
     }
     if (pressPos.y() < kRulerH && pressPos.x() > labelW)   // regle : clic = jouer d'ici ; glisser = zone de boucle
     {
-        if (sequencer.song().empty())
+        if (sequencer.song().empty() || (pressPos.x() > xOfRow (bars().rows.back()) + 6 && audioShown() && audioAlone()))
+        {                                            // F2 : hors du morceau : la tete de l'audio seul
+            if (audioShown() && audioAlone())
+                emit audioCursorAt (std::floor (std::max (0.0, rowOfX (pressPos.x()))) * rowSeconds());
             return;
+        }
         int la = -1, lb = -1;                        // un bord de la zone : on le tire
         sequencer.songLoopRange (la, lb);
         const auto rows = startRows();
@@ -690,7 +792,7 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
         setCursor (atEdge || onLabelEdge (pos) ? Qt::SizeHorCursor : more ? Qt::PointingHandCursor : Qt::ArrowCursor);
         return;
     }
-    if (headTrack >= 0 || drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim)
+    if (headTrack >= 0 || drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim || drag == Drag::AudioFade)
     {
         audioDrag (e);
         return;
@@ -747,7 +849,7 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
 
 void SongView::mouseReleaseEvent (QMouseEvent* e)
 {
-    if (headTrack >= 0 || drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim)   // S2a
+    if (headTrack >= 0 || drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim || drag == Drag::AudioFade)   // S2a
     {
         audioRelease();
         return;
@@ -782,7 +884,7 @@ void SongView::mouseReleaseEvent (QMouseEvent* e)
     copyDrag = false;
     update();
     if (length >= 0)                                 // C5 : clic sur « x4 · 8 bars » : le menu des durees
-        emit lengthClicked (length, mapToGlobal (lengthRect (entryRect (length)).bottomLeft().toPoint()));
+        emit lengthClicked (length, mapToGlobal ((lengthRect (entryRect (length)).bottomLeft() + QPointF (0, stuck())).toPoint()));
 }
 
 void SongView::mouseDoubleClickEvent (QMouseEvent* e)

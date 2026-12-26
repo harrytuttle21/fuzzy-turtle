@@ -1166,6 +1166,8 @@ QWidget* MainWindow::buildSong()
             sequencer.takeSeekRow();                 // sinon Play ferait partir les patterns de cette ligne
             songCursorPlaced = true;
         }
+        if (! transport->playing() && ! state.multi.isEmpty() && (! sequencer.songMode() || ! transport->multiFollowsSong()))
+            transport->setMultiSeconds (row * transport->rowSeconds());   // F2 : l'audio qui va seul part aussi de la (a l'arret)
         const auto pos = sequencer.songBars().at (row);   // Song 3
         const int bar = pos.bar + 1, beat = pos.beat + 1;
         toast (QString ("SONG CURSOR %1.%2%3").arg (bar).arg (beat).arg (playing ? " (next bar)" : sequencer.songMode() ? "" : " (PLAY SONG is off)"));

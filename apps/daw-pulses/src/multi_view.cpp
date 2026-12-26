@@ -354,6 +354,7 @@ void MultiView::mouseDoubleClickEvent (QMouseEvent* e)
     const int t = trackAt (e->position().y());
     if (t >= 0 && panRect (t).adjusted (-2, -2, 2, 2).contains (e->position()))   // lot 3 : pan au centre
     {
+        emit mixStarting (t);
         st.multi[t].pan = 64;
         panTrack = -1;
         update();
@@ -363,6 +364,7 @@ void MultiView::mouseDoubleClickEvent (QMouseEvent* e)
     }
     if (t >= 0 && ! faderRect (t).isEmpty() && faderRect (t).adjusted (-4, -5, 4, 5).contains (e->position()))
     {
+        emit mixStarting (t);
         st.multi[t].volume = 100;                            // double-clic : volume normal
         volumeTrack = -1;
         update();
@@ -404,26 +406,9 @@ void MultiView::clipFades (int track, int index, double& fadeIn, double& fadeOut
 
 QRectF MultiView::fadeHandleRect (int track, int index, int side) const
 {
-    const QRectF r = clipRect (track, index);
     double fi = 0, fo = 0;
     clipFades (track, index, fi, fo);
-    const auto place = [&r] (double x)               // une poignee de 8 px, gardee dans le bloc
-    {
-        QRectF h (x - 4, r.top() + 1, 8, 8);
-        if (h.left() < r.left() + 1)
-            h.moveLeft (r.left() + 1);
-        if (h.right() > r.right() - 1)
-            h.moveRight (r.right() - 1);
-        return h;
-    };
-    const double xIn = r.left() + fi * pxPerSecond, xOut = r.right() - fo * pxPerSecond;
-    const QRectF in = place (xIn), out = place (xOut);
-    if (out.left() - in.right() >= 2)
-        return side == 0 ? in : out;
-    // V6w : les 2 poignees se touchent (fondus qui remplissent le bloc) : cote a cote, debut a
-    // gauche du point de rencontre, fin a droite (avant : l'une sur l'autre, seul le debut se prenait)
-    const double left = std::clamp ((xIn + xOut) / 2 - 10, r.left() + 1, std::max (r.left() + 1, r.right() - 21));
-    return QRectF (side == 0 ? left : left + 12, r.top() + 1, 8, 8);   // 4 px entre les deux
+    return audio::fadeHandle (clipRect (track, index), fi * pxPerSecond, fo * pxPerSecond, side);
 }
 
 int MultiView::fadeHandleAt (const QPointF& p, int& track, int& index) const
@@ -491,42 +476,8 @@ void MultiView::drawClip (QPainter& g, int track, int index, bool lifted) const
     // V6f : fondus : la zone attenuee est assombrie, la courbe (puissance constante) par-dessus
     double fi = 0, fo = 0;
     clipFades (track, index, fi, fo);
-    for (int side = 0; side < 2; ++side)
-    {
-        const double w = (side == 0 ? fi : fo) * pxPerSecond;
-        if (w < 1)
-            continue;
-        QPainterPath shade, curve;
-        const int n = std::max (8, (int) std::min (w, 200.0));
-        for (int k = 0; k <= n; ++k)
-        {
-            const double u = (double) k / n;                 // 0 = silence, 1 = plein
-            const double gain = std::sin (1.5707963267948966 * u);   // pi / 2;
-            const double x = side == 0 ? r.left() + u * w : r.right() - u * w;
-            const QPointF pt (x, r.bottom() - gain * (r.height() - 2));
-            if (k == 0)
-                curve.moveTo (pt);
-            else
-                curve.lineTo (pt);
-        }
-        shade = curve;
-        shade.lineTo (side == 0 ? r.left() + w : r.right() - w, r.top());
-        shade.lineTo (side == 0 ? r.left() : r.right(), r.top());
-        shade.closeSubpath();
-        g.setPen (Qt::NoPen);
-        g.setBrush (QColor (0, 0, 0, 95));
-        g.drawPath (shade);
-        g.setBrush (Qt::NoBrush);
-        g.setPen (QPen (QColor (255, 255, 255, 190), 1.2));
-        g.drawPath (curve);
-    }
-    if (r.width() >= 24)                                     // les deux poignees, en haut
-        for (int side = 0; side < 2; ++side)
-        {
-            g.setPen (QColor (30, 40, 55));
-            g.setBrush (QColor (240, 242, 248));
-            g.drawRect (fadeHandleRect (track, index, side));
-        }
+    audio::paintFades (g, r, fi * pxPerSecond, fo * pxPerSecond);          // F2 : comme dans Songs
+    audio::paintFadeHandles (g, r, fi * pxPerSecond, fo * pxPerSecond);
     QFont f = g.font();
     f.setPixelSize (10);
     g.setFont (f);
@@ -701,6 +652,7 @@ void MultiView::mousePressEvent (QMouseEvent* e)
     const int t = trackAt (e->position().y());
     if (t >= 0 && e->button() == Qt::LeftButton && panRect (t).adjusted (-2, -2, 2, 2).contains (e->position()))
     {   // lot 3 : bouton de pan : glisser vers le haut / le bas
+        emit mixStarting (t);                                // F2
         panTrack = t;
         panPressY = e->position().y();
         panPressValue = st.multi[t].pan;
@@ -710,6 +662,7 @@ void MultiView::mousePressEvent (QMouseEvent* e)
     if (t >= 0 && e->button() == Qt::LeftButton && ! faderRect (t).isEmpty()
         && faderRect (t).adjusted (-4, -5, 4, 5).contains (e->position()))
     {   // V6g : fader de volume
+        emit mixStarting (t);
         volumeTrack = t;
         setVolumeAt (t, e->position().x());
         return;
@@ -1000,6 +953,7 @@ void MultiView::wheelEvent (QWheelEvent* e)
             const int v = std::clamp (st.multi[t].volume + (steps > 0 ? 1 : -1) * std::max (1, (int) std::abs (steps)), 0, 127);
             if (v != st.multi[t].volume)
             {
+                emit mixStarting (t);
                 st.multi[t].volume = v;
                 update (headerRect (t).toAlignedRect());
                 emit trackVolumeChanged (t, true);

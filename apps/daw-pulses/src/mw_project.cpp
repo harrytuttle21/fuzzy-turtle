@@ -425,6 +425,8 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
     now.group = like.group;
     now.trackFrom = like.trackTo;                    // V6l : l'inverse du deplacement
     now.trackTo = like.trackFrom;
+    if (like.mix.track >= 0 && like.mix.track < state.multi.size())   // F2
+        now.mix = { like.mix.track, state.multi[like.mix.track].volume, state.multi[like.mix.track].pan };
     if (like.hasMulti)                               // V6m : le Multi tel qu'il est maintenant
     {
         now.hasMulti = true;
@@ -633,6 +635,21 @@ void MainWindow::undo (bool redoIt)
         }
         statusBar()->showMessage (QString ("%1 (%2, %3)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label,
                                                                fxChainName (step.fxChain)), 1500);
+        return;
+    }
+    if (step.mix.track >= 0)                          // F2 : volume ou pan d'une piste audio
+    {
+        if (step.mix.track < state.multi.size())
+        {
+            state.multi[step.mix.track].volume = step.mix.volume;
+            state.multi[step.mix.track].pan = step.mix.pan;
+            syncMultiTimeline();
+            multiChanged();
+            if (maschine)
+                maschine->updateScreens();
+        }
+        mixLast.clear();                              // le geste suivant : une nouvelle etape
+        statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
         return;
     }
     if (step.hasMulti)                                // V6m : ajout de piste, depot de fichiers

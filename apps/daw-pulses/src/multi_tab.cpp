@@ -380,6 +380,7 @@ void MainWindow::connectMulti()
                                                 state.multi[track].volume, 0, 127, 1, &ok);
             if (! ok)
                 return;
+            mixBegin (track);                        // F2
             state.multi[track].volume = v;
             emit multiView->trackVolumeChanged (track, true);
             multiChanged();
@@ -469,8 +470,10 @@ void MainWindow::connectMulti()
     connect (multiView, &MultiView::trackMoved, this, [this] (int from, int to) { moveMultiTrack (from, to); });   // V6l
     connect (multiView, &MultiView::trackMuteSoloChanged, this, [this] { refreshMuteSolo(); });   // V6i : temoin, solo commun
     // V6g : fader de volume d'une piste, et vumetres envoyes par le moteur
-    connect (multiView, &MultiView::trackVolumeChanged, this, [this] (int track, bool)
+    connect (multiView, &MultiView::trackVolumeChanged, this, [this] (int track, bool done)
     {
+        if (done)                                    // F2 : Cmd+Z
+            mixEnd (tr ("Volume"));
         if (track < 0 || track >= state.multi.size())
             return;
         syncMultiTimeline();                         // le moteur recoit le volume (/clip/track)
@@ -478,8 +481,10 @@ void MainWindow::connectMulti()
         if (maschine)
             maschine->updateScreens();
     });
-    connect (multiView, &MultiView::trackPanChanged, this, [this] (int track, bool)   // lot 3 (08/12)
+    connect (multiView, &MultiView::trackPanChanged, this, [this] (int track, bool done)   // lot 3 (08/12)
     {
+        if (done)
+            mixEnd (tr ("Pan"));
         if (track < 0 || track >= state.multi.size())
             return;
         syncMultiTimeline();                         // le moteur recoit le pan (/clip/track)

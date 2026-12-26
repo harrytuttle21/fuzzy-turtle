@@ -2809,6 +2809,12 @@ void MainWindow::buildViewMenu (QMenu* menu)
     menu->addSeparator();
     auto* mixerAction = menu->addAction (tr ("Mixer"), this, [this] { showLeftTab (0); });
     mixerAction->setShortcut (QKeySequence ("Ctrl+M"));
+    menu->addAction (tr ("Mix Sounds"), this, [this]        // F2 : manquait (seulement dans Go to Tab : Cmd+Option+5)
+    {
+        soundMixDock->show();
+        soundMixDock->raise();
+        QTimer::singleShot (0, this, [this] { refreshMaschine(); });
+    });
     auto* patternAction = menu->addAction (tr ("Patterns"), this, [this] { showLeftTab (1); });
     patternAction->setShortcut (QKeySequence ("Ctrl+P"));
     auto* scenesAction = menu->addAction (tr ("Scenes"), this, [this] { showLeftTab (6); });

@@ -150,6 +150,12 @@ void SongView::audioPress (QMouseEvent* e)
     audioTrack = t;
     audioClip = i;
     const Clip& c = state.multi[t].clips[i];
+    if (int ft = -1, fi = -1; (fadeSide = audioFadeAt (p, ft, fi)) >= 0)   // F2 : une poignee du haut : le fondu
+    {
+        audioClipFades (t, i, fadeInNow, fadeOutNow);
+        drag = Drag::AudioFade;
+        return;
+    }
     const QRectF r = audioClipRect (t, i);
     audioStart = c.start;
     audioIn = c.fileIn;
@@ -173,6 +179,16 @@ void SongView::audioDrag (QMouseEvent* e)
     const Clip& c = state.multi[audioTrack].clips[audioClip];
     const bool free = e->modifiers() & Qt::ControlModifier;   // Cmd tenu : sans aimantation
     const auto place = [&] (double s) { return free ? std::max (0.0, s) : snapSec (s); };
+    if (drag == Drag::AudioFade)                     // F2 : libre, comme dans Multi Audio ; l'autre fondu reste
+    {
+        const double len = std::max (kMinKeep, c.shown()), at = secOfX (p.x());
+        if (fadeSide == 0)
+            fadeInNow = std::clamp (at - c.start, 0.0, len - fadeOutNow);
+        else
+            fadeOutNow = std::clamp (c.start + len - at, 0.0, len - fadeInNow);
+        update();
+        return;
+    }
     if (drag == Drag::AudioPending && (p - pressPos).manhattanLength() >= 5)
         drag = Drag::AudioMove;
     if (drag == Drag::AudioMove)
@@ -223,6 +239,8 @@ void SongView::audioRelease()
                 audioClip = state.multi[to].clips.size() - 1;
             }
         }
+        else if (was == Drag::AudioFade && (std::abs (fadeInNow - c.fadeIn) > 1e-9 || std::abs (fadeOutNow - c.fadeOut) > 1e-9))
+            emit audioFades (from, index, fadeInNow, fadeOutNow);
         else if (was == Drag::AudioTrim && (std::abs (audioStart - c.start) > 1e-9 || std::abs (audioKeep - c.shown()) > 1e-9))
             emit audioTrimmed (from, index, audioStart, audioIn, audioKeep);
     }
@@ -235,7 +253,9 @@ void SongView::audioHover (const QPointF& p)
     Qt::CursorShape shape = (p.x() < labelW && audioLaneAt (p.y()) < 0) || audioOptionAt (p) >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor;
     if (const int k = audioLaneAt (p.y()); p.x() < labelW && k >= 0 && audioSplit())   // F1
         shape = audioHeightAt (p) >= 0 ? Qt::SizeVerCursor : audioHeader (k).partAt (p) == audio::TrackHeader::None ? Qt::OpenHandCursor : Qt::ArrowCursor;
-    if (audioClipAt (p, t, i))
+    if (audioFadeAt (p, t, i) >= 0)                  // F2
+        shape = Qt::SizeHorCursor;
+    else if (audioClipAt (p, t, i))
     {
         const QRectF r = audioClipRect (t, i);
         shape = r.width() >= 3 * kEdge && (p.x() <= r.left() + kEdge || p.x() >= r.right() - kEdge) ? Qt::SizeHorCursor : Qt::OpenHandCursor;
@@ -295,7 +315,7 @@ QString SongView::audioTip (const QPointF& p) const
     if (audioClipAt (p, t, i))
     {
         const Clip& c = state.multi[t].clips[i];
-        return tr ("<b>%1</b><br>Starts at %2<br>%3 s<br>Drag: move it (Cmd: free). Edges: shorten it. Double-click: Multi Audio")
+        return tr ("<b>%1</b><br>Starts at %2<br>%3 s<br>Drag: move it (Cmd: free). Edges: shorten it. White squares: fade in, fade out. Double-click: Multi Audio")
             .arg (QFileInfo (c.file).fileName().toHtmlEscaped(), placeText (c.start).toHtmlEscaped()).arg (c.shown(), 0, 'f', 2);
     }
     if (p.x() < labelW && audioLaneAt (p.y()) < 0)
@@ -395,13 +415,31 @@ void SongView::paintAudioClip (QPainter& p, int track, int index)
     p.drawRoundedRect (r, 4, 4);
     const bool named = r.height() >= 34 && r.width() >= 24;
     const double mid = r.center().y() + (named ? 5 : 0), half = (r.height() - (named ? 18 : 6)) / 2;
-    const double pxPerSec = barPx / seq::kRowsPerBar / rowSeconds();
-    const double shown = trimming ? audioKeep : c.shown(), fileIn = trimming ? audioIn : c.fileIn;
+    const double perSec = pxPerSec();
+    const double fileIn = trimming ? audioIn : c.fileIn;
     p.setPen (heard ? kWaves : kMutedWave);
-    for (double x = std::ceil (std::max (r.left() + 1, (double) labelW)) + 0.5; x < std::min (r.right() - 1, (double) width()); x += 1)
+    const double x1 = std::min ({ r.right() - 1, (double) width(), dirty.right() + 2 });   // F2 : seulement ce qui est a redessiner
+    for (double x = std::ceil (std::max ({ r.left() + 1, (double) labelW, dirty.left() - 2 })) + 0.5; x < x1; x += 1)
     {
-        const double h = std::max (0.5, audioPeak (c, (x - 0.5 - r.left()) / pxPerSec, shown, fileIn, 1 / pxPerSec) * half);
+        const double at = fileIn + (x - 0.5 - r.left()) / perSec, h = std::max (0.5, audio::level (c, at, at + 1 / perSec) * half);
         p.drawLine (QPointF (x, mid - h), QPointF (x, mid + h));
+    }
+    double fi = 0, fo = 0;                           // F2 : les fondus, dessines comme dans Multi Audio
+    audioClipFades (track, index, fi, fo);
+    audio::paintFades (p, r, fi * perSec, fo * perSec);
+    audio::paintFadeHandles (p, r, fi * perSec, fo * perSec);
+    if (sel && drag == Drag::AudioFade)
+    {
+        const QRectF h = audio::fadeHandle (r, fi * perSec, fo * perSec, fadeSide);
+        QFont small = font();
+        small.setPixelSize (11);
+        p.setFont (small);
+        const QString text = tr ("%1 s").arg (fadeSide == 0 ? fi : fo, 0, 'f', 2);
+        const double w = p.fontMetrics().horizontalAdvance (text) + 8;
+        const QRectF box (fadeSide == 0 ? h.right() + 4 : h.left() - 4 - w, r.top() + 1, w, 15);
+        p.fillRect (box, QColor (255, 255, 255));
+        p.setPen (QColor (15, 15, 18));
+        p.drawText (box, Qt::AlignCenter, text);
     }
     if (named)                                       // le nom reste visible quand le debut du bloc est sorti a gauche
     {
@@ -409,9 +447,10 @@ void SongView::paintAudioClip (QPainter& p, int track, int index)
         f.setPixelSize (10);
         p.setFont (f);
         p.setPen (QColor (235, 240, 248));
-        const double x0 = std::max (r.left(), (double) labelW) + 6;
-        p.drawText (QRectF (x0, r.top() + 1, std::max (0.0, r.right() - 4 - x0), 13), Qt::AlignVCenter | Qt::AlignLeft,
-                    p.fontMetrics().elidedText (QFileInfo (c.file).completeBaseName(), Qt::ElideRight, (int) std::max (0.0, r.right() - 4 - x0)));
+        const double x0 = std::max (r.left(), (double) labelW) + 12;   // F2 : apres la poignee
+        if (! (sel && drag == Drag::AudioFade))
+            p.drawText (QRectF (x0, r.top() + 1, std::max (0.0, r.right() - 12 - x0), 13), Qt::AlignVCenter | Qt::AlignLeft,
+                    p.fontMetrics().elidedText (QFileInfo (c.file).completeBaseName(), Qt::ElideRight, (int) std::max (0.0, r.right() - 12 - x0)));
     }
     p.setOpacity (1.0);
 }
@@ -437,7 +476,7 @@ void SongView::paintAudio (QPainter& p)
     {
         const double mid = top + kAudioRow / 2.0, half = kAudioRow / 2.0 - 5;
         const double onePx = rowSeconds() * seq::kRowsPerBar / barPx;
-        for (int x = labelW + 4; x < width(); ++x)
+        for (int x = std::max (labelW + 4, (int) dirty.left() - 2); x < std::min ((double) width(), dirty.right() + 2); ++x)
         {
             const double t = rowOfX (x) * rowSeconds();
             bool any = false;
@@ -465,6 +504,15 @@ void SongView::paintAudio (QPainter& p)
     if (audioPicked() && ! audioLane (audioTrack).isNull())   // le bloc choisi, ou tire, par-dessus
         paintAudioClip (p, audioTrack, audioClip);
     paintBeats (p, bars(), true);                    // S2b
+    if (const double x = audioHeadX(); x >= labelW)  // F2 : bleu clair ; l'orange est la tete du morceau
+    {
+        p.setPen (QPen (QColor (120, 210, 255), 2));
+        p.drawLine (QPointF (x, top + (audioSplit() ? kAudioHead : 0)), QPointF (x, lanesTop()));
+        p.setPen (Qt::NoPen);
+        p.setBrush (QColor (120, 210, 255));
+        const double y = top + (audioSplit() ? kAudioHead : 0);
+        p.drawPolygon (QPolygonF ({ QPointF (x - 5, y), QPointF (x + 5, y), QPointF (x, y + 6) }));
+    }
     if (audioSplit() && ! dropFiles)                 // F1
         paintAudioOptions (p);
     if (! audioSplit() && audioFollows && ! audioFollows() && ! dropFiles)   // Free run : il ne suit pas les boucles et les sauts de la Song
@@ -571,6 +619,78 @@ void SongView::paintTicks (QPainter& p, const QRectF& box, int startRow, int end
         const double h = std::max (1.5, full * t.velocity / 127.0);
         p.fillRect (QRectF (std::max (x, box.left()), box.bottom() - h, 1.5, h), color);
     }
+}
+
+// ------------------------------------------------------------ F2 : fondus, tete de lecture de l'audio
+
+void SongView::audioClipFades (int track, int index, double& in, double& out) const
+{
+    const Clip& c = state.multi[track].clips[index];
+    const bool mine = track == audioTrack && index == audioClip;
+    in = mine && drag == Drag::AudioFade ? fadeInNow : c.fadeIn;
+    out = mine && drag == Drag::AudioFade ? fadeOutNow : c.fadeOut;
+    const double len = std::max (kMinKeep, mine && drag == Drag::AudioTrim ? audioKeep : c.shown());
+    out = std::clamp (out, 0.0, len);
+    in = std::clamp (in, 0.0, len - out);
+}
+
+int SongView::audioFadeAt (const QPointF& p, int& track, int& index) const
+{
+    int t = -1, i = -1;
+    if (! audioClipAt (p, t, i))
+        return -1;
+    const QRectF r = audioClipRect (t, i);
+    if (r.width() < 24)
+        return -1;
+    double in = 0, out = 0;
+    audioClipFades (t, i, in, out);
+    int best = -1;
+    double bestDist = 1e9;
+    for (int side = 0; side < 2; ++side)
+    {
+        const QRectF h = audio::fadeHandle (r, in * pxPerSec(), out * pxPerSec(), side);
+        if (const double d = std::abs (h.center().x() - p.x()); h.adjusted (-3, -3, 3, 3).contains (p) && d < bestDist)
+        {
+            best = side;
+            bestDist = d;
+        }
+    }
+    if (best >= 0)
+    {
+        track = t;
+        index = i;
+    }
+    return best;
+}
+
+bool SongView::audioAlone() const                    // l'audio va son chemin : PLAY SONG eteint, Free run, ou pas de morceau
+{
+    return ! sequencer.songMode() || sequencer.song().empty() || (audioFollows && ! audioFollows());
+}
+
+double SongView::audioHeadX() const
+{
+    if (! audioShown() || ! audioSeconds || ! audioAlone())
+        return -1;
+    const double at = audioSeconds();
+    if (at <= 0 && ! (isPlaying && isPlaying()))     // a l'arret, au debut : rien
+        return -1;
+    const double x = xOfSec (at);
+    return x >= labelW && x <= width() ? x : -1;
+}
+
+void SongView::refreshAudioHead()
+{
+    if (! isVisible() || columns)
+        return;
+    const double x = audioHeadX();
+    if (std::abs (x - lastHeadX) < 0.5)
+        return;
+    const int top = kRulerH + songH(), h = (int) audioH();
+    for (const double at : { lastHeadX, x })         // deux fines bandes : l'ancienne place et la nouvelle
+        if (at >= 0)
+            update (QRect ((int) at - 7, top, 15, h));
+    lastHeadX = x;
 }
 
 // ------------------------------------------------------------ F1 : en-tete des pistes, bande d'options
@@ -722,7 +842,7 @@ bool SongView::audioLabelWheel (QWheelEvent* e)      // Cmd + molette sur un fad
     const QPointF p = e->position();
     const int t = inAudio (p) && p.x() < labelW && audioSplit() ? audioLaneAt (p.y()) : -1;
     const int d = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
-    if (t < 0 || d == 0 || audioHeader (t).partAt (p) != audio::TrackHeader::Fader)
+    if (t < 0 || d == 0 || unstuck (p) != p || audioHeader (t).partAt (p) != audio::TrackHeader::Fader)
         return false;
     emit audioVolume (t, std::clamp (state.multi[t].volume + (d > 0 ? 1 : -1) * std::max (1, std::abs (d) / 120), 0, 127), true);
     return true;

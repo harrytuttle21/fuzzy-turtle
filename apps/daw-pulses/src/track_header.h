@@ -41,6 +41,11 @@ private:
 QString volumeText (int volume);                     // « 85 (-1.4 dB) »
 QString panText (int pan);                           // « C », « L20 », « R63 »
 
+// F2 : fondus d'un bloc audio, les memes dans les deux vues. in, out : largeur de chaque fondu, en points
+QRectF fadeHandle (const QRectF& block, double in, double out, int side);      // la poignee : 0 ouverture, 1 fermeture
+void paintFades (QPainter& g, const QRectF& block, double in, double out);     // la zone attenuee, et la courbe
+void paintFadeHandles (QPainter& g, const QRectF& block, double in, double out);
+
 // Vumetres des 16 pistes : ils montent d'un coup, redescendent doucement ; la crete tient un instant
 struct Meters
 {

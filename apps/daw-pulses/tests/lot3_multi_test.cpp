@@ -86,7 +86,7 @@ FT_TEST_MAIN ("lot3_multi_test", {
     ft::check (w->state.multi[1].pan == 64, "l'autre piste ne bouge pas");
     const double sent = lastPan (fake, 0);
     ft::check (std::abs (sent - (0.5 + 20 / 126.0)) < 0.002, QString ("moteur : pan %1").arg (sent));
-    ft::check (w->undoStack.size() == undoBefore, "pas d'annulation (comme le volume)");
+    ft::check (w->undoStack.size() == undoBefore + 1, "F2 : une etape d'annulation (avant : aucune)");
 
     mouse (v, QEvent::MouseButtonPress, c, Qt::LeftButton, Qt::LeftButton);
     mouse (v, QEvent::MouseMove, c + QPointF (0, 200), Qt::NoButton, Qt::LeftButton);

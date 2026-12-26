@@ -2,6 +2,7 @@
 #include "track_header.h"
 
 #include <QDateTime>
+#include <QPainterPath>
 
 #include <algorithm>
 #include <cmath>
@@ -147,6 +148,72 @@ QString panText (int pan)
 {
     const int d = pan - 64;
     return d == 0 ? QString ("C") : d < 0 ? QString ("L%1").arg (-d) : QString ("R%1").arg (d);
+}
+
+QRectF fadeHandle (const QRectF& r, double fadeIn, double fadeOut, int side)
+{
+    const auto place = [&r] (double x)               // une poignee de 8 px, gardee dans le bloc
+    {
+        QRectF h (x - 4, r.top() + 1, 8, 8);
+        if (h.left() < r.left() + 1)
+            h.moveLeft (r.left() + 1);
+        if (h.right() > r.right() - 1)
+            h.moveRight (r.right() - 1);
+        return h;
+    };
+    const double xIn = r.left() + fadeIn, xOut = r.right() - fadeOut;
+    const QRectF in = place (xIn), out = place (xOut);
+    if (out.left() - in.right() >= 2)
+        return side == 0 ? in : out;
+    // V6w : les 2 poignees se touchent (fondus qui remplissent le bloc) : cote a cote, debut a
+    // gauche du point de rencontre, fin a droite (avant : l'une sur l'autre, seul le debut se prenait)
+    const double left = std::clamp ((xIn + xOut) / 2 - 10, r.left() + 1, std::max (r.left() + 1, r.right() - 21));
+    return QRectF (side == 0 ? left : left + 12, r.top() + 1, 8, 8);   // 4 px entre les deux
+}
+
+void paintFades (QPainter& g, const QRectF& r, double fadeIn, double fadeOut)
+{
+    for (int side = 0; side < 2; ++side)
+    {
+        const double w = side == 0 ? fadeIn : fadeOut;
+        if (w < 1)
+            continue;
+        QPainterPath shade, curve;
+        const int n = std::max (8, (int) std::min (w, 200.0));
+        for (int k = 0; k <= n; ++k)
+        {
+            const double u = (double) k / n;                 // 0 = silence, 1 = plein
+            const double gain = std::sin (1.5707963267948966 * u);   // pi / 2;
+            const double x = side == 0 ? r.left() + u * w : r.right() - u * w;
+            const QPointF pt (x, r.bottom() - gain * (r.height() - 2));
+            if (k == 0)
+                curve.moveTo (pt);
+            else
+                curve.lineTo (pt);
+        }
+        shade = curve;
+        shade.lineTo (side == 0 ? r.left() + w : r.right() - w, r.top());
+        shade.lineTo (side == 0 ? r.left() : r.right(), r.top());
+        shade.closeSubpath();
+        g.setPen (Qt::NoPen);
+        g.setBrush (QColor (0, 0, 0, 95));
+        g.drawPath (shade);
+        g.setBrush (Qt::NoBrush);
+        g.setPen (QPen (QColor (255, 255, 255, 190), 1.2));
+        g.drawPath (curve);
+    }
+}
+
+void paintFadeHandles (QPainter& g, const QRectF& r, double fadeIn, double fadeOut)
+{
+    if (r.width() < 24)
+        return;
+    for (int side = 0; side < 2; ++side)
+    {
+        g.setPen (QColor (30, 40, 55));
+        g.setBrush (QColor (240, 242, 248));
+        g.drawRect (fadeHandle (r, fadeIn, fadeOut, side));
+    }
 }
 
 void Meters::set (const std::vector<float>& peaks)

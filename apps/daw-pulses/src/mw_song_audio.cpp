@@ -11,6 +11,7 @@
 #include <QActionGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDateTime>
 #include <QDockWidget>
 #include <QMenu>
 #include <QSettings>
@@ -36,6 +37,37 @@ void MainWindow::setAudioSnap (int mode)
         const QSignalBlocker block (multiSnap);
         multiSnap->setCurrentIndex (multiSnap->findData (mode));
     }
+}
+
+void MainWindow::mixBegin (int track)
+{
+    if (mixBefore.track < 0 && track >= 0 && track < state.multi.size())
+        mixBefore = { track, state.multi[track].volume, state.multi[track].pan };
+}
+
+void MainWindow::mixEnd (const QString& what)
+{
+    const auto was = std::exchange (mixBefore, {});
+    if (was.track < 0 || was.track >= state.multi.size())
+        return;
+    const auto& t = state.multi[was.track];
+    if (t.volume == was.volume && t.pan == was.pan)
+        return;
+    const QString key = QString ("%1 %2").arg (what).arg (was.track);
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    const bool same = key == mixLast && now - mixLastMs < 1000;
+    mixLast = key;
+    mixLastMs = now;
+    std::lock_guard<std::mutex> lk (undoLock);
+    if (same && ! undoStack.empty() && undoStack.back().mix.track == was.track)
+        return;
+    UndoStep step;
+    step.mix = was;
+    step.label = tr ("%1 of %2").arg (what, t.name);
+    undoStack.push_back (std::move (step));
+    if (undoStack.size() > 100)
+        undoStack.erase (undoStack.begin());
+    redoStack.clear();
 }
 
 // S2b : appele quand un bloc est charge, et avec syncClips (apres un Undo, par exemple). Le meme fichier n'est lu qu'une fois
@@ -110,10 +142,29 @@ void MainWindow::connectSongAudio()
     songView->trackFxName = [this] (int track, int slot) { return multiView->trackFxName (track, slot); };
     songView->trackFxState = [this] (int track) { return multiView->trackFxState (track); };
     connect (engine, &EngineLink::multiMeters, songView, &SongView::setMeters);
+    songView->audioSeconds = [this] { return multiView->playheadSeconds(); };   // F2
+    connect (multiView, &MultiView::mixStarting, this, [this] (int track) { mixBegin (track); });
+    connect (songView, &SongView::audioFades, this, [this] (int track, int index, double in, double out)
+    {
+        emit multiView->clipFadesChanged (track, index, in, out);
+        emit multiView->changed();
+    });
+    connect (songView, &SongView::audioCursorAt, this, [this] (double seconds)   // a l'arret seulement : pas de saut en plein concert
+    {
+        if (transport->playing())
+        {
+            toast ("AUDIO CURSOR: STOP FIRST");
+            return;
+        }
+        transport->setMultiSeconds (seconds);
+        toast ("AUDIO CURSOR " + songView->placeText (seconds).toUpper());
+        multiChanged();
+    });
     connect (songView, &SongView::audioVolume, this, [this] (int track, int volume, bool done)
     {
         if (track < 0 || track >= state.multi.size() || (! done && state.multi[track].volume == volume))
             return;
+        mixBegin (track);                            // F2
         state.multi[track].volume = std::clamp (volume, 0, 127);
         emit multiView->trackVolumeChanged (track, done);
         if (done)
@@ -124,6 +175,7 @@ void MainWindow::connectSongAudio()
     {
         if (track < 0 || track >= state.multi.size() || (! done && state.multi[track].pan == pan))
             return;
+        mixBegin (track);
         state.multi[track].pan = std::clamp (pan, 0, 127);
         emit multiView->trackPanChanged (track, done);
         if (done)
