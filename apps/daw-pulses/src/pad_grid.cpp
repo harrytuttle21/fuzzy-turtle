@@ -19,6 +19,8 @@
 
 PadGrid::PadGrid (QWidget* parent) : QWidget (parent)
 {
+    litTimer.setInterval (30);                       // S1
+    connect (&litTimer, &QTimer::timeout, this, [this] { litTick(); });
     setMinimumSize (220, 220);
     setAcceptDrops (true);                           // fichiers audio glisses depuis le Finder
     setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -67,6 +69,60 @@ void PadGrid::flash (int pad, bool isDown)
     }
 }
 
+void PadGrid::light (int pad, int ms)
+{
+    if (pad < 1 || pad > 16)
+        return;
+    if (! litClock.isValid())
+        litClock.start();
+    auto& until = litUntil[(size_t) pad - 1];
+    const bool was = until > 0;
+    until = std::max<qint64> (1, litClock.elapsed() + std::max (90, ms));   // la derniere note du son compte
+    if (! was)
+        update (padRect (pad).toAlignedRect().adjusted (-2, -2, 2, 2));
+    if (! litTimer.isActive())
+        litTimer.start();
+}
+
+void PadGrid::lightsOff()
+{
+    litTimer.stop();
+    if (std::any_of (litUntil.begin(), litUntil.end(), [] (qint64 t) { return t > 0; }))
+        update();
+    litUntil.fill (0);
+}
+
+void PadGrid::litTick()
+{
+    const qint64 now = litClock.elapsed();
+    bool any = false;
+    for (int pad = 1; pad <= 16; ++pad)
+        if (auto& until = litUntil[(size_t) pad - 1]; until > 0 && now >= until)
+        {
+            until = 0;
+            update (padRect (pad).toAlignedRect().adjusted (-2, -2, 2, 2));
+        }
+        else
+            any = any || until > 0;
+    if (! any)
+        litTimer.stop();
+}
+
+QColor PadGrid::fillOf (int pad) const
+{
+    const size_t i = (size_t) pad - 1;
+    const QColor base = padColors[i].isValid() ? padColors[i] : color;   // V6y13
+    if (down[i])
+        return base;
+    if (litUntil[i] > 0)                             // S1 : joue par le pattern
+        return base.darker (155);
+    if (empty[i])
+        return QColor (22, 22, 26);                  // son vide : presque noir
+    if (tags[i] == 'M' || tags[i] == 'm')
+        return QColor (34, 34, 38);                  // son coupe : gris
+    return base.darker (pad == selected ? 260 : 420);
+}
+
 QFont PadGrid::mainFont() const
 {
     const double cell = std::min (padRect (1).width(), padRect (1).height() * 1.2);
@@ -107,7 +163,7 @@ QRectF PadGrid::soloMuteRect (int pad) const
     return { r.right() - 7 - msW, r.bottom() - 4 - fm.height(), msW, fm.height() };
 }
 
-void PadGrid::paintEvent (QPaintEvent*)
+void PadGrid::paintEvent (QPaintEvent* e)
 {
     QPainter g (this);
     g.setRenderHint (QPainter::Antialiasing);
@@ -118,22 +174,21 @@ void PadGrid::paintEvent (QPaintEvent*)
     if (list)                                        // L1
     {
         for (int pad = 1; pad <= 16; ++pad)
-            paintRow (g, pad);
+            if (e->region().intersects (padRect (pad).toAlignedRect().adjusted (-2, -2, 2, 2)))
+                paintRow (g, pad);
         return;
     }
     for (int pad = 1; pad <= 16; ++pad)
     {
         const QRectF r = padRect (pad);
+        if (! e->region().intersects (r.toAlignedRect().adjusted (-2, -2, 2, 2)))   // S1 : un pad s'allume : lui seul est redessine
+            continue;
         const bool hit = down[(size_t) pad - 1];
         const QColor& own = padColors[(size_t) pad - 1];  // V6y13
         const QColor base = own.isValid() ? own : color;
         const char tag = tags[(size_t) pad - 1];          // 'M' coupe, 'S' solo, 'm' hors solo
         const bool silent = tag == 'M' || tag == 'm';
-        QColor fill = hit ? base : base.darker (pad == selected ? 260 : 420);
-        if (silent && ! hit)
-            fill = QColor (34, 34, 38);                   // son coupe : gris
-        if (empty[(size_t) pad - 1] && ! hit)
-            fill = QColor (22, 22, 26);                   // son vide : presque noir
+        const QColor fill = fillOf (pad);
         g.setPen (pad == dropPad ? QPen (Qt::white, 2, Qt::DashLine)
                   : pad == selected ? QPen (Qt::white, 2) : QPen (base.darker (200), 1));
         g.setBrush (fill);
@@ -240,7 +295,7 @@ void PadGrid::paintRow (QPainter& g, int pad) const
     const bool hit = down[i];
     const QColor base = padColors[i].isValid() ? padColors[i] : color;
     const bool silent = tags[i] == 'M' || tags[i] == 'm';
-    const QColor fill = hit ? base : empty[i] ? QColor (22, 22, 26) : silent ? QColor (34, 34, 38) : base.darker (pad == selected ? 260 : 420);
+    const QColor fill = fillOf (pad);
     g.setPen (pad == dropPad ? QPen (Qt::white, 2, Qt::DashLine) : pad == selected ? QPen (Qt::white, 2) : QPen (base.darker (200), 1));
     g.setBrush (fill);
     g.drawRoundedRect (r, 4, 4);

@@ -4,6 +4,7 @@
 #include <QColor>
 #include <QElapsedTimer>
 #include <QSet>
+#include <QTimer>
 #include <QWidget>
 
 #include <array>
@@ -34,7 +35,7 @@ public:
     void setLoops (const std::array<char, 16>& l) { if (l != loops) { loops = l; update(); } }
     void setBlink (bool on) { blink = on; update(); }
     void setMarks (int pad, const QString& text) { marks[(size_t) pad - 1] = text; update(); }   // LINK / CUT
-    void setGroup (int g) { group = g; }             // groupe affiche (pour glisser un son)
+    void setGroup (int g) { if (g != group) lightsOff(); group = g; }   // groupe affiche (pour glisser un son)
     // Plusieurs pads choisis : Shift + clic = ligne / colonne / rectangle depuis le dernier pad,
     // Cmd (Ctrl) + clic = ajouter / retirer un pad. Un clic simple efface la selection.
     QList<int> selection() const;
@@ -48,6 +49,10 @@ public:
     void setSelected (int pad) { selected = pad; update(); }
     void setLabel (int pad, const QString& text) { labels[(size_t) pad - 1] = text; update(); }
     void flash (int pad, bool down);                 // pad frappe (souris ou Maschine)
+    // S1 (25/12, 2b) : une note du pattern allume son pad, plus doucement qu'une frappe, le temps de la note (90 ms au moins)
+    void light (int pad, int ms);
+    void lightsOff();
+    bool isLit (int pad) const { return litUntil[(size_t) pad - 1] > 0; }
 
     QSize sizeHint() const override { return { 420, 420 }; }
     QSize minimumSizeHint() const override { return { 220, 220 }; }   // texte encore lisible
@@ -111,6 +116,11 @@ private:
     int anchor = 0;                                  // depart d'une selection Shift + clic                                 // pad vise pendant un depot de fichiers
     std::array<QString, 16> labels;
     std::array<bool, 16> down {};
+    std::array<qint64, 16> litUntil {};              // S1 : allume jusque-la (ms de l'horloge) ; 0 : eteint
+    QElapsedTimer litClock;
+    QTimer litTimer;                                 // seulement tant qu'un pad est allume
+    void litTick();
+    QColor fillOf (int pad) const;                   // le fond d'un pad ou d'une ligne
     std::array<char, 16> tags {};
     std::array<bool, 16> arps {};
     std::array<QString, 16> shiftLabels {};          // V6s1g

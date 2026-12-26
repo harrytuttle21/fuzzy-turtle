@@ -140,13 +140,13 @@ void SongView::followPlayhead()
 
 std::vector<int> SongView::lanes() const
 {
-    // Les groupes A-H toujours (pour y mettre un pattern), plus ceux de A2-H2 qui jouent dans le morceau
+    // Les groupes qui jouent dans le morceau, et le groupe choisi (pour y mettre un pattern) ; A-H tous si on montre les vides
     std::vector<int> out;
     const auto song = sequencer.song();
     for (int g = 0; g < kGroups; ++g)
     {
         bool show = g < 8;
-        if (columns && ! showEmpty && ! song.empty())    // C5 : groupes vides caches, sauf le groupe choisi
+        if (! showEmpty && ! song.empty())           // C5 : groupes vides caches, sauf le groupe choisi ; S1 (1a) : la timeline aussi
             show = g == state.group;
         if (show || groupUsed (g))
             out.push_back (g);
@@ -458,10 +458,11 @@ void SongView::paintEvent (QPaintEvent*)
         p.drawLine (QPointF (x, kRulerH), QPointF (x, kRulerH + songH()));
     }
     p.restore();
+    paintEmptyRow (p, (int) groups.size());
     // Hauteur : toutes les lignes de groupes (la fenetre defile verticalement)
-    const int need = kRulerH + songH() + (int) groups.size() * laneH + 4;
+    const int need = kRulerH + songH() + (int) groups.size() * laneH + (emptyGroups() > 0 ? kEmptyH : 0) + 4;
     if (minimumHeight() != need)
-        QTimer::singleShot (0, this, [this, need] { setMinimumHeight (need); });
+        QTimer::singleShot (0, this, [this, need] { if (! columns) setMinimumHeight (need); });
     if (song.empty())
     {
         p.setPen (QColor (130, 130, 140));
@@ -517,9 +518,11 @@ void SongView::mousePressEvent (QMouseEvent* e)
     {
         const auto groups = lanes();
         const int lane = (int) ((pressPos.y() - kRulerH - songH()) / laneH);
-        if (columns && emptyGroups() > 0 && emptyRow ((int) groups.size()).contains (pressPos))
+        if (emptyGroups() > 0 && emptyRow ((int) groups.size()).contains (pressPos))
         {
-            showEmpty = ! showEmpty;                 // C5 : « + 3 empty groups »
+            showEmpty = ! showEmpty;                 // C5 : « + 3 empty groups » ; S1 : le meme choix pour les deux vues, garde
+            hoverLane = -1;
+            emit showEmptyChanged (showEmpty);
             update();
             return;
         }
@@ -611,9 +614,10 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
             setCursor (edgeNow >= 0 || onLabelEdge (pos) ? Qt::SizeHorCursor : lenNow >= 0 || more ? Qt::PointingHandCursor : Qt::ArrowCursor);
             return;
         }
+        const bool more = emptyGroups() > 0 && emptyRow ((int) groups.size()).contains (pos);
         const int i = entryAt (pos);
         const bool atEdge = i >= 0 && pos.y() >= kRulerH && pos.y() < kRulerH + songH() && std::abs (pos.x() - entryRect (i).right()) <= 6;
-        setCursor (atEdge || onLabelEdge (pos) ? Qt::SizeHorCursor : Qt::ArrowCursor);
+        setCursor (atEdge || onLabelEdge (pos) ? Qt::SizeHorCursor : more ? Qt::PointingHandCursor : Qt::ArrowCursor);
         return;
     }
     if (drag == Drag::Label)

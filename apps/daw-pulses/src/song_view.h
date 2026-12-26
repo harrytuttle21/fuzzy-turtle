@@ -31,6 +31,7 @@ public:
     void setBarWidth (int px) { barPx = std::clamp (px, 16, 320); update(); }   // curseurs Zoom H / V
     static constexpr int kLabelDefault = 160, kLabelMin = 110, kLabelMax = 360;
     void setLabelWidth (int px) { labelW = std::clamp (px, kLabelMin, kLabelMax); update(); }   // 22/12 : colonne des groupes
+    void setShowEmpty (bool on) { showEmpty = on; update(); }   // S1 : groupes vides montres (timeline et Columns)
     int labelWidth() const { return labelW; }
     void setLaneHeight (int px) { laneH = std::clamp (px, 16, 64); update(); }
     int barWidth() const { return (int) barPx; }
@@ -60,6 +61,7 @@ public:
 signals:
     void columnStretched (int entry, double width);  // C5 : bord d'une colonne tire (1 = largeur normale)
     void lengthClicked (int entry, const QPoint& globalPos);   // C5 : clic sur « x4 · 8 bars »
+    void showEmptyChanged (bool on);                 // S1
     void labelWidthChanged (int px);                 // bord lache, ou double-clic (largeur d'origine)
     void selectedChanged (int entry);
     void moveEntries (const QList<int>& entries, int before, bool copy);   // glisser des blocs (Option = copie)
@@ -125,6 +127,7 @@ private:
     bool groupUsed (int g) const;                    // un bloc du morceau le fait jouer
     int emptyGroups() const;                         // combien de groupes A-H sans pattern dans le morceau
     QRectF emptyRow (int lanesShown) const;
+    void paintEmptyRow (QPainter& p, int lanesShown);   // S1 : dans les deux vues
     void paintColumns (QPainter& p);
     void paintOverview (QPainter& p, const std::vector<int>& rows);
     void paintLabels (QPainter& p, const std::vector<int>& groups);

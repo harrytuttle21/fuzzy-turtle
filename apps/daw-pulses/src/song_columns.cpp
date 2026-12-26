@@ -125,6 +125,18 @@ QRectF SongView::emptyRow (int lanesShown) const
     return QRectF (0, kRulerH + songH() + lanesShown * laneH, labelW - 4, kEmptyH);
 }
 
+void SongView::paintEmptyRow (QPainter& p, int lanesShown)
+{
+    const int hidden = emptyGroups();                // groupes sans pattern dans ce morceau
+    if (hidden < 1)
+        return;
+    p.setFont (sized (font(), columns ? 12 : 11, false));
+    p.setPen (QColor (150, 150, 162));
+    const QRectF r = emptyRow (lanesShown).adjusted (8, 0, 0, 0);
+    p.drawText (r, Qt::AlignVCenter | Qt::AlignLeft,
+                elided (p, showEmpty ? tr ("Hide empty groups") : hidden == 1 ? tr ("+ 1 empty group") : tr ("+ %1 empty groups").arg (hidden), r.width()));
+}
+
 void SongView::fitRows (int lanesShown)
 {
     // Zoom V pas encore touche : tous les groupes visibles si possible (lignes de 24 a 40)
@@ -388,16 +400,8 @@ void SongView::paintColumns (QPainter& p)
     p.restore();
 
     paintLabels (p, groups);
-    const int hidden = emptyGroups();
-    if (hidden > 0)                                  // groupes sans pattern dans ce morceau
-    {
-        p.setFont (sized (font(), 12, false));
-        p.setPen (QColor (150, 150, 162));
-        const QRectF r = emptyRow ((int) groups.size()).adjusted (8, 0, 0, 0);
-        p.drawText (r, Qt::AlignVCenter | Qt::AlignLeft,
-                    elided (p, showEmpty ? tr ("Hide empty groups") : hidden == 1 ? tr ("+ 1 empty group") : tr ("+ %1 empty groups").arg (hidden), r.width()));
-    }
-    const int need = (int) bottom + (hidden > 0 ? kEmptyH : 0) + 4;
+    paintEmptyRow (p, (int) groups.size());
+    const int need = (int) bottom + (emptyGroups() > 0 ? kEmptyH : 0) + 4;
     if (minimumHeight() != need)
         QTimer::singleShot (0, this, [this, need] { if (columns) setMinimumHeight (need); });
     if (n == 0)

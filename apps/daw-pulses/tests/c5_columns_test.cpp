@@ -169,7 +169,7 @@ FT_TEST_MAIN ("c5_columns_test", {
     ft::section ("4. Timeline et Columns");
     w->songTimelineBtn->click();
     ft::wait (60);
-    ft::check (! v->columnsOn() && v->barWidth() == 64 && v->laneHeight() == 24 && widths().value (1) == 512 && v->lanes().size() == 8, "Timeline comme avant");
+    ft::check (! v->columnsOn() && v->barWidth() == 64 && v->laneHeight() == 24 && widths().value (1) == 512 && v->lanes().size() < 8, "Timeline comme avant (S1 : groupes vides caches aussi)");
     w->grab().save ("c5_timeline.png");
     ft::check (QSettings().value ("song/view").toString() == "timeline", "gardee pour la prochaine ouverture");
     w->songColumnsBtn->click();

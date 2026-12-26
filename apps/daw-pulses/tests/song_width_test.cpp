@@ -75,6 +75,7 @@ FT_TEST_MAIN ("song_width_test", {
     ft::check (v->cursor().shape() == Qt::ArrowCursor, "curseur normal sur le nom");
     mouse (v, QEvent::MouseButtonDblClick, { 107, 100 }, Qt::LeftButton);
     ft::check (v->labelWidth() == 160 && QSettings().value ("song/groupsWidth").toInt() == 160, "double-clic : 160");
+    v->setShowEmpty (true);                          // S1 : A a H
     w->state.group = 3;
     drag (v, { 100, 90 }, { 100, 90 });              // un clic sur un nom choisit toujours le groupe
     ft::check (w->state.group != 3, "clic sur le nom : le groupe est choisi");

@@ -106,7 +106,7 @@ QString MainWindow::howToText() const
         "<ul><li><b>Columns</b>: one column per block, all the same width, with the names in full. <b>Timeline</b>: the blocks at their real length. Both show the same song.</li>"
         "<li><b>Drag the right edge</b> of a column to widen it (only on the screen: its length does not change; kept in the project). <b>Double-click</b> the edge: normal width. <b>Zoom H</b>: all the columns.</li>"
         "<li><b>Click the length</b> (\u00D74 \u00B7 8 bars) to change it. Click a cell to choose its pattern.</li>"
-        "<li>Groups without a pattern in the song are hidden, except the chosen one: <b>+ 1 empty group</b>, under the names, shows them.</li>"
+        "<li>Groups without a pattern in the song are hidden, except the chosen one: <b>+ 1 empty group</b>, under the names, shows them. Same choice in the timeline and in Columns.</li>"
         "<li><b>Now / Next</b>: the band with the block that plays, the next one and the time. Stopped, it shows where PLAY will start.</li>"
         "<li><b>PLAY SONG off</b>: click a block, then Play: its scene plays in a loop. A click in the ruler only moves the cursor, used when PLAY SONG is on.</li></ul>"
 

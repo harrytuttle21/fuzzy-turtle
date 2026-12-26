@@ -921,6 +921,8 @@ QWidget* MainWindow::buildSong()
     if (const QByteArray sizes = QSettings().value ("song/listSplit").toByteArray(); ! sizes.isEmpty())
         songSplit->restoreState (sizes);
     connect (songSplit, &QSplitter::splitterMoved, this, [this] { QSettings().setValue ("song/listSplit", songSplit->saveState()); });
+    songView->setShowEmpty (QSettings().value ("song/showEmpty", false).toBool());   // S1
+    connect (songView, &SongView::showEmptyChanged, this, [] (bool on) { QSettings().setValue ("song/showEmpty", on); });
     songView->setLabelWidth (QSettings().value ("song/groupsWidth", SongView::kLabelDefault).toInt());
     connect (songView, &SongView::labelWidthChanged, this, [] (int px) { QSettings().setValue ("song/groupsWidth", px); });
     col->addWidget (songSplit, 1);

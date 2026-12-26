@@ -568,6 +568,8 @@ void MainWindow::connectTransport()
             d->notePlayedFor (std::max (10, gateMs));   // editeur de sample : curseur de lecture
         if (g == state.group && snd == state.sound)  // le son choisi : ses notes s'allument
             keyboardView->flash (note, gateMs);
+        if (g == state.group && ! padKeyboard && transport->playing() && ! pads->visibleRegion().isEmpty())
+            pads->light (snd, gateMs);               // S1 : Pad mode : un pad = un son
     });
     connect (transport, &Transport::row, this, [this] (int r)
     {
@@ -601,6 +603,8 @@ void MainWindow::connectTransport()
     });
     connect (transport, &Transport::playingChanged, this, [this] (bool on)
     {
+        if (! on)
+            pads->lightsOff();                       // S1
         if (on)
         {
             pageSeen = { -1, -1 };                   // C3 : Play : la page de ce qui joue
