@@ -132,6 +132,7 @@ void MainWindow::syncOutputs (bool all)
     for (int b = 0; b < session::State::kBuses; ++b)   // BUS1
         send (4, b, state.busOut[(size_t) b]);
     syncBuses (all);
+    syncAllMute (all && state.allMute);              // Mute general : un moteur neuf joue
 }
 
 void MainWindow::connectOutputs()
@@ -158,8 +159,9 @@ void MainWindow::connectOutputs()
         return own < 0 ? std::pair (QString ("OUT GRP"), 0) : text (own);
     };
     connect (soundMixer, &MixerView::outClicked, this, [this] (int strip, const QPoint& at) { outputMenu (0, state.group * 16 + strip, at); });
+    connect (mixer, &MixerView::allMuteClicked, this, [this] { setAllMute (! state.allMute); });
     connectBuses();                                  // BUS1
-    connect (engine, &EngineLink::stopped, this, [this] { sentOutputs.clear(); });   // un moteur relance ne connait plus rien
+    connect (engine, &EngineLink::stopped, this, [this] { sentOutputs.clear(); sentAllMute = { false, false }; });   // un moteur relance ne connait plus rien
     connect (engine, &EngineLink::stateChanged, this, [this, known = QStringList()] () mutable
     {
         if (known != engine->state().channels)       // autre carte : 3-4 existent, ou plus

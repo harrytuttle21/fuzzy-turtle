@@ -242,8 +242,8 @@ QRectF MixerView::buttonRect (int strip, int which) const
     const QRectF m = meterRect (strip);
     const double w = stripW();
     const double bw = std::min (22.0, (w - (soundsMode ? 14.0 : 6.0)) / 3.0), y = m.bottom() + 6;
-    if (isMaster (strip))                                   // master : le bouton FX seul, centre
-        return { m.center().x() - bw / 2, y, bw, 18.0 };
+    if (isMaster (strip))                                   // master : M (Mute general) et FX, centres
+        return { m.center().x() + (which == 2 ? 1 : -1 - bw), y, bw, 18.0 };
     const double left = m.center().x() - (3 * bw + 4) / 2;
     return { left + which * (bw + 2), y, bw, 18.0 };
 }
@@ -350,6 +350,8 @@ bool MixerView::event (QEvent* e)
         const auto db = [] (int v) { return v <= 0 ? QString ("off") : QString ("%1 (%2%3 dB)").arg (v).arg (v > 100 ? "+" : "").arg (20.0 * std::log10 (v / 100.0), 0, 'f', 1); };
         if (sendAt (h->pos(), s, b))
             tip = tr ("Group %1 to %2: %3<br>Drag up: more effect. Double-click: off").arg (groupName (groupOf (s)), busText (b).toHtmlEscaped(), db (st.groupSend[(size_t) groupOf (s)][(size_t) b]));
+        else if (buttonRect (8, 0).contains (h->pos()))
+            tip = tr ("Mute everything (same as MUTE, at the top): no sound on any output, playback goes on");
         else if (busesRect().contains (h->pos()))
             tip = tr ("Show or hide the 4 effect buses, and what each group sends to them (they keep playing)");
         else if (const int at = stripAt (h->pos().x()); busOf (at) >= 0 && h->pos().y() < 20)
@@ -402,7 +404,7 @@ void MixerView::paintEvent (QPaintEvent*)
         const bool own = grp >= 0 || bus >= 0;              // BUS1 : tout sauf le master
         // Sounds : son s + 1 du groupe choisi (muet si coupe, hors solo, ou groupe coupe)
         const bool silent = soundsMode ? ! st.audible (st.group, s + 1) : bus >= 0 ? ! st.busAudible (bus) : grp >= 0 && (! st.groupAudible (grp) || st.anyBusSolo());
-        const QColor color = ! own ? kAccent : silent ? QColor (90, 90, 98) : bus >= 0 ? QColor (110, 190, 235) : groupColor (soundsMode ? st.group.load() : grp);
+        const QColor color = ! own ? kAccent : silent ? QColor (90, 90, 98) : bus >= 0 ? session::busColor (bus) : groupColor (soundsMode ? st.group.load() : grp);
         const QRectF r = meterRect (s);
         // Nom au-dessus, centre
         const double nameW = soundsMode ? width() / 16.0 - 4 : std::min (showBuses ? 88.0 : 68.0, stripW() - 4);
@@ -494,6 +496,16 @@ void MixerView::paintEvent (QPaintEvent*)
                 g.setPen (on ? (solo ? QColor (15, 15, 15) : QColor (232, 238, 248)) : QColor (150, 150, 158));
                 g.drawText (b, Qt::AlignCenter, solo ? "S" : "M");
             }
+        if (isMaster (s))                                    // Mute general
+        {
+            const QRectF b = buttonRect (s, 0);
+            const bool on = st.allMute;
+            g.setPen (on ? QColor (255, 112, 112) : QColor (60, 60, 70));
+            g.setBrush (on ? QColor (224, 48, 48) : QColor (22, 22, 27));
+            g.drawRoundedRect (b, 3, 3);
+            g.setPen (on ? QColor (255, 255, 255) : QColor (150, 150, 158));
+            g.drawText (b, Qt::AlignCenter, "M");
+        }
         // Bouton FX (V5d) : toute la chaine court-circuitee. Eteint et pale si la voie n'a aucun
         // effet. Rouge quand les effets sont coupes, comme le M d'un groupe muet.
         if (fxName && (own || ! soundsMode))
@@ -567,13 +579,13 @@ void MixerView::paintEvent (QPaintEvent*)
                 if (level > 0)
                 {
                     const double h = std::max (2.0, (c.height() - 2) * level / 127.0);
-                    g.fillRect (QRectF (c.left() + 1, c.bottom() - 1 - h, c.width() - 2, h), heard ? QColor (52, 128, 172) : QColor (70, 78, 86));
+                    g.fillRect (QRectF (c.left() + 1, c.bottom() - 1 - h, c.width() - 2, h), heard ? session::busColor (k).darker (k < 2 ? 185 : 135) : QColor (70, 78, 86));
                 }
                 QFont small = f;                             // BUS1a : le numero du bus en haut, ce qu'il recoit en bas
                 small.setPixelSize (12);
                 small.setBold (level > 0);
                 g.setFont (small);
-                g.setPen (level > 0 ? QColor (240, 246, 250) : QColor (130, 130, 142));
+                g.setPen (level > 0 ? QColor (240, 246, 250) : session::busColor (k).darker (k < 2 ? 180 : 130));
                 const bool value = level > 0 && c.width() >= 15;
                 g.drawText (value ? QRectF (c.left(), c.top() + 1, c.width(), 15) : c, Qt::AlignCenter, QString::number (k + 1));
                 if (value)
@@ -738,6 +750,12 @@ void MixerView::mousePressEvent (QMouseEvent* e)
             soundClicked (s + 1);
         return;
     }
+    if (! soundsMode && buttonRect (8, 0).contains (e->position()))   // Mute general
+    {
+        if (e->button() == Qt::LeftButton)
+            emit allMuteClicked();
+        return;
+    }
     for (int strip = 0; strip < total(); ++strip)        // M / S : couper, solo
         for (const bool solo : { false, true })
             if (! isMaster (strip) && buttonRect (strip, solo ? 1 : 0).contains (e->position()))
@@ -834,6 +852,11 @@ void MixerView::mouseDoubleClickEvent (QMouseEvent* e)
         sendStrip = -1;
         setSend (s, b, 0);
         busDone (tr ("Send of group %1").arg (groupName (groupOf (s))));
+        return;
+    }
+    if (! soundsMode && buttonRect (8, 0).contains (e->position()))   // Mute general : le 2e clic compte aussi
+    {
+        emit allMuteClicked();
         return;
     }
     if (busesRect().contains (e->position()))            // le 2e clic compte comme un clic

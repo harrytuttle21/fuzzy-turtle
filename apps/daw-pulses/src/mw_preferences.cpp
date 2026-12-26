@@ -852,6 +852,14 @@ QWidget* MainWindow::prefMidi()
     noEcho->setChecked (QSettings().value ("midi/noEcho", false).toBool());
     connect (noEcho, &QCheckBox::toggled, page, [sendLater] (bool on) { QSettings().setValue ("midi/noEcho", on); sendLater(); });
     form2->addRow (QString(), noEcho);
+    auto* muteOut = new QCheckBox (tr ("MUTE also stops external synths"));   // Mute general : 2a (depart), 2b si decoche
+    muteOut->setObjectName ("midiMuteAll");
+    muteOut->setToolTip (tr ("MUTE, next to PANIC: their sound does not go through this app, so their notes are stopped,\n"
+                             "and no new note is sent until you turn the sound back on. The clock goes on.\n"
+                             "Off: they keep playing while everything else is muted."));
+    muteOut->setChecked (QSettings().value ("midi/muteAll", true).toBool());
+    connect (muteOut, &QCheckBox::toggled, page, [this] (bool on) { QSettings().setValue ("midi/muteAll", on); syncAllMute(); });
+    form2->addRow (QString(), muteOut);
     auto* activity = new QLabel;
     activity->setObjectName ("hint");
     auto showActivity = [this, activity]

@@ -94,6 +94,13 @@ FT_TEST_MAIN ("bus1_test", {
 
     ft::check (m->sendRect (0, 0).height() == 32, "BUS1a : cases d'envoi deux fois plus hautes (32 points)");
 
+    {
+        bool ok = true;
+        for (int b = 1; b < 4; ++b)
+            ok &= session::busColor (b).lightness() + 15 < session::busColor (b - 1).lightness();
+        ft::check (ok, "bus : un degrade de bleu, du clair au soutenu");
+    }
+
     ft::section ("2. Les envois");
     fake.clear();
     int before = steps();
@@ -183,6 +190,7 @@ FT_TEST_MAIN ("bus1_test", {
     m->update();
     m->setBusLevels ({ 0.5f, 0.25f, 0.0f, 0.0f });
     ft::check (m->shown[17] > 0.2f && m->shown[18] > 0.1f && m->shown[19] == 0 && m->shown[16] == 0, "vumetres des bus");
+    m->setBusLevels ({ 0.5f, 0.4f, 0.45f, 0.35f });
     shot ("bus1-mixer.png", m);
     shot ("bus1-fenetre.png", w.get());
 

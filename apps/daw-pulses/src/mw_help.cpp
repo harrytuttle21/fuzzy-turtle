@@ -102,6 +102,12 @@ QString MainWindow::howToText() const
         "<li>On other outputs, the effects of the master do not apply; a sound sent there does not use the effects of its group either.</li>"
         "<li>If the audio device does not have these outputs, everything plays on Main. <b>Export Audio</b>: the mix has everything, except the metronome.</li></ul>"
 
+        "<h3>Mute everything (MUTE) or stop everything (PANIC)</h3>"
+        "<ul><li><b>MUTE</b>, at the top, or <b>M</b> under <b>MASTER</b> in the Mixer: no sound on any output, metronome included. The song goes on: click again, and the sound comes back at the right place.</li>"
+        "<li><b>PANIC</b>: cuts every sound and stops playback.</li>"
+        "<li><b>External MIDI synths</b>: MUTE stops their notes too. To let them play: <b>Settings &gt; MIDI</b>, turn off <b>MUTE also stops external synths</b>.</li>"
+        "<li><b>Export Audio</b> keeps the sound, even with MUTE on. MUTE is not saved: the app always starts with the sound on.</li></ul>"
+
         "<h3>One reverb for several groups (effect buses)</h3>"
         "<ul><li>The <b>Mixer</b> has <b>4 effect buses</b>, between H and MASTER. Add a reverb or a delay to a bus like to a group: <b>+ FX</b> under it. Set the plugin to 100 % wet: the dry sound already plays.</li>"
         "<li><b>Boxes 1 2 3 4 under a group</b>: how much of the group goes to each bus. <b>Drag up</b> for more, <b>double-click</b> for zero, or <b>Cmd + wheel</b>. The send follows the volume of the group.</li>"

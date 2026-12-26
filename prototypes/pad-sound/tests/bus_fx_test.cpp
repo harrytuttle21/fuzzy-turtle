@@ -255,6 +255,32 @@ int main()
     e.audioDeviceIOCallbackWithContext (nullptr, 0, ptr.data(), 4, 5000, ctx);
     check (std::isfinite (big[0][4999]), "bloc plus grand que prevu : pas de plantage");
 
+    std::puts ("-- Mute general");
+    e.setSend (1, 0, 0, 0);
+    e.setOut (1, 1, 1);
+    p = b.run (400);
+    check (is (p[0], 0.25f) && is (p[2], 0.1f), "avant : A sur le Main, B sur 3-4 (" + text (p) + ")");
+    for (auto& m : e.meters) m = 0.0f;
+    e.setAllMute (true);
+    p = b.run (4);
+    check (p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] == 0, "toutes les sorties se taisent (choix 1a)");
+    check (b.jump < 0.002f, "en fondu, sans clic (plus grand saut " + juce::String (b.jump, 5) + ")");
+    for (auto& m : e.meters) m = 0.0f;
+    b.run (2);
+    check (e.meters[16].load() == 0 && e.meters[0].load() > 0.2f, "vumetres : le master a zero, le groupe avance toujours");
+    e.setAllMute (false);
+    p = b.run (4);
+    check (is (p[0], 0.25f) && is (p[2], 0.1f) && b.jump < 0.002f, "rallume : tout revient, sans clic");
+    {
+        MidiBridge midi ([] (const juce::OSCMessage&) {});
+        const auto on = juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), off = juce::MidiMessage::noteOff (1, 60);
+        check (midi.passes (on), "MIDI externe : les notes partent");
+        midi.setSilent (true);
+        check (! midi.passes (on) && midi.passes (off) && midi.passes (juce::MidiMessage::midiClock()), "coupe : plus de note, mais les fins de note et l'horloge");
+        midi.setSilent (false);
+        check (midi.passes (on), "rallume : elles repartent");
+    }
+
     std::printf ("\nbus_fx_tests : %d echec(s)\n", bad);
     return bad == 0 ? 0 : 1;
 }

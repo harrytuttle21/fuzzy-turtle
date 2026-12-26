@@ -163,11 +163,24 @@ public:
         channel = juce::jlimit (1, 16, channel);
         note = juce::jlimit (0, 127, note);
         std::lock_guard<std::mutex> g (outLock);
-        if (! output) return;
+        if (! output || silent) return;
         send (juce::MidiMessage::noteOn (channel, note, (juce::uint8) juce::jlimit (1, 127, velocity)));
         if (gateMs > 0)
             pendingOffs.push_back ({ now() + gateMs, channel, note });
     }
+
+    // Mute general (26/12) : les instruments externes se taisent ; plus de nouvelle note jusqu'a la fin, l'horloge continue
+    void setSilent (bool on)
+    {
+        std::lock_guard<std::mutex> g (outLock);
+        if (silent == on) return;
+        silent = on;
+        if (! on || ! output) return;
+        allNotesOffLocked();
+        for (int ch = 1; ch <= 16; ++ch)                // aussi une note tenue par la pedale
+            output->sendMessageNow (juce::MidiMessage::allSoundOff (ch));
+    }
+    bool passes (const juce::MidiMessage& m) const { return ! silent || ! m.isNoteOn(); }   // outLock tenu
 
     void noteOff (int channel, int note)
     {
@@ -224,7 +237,7 @@ public:
         {
             std::lock_guard<std::mutex> g (outLock);
             // RC3 : « No echo » : pas renvoye au port d'ou il vient (l'appareil jouerait la note deux fois)
-            if (output && ! (thruNoEcho && from == currentOut)) send (m);
+            if (output && passes (m) && ! (thruNoEcho && from == currentOut)) send (m);
         }
         std::unique_lock<std::mutex> clockGuard (clockLock);   // plusieurs entrees : peut-etre plusieurs fils
         // RC3 : deux appareils qui envoient l'horloge : on suit le premier tant qu'il parle
@@ -328,6 +341,7 @@ private:
     std::vector<In> ins;                                // entrees ouvertes (fil principal)
     std::unique_ptr<juce::MidiOutput> output;
     juce::String currentOut;
+    bool silent = false;                                // Mute general (protege par outLock)
     std::vector<Off> pendingOffs;
     std::atomic<int> clockMode { ClockOff };
     std::atomic<bool> sendTransport { false }, midiThru { false }, thruNoEcho { false }, playing { false }, running { true };

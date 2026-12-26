@@ -847,6 +847,8 @@ private:
     void stopKeptLoops();
     void maschineUnplugged();                        // RC2 : boutons tenus oublies ; la musique continue
     void cutAllSounds();                             // Shift + MUTE de la Maschine
+    void setAllMute (bool on);                       // Mute general : MUTE a cote de PANIC, M sous MASTER
+    void syncAllMute (bool all = false);             // -> moteur (et synthes MIDI externes, reglage « midi/muteAll »)
     void panicPressed();                             // V6y10 : bouton PANIC
     std::array<char, 16> padLoopKinds() const;       // V6y9 : LOOP / SP sur les pads                           // pads en boucle : clignotement
     QTimer* spBlink = nullptr;
@@ -1487,6 +1489,8 @@ private:
     void setMaschineText (const QString& text);
     void refreshMaschineButton();
     QLabel* statsLabel = nullptr;
+    QPushButton* allMuteButton = nullptr;
+    std::pair<bool, bool> sentAllMute { false, false };   // allume, MIDI externe compris
     QPushButton* panicButton = nullptr;              // V6y10
     QComboBox* layoutBox = nullptr;
     QLabel* octaveLabel = nullptr;

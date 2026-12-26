@@ -70,6 +70,7 @@ public:
     void offLive() const;                            // plus rien de tenu : le moteur relache les notes jouees en direct
     void click (bool accent, int volume) const;   // metronome
     void panic() const;
+    void setAllMute (bool on, bool midiToo) const;   // Mute general : rien ne sort, la lecture continue ; midiToo : synthes externes
     void stopNotes() const;                          // 03/12 : Stop : les notes du pattern (avec duree) s'arretent
     // V6j : export WAV en temps reel : bits (16, 24, 32 flottant), 33 chemins (mix, 16 groupes,
     // 16 pistes du Multi ; "" = pas de fichier). stop : les fichiers restent ; cancel : effaces.

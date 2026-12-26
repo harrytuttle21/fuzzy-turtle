@@ -1003,6 +1003,9 @@ public:
         busPan[(size_t) bus].store (std::isfinite (pan) ? std::clamp (pan, 0.0f, 1.0f) : 0.5f);
     }
     std::array<std::atomic<float>, kBuses> busMeters {};
+    // Mute general (26/12) : tout continue, mais plus rien ne sort (toutes les sorties, metronome compris). Coupe a la toute fin,
+    // en fondu de 10 ms ; un export en cours garde le son.
+    void setAllMute (bool on) { allMute.store (on); }
     void playClips (double fromSeconds, double within = 0) { timeline.play (fromSeconds, within); }
     void stopClips() { timeline.stop(); }
     void holdClips() { timeline.hold(); }            // T2 : les places qui suivent attendent le prochain depart
@@ -1627,6 +1630,20 @@ public:
                             }
             }
         }
+        if (const float to = allMute.load() ? 0.0f : 1.0f; to < 1 || allGain < 1)   // Mute general
+        {
+            const float step = (float) (1.0 / (0.01 * std::max (8000.0, sampleRate)));
+            float gain = allGain;
+            for (int i = 0; i < numSamples; ++i)
+            {
+                gain = to > gain ? std::min (to, gain + step) : std::max (to, gain - step);
+                for (int ch = 0; ch < numOut; ++ch)
+                    if (out[ch] != nullptr)
+                        out[ch][i] *= gain;
+            }
+            masterPeak *= std::max (allGain, gain);
+            allGain = gain;
+        }
         if (ex != nullptr)                               // V6j : le mix (silence si le bloc est trop grand)
         {
             if (twoPass)
@@ -1720,6 +1737,8 @@ private:
     std::array<std::array<float, kBuses>, 16> sendNow {};
     std::array<float, kBuses> busGainNow { 1.0f, 1.0f, 1.0f, 1.0f }, busPanNow { 0.5f, 0.5f, 0.5f, 0.5f };
     float dryNow = 1.0f;
+    std::atomic<bool> allMute { false };                 // Mute general ; allGain : ou en est le fondu
+    float allGain = 1.0f;
     std::array<juce::AudioBuffer<float>, kBuses> fxBus;
     std::array<juce::AudioBuffer<float>, kPairs> directBus;   // une paire de sorties (la 1re, le Main, ne sert pas)
     juce::AudioBuffer<float> masterBus, postBus;          // master (avant / apres ses effets : metronome)
@@ -2008,6 +2027,12 @@ private:
             const int slot = num (0) * 16 + num (1) - 1;
             if (slot >= 0 && slot < 256)
                 engine.setSoundVolume (slot, juce::jlimit (0, 4000, num (2)) / 1000.0f);
+            return;
+        }
+        if (address == "/fuzzy/proto/mute")           // Mute general : allume, instruments MIDI externes aussi
+        {
+            engine.setAllMute (num (0) != 0);
+            midi.setSilent (num (0) != 0 && num (1) != 0);
             return;
         }
         if (address == "/fuzzy/proto/bus/send" || address == "/fuzzy/proto/bus/mix")   // BUS1

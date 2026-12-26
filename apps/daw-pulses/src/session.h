@@ -67,6 +67,12 @@ inline QString midiFileIn (const QList<QUrl>& urls)
     return {};
 }
 
+// Bus d'effets (26/12) : un degrade de bleu, du plus clair (1) au plus soutenu (4) ; les autres teintes sont deja celles des groupes
+inline QColor busColor (int b)
+{
+    static const QColor shades[4] { QColor (196, 238, 250), QColor (122, 206, 240), QColor (64, 160, 220), QColor (52, 118, 196) };
+    return shades[std::clamp (b, 0, 3)];
+}
 inline QColor groupColor (int g)
 {
     const QColor& c = customGroupColors()[(size_t) (g & 15)];
@@ -250,6 +256,7 @@ struct State
     std::array<GroupPads, kGroups> groupPads {};
     std::atomic<int> swing { 0 };                        // 0-100 % : une double-croche sur deux plus tard      // mixeur : stereo du groupe (0 G, 64 centre, 127 D)
     std::atomic<int> masterVolume { 100 };
+    std::atomic<bool> allMute { false };             // Mute general (26/12) : jamais dans le projet, eteint au demarrage
 
     // Onglet Multi (V6a) : pistes ajoutees a la demande. Lu et ecrit par la tache de l'interface.
     QVector<MultiTrack> multi;

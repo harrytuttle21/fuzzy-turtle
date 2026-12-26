@@ -229,6 +229,11 @@ void EngineLink::click (bool accent, int volume) const
         send (fuzzy::osc::message ("/fuzzy/proto/hit", { 1, vel, accent ? 96 : 84, -1, 0, 50, 0, 6, 64 }));
 }
 
+void EngineLink::setAllMute (bool on, bool midiToo) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/mute", { on ? 1 : 0, midiToo ? 1 : 0 }));
+}
+
 void EngineLink::panic() const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/panic"));

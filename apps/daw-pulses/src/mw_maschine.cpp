@@ -153,6 +153,27 @@ void MainWindow::multiKill (bool on)
     refreshMuteSolo();
 }
 
+// Mute general (26/12, choix 1a 2a) : rien ne sort, tout continue d'avancer. Un nouveau projet ne le rallume pas tout seul.
+void MainWindow::setAllMute (bool on)
+{
+    state.allMute = on;
+    syncAllMute();
+    allMuteButton->setChecked (on);
+    mixer->update();
+    statusBar()->showMessage (on ? tr ("MUTE: no sound on any output, playback goes on") : tr ("Sound is back"), 3000);
+    toast (on ? "MUTE: NO SOUND" : "SOUND ON");
+    refreshMaschine();
+}
+
+void MainWindow::syncAllMute (bool all)
+{
+    const std::pair<bool, bool> now { state.allMute, state.allMute && QSettings().value ("midi/muteAll", true).toBool() };
+    if (! engine->running() || (! all && now == sentAllMute))
+        return;
+    engine->setAllMute (now.first, now.second);
+    sentAllMute = now;
+}
+
 // V6y10 : bouton PANIC (barre du haut) : comme Shift + MUTE, et la lecture s'arrete aussi (sinon le
 // pattern ou Multi Audio rejouerait aussitot). Song : la position est gardee (Play reprend la).
 void MainWindow::panicPressed()
@@ -1430,6 +1451,11 @@ void MainWindow::setupMaschine()
         maschine->setScreenParts (false);            // C1 : par petits bouts seulement avec le clavier (mainScreenPainter)
         mainScreenPainter (left, right);
         paintNoteRepeat (left, right);
+        if (state.allMute)                           // Mute general : sur toutes les pages
+        {
+            right.fillRect (414, 246, 66, 26, fc::Rgb { 224, 48, 48 });
+            right.text (430, 252, "MUTE", fc::kWhite);
+        }
     });
     connect (maschine, &MaschineLink::unplugged, this, &MainWindow::maschineUnplugged);   // RC2
     connect (maschine, &MaschineLink::reconnected, this, [this] { refreshMaschine(); toast ("CONTROLLER CONNECTED"); });

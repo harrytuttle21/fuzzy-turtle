@@ -40,6 +40,7 @@ public:
     QSize minimumSizeHint() const override { return { 300, soundsMode ? 218 : 248 + (int) sendRow() }; }
 
 signals:
+    void allMuteClicked();                                  // M sous MASTER : Mute general
     void busStarting();                                     // BUS1 : avant un changement (envoi, volume ou pan d'un bus) : Cmd+Z
     void busChanged (const QString& what);                  // what : ce qui a change, a la fin du geste ; vide : il continue
     void busNameClicked (int bus);                          // double-clic ou clic droit sur son nom

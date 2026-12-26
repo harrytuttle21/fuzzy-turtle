@@ -944,6 +944,20 @@ QWidget* MainWindow::buildTopBar()
     row->addSpacing (18);
     row->addWidget (projectLabel);
     row->addStretch();
+    allMuteButton = new QPushButton (tr ("MUTE"));   // Mute general (26/12)
+    allMuteButton->setObjectName ("allMute");
+    allMuteButton->setCheckable (true);
+    allMuteButton->setFocusPolicy (Qt::NoFocus);
+    allMuteButton->setFixedHeight (24);
+    allMuteButton->setToolTip (tr ("Mute everything: no sound on any output, metronome included. Playback goes on, click again to hear it.\n"
+                                   "Same button as M under MASTER, in the Mixer. External MIDI synths: Settings > MIDI."));
+    allMuteButton->setStyleSheet ("QPushButton#allMute { color: #b8b8c0; border: 1px solid #55555e; border-radius: 5px; background: #1c1c22;"
+                                  " font-weight: bold; padding: 0 12px; }"
+                                  "QPushButton#allMute:hover { background: #33333c; color: #ffffff; }"
+                                  "QPushButton#allMute:checked { background: #e03030; border-color: #ff7070; color: #ffffff; }");
+    connect (allMuteButton, &QPushButton::clicked, this, [this] (bool on) { setAllMute (on); });
+    row->addWidget (allMuteButton);
+    row->addSpacing (6);
     panicButton = new QPushButton (tr ("PANIC"));    // V6y10 : a gauche du CPU
     panicButton->setObjectName ("panic");
     panicButton->setFocusPolicy (Qt::NoFocus);       // la barre Espace reste Play
