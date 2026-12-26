@@ -6,6 +6,7 @@
 #include "multi_view.h"
 #include "song_view.h"
 #include "transport.h"
+#include "wave_loader.h"
 
 #include <QActionGroup>
 #include <QComboBox>
@@ -36,8 +37,45 @@ void MainWindow::setAudioSnap (int mode)
     }
 }
 
+// S2b : appele quand un bloc est charge, et avec syncClips (apres un Undo, par exemple). Le meme fichier n'est lu qu'une fois
+void MainWindow::fillWaves()
+{
+    QHash<QString, const session::Clip*> have;
+    for (const auto& t : state.multi)
+        for (const auto& c : t.clips)
+            if (! c.wave.isEmpty())
+                have.insert (c.file, &c);
+    bool changed = false;
+    for (auto& t : state.multi)
+        for (auto& c : t.clips)
+        {
+            if (! c.wave.isEmpty() || c.peaks.isEmpty() || ! c.error.isEmpty())
+                continue;
+            if (const auto* same = have.value (c.file); same != nullptr && same->peaks == c.peaks)
+            {
+                c.wave = same->wave;                 // partagee : pas de memoire en plus
+                changed = true;
+            }
+            else
+                waves->want (c.slot, c.file);
+        }
+    if (changed)
+        multiChanged();
+}
+
 void MainWindow::connectSongAudio()
 {
+    waves = new WaveLoader (this);
+    waves->request = [this] (int slot, int first) { engine->requestClipWave (slot, first); };
+    connect (engine, &EngineLink::clipWave, waves, &WaveLoader::received);
+    connect (waves, &WaveLoader::ready, this, [this] (const QString& file, const QByteArray& wave)
+    {
+        for (auto& t : state.multi)
+            for (auto& c : t.clips)
+                if (c.file == file && c.wave.isEmpty() && std::abs (c.length * 1000 - wave.size()) < 10)
+                    c.wave = wave;
+        multiChanged();
+    });
     songView->audioFollows = [this] { return transport->multiFollowsSong(); };
     songView->setAudioOpen (QSettings().value ("song/audioOpen", false).toBool());
     songView->setAudioSnap (audio::validSnap (QSettings().value ("audio/snap", (int) audio::SnapBar).toInt()));

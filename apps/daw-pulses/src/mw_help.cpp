@@ -141,6 +141,8 @@ QString MainWindow::howToText() const
         "<li><b>Bar / Beat / 1/16 / Off</b>, on the same line: where the blocks stick. Same choice in Multi Audio. Hold <b>Cmd</b> (Ctrl) while you drag: no sticking.</li>"
         "<li>Drop an audio file from the Finder on a track. <b>Delete</b>, <b>Cmd+C</b>, <b>Cmd+V</b> and <b>Cmd+D</b> work on the chosen block. "
         "Double-click: Multi Audio, for the volume, the fades and the effects.</li>"
+        "<li>To place a sound exactly: click it, then <b>Zoom H</b> (or <b>Cmd + wheel</b> over it). The wave shows every hit, "
+        "the lines are the beats, then the 1/16; the small marks in the group rows are the notes of the patterns.</li>"
         "<li>If you insert or remove a scene, the audio stays at its place in time.</li></ul>"
 
         "<h3>Change the tempo with audio in Multi Audio</h3>"

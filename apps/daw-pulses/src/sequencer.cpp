@@ -813,6 +813,28 @@ std::pair<int, int> Sequencer::patternShape (int group, int index) const
     return { p.length, p.meter };
 }
 
+std::vector<Tick> Sequencer::patternTicks (int group, int index) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    std::vector<Tick> out;
+    if (index < 0 || index >= kPatternSlots || ! store[(size_t) group][(size_t) index])
+        return out;
+    const Pattern& p = *store[(size_t) group][(size_t) index];
+    for (int r = 0; r < std::min (p.length, kMaxRows); ++r)
+    {
+        int best = 0, offset = 0;                    // un trait par ligne : la note la plus forte
+        for (const Cell& c : p.rows[(size_t) r])
+            if (c.note >= 0 && c.velocity > best)
+            {
+                best = c.velocity;
+                offset = c.offset;
+            }
+        if (best > 0)
+            out.push_back ({ std::max (0.0f, (float) r + (float) offset / kTiming), best });
+    }
+    return out;
+}
+
 Pattern Sequencer::patternAt (int group, int index) const
 {
     std::lock_guard<std::mutex> g (lock);

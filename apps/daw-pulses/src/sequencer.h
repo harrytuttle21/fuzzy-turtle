@@ -253,6 +253,9 @@ struct ShiftCheck { int notes = 0, track = -1, note = -1; };   // track >= 0 : c
 
 // Song 3 (25/12) : les mesures du morceau. Un bloc a une signature (choix 3a : celle du 1er pattern de sa scene qui n'est pas en
 // 4/4) ; chaque bloc commence une mesure. Tout en 4/4 (plain) : la grille d'avant, une mesure toutes les 16 lignes
+// S2b : une note d'un pattern, pour la dessiner : sa place en lignes (decalage fin compris), sa force
+struct Tick { float row = 0; int velocity = 100; };
+
 struct SongBars
 {
     std::vector<int> rows { 0 };                     // debut de chaque bloc, + la fin
@@ -343,6 +346,7 @@ public:
     int currentPattern (int group) const;
     bool hasPattern (int group, int index) const;
     std::pair<int, int> patternShape (int group, int index) const;   // L1 : longueur et signature, sans copier le pattern (800 Ko)
+    std::vector<Tick> patternTicks (int group, int index) const;   // S2b : ses notes, sans copier le pattern ; dans l'ordre
     // T1 : tous les patterns, lignes cachees comprises (pattern raccourci) ; noteUse : seulement ce qui se voit
     std::array<NoteUse, kTracks> noteUse (int group) const;
     ShiftCheck checkShift (const NoteShift& shift) const;

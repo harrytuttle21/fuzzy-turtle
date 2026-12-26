@@ -305,6 +305,8 @@ private:
     bool tempoFromClock = false;                     // T2 : le changement vient de l'horloge MIDI recue
     // S2a (26/12) : l'audio dans Songs (mw_song_audio.cpp)
     void multiChanged();                             // pistes ou blocs changes : les deux vues
+    void fillWaves();                                // S2b : l'onde detaillee des blocs qui ne l'ont pas
+    class WaveLoader* waves = nullptr;
     void setAudioSnap (int mode);                    // audio::Snap, le meme pour Multi Audio et Songs
     class QComboBox* multiSnap = nullptr;
     void connectSongAudio();

@@ -351,6 +351,11 @@ void EngineLink::setReverse (int group, int sound, bool on) const
     send (fuzzy::osc::message ("/fuzzy/proto/sample/reverse", { group, sound, on ? 1 : 0 }));
 }
 
+void EngineLink::requestClipWave (int slot, int first) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/clip/wave", { slot, first }));
+}
+
 void EngineLink::requestPeaks (int group, int sound) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/sample/peaks", { group, sound }));
@@ -536,6 +541,8 @@ void EngineLink::readReplies()
                 peaks.append ((float) a[i].toDouble());
             emit clipLoaded (a[0].toInt(), a[1].toString(), a[2].toDouble(), a[3].toString(), peaks);
         }
+        else if (address == "/fuzzy/proto/clip/wave" && a.size() >= 5)   // S2b
+            emit clipWave (a[0].toInt(), a[1].toString(), a[2].toInt(), a[3].toInt(), a[4].toByteArray());
         else if (address == "/fuzzy/proto/sound/ended" && a.size() >= 2)
             emit soundEnded (a[0].toInt(), a[1].toInt());
         else if (address == "/fuzzy/proto/fx/loaded" && a.size() >= 4)

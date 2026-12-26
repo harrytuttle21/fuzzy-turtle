@@ -12,6 +12,7 @@
 #include "maschine_link.h"
 #include "plugins.h"
 #include "transport.h"
+#include "wave_loader.h"
 
 #include <QCheckBox>
 #include <QSettings>
@@ -522,11 +523,15 @@ void MainWindow::connectMulti()
                 if (c.slot == slot && c.file == file)
                 {
                     c.length = seconds;
+                    if (c.peaks != peaks)            // S2b : autre contenu : l'onde detaillee est a redemander
+                        c.wave.clear();
                     c.peaks = peaks;
                     c.error = error;
                     if (! error.isEmpty())
                         statusBar()->showMessage (tr ("%1: %2").arg (QFileInfo (file).fileName(), error), 6000);
                 }
+        waves->forget (slot, file);                  // S2b
+        fillWaves();
         multiChanged();
     });
     // Moteur relance : il ne connait plus aucun bloc, on les lui renvoie
@@ -841,6 +846,7 @@ void MainWindow::syncClips (bool all)
     for (int i = 0; i < kClipSlots; ++i)             // emplacements qui ne servent plus : liberes
         if (! used[(size_t) i] && ! sentClips[(size_t) i].isEmpty())
             sendClip (i, {});
+    fillWaves();                                     // S2b
     syncMultiTimeline();
 }
 

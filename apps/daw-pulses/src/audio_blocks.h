@@ -2,6 +2,7 @@
 // l'aimantation (Bar / Beat / 1/16 / Off, le meme choix partout) et les fichiers acceptes. Licence : GPLv3.
 #pragma once
 #include "sequencer.h"
+#include "session.h"
 
 #include <QFileInfo>
 #include <QMimeData>
@@ -52,6 +53,19 @@ inline double snapped (double seconds, int mode, const seq::SongBars& bars, doub
     return seconds;
 }
 inline double snapUnit (int mode, double rowSec) { return rowSec * (mode == SnapBar ? seq::kRowsPerBar : mode == SnapBeat ? 4 : 1); }
+
+// S2b : la hauteur de l'onde (0-1) entre deux instants du fichier : le detail (1 ms) s'il est la, sinon les 256 crêtes
+inline double level (const session::Clip& c, double from, double to)
+{
+    if (const int n = (int) c.wave.size(); n > 0)
+    {
+        const int a = std::clamp ((int) std::floor (from * 1000), 0, n - 1), b = std::clamp ((int) std::ceil (to * 1000), a + 1, n);
+        const auto* d = reinterpret_cast<const unsigned char*> (c.wave.constData());
+        return *std::max_element (d + a, d + b) / 255.0;
+    }
+    const int n = (int) c.peaks.size();
+    return n == 0 || c.length <= 0 ? 0 : c.peaks[std::clamp ((int) (from / c.length * n), 0, n - 1)];
+}
 
 inline bool isFile (const QString& path)
 {

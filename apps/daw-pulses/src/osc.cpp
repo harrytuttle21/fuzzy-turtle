@@ -102,6 +102,17 @@ bool parse (const QByteArray& data, QString& address, QVariantList& args)
                 return false;
             args.append (s);
         }
+        else if (t == 'b')                            // S2b : des octets (onde detaillee)
+        {
+            if (pos + 4 > data.size())
+                return false;
+            const qint32 n = qFromBigEndian<qint32> (data.constData() + pos);
+            pos += 4;
+            if (n < 0 || n > data.size() - pos)
+                return false;
+            args.append (data.mid (pos, n));
+            pos += (n + 3) & ~3;
+        }
         else
             return false;                             // type inconnu : on s'arrete
     }

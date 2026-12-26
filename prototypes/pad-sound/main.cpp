@@ -352,6 +352,30 @@ std::vector<float> samplePeaks (const Sample& smp, int n)
     return out;
 }
 
+// S2b (26/12) : l'onde detaillee d'un bloc de Multi Audio : une crête par milliseconde (un octet : 255 = plein), a partir de
+// la crête `first`, `count` au plus. L'appli la demande par morceaux (un message UDP de plus de 9 Ko ne passe pas sur Mac).
+constexpr int kWaveRate = 1000, kWaveChunk = 7500;
+int waveTotal (const Sample& smp)
+{
+    return smp.rate > 0 ? (int) std::ceil (smp.data.getNumSamples() / smp.rate * kWaveRate) : 0;
+}
+juce::MemoryBlock waveBytes (const Sample& smp, int first, int count)
+{
+    const int total = waveTotal (smp), len = smp.data.getNumSamples();
+    first = juce::jlimit (0, total, first);
+    count = juce::jlimit (0, total - first, count);
+    juce::MemoryBlock out ((size_t) count, true);
+    for (int i = 0; i < count; ++i)
+    {
+        const int a = juce::jmin (len, (int) ((first + i) * smp.rate / kWaveRate)), b = juce::jmin (len, (int) ((first + i + 1) * smp.rate / kWaveRate));
+        float v = 0;
+        for (int ch = 0; ch < smp.data.getNumChannels() && b > a; ++ch)
+            v = juce::jmax (v, smp.data.getMagnitude (ch, a, b - a));
+        out[(size_t) i] = (char) (unsigned char) juce::jlimit (0, 255, (int) std::ceil (v * 255.0f));
+    }
+    return out;
+}
+
 // SoundFont : un sample (mono, ou stereo avec son canal droit lie). SF2 : 16 bits ; SF3 : Ogg Vorbis.
 std::unique_ptr<Sample> readSoundFontSample (const fzinst::Zone& z, std::unique_ptr<juce::FileInputStream>& in)
 {
@@ -799,6 +823,7 @@ public:
     {
         return slot >= 0 && slot < kClips ? owned[(size_t) slot].get() : nullptr;
     }
+    juce::String file (int slot) const { return slot >= 0 && slot < kClips ? files[(size_t) slot] : juce::String(); }   // S2b
     const Sample* playing (int slot) const            // fil audio
     {
         return slot >= 0 && slot < kClips ? live[(size_t) slot].load (std::memory_order_acquire) : nullptr;
@@ -1730,6 +1755,7 @@ struct Requests
     std::vector<ReverseRequest> reverses;
     std::vector<AudioRequestMode> audioModes;            // V5f
     std::vector<MuteRequest> mutes;                      // V5i
+    std::vector<std::pair<int, int>> waves;              // S2b : onde detaillee demandee (emplacement, premiere crête)
     std::vector<ClipRequest> clipLoads;                  // V6a : charger un bloc ("" = liberer)
     std::vector<std::pair<int, int>> peaks;              // forme d'onde demandee (groupe, son)
     std::vector<std::pair<int, int>> pluginEdits;        // fenetre du plugin (groupe, son)
@@ -1806,7 +1832,7 @@ private:
         }
         // V6b : lecture des blocs. Ces messages ne passent pas par le fil principal : le depart
         // doit tomber juste, et le fil principal ne se reveille que toutes les 50 ms.
-        if (address.startsWith ("/fuzzy/proto/clip/") && address != "/fuzzy/proto/clip/load")
+        if (address.startsWith ("/fuzzy/proto/clip/") && address != "/fuzzy/proto/clip/load" && address != "/fuzzy/proto/clip/wave")
         {
             const auto flt = [&m] (int i, float d) { return i < m.size() && m[i].isFloat32() ? m[i].getFloat32() : d; };
             // V6w1 : un temps en float32 perd ~0,1 ms a 20 min ; l'appli envoie a la fin le reste
@@ -1845,6 +1871,12 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.exportStop = address.endsWith ("cancel") ? 2 : 1;
+            return;
+        }
+        if (address == "/fuzzy/proto/clip/wave")      // S2b : emplacement, premiere crête : un morceau de l'onde detaillee
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.waves.push_back ({ num (0), num (1) });
             return;
         }
         if (address == "/fuzzy/proto/clip/load")      // V6a : emplacement, fichier ("" = liberer)
@@ -2404,6 +2436,7 @@ int main (int argc, char* argv[])
         std::vector<AudioRequestMode> audioModeReqs;
         std::vector<MuteRequest> muteReqs;
         std::vector<ClipRequest> clipReqs;
+        std::vector<std::pair<int, int>> waveReqs;       // S2b
         std::vector<std::pair<int, int>> peakReqs, pluginEdits;
         std::vector<SampleRequest> pluginSaves;
         std::vector<std::array<int, 5>> paramGets;       // V6z
@@ -2427,6 +2460,7 @@ int main (int argc, char* argv[])
             audioModeReqs.swap (requests.audioModes);
             muteReqs.swap (requests.mutes);
             clipReqs.swap (requests.clipLoads);
+            waveReqs.swap (requests.waves);
             peakReqs.swap (requests.peaks);
             pluginEdits.swap (requests.pluginEdits);
             pluginSaves.swap (requests.pluginSaves);
@@ -2825,6 +2859,17 @@ int main (int argc, char* argv[])
                     reply.addFloat32 (p);
             sendUi (reply);
         }
+        for (const auto& [slot, first] : waveReqs)       // S2b : emplacement, fichier, premiere crête, nombre total, crêtes
+            if (const Sample* smp = clips.get (slot))
+            {
+                juce::OSCMessage reply ("/fuzzy/proto/clip/wave");
+                reply.addInt32 (slot);
+                reply.addString (clips.file (slot));
+                reply.addInt32 (first);
+                reply.addInt32 (waveTotal (*smp));
+                reply.addBlob (waveBytes (*smp, first, kWaveChunk));
+                sendUi (reply);
+            }
         for (const auto& [tag, pad] : peakReqs)          // forme d'onde : duree (s) + 256 crêtes
         {
             juce::OSCMessage reply ("/fuzzy/proto/sample/peaks");

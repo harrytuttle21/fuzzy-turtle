@@ -155,6 +155,7 @@ struct Clip
     int slot = -1;                                   // emplacement dans le moteur (-1 = pas charge)
     QString error;                                   // fichier illisible : la raison
     QVector<float> peaks;                            // 256 crêtes, pour le dessin
+    QByteArray wave;                                 // S2b : une crête par milliseconde (0-255) ; vide : pas encore recue
 };
 
 struct MultiTrack

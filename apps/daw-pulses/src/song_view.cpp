@@ -15,6 +15,7 @@
 #include <QWheelEvent>
 
 #include <algorithm>
+#include <map>
 #include <cmath>
 
 using namespace session;
@@ -71,12 +72,28 @@ void SongView::leaveEvent (QEvent*)
     update();
 }
 
-void SongView::zoom (int dir)
+// S2b : zoomer garde l'endroit qu'on regarde : la souris (molette), sinon le bloc audio choisi, le curseur, ou le bord gauche
+void SongView::setBarPx (double px, double anchorX)
+{
+    px = std::clamp (px, kBarMin, kBarMax);
+    const auto seen = [this] (double x) { return x >= labelW && x <= width(); };
+    if (anchorX < labelW)
+    {
+        const double clip = audioPicked() ? xOfSec (state.multi[audioTrack].clips[audioClip].start) : -1, cursor = xOfRow (sequencer.songCursorRow());
+        anchorX = seen (clip) ? clip : seen (cursor) ? cursor : labelW + 4;
+    }
+    const double row = rowOfX (anchorX);
+    barPx = px;
+    scrollPx = std::max (0.0, row / seq::kRowsPerBar * barPx - (anchorX - labelW - 4));
+    update();
+}
+
+void SongView::zoom (int dir, double anchorX)
 {
     if (columns)
         colPx = std::clamp ((int) std::lround (colPx * (dir > 0 ? 1.15 : 0.87)), kColMin, kColMax);
     else
-        barPx = std::clamp (barPx * (dir > 0 ? 1.25 : 0.8), 16.0, 320.0);
+        setBarPx (barPx * (dir > 0 ? 1.25 : 0.8), anchorX);
     update();
     emit zoomChanged();
 }
@@ -290,6 +307,7 @@ void SongView::paintEvent (QPaintEvent*)
             for (const auto& c : t.clips)
                 lastRow = std::max (lastRow, (int) std::ceil ((c.start + c.shown()) / rowSeconds()));
     const std::vector<int> lines = grid.lines (std::max (8, (int) std::ceil (lastRow / double (seq::kRowsPerBar)) + 4) * seq::kRowsPerBar);
+    paintBeats (p, grid);                            // S2b
     double freeX = -1e9;                             // autres signatures : un numero s'il y a la place
     for (int b = 0; b < (int) lines.size(); ++b)
     {
@@ -406,6 +424,8 @@ void SongView::paintEvent (QPaintEvent*)
     p.setFont (f);
 
     // Une ligne par groupe : le pattern de chaque bloc, repete sur sa longueur
+    std::map<std::pair<int, int>, std::vector<seq::Tick>> ticks;   // S2b : les notes de chaque pattern, lues une fois par dessin
+    const bool showTicks = barPx >= 48;              // plus petit : elles se toucheraient
     for (size_t k = 0; k < groups.size(); ++k)
     {
         const int g = groups[k];
@@ -432,7 +452,7 @@ void SongView::paintEvent (QPaintEvent*)
             }
             if (v < 0)
                 continue;                            // eteint : rien
-            const int len = std::max (1, sequencer.patternAt (g, v).length);
+            const int len = std::max (1, sequencer.patternShape (g, v).first);
             for (int s = a; s < b; s += len)         // une case par repetition du pattern
             {
                 const double x0 = xOfRow (s), x1 = xOfRow (std::min (b, s + len));
@@ -446,6 +466,13 @@ void SongView::paintEvent (QPaintEvent*)
                 p.setBrush (nowRep ? groupColor (g) : groupColor (g).darker (playing ? (nowBlock ? 160 : 260)
                                                                                     : (s == a ? 140 : 200)));
                 p.drawRoundedRect (r, 3, 3);
+                if (showTicks && r.right() >= labelW && r.left() <= width())
+                {
+                    auto it = ticks.find ({ g, v });
+                    if (it == ticks.end())
+                        it = ticks.emplace (std::pair { g, v }, sequencer.patternTicks (g, v)).first;
+                    paintTicks (p, r, s, std::min (b, s + len), it->second, nowRep ? QColor (255, 255, 255, 230) : QColor (255, 255, 255, 130));
+                }
                 if (s == a)
                 {
                     QString label = QString::fromStdString (sequencer.patternName (g, v));
@@ -797,9 +824,9 @@ void SongView::wheelEvent (QWheelEvent* e)
     // Molette : avancer / reculer dans le morceau ; Cmd + molette : zoom
     const int d = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
     if (e->modifiers() & Qt::ControlModifier)
-        zoom (d > 0 ? 1 : -1);
+        zoom (d > 0 ? 1 : -1, e->position().x());
     else
-        scrollPx = std::max (0.0, scrollPx - d / 120.0 * (columns ? colPx : barPx));
+        scrollPx = std::max (0.0, scrollPx - d / 120.0 * (columns ? colPx : std::min (barPx, 320.0)));
     if (columns)                                     // C5 : pas plus loin que la derniere colonne
     {
         const auto x = edges();

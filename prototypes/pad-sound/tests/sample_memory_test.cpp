@@ -241,6 +241,30 @@ int main()
         b.free();
         check (b.bank.bytesWaiting() == 0, "a la fin : plus rien en attente");
     }
+    std::printf ("\n-- S2b : l'onde detaillee d'un bloc (une crête par milliseconde)\n");
+    {
+        Sample smp;
+        smp.rate = 44100;
+        const int n = 44100 * 10;                    // 10 s : silence, un clic a 2,345 s (a droite), un son a 0,5 de 8 a 9 s
+        smp.data.setSize (2, n);
+        smp.data.clear();
+        smp.data.setSample (1, (int) (2.3455 * 44100), -1.0f);
+        for (int i = 8 * 44100; i < 9 * 44100; ++i)
+            smp.data.setSample (0, i, i % 2 ? 0.5f : -0.5f);
+        check (waveTotal (smp) == 10000, "10 s : 10000 crêtes");
+        juce::MemoryBlock all;
+        for (int first = 0; first < 10000; first += kWaveChunk)
+            all.append (waveBytes (smp, first, kWaveChunk).getData(), waveBytes (smp, first, kWaveChunk).getSize());
+        const auto at = [&all] (int i) { return (int) (unsigned char) all[(size_t) i]; };
+        check (all.getSize() == 10000, "deux morceaux : 7500 + 2500");
+        check (at (2344) == 0 && at (2345) == 255 && at (2346) == 0, "le clic est a la bonne milliseconde");
+        check (at (7999) == 0 && at (8000) == 128 && at (8999) == 128 && at (9000) == 0, "le son : de 8 a 9 s, a moitie");
+        check (waveBytes (smp, 20000, kWaveChunk).getSize() == 0 && waveBytes (smp, -5, 10).getSize() == 10, "hors du fichier : rien de faux");
+        Sample empty;
+        empty.rate = 48000;
+        check (waveTotal (empty) == 0 && waveBytes (empty, 0, kWaveChunk).getSize() == 0, "fichier vide");
+        check (kWaveChunk + 1200 < 9216, "un message tient dans un envoi UDP du Mac (9216 octets)");
+    }
     std::printf ("\nsample_memory_test : %d controles, %d echec(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

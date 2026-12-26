@@ -26,9 +26,10 @@ public:
     double step = 1;                                 // longueur au bord : 1, 1/2, 1/3 ou 1/4 de mesure
     bool follow = false;                             // la vue suit la tete de lecture
     void followPlayhead();                           // a chaque ligne jouee
-    void zoom (int dir);                             // ZOOM H : mesures plus larges / plus etroites
+    void zoom (int dir, double anchorX = -1);                       // ZOOM H : mesures plus larges / plus etroites
     void zoomV (int dir);                            // ZOOM V : lignes des groupes plus hautes / plus basses
-    void setBarWidth (int px) { barPx = std::clamp (px, 16, 320); update(); }   // curseurs Zoom H / V
+    static constexpr double kBarMin = 16, kBarMax = 1280;   // S2b : zoom H (320 au plus avant) : 1,5 ms par pixel a 120
+    void setBarWidth (int px) { setBarPx (px); }   // curseurs Zoom H / V
     static constexpr int kLabelDefault = 160, kLabelMin = 110, kLabelMax = 360;
     void setLabelWidth (int px) { labelW = std::clamp (px, kLabelMin, kLabelMax); update(); }   // 22/12 : colonne des groupes
     void setShowEmpty (bool on) { showEmpty = on; update(); }   // S1 : groupes vides montres (timeline et Columns)
@@ -168,11 +169,14 @@ private:
     void audioDoubleClick (const QPointF& p);
     QString audioTip (const QPointF& p) const;
     bool audioHeard (int track) const;
-    double audioPeak (const session::Clip& c, double inBlock, double shown, double fileIn) const;
+    double audioPeak (const session::Clip& c, double inBlock, double shown, double fileIn, double width) const;
     void paintAudioClip (QPainter& p, int track, int index);
     void paintAudio (QPainter& p);
     void paintAudioLabels (QPainter& p);
     void paintGuide (QPainter& p);
+    void setBarPx (double px, double anchorX = -1);  // anchorX : ce point de l'ecran ne bouge pas (-1 : le bloc audio choisi, le curseur)
+    void paintBeats (QPainter& p, const seq::SongBars& grid, bool overAudio = false);
+    void paintTicks (QPainter& p, const QRectF& box, int startRow, int endRow, const std::vector<seq::Tick>& ticks, const QColor& color) const;
     std::vector<double> edges() const;               // x du debut de chaque bloc, + la fin (les deux vues)
     int columnEdgeAt (const QPointF& p) const;       // bord droit d'un en-tete (-1 : aucun)
     QRectF lengthRect (const QRectF& head) const;    // « x4 · 8 bars » dans l'en-tete

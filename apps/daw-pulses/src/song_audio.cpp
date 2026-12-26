@@ -300,12 +300,9 @@ bool SongView::audioHeard (int track) const
     return ! m[track].mute && (m[track].solo || std::none_of (m.begin(), m.end(), [] (const MultiTrack& t) { return t.solo; }));
 }
 
-double SongView::audioPeak (const Clip& c, double inBlock, double shown, double fileIn) const
+double SongView::audioPeak (const Clip& c, double inBlock, double shown, double fileIn, double width) const
 {
-    if (c.peaks.isEmpty() || c.length <= 0)
-        return 0;
-    const int n = (int) c.peaks.size();
-    double v = c.peaks[std::clamp ((int) ((fileIn + inBlock) / c.length * n), 0, n - 1)];
+    double v = audio::level (c, fileIn + inBlock, fileIn + inBlock + width);   // S2b : l'onde detaillee
     if (c.fadeIn > 0 && inBlock < c.fadeIn)          // les fondus se voient sur l'onde
         v *= std::sin (1.5707963 * std::max (0.0, inBlock) / c.fadeIn);
     if (c.fadeOut > 0 && shown - inBlock < c.fadeOut)
@@ -331,9 +328,9 @@ void SongView::paintAudioClip (QPainter& p, int track, int index)
     const double pxPerSec = barPx / seq::kRowsPerBar / rowSeconds();
     const double shown = trimming ? audioKeep : c.shown(), fileIn = trimming ? audioIn : c.fileIn;
     p.setPen (heard ? kWaves : kMutedWave);
-    for (double x = std::max (r.left() + 1, (double) labelW); x < std::min (r.right() - 1, (double) width()); x += 1)
+    for (double x = std::ceil (std::max (r.left() + 1, (double) labelW)) + 0.5; x < std::min (r.right() - 1, (double) width()); x += 1)
     {
-        const double h = std::max (0.5, audioPeak (c, (x - r.left()) / pxPerSec, shown, fileIn) * half);
+        const double h = std::max (0.5, audioPeak (c, (x - 0.5 - r.left()) / pxPerSec, shown, fileIn, 1 / pxPerSec) * half);
         p.drawLine (QPointF (x, mid - h), QPointF (x, mid + h));
     }
     if (named)                                       // le nom reste visible quand le debut du bloc est sorti a gauche
@@ -369,6 +366,7 @@ void SongView::paintAudio (QPainter& p)
     else if (state.multi.size() > 1)                 // repliee : toutes les pistes qu'on entend, sur une ligne
     {
         const double mid = top + kAudioRow / 2.0, half = kAudioRow / 2.0 - 5;
+        const double onePx = rowSeconds() * seq::kRowsPerBar / barPx;
         for (int x = labelW + 4; x < width(); ++x)
         {
             const double t = rowOfX (x) * rowSeconds();
@@ -380,7 +378,7 @@ void SongView::paintAudio (QPainter& p)
                         if (const double shown = c.shown(); t >= c.start && t < c.start + shown)
                         {
                             any = true;
-                            v = std::max (v, audioPeak (c, t - c.start, shown, c.fileIn) * state.multi[k].volume / 100.0);
+                            v = std::max (v, audioPeak (c, t - c.start, shown, c.fileIn, onePx) * state.multi[k].volume / 100.0);
                         }
             if (! any)
                 continue;
@@ -396,6 +394,7 @@ void SongView::paintAudio (QPainter& p)
                     paintAudioClip (p, t, i);
     if (audioPicked() && ! audioLane (audioTrack).isNull())   // le bloc choisi, ou tire, par-dessus
         paintAudioClip (p, audioTrack, audioClip);
+    paintBeats (p, bars(), true);                    // S2b
     if (audioFollows && ! audioFollows() && ! dropFiles)   // Free run : il ne suit pas les boucles et les sauts de la Song
     {
         p.setPen (QColor (252, 170, 90));
@@ -453,6 +452,47 @@ void SongView::paintAudioLabels (QPainter& p)
         p.setFont (f);
         p.setPen (QColor (36, 38, 46));
         p.drawLine (QPointF (0, lane.bottom()), QPointF (labelW - 2, lane.bottom()));
+    }
+}
+
+// S2b : zoom assez grand : les temps, puis les doubles croches (seulement ce qui se voit). overAudio : par-dessus les blocs audio,
+// pour voir si l'attaque d'un son tombe juste
+void SongView::paintBeats (QPainter& p, const seq::SongBars& grid, bool overAudio)
+{
+    const bool steps = barPx >= 480;
+    if (barPx < 160)
+        return;
+    int beat = -1;
+    const double top = overAudio ? kRulerH + songH() + (audioSplit() ? kAudioHead : 0) : kRulerH, bottom = overAudio ? lanesTop() : height();
+    for (int r = std::max (1, (int) std::floor (rowOfX (labelW))); xOfRow (r) < width(); ++r)
+    {
+        const auto at = grid.at (r);
+        const bool starts = at.inBar > 0 && at.beat != (beat < 0 ? grid.at (r - 1).beat : beat);
+        beat = at.beat;
+        if ((at.inBar == 0 && ! overAudio) || (at.inBar > 0 && ! starts && ! steps) || xOfRow (r) < labelW)
+            continue;                                // le debut de la mesure a deja son trait
+        if (overAudio)
+            p.setPen (QColor (10, 14, 24, at.inBar == 0 ? 170 : starts ? 110 : 50));
+        else
+            p.setPen (starts ? QColor (36, 36, 44) : QColor (24, 24, 30));
+        p.drawLine (QPointF (xOfRow (r), top), QPointF (xOfRow (r), bottom));
+    }
+}
+
+// S2b : les notes d'un pattern en petits traits, en bas de sa case, a l'endroit ou elles sonnent (decalage et Swing compris)
+void SongView::paintTicks (QPainter& p, const QRectF& box, int startRow, int endRow, const std::vector<seq::Tick>& ticks, const QColor& color) const
+{
+    const double swing = state.swing.load() / 100.0 * 0.5, full = std::max (4.0, box.height() * 0.65);
+    for (const seq::Tick& t : ticks)
+    {
+        const int near = (int) std::floor (t.row + 0.5);
+        const double row = startRow + t.row + (near % 2 != 0 ? swing : 0.0), x = xOfRow (0) + row / seq::kRowsPerBar * barPx;
+        if (startRow + t.row >= endRow)
+            break;
+        if (x < labelW || x > width())
+            continue;
+        const double h = std::max (2.0, full * t.velocity / 127.0);
+        p.fillRect (QRectF (std::max (x, box.left()), box.bottom() - h, 2, h), color);
     }
 }
 

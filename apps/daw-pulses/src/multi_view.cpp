@@ -532,12 +532,12 @@ void MultiView::drawClip (QPainter& g, int track, int index, bool lifted) const
         const double x1 = std::min ({ r.right(), (double) width(), damaged.right() });
         // V6e : seule la partie gardee du fichier est dessinee
         const double fileIn = trimming (track, index) ? trimIn : c.fileIn;
-        for (double x = x0; x < x1; x += 1.0)
+        for (double x = std::floor (x0) + 0.5; x < x1; x += 1.0)   // S2b : au milieu du pixel (net), et l'onde detaillee
         {
-            const double inFile = c.length > 0 ? (fileIn + (x - r.left()) / pxPerSecond) / c.length
-                                               : (x - r.left()) / r.width();
-            const int k = std::clamp ((int) (inFile * c.peaks.size()), 0, (int) c.peaks.size() - 1);
-            const double h = std::max (1.0, c.peaks[k] * half);
+            const double at = fileIn + (x - 0.5 - r.left()) / pxPerSecond;
+            const double h = std::max (1.0, audio::level (c, at, at + 1 / pxPerSecond) * half);
+            if (x < r.left())
+                continue;
             g.drawLine (QPointF (x, mid - h), QPointF (x, mid + h));
         }
     }

@@ -95,6 +95,7 @@ public:
     // Boucle d'un son (debut et fin en fractions du fichier) ; forme d'onde pour l'editeur
     void setLoop (int group, int sound, bool on, float start, float end) const;
     void requestPeaks (int group, int sound) const;
+    void requestClipWave (int slot, int first) const;   // S2b
     void setReverse (int group, int sound, bool on) const;   // sample a l'envers
     void setOutput (const QString& output) const;
     // Reglages audio complets (vide / 0 = garder la valeur actuelle)
@@ -161,6 +162,7 @@ signals:
     void samplePeaks (int group, int sound, double seconds, const QList<float>& peaks);   // 0-1
     void soundEnded (int group, int sound);       // V5f : un son Audio SP est arrive au bout
     // V6a : bloc charge — emplacement, fichier, duree (s), erreur, 256 crêtes
+    void clipWave (int slot, const QString& file, int first, int total, const QByteArray& peaks);   // S2b : un morceau de l'onde detaillee
     void clipLoaded (int slot, const QString& file, double seconds, const QString& error, const QVector<float>& peaks);
     void midiStateChanged();
     void midiNote (int channel, int note, int velocity, const QString& from);   // velocite 0 = relachee ; from : appareil

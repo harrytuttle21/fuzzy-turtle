@@ -807,7 +807,7 @@ QWidget* MainWindow::buildSong()
         vl->setObjectName ("hint");
         zoomH = new QSlider (Qt::Horizontal);
         zoomV = new QSlider (Qt::Horizontal);
-        zoomH->setRange (16, 320);
+        zoomH->setRange (0, 1000);                   // S2b : logarithme (16 a 1280 points par mesure), comme dans Multi Audio
         zoomV->setRange (16, 64);
         for (auto* z : { zoomH, zoomV })
         {
@@ -961,13 +961,14 @@ QWidget* MainWindow::buildSong()
     connect (songView, &SongView::cellClicked, this, &MainWindow::songCellMenu);
     connect (songView, &SongView::selectedChanged, this, [this] { songBlockPicked = ! sequencer.songMode(); });   // E1
     connect (patternBar, &PatternBar::changed, this, [this] { songBlockPicked = false; });   // autre pattern ou scene : Play le joue
-    zoomH->setValue (songView->barWidth());
+    const auto barSlider = [this] { return (int) std::lround (1000 * std::log (songView->barWidth() / SongView::kBarMin) / std::log (SongView::kBarMax / SongView::kBarMin)); };
+    zoomH->setValue (barSlider());
     zoomV->setValue (songView->laneHeight());
     // C5 : les deux curseurs reglent la vue montree ; ceux de Columns sont gardes
     connect (zoomH, &QSlider::valueChanged, this, [this] (int v)
     {
         if (! songView->columnsOn())
-            return songView->setBarWidth (v);
+            return songView->setBarWidth ((int) std::lround (SongView::kBarMin * std::pow (SongView::kBarMax / SongView::kBarMin, v / 1000.0)));
         songView->setColumnWidth (v);
         QSettings().setValue ("song/columnWidth", v);
     });
@@ -978,21 +979,21 @@ QWidget* MainWindow::buildSong()
         songView->setColumnRows (v);
         QSettings().setValue ("song/columnRows", v);
     });
-    connect (songView, &SongView::zoomChanged, this, [this, zoomH, zoomV]
+    connect (songView, &SongView::zoomChanged, this, [this, zoomH, zoomV, barSlider]
     {
         const QSignalBlocker block (zoomH), blockV (zoomV);
         zoomV->setValue (songView->laneHeight());
-        zoomH->setValue (songView->columnsOn() ? songView->columnWidth() : songView->barWidth());
+        zoomH->setValue (songView->columnsOn() ? songView->columnWidth() : barSlider());
         if (songView->columnsOn())
             QSettings().setValue ("song/columnWidth", songView->columnWidth());
     });
-    songShowColumns = [this, zoomH, zoomV, hint, stepBox, timelineHelp, columnsHelp] (bool on)
+    songShowColumns = [this, barSlider, zoomH, zoomV, hint, stepBox, timelineHelp, columnsHelp] (bool on)
     {
         songView->setColumns (on);
         {
             const QSignalBlocker b1 (zoomH), b2 (zoomV);
-            zoomH->setRange (on ? SongView::kColMin : 16, 320);
-            zoomH->setValue (on ? songView->columnWidth() : songView->barWidth());
+            zoomH->setRange (on ? SongView::kColMin : 0, on ? 320 : 1000);
+            zoomH->setValue (on ? songView->columnWidth() : barSlider());
             zoomV->setValue (songView->laneHeight());
         }
         zoomH->setToolTip (on ? tr ("Horizontal zoom: width of the columns (Cmd + wheel)") : tr ("Horizontal zoom: bar width (Cmd + wheel)"));
