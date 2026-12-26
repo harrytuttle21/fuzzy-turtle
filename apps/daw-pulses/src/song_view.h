@@ -59,6 +59,8 @@ public:
     QWidget* banner = nullptr;                       // bandeau NOW / NEXT : redessine avec la vue
     int laneHeight() const { return laneH; }
     // S2a : ligne AUDIO sous les blocs (timeline seulement)
+    bool showNotes = true;                           // F1a : les notes des patterns en petits traits (View, ou clic droit sur la regle ; garde)
+    void setShowNotes (bool on) { showNotes = on; update(); emit showNotesChanged (on); }
     void setAudioOpen (bool on) { audioOpen = on; update(); }
     void setAudioSnap (int mode) { audioSnap = mode; update(); }
     bool audioPicked() const;                        // un bloc audio est choisi (Suppr, Cmd+C, Cmd+D : lui)
@@ -78,6 +80,7 @@ signals:
     void showEmptyChanged (bool on);                 // S1
     void labelWidthChanged (int px);                 // bord lache, ou double-clic (largeur d'origine)
     // S2a : l'audio (song_audio.cpp) ; MainWindow fait, avec Multi Audio
+    void showNotesChanged (bool on);                 // F1a
     void audioOpened (bool on);
     void audioSnapMenu (const QPoint& globalPos);
     void audioMuteSolo (int track, bool solo);

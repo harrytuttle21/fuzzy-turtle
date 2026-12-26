@@ -440,7 +440,7 @@ void SongView::paintEvent (QPaintEvent* e)
 
     // Une ligne par groupe : le pattern de chaque bloc, repete sur sa longueur
     std::map<std::pair<int, int>, std::vector<seq::Tick>> ticks;   // S2b : les notes de chaque pattern, lues une fois par dessin
-    const bool showTicks = barPx >= 48;              // plus petit : elles se toucheraient
+    const bool showTicks = showNotes && barPx >= 48;              // plus petit : elles se toucheraient
     for (size_t k = 0; k < groups.size(); ++k)
     {
         const int g = groups[k];
@@ -486,7 +486,7 @@ void SongView::paintEvent (QPaintEvent* e)
                     auto it = ticks.find ({ g, v });
                     if (it == ticks.end())
                         it = ticks.emplace (std::pair { g, v }, sequencer.patternTicks (g, v)).first;
-                    paintTicks (p, r, s, std::min (b, s + len), it->second, nowRep ? QColor (255, 255, 255, 230) : QColor (255, 255, 255, 130));
+                    paintTicks (p, r, s, std::min (b, s + len), it->second, QColor (255, 255, 255, nowRep ? 130 : 75));
                 }
                 if (s == a)
                 {

@@ -559,7 +559,7 @@ void SongView::paintBeats (QPainter& p, const seq::SongBars& grid, bool overAudi
 // S2b : les notes d'un pattern en petits traits, en bas de sa case, a l'endroit ou elles sonnent (decalage et Swing compris)
 void SongView::paintTicks (QPainter& p, const QRectF& box, int startRow, int endRow, const std::vector<seq::Tick>& ticks, const QColor& color) const
 {
-    const double swing = state.swing.load() / 100.0 * 0.5, full = std::max (4.0, box.height() * 0.65);
+    const double swing = state.swing.load() / 100.0 * 0.5, full = std::max (3.0, box.height() * 0.25);   // F1a : un quart de la case, pour laisser lire le nom
     for (const seq::Tick& t : ticks)
     {
         const int near = (int) std::floor (t.row + 0.5);
@@ -568,8 +568,8 @@ void SongView::paintTicks (QPainter& p, const QRectF& box, int startRow, int end
             break;
         if (x < labelW || x > width())
             continue;
-        const double h = std::max (2.0, full * t.velocity / 127.0);
-        p.fillRect (QRectF (std::max (x, box.left()), box.bottom() - h, 2, h), color);
+        const double h = std::max (1.5, full * t.velocity / 127.0);
+        p.fillRect (QRectF (std::max (x, box.left()), box.bottom() - h, 1.5, h), color);
     }
 }
 

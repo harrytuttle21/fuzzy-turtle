@@ -923,6 +923,8 @@ QWidget* MainWindow::buildSong()
     connect (songSplit, &QSplitter::splitterMoved, this, [this] { QSettings().setValue ("song/listSplit", songSplit->saveState()); });
     songView->setShowEmpty (QSettings().value ("song/showEmpty", false).toBool());   // S1
     connect (songView, &SongView::showEmptyChanged, this, [] (bool on) { QSettings().setValue ("song/showEmpty", on); });
+    songView->showNotes = QSettings().value ("song/patternNotes", true).toBool();   // F1a
+    connect (songView, &SongView::showNotesChanged, this, [] (bool on) { QSettings().setValue ("song/patternNotes", on); });
     songView->setLabelWidth (QSettings().value ("song/groupsWidth", SongView::kLabelDefault).toInt());
     connect (songView, &SongView::labelWidthChanged, this, [] (int px) { QSettings().setValue ("song/groupsWidth", px); });
     col->addWidget (songSplit, 1);
@@ -1125,7 +1127,13 @@ QWidget* MainWindow::buildSong()
         sequencer.songLoopRange (la, lb);
         auto* clear = menu.addAction (tr ("Clear loop zone"));
         clear->setEnabled (la >= 0);
-        if (menu.exec (at) == clear)
+        auto* notes = menu.addAction (tr ("Pattern Notes in Songs"));   // F1a : aussi dans View
+        notes->setCheckable (true);
+        notes->setChecked (songView->showNotes);
+        const auto* chosen = menu.exec (at);
+        if (chosen == notes)
+            songView->setShowNotes (! songView->showNotes);
+        if (chosen == clear)
         {
             sequencer.setSongLoopRange (-1, -1);
             songView->update();

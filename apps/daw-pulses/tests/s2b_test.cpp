@@ -169,7 +169,7 @@ FT_TEST_MAIN ("s2b_test", {
     {
         const QImage img = v->grab().toImage();
         const double y = v->lanesTop() + v->laneH - 5, note = v->xOfRow (8), none = v->xOfRow (10);
-        ft::check (light (img, note + 0.6, y) > light (img, none + 0.6, y) + 30, QString ("un trait sous la note (%1 contre %2)").arg (light (img, note + 0.6, y)).arg (light (img, none + 0.6, y)));
+        ft::check (light (img, note + 0.6, y) > light (img, none + 0.6, y) + 12, QString ("un trait sous la note (%1 contre %2)").arg (light (img, note + 0.6, y)).arg (light (img, none + 0.6, y)));
     }
     shot ("s2b-320.png", w->songDock);
     v->setBarWidth (40);

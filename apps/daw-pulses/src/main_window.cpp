@@ -2813,6 +2813,7 @@ void MainWindow::buildViewMenu (QMenu* menu)
     patternAction->setShortcut (QKeySequence ("Ctrl+P"));
     auto* scenesAction = menu->addAction (tr ("Scenes"), this, [this] { showLeftTab (6); });
     scenesAction->setShortcut (QKeySequence ("Ctrl+Shift+S"));
+    menu->addAction (tr ("Songs"), this, [this] { showLeftTab (7); });   // F1a (26/12) : manquait (seulement dans Go to Tab : Cmd+Option+7)
     menu->addAction (tr ("Multi Audio"), this, [this]       // lot 2a (08/12) ; raccourci : Go to Tab (Cmd+Option+8)
     {
         multiDock->show();
@@ -2880,6 +2881,12 @@ void MainWindow::buildViewMenu (QMenu* menu)
             a->setChecked (button->isChecked());
             connect (button, &QToolButton::toggled, a, &QAction::setChecked);
         }
+    }
+    if (songView)                                    // F1a
+    {
+        auto* a = menu->addAction (tr ("Pattern Notes in Songs"), this, [this] (bool on) { songView->setShowNotes (on); });
+        a->setCheckable (true);
+        a->setChecked (songView->showNotes);
     }
     namesAction->setCheckable (true);
     namesAction->setChecked (PatternBar::namesOnly);
