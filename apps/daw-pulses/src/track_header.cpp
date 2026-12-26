@@ -24,6 +24,31 @@ QRectF TrackHeader::pan() const
     return { fx.right() + (withArm ? 6 : 3), fx.top(), 18, 18 };
 }
 
+QRectF TrackHeader::sends() const
+{
+    if (! withSends)
+        return {};
+    if (h.height() >= 40)                            // sur la ligne du nom
+        return { h.right() - 41, h.top() + 3, 28, 14 };
+    const QRectF p = pan();                          // piste basse : apres le pan, s'il y a la place
+    return p.right() + 4 + 28 <= h.right() - 12 ? QRectF (p.right() + 4, p.top() + 1, 28, 15) : QRectF();
+}
+
+bool showSends (const session::State& st, int track)
+{
+    return track >= 0 && track < session::State::kMultiFxTracks && track < st.multi.size()
+        && (st.showBuses || session::anySend (st.multi[track].sends));
+}
+
+QString sendsTip (const session::State& st, int track)
+{
+    QStringList lines;
+    for (int b = 0; b < session::State::kBuses; ++b)
+        if (const int v = st.multi[track].sends[(size_t) b]; v > 0)
+            lines << QString ("%1: %2").arg (st.busTitle (b).toHtmlEscaped(), volumeText (v));
+    return (lines.isEmpty() ? QStringLiteral ("Sends to the effect buses: none") : "Sends to the effect buses:<br>" + lines.join ("<br>")) + "<br>Click to change them";
+}
+
 QRectF TrackHeader::fader() const
 {
     // Sous la ligne M S R FX ; cache si la piste est trop basse pour lui (Zoom V petit)
@@ -42,6 +67,8 @@ TrackHeader::Part TrackHeader::partAt (const QPointF& p) const
 {
     if (pan().adjusted (-2, -2, 2, 2).contains (p))
         return Pan;
+    if (sends().contains (p))                        // BUS2
+        return Sends;
     if (const QRectF f = fader(); ! f.isEmpty() && f.adjusted (-4, -5, 4, 5).contains (p))
         return Fader;
     for (const Part k : { Mute, Solo, Arm, Fx })
@@ -59,10 +86,23 @@ int TrackHeader::volumeAt (double x) const
 void TrackHeader::paint (QPainter& g, const session::MultiTrack& tr, const Look& look) const
 {
     const QFont f = g.font();
+    const QRectF sb = sends();
+    const double nameRight = sb.isEmpty() || sb.top() > h.top() + 5 ? 8 : h.right() - sb.left() + 3;   // BUS2 : le nom s'arrete avant
     g.setPen (look.silent ? QColor (105, 105, 115) : QColor (225, 228, 235));
-    g.drawText (h.adjusted (x0, 4, -8, 0), Qt::AlignTop | Qt::AlignLeft,
+    g.drawText (h.adjusted (x0, 4, -nameRight, 0), Qt::AlignTop | Qt::AlignLeft,
                 g.fontMetrics().elidedText (tr.out > 0 ? QString (tr.out > session::State::kBoth ? "%1  \u2192 + %2-%3" : "%1  \u2192 %2-%3").arg (tr.name).arg (2 * (tr.out % session::State::kBoth) + 1).arg (2 * (tr.out % session::State::kBoth) + 2) : tr.name,   // E3 : sortie separee
-                                             Qt::ElideRight, (int) (h.width() - x0 - 8)));
+                                             Qt::ElideRight, (int) (h.width() - x0 - nameRight)));
+    if (! sb.isEmpty())                              // BUS2 : 4 barres, aux couleurs des bus
+    {
+        g.setPen (QColor (60, 60, 70));
+        g.setBrush (QColor (26, 26, 32));
+        g.drawRoundedRect (sb, 3, 3);
+        for (int b = 0; b < session::State::kBuses; ++b)
+        {
+            const double v = tr.sends[(size_t) b] / 127.0, high = v > 0 ? std::max (2.0, v * (sb.height() - 4)) : 1;
+            g.fillRect (QRectF (sb.left() + 3 + b * 6, sb.bottom() - 2 - high, 4, high), v > 0 ? session::busColor (b) : QColor (90, 90, 100));
+        }
+    }
     QFont small = f;
     small.setPixelSize (10);
     g.setFont (small);

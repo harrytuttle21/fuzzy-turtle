@@ -338,6 +338,7 @@ QString SongView::audioTip (const QPointF& p) const
         {
             case audio::TrackHeader::Fader: return tr ("Volume %1. Double-click: 100. Cmd + wheel: step by step").arg (audio::volumeText (m.volume));
             case audio::TrackHeader::Pan: return tr ("Pan %1. Drag up / down. Double-click: center").arg (audio::panText (m.pan));
+            case audio::TrackHeader::Sends: return audio::sendsTip (state, k);
             case audio::TrackHeader::Mute: return tr ("Mute");
             case audio::TrackHeader::Solo: return tr ("Solo");
             case audio::TrackHeader::Fx:
@@ -774,6 +775,7 @@ bool SongView::audioLabelPress (QMouseEvent* e, int track)
         case H::Mute: emit audioMuteSolo (track, false); return true;
         case H::Solo: emit audioMuteSolo (track, true); return true;
         case H::Fx: emit audioFx (track, e->globalPosition().toPoint()); return true;
+        case H::Sends: emit audioSends (track, (e->globalPosition() - p + head.sends().bottomLeft()).toPoint()); return true;
         case H::Pan:
             drag = Drag::AudioPan;
             headFrom = state.multi[track].pan;

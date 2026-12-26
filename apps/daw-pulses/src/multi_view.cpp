@@ -498,7 +498,9 @@ bool MultiView::event (QEvent* e)
     {
         auto* h = static_cast<QHelpEvent*> (e);
         const int t = trackAt (h->pos().y());
-        t >= 0 && buttonRect (t, 2).contains (h->pos()) ? QToolTip::showText (h->globalPos(), tr ("Soon"), this) : QToolTip::hideText();
+        const bool sends = t >= 0 && header (t).partAt (h->pos()) == audio::TrackHeader::Sends;   // BUS2
+        sends ? QToolTip::showText (h->globalPos(), audio::sendsTip (st, t), this)
+              : t >= 0 && buttonRect (t, 2).contains (h->pos()) ? QToolTip::showText (h->globalPos(), tr ("Soon"), this) : QToolTip::hideText();
         return true;
     }
     return QWidget::event (e);
@@ -672,6 +674,11 @@ void MultiView::mousePressEvent (QMouseEvent* e)
         if (e->button() == Qt::RightButton)                  // V6a1 : retirer, renommer... par le menu
         {
             emit trackMenuRequested (t, e->globalPosition().toPoint());
+            return;
+        }
+        if (e->button() == Qt::LeftButton && header (t).partAt (e->position()) == audio::TrackHeader::Sends)   // BUS2
+        {
+            emit trackSendsRequested (t, mapToGlobal (header (t).sends().bottomLeft()).toPoint());
             return;
         }
         for (int k = 0; k < 4; ++k)

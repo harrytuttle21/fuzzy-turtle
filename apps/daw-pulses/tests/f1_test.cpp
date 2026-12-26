@@ -132,9 +132,9 @@ FT_TEST_MAIN ("f1_test", {
     ft::check (v->audioHeader (0).fader().isEmpty() && v->audioH() == 24 + 3 * 40, "petites pistes : le volume se cache, comme dans Multi Audio");
     m->setAllTrackHeights (56);
     const auto names = [&] { QStringList out; for (const auto& t : st.multi) out << t.name; return out.join (" "); };
-    drag (v, { 120, v->audioHeadRect (0).top() + 8 }, { 120, v->audioHeadRect (2).center().y() });
+    drag (v, { 70, v->audioHeadRect (0).top() + 8 }, { 70, v->audioHeadRect (2).center().y() });
     ft::check (names() == "Guitar Keys Vocals", "nom tire tout en bas : " + names());
-    drag (v, { 120, v->audioHeadRect (1).top() + 8 }, { 120, v->audioHeadRect (1).top() + 10 });
+    drag (v, { 70, v->audioHeadRect (1).top() + 8 }, { 70, v->audioHeadRect (1).top() + 10 });
     ft::check (names() == "Guitar Keys Vocals", "simple clic sur le nom : rien ne bouge");
 
     ft::section ("5. Options sur la ligne AUDIO");

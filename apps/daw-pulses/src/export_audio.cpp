@@ -112,6 +112,11 @@ void MainWindow::exportAudio()
     auto* stems = new QVBoxLayout;
     stems->addWidget (groups);
     stems->addWidget (tracks);
+    auto* buses = new QCheckBox (tr ("Also export each effect bus (one file per bus that plays)"));   // BUS2 (choix 2a)
+    buses->setObjectName ("exportBuses");
+    buses->setToolTip (tr ("The effect alone: with the files of the groups, of the audio tracks and of the buses, you have the whole mix\n(except the effects of the master)."));
+    buses->setChecked (set.value ("exportBuses", false).toBool());
+    stems->addWidget (buses);
     form->addRow (tr ("Stems"), stems);
     auto* tail = new QSpinBox;
     tail->setRange (0, 10);
@@ -148,13 +153,14 @@ void MainWindow::exportAudio()
         return;
     set.setValue ("exportGroups", groups->isChecked());
     set.setValue ("exportTracks", tracks->isChecked());
+    set.setValue ("exportBuses", buses->isChecked());
     set.setValue ("exportTail", tail->value());
     set.setValue ("exportBits", format->currentData().toInt());
     startExport (loop->isChecked(), groups->isChecked(), tracks->isChecked() && tracks->isEnabled(),
-                 tail->value() * 1000, format->currentData().toInt());
+                 tail->value() * 1000, format->currentData().toInt(), buses->isChecked());
 }
 
-void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits)
+void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses)
 {
     const std::vector<seq::SongEntry> song = sequencer.song();
     if (song.empty() || exportRun.phase > 0)
@@ -184,7 +190,7 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
     const QString folder = QDir (base).filePath (fileSafe (QString ("%1 %2%3").arg (project.name, stamp,
                                                                                      loopOnly ? QString (" loop") : QString())));
     QStringList paths;
-    for (int k = 0; k < 33; ++k)
+    for (int k = 0; k < 33 + session::State::kBuses; ++k)   // mix, 16 groupes, 16 pistes, 4 bus (BUS2)
         paths << QString();
     paths[0] = QDir (folder).filePath (fileSafe (project.name + " - Mix.wav"));
     if (groups)
@@ -197,6 +203,13 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
     if (tracks)
         for (int t = 0; t < std::min ((int) state.multi.size(), 16); ++t)
             paths[17 + t] = QDir (folder).filePath (fileSafe (QString ("Multi %1 - %2.wav").arg (t + 1).arg (state.multi[t].name)));
+
+    if (buses)
+        for (int b = 0; b < session::State::kBuses; ++b)
+        {
+            const QString& name = state.busName[(size_t) b];
+            paths[33 + b] = QDir (folder).filePath (fileSafe (QString ("Bus %1%2.wav").arg (b + 1).arg (name.isEmpty() ? QString() : " - " + name)));
+        }
 
     // On garde ce qui doit revenir apres l'export
     exportRun = ExportRun {};

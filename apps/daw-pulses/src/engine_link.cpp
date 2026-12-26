@@ -242,7 +242,7 @@ void EngineLink::panic() const
 void EngineLink::exportStart (int bits, const QStringList& paths) const
 {
     QVariantList args { bits };
-    for (int k = 0; k < 33; ++k)
+    for (int k = 0; k < std::max (33, (int) paths.size()); ++k)   // mix, groupes, pistes, bus
         args << (k < paths.size() ? paths[k] : QString());
     send (fuzzy::osc::message ("/fuzzy/proto/export/start", args));
 }

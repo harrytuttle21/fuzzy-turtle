@@ -505,6 +505,7 @@ private:
         QString sample;
         int mode = 0, release = 150, synth = -1, volume = 100, pan = 64, pitch = 64, cutoff = 90;
         int out = -1;                                // E3 : sa sortie (suit le son)
+        session::BusSends sends {};                  // BUS2 : ses envois vers les bus (suivent le son)
         float loopStart = 0.0f, loopEnd = 1.0f;
         bool reverse = false;
         int poly = 4;
@@ -912,7 +913,7 @@ private:
         QTimer* ticker = nullptr;
     } exportRun;
     void exportAudio();                              // la fenetre de reglages, puis le depart
-    void startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits);
+    void startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses = false);   // BUS2 : un fichier par bus
     void cancelExport();
     void finishExport (bool ok, double peak, int dropped, double seconds, const QStringList& files);
     double exportProgress() const;                   // 0-1
@@ -1530,7 +1531,7 @@ private:
         ClipPlace clip;
         int trackFrom = -1, trackTo = -1;            // V6l : piste du Multi deplacee de from a to
         // F2 : volume et pan d'une piste audio
-        struct TrackMix { int track = -1, volume = 100, pan = 64; };
+        struct TrackMix { int track = -1, volume = 100, pan = 64; session::BusSends sends {}; };   // BUS2 : + envois
         TrackMix mix;
         // BUS1 : tous les envois, et le volume, le pan et le nom des 4 bus (sans M et S)
         struct BusMix
@@ -1539,6 +1540,7 @@ private:
             std::array<QString, session::State::kBuses> name {};
             std::array<int, session::State::kBuses> volume {}, pan {};
             std::array<std::array<int, session::State::kBuses>, session::kGroups> sends {};
+            std::array<session::BusSends, session::kGroups * 16> soundSends {};   // BUS2
             bool operator== (const BusMix&) const = default;
         };
         BusMix bus;
@@ -1573,6 +1575,10 @@ private:
     void busEnd (const QString& what);
     UndoStep::BusMix busBefore;
     std::array<std::array<int, session::State::kBuses>, session::kGroups> sentSends {};
+    std::array<session::BusSends, session::kGroups * 16> sentSoundSends {};   // BUS2
+    std::array<session::BusSends, session::State::kMultiFxTracks> sentTrackSends {};
+    void openTrackSends (int track, const QPoint& at);   // petite fenetre : les 4 envois d'une piste audio
+    QPointer<class SendPanel> sendPanel;
     std::array<std::array<int, 4>, session::State::kBuses> sentBuses { { { 0, 0, 100, 64 }, { 0, 0, 100, 64 }, { 0, 0, 100, 64 }, { 0, 0, 100, 64 } } };   // mute, solo, volume, pan
     UndoStep::TrackMix mixBefore;                    // F2 : avant le geste en cours
     void rememberFx (int chain, const QString& label, int moveFrom = -1, int moveTo = -1);   // V6x

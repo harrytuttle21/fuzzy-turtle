@@ -42,7 +42,7 @@ void MainWindow::setAudioSnap (int mode)
 void MainWindow::mixBegin (int track)
 {
     if (mixBefore.track < 0 && track >= 0 && track < state.multi.size())
-        mixBefore = { track, state.multi[track].volume, state.multi[track].pan };
+        mixBefore = { track, state.multi[track].volume, state.multi[track].pan, state.multi[track].sends };
 }
 
 void MainWindow::mixEnd (const QString& what)
@@ -51,7 +51,7 @@ void MainWindow::mixEnd (const QString& what)
     if (was.track < 0 || was.track >= state.multi.size())
         return;
     const auto& t = state.multi[was.track];
-    if (t.volume == was.volume && t.pan == was.pan)
+    if (t.volume == was.volume && t.pan == was.pan && t.sends == was.sends)
         return;
     const QString key = QString ("%1 %2").arg (what).arg (was.track);
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -197,6 +197,8 @@ void MainWindow::connectSongAudio()
         emit multiView->changed();
     });
     connect (songView, &SongView::audioFx, this, [this] (int track, const QPoint& at) { emit multiView->trackFxRequested (track, at); });
+    connect (songView, &SongView::audioSends, this, [this] (int track, const QPoint& at) { openTrackSends (track, at); });   // BUS2
+    connect (multiView, &MultiView::trackSendsRequested, this, [this] (int track, const QPoint& at) { openTrackSends (track, at); });
     connect (songView, &SongView::audioOption, this, [this] (int which)
     {
         switch (which)

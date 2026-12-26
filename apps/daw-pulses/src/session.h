@@ -164,6 +164,9 @@ struct Clip
     QByteArray wave;                                 // S2b : une crête par milliseconde (0-255) ; vide : pas encore recue
 };
 
+using BusSends = std::array<int, 4>;                // BUS2 (26/12) : ce qu'un son, un groupe ou une piste envoie aux 4 bus (0-127)
+inline bool anySend (const BusSends& s) { return std::any_of (s.begin(), s.end(), [] (int v) { return v > 0; }); }
+
 struct MultiTrack
 {
     QString name;
@@ -173,6 +176,7 @@ struct MultiTrack
     int pan = 64;                                    // lot 3 (08/12) : 0 gauche, 64 centre, 127 droite
     int height = 56;                                 // hauteur de la ligne, reglable (32 a 220)
     int out = 0;                                     // E3 : sortie : 0 = Main (1-2), 1 = 3-4... ; 101 : Main et 3-4
+    BusSends sends {};                               // BUS2
     QVector<Clip> clips;
 };
 
@@ -278,7 +282,9 @@ struct State
     std::array<std::atomic<int>, kBuses> busVolume { 100, 100, 100, 100 }, busPan { 64, 64, 64, 64 };
     std::array<std::atomic<bool>, kBuses> busMute {}, busSolo {};
     std::array<int, kBuses> busOut {};               // comme groupOut
-    std::array<std::array<int, kBuses>, kGroups> groupSend {};
+    std::array<BusSends, kGroups> groupSend {};
+    std::array<BusSends, kGroups * 16> soundSend {};   // BUS2 : apres le volume et les effets du son ; s'ajoute a celui du groupe
+    bool showBuses = true;                           // les envois se voient (bouton « Buses » du Mixer ; pas dans le projet)
     static constexpr int kBusNameMax = 12;
     QString busTitle (int bus) const
     {
@@ -297,6 +303,7 @@ struct State
             busOut[b] = 0;
         }
         for (auto& g : groupSend) g.fill (0);
+        for (auto& s : soundSend) s.fill (0);
     }
     static int soundFxChain (int g, int sound) { return kSoundFxBase + index (g, sound); }
     static int multiFxChain (int track) { return kMultiFxBase + track; }
@@ -513,6 +520,7 @@ struct State
         soundVolume[i] = 100;
         soundPan[i] = 64;
         soundOut[i] = -1;                            // E3
+        soundSend[i] = {};                           // BUS2
         soundPitch[i] = 64;
         soundCutoff[i] = 90;
         soundReverse[i] = false;

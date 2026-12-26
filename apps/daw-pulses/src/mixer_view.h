@@ -36,8 +36,8 @@ public:
     int busOf (int strip) const { return ! soundsMode && strip >= 9 ? strip - 9 : -1; }
     bool showBuses = false;                                 // les bus et les envois (bouton « Buses » sous le master)
     void setShowBuses (bool on);
-    QSize sizeHint() const override { return { 460, soundsMode ? 278 : 318 + (int) sendRow() }; }
-    QSize minimumSizeHint() const override { return { 300, soundsMode ? 218 : 248 + (int) sendRow() }; }
+    QSize sizeHint() const override { return { 460, (soundsMode ? 278 : 318) + (int) sendRow() }; }
+    QSize minimumSizeHint() const override { return { 300, (soundsMode ? 218 : 248) + (int) sendRow() }; }
 
 signals:
     void allMuteClicked();                                  // M sous MASTER : Mute general
@@ -81,9 +81,13 @@ private:
     bool isMaster (int strip) const { return ! soundsMode && strip == 8; }
     double stripW() const { return width() / (soundsMode ? 16.0 : showBuses ? 13.6 : 9.4); }
     int levelOf (int strip) const { return isMaster (strip) ? 16 : busOf (strip) >= 0 ? 17 + busOf (strip) : groupOf (strip); }
-    // BUS1 : les 4 cases d'envoi d'un groupe
-    static constexpr double kSendRow = 26.0;
-    double sendRow() const { return ! soundsMode && showBuses ? kSendRow : 0.0; }
+    // BUS1 : les 4 cases d'envoi d'un groupe (BUS2 : ou d'un son)
+    double sendRow() const { return ! showBuses ? 0.0 : soundsMode ? 34.0 : 26.0; }
+    int& sendOf (int strip, int bus)                        // BUS2 : du groupe, ou du son du groupe choisi
+    {
+        return (soundsMode ? st.soundSend[(size_t) (st.group * 16 + strip)] : st.groupSend[(size_t) groupOf (strip)])[(size_t) bus];
+    }
+    QString sendWhat (int strip) const;                     // « Send of group A »
     QRectF sendRect (int strip, int bus) const;             // vide : pas d'envoi ici
     bool sendAt (const QPointF& p, int& strip, int& bus) const;
     QRectF busesRect() const;                               // bouton « Buses », sous le master

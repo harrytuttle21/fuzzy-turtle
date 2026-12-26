@@ -1017,6 +1017,7 @@ MainWindow::SoundCopy MainWindow::takeSound (int g, int p) const
     s.volume = state.soundVolume[i];
     s.pan = state.soundPan[i];
     s.out = state.soundOut[i];                       // E3
+    s.sends = state.soundSend[i];                    // BUS2
     s.pitch = state.soundPitch[i];
     s.cutoff = state.soundCutoff[i];
     s.loopStart = state.loopStart[i];
@@ -1049,6 +1050,7 @@ void MainWindow::putSound (int g, int p, const SoundCopy& s)
     state.soundVolume[i] = s.volume;
     state.soundPan[i] = s.pan;
     state.soundOut[i] = s.out;                       // E3
+    state.soundSend[i] = s.sends;                    // BUS2
     state.soundPitch[i] = s.pitch;
     state.soundCutoff[i] = s.cutoff;
     state.loopStart[i] = s.loopStart;

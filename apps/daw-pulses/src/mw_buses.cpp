@@ -3,8 +3,11 @@
 #include "main_window_local.h"
 #include "engine_link.h"
 #include "mixer_view.h"
+#include "multi_view.h"
+#include "send_panel.h"
 
 #include <QInputDialog>
+#include <QKeyEvent>
 
 using session::State;
 
@@ -14,18 +17,31 @@ void MainWindow::connectBuses()
     connect (engine, &EngineLink::stopped, this, [this]   // un moteur relance ne connait plus rien
     {
         for (auto& g : sentSends) g.fill (0);
+        for (auto& s : sentSoundSends) s.fill (0);   // BUS2
+        for (auto& t : sentTrackSends) t.fill (0);
         sentBuses.fill ({ 0, 0, 100, 64 });
     });
-    connect (mixer, &MixerView::busStarting, this, [this] { busBegin(); });
-    connect (mixer, &MixerView::busChanged, this, [this] (const QString& what)   // vide : le geste continue
+    for (auto* view : { mixer, soundMixer })         // BUS2 : les envois des sons aussi
     {
-        syncBuses();
-        if (! what.isEmpty())
-            busEnd (what);
-    });
+        connect (view, &MixerView::busStarting, this, [this] { busBegin(); });
+        connect (view, &MixerView::busChanged, this, [this] (const QString& what)   // vide : le geste continue
+        {
+            syncBuses();
+            if (! what.isEmpty())
+                busEnd (what);
+        });
+    }
     connect (mixer, &MixerView::busNameClicked, this, &MainWindow::renameBus);
-    connect (mixer, &MixerView::showBusesChanged, this, [] (bool on) { QSettings().setValue ("mixer/buses", on); });
-    mixer->setShowBuses (QSettings().value ("mixer/buses", true).toBool());
+    const auto show = [this] (bool on)               // BUS2 : le meme bouton pour les sons et les pistes audio
+    {
+        state.showBuses = on;
+        soundMixer->setShowBuses (on);
+        multiChanged();
+    };
+    connect (mixer, &MixerView::showBusesChanged, this, [show] (bool on) { QSettings().setValue ("mixer/buses", on); show (on); });
+    const bool on = QSettings().value ("mixer/buses", true).toBool();
+    mixer->setShowBuses (on);
+    show (on);
 }
 
 void MainWindow::syncBuses (bool all)
@@ -48,6 +64,49 @@ void MainWindow::syncBuses (bool all)
                 sentSends[(size_t) g][i] = v;
             }
     }
+    const auto send = [&] (int kind, int index, const session::BusSends& now, session::BusSends& sent)   // BUS2
+    {
+        for (int b = 0; b < State::kBuses && (all || now != sent); ++b)
+            if (const size_t i = (size_t) b; all ? now[i] > 0 || sent[i] > 0 : now[i] != sent[i])
+                engine->setSend (kind, index, b, now[i]);
+        sent = now;
+    };
+    for (int s = 0; s < session::kGroups * 16; ++s)
+        send (0, s, state.soundSend[(size_t) s], sentSoundSends[(size_t) s]);
+    for (int t = 0; t < State::kMultiFxTracks; ++t)
+        send (2, t, t < state.multi.size() ? state.multi[t].sends : session::BusSends {}, sentTrackSends[(size_t) t]);
+}
+
+// BUS2 (choix 1a) : les 4 envois d'une piste audio, en grand. Le meme Cmd+Z que son volume et son pan (F2)
+void MainWindow::openTrackSends (int track, const QPoint& at)
+{
+    if (track < 0 || track >= state.multi.size() || track >= State::kMultiFxTracks)
+        return;
+    if (sendPanel)
+        sendPanel->close();
+    sendPanel = new SendPanel (tr ("%1: sends").arg (state.multi[track].name), this);
+    for (int b = 0; b < State::kBuses; ++b)
+        sendPanel->setRow (b, state.busTitle (b), session::busColor (b), state.multi[track].sends[(size_t) b]);
+    connect (sendPanel, &SendPanel::starting, this, [this, track] { mixBegin (track); });
+    connect (sendPanel, &SendPanel::changed, this, [this, track] (int bus, int level, bool done)
+    {
+        if (track >= state.multi.size())
+            return;
+        state.multi[track].sends[(size_t) bus] = level;
+        syncBuses();
+        multiChanged();
+        if (done)
+        {
+            mixEnd (tr ("Send to %1").arg (state.busTitle (bus)));
+            emit multiView->changed();
+        }
+    });
+    connect (sendPanel, &SendPanel::playPressed, this, [this]
+    {
+        QKeyEvent space (QEvent::KeyPress, Qt::Key_Space, Qt::NoModifier);
+        handleKey (&space, true);
+    });
+    sendPanel->openAt (at);
 }
 
 void MainWindow::renameBus (int bus)
@@ -76,6 +135,7 @@ MainWindow::UndoStep::BusMix MainWindow::busMixNow() const
         m.pan[b] = state.busPan[b];
     }
     m.sends = state.groupSend;
+    m.soundSends = state.soundSend;                  // BUS2
     return m;
 }
 

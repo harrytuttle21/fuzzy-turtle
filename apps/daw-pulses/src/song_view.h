@@ -91,6 +91,7 @@ signals:
     void audioPan (int track, int pan, bool done);
     void audioHeight (int track, int height, bool done);
     void audioOrder (int from, int to);
+    void audioSends (int track, const QPoint& at);   // BUS2 : bouton aux 4 barres
     void audioFx (int track, const QPoint& globalPos);
     void audioOption (int which);                    // AudioOption
     void audioMoved (int track, int index, int newTrack, double startSeconds);
@@ -164,7 +165,7 @@ private:
     // F1 : en-tete des pistes, le meme que dans Multi Audio (track_header.h)
     int audioTrackH (int track) const { return std::clamp (state.multi[track].height, audio::TrackHeader::kMinHeight, audio::TrackHeader::kMaxHeight); }
     QRectF audioHeadRect (int track) const;          // vide : repliee
-    audio::TrackHeader audioHeader (int track) const { return { audioHeadRect (track), false, 4 }; }
+    audio::TrackHeader audioHeader (int track) const { return { audioHeadRect (track), false, 4, audio::showSends (state, track) }; }
     int audioHeightAt (const QPointF& p) const;      // piste dont on touche le bas de l'en-tete (-1)
     QRectF audioOptionRect (int which) const;
     bool audioOptionOn (int which) const;

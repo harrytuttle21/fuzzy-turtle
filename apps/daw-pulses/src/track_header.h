@@ -14,7 +14,7 @@ namespace audio
 class TrackHeader
 {
 public:
-    enum Part { None = -1, Mute = 0, Solo = 1, Arm = 2, Fx = 3, Pan, Fader };
+    enum Part { None = -1, Mute = 0, Solo = 1, Arm = 2, Fx = 3, Pan, Fader, Sends };
     struct Look                                      // ce que la piste ne sait pas elle-meme
     {
         bool silent = false, panHeld = false, volumeHeld = false, meter = true;
@@ -22,8 +22,10 @@ public:
         float level = 0, hold = 0;                   // vumetre (crête lineaire)
     };
     // arm : avec le bouton R (Multi Audio) ; left : marge a gauche
-    TrackHeader (const QRectF& box, bool arm, double left) : h (box), withArm (arm), x0 (left) {}
+    // sends : avec le bouton des envois (BUS2)
+    TrackHeader (const QRectF& box, bool arm, double left, bool sends = false) : h (box), withArm (arm), x0 (left), withSends (sends) {}
     QRectF button (int which) const;                 // Mute, Solo, Arm, Fx (vide : pas de R ici)
+    QRectF sends() const;                            // BUS2 : a droite du nom, 4 barres (vide : pas d'envoi, ou pas la place)
     QRectF pan() const;                              // bouton rond, a droite de FX
     QRectF fader() const;                            // vide si la piste est trop basse
     QRectF meter() const;
@@ -36,7 +38,12 @@ private:
     QRectF h;
     bool withArm;
     double x0;
+    bool withSends;
 };
+
+// BUS2 : les 16 premieres pistes envoient ; le bouton se voit avec les bus du Mixer, ou si la piste envoie deja quelque chose
+bool showSends (const session::State& st, int track);
+QString sendsTip (const session::State& st, int track);
 
 QString volumeText (int volume);                     // « 85 (-1.4 dB) »
 QString panText (int pan);                           // « C », « L20 », « R63 »

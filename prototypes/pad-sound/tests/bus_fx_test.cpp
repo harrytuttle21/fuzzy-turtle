@@ -155,7 +155,7 @@ int main()
     p = b.run();
     check (is (p[0], 0.35f + 0.25f + 0.25f), "A vers deux bus ; le Bus 3 n'a pas d'effet : une copie du son");
     e.setSend (1, 0, 2, 0);
-    e.setSend (1, 0, 9, 1.0f); e.setSend (1, 99, 0, 1.0f); e.setSend (0, 0, 0, 1.0f); e.setSend (1, 0, 1, std::nanf ("")); e.setBus (7, true, true, 0, 0);
+    e.setSend (1, 0, 9, 1.0f); e.setSend (1, 99, 0, 1.0f); e.setSend (5, 0, 0, 1.0f); e.setSend (1, 0, 1, std::nanf ("")); e.setBus (7, true, true, 0, 0);
     p = b.run();
     check (is (p[0], 0.6f), "messages hors limites : ignores");
 
@@ -254,6 +254,79 @@ int main()
     juce::AudioIODeviceCallbackContext ctx {};
     e.audioDeviceIOCallbackWithContext (nullptr, 0, ptr.data(), 4, 5000, ctx);
     check (std::isfinite (big[0][4999]), "bloc plus grand que prevu : pas de plantage");
+
+    std::puts ("-- BUS2 : envois d'un son");
+    e.setBus (0, false, false, 1.0f, 0.5f);
+    e.setBus (1, false, false, 1.0f, 0.5f);
+    for (int k = 0; k < 4; ++k) { e.setSend (1, 0, k, 0); e.setSend (1, 1, k, 0); }
+    p = b.run (400);
+    check (is (p[0], 0.35f), "sans envoi : 0,25 + 0,1");
+    e.setSend (0, 0, 0, 1.0f);
+    p = b.run ();
+    check (is (p[0], 0.6f), "A-01 a 1 dans un bus vide : son son une 2e fois (" + text (p) + ")");
+    p = b.run ();
+    check (is (p[0], 0.6f) && b.jump == 0, "le son normal ne change pas");
+    e.setSend (0, 1, 0, 1.0f);
+    e.setSend (0, 999, 0, 1.0f);
+    e.setSend (0, 0, 9, 1.0f);
+    e.setSend (7, 0, 0, 1.0f);
+    p = b.run ();
+    check (is (p[0], 0.6f), "un pad vide, ou un numero faux : rien");
+    e.setSend (0, 1, 0, 0);
+    e.setSend (1, 0, 0, 0.5f);
+    p = b.run ();
+    check (is (p[0], 0.6f + 0.125f), "l'envoi du groupe s'ajoute (" + text (p) + ")");
+    e.setSend (1, 0, 0, 0);
+    install (b.rack, PluginRack::fxSlot (0, 0), Fake::Twice);   // un effet sur le groupe A : x 2
+    p = b.run (400);
+    check (is (p[0], 0.5f + 0.1f + 0.25f), "pris avant les effets du groupe (" + text (p) + ")");
+    install (b.rack, PluginRack::fxSlot (PluginRack::soundChain (0), 0), Fake::Twice);
+    e.ensureSoundBus (0);
+    p = b.run (400);
+    check (is (p[0], 1.0f + 0.1f + 0.5f), "et apres ceux du son (" + text (p) + ")");
+    b.rack.clear (PluginRack::fxSlot (0, 0));
+    b.rack.clear (PluginRack::fxSlot (PluginRack::soundChain (0), 0));
+    p = b.run (400);
+    b.bank.setMuted (0, 1, true);
+    p = b.run (400);
+    check (is (p[0], 0.1f), "son coupe : plus d'envoi (" + text (p) + ")");
+    b.bank.setMuted (0, 1, false);
+    b.run (400);
+    e.setSend (0, 0, 0, 0);
+    p = b.run ();
+    check (is (p[0], 0.35f), "plus d'envoi : comme avant");
+
+    std::puts ("-- BUS2 : une piste audio, et les fichiers des bus");
+    e.setSend (2, 3, 1, 1.0f);
+    p = b.run ();
+    check (is (p[0], 0.35f), "piste sans bloc : rien");
+    e.setSend (2, 3, 1, 0);
+    e.setSend (0, 0, 0, 1.0f);
+    b.run (4);
+    {
+        juce::TimeSliceThread thread ("export");
+        thread.startThread();
+        const juce::File dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("fuzzy-bus2");
+        std::vector<juce::String> paths ((size_t) Engine::kStems);
+        paths[0] = dir.getChildFile ("mix.wav").getFullPathName();
+        for (int k = 0; k < 4; ++k)
+            paths[(size_t) (Engine::kBusStem + k)] = dir.getChildFile ("bus" + juce::String (k + 1) + ".wav").getFullPathName();
+        juce::String error;
+        auto ex = openExport (e, thread, 32, paths, error);
+        check (ex != nullptr && ex->buses && ! ex->multi && ! ex->groups, "export : les bus seuls " + error);
+        e.exportSet.store (ex.get());
+        b.run (100);
+        e.exportSet.store (nullptr);
+        check (std::abs (ex->peak[(size_t) Engine::kBusStem].load() - 0.25f) < 0.001f && ex->peak[(size_t) Engine::kBusStem + 1].load() == 0, "le bus 1 a son fichier (" + juce::String (ex->peak[(size_t) Engine::kBusStem].load(), 3) + "), le bus 2 est muet");
+        for (auto& w : ex->writers) w.reset();
+        juce::WavAudioFormat wav;
+        std::unique_ptr<juce::AudioFormatReader> r (wav.createReaderFor (ex->files[(size_t) Engine::kBusStem].createInputStream().release(), true));
+        std::unique_ptr<juce::AudioFormatReader> mix (wav.createReaderFor (ex->files[0].createInputStream().release(), true));
+        check (r != nullptr && mix != nullptr && r->lengthInSamples == 25600 && mix->lengthInSamples == r->lengthInSamples, "meme longueur que le mix");
+        dir.deleteRecursively();
+    }
+    e.setSend (0, 0, 0, 0);
+    b.run (4);
 
     std::puts ("-- Mute general");
     e.setSend (1, 0, 0, 0);

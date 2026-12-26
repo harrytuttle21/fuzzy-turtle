@@ -63,7 +63,7 @@ FT_TEST_MAIN ("bus1_test", {
 
     ft::section ("1. Au depart");
     w->syncSamples (true);
-    ft::check (m->showBuses && m->total() == 13 && ! w->soundMixer->showBuses && w->soundMixer->total() == 16, "bus affiches dans la vue des groupes, rien dans celle des sons");
+    ft::check (m->showBuses && m->total() == 13 && w->soundMixer->busesRect().isEmpty() && w->soundMixer->total() == 16, "voies des bus dans la vue des groupes seulement");
     ft::check (m->stripLeft (7) < m->stripLeft (9) && m->stripLeft (12) < m->stripLeft (8), "ordre : H, Bus 1 a Bus 4, MASTER");
     ft::check (m->busOf (9) == 0 && m->busOf (12) == 3 && m->busOf (8) == -1 && m->busOf (0) == -1 && m->chainOf (10) == S::busFxChain (1) && m->chainOf (8) == S::kMasterFx, "voies et effets");
     ft::check (st.busTitle (0) == "Bus 1" && st.busTitle (3) == "Bus 4", "noms : Bus 1 a Bus 4");

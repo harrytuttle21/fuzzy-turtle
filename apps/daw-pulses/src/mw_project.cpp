@@ -427,7 +427,7 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
     now.trackFrom = like.trackTo;                    // V6l : l'inverse du deplacement
     now.trackTo = like.trackFrom;
     if (like.mix.track >= 0 && like.mix.track < state.multi.size())   // F2
-        now.mix = { like.mix.track, state.multi[like.mix.track].volume, state.multi[like.mix.track].pan };
+        now.mix = { like.mix.track, state.multi[like.mix.track].volume, state.multi[like.mix.track].pan, state.multi[like.mix.track].sends };
     if (like.bus.has)                                // BUS1
         now.bus = busMixNow();
     if (like.hasMulti)                               // V6m : le Multi tel qu'il est maintenant
@@ -649,6 +649,7 @@ void MainWindow::undo (bool redoIt)
         {
             state.multi[step.mix.track].volume = step.mix.volume;
             state.multi[step.mix.track].pan = step.mix.pan;
+            state.multi[step.mix.track].sends = step.mix.sends;   // BUS2
             syncMultiTimeline();
             multiChanged();
             if (maschine)
@@ -667,6 +668,7 @@ void MainWindow::undo (bool redoIt)
             state.busPan[b] = step.bus.pan[b];
         }
         state.groupSend = step.bus.sends;
+        state.soundSend = step.bus.soundSends;        // BUS2
         syncBuses();
         updateMixers();
         mixLast.clear();

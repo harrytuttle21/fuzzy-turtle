@@ -87,6 +87,7 @@ signals:
     void trackMenuRequested (int track, const QPoint& global);   // clic droit sur l'en-tete
     void trackMoved (int from, int to);                     // V6l : en-tete glisse a une autre place
     void clipMenuRequested (int track, int index, const QPoint& global);
+    void trackSendsRequested (int track, const QPoint& global);  // BUS2 : bouton aux 4 barres
     void trackFxRequested (int track, const QPoint& global);     // bouton FX de la piste
     void changed();                                         // le projet a bougé
     void playheadMoved (double seconds);                    // V6b : clic sur la règle
@@ -196,6 +197,6 @@ private:
     double panPressY = 0;
     int panPressValue = 64;
     audio::Meters meters;                                   // F1 : les memes que dans Songs
-    audio::TrackHeader header (int track) const { return { headerRect (track), true, 8 }; }
+    audio::TrackHeader header (int track) const { return { headerRect (track), true, 8, audio::showSends (st, track) }; }
     QTimer meterTimer;                                      // le vumetre redescend doucement
 };

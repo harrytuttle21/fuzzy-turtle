@@ -160,7 +160,7 @@ QRectF MixerView::meterRect (int strip) const
 // Le bandeau du rack se range juste sous les voies ; sur une fenetre courte il reste colle en bas.
 double MixerView::bandTop() const
 {
-    return std::min (height() - bandHeight(), meterRect (0).bottom() + 70.0 + kOutRow);
+    return std::min (height() - bandHeight(), meterRect (0).bottom() + 70.0 + kOutRow + sendRow());
 }
 
 double MixerView::spare() const
@@ -183,7 +183,7 @@ QRectF MixerView::fxLineRect (int strip) const
 {
     const QRectF m = meterRect (strip);
     const double w = width() / 16.0;
-    return { stripLeft (strip) + 3, m.bottom() + 46 + kOutRow, std::max (20.0, w - 6), 16.0 };
+    return { stripLeft (strip) + 3, m.bottom() + 46 + sendRow() + kOutRow, std::max (20.0, w - 6), 16.0 };
 }
 
 // E3 : sous le pan (au-dessus des effets)
@@ -293,11 +293,11 @@ void MixerView::setVolumeFromY (int strip, double y)
 
 void MixerView::setShowBuses (bool on)
 {
-    if (soundsMode || on == showBuses)
+    if (on == showBuses)
         return;
     showBuses = on;
     dragging = sendStrip = fxPressStrip = -1;
-    setMinimumHeight (248 + (int) sendRow());
+    setMinimumHeight (minimumSizeHint().height());
     updateGeometry();
     update();
     emit showBusesChanged (on);
@@ -305,15 +305,15 @@ void MixerView::setShowBuses (bool on)
 
 QRectF MixerView::sendRect (int strip, int bus) const
 {
-    if (soundsMode || ! showBuses || strip < 0 || strip >= 8)
+    if (! showBuses || strip < 0 || strip >= (soundsMode ? 16 : 8))
         return {};
     const double w = std::max (20.0, stripW() - 6) / State::kBuses;
-    return { stripLeft (strip) + 3 + bus * w, meterRect (strip).bottom() + 52, w - 1, 32.0 };   // BUS1a : deux fois plus hautes
+    return { stripLeft (strip) + 3 + bus * w, meterRect (strip).bottom() + (soundsMode ? 45 : 52), w - 1, 32.0 };   // BUS1a : deux fois plus hautes
 }
 
 bool MixerView::sendAt (const QPointF& p, int& strip, int& bus) const
 {
-    for (int s = 0; s < 8; ++s)
+    for (int s = 0; s < (soundsMode ? 16 : 8); ++s)
         for (int b = 0; b < State::kBuses; ++b)
             if (sendRect (s, b).adjusted (0, -1, 1, 1).contains (p))
             {
@@ -335,21 +335,30 @@ QRectF MixerView::busesRect() const
 
 void MixerView::setSend (int strip, int bus, int level)
 {
-    st.groupSend[(size_t) groupOf (strip)][(size_t) bus] = std::clamp (level, 0, 127);
+    sendOf (strip, bus) = std::clamp (level, 0, 127);
     emit busChanged ({});
     update();
 }
 
+QString MixerView::sendWhat (int strip) const
+{
+    return soundsMode ? tr ("Send of sound %1-%2").arg (groupName (st.group)).arg (strip + 1, 2, 10, QChar ('0'))
+                      : tr ("Send of group %1").arg (groupName (groupOf (strip)));
+}
+
 bool MixerView::event (QEvent* e)
 {
-    if (e->type() == QEvent::ToolTip && ! soundsMode)
+    if (e->type() == QEvent::ToolTip && (! soundsMode || showBuses))
     {
         auto* h = static_cast<QHelpEvent*> (e);
         int s = -1, b = -1;
         QString tip;
         const auto db = [] (int v) { return v <= 0 ? QString ("off") : QString ("%1 (%2%3 dB)").arg (v).arg (v > 100 ? "+" : "").arg (20.0 * std::log10 (v / 100.0), 0, 'f', 1); };
         if (sendAt (h->pos(), s, b))
-            tip = tr ("Group %1 to %2: %3<br>Drag up: more effect. Double-click: off").arg (groupName (groupOf (s)), busText (b).toHtmlEscaped(), db (st.groupSend[(size_t) groupOf (s)][(size_t) b]));
+            tip = tr ("%1 to %2: %3<br>Drag up: more effect. Double-click: off").arg (sendWhat (s), busText (b).toHtmlEscaped(), db (sendOf (s, b)))
+                + (soundsMode ? tr ("<br>Added to the send of group %1").arg (groupName (st.group)) : QString());
+        else if (soundsMode)
+            tip.clear();
         else if (buttonRect (8, 0).contains (h->pos()))
             tip = tr ("Mute everything (same as MUTE, at the top): no sound on any output, playback goes on");
         else if (busesRect().contains (h->pos()))
@@ -403,7 +412,7 @@ void MixerView::paintEvent (QPaintEvent*)
         const int grp = groupOf (s), bus = busOf (s);
         const bool own = grp >= 0 || bus >= 0;              // BUS1 : tout sauf le master
         // Sounds : son s + 1 du groupe choisi (muet si coupe, hors solo, ou groupe coupe)
-        const bool silent = soundsMode ? ! st.audible (st.group, s + 1) : bus >= 0 ? ! st.busAudible (bus) : grp >= 0 && (! st.groupAudible (grp) || st.anyBusSolo());
+        const bool silent = soundsMode ? ! st.audible (st.group, s + 1) || st.anyBusSolo() : bus >= 0 ? ! st.busAudible (bus) : grp >= 0 && (! st.groupAudible (grp) || st.anyBusSolo());
         const QColor color = ! own ? kAccent : silent ? QColor (90, 90, 98) : bus >= 0 ? session::busColor (bus) : groupColor (soundsMode ? st.group.load() : grp);
         const QRectF r = meterRect (s);
         // Nom au-dessus, centre
@@ -571,7 +580,7 @@ void MixerView::paintEvent (QPaintEvent*)
         for (int k = 0; k < State::kBuses; ++k)              // BUS1 : ce que le groupe envoie a chaque bus
             if (const QRectF c = sendRect (s, k); ! c.isEmpty())
             {
-                const int level = st.groupSend[(size_t) grp][(size_t) k];
+                const int level = sendOf (s, k);
                 const bool heard = st.busAudible (k) && ! silent;
                 g.setPen (QColor (52, 52, 62));
                 g.setBrush (QColor (18, 18, 22));
@@ -725,7 +734,7 @@ void MixerView::mousePressEvent (QMouseEvent* e)
             emit busStarting();
             sendStrip = s;
             sendBus = b;
-            sendFrom = st.groupSend[(size_t) groupOf (s)][(size_t) b];
+            sendFrom = sendOf (s, b);
             sendY = e->position().y();
             update();
         }
@@ -851,7 +860,7 @@ void MixerView::mouseDoubleClickEvent (QMouseEvent* e)
         emit busStarting();
         sendStrip = -1;
         setSend (s, b, 0);
-        busDone (tr ("Send of group %1").arg (groupName (groupOf (s))));
+        busDone (sendWhat (s));
         return;
     }
     if (! soundsMode && buttonRect (8, 0).contains (e->position()))   // Mute general : le 2e clic compte aussi
@@ -911,8 +920,8 @@ void MixerView::wheelEvent (QWheelEvent* e)
         if (const int step = wheelSteps (e, wheelRest, 2, 4); step != 0)
         {
             emit busStarting();
-            setSend (s, b, st.groupSend[(size_t) groupOf (s)][(size_t) b] + step);
-            busDone (tr ("Send of group %1").arg (groupName (groupOf (s))));
+            setSend (s, b, sendOf (s, b) + step);
+            busDone (sendWhat (s));
         }
         return;
     }
@@ -950,7 +959,7 @@ void MixerView::mouseReleaseEvent (QMouseEvent*)
         return;
     }
     if (sendStrip >= 0)                                  // BUS1
-        busDone (tr ("Send of group %1").arg (groupName (groupOf (sendStrip))));
+        busDone (sendWhat (sendStrip));
     else if (busOf (dragging) >= 0)
         busDone (panDrag ? tr ("Pan of the bus") : tr ("Volume of the bus"));
     sendStrip = sendBus = -1;

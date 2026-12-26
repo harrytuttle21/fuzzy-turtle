@@ -385,6 +385,8 @@ void MainWindow::connectMulti()
             emit multiView->trackVolumeChanged (track, true);
             multiChanged();
         });
+        if (track < session::State::kMultiFxTracks)  // BUS2 : aussi quand le bouton est cache
+            menu.addAction (tr ("Sends to the Effect Buses..."), this, [this, track, where] { openTrackSends (track, where); });
         addOutputs (menu.addMenu (tr ("Output")), 2, track);   // E3
         menu.addSeparator();                         // V6l : aussi en glissant l'en-tete
         auto* up = menu.addAction (tr ("Move Up"), this, [this, track] { moveMultiTrack (track, track - 1); });
