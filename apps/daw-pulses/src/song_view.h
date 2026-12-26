@@ -1,8 +1,10 @@
 #pragma once
 #include "sequencer.h"
+#include "track_header.h"
 
 #include <QList>
 #include <QSet>
+#include <QTimer>
 #include <QWidget>
 
 #include <functional>
@@ -62,6 +64,10 @@ public:
     bool audioPicked() const;                        // un bloc audio est choisi (Suppr, Cmd+C, Cmd+D : lui)
     void clearAudioPick() { audioTrack = audioClip = -1; update(); }
     int audioTrack = -1, audioClip = -1;             // bloc audio choisi
+    enum AudioOption { AddTrack = 0, FreeRun, SoloAll, UnMute, UnSolo, kAudioOptions };   // F1
+    void setMeters (const std::vector<float>& peaks);
+    std::function<QString (int, int)> trackFxName;   // F1 : comme Multi Audio
+    std::function<int (int)> trackFxState;
     std::function<bool()> audioFollows;              // faux : Free run, l'audio ne suit pas les scenes
     std::function<bool()> isPlaying;
     std::function<double()> bpm;                     // pour le temps (min:s)
@@ -75,6 +81,13 @@ signals:
     void audioOpened (bool on);
     void audioSnapMenu (const QPoint& globalPos);
     void audioMuteSolo (int track, bool solo);
+    // F1 : l'en-tete de piste et la bande d'options ; done : la souris est relachee
+    void audioVolume (int track, int volume, bool done);
+    void audioPan (int track, int pan, bool done);
+    void audioHeight (int track, int height, bool done);
+    void audioOrder (int from, int to);
+    void audioFx (int track, const QPoint& globalPos);
+    void audioOption (int which);                    // AudioOption
     void audioMoved (int track, int index, int newTrack, double startSeconds);
     void audioTrimmed (int track, int index, double startSeconds, double fileIn, double keep);
     void audioFilesDropped (int track, const QStringList& files, double startSeconds);   // track -1 : nouvelle piste
@@ -140,7 +153,23 @@ private:
     int hoverEdge = -1, hoverLen = -1;
     int songH() const { return columns ? kHeadH : kSongH; }
     // S2a : l'audio
-    static constexpr int kAudioRow = 40, kAudioHead = 24, kAudioLane = 44;   // repliee ; depliee : en-tete, une piste
+    static constexpr int kAudioRow = 40, kAudioHead = 24;   // repliee ; depliee : l'en-tete (F1 : puis chaque piste a sa hauteur)
+    // F1 : en-tete des pistes, le meme que dans Multi Audio (track_header.h)
+    int audioTrackH (int track) const { return std::clamp (state.multi[track].height, audio::TrackHeader::kMinHeight, audio::TrackHeader::kMaxHeight); }
+    QRectF audioHeadRect (int track) const;          // vide : repliee
+    audio::TrackHeader audioHeader (int track) const { return { audioHeadRect (track), false, 4 }; }
+    int audioHeightAt (const QPointF& p) const;      // piste dont on touche le bas de l'en-tete (-1)
+    QRectF audioOptionRect (int which) const;
+    bool audioOptionOn (int which) const;
+    int audioOptionAt (const QPointF& p) const;
+    void paintAudioOptions (QPainter& p);
+    bool audioLabelPress (QMouseEvent* e, int track);
+    void audioLabelDrag (const QPointF& p);
+    void audioLabelRelease();
+    bool audioLabelWheel (QWheelEvent* e);
+    int headTrack = -1, headFrom = 0, orderTo = -1;  // piste dont on tire un reglage ; sa valeur au debut ; sa nouvelle place
+    audio::Meters meters;
+    QTimer meterTimer;
     bool audioOpen = false, dropFiles = false;
     int audioSnap = 1, audioTo = -1, audioEdge = -1, dropLane = -1;
     double audioStart = 0, audioIn = 0, audioKeep = 0, audioGrab = 0, guide = -1;   // secondes ; guide -1 : pas de trait
@@ -156,7 +185,7 @@ private:
     QString placeText (double seconds) const;
     QRectF audioLane (int track) const;              // vide : repliee, avec plusieurs pistes
     int audioLaneAt (double y) const;
-    QRectF audioMuteBox (int track, bool solo) const;
+    QRectF audioMuteBox (int track, bool solo) const { return audioHeader (track).button (solo ? 1 : 0); }
     QRectF audioSnapBox() const;
     QRectF audioClipRect (int track, int index) const;   // pendant le geste : la place proposee
     bool audioClipAt (const QPointF& p, int& track, int& index) const;
@@ -191,7 +220,7 @@ private:
     const seq::Sequencer& sequencer;
     const session::State& state;
     double barPx = 64, scrollPx = 0;
-    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label, Column, AudioPending, AudioMove, AudioTrim } drag = Drag::None;
+    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label, Column, AudioPending, AudioMove, AudioTrim, AudioVolume, AudioPan, AudioHeight, AudioOrder } drag = Drag::None;
     int regionA = -1, regionB = -1;                  // zone en cours de glisser
     QPointF pressPos;
     int pressEntry = -1, dropIndex = -1;

@@ -7,6 +7,7 @@
 
 #include <QHelpEvent>
 #include <QMouseEvent>
+#include <QWheelEvent>
 #include <QPainter>
 #include <QToolTip>
 
@@ -30,14 +31,19 @@ bool SongView::audioShown() const
 {
     if (columns)                                     // Columns : la largeur ne suit pas le temps
         return false;
-    return dropFiles || std::any_of (state.multi.begin(), state.multi.end(), [] (const MultiTrack& t) { return ! t.clips.isEmpty(); });
+    return dropFiles || ! state.multi.isEmpty();     // F1 : des qu'il y a une piste, meme vide (« + Track » est sur cette ligne)
 }
 
 double SongView::audioH() const
 {
     if (! audioShown())
         return 0;
-    return audioSplit() ? kAudioHead + state.multi.size() * kAudioLane : kAudioRow;
+    if (! audioSplit())
+        return kAudioRow;
+    double h = kAudioHead;
+    for (int t = 0; t < state.multi.size(); ++t)
+        h += audioTrackH (t);
+    return h;
 }
 
 QRectF SongView::audioLane (int track) const
@@ -46,7 +52,12 @@ QRectF SongView::audioLane (int track) const
     if (! audioShown() || track < 0 || track >= state.multi.size())
         return {};
     if (audioOpen)
-        return QRectF (labelW, top + kAudioHead + track * kAudioLane, std::max (0, width() - labelW), kAudioLane);
+    {
+        double y = top + kAudioHead;
+        for (int t = 0; t < track; ++t)
+            y += audioTrackH (t);
+        return QRectF (labelW, y, std::max (0, width() - labelW), audioTrackH (track));
+    }
     return state.multi.size() == 1 ? QRectF (labelW, top, std::max (0, width() - labelW), kAudioRow) : QRectF();   // une seule piste : la ligne repliee, c'est elle
 }
 
@@ -58,9 +69,10 @@ int SongView::audioLaneAt (double y) const
     return -1;
 }
 
-QRectF SongView::audioMuteBox (int track, bool solo) const
+QRectF SongView::audioHeadRect (int track) const
 {
-    return QRectF (solo ? 26 : 4, audioLane (track).top() + (kAudioLane - 16) / 2, 19, 16);
+    const QRectF lane = audioSplit() ? audioLane (track) : QRectF();
+    return lane.isNull() ? lane : QRectF (0, lane.top(), labelW - 2, lane.height());
 }
 
 QRectF SongView::audioSnapBox() const
@@ -124,9 +136,12 @@ void SongView::audioPress (QMouseEvent* e)
             }
             return;
         }
-        for (const bool solo : { false, true })
-            if (audioMuteBox (t, solo).contains (p))
-                emit audioMuteSolo (t, solo);
+        audioLabelPress (e, t);
+        return;
+    }
+    if (const int k = audioOptionAt (p); k >= 0)     // F1
+    {
+        emit audioOption (k);
         return;
     }
     int t = -1, i = -1;
@@ -147,6 +162,8 @@ void SongView::audioPress (QMouseEvent* e)
 
 void SongView::audioDrag (QMouseEvent* e)
 {
+    if (headTrack >= 0)                              // F1
+        return audioLabelDrag (e->position());
     if (! audioPicked())                             // le projet a change sous la souris
     {
         drag = Drag::None;
@@ -187,6 +204,8 @@ void SongView::audioDrag (QMouseEvent* e)
 
 void SongView::audioRelease()
 {
+    if (headTrack >= 0)                              // F1
+        return audioLabelRelease();
     const Drag was = drag;
     drag = Drag::None;
     guide = -1;
@@ -213,7 +232,9 @@ void SongView::audioRelease()
 void SongView::audioHover (const QPointF& p)
 {
     int t = -1, i = -1;
-    Qt::CursorShape shape = p.x() < labelW && audioLaneAt (p.y()) < 0 ? Qt::PointingHandCursor : Qt::ArrowCursor;
+    Qt::CursorShape shape = (p.x() < labelW && audioLaneAt (p.y()) < 0) || audioOptionAt (p) >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor;
+    if (const int k = audioLaneAt (p.y()); p.x() < labelW && k >= 0 && audioSplit())   // F1
+        shape = audioHeightAt (p) >= 0 ? Qt::SizeVerCursor : audioHeader (k).partAt (p) == audio::TrackHeader::None ? Qt::OpenHandCursor : Qt::ArrowCursor;
     if (audioClipAt (p, t, i))
     {
         const QRectF r = audioClipRect (t, i);
@@ -247,6 +268,23 @@ void SongView::audioDoubleClick (const QPointF& p)
     int t = -1, i = -1;
     if (p.x() < labelW && audioLaneAt (p.y()) < 0)   // l'en-tete : deja plie / deplie par le premier clic
         return;
+    if (const int k = audioLaneAt (p.y()); p.x() < labelW && k >= 0 && audioSplit())   // F1 : volume normal, pan au centre
+    {
+        const auto part = audioHeader (k).partAt (p);
+        if (part == audio::TrackHeader::Fader)
+            emit audioVolume (k, 100, true);
+        else if (part == audio::TrackHeader::Pan)
+            emit audioPan (k, 64, true);
+        else if (part != audio::TrackHeader::None)   // M, S, FX : le 2e clic compte comme un clic
+        {
+            QMouseEvent again (QEvent::MouseButtonPress, p, mapToGlobal (p), Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+            audioLabelPress (&again, k);
+        }
+        if (part != audio::TrackHeader::None || audioHeightAt (p) >= 0)
+            return;
+    }
+    if (audioOptionAt (p) >= 0)
+        return;
     audioClipAt (p, t, i);
     emit audioShow (t >= 0 ? t : audioLaneAt (p.y()), i, p.x() >= labelW ? secOfX (p.x()) : 0);
 }
@@ -263,6 +301,36 @@ QString SongView::audioTip (const QPointF& p) const
     if (p.x() < labelW && audioLaneAt (p.y()) < 0)
         return audioSnapBox().contains (p) ? tr ("Snap: where the audio blocks stick when you move them (same choice in Multi Audio)")
              : audioOpen ? tr ("Click: all the audio tracks on one line") : tr ("Click: one line per audio track, to move the blocks");
+    if (const int k = audioOptionAt (p); k >= 0)     // F1
+    {
+        static const char* const tips[] = {
+            QT_TR_NOOP ("Add an audio track, then drop an audio file on it"),
+            QT_TR_NOOP ("Orange: the audio timeline runs straight on, even when the Song loops or jumps. Off: in Song mode, it stays locked to the scenes"),
+            QT_TR_NOOP ("Orange: a solo anywhere (group, sound or audio track) silences everything else that is not solo. Off: pads and audio tracks have their own solos"),
+            QT_TR_NOOP ("A/M: turn every muted audio track back on (blue = something is muted)"),
+            QT_TR_NOOP ("A/S: clear the solo of every audio track (yellow = something is solo)") };
+        return tr (tips[k]);
+    }
+    if (const int k = audioLaneAt (p.y()); p.x() < labelW && k >= 0 && audioSplit())
+    {
+        const MultiTrack& m = state.multi[k];
+        switch (audioHeader (k).partAt (p))
+        {
+            case audio::TrackHeader::Fader: return tr ("Volume %1. Double-click: 100. Cmd + wheel: step by step").arg (audio::volumeText (m.volume));
+            case audio::TrackHeader::Pan: return tr ("Pan %1. Drag up / down. Double-click: center").arg (audio::panText (m.pan));
+            case audio::TrackHeader::Mute: return tr ("Mute");
+            case audio::TrackHeader::Solo: return tr ("Solo");
+            case audio::TrackHeader::Fx:
+            {
+                QStringList names;
+                for (int n = 0; n < 4 && trackFxName; ++n)
+                    if (const QString name = trackFxName (k, n); ! name.isEmpty())
+                        names << QString ("%1. %2").arg (n + 1).arg (name.toHtmlEscaped());
+                return names.isEmpty() ? tr ("Effects of this track: none") : tr ("Effects of this track:") + "<br>" + names.join ("<br>");
+            }
+            default: return tr ("<b>%1</b><br>Drag: move the track. Bottom edge: its height. Right-click: menu. Double-click: Multi Audio").arg (m.name.toHtmlEscaped());
+        }
+    }
     if (! audioOpen && state.multi.size() > 1)
         return tr ("All the audio tracks together. Click the arrow to move the blocks. Double-click: Multi Audio");
     return {};
@@ -297,6 +365,8 @@ QString SongView::placeText (double seconds) const
 bool SongView::audioHeard (int track) const
 {
     const auto& m = state.multi;
+    if (state.multiSilencedByPads())                 // V6i : solo commun, un solo cote pads
+        return false;
     return ! m[track].mute && (m[track].solo || std::none_of (m.begin(), m.end(), [] (const MultiTrack& t) { return t.solo; }));
 }
 
@@ -395,10 +465,12 @@ void SongView::paintAudio (QPainter& p)
     if (audioPicked() && ! audioLane (audioTrack).isNull())   // le bloc choisi, ou tire, par-dessus
         paintAudioClip (p, audioTrack, audioClip);
     paintBeats (p, bars(), true);                    // S2b
-    if (audioFollows && ! audioFollows() && ! dropFiles)   // Free run : il ne suit pas les boucles et les sauts de la Song
+    if (audioSplit() && ! dropFiles)                 // F1
+        paintAudioOptions (p);
+    if (! audioSplit() && audioFollows && ! audioFollows() && ! dropFiles)   // Free run : il ne suit pas les boucles et les sauts de la Song
     {
         p.setPen (QColor (252, 170, 90));
-        p.drawText (QRectF (labelW, top, width() - labelW - 8, audioSplit() ? kAudioHead : 16), Qt::AlignVCenter | Qt::AlignRight, tr ("Free run (Multi Audio)"));
+        p.drawText (QRectF (labelW, top, width() - labelW - 8, 16), Qt::AlignVCenter | Qt::AlignRight, tr ("Free run"));
     }
     if (dropFiles && dropLane < 0)
     {
@@ -431,27 +503,32 @@ void SongView::paintAudioLabels (QPainter& p)
     p.setFont (f);
     p.setPen (QColor (170, 170, 184));
     p.drawText (audioSnapBox(), Qt::AlignVCenter | Qt::AlignRight, audio::snapNames()[audio::validSnap (audioSnap)] + QString::fromUtf8 (" ▾"));
-    for (int t = 0; audioOpen && t < state.multi.size(); ++t)
+    for (int t = 0; audioSplit() && t < state.multi.size(); ++t)   // F1 : le meme en-tete que dans Multi Audio
     {
-        const MultiTrack& m = state.multi[t];
-        const QRectF lane = audioLane (t);
-        for (const bool solo : { false, true })      // comme les groupes : M bleu, S jaune
+        audio::TrackHeader::Look look;
+        look.silent = ! audioHeard (t);
+        look.panHeld = drag == Drag::AudioPan && t == headTrack;
+        look.volumeHeld = drag == Drag::AudioVolume && t == headTrack;
+        look.meter = t < 16;
+        for (int k = 0; k < 4 && trackFxName; ++k)
+            look.fxCount += trackFxName (t, k).isEmpty() ? 0 : 1;
+        look.fxState = look.fxCount > 0 && trackFxState ? trackFxState (t) : 0;
+        if (t < 16)
         {
-            const bool on = solo ? m.solo : m.mute;
-            const QRectF b = audioMuteBox (t, solo);
-            p.setPen (on ? Qt::NoPen : QPen (QColor (70, 70, 80)));
-            p.setBrush (on ? (solo ? QColor (232, 192, 64) : QColor (42, 76, 140)) : QColor (22, 22, 27));
-            p.drawRoundedRect (b, 3, 3);
-            p.setPen (on ? (solo ? QColor (15, 15, 18) : QColor (232, 238, 248)) : QColor (110, 110, 120));
-            p.drawText (b, Qt::AlignCenter, solo ? "S" : "M");
+            look.level = meters.level[(size_t) t];
+            look.hold = meters.hold[(size_t) t];
         }
-        p.setFont (bold);
-        p.setPen (audioHeard (t) ? QColor (190, 210, 235) : QColor (110, 110, 120));
-        p.drawText (QRectF (50, lane.top(), labelW - 56, lane.height()), Qt::AlignVCenter | Qt::AlignLeft,
-                    p.fontMetrics().elidedText (m.name, Qt::ElideRight, labelW - 56));
-        p.setFont (f);
-        p.setPen (QColor (36, 38, 46));
-        p.drawLine (QPointF (0, lane.bottom()), QPointF (labelW - 2, lane.bottom()));
+        const QRectF head = audioHeadRect (t);
+        p.fillRect (head, QColor (18, 18, 23));
+        audioHeader (t).paint (p, state.multi[t], look);
+        p.setPen (drag == Drag::AudioHeight && t == headTrack ? QPen (QColor (240, 170, 60), 2) : QPen (QColor (48, 48, 58)));
+        p.drawLine (head.bottomLeft(), head.bottomRight());
+    }
+    if (drag == Drag::AudioOrder && orderTo >= 0 && orderTo < state.multi.size() && headTrack < state.multi.size())   // ou la piste va arriver
+    {
+        const QRectF from = audioHeadRect (headTrack), to = audioHeadRect (orderTo);
+        p.fillRect (from, QColor (245, 160, 60, 40));
+        p.fillRect (QRectF (0, (orderTo > headTrack ? to.bottom() : to.top()) - 2, width(), 4), QColor (245, 160, 60));
     }
 }
 
@@ -494,6 +571,172 @@ void SongView::paintTicks (QPainter& p, const QRectF& box, int startRow, int end
         const double h = std::max (2.0, full * t.velocity / 127.0);
         p.fillRect (QRectF (std::max (x, box.left()), box.bottom() - h, 2, h), color);
     }
+}
+
+// ------------------------------------------------------------ F1 : en-tete des pistes, bande d'options
+
+int SongView::audioHeightAt (const QPointF& p) const
+{
+    if (p.x() >= labelW || ! audioSplit())
+        return -1;
+    for (int t = 0; t < state.multi.size(); ++t)
+        if (std::abs (p.y() - audioHeadRect (t).bottom()) <= 4)
+            return t;
+    return -1;
+}
+
+QRectF SongView::audioOptionRect (int which) const
+{
+    static constexpr int widths[] = { 58, 60, 98, 36, 36 };
+    double x = labelW + 8;
+    for (int k = 0; k < which; ++k)
+        x += widths[k] + 6;
+    return QRectF (x, kRulerH + songH() + 3, widths[which], kAudioHead - 6);
+}
+
+int SongView::audioOptionAt (const QPointF& p) const
+{
+    if (audioSplit() && audioShown() && ! dropFiles)
+        for (int k = 0; k < kAudioOptions; ++k)
+            if (audioOptionRect (k).contains (p))
+                return k;
+    return -1;
+}
+
+bool SongView::audioOptionOn (int which) const
+{
+    const auto& m = state.multi;
+    switch (which)
+    {
+        case FreeRun: return audioFollows && ! audioFollows();
+        case SoloAll: return state.soloAll;
+        case UnMute: return std::any_of (m.begin(), m.end(), [] (const MultiTrack& t) { return t.mute; });
+        case UnSolo: return std::any_of (m.begin(), m.end(), [] (const MultiTrack& t) { return t.solo; });
+        default: return false;
+    }
+}
+
+void SongView::paintAudioOptions (QPainter& p)
+{
+    static const char* const names[] = { "+ Track", "Free run", "Solo affects all", "A/M", "A/S" };
+    p.fillRect (QRectF (labelW, kRulerH + songH(), width() - labelW, kAudioHead), QColor (26, 28, 36));
+    QFont f = font();
+    f.setPixelSize (11);
+    p.setFont (f);
+    for (int k = 0; k < kAudioOptions; ++k)
+    {
+        const bool on = audioOptionOn (k);
+        const QRectF b = audioOptionRect (k);
+        p.setPen (on ? Qt::NoPen : QPen (QColor (70, 70, 84)));   // comme ailleurs : orange allume, A/M bleu, A/S jaune
+        p.setBrush (! on ? QColor (38, 38, 47) : k == UnMute ? QColor (42, 76, 140) : k == UnSolo ? QColor (232, 192, 64) : QColor (252, 100, 0));
+        p.drawRoundedRect (b, 4, 4);
+        p.setPen (! on ? (k >= UnMute ? QColor (120, 120, 132) : QColor (210, 210, 222)) : k == UnMute ? QColor (232, 238, 248) : QColor (15, 15, 18));
+        p.drawText (b, Qt::AlignCenter, names[k]);
+    }
+}
+
+bool SongView::audioLabelPress (QMouseEvent* e, int track)
+{
+    const QPointF p = e->position();
+    if (! audioSplit())
+        return false;
+    using H = audio::TrackHeader;
+    const H head = audioHeader (track);
+    if (const int t = audioHeightAt (p); t >= 0)
+    {
+        drag = Drag::AudioHeight;
+        headTrack = t;
+        headFrom = audioTrackH (t);
+        return true;
+    }
+    switch (head.partAt (p))
+    {
+        case H::Mute: emit audioMuteSolo (track, false); return true;
+        case H::Solo: emit audioMuteSolo (track, true); return true;
+        case H::Fx: emit audioFx (track, e->globalPosition().toPoint()); return true;
+        case H::Pan:
+            drag = Drag::AudioPan;
+            headFrom = state.multi[track].pan;
+            break;
+        case H::Fader:
+            drag = Drag::AudioVolume;
+            headTrack = track;
+            emit audioVolume (track, head.volumeAt (p.x()), false);
+            break;
+        default:                                     // ailleurs : la piste se deplace
+            drag = Drag::AudioOrder;
+            orderTo = -1;
+            break;
+    }
+    headTrack = track;
+    update();
+    return true;
+}
+
+void SongView::audioLabelDrag (const QPointF& p)
+{
+    if (headTrack >= state.multi.size())             // la piste a disparu sous la souris
+    {
+        headTrack = orderTo = -1;
+        drag = Drag::None;
+        return;
+    }
+    const double dy = p.y() - pressPos.y();
+    if (drag == Drag::AudioVolume)
+        emit audioVolume (headTrack, audioHeader (headTrack).volumeAt (p.x()), false);
+    else if (drag == Drag::AudioPan)
+        emit audioPan (headTrack, std::clamp (headFrom + (int) std::lround (-dy), 0, 127), false);   // 1 point = 1 cran
+    else if (drag == Drag::AudioHeight)
+        emit audioHeight (headTrack, std::clamp (headFrom + (int) std::lround (dy), audio::TrackHeader::kMinHeight, audio::TrackHeader::kMaxHeight), false);
+    else if (drag == Drag::AudioOrder && (orderTo >= 0 || std::abs (dy) > 4))
+    {
+        const int t = audioLaneAt (p.y());
+        orderTo = t >= 0 ? t : p.y() < audioLane (0).top() ? 0 : (int) state.multi.size() - 1;
+        setCursor (Qt::ClosedHandCursor);
+    }
+    update();
+}
+
+void SongView::audioLabelRelease()
+{
+    const Drag was = drag;
+    const int t = headTrack, to = orderTo;
+    drag = Drag::None;
+    headTrack = orderTo = -1;
+    unsetCursor();
+    update();
+    if (t >= state.multi.size())
+        return;
+    if (was == Drag::AudioVolume)
+        emit audioVolume (t, state.multi[t].volume, true);
+    else if (was == Drag::AudioPan)
+        emit audioPan (t, state.multi[t].pan, true);
+    else if (was == Drag::AudioHeight)
+        emit audioHeight (t, state.multi[t].height, true);
+    else if (was == Drag::AudioOrder && to >= 0 && to != t)
+        emit audioOrder (t, to);
+}
+
+bool SongView::audioLabelWheel (QWheelEvent* e)      // Cmd + molette sur un fader : cran par cran, comme dans Multi Audio
+{
+    const QPointF p = e->position();
+    const int t = inAudio (p) && p.x() < labelW && audioSplit() ? audioLaneAt (p.y()) : -1;
+    const int d = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
+    if (t < 0 || d == 0 || audioHeader (t).partAt (p) != audio::TrackHeader::Fader)
+        return false;
+    emit audioVolume (t, std::clamp (state.multi[t].volume + (d > 0 ? 1 : -1) * std::max (1, std::abs (d) / 120), 0, 127), true);
+    return true;
+}
+
+// Les vumetres : seulement la colonne de gauche est redessinee, et seulement si la ligne AUDIO est depliee
+void SongView::setMeters (const std::vector<float>& peaks)
+{
+    meters.set (peaks);
+    if (! isVisible() || ! audioShown() || ! audioSplit())
+        return;
+    if (! meterTimer.isActive())
+        meterTimer.start();
+    update (audioHeadRect (0).united (audioHeadRect ((int) state.multi.size() - 1)).toRect());
 }
 
 // Pendant qu'on tire un bloc, un bord ou un fichier : un trait a travers les scenes et les patterns, et ou l'on est

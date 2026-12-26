@@ -9,6 +9,7 @@
 #include "wave_loader.h"
 
 #include <QActionGroup>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDockWidget>
 #include <QMenu>
@@ -103,6 +104,58 @@ void MainWindow::connectSongAudio()
         (solo ? state.multi[track].solo : state.multi[track].mute) ^= true;
         emit multiView->trackMuteSoloChanged();
         emit multiView->changed();
+        multiChanged();
+    });
+    // F1 : l'en-tete des pistes : volume, pan, hauteur, ordre, effets ; la bande d'options
+    songView->trackFxName = [this] (int track, int slot) { return multiView->trackFxName (track, slot); };
+    songView->trackFxState = [this] (int track) { return multiView->trackFxState (track); };
+    connect (engine, &EngineLink::multiMeters, songView, &SongView::setMeters);
+    connect (songView, &SongView::audioVolume, this, [this] (int track, int volume, bool done)
+    {
+        if (track < 0 || track >= state.multi.size() || (! done && state.multi[track].volume == volume))
+            return;
+        state.multi[track].volume = std::clamp (volume, 0, 127);
+        emit multiView->trackVolumeChanged (track, done);
+        if (done)
+            emit multiView->changed();
+        multiChanged();
+    });
+    connect (songView, &SongView::audioPan, this, [this] (int track, int pan, bool done)
+    {
+        if (track < 0 || track >= state.multi.size() || (! done && state.multi[track].pan == pan))
+            return;
+        state.multi[track].pan = std::clamp (pan, 0, 127);
+        emit multiView->trackPanChanged (track, done);
+        if (done)
+            emit multiView->changed();
+        multiChanged();
+    });
+    connect (songView, &SongView::audioHeight, this, [this] (int track, int height, bool done)
+    {
+        if (track < 0 || track >= state.multi.size())
+            return;
+        state.multi[track].height = height;
+        if (done)
+            emit multiView->changed();
+        multiChanged();
+    });
+    connect (songView, &SongView::audioOrder, this, [this] (int from, int to)
+    {
+        emit multiView->trackMoved (from, to);
+        emit multiView->changed();
+    });
+    connect (songView, &SongView::audioFx, this, [this] (int track, const QPoint& at) { emit multiView->trackFxRequested (track, at); });
+    connect (songView, &SongView::audioOption, this, [this] (int which)
+    {
+        switch (which)
+        {
+            case SongView::AddTrack: addMultiTrack(); break;
+            case SongView::FreeRun: multiFreeRun->toggle(); break;
+            case SongView::SoloAll: soloAllBox->toggle(); break;
+            case SongView::UnMute: clearMultiMuteSolo (false); break;
+            case SongView::UnSolo: clearMultiMuteSolo (true); break;
+            default: break;
+        }
         multiChanged();
     });
     connect (songView, &SongView::audioMoved, this, [this] (int track, int index, int to, double start)

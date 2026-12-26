@@ -1,6 +1,8 @@
 // Fuzzy John DAW Pulses — onglet Multi (V6a). Licence : GPLv3.
 #include "multi_view.h"
 #include "audio_blocks.h"
+#include <QHelpEvent>
+#include <QToolTip>
 
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -54,17 +56,7 @@ MultiView::MultiView (session::State& state, QWidget* parent) : QWidget (parent)
     meterTimer.setInterval (50);
     connect (&meterTimer, &QTimer::timeout, this, [this]
     {
-        bool any = false;
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        for (int t = 0; t < 16; ++t)
-        {
-            meterLevel[(size_t) t] *= 0.75f;
-            if (meterLevel[(size_t) t] < 0.001f)
-                meterLevel[(size_t) t] = 0;
-            if (now > holdUntil[(size_t) t])
-                meterHold[(size_t) t] = std::max (0.0f, meterHold[(size_t) t] * 0.9f - 0.001f);
-            any |= meterLevel[(size_t) t] > 0 || meterHold[(size_t) t] > 0;
-        }
+        const bool any = meters.fall();
         update (QRect (0, 0, (int) kHeader, height()));      // seulement les en-tetes
         if (! any)
             meterTimer.stop();
@@ -257,14 +249,7 @@ QRectF MultiView::clipRect (int track, int index) const
     return { xOf (start), lane.top() + 3, len * pxPerSecond, lane.height() - 6 };
 }
 
-QRectF MultiView::buttonRect (int track, int which) const
-{
-    // M, S, R puis FX, sur une ligne sous le nom (comme dans les sequenceurs du commerce)
-    const QRectF h = headerRect (track);
-    const double w = which == 3 ? 26 : 20;
-    const double y = std::min (h.top() + 22, h.bottom() - 22);
-    return { h.left() + 8 + which * 24.0, y, w, 18 };
-}
+QRectF MultiView::buttonRect (int track, int which) const { return header (track).button (which); }
 
 int MultiView::trackAt (double y) const
 {
@@ -322,54 +307,20 @@ bool MultiView::clipAt (const QPointF& p, int& track, int& index) const
 }
 
 // V6g : volume et vumetre ------------------------------------------------------------
-QString MultiView::volumeText (int volume)
-{
-    if (volume <= 0)
-        return QStringLiteral ("0 (-inf dB)");
-    const double db = 20.0 * std::log10 (volume / 100.0);
-    return QString ("%1 (%2%3 dB)").arg (volume).arg (db > 0.05 ? "+" : "").arg (db, 0, 'f', 1);
-}
+QString MultiView::volumeText (int volume) { return audio::volumeText (volume); }
 
 void MultiView::setMeters (const std::vector<float>& peaks)
 {
-    const qint64 now = QDateTime::currentMSecsSinceEpoch();
-    for (int t = 0; t < 16 && t < (int) peaks.size(); ++t)
-    {
-        const float v = std::clamp (peaks[(size_t) t], 0.0f, 4.0f);
-        meterLevel[(size_t) t] = std::max (meterLevel[(size_t) t], v);
-        if (v >= meterHold[(size_t) t])
-        {
-            meterHold[(size_t) t] = v;
-            holdUntil[(size_t) t] = now + 800;         // crete tenue un court instant
-        }
-    }
+    meters.set (peaks);
     if (! meterTimer.isActive())
         meterTimer.start();
     update (QRect (0, 0, (int) kHeader, height()));
 }
 
-QRectF MultiView::faderRect (int track) const
-{
-    // Sous la ligne M S R FX ; cache si la piste est trop basse pour lui (Zoom V petit)
-    const QRectF h = headerRect (track);
-    const double y = buttonRect (track, 0).bottom() + 5;
-    if (y + 8 > h.bottom() - 3)
-        return {};
-    return { h.left() + 10, y, h.width() - 10 - 20, 8 };
-}
+QRectF MultiView::faderRect (int track) const { return header (track).fader(); }
+QRectF MultiView::panRect (int track) const { return header (track).pan(); }
 
-// lot 3 (08/12) : petit bouton rond de pan, sur la ligne M S R FX
-QRectF MultiView::panRect (int track) const
-{
-    const QRectF fx = buttonRect (track, 3);
-    return { fx.right() + 6, fx.top(), 18, 18 };
-}
-
-QString MultiView::panText (int pan)
-{
-    const int d = pan - 64;
-    return d == 0 ? QString ("C") : d < 0 ? QString ("L%1").arg (-d) : QString ("R%1").arg (d);
-}
+QString MultiView::panText (int pan) { return audio::panText (pan); }
 
 void MultiView::setPanBy (int track, double dy)
 {
@@ -383,18 +334,14 @@ void MultiView::setPanBy (int track, double dy)
     emit trackPanChanged (track, false);
 }
 
-QRectF MultiView::meterRect (int track) const
-{
-    const QRectF h = headerRect (track);
-    return { h.right() - 9, h.top() + 4, 4, std::max (4.0, h.height() - 8) };
-}
+QRectF MultiView::meterRect (int track) const { return header (track).meter(); }
 
 void MultiView::setVolumeAt (int track, double x)
 {
     const QRectF r = faderRect (track);
     if (r.isEmpty() || track < 0 || track >= trackCount())
         return;
-    const int v = std::clamp ((int) std::lround ((x - r.left()) / r.width() * 127.0), 0, 127);
+    const int v = header (track).volumeAt (x);
     if (v == st.multi[track].volume)
         return;
     st.multi[track].volume = v;
@@ -594,6 +541,18 @@ void MultiView::drawClip (QPainter& g, int track, int index, bool lifted) const
     g.restore();
 }
 
+bool MultiView::event (QEvent* e)
+{
+    if (e->type() == QEvent::ToolTip)                // F1 : le bouton R attend l'enregistrement audio
+    {
+        auto* h = static_cast<QHelpEvent*> (e);
+        const int t = trackAt (h->pos().y());
+        t >= 0 && buttonRect (t, 2).contains (h->pos()) ? QToolTip::showText (h->globalPos(), tr ("Soon"), this) : QToolTip::hideText();
+        return true;
+    }
+    return QWidget::event (e);
+}
+
 void MultiView::paintEvent (QPaintEvent*)
 {
     QPainter g (this);
@@ -647,85 +606,22 @@ void MultiView::paintEvent (QPaintEvent*)
         g.setPen (kLine);
         g.drawLine (h.topRight(), h.bottomRight());
         g.drawLine (h.bottomLeft(), h.bottomRight());
-        const bool silent = tr.mute || (! tr.solo && std::any_of (st.multi.begin(), st.multi.end(),
-                                                                 [] (const MultiTrack& o) { return o.solo; }))
-                           || st.multiSilencedByPads();          // V6i : solo commun, un solo cote pads
-        g.setPen (silent ? QColor (105, 105, 115) : QColor (225, 228, 235));
-        g.drawText (h.adjusted (8, 4, -8, 0), Qt::AlignTop | Qt::AlignLeft,
-                    g.fontMetrics().elidedText (tr.out > 0 ? QString (tr.out > session::State::kBoth ? "%1  \u2192 + %2-%3" : "%1  \u2192 %2-%3").arg (tr.name).arg (2 * (tr.out % session::State::kBoth) + 1).arg (2 * (tr.out % session::State::kBoth) + 2) : tr.name,   // E3 : sortie separee
-                                                 Qt::ElideRight, (int) h.width() - 16));
-        QFont small = f;
-        small.setPixelSize (10);
-        g.setFont (small);
-        int fxCount = 0;
+        audio::TrackHeader::Look look;                       // F1 : dessine comme dans Songs
+        look.silent = tr.mute || (! tr.solo && std::any_of (st.multi.begin(), st.multi.end(), [] (const MultiTrack& o) { return o.solo; }))
+                      || st.multiSilencedByPads();           // V6i : solo commun, un solo cote pads
+        look.panHeld = t == panTrack;
+        look.volumeHeld = t == volumeTrack;
+        look.meter = t < 16;
         if (trackFxName)
             for (int k = 0; k < 4; ++k)
-                fxCount += trackFxName (t, k).isEmpty() ? 0 : 1;
-        for (int k = 0; k < 4; ++k)                          // M, S, R (ecriture), FX
+                look.fxCount += trackFxName (t, k).isEmpty() ? 0 : 1;
+        look.fxState = look.fxCount > 0 && trackFxState ? trackFxState (t) : 0;   // lot 3
+        if (t < 16)
         {
-            const QRectF b = buttonRect (t, k);
-            const bool on = k == 0 ? tr.mute : k == 1 ? tr.solo : k == 2 ? tr.armed : false;
-            g.setPen (QColor (60, 60, 70));
-            // Mute : bleu fonce ; Solo : jaune ; R (ecriture) : rouge
-            g.setBrush (on ? (k == 0 ? QColor (42, 76, 140) : k == 1 ? QColor (232, 192, 64) : QColor (200, 60, 60))
-                           : QColor (26, 26, 32));
-            g.drawRoundedRect (b, 3, 3);
-            const int fxState = k == 3 && fxCount > 0 && trackFxState ? trackFxState (t) : 0;   // lot 3
-            g.setPen (on ? (k == 1 ? QColor (15, 15, 15) : QColor (232, 238, 248))
-                         : fxState == 2 ? QColor (235, 70, 60)                     // tous coupes : rouge
-                         : fxState == 1 ? QColor (252, 140, 40)                    // un en Bypass : orange
-                         : k == 3 && fxCount > 0 ? QColor (150, 190, 230) : QColor (150, 150, 158));
-            g.drawText (b, Qt::AlignCenter, k == 0 ? "M" : k == 1 ? "S" : k == 2 ? "R"
-                                          : fxCount > 0 ? QString ("FX %1").arg (fxCount) : QString ("FX"));
+            look.level = meters.level[(size_t) t];
+            look.hold = meters.hold[(size_t) t];
         }
-        {                                                    // lot 3 : bouton rond de pan
-            const QRectF pr = panRect (t);
-            const double a = (tr.pan - 64) / 64.0 * 135.0;   // -135 (gauche) a +135 degres (droite)
-            g.setPen (QPen (QColor (60, 60, 70), 1));
-            g.setBrush (t == panTrack ? QColor (44, 44, 54) : QColor (26, 26, 32));
-            g.drawEllipse (pr.adjusted (1, 1, -1, -1));
-            if (tr.pan != 64)                                // arc du centre vers la position
-            {
-                g.setPen (QPen (QColor (96, 136, 210), 2));
-                g.setBrush (Qt::NoBrush);
-                g.drawArc (pr.adjusted (2, 2, -2, -2), 90 * 16, (int) std::lround (-a * 16));
-            }
-            const QPointF c = pr.center();
-            const double rad = (90.0 - a) * 3.14159265358979 / 180.0;
-            g.setPen (QPen (QColor (225, 228, 236), 2, Qt::SolidLine, Qt::RoundCap));
-            g.drawLine (c, c + QPointF (std::cos (rad) * 6.5, -std::sin (rad) * 6.5));
-        }
-        if (const QRectF fr = faderRect (t); ! fr.isEmpty())   // V6g : fader de volume (100 = trait)
-        {
-            const double x100 = fr.left() + fr.width() * 100.0 / 127.0;
-            const double xv = fr.left() + fr.width() * tr.volume / 127.0;
-            g.setPen (Qt::NoPen);
-            g.setBrush (QColor (40, 40, 48));
-            g.drawRoundedRect (QRectF (fr.left(), fr.center().y() - 2, fr.width(), 4), 2, 2);
-            g.setBrush (silent ? QColor (80, 80, 90) : QColor (96, 136, 210));
-            g.drawRoundedRect (QRectF (fr.left(), fr.center().y() - 2, xv - fr.left(), 4), 2, 2);
-            g.setPen (QColor (110, 110, 120));
-            g.drawLine (QPointF (x100, fr.top()), QPointF (x100, fr.top() + 2));
-            g.setPen (QColor (20, 20, 25));
-            g.setBrush (t == volumeTrack ? QColor (255, 255, 255) : QColor (215, 218, 226));
-            g.drawRoundedRect (QRectF (xv - 4, fr.top(), 8, fr.height()), 2, 2);
-        }
-        if (t < 16)                                          // V6g : vumetre (echelle en dB, -60 a 0)
-        {
-            const QRectF mr = meterRect (t);
-            g.fillRect (mr, QColor (28, 28, 34));
-            auto frac = [] (float v) { return v <= 0.001f ? 0.0 : std::clamp ((20.0 * std::log10 (v) + 60.0) / 60.0, 0.0, 1.0); };
-            const double lv = frac (meterLevel[(size_t) t]);
-            if (lv > 0)
-            {
-                const double db = 20.0 * std::log10 (std::max (1e-6f, meterLevel[(size_t) t]));
-                const QColor c = db > -3 ? QColor (230, 70, 60) : db > -12 ? QColor (230, 200, 60) : QColor (80, 200, 110);
-                g.fillRect (QRectF (mr.left(), mr.bottom() - lv * mr.height(), mr.width(), lv * mr.height()), c);
-            }
-            const double hv = frac (meterHold[(size_t) t]);
-            if (hv > 0)
-                g.fillRect (QRectF (mr.left(), mr.bottom() - hv * mr.height(), mr.width(), 1.5), QColor (240, 240, 245));
-        }
+        header (t).paint (g, tr, look);
         if (t == resizeTrack)                                // on regle la hauteur de cette piste
         {
             g.setPen (QPen (QColor (240, 170, 60), 2));

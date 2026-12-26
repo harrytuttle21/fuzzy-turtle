@@ -1,0 +1,52 @@
+// Fuzzy DAW Pulses — F1 (26/12) : l'en-tete d'une piste audio (nom, M, S, R, FX, pan, volume, vumetre), le meme dans Multi Audio et
+// dans la ligne AUDIO de Songs : une seule facon de le dessiner et de savoir ce qu'on touche. Licence : GPLv3.
+#pragma once
+#include "session.h"
+
+#include <QPainter>
+#include <QRectF>
+
+#include <array>
+#include <vector>
+
+namespace audio
+{
+class TrackHeader
+{
+public:
+    enum Part { None = -1, Mute = 0, Solo = 1, Arm = 2, Fx = 3, Pan, Fader };
+    struct Look                                      // ce que la piste ne sait pas elle-meme
+    {
+        bool silent = false, panHeld = false, volumeHeld = false, meter = true;
+        int fxCount = 0, fxState = 0;                // fxState : 1 = un effet en Bypass (orange), 2 = tous coupes (rouge)
+        float level = 0, hold = 0;                   // vumetre (crête lineaire)
+    };
+    // arm : avec le bouton R (Multi Audio) ; left : marge a gauche
+    TrackHeader (const QRectF& box, bool arm, double left) : h (box), withArm (arm), x0 (left) {}
+    QRectF button (int which) const;                 // Mute, Solo, Arm, Fx (vide : pas de R ici)
+    QRectF pan() const;                              // bouton rond, a droite de FX
+    QRectF fader() const;                            // vide si la piste est trop basse
+    QRectF meter() const;
+    Part partAt (const QPointF& p) const;
+    int volumeAt (double x) const;                   // 0-127
+    void paint (QPainter& g, const session::MultiTrack& track, const Look& look) const;   // laisse la police de g
+    static constexpr int kMinHeight = 32, kMaxHeight = 220, kNormal = 56;
+
+private:
+    QRectF h;
+    bool withArm;
+    double x0;
+};
+
+QString volumeText (int volume);                     // « 85 (-1.4 dB) »
+QString panText (int pan);                           // « C », « L20 », « R63 »
+
+// Vumetres des 16 pistes : ils montent d'un coup, redescendent doucement ; la crete tient un instant
+struct Meters
+{
+    std::array<float, 16> level {}, hold {};
+    std::array<long long, 16> until {};
+    void set (const std::vector<float>& peaks);
+    bool fall();                                     // toutes les 50 ms ; faux : tout est retombe
+};
+}

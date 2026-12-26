@@ -1635,6 +1635,7 @@ private:
 
     QPushButton* padsUnmute = nullptr;               // « Unmute all » / « Unsolo all »
     QPushButton* padsUnsolo = nullptr;
+    class QCheckBox* multiFreeRun = nullptr;         // F1 : aussi sur la ligne AUDIO de Songs
     QPushButton* multiUnmute = nullptr;              // V6i1 : A/M et A/S des pistes du Multi
     QPushButton* multiUnsolo = nullptr;
     void clearMultiMuteSolo (bool solo);             // V6i1 : toutes les pistes du Multi (mute ou solo)

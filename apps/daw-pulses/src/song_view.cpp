@@ -39,6 +39,14 @@ SongView::SongView (const seq::Sequencer& seqr, const session::State& st, QWidge
     setAcceptDrops (true);                           // scenes glissees (liste, vue Scenes)
     setFocusPolicy (Qt::NoFocus);
     setMinimumHeight (kRulerH + songH() + 3 * laneH);
+    meterTimer.setInterval (50);                     // F1 : les vumetres redescendent
+    connect (&meterTimer, &QTimer::timeout, this, [this]
+    {
+        if (! meters.fall())
+            meterTimer.stop();
+        if (audioShown() && audioSplit())
+            update (audioHeadRect (0).united (audioHeadRect ((int) state.multi.size() - 1)).toRect());
+    });
 }
 
 QList<int> SongView::chosenList() const
@@ -257,9 +265,16 @@ bool SongView::event (QEvent* e)
     return QWidget::event (e);
 }
 
-void SongView::paintEvent (QPaintEvent*)
+void SongView::paintEvent (QPaintEvent* e)
 {
     QPainter p (this);
+    if (! columns && audioShown() && audioSplit() && ! e->rect().isEmpty()   // F1 : les vumetres seuls
+        && e->rect().right() < labelW - 2 && e->rect().top() >= kRulerH + songH() + kAudioHead && e->rect().bottom() <= lanesTop())
+    {
+        p.setRenderHint (QPainter::Antialiasing);
+        paintAudioLabels (p);
+        return;
+    }
     p.setRenderHint (QPainter::Antialiasing);
     p.fillRect (rect(), QColor (14, 14, 18));
     QFont f = font();
@@ -675,7 +690,7 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
         setCursor (atEdge || onLabelEdge (pos) ? Qt::SizeHorCursor : more ? Qt::PointingHandCursor : Qt::ArrowCursor);
         return;
     }
-    if (drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim)
+    if (headTrack >= 0 || drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim)
     {
         audioDrag (e);
         return;
@@ -732,7 +747,7 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
 
 void SongView::mouseReleaseEvent (QMouseEvent* e)
 {
-    if (drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim)   // S2a
+    if (headTrack >= 0 || drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim)   // S2a
     {
         audioRelease();
         return;
@@ -821,6 +836,8 @@ void SongView::contextMenuEvent (QContextMenuEvent* e)
 
 void SongView::wheelEvent (QWheelEvent* e)
 {
+    if ((e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier)) && audioLabelWheel (e))   // F1
+        return;
     // Molette : avancer / reculer dans le morceau ; Cmd + molette : zoom
     const int d = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
     if (e->modifiers() & Qt::ControlModifier)

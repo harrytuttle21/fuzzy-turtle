@@ -11,6 +11,7 @@
 #pragma once
 #include "sequencer.h"
 #include "session.h"
+#include "track_header.h"
 
 #include <QColor>
 #include <QPointF>
@@ -91,6 +92,7 @@ signals:
     void zoomChanged();                                     // V6d1 : zoom H ou hauteurs changes
 
 protected:
+    bool event (QEvent*) override;                          // F1 : info-bulle du bouton R
     void paintEvent (QPaintEvent*) override;
     void mousePressEvent (QMouseEvent*) override;
     void mouseMoveEvent (QMouseEvent*) override;
@@ -192,7 +194,7 @@ private:
     int panTrack = -1;                                      // lot 3 : bouton de pan en cours de reglage
     double panPressY = 0;
     int panPressValue = 64;
-    std::array<float, 16> meterLevel {}, meterHold {};
-    std::array<qint64, 16> holdUntil {};
+    audio::Meters meters;                                   // F1 : les memes que dans Songs
+    audio::TrackHeader header (int track) const { return { headerRect (track), true, 8 }; }
     QTimer meterTimer;                                      // le vumetre redescend doucement
 };

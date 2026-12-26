@@ -72,7 +72,7 @@ FT_TEST_MAIN ("s2a_test", {
     };
     w->addMultiTrack();
     w->addMultiTrack();
-    ft::check (! v->audioShown(), "deux pistes vides : toujours rien");
+    ft::check (v->audioShown(), "F1 : la ligne vient des la premiere piste, meme vide");
     st.multi[0].name = "Vocals";
     st.multi[1].name = "Guitar";
     st.multi[0].clips.append (clip ("voix.wav", 2, 6));
@@ -83,8 +83,8 @@ FT_TEST_MAIN ("s2a_test", {
 
     ft::section ("2. Deplier, replier, vue Columns");
     drag (v, { 30, top + 20 }, { 30, top + 20 });
-    ft::check (v->audioOpen && v->audioH() == 24 + 2 * 44 && QSettings().value ("song/audioOpen").toBool(), "clic sur AUDIO : une ligne par piste, retenu");
-    ft::check (v->lanesTop() == top + 112, "les groupes descendent");
+    ft::check (v->audioOpen && v->audioH() == 24 + 2 * 56 && QSettings().value ("song/audioOpen").toBool(), "clic sur AUDIO : une ligne par piste, retenu");
+    ft::check (v->lanesTop() == top + 136, "les groupes descendent");
     w->songShowColumns (true);
     ft::check (! v->audioShown(), "Columns : pas de ligne audio");
     w->songShowColumns (false);
@@ -110,7 +110,7 @@ FT_TEST_MAIN ("s2a_test", {
     w->undo (false);
     ft::check (near (st.multi[0].clips[0].start, 2), "Cmd+Z : revenu a 2 s");
     a = mid (0, 0);
-    drag (v, a, a + QPointF (bar * 3, 44));
+    drag (v, a, a + QPointF (bar * 3, 56));
     ft::check (st.multi[0].clips.isEmpty() && st.multi[1].clips.size() == 2 && near (st.multi[1].clips[1].start, 8), "vers l'autre piste");
     ft::check (v->audioTrack == 1 && v->audioClip == 1, "il reste choisi");
     w->undo (false);

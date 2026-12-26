@@ -1,0 +1,182 @@
+// Fuzzy DAW Pulses — F1 (26/12). Sorti de multi_view.cpp (V6a1, V6g, lot 3), dessin inchange. Licence : GPLv3.
+#include "track_header.h"
+
+#include <QDateTime>
+
+#include <algorithm>
+#include <cmath>
+
+namespace audio
+{
+QRectF TrackHeader::button (int which) const
+{
+    // M, S, R puis FX, sur une ligne sous le nom (comme dans les sequenceurs du commerce)
+    if (which == Arm && ! withArm)
+        return {};
+    const double w = which == Fx ? 26 : 20;
+    return { h.left() + x0 + (which - (which == Fx && ! withArm ? 1 : 0)) * (withArm ? 24.0 : 22.0), std::min (h.top() + 22, h.bottom() - 22), w, 18 };
+}
+
+QRectF TrackHeader::pan() const
+{
+    const QRectF fx = button (Fx);
+    return { fx.right() + (withArm ? 6 : 3), fx.top(), 18, 18 };
+}
+
+QRectF TrackHeader::fader() const
+{
+    // Sous la ligne M S R FX ; cache si la piste est trop basse pour lui (Zoom V petit)
+    const double y = button (Mute).bottom() + 5;
+    if (y + 8 > h.bottom() - 3)
+        return {};
+    return { h.left() + x0 + 2, y, h.width() - x0 - 2 - 20, 8 };
+}
+
+QRectF TrackHeader::meter() const
+{
+    return { h.right() - 9, h.top() + 4, 4, std::max (4.0, h.height() - 8) };
+}
+
+TrackHeader::Part TrackHeader::partAt (const QPointF& p) const
+{
+    if (pan().adjusted (-2, -2, 2, 2).contains (p))
+        return Pan;
+    if (const QRectF f = fader(); ! f.isEmpty() && f.adjusted (-4, -5, 4, 5).contains (p))
+        return Fader;
+    for (const Part k : { Mute, Solo, Arm, Fx })
+        if (button (k).contains (p))
+            return k;
+    return None;
+}
+
+int TrackHeader::volumeAt (double x) const
+{
+    const QRectF r = fader();
+    return r.isEmpty() ? 100 : std::clamp ((int) std::lround ((x - r.left()) / r.width() * 127.0), 0, 127);
+}
+
+void TrackHeader::paint (QPainter& g, const session::MultiTrack& tr, const Look& look) const
+{
+    const QFont f = g.font();
+    g.setPen (look.silent ? QColor (105, 105, 115) : QColor (225, 228, 235));
+    g.drawText (h.adjusted (x0, 4, -8, 0), Qt::AlignTop | Qt::AlignLeft,
+                g.fontMetrics().elidedText (tr.out > 0 ? QString (tr.out > session::State::kBoth ? "%1  \u2192 + %2-%3" : "%1  \u2192 %2-%3").arg (tr.name).arg (2 * (tr.out % session::State::kBoth) + 1).arg (2 * (tr.out % session::State::kBoth) + 2) : tr.name,   // E3 : sortie separee
+                                             Qt::ElideRight, (int) (h.width() - x0 - 8)));
+    QFont small = f;
+    small.setPixelSize (10);
+    g.setFont (small);
+    for (int k = 0; k < 4; ++k)                          // M, S, R (ecriture), FX
+    {
+        const QRectF b = button (k);
+        if (b.isEmpty())
+            continue;
+        const bool on = k == 0 ? tr.mute : k == 1 ? tr.solo : k == 2 ? tr.armed : false;
+        g.setPen (QColor (60, 60, 70));
+        // Mute : bleu fonce ; Solo : jaune ; R (ecriture) : rouge
+        g.setBrush (on ? (k == 0 ? QColor (42, 76, 140) : k == 1 ? QColor (232, 192, 64) : QColor (200, 60, 60))
+                       : QColor (26, 26, 32));
+        g.drawRoundedRect (b, 3, 3);
+        const int fxState = k == 3 && look.fxCount > 0 ? look.fxState : 0;   // lot 3
+        g.setPen (on ? (k == 1 ? QColor (15, 15, 15) : QColor (232, 238, 248))
+                     : fxState == 2 ? QColor (235, 70, 60)                     // tous coupes : rouge
+                     : fxState == 1 ? QColor (252, 140, 40)                    // un en Bypass : orange
+                     : k == 3 && look.fxCount > 0 ? QColor (150, 190, 230) : QColor (150, 150, 158));
+        g.drawText (b, Qt::AlignCenter, k == 0 ? "M" : k == 1 ? "S" : k == 2 ? "R"
+                                      : look.fxCount > 0 ? QString ("FX %1").arg (look.fxCount) : QString ("FX"));
+    }
+    {                                                    // lot 3 : bouton rond de pan
+        const QRectF pr = pan();
+        const double a = (tr.pan - 64) / 64.0 * 135.0;   // -135 (gauche) a +135 degres (droite)
+        g.setPen (QPen (QColor (60, 60, 70), 1));
+        g.setBrush (look.panHeld ? QColor (44, 44, 54) : QColor (26, 26, 32));
+        g.drawEllipse (pr.adjusted (1, 1, -1, -1));
+        if (tr.pan != 64)                                // arc du centre vers la position
+        {
+            g.setPen (QPen (QColor (96, 136, 210), 2));
+            g.setBrush (Qt::NoBrush);
+            g.drawArc (pr.adjusted (2, 2, -2, -2), 90 * 16, (int) std::lround (-a * 16));
+        }
+        const QPointF c = pr.center();
+        const double rad = (90.0 - a) * 3.14159265358979 / 180.0;
+        g.setPen (QPen (QColor (225, 228, 236), 2, Qt::SolidLine, Qt::RoundCap));
+        g.drawLine (c, c + QPointF (std::cos (rad) * 6.5, -std::sin (rad) * 6.5));
+    }
+    if (const QRectF fr = fader(); ! fr.isEmpty())   // V6g : fader de volume (100 = trait)
+    {
+        const double x100 = fr.left() + fr.width() * 100.0 / 127.0;
+        const double xv = fr.left() + fr.width() * tr.volume / 127.0;
+        g.setPen (Qt::NoPen);
+        g.setBrush (QColor (40, 40, 48));
+        g.drawRoundedRect (QRectF (fr.left(), fr.center().y() - 2, fr.width(), 4), 2, 2);
+        g.setBrush (look.silent ? QColor (80, 80, 90) : QColor (96, 136, 210));
+        g.drawRoundedRect (QRectF (fr.left(), fr.center().y() - 2, xv - fr.left(), 4), 2, 2);
+        g.setPen (QColor (110, 110, 120));
+        g.drawLine (QPointF (x100, fr.top()), QPointF (x100, fr.top() + 2));
+        g.setPen (QColor (20, 20, 25));
+        g.setBrush (look.volumeHeld ? QColor (255, 255, 255) : QColor (215, 218, 226));
+        g.drawRoundedRect (QRectF (xv - 4, fr.top(), 8, fr.height()), 2, 2);
+    }
+    if (look.meter)                                         // V6g : vumetre (echelle en dB, -60 a 0)
+    {
+        const QRectF mr = meter();
+        g.fillRect (mr, QColor (28, 28, 34));
+        auto frac = [] (float v) { return v <= 0.001f ? 0.0 : std::clamp ((20.0 * std::log10 (v) + 60.0) / 60.0, 0.0, 1.0); };
+        const double lv = frac (look.level);
+        if (lv > 0)
+        {
+            const double db = 20.0 * std::log10 (std::max (1e-6f, look.level));
+            const QColor c = db > -3 ? QColor (230, 70, 60) : db > -12 ? QColor (230, 200, 60) : QColor (80, 200, 110);
+            g.fillRect (QRectF (mr.left(), mr.bottom() - lv * mr.height(), mr.width(), lv * mr.height()), c);
+        }
+        const double hv = frac (look.hold);
+        if (hv > 0)
+            g.fillRect (QRectF (mr.left(), mr.bottom() - hv * mr.height(), mr.width(), 1.5), QColor (240, 240, 245));
+    }
+    g.setFont (f);
+}
+
+QString volumeText (int volume)
+{
+    if (volume <= 0)
+        return QStringLiteral ("0 (-inf dB)");
+    const double db = 20.0 * std::log10 (volume / 100.0);
+    return QString ("%1 (%2%3 dB)").arg (volume).arg (db > 0.05 ? "+" : "").arg (db, 0, 'f', 1);
+}
+
+QString panText (int pan)
+{
+    const int d = pan - 64;
+    return d == 0 ? QString ("C") : d < 0 ? QString ("L%1").arg (-d) : QString ("R%1").arg (d);
+}
+
+void Meters::set (const std::vector<float>& peaks)
+{
+    const long long now = QDateTime::currentMSecsSinceEpoch();
+    for (size_t t = 0; t < level.size() && t < peaks.size(); ++t)
+    {
+        const float v = std::clamp (peaks[t], 0.0f, 4.0f);
+        level[t] = std::max (level[t], v);
+        if (v >= hold[t])
+        {
+            hold[t] = v;
+            until[t] = now + 800;                    // crete tenue un court instant
+        }
+    }
+}
+
+bool Meters::fall()
+{
+    const long long now = QDateTime::currentMSecsSinceEpoch();
+    bool any = false;
+    for (size_t t = 0; t < level.size(); ++t)
+    {
+        level[t] *= 0.75f;
+        if (level[t] < 0.001f)
+            level[t] = 0;
+        if (now > until[t])
+            hold[t] = std::max (0.0f, hold[t] * 0.9f - 0.001f);
+        any |= level[t] > 0 || hold[t] > 0;
+    }
+    return any;
+}
+}

@@ -56,6 +56,7 @@ QWidget* MainWindow::buildMulti()
     hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);   // peut retrecir
     // V6h : Free run : la timeline ne suit pas les retours de boucle et les sauts de la Song
     auto* freeRun = new QCheckBox (tr ("Free run"));
+    multiFreeRun = freeRun;                          // F1
     freeRun->setFocusPolicy (Qt::NoFocus);
     freeRun->setToolTip (tr ("Checked: the audio timeline runs straight on, even when the Song loops or jumps.\n"
                              "Unchecked: in Song mode, it stays locked to the scenes."));
@@ -66,6 +67,8 @@ QWidget* MainWindow::buildMulti()
         transport->setMultiFollowsSong (! on);
         transport->updateMultiLoop();                // lot 3
         QSettings().setValue ("multiFreeRun", on);
+        if (songView)
+            songView->update();
         statusBar()->showMessage (on ? tr ("Free run: the audio timeline runs straight on")
                                      : tr ("The audio timeline follows the Song"), 2500);
     });
@@ -388,6 +391,10 @@ void MainWindow::connectMulti()
         auto* down = menu.addAction (tr ("Move Down"), this, [this, track] { moveMultiTrack (track, track + 1); });
         down->setEnabled (track + 1 < state.multi.size());
         menu.addSeparator();
+        // F1 : la meme hauteur pour toutes (dans les deux vues) ; une seule : tirer le bas de son en-tete
+        auto* height = menu.addMenu (tr ("Height of All Tracks"));
+        for (const auto& [name, px] : { std::pair { tr ("Small"), 40 }, { tr ("Normal"), 56 }, { tr ("Large"), 100 } })
+            height->addAction (name, this, [this, px = px] { multiView->setAllTrackHeights (px); multiChanged(); });
         menu.addAction (tr ("Add Track"), this, [this] { addMultiTrack(); });
         menu.addSeparator();
         menu.addAction (tr ("Remove Track"), this, [this, track] { removeMultiTrack (track); });
