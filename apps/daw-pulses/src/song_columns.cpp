@@ -122,7 +122,7 @@ int SongView::emptyGroups() const
 
 QRectF SongView::emptyRow (int lanesShown) const
 {
-    return QRectF (0, kRulerH + songH() + lanesShown * laneH, labelW - 4, kEmptyH);
+    return QRectF (0, lanesTop() + lanesShown * laneH, labelW - 4, kEmptyH);
 }
 
 void SongView::paintEmptyRow (QPainter& p, int lanesShown)
@@ -180,13 +180,15 @@ void SongView::paintOverview (QPainter& p, const std::vector<int>& rows)
 void SongView::paintLabels (QPainter& p, const std::vector<int>& groups)
 {
     // Colonne des noms (M / S a gauche de chaque groupe) ; plus grande dans la vue Columns
-    const double laneTop = kRulerH + songH();
+    const double laneTop = lanesTop();
     const QFont f = sized (font(), columns ? 13 : 11, false), bold = sized (font(), columns ? 13 : 11, true);
     p.fillRect (QRectF (0, kRulerH, labelW, height()), QColor (20, 20, 25));
     p.fillRect (QRectF (labelW - 2, kRulerH, 2, height()), QColor (52, 52, 62));   // 22/12 : le bord a glisser
     p.setFont (bold);
     p.setPen (QColor (230, 230, 240));
     p.drawText (QRectF (8, kRulerH, labelW - 10, songH()), Qt::AlignVCenter | Qt::AlignLeft, sequencer.songMode() ? tr ("SONG ▶") : tr ("SONG"));
+    paintAudioLabels (p);                            // S2a
+    p.setFont (bold);
     const double nameX = columns ? 58 : 48;
     for (size_t k = 0; k < groups.size(); ++k)
     {

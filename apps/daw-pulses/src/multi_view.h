@@ -30,7 +30,8 @@ public:
 
     double bpm = 120.0;                                     // pour la regle (mesures)
     std::function<double()> bpmNow;                         // V6h : le tempo du moment (sinon bpm)
-    bool snapToBar = true;                                  // poser et deplacer au debut d'une mesure
+    int snap = 1;                                           // S2a : audio::Snap (Off, Bar, Beat, 1/16), le meme que dans Songs
+    void reveal (int track, int index, double seconds);     // S2a : double-clic dans Songs
     std::function<double()> playheadSeconds;                // tete de lecture ("" = rien)
 
     void setZoom (double pixelsPerSecond);

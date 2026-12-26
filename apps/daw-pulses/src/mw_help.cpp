@@ -134,6 +134,15 @@ QString MainWindow::howToText() const
         "<li>Leave the mouse on a chord: its name and its notes.</li>"
         "<li>It takes 3 different notes on the <b>same line</b>; with 2 notes, only a fifth has a name (D5). A dash: no chord, or no usual name.</li></ul>"
 
+        "<h3>Place audio next to the scenes</h3>"
+        "<ul><li><b>Songs</b>, timeline view: the <b>AUDIO</b> line, under the blocks, shows the sound of Multi Audio. "
+        "Click its <b>arrow</b>: one line per track, with M and S.</li>"
+        "<li><b>Drag</b> a block to move it, also to another track; drag its <b>edges</b> to shorten it. A white line crosses the scenes and the patterns, and says where you are.</li>"
+        "<li><b>Bar / Beat / 1/16 / Off</b>, on the same line: where the blocks stick. Same choice in Multi Audio. Hold <b>Cmd</b> (Ctrl) while you drag: no sticking.</li>"
+        "<li>Drop an audio file from the Finder on a track. <b>Delete</b>, <b>Cmd+C</b>, <b>Cmd+V</b> and <b>Cmd+D</b> work on the chosen block. "
+        "Double-click: Multi Audio, for the volume, the fades and the effects.</li>"
+        "<li>If you insert or remove a scene, the audio stays at its place in time.</li></ul>"
+
         "<h3>Change the tempo with audio in Multi Audio</h3>"
         "<ul><li>The audio is never stretched: it keeps its speed. Each block stays at its bar and starts at the right time.</li>"
         "<li>While playing, the audio is put back in place at the start of the next bar, once the tempo no longer moves. At a slightly different tempo it drifts a little, then comes back at the next jump or tempo change.</li>"

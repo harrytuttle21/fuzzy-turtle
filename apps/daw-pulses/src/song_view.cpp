@@ -1,5 +1,6 @@
 // Vue Song (morceau) : voir song_view.h
 #include "song_view.h"
+#include "audio_blocks.h"
 #include "pattern_bar.h"
 
 #include <QContextMenuEvent>
@@ -54,6 +55,7 @@ void SongView::selectOnly (int entry)
 {
     selected = entry;
     chosen = { entry };
+    audioTrack = audioClip = -1;                     // S2a : un seul choix a la fois
     update();
 }
 
@@ -156,7 +158,7 @@ std::vector<int> SongView::lanes() const
 
 QRectF SongView::muteBox (int lane, bool solo) const
 {
-    const double y = kRulerH + songH() + lane * laneH;
+    const double y = lanesTop() + lane * laneH;
     if (columns)                                     // C5 : plus grands
         return QRectF (solo ? 30 : 4, y + (laneH - std::min (24, laneH - 2)) / 2.0, 23, std::min (24, laneH - 2));
     return QRectF (solo ? 26 : 4, y + (laneH - 16) / 2.0, 19, 16);   // a gauche, comme la colonne des groupes
@@ -207,6 +209,12 @@ bool SongView::event (QEvent* e)
     if (e->type() == QEvent::ToolTip)                // infobulle : scene, debut, longueur, repetitions
     {
         auto* h = static_cast<QHelpEvent*> (e);
+        if (inAudio (h->pos()))                      // S2a
+        {
+            const QString tip = audioTip (h->pos());
+            tip.isEmpty() ? QToolTip::hideText() : QToolTip::showText (h->globalPos(), tip, this);
+            return true;
+        }
         const int i = entryAt (h->pos());
         const auto song = sequencer.song();
         if (i >= 0 && h->pos().y() < kRulerH + songH())
@@ -251,7 +259,7 @@ void SongView::paintEvent (QPaintEvent*)
     const auto rows = startRows();
     const auto groups = lanes();
     const int totalRows = rows.back();
-    const double laneTop = kRulerH + songH();
+    const double laneTop = lanesTop();
 
     paintOverview (p, rows);
 
@@ -276,7 +284,12 @@ void SongView::paintEvent (QPaintEvent*)
     const bool showTime = barPx * every >= 64;
     // Song 3 : les mesures de chaque bloc ; tout en 4/4 : comme avant (un numero toutes les 1, 2 ou 4 mesures)
     const auto grid = bars();
-    const std::vector<int> lines = grid.lines (std::max (8, (int) std::ceil (totalRows / double (seq::kRowsPerBar)) + 4) * seq::kRowsPerBar);
+    int lastRow = totalRows;                         // S2a : l'audio peut aller plus loin que les scenes
+    if (audioShown())
+        for (const auto& t : state.multi)
+            for (const auto& c : t.clips)
+                lastRow = std::max (lastRow, (int) std::ceil ((c.start + c.shown()) / rowSeconds()));
+    const std::vector<int> lines = grid.lines (std::max (8, (int) std::ceil (lastRow / double (seq::kRowsPerBar)) + 4) * seq::kRowsPerBar);
     double freeX = -1e9;                             // autres signatures : un numero s'il y a la place
     for (int b = 0; b < (int) lines.size(); ++b)
     {
@@ -389,6 +402,9 @@ void SongView::paintEvent (QPaintEvent*)
         }
     }
 
+    paintAudio (p);                                  // S2a
+    p.setFont (f);
+
     // Une ligne par groupe : le pattern de chaque bloc, repete sur sa longueur
     for (size_t k = 0; k < groups.size(); ++k)
     {
@@ -458,15 +474,16 @@ void SongView::paintEvent (QPaintEvent*)
         p.drawLine (QPointF (x, kRulerH), QPointF (x, kRulerH + songH()));
     }
     p.restore();
+    paintGuide (p);                                  // S2a : aussi sur la regle
     paintEmptyRow (p, (int) groups.size());
     // Hauteur : toutes les lignes de groupes (la fenetre defile verticalement)
-    const int need = kRulerH + songH() + (int) groups.size() * laneH + (emptyGroups() > 0 ? kEmptyH : 0) + 4;
+    const int need = (int) lanesTop() + (int) groups.size() * laneH + (emptyGroups() > 0 ? kEmptyH : 0) + 4;
     if (minimumHeight() != need)
         QTimer::singleShot (0, this, [this, need] { if (! columns) setMinimumHeight (need); });
     if (song.empty())
     {
         p.setPen (QColor (130, 130, 140));
-        p.drawText (QRectF (labelW + 10, kRulerH, width() - labelW - 20, songH() + 2 * laneH), Qt::AlignCenter,
+        p.drawText (QRectF (labelW + 10, kRulerH, width() - labelW - 20, songH() + (audioShown() ? 0 : 2 * laneH)), Qt::AlignCenter,
                     tr ("Empty song: drag a scene from the list on the left, or \"+ Scene\", or right-click here"));
     }
 }
@@ -514,10 +531,16 @@ void SongView::mousePressEvent (QMouseEvent* e)
         regionA = regionB = entryAtX (pressPos.x());
         return;
     }
-    if (pressPos.y() >= kRulerH + songH())            // lignes des groupes
+    if (inAudio (pressPos))                          // S2a
+    {
+        audioPress (e);
+        return;
+    }
+    audioTrack = audioClip = -1;
+    if (pressPos.y() >= lanesTop())                  // lignes des groupes
     {
         const auto groups = lanes();
-        const int lane = (int) ((pressPos.y() - kRulerH - songH()) / laneH);
+        const int lane = (int) ((pressPos.y() - lanesTop()) / laneH);
         if (emptyGroups() > 0 && emptyRow ((int) groups.size()).contains (pressPos))
         {
             showEmpty = ! showEmpty;                 // C5 : « + 3 empty groups » ; S1 : le meme choix pour les deux vues, garde
@@ -592,13 +615,18 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
     const QPointF pos = e->position();
     if (drag == Drag::None)                          // le bord droit d'un bloc : curseur de taille
     {
-        const int lane = pos.y() >= kRulerH + songH() ? (int) ((pos.y() - kRulerH - songH()) / laneH) : -1;
+        const int lane = pos.y() >= lanesTop() ? (int) ((pos.y() - lanesTop()) / laneH) : -1;
         const auto groups = lanes();
         const int over = lane >= 0 && lane < (int) groups.size() ? groups[(size_t) lane] : -1;
         if (over != hoverLane)
         {
             hoverLane = over;
             update();
+        }
+        if (inAudio (pos) && ! onLabelEdge (pos))    // S2a
+        {
+            audioHover (pos);
+            return;
         }
         if (columns)
         {
@@ -618,6 +646,11 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
         const int i = entryAt (pos);
         const bool atEdge = i >= 0 && pos.y() >= kRulerH && pos.y() < kRulerH + songH() && std::abs (pos.x() - entryRect (i).right()) <= 6;
         setCursor (atEdge || onLabelEdge (pos) ? Qt::SizeHorCursor : more ? Qt::PointingHandCursor : Qt::ArrowCursor);
+        return;
+    }
+    if (drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim)
+    {
+        audioDrag (e);
         return;
     }
     if (drag == Drag::Label)
@@ -672,6 +705,11 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
 
 void SongView::mouseReleaseEvent (QMouseEvent* e)
 {
+    if (drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim)   // S2a
+    {
+        audioRelease();
+        return;
+    }
     if (drag == Drag::Ruler)                         // simple clic : le curseur ici (au pas choisi ; la zone reste)
     {
         // Au step pres (une ligne) ; Shift + clic : cale sur le temps (1/4 de mesure), comme le Piano Roll
@@ -713,6 +751,11 @@ void SongView::mouseDoubleClickEvent (QMouseEvent* e)
         emit labelWidthChanged (labelW);
         return;
     }
+    if (inAudio (e->position()))                     // S2a
+    {
+        audioDoubleClick (e->position());
+        return;
+    }
     if (columns)
         if (const int k = columnEdgeAt (e->position()); k >= 0)   // C5 : bord d'une colonne : largeur normale
         {
@@ -730,6 +773,11 @@ void SongView::contextMenuEvent (QContextMenuEvent* e)
     if (e->pos().y() < kRulerH)                      // regle : effacer la zone de boucle
     {
         emit rulerMenu (e->globalPos());
+        return;
+    }
+    if (inAudio (e->pos()))                          // S2a
+    {
+        audioMenuAt (e->pos(), e->globalPos());
         return;
     }
     const int i = entryAt (e->pos());
@@ -764,10 +812,25 @@ void SongView::dragEnterEvent (QDragEnterEvent* e)
 {
     if (sceneFromMime (e->mimeData()) >= 0)
         e->acceptProposedAction();
+    else if (! columns && ! audio::files (e->mimeData()).isEmpty())   // S2a : des fichiers audio (Finder)
+    {
+        dropFiles = true;
+        dropLane = -1;
+        e->acceptProposedAction();
+        update();
+    }
 }
 
 void SongView::dragMoveEvent (QDragMoveEvent* e)
 {
+    if (dropFiles)                                   // S2a
+    {
+        dropLane = audioLaneAt (e->position().y());
+        guide = snapSec (secOfX (e->position().x()));
+        e->acceptProposedAction();
+        update();
+        return;
+    }
     dropIndex = insertIndexAt (e->position().x());
     e->acceptProposedAction();
     update();
@@ -775,12 +838,27 @@ void SongView::dragMoveEvent (QDragMoveEvent* e)
 
 void SongView::dragLeaveEvent (QDragLeaveEvent*)
 {
+    dropFiles = false;
+    guide = -1;
     dropIndex = -1;
     update();
 }
 
 void SongView::dropEvent (QDropEvent* e)
 {
+    if (dropFiles)                                   // S2a : sur une piste ; sur l'en-tete deplie : nouvelle piste ; ailleurs : la premiere libre
+    {
+        const double y = e->position().y(), top = kRulerH + songH();
+        const int lane = audioLaneAt (y);
+        const bool fresh = state.multi.isEmpty() || (audioOpen && y >= top && y < top + kAudioHead);
+        const double at = snapSec (secOfX (e->position().x()));
+        dropFiles = false;
+        guide = -1;
+        e->acceptProposedAction();
+        emit audioFilesDropped (lane >= 0 ? lane : fresh ? -1 : 0, audio::files (e->mimeData()), at);
+        update();
+        return;
+    }
     const int scene = sceneFromMime (e->mimeData());
     const int before = insertIndexAt (e->position().x());
     dropIndex = -1;

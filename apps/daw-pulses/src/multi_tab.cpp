@@ -7,6 +7,8 @@
 
 #include "engine_link.h"
 #include "multi_view.h"
+#include "audio_blocks.h"
+#include <QComboBox>
 #include "maschine_link.h"
 #include "plugins.h"
 #include "transport.h"
@@ -41,9 +43,12 @@ QWidget* MainWindow::buildMulti()
     auto* addTrack = new QPushButton (tr ("+ Track"));
     addTrack->setFocusPolicy (Qt::NoFocus);
     addTrack->setToolTip (tr ("Add an audio track, then drop an audio file on it"));
-    auto* snap = new QCheckBox (tr ("Snap to bar"));
-    snap->setChecked (true);
-    snap->setFocusPolicy (Qt::NoFocus);
+    // S2a (1b) : Bar / Beat / 1/16 / Off, le meme choix que sur la ligne AUDIO de Songs (avant : une case « Snap to bar »)
+    multiSnap = new QComboBox;
+    for (const int mode : { audio::SnapBar, audio::SnapBeat, audio::SnapStep, audio::SnapOff })
+        multiSnap->addItem (tr ("Snap: %1").arg (audio::snapNames()[mode]), mode);
+    multiSnap->setFocusPolicy (Qt::NoFocus);
+    multiSnap->setToolTip (tr ("Where the audio blocks stick when you move or shorten them (same choice in Songs)"));
     auto* hint = new QLabel (tr ("Drop an audio file · drag a block to move it · Delete removes it "
                                  "· Cmd + wheel zooms · wheel scrolls"));
     hint->setStyleSheet ("color:#8a8a96");
@@ -64,7 +69,7 @@ QWidget* MainWindow::buildMulti()
                                      : tr ("The audio timeline follows the Song"), 2500);
     });
     head->addWidget (addTrack);
-    head->addWidget (snap);
+    head->addWidget (multiSnap);
     head->addWidget (freeRun);
     // lot 3 (08/12) : Loop : le meme interrupteur et la meme zone que la Song, aussi quand le Multi joue seul
     multiLoopButton = new QPushButton (tr ("Loop"));
@@ -155,7 +160,9 @@ QWidget* MainWindow::buildMulti()
     connect (zoomV, &QSlider::valueChanged, this, [this] (int v) { multiView->setAllTrackHeights (v); });
 
     connect (addTrack, &QPushButton::clicked, this, [this] { addMultiTrack(); });
-    connect (snap, &QCheckBox::toggled, this, [this] (bool on) { multiView->snapToBar = on; });
+    connect (multiSnap, &QComboBox::activated, this, [this] { setAudioSnap (multiSnap->currentData().toInt()); });
+    setAudioSnap (QSettings().value ("audio/snap", (int) audio::SnapBar).toInt());
+    connect (multiView, &MultiView::changed, this, [this] { if (songView) songView->update(); });   // S2a : pistes, blocs
     connectMulti();
     connectExport();                                 // V6j
     return panel;
@@ -271,7 +278,7 @@ void MainWindow::connectMulti()
             QMessageBox::information (this, tr ("Multi Audio"), tr ("%n file(s) not placed: Multi Audio plays 16 tracks at most.", "", refused));
         statusBar()->showMessage (tr ("%n file(s) placed", "", placed)
                                   + (created > 0 ? tr (", %n new track(s)", "", created) : QString()), 4000);
-        multiView->update();
+        multiChanged();
     });
     connect (multiView, &MultiView::clipDropped, this, [this] (int track, const QString& file, double start)
     {
@@ -282,17 +289,25 @@ void MainWindow::connectMulti()
         if (track < 0 || track >= state.multi.size() || index < 0 || index >= state.multi[track].clips.size())
             return;
         const session::Clip c = state.multi[track].clips[index];
+        rememberMulti (tr ("remove %1").arg (QFileInfo (c.file).fileName()));   // S2a : Cmd+Z le remet
         if (c.slot >= 0 && engine->running())
             sendClip (c.slot, {});                       // le moteur libere le fichier
         state.multi[track].clips.remove (index);
+        songView->clearAudioPick();                  // S2a : les numeros ont change
         statusBar()->showMessage (tr ("%1 removed").arg (QFileInfo (c.file).fileName()), 2500);
         syncMultiTimeline();
-        multiView->update();
+        multiChanged();
     });
     connect (multiView, &MultiView::clipMoved, this, [this] (int track, int index, int newTrack, double start)
     {
         if (track < 0 || track >= state.multi.size() || index < 0 || index >= state.multi[track].clips.size())
             return;
+        // S2a : Cmd+Z remet le bloc (avant : un deplacement ne s'annulait pas)
+        const QString file = QFileInfo (state.multi[track].clips[index].file).fileName();
+        if (newTrack == track)
+            rememberClip (track, index, tr ("move %1").arg (file));
+        else
+            rememberMulti (tr ("move %1").arg (file));
         session::Clip c = state.multi[track].clips[index];
         c.start = std::max (0.0, start);
         if (newTrack == track)
@@ -300,10 +315,11 @@ void MainWindow::connectMulti()
         else if (newTrack >= 0 && newTrack < state.multi.size())
         {
             state.multi[track].clips.remove (index);
+            songView->clearAudioPick();                  // S2a : les numeros ont change
             state.multi[newTrack].clips.append (c);
         }
         syncMultiTimeline();
-        multiView->update();
+        multiChanged();
     });
     // V6e : un bord tire = bloc rogne (Cmd+Z le remet)
     connect (multiView, &MultiView::clipTrimmed, this,
@@ -318,7 +334,7 @@ void MainWindow::connectMulti()
         c.keep = std::max (0.0, keep);
         c.clampFades();                                  // V6f : un bloc raccourci raccourcit ses fondus
         syncMultiTimeline();
-        multiView->update();
+        multiChanged();
         statusBar()->showMessage (tr ("%1: plays %2 s from %3 s of the file")
                                       .arg (QFileInfo (c.file).fileName()).arg (c.shown(), 0, 'f', 2)
                                       .arg (c.fileIn, 0, 'f', 2), 3000);
@@ -334,7 +350,7 @@ void MainWindow::connectMulti()
         c.fadeOut = fadeOut;
         c.clampFades();
         syncMultiTimeline();
-        multiView->update();
+        multiChanged();
         statusBar()->showMessage (tr ("%1: fade in %2 s, fade out %3 s").arg (QFileInfo (c.file).fileName())
                                       .arg (c.fadeIn, 0, 'f', 2).arg (c.fadeOut, 0, 'f', 2), 3000);
     });
@@ -351,7 +367,7 @@ void MainWindow::connectMulti()
                                                         QLineEdit::Normal, state.multi[track].name, &ok);
             if (ok && ! name.trimmed().isEmpty())
                 state.multi[track].name = name.trimmed();
-            multiView->update();
+            multiChanged();
         });
         menu.addAction (tr ("Volume..."), this, [this, track]   // V6g : aussi quand le fader est cache
         {
@@ -362,7 +378,7 @@ void MainWindow::connectMulti()
                 return;
             state.multi[track].volume = v;
             emit multiView->trackVolumeChanged (track, true);
-            multiView->update();
+            multiChanged();
         });
         addOutputs (menu.addMenu (tr ("Output")), 2, track);   // E3
         menu.addSeparator();                         // V6l : aussi en glissant l'en-tete
@@ -488,13 +504,13 @@ void MainWindow::connectMulti()
             if (songView)
                 songView->update();
             refreshCounter (counterRow);
-            multiView->update();
+            multiChanged();
             return;
         }
         transport->setMultiSeconds (seconds);
         statusBar()->showMessage (tr ("Audio timeline at %1:%2").arg ((int) seconds / 60)
                                       .arg ((int) seconds % 60, 2, 10, QChar ('0')), 2000);
-        multiView->update();
+        multiChanged();
     });
 
     // Le moteur a charge un bloc : sa duree et sa forme d'onde arrivent
@@ -511,7 +527,7 @@ void MainWindow::connectMulti()
                     if (! error.isEmpty())
                         statusBar()->showMessage (tr ("%1: %2").arg (QFileInfo (file).fileName(), error), 6000);
                 }
-        multiView->update();
+        multiChanged();
     });
     // Moteur relance : il ne connait plus aucun bloc, on les lui renvoie
     connect (engine, &EngineLink::stateChanged, this, [this] { syncClips(); });
@@ -527,6 +543,7 @@ void MainWindow::removeMultiTrack (int track)
                                   tr ("Remove %1 and its %2 block(s)?").arg (t.name).arg (t.clips.size()))
            != QMessageBox::Yes)
         return;
+    songView->clearAudioPick();                      // S2a
     rememberMulti (tr ("remove %1").arg (t.name));   // V6n : Cmd+Z remet la piste, ses blocs et ses effets
     // V6n : les effets sont ranges par place de piste : ceux des pistes du dessous remontent d'une
     // place avec elles, et la derniere place se vide. Avant, la piste suivante heritait des effets
@@ -567,7 +584,7 @@ void MainWindow::removeMultiTrack (int track)
     syncFx();
     refreshMuteSolo();                               // aussi syncMultiTimeline (et le temoin SOLO)
     updateMixers();
-    multiView->update();
+    multiChanged();
 }
 
 // V6l : une piste change de place. Ses blocs, son nom, son volume, M S R, sa hauteur et ses effets
@@ -579,6 +596,7 @@ bool MainWindow::moveMultiTrack (int from, int to, bool remember)
     const int n = state.multi.size();
     if (from < 0 || from >= n || to < 0 || to >= n || from == to)
         return false;
+    songView->clearAudioPick();                      // S2a
     constexpr int kFx = session::State::kMultiFxTracks;
     const auto hasFx = [this] (int t)
     {
@@ -644,7 +662,7 @@ bool MainWindow::moveMultiTrack (int from, int to, bool remember)
     syncFx();
     syncMultiTimeline();
     updateMixers();
-    multiView->update();
+    multiChanged();
     statusBar()->showMessage (tr ("%1 moved to position %2").arg (name).arg (to + 1), 2500);
     if (maschine)
         maschine->updateScreens();
@@ -656,6 +674,7 @@ void MainWindow::copyClip (int track, int index, bool cut)
     if (track < 0 || track >= state.multi.size() || index < 0 || index >= state.multi[track].clips.size())
         return;
     multiClipboard = state.multi[track].clips[index];
+    songClipAudio = true;                            // S2a : Cmd+V dans Songs colle ce son
     multiClipboard.slot = -1;                                 // le collage prendra son propre emplacement
     statusBar()->showMessage (cut ? tr ("%1 cut").arg (QFileInfo (multiClipboard.file).fileName())
                                   : tr ("%1 copied").arg (QFileInfo (multiClipboard.file).fileName()), 2500);
@@ -668,17 +687,23 @@ void MainWindow::pasteClip (int track)
     if (multiClipboard.file.isEmpty() || track < 0 || track >= state.multi.size())
         return;
     // Colle a la tete de lecture : c'est la ou on regarde, et ca evite de recouvrir le bloc copie
+    rememberMulti (tr ("paste %1").arg (QFileInfo (multiClipboard.file).fileName()));   // S2a
+    placeCopy (track, multiClipboard, transport->multiSeconds());
+}
+
+void MainWindow::placeCopy (int track, const session::Clip& like, double start)
+{
     const int before = state.multi[track].clips.size();
-    addClip (track, multiClipboard.file, transport->multiSeconds());
+    addClip (track, like.file, start);
     if (state.multi[track].clips.size() > before)    // V6e : le collage garde le rognage
     {
-        state.multi[track].clips.back().fileIn = multiClipboard.fileIn;
-        state.multi[track].clips.back().keep = multiClipboard.keep;
-        state.multi[track].clips.back().fadeIn = multiClipboard.fadeIn;     // V6f
-        state.multi[track].clips.back().fadeOut = multiClipboard.fadeOut;
-        state.multi[track].clips.back().bpm = multiClipboard.bpm;           // T2
+        state.multi[track].clips.back().fileIn = like.fileIn;
+        state.multi[track].clips.back().keep = like.keep;
+        state.multi[track].clips.back().fadeIn = like.fadeIn;     // V6f
+        state.multi[track].clips.back().fadeOut = like.fadeOut;
+        state.multi[track].clips.back().bpm = like.bpm;           // T2
         syncMultiTimeline();
-        multiView->update();
+        multiChanged();
     }
 }
 
@@ -703,6 +728,7 @@ void MainWindow::restoreMulti (const UndoStep& step)
         chains.push_back (session::State::multiFxChain (t));
     refreshFxFiles (chains);                         // les reglages du moment, avant de les deplacer
     state.multi = step.multi;
+    songView->clearAudioPick();                      // S2a
     if (step.multiBpm != state.multiBpm)             // T2 : le tempo a change depuis : a leur mesure
         for (session::MultiTrack& t : state.multi)
             for (session::Clip& c : t.clips)
@@ -722,7 +748,7 @@ void MainWindow::restoreMulti (const UndoStep& step)
     syncFx();
     refreshMuteSolo();                               // aussi syncMultiTimeline
     updateMixers();
-    multiView->update();
+    multiChanged();
     if (maschine)
         maschine->updateScreens();
 }
@@ -737,7 +763,7 @@ void MainWindow::addMultiTrack (bool remember)
         t.height = state.multi.back().height;
     state.multi.append (t);
     syncMultiTimeline();
-    multiView->update();
+    multiChanged();
 }
 
 int MainWindow::freeClipSlot() const
@@ -779,7 +805,7 @@ void MainWindow::addClip (int track, const QString& file, double start)
     if (engine->running())
         sendClip (slot, file);
     syncMultiTimeline();
-    multiView->update();
+    multiChanged();
 }
 
 void MainWindow::sendClip (int slot, const QString& file)
@@ -830,7 +856,7 @@ void MainWindow::setLoopOn (bool on)
         loopTransportButton->setChecked (on);        // Song 2
     transport->updateMultiLoop();
     if (multiView)
-        multiView->update();
+        multiChanged();
     toast (on ? "LOOP ON" : "LOOP OFF");
 }
 
@@ -847,7 +873,7 @@ void MainWindow::retimeMulti()
     state.multiBpm = now;
     syncMultiTimeline();
     if (multiView)
-        multiView->update();
+        multiChanged();
 }
 
 void MainWindow::setClipTempo (int track, int index, double bpm)
@@ -859,7 +885,7 @@ void MainWindow::setClipTempo (int track, int index, double bpm)
     c.bpm = std::clamp (bpm, 20.0, 400.0);
     transport->realignMulti();
     syncMultiTimeline();
-    multiView->update();
+    multiChanged();
     statusBar()->showMessage (tr ("%1: played at %2 BPM").arg (QFileInfo (c.file).fileName()).arg (c.bpm, 0, 'g', 5), 3000);
 }
 

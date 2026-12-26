@@ -90,7 +90,7 @@ void MainWindow::newProject()
     syncSamples();
     syncClips (true);                                // V6j1 : le moteur libere les blocs de l'ancien projet
     if (multiView)
-        multiView->update();
+        multiChanged();
     refreshMuteSolo();
     state.masterVolume = 100;
     bpmBox->setValue (QSettings().value ("general/newBpm", 120).toInt());   // Settings > General
@@ -179,6 +179,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     int bpm = 120;
     const MuteSolo before = muteSoloNow();          // A2b : pour « Keep »
     project.toApp (sequencer, state, bpm);
+    songView->clearAudioPick();                      // S2a
     const QString rule = muteSoloRule();             // A2b : Reset (defaut) / Keep / Save with the project
     if (rule == "keep")
         restoreMuteSolo (before);
@@ -197,7 +198,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     syncSamples();
     syncClips (true);                                // onglet Multi (V6a) : les blocs du projet (tous recharges)
     if (multiView)
-        multiView->update();
+        multiChanged();
     if (songsRefresh)
         songsRefresh();                              // la liste des songs du projet
     if (songSceneListRefresh)                        // 09/12 : listes de scenes (vue Song, Scenes > List,
@@ -661,7 +662,7 @@ void MainWindow::undo (bool redoIt)
             c.fadeOut = cp.fadeOut;
             syncMultiTimeline();
             if (multiView)
-                multiView->update();
+                multiChanged();
         }
         statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
         return;                                       // rien d'autre dans ce pas

@@ -1782,6 +1782,8 @@ void MainWindow::songCellMenu (int entry, int g, const QPoint& at)
 
 void MainWindow::songDuplicateBlocks()
 {
+    if (songView->audioPicked())                     // S2a
+        return songAudioDuplicate();
     const QList<int> list = songView->chosenList();
     if (list.isEmpty())
         return;
@@ -1804,6 +1806,8 @@ void MainWindow::songDuplicateBlocks()
 
 void MainWindow::songDeleteBlocks()
 {
+    if (songView->audioPicked())                     // S2a
+        return songAudioDelete();
     const QList<int> list = songView->chosenList();
     if (list.isEmpty())
         return;
@@ -1819,6 +1823,14 @@ void MainWindow::songDeleteBlocks()
 
 void MainWindow::songCopyBlocks (bool cut)
 {
+    songClipAudio = songView->audioPicked();         // S2a
+    if (songClipAudio)
+    {
+        copyClip (songView->audioTrack, songView->audioClip, cut);
+        if (cut)
+            songView->clearAudioPick();
+        return;
+    }
     const auto song = sequencer.song();
     songClip.clear();
     for (int i : songView->chosenList())
@@ -1830,6 +1842,8 @@ void MainWindow::songCopyBlocks (bool cut)
 
 void MainWindow::songPasteBlocks()
 {
+    if (songClipAudio)                               // S2a
+        return songAudioPaste();
     if (songClip.empty())
         return;
     const int n = (int) sequencer.song().size();

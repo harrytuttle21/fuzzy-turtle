@@ -303,6 +303,16 @@ private:
     void retimeMulti();                              // T2 : le tempo a change : chaque bloc reste a sa mesure
     void setClipTempo (int track, int index, double bpm);   // T2 : tempo du bloc (clic droit)
     bool tempoFromClock = false;                     // T2 : le changement vient de l'horloge MIDI recue
+    // S2a (26/12) : l'audio dans Songs (mw_song_audio.cpp)
+    void multiChanged();                             // pistes ou blocs changes : les deux vues
+    void setAudioSnap (int mode);                    // audio::Snap, le meme pour Multi Audio et Songs
+    class QComboBox* multiSnap = nullptr;
+    void connectSongAudio();
+    void songAudioDelete();
+    void songAudioDuplicate();
+    void songAudioPaste();
+    bool songClipAudio = false;                      // la derniere copie faite dans Songs : un bloc audio
+    void placeCopy (int track, const session::Clip& like, double start);   // un bloc comme celui-ci (rognage, fondus, tempo)
     void addMultiTrack (bool remember = true);        // V6m : remember = Cmd+Z possible
     void rememberMulti (const QString& label);       // V6m : photo du Multi avant un changement
 

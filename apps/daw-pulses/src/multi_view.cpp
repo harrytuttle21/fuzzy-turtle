@@ -1,5 +1,6 @@
 // Fuzzy John DAW Pulses — onglet Multi (V6a). Licence : GPLv3.
 #include "multi_view.h"
+#include "audio_blocks.h"
 
 #include <QDragEnterEvent>
 #include <QDropEvent>
@@ -282,13 +283,17 @@ int MultiView::trackAt (double y) const
 
 double MultiView::snapped (double seconds) const
 {
-    if (! snapToBar)
-        return std::max (0.0, seconds);
-    double best = 0;                                         // Song 3 : la mesure la plus proche, selon la signature des blocs
-    for (const double t : barLines (std::max (0.0, seconds) + barSeconds() * 2))
-        if (std::abs (t - seconds) <= std::abs (best - seconds))
-            best = t;
-    return best;
+    return audio::snapped (seconds, snap, songBars ? songBars() : seq::SongBars(), barSeconds() / 16.0);
+}
+
+void MultiView::reveal (int track, int index, double seconds)
+{
+    const bool there = track >= 0 && track < trackCount() && index >= 0 && index < st.multi[track].clips.size();
+    selTrack = there ? track : -1;
+    selClip = there ? index : -1;
+    scrollSeconds = std::max (0.0, seconds - secondsShown() / 4);
+    updateScrollBar();
+    update();
 }
 
 std::vector<double> MultiView::barLines (double toSeconds) const
@@ -1139,18 +1144,12 @@ void MultiView::keyPressEvent (QKeyEvent* e)
     QWidget::keyPressEvent (e);
 }
 
-static bool isAudioFile (const QString& path)
-{
-    static const QStringList kinds { "wav", "aif", "aiff", "flac", "ogg", "mp3", "m4a", "caf", "aac" };
-    return kinds.contains (QFileInfo (path).suffix().toLower());
-}
-
 void MultiView::dragEnterEvent (QDragEnterEvent* e)
 {
     if (! e->mimeData()->hasUrls())                  // V6k : aussi dans un Multi sans piste
         return;
     for (const QUrl& u : e->mimeData()->urls())
-        if (isAudioFile (u.toLocalFile()))
+        if (audio::isFile (u.toLocalFile()))
         {
             e->acceptProposedAction();
             return;
@@ -1185,7 +1184,7 @@ void MultiView::dropEvent (QDropEvent* e)
     {
         QStringList files;
         for (const QUrl& u : e->mimeData()->urls())
-            if (isAudioFile (u.toLocalFile()))
+            if (audio::isFile (u.toLocalFile()))
                 files << u.toLocalFile();
         if (! files.isEmpty())
             emit filesDropped (t, files, at);
@@ -1198,7 +1197,7 @@ void MultiView::dropEvent (QDropEvent* e)
     for (const QUrl& u : e->mimeData()->urls())              // Option : l'un apres l'autre sur la piste
     {
         const QString path = u.toLocalFile();
-        if (! isAudioFile (path))
+        if (! audio::isFile (path))
             continue;
         emit clipDropped (t, path, at);
         at += barSeconds();                                  // place provisoire, corrigee a l'arrivee

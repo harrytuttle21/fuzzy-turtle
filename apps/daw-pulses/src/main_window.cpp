@@ -185,6 +185,7 @@ void MainWindow::buildLayout()
     songDock = makeDock (tr ("Songs"), "songDock", buildSong());
     tabifyDockWidget (sceneDock, songDock);         // onglet Song, apres Scenes
     multiDock = makeDock (tr ("Multi Audio"), "multiDock", buildMulti());   // V6a : pistes audio
+    connectSongAudio();                              // S2a
     tabifyDockWidget (songDock, multiDock);         // onglet Multi, apres Songs
     // Les grandes vues dans une zone qui defile si le panneau est trop petit : n'importe quel onglet
     // peut aller dans la barre du bas (ou du haut) sans que Qt le refuse pour sa taille minimale
@@ -832,7 +833,7 @@ void MainWindow::multiKnob (int index, int delta)
     {
         tr.volume = v;
         syncMultiTimeline();
-        multiView->update();
+        multiChanged();
     }
     toast (QString ("%1 : %2").arg (tr.name, MultiView::volumeText (tr.volume)));
     statusBar()->showMessage (tr.name + " : volume " + MultiView::volumeText (tr.volume), 2000);
@@ -3248,7 +3249,7 @@ void MainWindow::refreshMuteSolo()
     }
     syncMultiTimeline();                             // les pistes du Multi (muettes ou non)
     if (multiView)
-        multiView->update();
+        multiChanged();
     refreshSoloLamp();
     if (multiUnmute)                                 // V6i1 : A/M et A/S du Multi
     {

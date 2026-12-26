@@ -59,7 +59,7 @@ void MainWindow::setOutput (int kind, int index, int pair)
     syncOutputs();
     updateMixers();
     if (multiView)
-        multiView->update();
+        multiChanged();
     const QString who = kind == 0 ? enginePlace (index) : kind == 1 ? tr ("Group %1").arg (groupName (index))
                       : kind == 2 ? state.multi[index].name : tr ("Metronome");
     statusBar()->showMessage (tr ("%1: output %2").arg (who, pair < 0 ? tr ("of its group") : outputName (pair)), 5000);
@@ -151,7 +151,7 @@ void MainWindow::connectOutputs()
             known = engine->state().channels;
             updateMixers();
             if (multiView)
-                multiView->update();
+                multiChanged();
         }
     });
 }

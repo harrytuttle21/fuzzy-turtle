@@ -145,7 +145,7 @@ int MainWindow::applyFound (const QList<MissingFile>& list)
     syncClips (true);
     syncFx (true);
     if (multiView)
-        multiView->update();
+        multiChanged();
     refreshAll();
     toast (tr ("%1 file(s) found. Save the project to keep them").arg (n));
     return n;

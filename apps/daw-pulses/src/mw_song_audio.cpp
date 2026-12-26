@@ -1,0 +1,131 @@
+// Fuzzy DAW Pulses — S2a (26/12) : les gestes de la ligne AUDIO de Songs. Ils passent par ceux de Multi Audio (memes signaux, memes
+// menus, meme Cmd+Z) : une seule facon de changer les blocs. Licence : GPLv3.
+#include "main_window.h"
+#include "audio_blocks.h"
+#include "engine_link.h"
+#include "multi_view.h"
+#include "song_view.h"
+#include "transport.h"
+
+#include <QActionGroup>
+#include <QComboBox>
+#include <QDockWidget>
+#include <QMenu>
+#include <QSettings>
+
+void MainWindow::multiChanged()
+{
+    if (multiView)
+        multiView->update();
+    if (songView)
+        songView->update();
+}
+
+void MainWindow::setAudioSnap (int mode)
+{
+    mode = audio::validSnap (mode);
+    QSettings().setValue ("audio/snap", mode);
+    if (multiView)
+        multiView->snap = mode;
+    if (songView)
+        songView->setAudioSnap (mode);
+    if (multiSnap)
+    {
+        const QSignalBlocker block (multiSnap);
+        multiSnap->setCurrentIndex (multiSnap->findData (mode));
+    }
+}
+
+void MainWindow::connectSongAudio()
+{
+    songView->audioFollows = [this] { return transport->multiFollowsSong(); };
+    songView->setAudioOpen (QSettings().value ("song/audioOpen", false).toBool());
+    songView->setAudioSnap (audio::validSnap (QSettings().value ("audio/snap", (int) audio::SnapBar).toInt()));
+    connect (songView, &SongView::audioOpened, this, [] (bool on) { QSettings().setValue ("song/audioOpen", on); });
+    connect (songView, &SongView::audioSnapMenu, this, [this] (const QPoint& at)
+    {
+        QMenu menu (this);
+        auto* title = menu.addAction (tr ("Audio blocks stick to:"));
+        title->setEnabled (false);
+        auto* one = new QActionGroup (&menu);
+        const int now = audio::validSnap (QSettings().value ("audio/snap", (int) audio::SnapBar).toInt());
+        for (const int mode : { audio::SnapBar, audio::SnapBeat, audio::SnapStep, audio::SnapOff })
+        {
+            auto* a = menu.addAction (audio::snapNames()[mode], this, [this, mode] { setAudioSnap (mode); });
+            a->setCheckable (true);
+            a->setChecked (mode == now);
+            one->addAction (a);
+        }
+        menu.exec (at);
+    });
+    connect (songView, &SongView::audioMuteSolo, this, [this] (int track, bool solo)
+    {
+        if (track < 0 || track >= state.multi.size())
+            return;
+        (solo ? state.multi[track].solo : state.multi[track].mute) ^= true;
+        emit multiView->trackMuteSoloChanged();
+        emit multiView->changed();
+        multiChanged();
+    });
+    connect (songView, &SongView::audioMoved, this, [this] (int track, int index, int to, double start)
+    {
+        emit multiView->clipMoved (track, index, to, start);
+        emit multiView->changed();
+    });
+    connect (songView, &SongView::audioTrimmed, this, [this] (int track, int index, double start, double fileIn, double keep)
+    {
+        emit multiView->clipTrimmed (track, index, start, fileIn, keep);
+        emit multiView->changed();
+    });
+    connect (songView, &SongView::audioFilesDropped, this, [this] (int track, const QStringList& files, double start)
+    {
+        emit multiView->filesDropped (track, files, start);
+        emit multiView->changed();
+    });
+    connect (songView, &SongView::audioTrackMenu, this, [this] (int track, const QPoint& at) { emit multiView->trackMenuRequested (track, at); });
+    connect (songView, &SongView::audioClipMenu, this, [this] (int track, int index, const QPoint& at) { emit multiView->clipMenuRequested (track, index, at); });
+    connect (songView, &SongView::audioShow, this, [this] (int track, int index, double seconds)
+    {
+        multiDock->show();
+        multiDock->raise();
+        multiView->reveal (track, index, seconds);
+        QTimer::singleShot (0, this, [this] { refreshMaschine(); });
+    });
+}
+
+// Songs : un bloc audio est choisi : Suppr, Cmd+C / X, Cmd+D et les boutons agissent sur lui, pas sur la scene
+void MainWindow::songAudioDelete()
+{
+    const int t = songView->audioTrack, i = songView->audioClip;
+    songView->clearAudioPick();
+    emit multiView->clipRemoved (t, i);
+    emit multiView->changed();
+}
+
+void MainWindow::songAudioDuplicate()                // juste apres, sur la meme piste
+{
+    const int t = songView->audioTrack;
+    const session::Clip like = state.multi[t].clips[songView->audioClip];
+    const auto bars = sequencer.songBars();
+    const double rowSec = transport->rowSeconds(), end = like.start + like.shown();
+    const int snap = multiView->snap;
+    double at = audio::snapped (end, snap, bars, rowSec);
+    if (at < end - 0.001)
+        at = audio::snapped (end + audio::snapUnit (snap, rowSec), snap, bars, rowSec);
+    rememberMulti (tr ("duplicate %1").arg (QFileInfo (like.file).fileName()));
+    placeCopy (t, like, at);
+    songView->audioTrack = t;
+    songView->audioClip = state.multi[t].clips.size() - 1;
+    emit multiView->changed();
+}
+
+void MainWindow::songAudioPaste()                    // au curseur du morceau, ou a la tete de lecture
+{
+    const int t = songView->audioTrack >= 0 && songView->audioTrack < state.multi.size() ? songView->audioTrack : 0;
+    if (multiClipboard.file.isEmpty() || state.multi.isEmpty())
+        return;
+    const double at = transport->playing() ? transport->multiSeconds() : sequencer.songCursorRow() * transport->rowSeconds();
+    rememberMulti (tr ("paste %1").arg (QFileInfo (multiClipboard.file).fileName()));
+    placeCopy (t, multiClipboard, at);
+    emit multiView->changed();
+}

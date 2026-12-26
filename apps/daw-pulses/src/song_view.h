@@ -55,6 +55,13 @@ public:
     seq::SongBars bars() const;                      // Song 3 : les mesures, avec le bord en train d'etre tire
     QWidget* banner = nullptr;                       // bandeau NOW / NEXT : redessine avec la vue
     int laneHeight() const { return laneH; }
+    // S2a : ligne AUDIO sous les blocs (timeline seulement)
+    void setAudioOpen (bool on) { audioOpen = on; update(); }
+    void setAudioSnap (int mode) { audioSnap = mode; update(); }
+    bool audioPicked() const;                        // un bloc audio est choisi (Suppr, Cmd+C, Cmd+D : lui)
+    void clearAudioPick() { audioTrack = audioClip = -1; update(); }
+    int audioTrack = -1, audioClip = -1;             // bloc audio choisi
+    std::function<bool()> audioFollows;              // faux : Free run, l'audio ne suit pas les scenes
     std::function<bool()> isPlaying;
     std::function<double()> bpm;                     // pour le temps (min:s)
 
@@ -63,6 +70,16 @@ signals:
     void lengthClicked (int entry, const QPoint& globalPos);   // C5 : clic sur « x4 · 8 bars »
     void showEmptyChanged (bool on);                 // S1
     void labelWidthChanged (int px);                 // bord lache, ou double-clic (largeur d'origine)
+    // S2a : l'audio (song_audio.cpp) ; MainWindow fait, avec Multi Audio
+    void audioOpened (bool on);
+    void audioSnapMenu (const QPoint& globalPos);
+    void audioMuteSolo (int track, bool solo);
+    void audioMoved (int track, int index, int newTrack, double startSeconds);
+    void audioTrimmed (int track, int index, double startSeconds, double fileIn, double keep);
+    void audioFilesDropped (int track, const QStringList& files, double startSeconds);   // track -1 : nouvelle piste
+    void audioTrackMenu (int track, const QPoint& globalPos);
+    void audioClipMenu (int track, int index, const QPoint& globalPos);
+    void audioShow (int track, int index, double seconds);   // double-clic : dans Multi Audio
     void selectedChanged (int entry);
     void moveEntries (const QList<int>& entries, int before, bool copy);   // glisser des blocs (Option = copie)
     void lengthChanged (int entry, double bars);     // tirer le bord droit
@@ -121,6 +138,41 @@ private:
     double otherScroll = 0, stretch = 1;             // stretch : largeur pendant qu'on tire
     int hoverEdge = -1, hoverLen = -1;
     int songH() const { return columns ? kHeadH : kSongH; }
+    // S2a : l'audio
+    static constexpr int kAudioRow = 40, kAudioHead = 24, kAudioLane = 44;   // repliee ; depliee : en-tete, une piste
+    bool audioOpen = false, dropFiles = false;
+    int audioSnap = 1, audioTo = -1, audioEdge = -1, dropLane = -1;
+    double audioStart = 0, audioIn = 0, audioKeep = 0, audioGrab = 0, guide = -1;   // secondes ; guide -1 : pas de trait
+    bool audioShown() const;
+    double audioH() const;
+    bool audioSplit() const { return audioOpen && ! state.multi.isEmpty(); }   // depliee : une ligne par piste
+    int audioHeadH() const { return audioSplit() ? kAudioHead : kAudioRow; }
+    double lanesTop() const { return kRulerH + songH() + audioH(); }   // premiere ligne de groupe
+    double rowSeconds() const;
+    double xOfSec (double seconds) const;
+    double secOfX (double x) const;
+    double snapSec (double seconds) const;
+    QString placeText (double seconds) const;
+    QRectF audioLane (int track) const;              // vide : repliee, avec plusieurs pistes
+    int audioLaneAt (double y) const;
+    QRectF audioMuteBox (int track, bool solo) const;
+    QRectF audioSnapBox() const;
+    QRectF audioClipRect (int track, int index) const;   // pendant le geste : la place proposee
+    bool audioClipAt (const QPointF& p, int& track, int& index) const;
+    bool inAudio (const QPointF& p) const;
+    void audioPress (QMouseEvent* e);
+    void audioDrag (QMouseEvent* e);
+    void audioRelease();
+    void audioHover (const QPointF& p);
+    void audioMenuAt (const QPointF& p, const QPoint& global);
+    void audioDoubleClick (const QPointF& p);
+    QString audioTip (const QPointF& p) const;
+    bool audioHeard (int track) const;
+    double audioPeak (const session::Clip& c, double inBlock, double shown, double fileIn) const;
+    void paintAudioClip (QPainter& p, int track, int index);
+    void paintAudio (QPainter& p);
+    void paintAudioLabels (QPainter& p);
+    void paintGuide (QPainter& p);
     std::vector<double> edges() const;               // x du debut de chaque bloc, + la fin (les deux vues)
     int columnEdgeAt (const QPointF& p) const;       // bord droit d'un en-tete (-1 : aucun)
     QRectF lengthRect (const QRectF& head) const;    // « x4 · 8 bars » dans l'en-tete
@@ -135,7 +187,7 @@ private:
     const seq::Sequencer& sequencer;
     const session::State& state;
     double barPx = 64, scrollPx = 0;
-    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label, Column } drag = Drag::None;
+    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label, Column, AudioPending, AudioMove, AudioTrim } drag = Drag::None;
     int regionA = -1, regionB = -1;                  // zone en cours de glisser
     QPointF pressPos;
     int pressEntry = -1, dropIndex = -1;
