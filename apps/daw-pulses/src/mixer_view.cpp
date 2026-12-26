@@ -581,7 +581,7 @@ void MixerView::paintEvent (QPaintEvent*)
             if (const QRectF c = sendRect (s, k); ! c.isEmpty())
             {
                 const int level = sendOf (s, k);
-                const bool heard = st.busAudible (k) && ! silent;
+                const bool heard = st.busAudible (k) && ! st.busClosed (k) && ! silent;
                 g.setPen (QColor (52, 52, 62));
                 g.setBrush (QColor (18, 18, 22));
                 g.drawRoundedRect (c, 2, 2);

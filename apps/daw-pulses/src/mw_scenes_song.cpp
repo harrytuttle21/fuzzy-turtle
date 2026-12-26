@@ -2592,19 +2592,24 @@ void MainWindow::applySceneFx (int index)
     if (! sc.used || ! sc.hasFx())
         return;
     bool changed = false;
-    for (int c = 0; c < seq::kSceneFxChains; ++c)    // 0-15 : groupes, 16 : master (= State::kMasterFx)
+    for (int c = 0; c < seq::kSceneFxChains; ++c)    // 0-15 : groupes, 16 : master (= State::kMasterFx), 17-20 : bus (BUS3a)
     {
+        const size_t at = (size_t) seq::sceneFxChain (c);
         const signed char want = sc.fx[(size_t) c];
-        if (want != seq::kFxKeep && state.fxChainOff[(size_t) c] != (want == seq::kFxOff))
+        const auto& paths = state.fxPath[at];
+        const bool bus = seq::sceneFxBus (c) >= 0;   // BUS3a : un bus vide depuis : on n'y touche pas (il resterait ferme sans le montrer)
+        if (bus && std::all_of (paths.begin(), paths.end(), [] (const QString& f) { return f.isEmpty(); }))
+            continue;
+        if (want != seq::kFxKeep && state.fxChainOff[at] != (want == seq::kFxOff))
         {
-            state.fxChainOff[(size_t) c] = want == seq::kFxOff;
+            state.fxChainOff[at] = want == seq::kFxOff;
             changed = true;
         }
         for (int k = 0; k < seq::kSceneFxSlots; ++k)  // V6t1 : chaque effet (emplacement vide : ignore)
         {
             const signed char w = sc.fxSlot[(size_t) c][(size_t) k];
-            bool& b = state.fxBypass[(size_t) c][(size_t) k];
-            if (w == seq::kFxKeep || state.fxPath[(size_t) c][(size_t) k].isEmpty() || b == (w == seq::kFxOff))
+            bool& b = state.fxBypass[at][(size_t) k];
+            if (w == seq::kFxKeep || state.fxPath[at][(size_t) k].isEmpty() || b == (w == seq::kFxOff))
                 continue;
             b = w == seq::kFxOff;
             changed = true;
@@ -2651,15 +2656,20 @@ void MainWindow::editSceneFx (int index)
         return cb;
     };
     int row = 1;
-    for (int c = 0; c < seq::kSceneFxChains; ++c)
+    for (int line = 0; line < seq::kSceneFxChains; ++line)   // groupes, bus (BUS3a), master
     {
-        const auto& paths = state.fxPath[(size_t) c];
+        const int c = seq::sceneFxAt (line), bus = seq::sceneFxBus (c);
+        const auto& paths = state.fxPath[(size_t) seq::sceneFxChain (c)];
         if (std::all_of (paths.begin(), paths.end(), [] (const QString& f) { return f.isEmpty(); }))
             continue;
-        auto* voice = new QLabel (c < kGroups ? tr ("Group %1").arg (session::groupName (c)) : tr ("Master"));
+        auto* voice = new QLabel (bus >= 0 ? state.busTitle (bus) : c < kGroups ? tr ("Group %1").arg (session::groupName (c)) : tr ("Master"));
+        if (bus >= 0)
+            voice->setStyleSheet (QString ("color: %1;").arg (css (session::busColor (bus))));
         voice->setMinimumHeight (24);
         grid->addWidget (voice, row, 0, Qt::AlignBottom);
         combos[(size_t) c][0] = makeCombo (c, 0, sc.fx[(size_t) c]);
+        if (bus >= 0)
+            combos[(size_t) c][0]->setToolTip (tr ("OFF: nothing goes in this bus any more; its reverb or delay rings out"));
         grid->addWidget (combos[(size_t) c][0], row, 1, Qt::AlignBottom);   // a la hauteur des listes des effets
         for (int k = 0; k < seq::kSceneFxSlots; ++k)
         {
@@ -2710,10 +2720,10 @@ void MainWindow::editSceneFx (int index)
         for (int c = 0; c < seq::kSceneFxChains; ++c)
         {
             if (combos[(size_t) c][0])
-                combos[(size_t) c][0]->setCurrentIndex (state.fxChainOff[(size_t) c] ? 2 : 1);
+                combos[(size_t) c][0]->setCurrentIndex (state.fxChainOff[(size_t) seq::sceneFxChain (c)] ? 2 : 1);
             for (int k = 0; k < seq::kSceneFxSlots; ++k)
                 if (auto* cb = combos[(size_t) c][(size_t) k + 1])
-                    cb->setCurrentIndex (state.fxBypass[(size_t) c][(size_t) k] ? 2 : 1);
+                    cb->setCurrentIndex (state.fxBypass[(size_t) seq::sceneFxChain (c)][(size_t) k] ? 2 : 1);
         }
     });
     connect (none, &QPushButton::clicked, &dlg, [&]

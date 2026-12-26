@@ -607,17 +607,22 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             so["color"] = sc.color;                  // couleur choisie (l'app)
         if (sc.hasFx())                              // V6t : effets de la scene (meme cle que le pilote)
         {
-            QJsonObject fx;
+            QJsonObject fx, busFx;                   // BUS3a : les bus dans leur propre cle « bus_fx » (« 1 », « 1.2 ») : le pilote ne la perd pas
             for (int c = 0; c < seq::kSceneFxChains; ++c)
             {
-                const QString voice = c < session::kGroups ? key (c) : QStringLiteral ("MASTER");
+                const int bus = seq::sceneFxBus (c);
+                QJsonObject& into = bus >= 0 ? busFx : fx;
+                const QString voice = bus >= 0 ? QString::number (bus + 1) : c < session::kGroups ? key (c) : QStringLiteral ("MASTER");
                 if (sc.fx[(size_t) c] != seq::kFxKeep)
-                    fx[voice] = sc.fx[(size_t) c] == seq::kFxOff ? "off" : "on";
+                    into[voice] = sc.fx[(size_t) c] == seq::kFxOff ? "off" : "on";
                 for (int k = 0; k < seq::kSceneFxSlots; ++k)   // V6t1 : « A.2 » = 2e effet du groupe A
                     if (const signed char v = sc.fxSlot[(size_t) c][(size_t) k]; v != seq::kFxKeep)
-                        fx[voice + "." + QString::number (k + 1)] = v == seq::kFxOff ? "off" : "on";
+                        into[voice + "." + QString::number (k + 1)] = v == seq::kFxOff ? "off" : "on";
             }
-            so["fx"] = fx;
+            if (! fx.isEmpty())
+                so["fx"] = fx;
+            if (! busFx.isEmpty())
+                so["bus_fx"] = busFx;
         }
         scenes.append (so);
     }
@@ -987,11 +992,13 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             const QJsonValue v = combo[key (g)];
             sc.pattern[(size_t) g] = v.isDouble() ? std::clamp (v.toInt(), -1, seq::kPatternSlots - 1) : seq::kFree;
         }
-        const QJsonObject fx = sd["fx"].toObject();  // V6t : « off » / « on » ; absent : inchange
+        const QJsonObject groupFx = sd["fx"].toObject(), busFx = sd["bus_fx"].toObject();   // V6t : « off » / « on » ; absent : inchange
         auto state3 = [] (const QString& v) { return v == "off" ? seq::kFxOff : v == "on" ? seq::kFxOn : seq::kFxKeep; };
         for (int c = 0; c < seq::kSceneFxChains; ++c)
         {
-            const QString voice = c < session::kGroups ? key (c) : QStringLiteral ("MASTER");
+            const int bus = seq::sceneFxBus (c);     // BUS3a
+            const QJsonObject& fx = bus >= 0 ? busFx : groupFx;
+            const QString voice = bus >= 0 ? QString::number (bus + 1) : c < session::kGroups ? key (c) : QStringLiteral ("MASTER");
             sc.fx[(size_t) c] = state3 (fx[voice].toString());
             for (int k = 0; k < seq::kSceneFxSlots; ++k)   // V6t1
                 sc.fxSlot[(size_t) c][(size_t) k] = state3 (fx[voice + "." + QString::number (k + 1)].toString());

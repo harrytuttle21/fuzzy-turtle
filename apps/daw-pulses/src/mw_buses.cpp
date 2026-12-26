@@ -51,6 +51,9 @@ void MainWindow::syncBuses (bool all)
 {
     if (! engine->running())
         return;
+    std::array<bool, State::kBuses> closed {};       // BUS3a : ses effets sont coupes : plus rien n'y entre
+    for (int b = 0; b < State::kBuses; ++b)
+        closed[(size_t) b] = state.busClosed (b);
     for (int b = 0; b < State::kBuses; ++b)
     {
         const size_t i = (size_t) b;
@@ -61,14 +64,17 @@ void MainWindow::syncBuses (bool all)
             sentBuses[i] = now;
         }
         for (int g = 0; g < session::kGroups; ++g)
-            if (const int v = state.groupSend[(size_t) g][i]; all || sentSends[(size_t) g][i] != v)
+            if (const int v = closed[i] ? 0 : state.groupSend[(size_t) g][i]; all || sentSends[(size_t) g][i] != v)
             {
                 engine->setSend (1, g, b, v);
                 sentSends[(size_t) g][i] = v;
             }
     }
-    const auto send = [&] (int kind, int index, const session::BusSends& now, session::BusSends& sent)   // BUS2
+    const auto send = [&] (int kind, int index, session::BusSends now, session::BusSends& sent)   // BUS2
     {
+        for (size_t b = 0; b < now.size(); ++b)
+            if (closed[b])
+                now[b] = 0;
         for (int b = 0; b < State::kBuses && (all || now != sent); ++b)
             if (const size_t i = (size_t) b; all ? now[i] > 0 || sent[i] > 0 : now[i] != sent[i])
                 engine->setSend (kind, index, b, now[i]);

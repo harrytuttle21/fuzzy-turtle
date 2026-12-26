@@ -408,15 +408,16 @@ void PatternBar::refresh (bool force)
         if (sc.used && sc.hasFx())                   // V6t : effets de la scene
         {
             QStringList fx;
-            for (int c = 0; c < seq::kSceneFxChains; ++c)
+            for (int line = 0; line < seq::kSceneFxChains; ++line)   // groupes, bus (BUS3a), master
             {
-                const QString voice = c < session::kGroups ? groupKey (c) : QString ("Master");
+                const int c = seq::sceneFxAt (line), bus = seq::sceneFxBus (c);
+                const QString voice = bus >= 0 ? state.busTitle (bus) : c < session::kGroups ? groupKey (c) : QString ("Master");
                 if (sc.fx[(size_t) c] != seq::kFxKeep)
                     fx << QString ("%1 %2").arg (voice, sc.fx[(size_t) c] == seq::kFxOff ? "off" : "on");
                 for (int k = 0; k < seq::kSceneFxSlots; ++k)   // V6t1 : « A Delay off »
                     if (const signed char v = sc.fxSlot[(size_t) c][(size_t) k]; v != seq::kFxKeep)
                     {
-                        const QString& path = state.fxPath[(size_t) c][(size_t) k];
+                        const QString& path = state.fxPath[(size_t) seq::sceneFxChain (c)][(size_t) k];
                         const QString name = path.isEmpty() ? QString ("fx%1").arg (k + 1) : plugins::nameOf (path);
                         fx << QString ("%1 %2 %3").arg (voice, name.isEmpty() ? QFileInfo (path).completeBaseName() : name,
                                                          v == seq::kFxOff ? "off" : "on");
@@ -851,7 +852,7 @@ void PatternBar::sceneMenu (int index, const QPoint& at)
     menu.addSeparator();
     auto* storeFx = menu.addAction (sc.hasFx() ? tr ("Replace FX with the FX buttons now") : tr ("Store FX (FX buttons now)"));
     storeFx->setEnabled (sc.used && ! sc.locked);
-    storeFx->setToolTip (tr ("When this scene starts, each group (and the master) with effects gets its FX button and each effect (on / bypass) back as they are now."));
+    storeFx->setToolTip (tr ("When this scene starts, each group, effect bus (and the master) with effects gets its FX button and each effect (on / bypass) back as they are now."));
     auto* editFx = menu.addAction (tr ("Edit FX..."));   // V6t1 : effet par effet
     editFx->setEnabled (sc.used && ! sc.locked);
     auto* clearFx = menu.addAction (tr ("Clear FX"));
@@ -901,12 +902,13 @@ void PatternBar::sceneMenu (int index, const QPoint& at)
         bool any = false;
         for (int c = 0; c < seq::kSceneFxChains; ++c)
         {
-            const auto& paths = state.fxPath[(size_t) c];
+            const size_t at = (size_t) seq::sceneFxChain (c);   // BUS3a : les bus aussi
+            const auto& paths = state.fxPath[at];
             const bool loaded = std::any_of (paths.begin(), paths.end(), [] (const QString& f) { return ! f.isEmpty(); });
-            edit.fx[(size_t) c] = ! loaded ? seq::kFxKeep : state.fxChainOff[(size_t) c] ? seq::kFxOff : seq::kFxOn;
+            edit.fx[(size_t) c] = ! loaded ? seq::kFxKeep : state.fxChainOff[at] ? seq::kFxOff : seq::kFxOn;
             for (int k = 0; k < seq::kSceneFxSlots; ++k)   // V6t1 : chaque effet charge : joue ou bypass
                 edit.fxSlot[(size_t) c][(size_t) k] = paths[(size_t) k].isEmpty() ? seq::kFxKeep
-                    : state.fxBypass[(size_t) c][(size_t) k] ? seq::kFxOff : seq::kFxOn;
+                    : state.fxBypass[at][(size_t) k] ? seq::kFxOff : seq::kFxOn;
             any = any || loaded;
         }
         sequencer.setScene (index, edit);

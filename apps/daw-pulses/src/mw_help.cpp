@@ -113,6 +113,8 @@ QString MainWindow::howToText() const
         "<li><b>Boxes 1 2 3 4 under a group</b>: how much of the group goes to each bus. <b>Drag up</b> for more, <b>double-click</b> for zero, or <b>Cmd + wheel</b>. The send follows the volume of the group.</li>"
         "<li><b>Double-click the name of a bus</b> to name it (1 Reverb, 2 Delay). A bus has its own volume, pan, M, S, effects and <b>OUT</b>.</li>"
         "<li><b>M on a group</b>: the reverb already started rings out. <b>S on a bus</b>: only this bus is heard, to set its effect.</li>"
+        "<li><b>FX on a bus</b>, off: nothing goes in the bus any more, and its reverb rings out. The groups play as before.</li>"
+        "<li><b>A delay on the chorus only</b>: right-click the scene, <b>Edit FX...</b>, and set the FX button of the bus to <b>OFF</b> for the verse, <b>ON</b> for the chorus.</li>"
         "<li><b>Buses</b>, under MASTER, in Mix Sounds, or <b>View &gt; Effect Buses and Sends</b>: hides or shows them, everywhere. They keep playing. <b>Export Audio</b>: the mix has them, the files of each group do not; tick <b>each effect bus</b> to get one file per bus.</li>"
         "<li><b>Reverb on the snare only</b>: tab <b>Mix Sounds</b>, the same boxes under each sound. The send of a sound is added to the send of its group: leave the group at zero.</li>"
         "<li><b>Audio tracks</b> (Songs and Multi Audio): click the small button with <b>4 bars</b>, next to the name of the track. Also with a right-click on the name.</li></ul>"

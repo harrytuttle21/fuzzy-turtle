@@ -166,7 +166,7 @@ void MainWindow::syncFx (bool all)
     for (int c = 0; c < State::kFxChains; ++c)
     {
         // V5d : bouton FX de la voie (toute la chaine court-circuitee)
-        const bool chainOff = ! pluginsSuspended && state.fxChainOff[(size_t) c];
+        const bool chainOff = ! pluginsSuspended && c < State::kBusFxBase && state.fxChainOff[(size_t) c];   // BUS3a : un bus : ses envois se ferment
         if ((chainOff || sentFxChainOff[(size_t) c]) && (all || sentFxChainOff[(size_t) c] != chainOff))
         {
             engine->setFxChainOff (c, chainOff);
@@ -198,6 +198,7 @@ void MainWindow::syncFx (bool all)
             }
         }
     }
+    syncBuses();                                     // BUS3a : un bus dont les effets sont coupes se ferme
 }
 
 void MainWindow::toggleFxChain (int chain)
@@ -206,6 +207,11 @@ void MainWindow::toggleFxChain (int chain)
     off = ! off;
     syncFx();
     updateMixers();
+    if (chain >= State::kBusFxBase)                  // BUS3a
+    {
+        statusBar()->showMessage (off ? tr ("%1: off, nothing goes in (what was playing rings out)").arg (fxChainName (chain)) : tr ("%1: on").arg (fxChainName (chain)), 3000);
+        return;
+    }
     statusBar()->showMessage (off ? tr ("%1: effects bypassed").arg (fxChainName (chain))
                                   : tr ("%1: effects on").arg (fxChainName (chain)), 2000);
 }

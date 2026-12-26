@@ -293,6 +293,20 @@ struct State
     }
     bool anyBusSolo() const { return std::any_of (busSolo.begin(), busSolo.end(), [] (const auto& s) { return s.load(); }); }
     bool busAudible (int bus) const { return ! busMute[(size_t) bus] && (! anyBusSolo() || busSolo[(size_t) bus]); }
+    // BUS3a (choix 1a) : un bus dont les effets sont coupes (bouton FX, ou chacun de ses effets) ne recoit plus rien ; ce qui sonnait
+    // finit. Sans cela, il jouerait une copie du son sans effet : plus fort, au lieu de moins de reverb
+    bool busClosed (int bus) const
+    {
+        const size_t c = (size_t) busFxChain (bus);
+        bool any = false, playing = false;
+        for (size_t k = 0; k < (size_t) kFxSlots; ++k)
+            if (! fxPath[c][k].isEmpty())
+            {
+                any = true;
+                playing |= ! fxBypass[c][k];
+            }
+        return any && (fxChainOff[c] || ! playing);
+    }
     void clearBuses()                                // nouveau projet : tout au depart (leurs effets : clearFx ; M / S : clearMuteSolo)
     {
         for (size_t b = 0; b < (size_t) kBuses; ++b)

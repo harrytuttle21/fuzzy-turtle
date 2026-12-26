@@ -161,7 +161,14 @@ struct Pattern
 // Une scene : le pattern de chaque groupe (kOff = silence, kFree = ne change pas)
 // V6t : effets d'une scene, pour chaque groupe (0-15) et le master (16) : bouton FX de la voie ;
 // V6t1 : et chacun de ses 4 effets (ON = joue, OFF = bypass)
-constexpr int kSceneFxChains = session::kGroups + 1;
+// BUS3a : et les 4 bus (17 a 20), a leur propre place dans les effets : sceneFxChain ; a l'ecran : groupes, bus, master
+constexpr int kSceneFxChains = session::kGroups + 1 + session::State::kBuses;
+inline int sceneFxBus (int c) { return c > session::State::kMasterFx ? c - session::State::kMasterFx - 1 : -1; }   // -1 : pas un bus
+inline int sceneFxChain (int c) { return sceneFxBus (c) >= 0 ? session::State::busFxChain (sceneFxBus (c)) : c; }
+inline int sceneFxAt (int row)                       // la row-ieme voie a montrer
+{
+    return row < session::kGroups ? row : row < session::kGroups + session::State::kBuses ? row + 1 : session::State::kMasterFx;
+}
 constexpr int kSceneFxSlots = session::State::kFxSlots;
 constexpr signed char kFxKeep = -1, kFxOn = 0, kFxOff = 1;   // inchange, effets ON, effets coupes
 
