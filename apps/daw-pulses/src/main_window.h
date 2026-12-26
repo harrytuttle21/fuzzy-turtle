@@ -1512,6 +1512,7 @@ private:
         double multiBpm = 120;                       // T2 : tempo du projet a ce moment-la
         QVector<session::MultiTrack> multi;
         std::vector<std::array<QString, session::State::kFxSlots>> multiFxPath;
+        std::vector<std::array<QString, session::State::kFxSlots>> multiFxParams;   // B1 : liens PARAMS
         std::vector<std::array<bool, session::State::kFxSlots>> multiFxBypass;
         std::vector<bool> multiFxOff;
         // V6x : les effets d'une voie du mixeur (Add, Replace, Remove, Paste) ; ou un deplacement

@@ -433,6 +433,7 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
         {
             const int c = session::State::multiFxChain (t);
             now.multiFxPath.push_back (state.fxPath[(size_t) c]);
+            now.multiFxParams.push_back (state.fxParams[(size_t) c]);   // B1
             now.multiFxBypass.push_back (state.fxBypass[(size_t) c]);
             now.multiFxOff.push_back (state.fxChainOff[(size_t) c]);
         }

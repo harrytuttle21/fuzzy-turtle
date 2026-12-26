@@ -543,12 +543,14 @@ void MainWindow::removeMultiTrack (int track)
         {
             const int below = session::State::multiFxChain (k + 1);
             state.fxPath[(size_t) c] = state.fxPath[(size_t) below];
+            state.fxParams[(size_t) c] = state.fxParams[(size_t) below];   // B1 : les liens PARAMS suivent
             state.fxBypass[(size_t) c] = state.fxBypass[(size_t) below];
             state.fxChainOff[(size_t) c] = state.fxChainOff[(size_t) below];
         }
         else
         {
             for (auto& p : state.fxPath[(size_t) c]) p.clear();
+            for (auto& p : state.fxParams[(size_t) c]) p.clear();
             state.fxBypass[(size_t) c].fill (false);
             state.fxChainOff[(size_t) c] = false;
         }
@@ -600,7 +602,7 @@ bool MainWindow::moveMultiTrack (int from, int to, bool remember)
     for (int t = lo; t <= std::min (hi, kFx - 1); ++t)
         chains.push_back (session::State::multiFxChain (t));
     refreshFxFiles (chains);                         // les reglages du moment, dans les fichiers
-    struct Fx { std::array<QString, session::State::kFxSlots> path; std::array<bool, session::State::kFxSlots> bypass; bool off; };
+    struct Fx { std::array<QString, session::State::kFxSlots> path, params; std::array<bool, session::State::kFxSlots> bypass; bool off; };   // B1 : params
     std::vector<Fx> fx;
     for (int t = 0; t < n; ++t)
     {
@@ -608,7 +610,7 @@ bool MainWindow::moveMultiTrack (int from, int to, bool remember)
         if (t < kFx)
         {
             const int c = session::State::multiFxChain (t);
-            f = { state.fxPath[(size_t) c], state.fxBypass[(size_t) c], state.fxChainOff[(size_t) c] };
+            f = { state.fxPath[(size_t) c], state.fxParams[(size_t) c], state.fxBypass[(size_t) c], state.fxChainOff[(size_t) c] };
         }
         fx.push_back (f);
     }
@@ -619,6 +621,7 @@ bool MainWindow::moveMultiTrack (int from, int to, bool remember)
     {
         const int c = session::State::multiFxChain (t);
         state.fxPath[(size_t) c] = fx[(size_t) t].path;
+        state.fxParams[(size_t) c] = fx[(size_t) t].params;
         state.fxBypass[(size_t) c] = fx[(size_t) t].bypass;
         state.fxChainOff[(size_t) c] = fx[(size_t) t].off;
     }
@@ -708,6 +711,8 @@ void MainWindow::restoreMulti (const UndoStep& step)
     {
         const int c = session::State::multiFxChain (t);
         state.fxPath[(size_t) c] = step.multiFxPath[(size_t) t];
+        if (t < (int) step.multiFxParams.size())
+            state.fxParams[(size_t) c] = step.multiFxParams[(size_t) t];   // B1
         state.fxBypass[(size_t) c] = step.multiFxBypass[(size_t) t];
         state.fxChainOff[(size_t) c] = step.multiFxOff[(size_t) t];
     }

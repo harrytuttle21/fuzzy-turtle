@@ -196,6 +196,10 @@ void readMulti (const QJsonObject& d, session::State& state, double bpm)
 {
     state.multi.clear();
     state.multiBpm = bpm;
+    // B1 (26/12) : les 16 voies d'effets aussi. Avant, celles des pistes absentes du fichier gardaient les effets du projet
+    // ouvert juste avant : une nouvelle piste les recuperait
+    for (int t = 0; t < session::State::kMultiFxTracks; ++t)
+        readFx ({}, "fx", state, session::State::multiFxChain (t));
     for (const QJsonValue& v : d["multi"].toArray())
     {
         const QJsonObject o = v.toObject();
