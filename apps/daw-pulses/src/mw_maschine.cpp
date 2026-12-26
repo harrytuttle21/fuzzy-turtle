@@ -1343,7 +1343,7 @@ void MainWindow::setupMaschine()
             right.fillRect (0, 0, 480, 26, rgb (acc));
             right.text (8, 5, QString ("MULTI AUDIO %1-%2 (Shift: %3-%4)").arg (first + 1).arg (first + 8)
                                   .arg (first == 0 ? 9 : 1).arg (first == 0 ? 16 : 8).toStdString(), fc::kBlack);
-            if (state.anyPadSolo() || state.multiSolo)   // V6i : temoin SOLO
+            if (state.anyPadSolo() || state.multiSolo || state.anyBusSolo())   // V6i : temoin SOLO
             {
                 right.fillRect (276, 3, 44, 20, fc::kBlack);
                 right.text (282, 5, "SOLO", fc::Rgb { 232, 192, 64 });
@@ -1390,7 +1390,7 @@ void MainWindow::setupMaschine()
         right.fill (fc::kBlack);
         right.fillRect (0, 0, 480, 26, rgb (acc));
         right.text (8, 5, "TRANSPORT", fc::kBlack);
-        if (state.anyPadSolo() || state.multiSolo)       // V6i : temoin SOLO
+        if (state.anyPadSolo() || state.multiSolo || state.anyBusSolo())       // V6i : temoin SOLO
         {
             right.fillRect (422, 3, 44, 20, fc::kBlack);
             right.text (428, 5, "SOLO", fc::Rgb { 232, 192, 64 });

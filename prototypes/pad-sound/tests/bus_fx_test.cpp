@@ -1,0 +1,260 @@
+// BUS1 (26/12) : 4 bus d'effets, sans carte son : envois des groupes, effets, volume, pan, Mute, Solo, sortie, queue. bus_fx_tests
+// Bibliotheques d'abord : le « #define private public » ne doit toucher que le moteur
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <cmath>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <fstream>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+#include <unistd.h>
+#include <hidapi.h>
+#include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_osc/juce_osc.h>
+#define private public       // le test installe le faux plugin directement (PluginRack::swap)
+#define main engine_main
+#include "../main.cpp"
+#undef main
+#undef private
+
+static int bad = 0;
+static void check (bool ok, const juce::String& what)
+{
+    std::printf ("  %s  %s\n", ok ? "OK   " : "ECHEC", what.toRawUTF8());
+    bad += ok ? 0 : 1;
+}
+
+
+// Faux plugin : instrument (0,25 partout), son x 2, ou echo seul (50 ms, retour 0,5 : comme une reverb a 100 %)
+struct Fake : juce::AudioPluginInstance
+{
+    enum Kind { Synth, Twice, Echo };
+    explicit Fake (Kind k) : juce::AudioPluginInstance (k != Synth ? BusesProperties().withInput ("In", juce::AudioChannelSet::stereo()).withOutput ("Out", juce::AudioChannelSet::stereo())
+                                                                   : BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo())), kind (k) {}
+    const Kind kind;
+    float level = 0.25f;
+    int calls = 0;
+    std::vector<float> line = std::vector<float> (2400);
+    size_t pos = 0;
+    void processBlock (juce::AudioBuffer<float>& a, juce::MidiBuffer&) override
+    {
+        ++calls;
+        for (int i = 0; i < a.getNumSamples(); ++i)
+        {
+            float out = level;
+            if (kind == Twice) out = a.getSample (0, i) * 2.0f;
+            if (kind == Echo)
+            {
+                out = line[pos];
+                line[pos] = a.getSample (0, i) + 0.5f * out;
+                pos = (pos + 1) % line.size();
+            }
+            for (int c = 0; c < std::min (2, a.getNumChannels()); ++c)
+                a.setSample (c, i, out);
+        }
+    }
+    void prepareToPlay (double, int) override {}
+    void releaseResources() override {}
+    void fillInPluginDescription (juce::PluginDescription& d) const override { d.name = "Fake"; }
+    const juce::String getName() const override { return "Fake"; }
+    double getTailLengthSeconds() const override { return 0; }
+    bool acceptsMidi() const override { return kind == Synth; }
+    bool producesMidi() const override { return false; }
+    bool hasEditor() const override { return false; }
+    juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override {}
+    void setStateInformation (const void*, int) override {}
+};
+static Fake* install (PluginRack& rack, int slot, Fake::Kind kind)
+{
+    auto s = std::make_unique<PluginSlot>();
+    auto fake = std::make_unique<Fake> (kind);
+    Fake* raw = fake.get();
+    s->plugin = std::move (fake);
+    s->buffer.setSize (2, 4096);
+    s->midi.ensureSize (2048);
+    s->rate = 48000;
+    rack.attach (*s, slot);
+    rack.swap (slot, std::move (s));
+    return raw;
+}
+
+struct Bench
+{
+    EventQueue q; SampleBank bank; PluginRack rack; Engine eng { q, bank, rack };
+    std::vector<std::vector<float>> data;
+    int outs = 4;
+    Bench() { eng.prepareBuses (48000, 256); }
+    // n blocs ; rend le dernier echantillon de chaque sortie (le son est constant), et garde le plus grand saut
+    float jump = 0, last = 0;
+    std::vector<float> run (int n = 4)
+    {
+        data.assign ((size_t) outs, std::vector<float> (256));
+        std::vector<float*> ptr;
+        for (auto& d : data) ptr.push_back (d.data());
+        juce::AudioIODeviceCallbackContext ctx {};
+        jump = 0;
+        for (int b = 0; b < n; ++b)
+        {
+            eng.audioDeviceIOCallbackWithContext (nullptr, 0, ptr.data(), outs, 256, ctx);
+            for (float v : data[0]) { jump = std::max (jump, std::abs (v - last)); last = v; }
+        }
+        std::vector<float> out;
+        for (auto& d : data) out.push_back (d.back());
+        return out;
+    }
+};
+static juce::String text (const std::vector<float>& p) { juce::StringArray s; for (float v : p) s.add (juce::String (v, 3)); return s.joinIntoString (" "); }
+
+int main()
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    std::puts ("bus_fx_tests");
+    int count = 0;
+    const auto is = [&] (float a, float want) { ++count; return std::abs (a - std::tanh (want)) < 0.002f; };
+    Bench b;
+    auto& e = b.eng;
+    auto* synthA = install (b.rack, 0, Fake::Synth);     // A-01 : 0,25 ; B-01 : 0,25
+    auto* synthB = install (b.rack, 16, Fake::Synth);
+    synthB->level = 0.1f;
+
+    std::puts ("-- envois");
+    auto p = b.run();
+    check (is (p[0], 0.35f) && p[2] == 0, "sans envoi : A + B, comme avant (" + text (p) + ")");
+    auto* twice = install (b.rack, PluginRack::fxSlot (PluginRack::busChain (0), 0), Fake::Twice);
+    p = b.run();
+    check (is (p[0], 0.35f), "un effet sur le Bus 1, rien d'envoye : le son ne change pas");
+    e.setSend (1, 0, 0, 0.5f);
+    p = b.run();
+    check (is (p[0], 0.35f + 0.25f * 0.5f * 2), "A envoie la moitie, effet x 2 : le son normal, plus 0,25 (" + text (p) + ")");
+    check (e.busMeters[0].exchange (0) > 0.24f && e.busMeters[1].load() == 0, "vumetre du Bus 1, pas du Bus 2");
+    e.setSend (1, 1, 0, 1.0f);
+    p = b.run();
+    check (is (p[0], 0.35f + 0.25f + 0.2f), "A et B dans le meme bus : un seul effet pour les deux");
+    e.setSend (1, 1, 0, 0);
+    e.setSend (1, 0, 2, 1.0f);
+    p = b.run();
+    check (is (p[0], 0.35f + 0.25f + 0.25f), "A vers deux bus ; le Bus 3 n'a pas d'effet : une copie du son");
+    e.setSend (1, 0, 2, 0);
+    e.setSend (1, 0, 9, 1.0f); e.setSend (1, 99, 0, 1.0f); e.setSend (0, 0, 0, 1.0f); e.setSend (1, 0, 1, std::nanf ("")); e.setBus (7, true, true, 0, 0);
+    p = b.run();
+    check (is (p[0], 0.6f), "messages hors limites : ignores");
+
+    std::puts ("-- effets du groupe, du master, volume");
+    install (b.rack, PluginRack::fxSlot (0, 0), Fake::Twice);
+    p = b.run();
+    check (is (p[0], 0.5f + 0.1f + 0.5f), "l'envoi part apres les effets du groupe");
+    b.rack.clear (PluginRack::fxSlot (0, 0));
+    e.setSoundVolume (0, 0.5f);
+    p = b.run();
+    check (is (p[0], 0.125f + 0.1f + 0.125f), "volume baisse de moitie : l'envoi baisse aussi (choix 3a)");
+    e.setSoundVolume (0, 1.0f);
+    install (b.rack, PluginRack::fxSlot (PluginRack::kMasterChain, 0), Fake::Twice);
+    p = b.run();
+    check (is (p[0], 1.2f), "le bus passe dans les effets du master");
+    b.rack.clear (PluginRack::fxSlot (PluginRack::kMasterChain, 0));
+
+    std::puts ("-- volume, pan, Mute, Solo du bus");
+    e.setBus (0, false, false, 0.5f, 0.5f);
+    p = b.run();
+    check (is (p[0], 0.35f + 0.125f), "volume du bus a la moitie");
+    e.setBus (0, false, false, 1.0f, 0.0f);
+    p = b.run();
+    check (is (p[0], 0.6f) && is (p[1], 0.35f), "pan a gauche : l'effet seulement a gauche (" + text (p) + ")");
+    e.setBus (0, true, false, 1.0f, 0.5f);
+    p = b.run();
+    check (is (p[0], 0.35f) && is (p[1], 0.35f), "Mute : le son normal reste");
+    e.setBus (0, false, true, 1.0f, 0.5f);
+    p = b.run();
+    check (is (p[0], 0.25f), "Solo : on n'entend que le bus");
+    e.setSend (1, 1, 1, 1.0f);
+    p = b.run();
+    check (is (p[0], 0.25f), "les autres bus se taisent aussi");
+    e.setBus (1, false, true, 1.0f, 0.5f);
+    p = b.run();
+    check (is (p[0], 0.35f), "deux bus en solo : les deux");
+    e.setBus (0, false, false, 1.0f, 0.5f);
+    e.setBus (1, false, false, 1.0f, 0.5f);
+    e.setSend (1, 1, 1, 0);
+    p = b.run();
+    check (is (p[0], 0.6f), "Solo eteint : tout revient");
+
+    std::puts ("-- pas de clic quand on tourne");
+    b.run (4);
+    const auto smooth = [&] (const char* what) { b.run (3); check (b.jump < 0.01f, juce::String (what) + " : saut " + juce::String (b.jump, 4)); };
+    e.setSend (1, 0, 0, 1.2f);          smooth ("envoi 0,5 -> 1,2");
+    e.setBus (0, true, false, 1, 0.5f); smooth ("Mute du bus");
+    e.setBus (0, false, true, 1, 0.5f); smooth ("Solo du bus");
+    e.setBus (0, false, false, 1, 0.5f); smooth ("Solo eteint");
+    e.setSend (1, 0, 0, 0);             smooth ("envoi remis a 0");
+    e.setSend (1, 0, 0, 0.5f);          smooth ("envoi rallume");
+
+    std::puts ("-- sorties");
+    e.setOut (4, 0, 1);
+    p = b.run();
+    check (is (p[0], 0.35f) && is (p[2], 0.25f), "Bus 1 sur 3-4 seulement (" + text (p) + ")");
+    e.setOut (4, 0, Engine::kBoth + 1);
+    p = b.run();
+    check (is (p[0], 0.6f) && is (p[2], 0.25f), "sur le Main et 3-4");
+    e.setOut (4, 0, 3);
+    p = b.run();
+    check (is (p[0], 0.6f) && p[2] == 0, "sortie absente de la carte : sur le Main");
+    e.setOut (4, 0, 0);
+    e.setOut (1, 0, 1);
+    p = b.run();
+    check (is (p[2], 0.25f) && is (p[0], 0.1f + 0.25f), "groupe A sur 3-4 : son bus reste sur le Main");
+    e.setOut (1, 0, 0);
+
+    std::puts ("-- la queue finit quand le groupe se tait (choix 4a)");
+    b.rack.clear (PluginRack::fxSlot (PluginRack::busChain (0), 0));
+    auto* echo = install (b.rack, PluginRack::fxSlot (PluginRack::busChain (0), 0), Fake::Echo);
+    synthB->level = 0;
+    b.run (100);
+    b.bank.setMuted (0, 1, true);
+    p = b.run (2);
+    check (p[0] > 0.05f, "groupe A coupe : l'echo sonne encore (" + text (p) + ")");
+    p = b.run (400);
+    check (std::abs (p[0]) < 0.001f, "puis le silence");
+    b.bank.setMuted (0, 1, false);
+    juce::ignoreUnused (twice, synthA);
+
+    std::puts ("-- cout");
+    const int before = echo->calls;
+    b.run (10);
+    check (echo->calls == before + 10, "un effet de bus est calcule une fois par bloc, meme avec plusieurs envois");
+    b.rack.clear (PluginRack::fxSlot (PluginRack::busChain (0), 0));
+    e.setSend (1, 0, 0, 0);
+    synthB->level = 0.1f;
+    p = b.run (10);
+    check (is (p[0], 0.35f), "bus vide, sans envoi : le son d'avant");
+    b.run (300);
+    e.setSend (1, 0, 0, 1.0f);
+    std::vector<std::vector<float>> big (4, std::vector<float> (5000));
+    std::vector<float*> ptr;
+    for (auto& d : big) ptr.push_back (d.data());
+    juce::AudioIODeviceCallbackContext ctx {};
+    e.audioDeviceIOCallbackWithContext (nullptr, 0, ptr.data(), 4, 5000, ctx);
+    check (std::isfinite (big[0][4999]), "bloc plus grand que prevu : pas de plantage");
+
+    std::printf ("\nbus_fx_tests : %d echec(s)\n", bad);
+    return bad == 0 ? 0 : 1;
+}

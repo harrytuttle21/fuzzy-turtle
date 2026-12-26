@@ -2,6 +2,7 @@
 // servent (pads, effets des sons, des groupes, du master, des pistes de Multi Audio). Une ligne par plugin, qui se deplie ;
 // double-clic sur un endroit : on y va. Se met a jour toute seule tant qu'elle est ouverte. Licence : GPLv3.
 #include "main_window_local.h"
+#include "mixer_view.h"
 #include "plugin_tester.h"
 
 #include <QClipboard>
@@ -146,7 +147,9 @@ void MainWindow::goToPluginPlace (int slot)
     {
         const int chain = (slot - kGroups * 16) / State::kFxSlots;
         QDockWidget* dock = mixerDock;
-        if (chain >= State::kMultiFxBase)
+        if (chain >= State::kBusFxBase)              // BUS1
+            mixer->setShowBuses (true);
+        else if (chain >= State::kMultiFxBase)
             dock = multiDock;
         else if (chain >= State::kSoundFxBase)
         {

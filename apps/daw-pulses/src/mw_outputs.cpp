@@ -18,6 +18,7 @@ int MainWindow::outputOf (int kind, int index) const
         case 0:  return index >= 0 && index < (int) state.soundOut.size() ? state.soundOut[(size_t) index] : -1;
         case 1:  return index >= 0 && index < kGroups ? state.groupOut[(size_t) index] : 0;
         case 2:  return index >= 0 && index < state.multi.size() ? state.multi[index].out : 0;
+        case 4:  return index >= 0 && index < session::State::kBuses ? state.busOut[(size_t) index] : 0;   // BUS1
         default: return metronomeOut();
     }
 }
@@ -52,6 +53,8 @@ void MainWindow::setOutput (int kind, int index, int pair)
         state.groupOut[(size_t) index] = pair;
     else if (kind == 2 && index >= 0 && index < state.multi.size())
         state.multi[index].out = pair;
+    else if (kind == 4 && index >= 0 && index < session::State::kBuses)   // BUS1
+        state.busOut[(size_t) index] = pair;
     else if (kind == 3)
         QSettings().setValue ("audio/clickOut", pair);
     else
@@ -61,7 +64,7 @@ void MainWindow::setOutput (int kind, int index, int pair)
     if (multiView)
         multiChanged();
     const QString who = kind == 0 ? enginePlace (index) : kind == 1 ? tr ("Group %1").arg (groupName (index))
-                      : kind == 2 ? state.multi[index].name : tr ("Metronome");
+                      : kind == 2 ? state.multi[index].name : kind == 4 ? state.busTitle (index) : tr ("Metronome");
     statusBar()->showMessage (tr ("%1: output %2").arg (who, pair < 0 ? tr ("of its group") : outputName (pair)), 5000);
 }
 
@@ -126,6 +129,9 @@ void MainWindow::syncOutputs (bool all)
     for (int t = 0; t < session::State::kMultiFxTracks; ++t)
         send (2, t, outputOf (2, t));
     send (3, 0, metronomeOut());
+    for (int b = 0; b < session::State::kBuses; ++b)   // BUS1
+        send (4, b, state.busOut[(size_t) b]);
+    syncBuses (all);
 }
 
 void MainWindow::connectOutputs()
@@ -135,14 +141,24 @@ void MainWindow::connectOutputs()
         const int pair = std::max (0, out) % session::State::kBoth;
         return std::pair (QString (out > session::State::kBoth ? "OUT + %1-%2" : "OUT %1-%2").arg (2 * pair + 1).arg (2 * pair + 2), out <= 0 ? 0 : outputExists (out) ? 1 : 2);
     };
-    mixer->outText = [this, text] (int strip) { return text (state.groupOut[(size_t) std::max (0, mixer->groupAt (strip))]); };
-    connect (mixer, &MixerView::outClicked, this, [this] (int strip, const QPoint& at) { outputMenu (1, mixer->groupAt (strip), at); });
+    mixer->outText = [this, text] (int strip)
+    {
+        if (const int b = mixer->busOf (strip); b >= 0)   // BUS1
+            return text (state.busOut[(size_t) b]);
+        return text (state.groupOut[(size_t) std::max (0, mixer->groupAt (strip))]);
+    };
+    connect (mixer, &MixerView::outClicked, this, [this] (int strip, const QPoint& at)
+    {
+        const int b = mixer->busOf (strip);
+        outputMenu (b >= 0 ? 4 : 1, b >= 0 ? b : mixer->groupAt (strip), at);
+    });
     soundMixer->outText = [this, text] (int strip)
     {
         const int own = state.soundOut[(size_t) (state.group * 16 + strip)];
         return own < 0 ? std::pair (QString ("OUT GRP"), 0) : text (own);
     };
     connect (soundMixer, &MixerView::outClicked, this, [this] (int strip, const QPoint& at) { outputMenu (0, state.group * 16 + strip, at); });
+    connectBuses();                                  // BUS1
     connect (engine, &EngineLink::stopped, this, [this] { sentOutputs.clear(); });   // un moteur relance ne connait plus rien
     connect (engine, &EngineLink::stateChanged, this, [this, known = QStringList()] () mutable
     {

@@ -261,7 +261,36 @@ struct State
     static constexpr int kFxSlots = 4, kMasterFx = kGroups, kSoundFxBase = kGroups + 1;
     static constexpr int kMultiFxBase = kSoundFxBase + kGroups * 16;   // V6a1 : pistes de l'onglet Multi
     static constexpr int kMultiFxTracks = 16;        // les 16 premieres pistes audio ont leurs effets
-    static constexpr int kFxChains = kMultiFxBase + kMultiFxTracks;
+    static constexpr int kBusFxBase = kMultiFxBase + kMultiFxTracks;   // BUS1 (26/12) : 4 bus d'effets
+    static constexpr int kBuses = 4;
+    static constexpr int kFxChains = kBusFxBase + kBuses;
+    static int busFxChain (int bus) { return kBusFxBase + bus; }
+    // BUS1 : « Bus 1 » a « Bus 4 » (pas de lettres : ce sont les groupes), un nom libre (« 1 Reverb »), volume, pan, M, S, sortie ;
+    // groupSend : ce que chaque groupe envoie a chaque bus (0-127, 100 = autant que le son), apres son volume et ses effets
+    std::array<QString, kBuses> busName {};
+    std::array<std::atomic<int>, kBuses> busVolume { 100, 100, 100, 100 }, busPan { 64, 64, 64, 64 };
+    std::array<std::atomic<bool>, kBuses> busMute {}, busSolo {};
+    std::array<int, kBuses> busOut {};               // comme groupOut
+    std::array<std::array<int, kBuses>, kGroups> groupSend {};
+    static constexpr int kBusNameMax = 12;
+    QString busTitle (int bus) const
+    {
+        const QString& name = busName[(size_t) bus];
+        return name.isEmpty() ? QString ("Bus %1").arg (bus + 1) : QString ("%1 %2").arg (bus + 1).arg (name);
+    }
+    bool anyBusSolo() const { return std::any_of (busSolo.begin(), busSolo.end(), [] (const auto& s) { return s.load(); }); }
+    bool busAudible (int bus) const { return ! busMute[(size_t) bus] && (! anyBusSolo() || busSolo[(size_t) bus]); }
+    void clearBuses()                                // nouveau projet : tout au depart (leurs effets : clearFx ; M / S : clearMuteSolo)
+    {
+        for (size_t b = 0; b < (size_t) kBuses; ++b)
+        {
+            busName[b].clear();
+            busVolume[b] = 100;
+            busPan[b] = 64;
+            busOut[b] = 0;
+        }
+        for (auto& g : groupSend) g.fill (0);
+    }
     static int soundFxChain (int g, int sound) { return kSoundFxBase + index (g, sound); }
     static int multiFxChain (int track) { return kMultiFxBase + track; }
     std::array<std::array<QString, kFxSlots>, kFxChains> fxPath {};
@@ -299,6 +328,8 @@ struct State
         for (auto& b : groupSolo) b = false;
         for (auto& b : soundMute) b = false;
         for (auto& b : soundSolo) b = false;
+        for (auto& b : busMute) b = false;           // BUS1
+        for (auto& b : busSolo) b = false;
     }
 
     // V6i : « Solo affects all » (projet) : un solo n'importe ou (groupe, son, piste du Multi)

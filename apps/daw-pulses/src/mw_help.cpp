@@ -102,6 +102,13 @@ QString MainWindow::howToText() const
         "<li>On other outputs, the effects of the master do not apply; a sound sent there does not use the effects of its group either.</li>"
         "<li>If the audio device does not have these outputs, everything plays on Main. <b>Export Audio</b>: the mix has everything, except the metronome.</li></ul>"
 
+        "<h3>One reverb for several groups (effect buses)</h3>"
+        "<ul><li>The <b>Mixer</b> has <b>4 effect buses</b>, between H and MASTER. Add a reverb or a delay to a bus like to a group: <b>+ FX</b> under it. Set the plugin to 100 % wet: the dry sound already plays.</li>"
+        "<li><b>Boxes 1 2 3 4 under a group</b>: how much of the group goes to each bus. <b>Drag up</b> for more, <b>double-click</b> for zero, or <b>Cmd + wheel</b>. The send follows the volume of the group.</li>"
+        "<li><b>Double-click the name of a bus</b> to name it (1 Reverb, 2 Delay). A bus has its own volume, pan, M, S, effects and <b>OUT</b>.</li>"
+        "<li><b>M on a group</b>: the reverb already started rings out. <b>S on a bus</b>: only this bus is heard, to set its effect.</li>"
+        "<li><b>Buses</b>, under MASTER: hides or shows them. They keep playing. <b>Export Audio</b>: the mix has them, the files of each group do not.</li></ul>"
+
         "<h3>Read a song at a glance (Songs tab, Columns)</h3>"
         "<ul><li><b>Columns</b>: one column per block, all the same width, with the names in full. <b>Timeline</b>: the blocks at their real length. Both show the same song.</li>"
         "<li><b>Drag the right edge</b> of a column to widen it (only on the screen: its length does not change; kept in the project). <b>Double-click</b> the edge: normal width. <b>Zoom H</b>: all the columns.</li>"

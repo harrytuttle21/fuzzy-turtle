@@ -20,6 +20,7 @@ public:
     explicit MixerView (session::State& state, bool sounds = false, QWidget* parent = nullptr);
 
     void setLevels (const std::array<float, 17>& peaks);   // groupes 0-15 + master (0-1)
+    void setBusLevels (const std::vector<float>& peaks);    // BUS1 : les 4 bus
     void setSoundLevels (const std::vector<float>& peaks); // 256 sons : groupe x 16 + son - 1
     std::function<QString (int)> soundName;                 // nom du son 1-16 du groupe choisi
     std::function<void (int)> soundClicked;                 // clic sur le nom : ce son au clavier (1-16)
@@ -31,10 +32,18 @@ public:
     // E3 : texte de la ligne OUT d'une voie (0-7 ou 0-15) ; second : 0 = Main, 1 = ailleurs, 2 = ailleurs mais absente de la carte
     std::function<std::pair<QString, int> (int)> outText;
     int groupAt (int strip) const { return groupOf (strip); }
-    QSize sizeHint() const override { return { 460, soundsMode ? 278 : 318 }; }
-    QSize minimumSizeHint() const override { return { 300, soundsMode ? 218 : 248 }; }
+    // BUS1 : voies 0-7 : groupes, 8 : master, 9-12 : les 4 bus (dessines entre les deux) ; -1 : pas un bus
+    int busOf (int strip) const { return ! soundsMode && strip >= 9 ? strip - 9 : -1; }
+    bool showBuses = false;                                 // les bus et les envois (bouton « Buses » sous le master)
+    void setShowBuses (bool on);
+    QSize sizeHint() const override { return { 460, soundsMode ? 278 : 318 + (int) sendRow() }; }
+    QSize minimumSizeHint() const override { return { 300, soundsMode ? 218 : 248 + (int) sendRow() }; }
 
 signals:
+    void busStarting();                                     // BUS1 : avant un changement (envoi, volume ou pan d'un bus) : Cmd+Z
+    void busChanged (const QString& what);                  // what : ce qui a change, a la fin du geste ; vide : il continue
+    void busNameClicked (int bus);                          // double-clic ou clic droit sur son nom
+    void showBusesChanged (bool on);
     void volumeChanged();                                   // un volume (ou un pan) a bouge
     void muteSoloChanged();                                 // bouton M ou S d'une voie
     void fxClicked (int chain, int slot);                   // case d'effet : vide = choisir, sinon fenetre
@@ -45,6 +54,7 @@ signals:
     void outClicked (int strip, const QPoint& global);      // E3 : ligne OUT d'une voie : choisir sa sortie
 
 protected:
+    bool event (QEvent*) override;                          // BUS1 : info-bulles
     void paintEvent (QPaintEvent*) override;
     void mousePressEvent (QMouseEvent*) override;
     void mouseMoveEvent (QMouseEvent*) override;
@@ -66,15 +76,28 @@ private:
     std::atomic<int>& volumeOf (int strip);
     int groupOf (int strip) const;                          // groupe 0-15, -1 = master (Sounds : le son 0-15)
     const bool soundsMode;
-    int strips() const { return soundsMode ? 16 : 8; }      // voies reglables (sans le master)
-    int total() const { return soundsMode ? 16 : 9; }       // voies dessinees
+    int total() const { return soundsMode ? 16 : showBuses ? 13 : 9; }   // voies dessinees
+    bool isMaster (int strip) const { return ! soundsMode && strip == 8; }
+    double stripW() const { return width() / (soundsMode ? 16.0 : showBuses ? 13.6 : 9.4); }
+    int levelOf (int strip) const { return isMaster (strip) ? 16 : busOf (strip) >= 0 ? 17 + busOf (strip) : groupOf (strip); }
+    // BUS1 : les 4 cases d'envoi d'un groupe
+    static constexpr double kSendRow = 18.0;
+    double sendRow() const { return ! soundsMode && showBuses ? kSendRow : 0.0; }
+    QRectF sendRect (int strip, int bus) const;             // vide : pas d'envoi ici
+    bool sendAt (const QPointF& p, int& strip, int& bus) const;
+    QRectF busesRect() const;                               // bouton « Buses », sous le master
+    int sendStrip = -1, sendBus = -1, sendFrom = 0;         // envoi qu'on tire
+    double sendY = 0;
+    void setSend (int strip, int bus, int level);
+    void busDone (const QString& what) { emit busChanged (what); }
+    QString busText (int bus) const { return st.busTitle (bus); }
     double stripLeft (int strip) const;
     std::atomic<int>& panOf (int strip);
     std::atomic<bool>& muteOf (int strip);
     std::atomic<bool>& soloOf (int strip);
     int shownGroup = -1;                                    // Sounds : groupe des niveaux affiches
     void setVolumeFromY (int strip, double y);
-    void applyLevels (const std::array<float, 17>& peaks);
+    void applyLevels (const float* peaks, size_t count, size_t first);
     // Effets (V5b)
     static constexpr int kFxRows = 4;
     // V5i : le vumetre ne s'etire plus sans fin quand la fenetre grandit. Au-dela de kMaxMeter,
@@ -83,7 +106,7 @@ private:
     double meterTop() const { return soundsMode ? 38.0 : 22.0; }
     double spare() const;
     static constexpr double kOutRow = 18.0;          // E3 : ligne OUT
-    double fxArea() const { return (soundsMode ? 22.0 : 76.0) + kOutRow; }   // hauteur gardee sous les voies
+    double fxArea() const { return (soundsMode ? 22.0 : 76.0) + kOutRow + sendRow(); }   // hauteur gardee sous les voies
     double rackArea() const { return soundsMode ? 36.0 : 0.0; }  // bandeau du son deplie (V5g)
     double bandHeight() const { return rackArea() + std::min (spare(), 30.0); }
     double bandTop() const;                          // le bandeau se place sous les voies
@@ -103,9 +126,9 @@ private:
     QPointF fxPressPos;
 
     session::State& st;
-    std::array<float, 17> hold {};                          // trait de crete (reste ~1 s)
-    std::array<int, 17> holdTicks {};
-    std::array<float, 17> shown {};                         // niveaux affiches (retombent doucement)
+    std::array<float, 21> hold {};                          // trait de crete (reste ~1 s)
+    std::array<int, 21> holdTicks {};
+    std::array<float, 21> shown {};                         // niveaux affiches (retombent doucement)
     QTimer fall;
     int dragging = -1;
 };

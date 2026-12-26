@@ -3286,6 +3286,9 @@ void MainWindow::refreshMuteSolo()
         anyGMute |= state.groupMute[(size_t) g].load();
         anyGSolo |= state.groupSolo[(size_t) g].load();
     }
+    for (const auto& m : state.busMute) anyGMute |= m.load();   // BUS1
+    anyGSolo |= state.anyBusSolo();
+    syncBuses();
     padsUnmute->setEnabled (anyMute);
     padsUnsolo->setEnabled (anySolo);
     mixUnmute->setEnabled (anyGMute);
@@ -3339,6 +3342,8 @@ QString MainWindow::soloSignatureNow() const
         sig += state.soundSolo[(size_t) i] ? '1' : '0';
     for (const session::MultiTrack& t : state.multi)
         sig += t.solo ? '1' : '0';
+    for (const auto& s : state.busSolo)              // BUS1
+        sig += s ? '1' : '0';
     return sig;
 }
 
@@ -3346,13 +3351,14 @@ void MainWindow::refreshSoloLamp()
 {
     if (! soloLamp)
         return;
-    const bool pads = state.anyPadSolo(), multi = state.multiSolo;
-    const QString where = pads && multi ? tr ("SOLO Pads + Multi") : pads ? tr ("SOLO Pads") : multi ? tr ("SOLO Multi") : tr ("SOLO");
+    const bool pads = state.anyPadSolo(), multi = state.multiSolo, bus = state.anyBusSolo();   // BUS1
+    const QString where = bus && (pads || multi) ? tr ("SOLO Bus + ...") : bus ? tr ("SOLO Bus")
+                        : pads && multi ? tr ("SOLO Pads + Multi") : pads ? tr ("SOLO Pads") : multi ? tr ("SOLO Multi") : tr ("SOLO");
     soloLamp->setText (where);
-    soloLamp->setEnabled (pads || multi);
-    soloLamp->setStyleSheet (pads || multi ? "QPushButton#soloLamp { background: #e8c040; color: #111; font-weight: bold; padding: 0 8px; }"
+    soloLamp->setEnabled (pads || multi || bus);
+    soloLamp->setStyleSheet (pads || multi || bus ? "QPushButton#soloLamp { background: #e8c040; color: #111; font-weight: bold; padding: 0 8px; }"
                                            : "QPushButton#soloLamp { color: #55555e; padding: 0 8px; }");
-    soloLamp->setToolTip (pads || multi ? tr ("Something is solo (%1). Click to clear every solo, pads and Multi Audio.").arg (where.mid (5))
+    soloLamp->setToolTip (pads || multi || bus ? tr ("Something is solo (%1). Click to clear every solo: pads, Multi Audio and effect buses.").arg (where.mid (5))
                                         : tr ("Lights up when a group, a sound or a Multi Audio track is solo"));
 }
 
@@ -3361,6 +3367,7 @@ void MainWindow::clearAllSolos()
     for (auto& s : state.groupSolo) s = false;
     for (auto& s : state.soundSolo) s = false;
     for (session::MultiTrack& t : state.multi) t.solo = false;
+    for (auto& s : state.busSolo) s = false;         // BUS1
     refreshMuteSolo();
     statusBar()->showMessage (tr ("Every solo cleared (pads and Multi Audio)"), 2500);
 }
@@ -3383,20 +3390,24 @@ QWidget* MainWindow::muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bo
         b->setFocusPolicy (Qt::NoFocus);
         b->setEnabled (false);
     }
-    unmute->setToolTip (groups ? tr ("A/M: turn every muted group back on (blue = something is muted)")
+    unmute->setToolTip (groups ? tr ("A/M: turn every muted group (and effect bus) back on (blue = something is muted)")
                                : tr ("A/M: turn every muted sound of this group back on (blue = something is muted)"));
-    unsolo->setToolTip (groups ? tr ("A/S: clear the solo of every group (yellow = something is solo)")
+    unsolo->setToolTip (groups ? tr ("A/S: clear the solo of every group (and effect bus) (yellow = something is solo)")
                                : tr ("A/S: clear the solo of every sound of this group (yellow = something is solo)"));
     connect (unmute, &QPushButton::clicked, this, [this, groups]
     {
         for (int i = 0; i < (groups ? kGroups : 16); ++i)
             (groups ? state.groupMute[(size_t) i] : state.soundMute[(size_t) (state.group * 16 + i)]) = false;
+        if (groups)                                  // BUS1 : les bus aussi
+            for (auto& m : state.busMute) m = false;
         refreshMuteSolo();
     });
     connect (unsolo, &QPushButton::clicked, this, [this, groups]
     {
         for (int i = 0; i < (groups ? kGroups : 16); ++i)
             (groups ? state.groupSolo[(size_t) i] : state.soundSolo[(size_t) (state.group * 16 + i)]) = false;
+        if (groups)
+            for (auto& s : state.busSolo) s = false;
         refreshMuteSolo();
     });
     if (! groups)

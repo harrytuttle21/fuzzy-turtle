@@ -41,6 +41,8 @@ QString MainWindow::fxChainName (int chain) const
         return QStringLiteral ("MASTER");
     if (chain < State::kMasterFx)
         return session::groupName (chain);
+    if (chain >= State::kBusFxBase)                      // BUS1
+        return state.busTitle (chain - State::kBusFxBase);
     if (chain >= State::kMultiFxBase)                    // RC4b2 (avant : « A2-01 », comme un son du groupe A2)
         return tr ("Multi Audio %1").arg (chain - State::kMultiFxBase + 1);
     const int i = chain - State::kSoundFxBase;           // V5g : un son, « A-05 »
@@ -51,6 +53,8 @@ QString MainWindow::fxChainName (int chain) const
 // groupe A2 ecrivaient le meme fichier : l'un effacait les reglages de l'autre.
 QString MainWindow::fxFileName (int chain) const
 {
+    if (chain >= State::kBusFxBase)                      // BUS1 : pas son nom, qui peut changer
+        return QString ("BUS-%1").arg (chain - State::kBusFxBase + 1);
     return chain >= State::kMultiFxBase ? QString ("MULTI-%1").arg (chain - State::kMultiFxBase + 1, 2, 10, QChar ('0'))
                                         : fxChainName (chain);
 }
@@ -574,6 +578,8 @@ QString MainWindow::fxPlace (int chain, int slot) const
         place = tr ("Master");
     else if (chain < State::kMasterFx)
         place = tr ("Group %1").arg (session::groupName (chain));
+    else if (chain >= State::kBusFxBase)                 // BUS1
+        place = tr ("Effect bus %1").arg (state.busTitle (chain - State::kBusFxBase));
     else if (chain >= State::kMultiFxBase)
     {
         const int t = chain - State::kMultiFxBase;

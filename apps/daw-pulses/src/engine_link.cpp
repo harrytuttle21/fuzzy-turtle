@@ -319,6 +319,16 @@ void EngineLink::setClipTrack (int track, bool mute, bool solo, int volume, int 
                                { track, mute ? 1 : 0, solo ? 1 : 0, volume / 100.0, panToEngine (pan) }));
 }
 
+void EngineLink::setSend (int kind, int index, int bus, int level) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/bus/send", { kind, index, bus, level / 100.0 }));
+}
+
+void EngineLink::setBus (int bus, bool mute, bool solo, int volume, int pan) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/bus/mix", { bus, mute ? 1 : 0, solo ? 1 : 0, volume / 100.0, panToEngine (pan) }));
+}
+
 void EngineLink::holdClips() const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/clip/hold"));
@@ -582,6 +592,13 @@ void EngineLink::readReplies()
             for (int i = 0; i < 16; ++i)
                 peaks[(size_t) i] = (float) a[i].toDouble();
             emit multiMeters (peaks);
+        }
+        else if (address == "/fuzzy/proto/busmeters" && a.size() >= 4)   // BUS1
+        {
+            std::vector<float> peaks (4);
+            for (int i = 0; i < 4; ++i)
+                peaks[(size_t) i] = (float) a[i].toDouble();
+            emit busMeters (peaks);
         }
         else if (address == "/fuzzy/proto/export/ready")                 // V6j
             emit exportReady (a.value (0).toDouble());

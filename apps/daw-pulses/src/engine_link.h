@@ -81,6 +81,8 @@ public:
     void setAudioMode (int group, int sound, bool on) const;   // V5f : lecture du fichier entier
     void setSoundMuted (int group, int sound, bool on) const;  // V5i : coupe pendant la lecture
     void setOut (int kind, int index, int pair) const;   // E3 : 0 son, 1 groupe, 2 piste du Multi, 3 metronome ; 0 = Main (1-2), 1 = 3-4... ; son -1 = son groupe
+    void setSend (int kind, int index, int bus, int level) const;   // BUS1 : kind 1 = groupe ; level 100 = autant que le son
+    void setBus (int bus, bool mute, bool solo, int volume, int pan) const;
     void setSoundVolume (int group, int sound, int permille) const;   // 08/12 : volume d'un son (1000 = tel quel)
     void loadClip (int slot, const QString& file) const;       // V6a : bloc Multi ("" = liberer)
     // V6b : lecture des blocs du Multi. La timeline est en secondes et ne reboucle pas.
@@ -153,6 +155,7 @@ signals:
     void stateChanged();                          // nouvel etat audio recu
     void meters (const std::array<float, 17>& peaks);   // vumetres : groupes 0-15 + master
     void soundMeters (const std::vector<float>& peaks); // vumetres des 256 sons (groupe x 16 + son - 1)
+    void busMeters (const std::vector<float>& peaks);   // BUS1 : vumetres des 4 bus
     void multiMeters (const std::vector<float>& peaks); // V6g : vumetres des 16 pistes du Multi
     void exportReady (double sampleRate);                // V6j : le moteur ecrit, on peut jouer
     // V6j : export fini (ok = 0 : annule ou erreur ; files = fichiers ecrits, ou « error: ... »)

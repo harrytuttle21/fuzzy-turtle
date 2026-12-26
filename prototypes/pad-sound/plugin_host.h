@@ -84,11 +84,14 @@ public:
     static constexpr int kSoundChainBase = 17;       // V5g : une chaine d'effets par son
     static constexpr int kMultiChainBase = kSoundChainBase + kSounds;   // V6a1 : pistes de l'onglet Multi
     static constexpr int kMultiTracks = 16;
-    static constexpr int kFxChains = kMultiChainBase + kMultiTracks;
+    static constexpr int kBusChainBase = kMultiChainBase + kMultiTracks;   // BUS1 : les 4 bus d'effets
+    static constexpr int kBuses = 4;
+    static constexpr int kFxChains = kBusChainBase + kBuses;
     static constexpr int kFxPerChain = 4;
     static constexpr int kSlots = kSounds + kFxChains * kFxPerChain;
     static int soundChain (int sound) { return kSoundChainBase + sound; }   // sound = groupe x 16 + son - 1
     static int multiChain (int track) { return kMultiChainBase + track; }   // V6a1
+    static int busChain (int bus) { return kBusChainBase + bus; }           // BUS1
     static int fxSlot (int chain, int k) { return kSounds + chain * kFxPerChain + k; }
     static bool validFx (int chain, int k) { return chain >= 0 && chain < kFxChains && k >= 0 && k < kFxPerChain; }
 
@@ -416,7 +419,7 @@ public:
         a = (slot - kSounds) / kFxPerChain;
         b = (slot - kSounds) % kFxPerChain;
     }
-    // P2 : le groupe dont un plugin suit la signature ; -1 : master et pistes du Multi (4/4)
+    // P2 : le groupe dont un plugin suit la signature ; -1 : master, pistes du Multi et bus (4/4)
     static int groupOf (int slot)
     {
         if (slot < kSounds) return slot / 16;

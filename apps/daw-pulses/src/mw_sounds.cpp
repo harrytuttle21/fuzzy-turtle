@@ -1155,6 +1155,8 @@ void MainWindow::transferGroup (int from, int to, Transfer how)
     state.groupVolume[(size_t) to] = va;
     const int oa = state.groupOut[(size_t) from], ob = state.groupOut[(size_t) to];   // E3
     state.groupOut[(size_t) to] = oa;
+    const auto sa = state.groupSend[(size_t) from], sb = state.groupSend[(size_t) to];   // BUS1 : les envois suivent le groupe
+    state.groupSend[(size_t) to] = sa;
     state.groupLabel[(size_t) to] = la;
     state.groupPads[(size_t) to] = ma;
     if (how != Transfer::Copy)
@@ -1167,6 +1169,7 @@ void MainWindow::transferGroup (int from, int to, Transfer how)
             sequencer.clearGroupPatterns (from, sequencer.patternLength (from));
         state.groupVolume[(size_t) from] = how == Transfer::Swap ? vb : 100;
         state.groupOut[(size_t) from] = how == Transfer::Swap ? ob : 0;
+        state.groupSend[(size_t) from] = how == Transfer::Swap ? sb : decltype (sb) {};
         state.groupLabel[(size_t) from] = how == Transfer::Swap ? lb : QString();
         state.groupPads[(size_t) from] = how == Transfer::Swap ? mb : session::State::GroupPads {};
     }
@@ -1545,6 +1548,7 @@ bool MainWindow::deleteGroups (const QList<int>& list, bool ask)
         sequencer.clearGroupPatterns (g, sequencer.patternLength (g));
         state.groupVolume[(size_t) g] = 100;
         state.groupOut[(size_t) g] = 0;              // E3
+        state.groupSend[(size_t) g].fill (0);        // BUS1
         state.groupLabel[(size_t) g].clear();
         state.groupPads[(size_t) g] = {};            // RC4b2c
         state.groupMute[(size_t) g] = false;
@@ -1589,7 +1593,7 @@ void MainWindow::pasteGroups (int target)
         refreshFxFiles (chains);
     }
     struct Save { int from, to; std::array<SoundCopy, 16> sounds; seq::GroupPatterns patterns; int volume; QString label;
-                  FxChainCopy fx; session::State::GroupPads pads; };
+                  FxChainCopy fx; session::State::GroupPads pads; std::array<int, session::State::kBuses> sends; };
     std::vector<Save> saves;
     QStringList what;
     for (int from : groupClips)
@@ -1598,7 +1602,7 @@ void MainWindow::pasteGroups (int target)
         if (to < 0 || to >= kGroups || (to == from && ! groupClipCut))
             continue;
         Save s { from, to, {}, sequencer.groupPatterns (from), state.groupVolume[(size_t) from].load(),
-                 state.groupLabel[(size_t) from], groupClipFx ? takeChain (from) : FxChainCopy {}, state.groupPads[(size_t) from] };
+                 state.groupLabel[(size_t) from], groupClipFx ? takeChain (from) : FxChainCopy {}, state.groupPads[(size_t) from], state.groupSend[(size_t) from] };
         for (int p = 1; p <= 16; ++p)
         {
             s.sounds[(size_t) p - 1] = takeSound (from, p);
@@ -1637,6 +1641,7 @@ void MainWindow::pasteGroups (int target)
             state.groupVolume[(size_t) s.from] = 100;
             state.groupLabel[(size_t) s.from].clear();
             state.groupPads[(size_t) s.from] = {};   // RC4b2c
+            state.groupSend[(size_t) s.from].fill (0);   // BUS1
         }
     for (const auto& s : saves)
     {
@@ -1653,6 +1658,7 @@ void MainWindow::pasteGroups (int target)
         state.groupVolume[(size_t) s.to] = s.volume;
         state.groupLabel[(size_t) s.to] = s.label;
         state.groupPads[(size_t) s.to] = s.pads;
+        state.groupSend[(size_t) s.to] = s.sends;    // BUS1
     }
     loadGroupKey();
     if (groupClipFx)

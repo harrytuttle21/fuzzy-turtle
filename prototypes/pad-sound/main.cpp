@@ -908,6 +908,8 @@ public:
                 soundBus[(size_t) i].setSize (2, busCapacity, false, true, false);
         for (auto& b : multiBus)                      // V6b : bus des pistes de l'onglet Multi
             b.setSize (2, busCapacity, false, true, false);
+        for (auto& b : fxBus)                         // BUS1
+            b.setSize (2, busCapacity, false, true, false);
         for (auto& b : directBus)                     // E3
             b.setSize (2, busCapacity, false, true, false);
         exportMix.setSize (2, busCapacity, false, true, false);   // V6j
@@ -981,7 +983,26 @@ public:
         if (kind == 1 && index >= 0 && index < 16) groupOut[(size_t) index].store (pair);
         if (kind == 2 && index >= 0 && index < kMultiTracks) multiOut[(size_t) index].store (pair);
         if (kind == 3) clickOut.store (pair);
+        if (kind == 4 && index >= 0 && index < kBuses) busOut[(size_t) index].store (pair);
     }
+    // --- BUS1 (26/12) : 4 bus d'effets. Un groupe y envoie une copie de son son, apres son volume et ses effets ; le son normal
+    // ne change pas. Le bus passe dans ses 4 effets, puis son volume et son pan, et rejoint le master (ou sa sortie). Groupe
+    // coupe : le bus ne recoit plus rien, et la reverb deja partie finit. Bus en solo : on n'entend que lui (sur le Main).
+    static constexpr int kBuses = PluginRack::kBuses;
+    void setSend (int kind, int index, int bus, float gain)   // kind : 1 = groupe (comme setOut)
+    {
+        if (kind == 1 && index >= 0 && index < 16 && bus >= 0 && bus < kBuses)
+            groupSend[(size_t) index][(size_t) bus].store (std::isfinite (gain) ? std::clamp (gain, 0.0f, 2.0f) : 0.0f);
+    }
+    void setBus (int bus, bool mute, bool solo, float gain, float pan)
+    {
+        if (bus < 0 || bus >= kBuses) return;
+        busMute[(size_t) bus].store (mute);
+        busSolo[(size_t) bus].store (solo);
+        busGain[(size_t) bus].store (std::isfinite (gain) ? std::clamp (gain, 0.0f, 2.0f) : 1.0f);
+        busPan[(size_t) bus].store (std::isfinite (pan) ? std::clamp (pan, 0.0f, 1.0f) : 0.5f);
+    }
+    std::array<std::atomic<float>, kBuses> busMeters {};
     void playClips (double fromSeconds, double within = 0) { timeline.play (fromSeconds, within); }
     void stopClips() { timeline.stop(); }
     void holdClips() { timeline.hold(); }            // T2 : les places qui suivent attendent le prochain depart
@@ -1117,8 +1138,13 @@ public:
             direct[(size_t) (multiToo[t] = copyOf (multiOut[t].load()))] = true;
         for (size_t s = 0; s < 256; ++s)
             direct[(size_t) (soundToo[s] = copyOf (soundOut[s].v.load (std::memory_order_relaxed)))] = true;
+        std::array<int, kBuses> busTo {}, busToo {};     // BUS1
+        for (size_t b = 0; b < (size_t) kBuses; ++b)
+            direct[(size_t) (busToo[b] = copyOf (busOut[b].load()))] = true;
         if (ex == nullptr)
         {
+            for (size_t b = 0; b < (size_t) kBuses; ++b)
+                direct[(size_t) (busTo[b] = pairOf (busOut[b].load()))] = true;
             for (size_t g = 0; g < 16; ++g)
                 direct[(size_t) (groupTo[g] = pairOf (groupOut[g].load()))] = true;
             for (size_t t = 0; t < (size_t) kMultiTracks; ++t)
@@ -1145,6 +1171,40 @@ public:
                 busGroup[(size_t) g] = true;
                 groupBus[(size_t) g].clear (0, numSamples);
             }
+        // BUS1 : un groupe qui envoie passe par son bus de groupe. Un bus travaille s'il recoit quelque chose, ou s'il a un effet
+        // qui tourne (la queue de sa reverb) ; sinon il ne coute rien.
+        std::array<std::array<float, kBuses>, 16> sendFrom = sendNow, sendTo {};
+        std::array<bool, kBuses> busLive {};
+        bool anyBus = false, anyBusSolo = false;
+        for (int b = 0; b < kBuses; ++b)
+        {
+            anyBusSolo |= busSolo[(size_t) b].load();
+            busLive[(size_t) b] = fxReady && rack.chainActive (PluginRack::busChain (b));
+            for (int g = 0; g < 16 && fxReady; ++g)
+            {
+                sendTo[(size_t) g][(size_t) b] = groupSend[(size_t) g][(size_t) b].load (std::memory_order_relaxed);
+                if (sendTo[(size_t) g][(size_t) b] <= 0 && sendFrom[(size_t) g][(size_t) b] <= 0)
+                    continue;
+                busLive[(size_t) b] = true;
+                if (! busGroup[(size_t) g])
+                {
+                    busGroup[(size_t) g] = true;
+                    groupBus[(size_t) g].clear (0, numSamples);
+                }
+            }
+            if (busLive[(size_t) b])
+                fxBus[(size_t) b].clear (0, numSamples);
+            anyBus |= busLive[(size_t) b];
+        }
+        if (fxReady)
+            sendNow = sendTo;
+        for (int b = 0; b < kBuses; ++b)                 // au repos : il repartira directement au bon volume
+            if (! busLive[(size_t) b])
+            {
+                busGainNow[(size_t) b] = busMute[(size_t) b].load() || (anyBusSolo && ! busSolo[(size_t) b].load()) ? 0.0f : busGain[(size_t) b].load();
+                busPanNow[(size_t) b] = busPan[(size_t) b].load();
+            }
+        const float dryTo = anyBusSolo ? 0.0f : 1.0f, dryFrom = fxReady ? std::exchange (dryNow, dryTo) : dryNow;
         if (ex != nullptr && ex->groups && fxReady)
             for (int g = 0; g < 16; ++g)
                 if (! busGroup[(size_t) g])
@@ -1216,6 +1276,7 @@ public:
         // Les blocs passent par les bus, comme les effets : le master doit donc exister
         const bool twoPass = anyFx || masterFx || anySoundFx || anyMultiFx || readCount > 0
                              || anyDirect                     // E3
+                             || (fxReady && (anyBus || dryTo < 1 || dryFrom < 1))   // BUS1
                              || (ex != nullptr && fxReady);   // V6j : l'export passe par le master
         float* masterL = twoPass ? masterBus.getWritePointer (0) : nullptr;
         float* masterR = twoPass ? masterBus.getWritePointer (1) : nullptr;
@@ -1442,6 +1503,13 @@ public:
                 {
                     if (! std::isfinite (gl[i])) gl[i] = 0;   // un effet qui deraille ne casse pas tout
                     if (! std::isfinite (gr[i])) gr[i] = 0;
+                    for (int b = 0; b < kBuses; ++b)     // BUS1 : la copie, le niveau glisse sur ce bloc (pas de clic)
+                        if (const float a = sendFrom[(size_t) g][(size_t) b], z = sendTo[(size_t) g][(size_t) b]; a > 0 || z > 0)
+                        {
+                            const float k = a + (z - a) * (float) (i + 1) * rampStep;
+                            fxBus[(size_t) b].getWritePointer (0)[i] += gl[i] * k;
+                            fxBus[(size_t) b].getWritePointer (1)[i] += gr[i] * k;
+                        }
                     if (groupToo[(size_t) g] > 0)        // E3
                         toPair (groupToo[(size_t) g], i, gl[i], gr[i]);
                     if (groupTo[(size_t) g] > 0)
@@ -1487,6 +1555,47 @@ public:
                 raiseMeter (multiMeters[(size_t) t], peak);   // V6g : vumetre de la piste
                 if (ex != nullptr && ex->multi)          // V6j : la piste, apres son volume et ses effets
                     writeStem (ex, 17 + t, ml, mr, numSamples);
+            }
+            if (dryFrom < 1 || dryTo < 1)                // BUS1 : un bus en solo : le reste se tait (en fondu sur ce bloc)
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    const float k = dryFrom + (dryTo - dryFrom) * (float) (i + 1) * rampStep;
+                    masterL[i] *= k;
+                    masterR[i] *= k;
+                }
+            runs = 0;
+            for (int b = 0; b < kBuses; ++b)             // BUS1 : les effets des bus, en meme temps
+                if (busLive[(size_t) b])
+                    fxRuns[(size_t) runs++] = { PluginRack::busChain (b), fxBus[(size_t) b].getWritePointer (0), fxBus[(size_t) b].getWritePointer (1) };
+            rack.processChains (fxRuns.data(), runs, numSamples);
+            for (int b = 0; b < kBuses; ++b)
+            {
+                const bool heard = ! busMute[(size_t) b].load() && (! anyBusSolo || busSolo[(size_t) b].load());
+                const float to = heard ? busGain[(size_t) b].load() : 0.0f, from = std::exchange (busGainNow[(size_t) b], to);
+                const float panTo = busPan[(size_t) b].load(), panFrom = std::exchange (busPanNow[(size_t) b], panTo);
+                if (! busLive[(size_t) b]) continue;
+                float* bl = fxBus[(size_t) b].getWritePointer (0);
+                float* br = fxBus[(size_t) b].getWritePointer (1);
+                float peak = 0;
+                for (int i = 0; i < numSamples; ++i)
+                {
+                    if (! std::isfinite (bl[i])) bl[i] = 0;   // un effet qui deraille ne casse pas tout
+                    if (! std::isfinite (br[i])) br[i] = 0;
+                    const float x = (float) (i + 1) * rampStep, k = from + (to - from) * x, p = panFrom + (panTo - panFrom) * x;
+                    bl[i] *= k * std::min (1.0f, 2.0f * (1.0f - p));   // meme loi que le pan des sons
+                    br[i] *= k * std::min (1.0f, 2.0f * p);
+                    if (busToo[(size_t) b] > 0)
+                        toPair (busToo[(size_t) b], i, bl[i], br[i]);
+                    if (busTo[(size_t) b] > 0)
+                        toPair (busTo[(size_t) b], i, bl[i], br[i]);
+                    else
+                    {
+                        masterL[i] += bl[i];
+                        masterR[i] += br[i];
+                    }
+                    peak = std::max (peak, std::max (std::abs (bl[i]), std::abs (br[i])));
+                }
+                raiseMeter (busMeters[(size_t) b], peak);
             }
             if (masterFx)
                 rack.processChain (PluginRack::kMasterChain, masterL, masterR, numSamples);
@@ -1603,6 +1712,15 @@ private:
     std::array<std::atomic<int>, 16> groupOut {};
     std::array<std::atomic<int>, kMultiTracks> multiOut {};
     std::atomic<int> clickOut { 0 };
+    // BUS1 : ce que l'appli demande ; puis (...Now) ou en est le fil audio : tout glisse d'un bloc a l'autre
+    std::array<std::array<std::atomic<float>, kBuses>, 16> groupSend {};
+    std::array<std::atomic<bool>, kBuses> busMute {}, busSolo {};
+    std::array<std::atomic<float>, kBuses> busGain { 1.0f, 1.0f, 1.0f, 1.0f }, busPan { 0.5f, 0.5f, 0.5f, 0.5f };
+    std::array<std::atomic<int>, kBuses> busOut {};
+    std::array<std::array<float, kBuses>, 16> sendNow {};
+    std::array<float, kBuses> busGainNow { 1.0f, 1.0f, 1.0f, 1.0f }, busPanNow { 0.5f, 0.5f, 0.5f, 0.5f };
+    float dryNow = 1.0f;
+    std::array<juce::AudioBuffer<float>, kBuses> fxBus;
     std::array<juce::AudioBuffer<float>, kPairs> directBus;   // une paire de sorties (la 1re, le Main, ne sert pas)
     juce::AudioBuffer<float> masterBus, postBus;          // master (avant / apres ses effets : metronome)
     juce::AudioBuffer<float> exportMix, exportSilence;    // V6j : sortie a ecrire ; piste muette
@@ -1890,6 +2008,15 @@ private:
             const int slot = num (0) * 16 + num (1) - 1;
             if (slot >= 0 && slot < 256)
                 engine.setSoundVolume (slot, juce::jlimit (0, 4000, num (2)) / 1000.0f);
+            return;
+        }
+        if (address == "/fuzzy/proto/bus/send" || address == "/fuzzy/proto/bus/mix")   // BUS1
+        {
+            const auto flt = [&m] (int i, float d) { return i < m.size() && m[i].isFloat32() ? m[i].getFloat32() : d; };
+            if (address.endsWith ("send"))            // kind (1 = groupe), numero, bus, niveau (1 = plein)
+                engine.setSend (num (0), num (1), num (2), flt (3, 0));
+            else                                      // bus, mute, solo, volume (1 = plein), pan (0-1)
+                engine.setBus (num (0), num (1) != 0, num (2) != 0, flt (3, 1), flt (4, 0.5f));
             return;
         }
         if (address == "/fuzzy/proto/out")            // E3
@@ -2414,7 +2541,7 @@ int main (int argc, char* argv[])
     double closeDeadline = 0;
     std::optional<std::pair<int, std::vector<juce::String>>> pendingExport;   // demande en attente
     double pluginRate = 0;
-    bool metersWereOn = false, soundMetersWereOn = false, multiMetersWereOn = false;
+    bool metersWereOn = false, soundMetersWereOn = false, multiMetersWereOn = false, busMetersWereOn = false;
     while (gRunning.load())
     {
         // Mode OSC : l'appli (ou mk3_live.py) qui nous a lance a disparu (plantage) : on s'arrete,
@@ -2790,6 +2917,9 @@ int main (int argc, char* argv[])
             const int track = chain - PluginRack::kMultiChainBase;      // V6a1 : piste de l'onglet Multi
             if (track >= 0 && track < PluginRack::kMultiTracks)
                 return "AUDIO " + juce::String (track + 1);
+            const int bus = chain - PluginRack::kBusChainBase;          // BUS1
+            if (bus >= 0 && bus < PluginRack::kBuses)
+                return "BUS " + juce::String (bus + 1);
             return "?";
         };
         for (const auto& r : fxSets)                      // charger ou retirer un effet
@@ -2941,6 +3071,17 @@ int main (int argc, char* argv[])
             if (anyMulti || multiMetersWereOn)
                 sendUi (mm);
             multiMetersWereOn = anyMulti;
+            juce::OSCMessage mb ("/fuzzy/proto/busmeters");   // BUS1 : les 4 bus
+            bool anyBus = false;
+            for (auto& m : engine.busMeters)
+            {
+                const float v = m.exchange (0.0f);
+                anyBus |= v > 0.0005f;
+                mb.addFloat32 (v);
+            }
+            if (anyBus || busMetersWereOn)
+                sendUi (mb);
+            busMetersWereOn = anyBus;
         }
 
         // Etat pour l'interface, deux fois par seconde

@@ -1507,7 +1507,8 @@ private:
 
     // Annuler / refaire : le pattern d'un groupe tel qu'il etait avant chaque modification
     // Un pas d'annulation : un pattern, et / ou des sons (copier, deplacer, charger...) et des groupes
-    struct GroupSave { int group; seq::GroupPatterns patterns; int volume; QString label; session::State::GroupPads pads; };   // tous ses patterns
+    struct GroupSave { int group; seq::GroupPatterns patterns; int volume; QString label; session::State::GroupPads pads;
+                       std::array<int, session::State::kBuses> sends {}; };   // tous ses patterns ; BUS1 : ses envois
     struct UndoStep
     {
         int group = -1;                              // pattern d'un groupe (-1 = aucun)
@@ -1527,6 +1528,16 @@ private:
         // F2 : volume et pan d'une piste audio
         struct TrackMix { int track = -1, volume = 100, pan = 64; };
         TrackMix mix;
+        // BUS1 : tous les envois, et le volume, le pan et le nom des 4 bus (sans M et S)
+        struct BusMix
+        {
+            bool has = false;
+            std::array<QString, session::State::kBuses> name {};
+            std::array<int, session::State::kBuses> volume {}, pan {};
+            std::array<std::array<int, session::State::kBuses>, session::kGroups> sends {};
+            bool operator== (const BusMix&) const = default;
+        };
+        BusMix bus;
         // V6m : tout le Multi (pistes, blocs, et effets des 16 premieres pistes) avant un ajout de piste
         // ou un depot de fichiers : l'annulation remet cette photo
         bool hasMulti = false;
@@ -1549,6 +1560,16 @@ private:
         std::array<session::State::GroupKey, session::kGroups> keys {};
         QString label;
     };
+    // BUS1 (mw_buses.cpp)
+    void connectBuses();
+    void syncBuses (bool all = false);               // au moteur : seulement ce qui change
+    void renameBus (int bus);
+    UndoStep::BusMix busMixNow() const;
+    void busBegin();                                 // debut d'un geste (Cmd+Z) ; busEnd : une etape s'il a change quelque chose
+    void busEnd (const QString& what);
+    UndoStep::BusMix busBefore;
+    std::array<std::array<int, session::State::kBuses>, session::kGroups> sentSends {};
+    std::array<std::array<int, 4>, session::State::kBuses> sentBuses { { { 0, 0, 100, 64 }, { 0, 0, 100, 64 }, { 0, 0, 100, 64 }, { 0, 0, 100, 64 } } };   // mute, solo, volume, pan
     UndoStep::TrackMix mixBefore;                    // F2 : avant le geste en cours
     void rememberFx (int chain, const QString& label, int moveFrom = -1, int moveTo = -1);   // V6x
     void rememberClip (int track, int index, const QString& label);   // V6e : avant de rogner un bloc

@@ -83,6 +83,7 @@ void MainWindow::newProject()
     }
     state.resetSounds();
     state.clearFx();                                 // nouveau projet : sans effets (V5b)
+    state.clearBuses();                              // BUS1
     state.multi.clear();                             // V6j1 : nouveau projet : pas de pistes dans le Multi
     state.soloAll = false;                           // V6j1 : ni « Solo affects all »
     if (muteSoloRule() != "keep")                    // A2b : nouveau projet : Mute / Solo remis a zero (sauf Keep)
@@ -427,6 +428,8 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
     now.trackTo = like.trackFrom;
     if (like.mix.track >= 0 && like.mix.track < state.multi.size())   // F2
         now.mix = { like.mix.track, state.multi[like.mix.track].volume, state.multi[like.mix.track].pan };
+    if (like.bus.has)                                // BUS1
+        now.bus = busMixNow();
     if (like.hasMulti)                               // V6m : le Multi tel qu'il est maintenant
     {
         now.hasMulti = true;
@@ -459,7 +462,7 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
     if (like.group >= 0)
         now.pattern = sequencer.patternAt (like.group, like.patternIndex);
     for (const auto& gs : like.groups)
-        now.groups.push_back ({ gs.group, sequencer.groupPatterns (gs.group), state.groupVolume[(size_t) gs.group].load(), state.groupLabel[(size_t) gs.group], state.groupPads[(size_t) gs.group] });
+        now.groups.push_back ({ gs.group, sequencer.groupPatterns (gs.group), state.groupVolume[(size_t) gs.group].load(), state.groupLabel[(size_t) gs.group], state.groupPads[(size_t) gs.group], state.groupSend[(size_t) gs.group] });
     for (const auto& entry : like.sounds)
         now.sounds.push_back ({ entry.first, takeSound (entry.first / 16, entry.first % 16 + 1) });
     if (like.clip.track >= 0)                         // V6e : le bloc tel qu'il est maintenant
@@ -494,7 +497,7 @@ void MainWindow::rememberPatterns (int g, const QString& label)
     UndoStep step;
     step.label = label;
     if (g >= 0)                                      // -1 : les scenes seulement
-        step.groups.push_back ({ g, sequencer.groupPatterns (g), state.groupVolume[(size_t) g].load(), state.groupLabel[(size_t) g], state.groupPads[(size_t) g] });
+        step.groups.push_back ({ g, sequencer.groupPatterns (g), state.groupVolume[(size_t) g].load(), state.groupLabel[(size_t) g], state.groupPads[(size_t) g], state.groupSend[(size_t) g] });
     step.hasScenes = true;
     for (int i = 0; i < seq::kPatternSlots; ++i)
         step.scenes.push_back (sequencer.scene (i));
@@ -516,7 +519,7 @@ void MainWindow::rememberSounds (const std::vector<std::pair<int, int>>& pads, c
         step.sounds.push_back ({ state.index (g, p), takeSound (g, p) });
     for (int g : groups)
     {
-        step.groups.push_back ({ g, sequencer.groupPatterns (g), state.groupVolume[(size_t) g].load(), state.groupLabel[(size_t) g], state.groupPads[(size_t) g] });
+        step.groups.push_back ({ g, sequencer.groupPatterns (g), state.groupVolume[(size_t) g].load(), state.groupLabel[(size_t) g], state.groupPads[(size_t) g], state.groupSend[(size_t) g] });
         for (int p = 1; p <= 16; ++p)
             step.sounds.push_back ({ state.index (g, p), takeSound (g, p) });
     }
@@ -601,7 +604,10 @@ void MainWindow::undo (bool redoIt)
         state.groupVolume[(size_t) gs.group] = gs.volume;
         state.groupLabel[(size_t) gs.group] = gs.label;
         state.groupPads[(size_t) gs.group] = gs.pads;   // RC4b2c
+        state.groupSend[(size_t) gs.group] = gs.sends;   // BUS1
     }
+    if (! step.groups.empty())
+        syncBuses();
     if (! step.groups.empty())
         loadGroupKey();
     if (step.hasScenes)
@@ -649,6 +655,21 @@ void MainWindow::undo (bool redoIt)
                 maschine->updateScreens();
         }
         mixLast.clear();                              // le geste suivant : une nouvelle etape
+        statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
+        return;
+    }
+    if (step.bus.has)                                 // BUS1 : envois, volume, pan, nom des bus
+    {
+        for (size_t b = 0; b < step.bus.name.size(); ++b)
+        {
+            state.busName[b] = step.bus.name[b];
+            state.busVolume[b] = step.bus.volume[b];
+            state.busPan[b] = step.bus.pan[b];
+        }
+        state.groupSend = step.bus.sends;
+        syncBuses();
+        updateMixers();
+        mixLast.clear();
         statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
         return;
     }

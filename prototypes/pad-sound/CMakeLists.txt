@@ -70,6 +70,14 @@ if(FUZZY_ENGINE_TESTS)
     target_link_libraries(outputs_tests
         PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_audio_processors juce::juce_events juce::juce_osc PkgConfig::HIDAPI
         PUBLIC juce::juce_recommended_config_flags)
+    # BUS1 : 4 bus d'effets : bus_fx_tests
+    juce_add_console_app(bus_fx_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Bus Fx Tests")
+    target_sources(bus_fx_tests PRIVATE tests/bus_fx_test.cpp)
+    target_compile_definitions(bus_fx_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+    JUCE_USE_MP3AUDIOFORMAT=1 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(bus_fx_tests
+        PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_audio_processors juce::juce_events juce::juce_osc PkgConfig::HIDAPI
+        PUBLIC juce::juce_recommended_config_flags)
     # T2 : timeline du Multi Audio (tempo change, sauts, fondus) : clip_timeline_tests
     juce_add_console_app(clip_timeline_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Clip Timeline Tests")
     target_sources(clip_timeline_tests PRIVATE tests/clip_timeline_test.cpp)

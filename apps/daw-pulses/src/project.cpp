@@ -339,6 +339,24 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
     d["name"] = name;
     d["bpm"] = bpm;
     d["master"] = state.masterVolume.load();
+    {                                                // BUS1 : les 4 bus ; rien d'ecrit s'ils sont comme au depart
+        QJsonArray buses;
+        bool any = false;
+        for (int b = 0; b < session::State::kBuses; ++b)
+        {
+            const size_t i = (size_t) b;
+            QJsonObject o { { "name", state.busName[i] }, { "volume", state.busVolume[i].load() }, { "pan", state.busPan[i].load() } };
+            if (state.busOut[i] > 0)
+                o["out"] = state.busOut[i];
+            writeFx (o, "fx", state, session::State::busFxChain (b));
+            any |= ! state.busName[i].isEmpty() || state.busVolume[i] != 100 || state.busPan[i] != 64 || state.busOut[i] > 0 || state.hasFx (session::State::busFxChain (b));
+            buses.append (o);
+        }
+        if (any)
+            d["buses"] = buses;
+        else
+            d.remove ("buses");
+    }
     QJsonObject groups = d["groups"].toObject();
     for (int g = 0; g < session::kGroups; ++g)
     {
@@ -351,6 +369,15 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             gd["out"] = state.groupOut[(size_t) g];
         else
             gd.remove ("out");
+        if (const auto& send = state.groupSend[(size_t) g]; std::any_of (send.begin(), send.end(), [] (int v) { return v > 0; }))
+        {                                            // BUS1 : envois vers les bus
+            QJsonArray a;
+            for (const int v : send)
+                a.append (v);
+            gd["sends"] = a;
+        }
+        else
+            gd.remove ("sends");
         gd["off"] = sequencer.groupOff (g);
         gd["name"] = state.groupLabel[(size_t) g];     // meme cle que la Maschine
         if (session::customGroupColors()[(size_t) g].isValid())   // Settings > Colors : le pilote suit
@@ -622,7 +649,8 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             return a;
         };
         d["mute_solo"] = QJsonObject { { "group_mute", on (state.groupMute) }, { "group_solo", on (state.groupSolo) },
-                                       { "sound_mute", on (state.soundMute) }, { "sound_solo", on (state.soundSolo) } };
+                                       { "sound_mute", on (state.soundMute) }, { "sound_solo", on (state.soundSolo) },
+                                       { "bus_mute", on (state.busMute) }, { "bus_solo", on (state.busSolo) } };   // BUS1
     }
     // Toutes les songs (versions) : cle de l'app (le pilote joue « arrangement » = la song choisie)
     const auto songs = sequencer.allSongs();
@@ -786,6 +814,20 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
     }
     state.masterVolume = std::clamp (data["master"].toInt (100), 0, 127);
     readFx (data, "master_fx", state, session::State::kMasterFx);   // effets du master (V5b)
+    {                                                // BUS1 (absents : comme au depart, rien ne reste du projet d'avant)
+        state.clearBuses();
+        const QJsonArray buses = data["buses"].toArray();
+        for (int b = 0; b < session::State::kBuses; ++b)
+        {
+            const QJsonObject o = buses.at (b).toObject();
+            const size_t i = (size_t) b;
+            state.busName[i] = o["name"].toString().trimmed().left (session::State::kBusNameMax);
+            state.busVolume[i] = std::clamp (o["volume"].toInt (100), 0, 127);
+            state.busPan[i] = std::clamp (o["pan"].toInt (64), 0, 127);
+            state.busOut[i] = session::State::validOut (o["out"].toInt (0));
+            readFx (o, "fx", state, session::State::busFxChain (b));
+        }
+    }
     const QJsonObject groups = data["groups"].toObject();
     state.keysInProject = false;                     // lot 6b
     const QJsonArray linked = data["linked"].toArray();
@@ -812,6 +854,8 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
         state.groupPan[(size_t) g] = std::clamp (gd["pan"].toInt (64), 0, 127);
         state.groupOut[(size_t) g] = session::State::validOut (gd["out"].toInt (0));   // E3
+        for (int b = 0; b < session::State::kBuses; ++b)   // BUS1
+            state.groupSend[(size_t) g][(size_t) b] = std::clamp (gd["sends"].toArray().at (b).toInt (0), 0, 127);
         state.padShift[(size_t) g] = std::clamp (gd["pad_shift"].toInt (0), -48, 48);   // lot 6
         state.groupLabel[(size_t) g] = gd["name"].toString().trimmed().left (session::kGroupLabelMax);   // RC5a : 16   // RC4b2c : minuscules gardees
         readFx (gd, "fx", state, g);                   // effets du groupe (V5b)
@@ -971,6 +1015,8 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         read ("group_solo", state.groupSolo);
         read ("sound_mute", state.soundMute);
         read ("sound_solo", state.soundSolo);
+        read ("bus_mute", state.busMute);            // BUS1
+        read ("bus_solo", state.busSolo);
     }
     sequencer.setSongLoopRange (data["song_loop_from"].toInt (-1), data["song_loop_to"].toInt (-1));
     // Plusieurs songs : la choisie vient d'« arrangement » (peut-etre modifiee par la Maschine)
