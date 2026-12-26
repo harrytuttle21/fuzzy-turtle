@@ -183,7 +183,10 @@ public:
     {
         if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return nullptr;
         const size_t i = (size_t) (tag * 16 + pad - 1);
-        return (reverse[i] ? backwards[i] : slots[i]).load (std::memory_order_acquire);
+        if (reverse[i])
+            if (const Sample* back = backwards[i].load (std::memory_order_acquire))
+                return back;
+        return slots[i].load (std::memory_order_acquire);
     }
     bool reversed (int tag, int pad) const
     {
@@ -210,14 +213,18 @@ public:
             }
         keepZones.erase (std::remove (keepZones.begin(), keepZones.end(), nullptr), keepZones.end());
     }
-    // Fil principal : libere les instruments remplaces depuis 3 s et que plus aucune voix ne lit
+    // Fil principal : libere les instruments (et, depuis la M1, les samples) remplaces depuis 3 s et que plus aucune voix ne lit
     template <typename IsUsed>
     void freeRetired (IsUsed&& isUsed)
     {
         const auto now = juce::Time::getMillisecondCounter();
+        retiredSamples.erase (std::remove_if (retiredSamples.begin(), retiredSamples.end(), [&] (const auto& r)
+        {
+            return now - r.second >= keepMs && ! isUsed (r.first.get());
+        }), retiredSamples.end());
         retired.erase (std::remove_if (retired.begin(), retired.end(), [&] (auto& r)
         {
-            if (now - r.second < 3000) return false;
+            if (now - r.second < keepMs) return false;
             for (const auto& smp : r.first->samples)
                 if (isUsed (smp.get())) return false;
             return true;
@@ -226,7 +233,22 @@ public:
     void setReverse (int tag, int pad, bool on)
     {
         if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return;
-        reverse[(size_t) (tag * 16 + pad - 1)] = on;
+        // M1 : la copie a l'envers n'existe que si Reverse est allume : faite avant de le dire au moteur audio
+        // (jusque-la il joue a l'endroit), rendue quand on l'eteint
+        const size_t i = (size_t) (tag * 16 + pad - 1);
+        if (on)
+        {
+            if (owned[i] != nullptr && ownedBack[i] == nullptr)
+            {
+                ownedBack[i] = turned (*owned[i]);
+                backwards[i].store (ownedBack[i].get(), std::memory_order_release);
+            }
+            reverse[i] = true;
+            return;
+        }
+        reverse[i] = false;
+        backwards[i].store (nullptr, std::memory_order_release);
+        retire (ownedBack[i]);
     }
     // V5i : Mute et Solo pendant la lecture. Un son coupe continue d'avancer (sa place dans le
     // fichier ne bouge pas), on ne l'entend simplement plus : c'est ce qu'il faut pour un fichier
@@ -253,28 +275,58 @@ public:
         if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return;
         audioMode[(size_t) (tag * 16 + pad - 1)] = on;
     }
-    // Fil principal seulement. Les anciens samples sont gardes en memoire : une voix qui
-    // joue encore peut les lire sans risque.
+    // Fil principal seulement. M1 (26/12) : l'ancien sample est libere plus tard (freeRetired) : une voix qui joue
+    // encore le lit sans risque. Avant, tous restaient en memoire jusqu'a la fin, avec leur copie a l'envers.
     void set (int tag, int pad, std::unique_ptr<Sample> sample)
     {
         if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return;
-        const Sample* p = sample.get();
-        const Sample* r = nullptr;
-        if (sample)
-        {
-            auto back = std::make_unique<Sample> (*sample);   // copie a l'envers (Reverse)
-            back->data.reverse (0, back->data.getNumSamples());
-            r = back.get();
-            keep.push_back (std::move (sample));
-            keep.push_back (std::move (back));
-        }
-        backwards[(size_t) (tag * 16 + pad - 1)].store (r, std::memory_order_release);
-        slots[(size_t) (tag * 16 + pad - 1)].store (p, std::memory_order_release);
+        const size_t i = (size_t) (tag * 16 + pad - 1);
+        std::unique_ptr<Sample> back;
+        if (sample != nullptr && reverse[i])
+            back = turned (*sample);
+        backwards[i].store (back.get(), std::memory_order_release);
+        slots[i].store (sample.get(), std::memory_order_release);
+        retire (owned[i]);
+        retire (ownedBack[i]);
+        owned[i] = std::move (sample);
+        ownedBack[i] = std::move (back);
     }
+    // Memoire des samples des pads (pas les instruments), en octets : ceux qui servent, et ceux qui attendent d'etre liberes
+    double bytesInUse() const
+    {
+        double sum = 0;
+        for (size_t i = 0; i < owned.size(); ++i)
+            sum += bytesOf (owned[i]) + bytesOf (ownedBack[i]);
+        return sum;
+    }
+    double bytesWaiting() const
+    {
+        double sum = 0;
+        for (const auto& r : retiredSamples)
+            sum += bytesOf (r.first);
+        return sum;
+    }
+    juce::uint32 keepMs = 3000;                      // attente avant de liberer (les tests la raccourcissent)
 private:
     std::array<std::atomic<const Sample*>, 256> slots {}, backwards {};
     std::array<std::atomic<bool>, 256> reverse {}, audioMode {}, muted {};
-    std::vector<std::unique_ptr<Sample>> keep;
+    static std::unique_ptr<Sample> turned (const Sample& s)   // copie a l'envers (Reverse)
+    {
+        auto back = std::make_unique<Sample> (s);
+        back->data.reverse (0, back->data.getNumSamples());
+        return back;
+    }
+    static double bytesOf (const std::unique_ptr<Sample>& s)
+    {
+        return s ? (double) s->data.getNumSamples() * s->data.getNumChannels() * sizeof (float) : 0.0;
+    }
+    void retire (std::unique_ptr<Sample>& s)
+    {
+        if (s != nullptr)
+            retiredSamples.push_back ({ std::move (s), juce::Time::getMillisecondCounter() });
+    }
+    std::array<std::unique_ptr<Sample>, 256> owned, ownedBack;
+    std::vector<std::pair<std::unique_ptr<Sample>, juce::uint32>> retiredSamples;
     std::array<std::atomic<const ZoneSet*>, 256> zoneSets {};
     mutable std::array<int, 256> rrCount {};
     std::vector<std::unique_ptr<ZoneSet>> keepZones;
@@ -2543,7 +2595,7 @@ int main (int argc, char* argv[])
                 done.addInt32 (i % 16 + 1);
                 sendUi (done);
             }
-        bank.freeRetired ([&] (const Sample* smp) { return engine.uses (smp); });   // anciens instruments
+        bank.freeRetired ([&] (const Sample* smp) { return engine.uses (smp); });   // anciens instruments et samples
         clips.freeRetired();                             // V6b : blocs remplaces il y a plus de 3 s
         rack.freeRetired();
         for (const auto& r : crashTests)                 // P3d : bouton Crash Test
