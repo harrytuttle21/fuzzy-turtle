@@ -81,7 +81,7 @@ private:
     double stripW() const { return width() / (soundsMode ? 16.0 : showBuses ? 13.6 : 9.4); }
     int levelOf (int strip) const { return isMaster (strip) ? 16 : busOf (strip) >= 0 ? 17 + busOf (strip) : groupOf (strip); }
     // BUS1 : les 4 cases d'envoi d'un groupe
-    static constexpr double kSendRow = 18.0;
+    static constexpr double kSendRow = 26.0;
     double sendRow() const { return ! soundsMode && showBuses ? kSendRow : 0.0; }
     QRectF sendRect (int strip, int bus) const;             // vide : pas d'envoi ici
     bool sendAt (const QPointF& p, int& strip, int& bus) const;

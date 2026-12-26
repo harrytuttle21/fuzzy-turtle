@@ -308,7 +308,7 @@ QRectF MixerView::sendRect (int strip, int bus) const
     if (soundsMode || ! showBuses || strip < 0 || strip >= 8)
         return {};
     const double w = std::max (20.0, stripW() - 6) / State::kBuses;
-    return { stripLeft (strip) + 3 + bus * w, meterRect (strip).bottom() + 60, w - 1, 16.0 };
+    return { stripLeft (strip) + 3 + bus * w, meterRect (strip).bottom() + 52, w - 1, 32.0 };   // BUS1a : deux fois plus hautes
 }
 
 bool MixerView::sendAt (const QPointF& p, int& strip, int& bus) const
@@ -569,11 +569,20 @@ void MixerView::paintEvent (QPaintEvent*)
                     const double h = std::max (2.0, (c.height() - 2) * level / 127.0);
                     g.fillRect (QRectF (c.left() + 1, c.bottom() - 1 - h, c.width() - 2, h), heard ? QColor (52, 128, 172) : QColor (70, 78, 86));
                 }
-                QFont small = f;
-                small.setPixelSize (10);
+                QFont small = f;                             // BUS1a : le numero du bus en haut, ce qu'il recoit en bas
+                small.setPixelSize (12);
+                small.setBold (level > 0);
                 g.setFont (small);
-                g.setPen (level > 0 ? QColor (240, 246, 250) : QColor (110, 110, 122));
-                g.drawText (c, Qt::AlignCenter, QString::number (k + 1));
+                g.setPen (level > 0 ? QColor (240, 246, 250) : QColor (130, 130, 142));
+                const bool value = level > 0 && c.width() >= 15;
+                g.drawText (value ? QRectF (c.left(), c.top() + 1, c.width(), 15) : c, Qt::AlignCenter, QString::number (k + 1));
+                if (value)
+                {
+                    small.setPixelSize (c.width() >= 20 ? 11 : 9);
+                    small.setBold (false);
+                    g.setFont (small);
+                    g.drawText (QRectF (c.left() - 1, c.top() + 16, c.width() + 2, 14), Qt::AlignCenter, QString::number (level));
+                }
                 g.setFont (f);
                 if (s == sendStrip && k == sendBus)          // pendant qu'on tire : le bus et la valeur
                 {

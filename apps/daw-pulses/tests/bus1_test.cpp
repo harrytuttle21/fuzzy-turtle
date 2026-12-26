@@ -92,6 +92,8 @@ FT_TEST_MAIN ("bus1_test", {
         ft::check (ok, "un clic trouve la bonne voie");
     }
 
+    ft::check (m->sendRect (0, 0).height() == 32, "BUS1a : cases d'envoi deux fois plus hautes (32 points)");
+
     ft::section ("2. Les envois");
     fake.clear();
     int before = steps();
@@ -247,7 +249,7 @@ FT_TEST_MAIN ("bus1_test", {
     const int h = m->minimumSizeHint().height();
     const QPointF b = m->busesRect().center();
     drag (m, b, b);
-    ft::check (! m->showBuses && m->total() == 9 && ! QSettings().value ("mixer/buses", true).toBool() && m->minimumSizeHint().height() == h - 18, "caches : le Mixer d'avant");
+    ft::check (! m->showBuses && m->total() == 9 && ! QSettings().value ("mixer/buses", true).toBool() && m->minimumSizeHint().height() == h - 26, "caches : le Mixer d'avant");
     ft::check (near (m->stripLeft (1) - m->stripLeft (0), m->width() / 9.4) && m->sendRect (0, 0).isEmpty(), "voies a leur ancienne largeur");
     ft::check (st.groupSend[0][0] == 80 && st.busVolume[0] == 90, "ils jouent toujours");
     shot ("bus1-caches.png", m);
