@@ -89,7 +89,7 @@ public:
     // D1 : longs fichiers audio lus depuis le disque ; cue : les endroits (s) d'ou Play peut partir, a preparer
     struct DiskState { int files = 0; double savedMB = 0; int lateMs = 0; QStringList lost, compressed; QHash<QString, double> packedSamples; };   // compressed : longs, mais gardes en memoire
     void setDisk (bool on) const;
-    void convert (int id, const QString& from = {}, const QString& to = {}, int bits = 24) const;   // D3 : compresse -> WAV (id 0 : arreter)
+    void convert (int id, const QString& from = {}, const QString& to = {}, int bits = 24, const QString& comment = {}) const;   // D3 : compresse -> WAV (id 0 : arreter)
     void cueClips (const QList<double>& seconds) const;
     const DiskState& diskState() const { return disk; }
     void loadClip (int slot, const QString& file) const;       // V6a : bloc Multi ("" = liberer)

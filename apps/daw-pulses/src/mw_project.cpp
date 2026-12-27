@@ -460,8 +460,7 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
         now.keys = state.groupKey;
     }
     for (const auto& f : like.files)                 // D3 : l'echange dans l'autre sens
-        now.files.append ({ f.second, f.first });
-    now.filesBack = ! like.filesBack;
+        now.files.append (f.back());
     if (like.group >= 0)
         now.pattern = sequencer.patternAt (like.group, like.patternIndex);
     for (const auto& gs : like.groups)
@@ -712,7 +711,7 @@ void MainWindow::undo (bool redoIt)
     }
     if (! step.files.isEmpty())                       // D3 : Convert to WAV
     {
-        swapFiles (step.files, ! step.filesBack);
+        swapFiles (step.files);
         statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
         return;
     }

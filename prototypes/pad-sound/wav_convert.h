@@ -7,13 +7,15 @@
 #include <atomic>
 #include <functional>
 #include <mutex>
+#include <unordered_map>
 
 namespace wavconvert
 {
 // "" = ok. peak : le plus fort du son decode (un MP3 peut depasser 1 ; en 16 et 24 bits, ce qui depasse est coupe).
+// comment : ecrit dans le WAV (D3a : de quel fichier il vient).
 // goOn (0..1) : faux = arreter. Ecrit a cote (« .part »), renomme a la fin : jamais de WAV incomplet.
 inline juce::String convert (juce::AudioFormatManager& formats, const juce::File& from, const juce::File& to, int bits, float& peak,
-                             const std::function<bool (double)>& goOn)
+                             const std::function<bool (double)>& goOn, const juce::String& comment = {})
 {
     peak = 0;
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (from));
@@ -26,8 +28,12 @@ inline juce::String convert (juce::AudioFormatManager& formats, const juce::File
     std::unique_ptr<juce::OutputStream> stream (part.createOutputStream().release());
     if (stream == nullptr) return "cannot write in the folder";
     juce::WavAudioFormat wav;
+    std::unordered_map<juce::String, juce::String> notes;
+    if (comment.isNotEmpty())
+        notes[juce::WavAudioFormat::riffInfoComment] = comment;
     auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions {}
                                                    .withSampleRate (reader->sampleRate).withNumChannels (channels).withBitsPerSample (bits)
+                                                   .withMetadataValues (notes)
                                                    .withSampleFormat (bits == 32 ? juce::AudioFormatWriterOptions::SampleFormat::floatingPoint
                                                                                  : juce::AudioFormatWriterOptions::SampleFormat::integral));
     juce::String error;
@@ -66,9 +72,10 @@ public:
     WavConverter() : juce::Thread ("WAV converter") {}
     ~WavConverter() override { stop(); }
 
-    void start (int id, const juce::File& from, const juce::File& to, int bits)
+    void start (int id, const juce::File& from, const juce::File& to, int bits, const juce::String& comment = {})
     {
         stop();
+        note = comment;
         job = { from, to };
         wanted = bits == 16 || bits == 32 ? bits : 24;
         set ({ id, working, 0, 0, {} });
@@ -92,7 +99,7 @@ private:
             s.progress = (float) p;
             set (s);
             return ! threadShouldExit();
-        });
+        }, note);
         s.state = s.error.isEmpty() ? done : failed;
         s.progress = 1;
         set (s);
@@ -102,4 +109,5 @@ private:
     Status now;
     std::pair<juce::File, juce::File> job;
     int wanted = 24;
+    juce::String note;
 };

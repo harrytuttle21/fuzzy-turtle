@@ -327,14 +327,19 @@ int main()
             {
                 const auto to = folder().getChildFile ("samples").getChildFile (name + juce::String (bits) + ".wav");
                 float peak = 0;
-                const auto error = wavconvert::convert (formats, src, to, bits, peak, go);
+                const juce::String mark = juce::String::fromUTF8 ("From Scarab\xc3\xa9") + " [fz1:0123:" + juce::String (bits) + "]";
+                const auto error = wavconvert::convert (formats, src, to, bits, peak, go, mark);
+                juce::MemoryBlock head;               // D3a : la marque est au debut du fichier, l'appli la lit la
+                juce::FileInputStream (to).readIntoMemoryBlock (head, 4096);
+                const bool marked = juce::String::createStringFromData (head.getData(), (int) head.getSize()).isNotEmpty()
+                    && std::string ((const char*) head.getData(), head.getSize()).find (mark.toStdString()) != std::string::npos;
                 const auto now = loadSample (formats, to.getFullPathName(), 60, 1200);
                 std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (to));
                 float d = now == nullptr || now->size() != was->size() || now->rate != was->rate ? 9.0f : 0.0f;
                 for (int c = 0; d < 9 && c < 2; ++c)
                     for (int i = 0; i < was->size(); ++i)
                         d = std::max (d, std::abs ((bits == 32 ? was->data.getSample (c, i) : juce::jlimit (-1.0f, 1.0f, was->data.getSample (c, i))) - now->data.getSample (c, i)));
-                check (error.isEmpty() && r != nullptr && (int) r->bitsPerSample == bits && r->usesFloatingPointData == (bits == 32) && DiskFile::canStream (*r)
+                check (error.isEmpty() && marked && r != nullptr && (int) r->bitsPerSample == bits && r->usesFloatingPointData == (bits == 32) && DiskFile::canStream (*r)
                            && d <= (bits == 16 ? 4e-5f : bits == 24 ? 3e-7f : 0.0f) && (name == "MP3" || (peak > 1) == (name == "Ogg")),
                        name + " en " + juce::String (bits) + " bits : meme longueur, meme son (ecart " + juce::String (d, 8) + ", plus fort " + juce::String (peak, 3) + ")");
             }

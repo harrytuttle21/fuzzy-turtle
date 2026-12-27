@@ -2113,7 +2113,7 @@ struct Requests
     std::vector<MuteRequest> mutes;                      // V5i
     std::vector<std::pair<int, int>> waves;              // S2b : onde detaillee demandee (emplacement, premiere crête)
     std::optional<std::pair<bool, int>> disk;            // D1 : longs fichiers depuis le disque, seuil en Mo
-    struct Convert { int id = 0; juce::String from, to; int bits = 24; };   // D3 (id 0 : arreter)
+    struct Convert { int id = 0; juce::String from, to; int bits = 24; juce::String comment; };   // D3 (id 0 : arreter)
     std::optional<Convert> convert;
     std::vector<ClipRequest> clipLoads;                  // V6a : charger un bloc ("" = liberer)
     std::vector<std::pair<int, int>> peaks;              // forme d'onde demandee (groupe, son)
@@ -2264,10 +2264,10 @@ private:
             requests.disk = std::make_pair (num (0) != 0, num (1));
             return;
         }
-        if (address == "/fuzzy/proto/convert")        // D3 : compresse -> WAV : numero (0 = arreter), fichier, WAV, bits
+        if (address == "/fuzzy/proto/convert")        // D3 : compresse -> WAV : numero (0 = arreter), fichier, WAV, bits, commentaire
         {
             std::lock_guard<std::mutex> g (requests.lock);
-            requests.convert = Requests::Convert { num (0), str (1), str (2), num (3) };
+            requests.convert = Requests::Convert { num (0), str (1), str (2), num (3), str (4) };
             return;
         }
         if (address == "/fuzzy/proto/mute")           // Mute general : allume, instruments MIDI externes aussi
@@ -3275,7 +3275,7 @@ int main (int argc, char* argv[])
         if (convertReq)                                  // D3
         {
             if (convertReq->id > 0)
-                converter.start (convertReq->id, juce::File (convertReq->from), juce::File (convertReq->to), convertReq->bits);
+                converter.start (convertReq->id, juce::File (convertReq->from), juce::File (convertReq->to), convertReq->bits, convertReq->comment);
             else
                 converter.stop();
         }

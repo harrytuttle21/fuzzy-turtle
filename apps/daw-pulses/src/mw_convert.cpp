@@ -3,6 +3,7 @@
 // d'origine n'est ni change ni efface ; Cmd+Z revient au fichier d'origine. C'est le moteur qui convertit. Licence : GPLv3.
 #include "main_window_local.h"
 
+#include <QCryptographicHash>
 #include <QFormLayout>
 #include <QListWidget>
 #include <QProgressBar>
@@ -16,33 +17,43 @@ QString mb (double bytes)
 }
 }
 
-// Le meme projet, le meme son, un autre fichier. Blocs audio : partout ; pads : vers le WAV, seulement en modes Audio et Audio SP
-// (les autres modes ne lisent que les 30 premieres secondes : rien a y gagner)
-int MainWindow::swapFiles (const QList<QPair<QString, QString>>& files, bool audioPadsOnly)
+// Qui utilise ces fichiers. Blocs audio : partout ; pads : seulement en modes Audio et Audio SP (les autres modes ne lisent que
+// les 30 premieres secondes : rien a y gagner)
+QList<MainWindow::FileSwap> MainWindow::swapsFor (const QList<QPair<QString, QString>>& files) const
 {
     QHash<QString, QString> to;
     for (const auto& f : files)
         to.insert (f.first, f.second);
-    int n = 0;
+    QList<FileSwap> out;
     for (int i = 0; i < kGroups * 16; ++i)
-        if (const auto it = to.constFind (state.samples[(size_t) i]); it != to.constEnd() && (! audioPadsOnly || state.isAudio (i / 16, i % 16 + 1)))
+        if (const auto it = to.constFind (state.samples[(size_t) i]); it != to.constEnd() && state.isAudio (i / 16, i % 16 + 1))
+            out.append ({ -1, i, it.key(), *it });
+    for (int t = 0; t < state.multi.size(); ++t)
+        for (int c = 0; c < state.multi[t].clips.size(); ++c)
+            if (const auto it = to.constFind (state.multi[t].clips[c].file); it != to.constEnd())
+                out.append ({ t, c, it.key(), *it });
+    return out;
+}
+
+// Le meme son, un autre fichier. Une place qui a change depuis (un autre fichier) reste comme elle est
+void MainWindow::swapFiles (const QList<FileSwap>& swaps)
+{
+    for (const FileSwap& s : swaps)
+        if (s.track < 0)
         {
-            state.samples[(size_t) i] = *it;
-            ++n;
+            if (state.samples[(size_t) s.index] == s.from)
+                state.samples[(size_t) s.index] = s.to;
         }
-    for (auto& track : state.multi)
-        for (auto& clip : track.clips)
-            if (const auto it = to.constFind (clip.file); it != to.constEnd())
+        else if (s.track < state.multi.size() && s.index < state.multi[s.track].clips.size())
+            if (auto& clip = state.multi[s.track].clips[s.index]; clip.file == s.from)
             {
-                clip.file = *it;
+                clip.file = s.to;
                 clip.error.clear();
-                ++n;
             }
     syncSamples();
     syncClips();
     multiChanged();
     refreshAll();
-    return n;
 }
 
 QString MainWindow::freeWavName (const QString& folder, const QString& source, const QStringList& taken)
@@ -52,6 +63,47 @@ QString MainWindow::freeWavName (const QString& folder, const QString& source, c
     for (int k = 2; QFileInfo::exists (name) || taken.contains (name, Qt::CaseInsensitive); ++k)   // le Mac ne distingue pas les majuscules
         name = base + QString (" (%1).wav").arg (k);
     return name;
+}
+
+// D3a : la taille, et une empreinte du debut et de la fin : le meme fichier est reconnu meme renomme, deplace ou sur l'autre Mac
+QString MainWindow::fileMark (const QString& file)
+{
+    constexpr qint64 kPart = 1 << 20;
+    QFile f (file);
+    if (! f.open (QIODevice::ReadOnly) || f.size() == 0)
+        return {};
+    QCryptographicHash hash (QCryptographicHash::Sha256);
+    hash.addData (f.read (kPart));
+    if (f.size() > kPart)
+    {
+        f.seek (std::max (kPart, f.size() - kPart));
+        hash.addData (f.read (kPart));
+    }
+    return QString ("%1-%2").arg (f.size()).arg (QString::fromLatin1 (hash.result().toHex().left (24)));
+}
+
+// Les WAV deja faits a partir de ce fichier. Un WAV raccourci ou rallonge depuis (dans un autre logiciel) ne compte pas : il est a lui
+QList<MainWindow::Converted> MainWindow::convertedIn (const QString& folder, const QString& mark, double samples)
+{
+    QList<Converted> out;
+    if (mark.isEmpty())
+        return out;
+    const QByteArray wanted = "[fz1:" + mark.toLatin1() + ":";
+    for (const QFileInfo& info : QDir (folder).entryInfoList ({ "*.wav" }, QDir::Files, QDir::Name))
+    {
+        QFile f (info.filePath());
+        if (! f.open (QIODevice::ReadOnly))
+            continue;
+        const QByteArray head = f.read (8192);
+        const qsizetype at = head.indexOf (wanted);
+        if (at < 0)
+            continue;
+        const int bits = head.mid (at + wanted.size(), 2).toInt();
+        const double sound = samples * bits / 8;
+        if (bits > 0 && (double) info.size() >= sound && (double) info.size() <= sound + 16384)
+            out.append ({ info.filePath(), bits });
+    }
+    return out;
 }
 
 void MainWindow::openConvert (QWidget* parent)
@@ -106,19 +158,27 @@ void MainWindow::openConvert (QWidget* parent)
     go->setObjectName ("convertGo");
     col->addWidget (buttons);
 
-    struct Job { QString from, to; };
+    // to : le nom final. write : ce que le moteur ecrit (a cote, si un WAV d'une autre qualite est a remplacer : il ne part
+    // qu'a la fin). write vide : deja converti, rien a faire
+    struct Job { QString from, to, write, mark; };
     struct Run
     {
         QList<Job> jobs;
         int at = -1, id = 0;
         QList<QPair<QString, QString>> done;
+        QList<Job> made;                             // ecrits par cette fenetre
+        int reused = 0;
         QStringList failed, loud;
         QElapsedTimer heard;                         // derniere nouvelle du moteur
         bool over = false;
     };
     auto run = std::make_shared<Run>();
+    struct Known { QString mark; QList<Converted> wavs; };
+    auto known = std::make_shared<QHash<QString, Known>>();
     for (const QString& file : disk.compressed)
     {
+        const QString mark = fileMark (file);
+        known->insert (file, { mark, convertedIn (folder, mark, disk.packedSamples.value (file)) });
         const double samples = disk.packedSamples.value (file);
         auto* item = new QListWidgetItem (QFileInfo (file).fileName(), list);
         item->setToolTip (file);
@@ -135,8 +195,12 @@ void MainWindow::openConvert (QWidget* parent)
         for (int i = 0; i < list->count(); ++i)
         {
             auto* item = list->item (i);
-            const double bytes = item->data (Qt::UserRole + 1).toDouble() * bits / 8;
-            const QString text = QFileInfo (item->data (Qt::UserRole).toString()).fileName() + "   " + mb (bytes);
+            const QString source = item->data (Qt::UserRole).toString();
+            const auto wavs = known->value (source).wavs;
+            const bool ready = std::any_of (wavs.begin(), wavs.end(), [bits] (const Converted& c) { return c.bits == bits; });
+            const double bytes = ready ? 0 : item->data (Qt::UserRole + 1).toDouble() * bits / 8;
+            const QString text = QFileInfo (source).fileName() + "   "
+                + (ready ? tr ("already converted") : wavs.isEmpty() ? mb (bytes) : tr ("%1, replaces the %2-bit WAV").arg (mb (bytes)).arg (wavs[0].bits));
             if (item->text() != text)
                 item->setText (text);
             if (item->checkState() == Qt::Checked)
@@ -167,8 +231,8 @@ void MainWindow::openConvert (QWidget* parent)
         run->over = true;
         if (run->at >= 0)
             engine->convert (0);
-        for (const auto& f : run->done)
-            QFile::remove (f.second);
+        for (const Job& j : run->made)               // jamais un WAV qui etait deja la
+            QFile::remove (j.write);
     };
     connect (d, &QDialog::rejected, d, drop);
     connect (buttons, &QDialogButtonBox::rejected, d, &QDialog::reject);
@@ -182,13 +246,31 @@ void MainWindow::openConvert (QWidget* parent)
             return d->reject();
         run->over = true;
         engine->convert (0);
+        for (const Job& j : run->made)               // l'ancienne qualite a la corbeille, la nouvelle prend son nom
+        {
+            if (j.write == j.to)
+                continue;
+            if (QFile old (j.to); old.exists() && ! old.moveToTrash())
+                QFile::remove (j.to);
+            if (! QFile::rename (j.write, j.to))     // pas possible : le projet prend le nouveau, sous son nom a lui
+                for (auto& f : run->done)
+                    if (f.second == j.to)
+                        f.second = j.write;
+            for (int i = 0; i < kGroups * 16; ++i)   // deja utilise quelque part : le moteur le relit
+                if (state.samples[(size_t) i] == j.to)
+                    sentSamples[(size_t) i] = "?";
+            for (auto& sent : sentClips)
+                if (sent == j.to)
+                    sent.clear();
+        }
         if (! run->done.isEmpty())
         {
             UndoStep step;
             step.label = tr ("Convert to WAV");
-            for (const auto& f : run->done)
-                step.files.append ({ f.second, f.first });
-            step.filesBack = true;
+            const auto swaps = swapsFor (run->done);
+            for (const auto& f : swaps)
+                step.files.append (f.back());
+            if (! swaps.isEmpty())
             {
                 std::lock_guard<std::mutex> lk (undoLock);
                 undoStack.push_back (std::move (step));
@@ -196,11 +278,14 @@ void MainWindow::openConvert (QWidget* parent)
                     undoStack.erase (undoStack.begin());
                 redoStack.clear();
             }
-            swapFiles (run->done, true);
+            swapFiles (swaps);
         }
         QStringList text;
-        if (! run->done.isEmpty())
-            text << tr ("%n file(s) converted. Save the project to keep them.", "", (int) run->done.size());
+        const int fresh = (int) run->done.size() - run->reused;
+        if (fresh > 0)
+            text << tr ("%n file(s) converted. Save the project to keep them.", "", fresh);
+        if (run->reused > 0)
+            text << tr ("%n file(s) already converted before: the same WAV is used again. Save the project to keep them.", "", run->reused);
         if (! run->loud.isEmpty())
             text << tr ("Louder than 0 dB, the peaks were cut: %1. To keep them, undo and convert again in 32-bit float.").arg (run->loud.join (", "));
         if (! run->failed.isEmpty())
@@ -226,13 +311,26 @@ void MainWindow::openConvert (QWidget* parent)
     };
     *next = [=, this]
     {
-        if (++run->at >= run->jobs.size())
+        for (++run->at; run->at < run->jobs.size() && run->jobs[run->at].write.isEmpty(); ++run->at)   // D3a : deja convertis
+        {
+            const Job& job = run->jobs[run->at];
+            if (QFileInfo::exists (job.to) || std::any_of (run->made.begin(), run->made.end(), [&job] (const Job& m) { return m.to == job.to; }))
+            {
+                run->done.append ({ job.from, job.to });
+                ++run->reused;
+            }
+            else
+                run->failed << tr ("%1 (%2)").arg (QFileInfo (job.from).fileName(), tr ("no file written"));
+        }
+        if (run->at >= run->jobs.size())
             return finish();
         const Job& job = run->jobs[run->at];
         place->setText (tr ("Converting %1 (%2 of %3)").arg (QFileInfo (job.from).fileName()).arg (run->at + 1).arg (run->jobs.size()));
         run->id = ++convertId;
         run->heard.start();
-        engine->convert (run->id, job.from, job.to, quality->currentData().toInt());
+        const int bits = quality->currentData().toInt();
+        engine->convert (run->id, job.from, job.write, bits, job.mark.isEmpty() ? QString()
+                             : QString ("Converted by Fuzzy DAW Pulses from %1 [fz1:%2:%3]").arg (QFileInfo (job.from).fileName().left (200), job.mark).arg (bits));
     };
     connect (go, &QPushButton::clicked, d, [=]
     {
@@ -240,12 +338,25 @@ void MainWindow::openConvert (QWidget* parent)
             return;
         QDir().mkpath (folder);
         QStringList taken;
+        QHash<QString, QString> planned;             // le meme fichier deux fois, a deux endroits : un seul WAV
+        const int bits = quality->currentData().toInt();
         for (int i = 0; i < list->count(); ++i)
             if (auto* item = list->item (i); item->checkState() == Qt::Checked)
             {
-                const QString from = item->data (Qt::UserRole).toString(), to = freeWavName (folder, from, taken);
-                taken << to;
-                run->jobs.append ({ from, to });
+                const QString from = item->data (Qt::UserRole).toString();
+                const Known k = known->value (from);
+                const auto same = std::find_if (k.wavs.begin(), k.wavs.end(), [bits] (const Converted& c) { return c.bits == bits; });
+                if (! k.mark.isEmpty() && planned.contains (k.mark))
+                    run->jobs.append ({ from, planned.value (k.mark), {}, k.mark });
+                else if (same != k.wavs.end())
+                    run->jobs.append ({ from, same->path, {}, k.mark });
+                else
+                {
+                    const QString write = freeWavName (folder, from, taken);
+                    taken << write;
+                    run->jobs.append ({ from, k.wavs.isEmpty() ? write : k.wavs[0].path, write, k.mark });
+                }
+                planned.insert (k.mark, run->jobs.last().to);
             }
         list->setEnabled (false);
         quality->setEnabled (false);
@@ -263,8 +374,9 @@ void MainWindow::openConvert (QWidget* parent)
             return;
         const Job job = run->jobs[run->at];
         const QString name = QFileInfo (job.from).fileName();
-        if (stage == 2 && QFileInfo::exists (job.to))
+        if (stage == 2 && QFileInfo::exists (job.write))
         {
+            run->made.append (job);
             run->done.append ({ job.from, job.to });
             if (peak > 1.0 && quality->currentData().toInt() != 32)
                 run->loud << QString ("%1 (+%2 dB)").arg (name).arg (20 * std::log10 (peak), 0, 'f', 1);

@@ -854,8 +854,15 @@ private:
     bool diskWaits = false;
     // D3 (mw_convert.cpp) : longs fichiers compresses -> WAV
     void openConvert (QWidget* parent);
-    int swapFiles (const QList<QPair<QString, QString>>& files, bool audioPadsOnly);   // ancien fichier -> nouveau
+    // Une place du projet (track -1 : le pad `index` ; sinon le bloc `index` de la piste) qui passe d'un fichier a un autre
+    struct FileSwap { int track = -1, index = 0; QString from, to; FileSwap back() const { return { track, index, to, from }; } };
+    QList<FileSwap> swapsFor (const QList<QPair<QString, QString>>& files) const;
+    void swapFiles (const QList<FileSwap>& swaps);
     static QString freeWavName (const QString& folder, const QString& source, const QStringList& taken);
+    // D3a : un WAV converti dit de quel fichier il vient (empreinte du contenu, pas du nom ni du dossier)
+    struct Converted { QString path; int bits = 0; };
+    static QString fileMark (const QString& file);
+    static QList<Converted> convertedIn (const QString& folder, const QString& mark, double samples);
     int convertId = 0;
     qint64 convertPatience = 15000;                  // sans nouvelle du moteur (ms)
     QList<double> diskCue;
@@ -1579,8 +1586,7 @@ private:
         // T1 : Transpose Notes : le decalage a faire pour revenir, et la tonalite des groupes
         seq::NoteShift shift;
         std::array<session::State::GroupKey, session::kGroups> keys {};
-        QList<QPair<QString, QString>> files;        // D3 : fichiers echanges (ancien -> nouveau) ; filesBack : vers l'original
-        bool filesBack = false;
+        QList<FileSwap> files;                       // D3 : fichiers a rendre a chaque bloc et a chaque pad
         QString label;
     };
     // BUS1 (mw_buses.cpp)

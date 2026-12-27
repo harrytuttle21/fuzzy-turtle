@@ -285,9 +285,9 @@ void EngineLink::setDisk (bool on) const
     send (fuzzy::osc::message ("/fuzzy/proto/disk/set", { on ? 1 : 0, 32 }));   // a partir de 32 Mo en memoire
 }
 
-void EngineLink::convert (int id, const QString& from, const QString& to, int bits) const
+void EngineLink::convert (int id, const QString& from, const QString& to, int bits, const QString& comment) const
 {
-    send (fuzzy::osc::message ("/fuzzy/proto/convert", { id, from, to, bits }));
+    send (fuzzy::osc::message ("/fuzzy/proto/convert", { id, from, to, bits, comment }));
 }
 
 void EngineLink::cueClips (const QList<double>& seconds) const

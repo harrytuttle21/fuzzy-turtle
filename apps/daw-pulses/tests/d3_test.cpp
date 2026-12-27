@@ -20,7 +20,7 @@ FT_TEST_MAIN ("d3_test", {
     auto& st = w->state;
     const auto file = [&] (const QString& name, const QByteArray& text = "x") { const QString p = tmp.path() + "/" + name; QDir().mkpath (QFileInfo (p).absolutePath()); QFile f (p); f.open (QIODevice::WriteOnly); f.write (text); return p; };
     const QString mp3 = file ("Kung Fu.mp3");
-    const QString flac = file ("Guitar.flac");
+    const QString flac = file ("Guitar.flac", "autre contenu");
     const QString other = file ("short.wav");
     // Ce que dit le moteur : un vrai message, comme lui
     QUdpSocket talk;
@@ -29,7 +29,7 @@ FT_TEST_MAIN ("d3_test", {
     const auto says = [&] (int id, int stage, float p, float peak, const QString& error) { toApp (fuzzy::osc::message ("/fuzzy/proto/convert", { id, stage, p, peak, error })); };
     const auto asked = [&] { ft::wait (40); std::vector<ft::OscMessage> l; for (const auto& m : fake.only ("/fuzzy/proto/convert")) if (m.arg (0) > 0) l.push_back (m); return l; };
     const auto stops = [&] { ft::wait (40); int n = 0; for (const auto& m : fake.only ("/fuzzy/proto/convert")) n += m.arg (0) == 0 ? 1 : 0; return n; };
-    const auto done = [&] (const ft::OscMessage& m, float peak = 0.9f) { QFile f (m.args[2].toString()); f.open (QIODevice::WriteOnly); f.write ("wav"); f.close(); says (m.arg (0), 2, 1.0f, peak, {}); };
+    const auto done = [&] (const ft::OscMessage& m, float peak = 0.9f) { QFile f (m.args[2].toString()); f.open (QIODevice::WriteOnly); f.write ("RIFF....WAVE" + m.args[4].toString().toUtf8()); f.resize (44 + (qint64) 240 * 44100 * 2 * m.arg (3) / 8); f.close(); says (m.arg (0), 2, 1.0f, peak, {}); };
 
     // Deux blocs audio du meme MP3, un FLAC ; le MP3 aussi sur un pad Audio SP et sur un pad One-shot
     session::MultiTrack t;
@@ -78,7 +78,9 @@ FT_TEST_MAIN ("d3_test", {
     const QString folder = tmp.path() + "/Live.fuzzy";
     file ("Live.fuzzy/project.json", "{}");
     w->project.file = folder + "/project.json";
-    const auto open = [&] { fake.clear(); button->click(); ft::wait (60); return s.findChild<QDialog*> ("convertDialog"); };
+    // Sauf demande, chaque section repart sans les WAV des sections d'avant (la D3a les reutiliserait)
+    const auto tidy = [&] { for (const auto& i : QDir (folder + "/samples").entryInfoList ({ "Guitar*.wav", "Kung Fu (*).wav" })) QFile::remove (i.filePath()); };
+    const auto open = [&] (bool keep = false) { if (! keep) tidy(); fake.clear(); button->click(); ft::wait (60); return s.findChild<QDialog*> ("convertDialog"); };
 
     ft::section ("3. La fenetre");
     QPointer<QDialog> d = open();
@@ -149,7 +151,7 @@ FT_TEST_MAIN ("d3_test", {
     ft::check (QFileInfo::exists (first) && asked().size() == 2, "le premier est fait");
     fake.clear();
     d->reject();
-    ft::check (stops() == 1 && ! QFileInfo::exists (first) && clips[0].file == mp3 && clips[2].file == flac && QFileInfo::exists (wav), "moteur arrete, son WAV efface, projet pareil ; les autres WAV restent");
+    ft::check (stops() == 1 && ! QFileInfo::exists (first) && clips[0].file == mp3 && clips[2].file == flac && QFileInfo::exists (folder + "/samples/Kung Fu.wav"), "moteur arrete, son WAV efface, projet pareil ; les autres WAV restent");
 
     ft::section ("7. Un fichier rate, un moteur muet");
     d = open();
@@ -198,4 +200,84 @@ FT_TEST_MAIN ("d3_test", {
     done (m[1]);
     ft::wait (50);
     ft::check (d == nullptr && clips[0].file == mp3 && ! QFileInfo::exists (m[1].args[2].toString()), "autre projet ouvert : rien n'est change, les WAV sont effaces");
+
+    ft::section ("9. D3a : le WAV deja fait sert encore");
+    w->project.file = folder + "/project.json";
+    const auto wavs = [&] { return QDir (folder + "/samples").entryList ({ "*.wav" }, QDir::Files, QDir::Name); };
+    const auto text = [&] { return d->findChild<QLabel*> ("convertPlace")->text(); };
+    const auto pick = [&] (int bits) { auto* q = d->findChild<QComboBox*> ("convertQuality"); q->setCurrentIndex (q->findData (bits)); emit q->activated (q->currentIndex()); };
+    const auto convert = [&] { d->findChild<QPushButton*> ("convertGo")->click(); };
+    d = open();
+    convert();
+    m = asked();
+    ft::check (m[0].args[4].toString().contains ("Kung Fu.mp3 [fz1:") && m[0].args[4].toString().endsWith (":24]"), "le WAV dit d'ou il vient : " + m[0].args[4].toString());
+    done (m[0]);
+    done (asked()[1]);
+    d->reject();
+    w->undo (false);
+    const QStringList once = wavs();
+    d = open (true);
+    ft::check (d->findChild<QListWidget*> ("convertList")->item (0)->text().endsWith ("already converted") && text().contains ("Needs 0 MB"), "apres Undo : « already converted », aucune place demandee");
+    convert();
+    ft::check (asked().empty() && wavs() == once && clips[0].file == wav && clips[2].file == wav2 && text().contains ("already converted before"), "meme qualite : tout de suite, pas de copie, meme WAV : " + text());
+    d->reject();
+    w->undo (false);
+
+    QFile::rename (mp3, tmp.path() + "/Autre nom.mp3");
+    const QString renamed = tmp.path() + "/Autre nom.mp3";
+    st.multi[0].clips[0].file = st.multi[0].clips[1].file = renamed;
+    packed ({ renamed, flac });
+    d = open (true);
+    ft::check (d->findChild<QListWidget*> ("convertList")->item (0)->text().endsWith ("already converted"), "MP3 renomme ou deplace : reconnu");
+    d->reject();
+
+    ft::section ("10. D3a : autre qualite");
+    d = open (true);
+    pick (32);
+    ft::check (d->findChild<QListWidget*> ("convertList")->item (1)->text().contains ("replaces the 24-bit WAV"), "dit avant : " + d->findChild<QListWidget*> ("convertList")->item (1)->text());
+    convert();
+    m = asked();
+    ft::check (m[0].args[2].toString() != wav && QFileInfo::exists (wav), "le nouveau s'ecrit a cote : l'ancien reste jusqu'a la fin");
+    done (m[0]);
+    d->reject();
+    ft::check (wavs() == once && MainWindow::convertedIn (folder + "/samples", MainWindow::fileMark (renamed), 240 * 44100 * 2).value (0).bits == 24, "Cancel : l'ancien WAV est toujours la");
+    ft::wait (50);
+    d = open (true);
+    pick (32);
+    convert();
+    done (asked()[0]);
+    done (asked()[1]);
+    ft::check (wavs() == once && clips[0].file == wav && clips[2].file == wav2 && MainWindow::convertedIn (folder + "/samples", MainWindow::fileMark (renamed), 240 * 44100 * 2).value (0).bits == 32, "fini : le meme nom, la nouvelle qualite, pas de copie : " + wavs().join (", "));
+    d->reject();
+    w->undo (false);
+    ft::wait (50);
+
+    ft::section ("11. D3a : ce qui est a lui n'est pas touche");
+    { QFile f (wav2); f.open (QIODevice::ReadWrite); f.resize (f.size() / 2); }   // raccourci dans un autre logiciel
+    const qint64 his = QFileInfo (wav2).size();
+    d = open (true);
+    pick (24);
+    convert();
+    m = asked();
+    done (m[0]);
+    m = asked();
+    done (m[1]);
+    ft::check (QFileInfo (wav2).size() == his && clips[2].file == folder + "/samples/Guitar (2).wav", "WAV converti puis raccourci par lui : garde, un autre a cote");
+    ft::check (QFileInfo (folder + "/samples/Kung Fu.wav").size() == 1, "son propre Kung Fu.wav : jamais touche");
+    d->reject();
+    w->undo (false);
+    ft::wait (50);
+    const QString twin = tmp.path() + "/ailleurs/Kung Fu.mp3";
+    file ("ailleurs/Kung Fu.mp3");
+    { QFile a (renamed); a.open (QIODevice::WriteOnly); a.write ("meme contenu"); QFile b (twin); b.open (QIODevice::WriteOnly); b.write ("meme contenu"); }
+    st.multi[0].clips[1].file = twin;
+    packed ({ renamed, twin });
+    d = open();
+    convert();
+    m = asked();
+    done (m[0]);
+    ft::check (asked().size() == 1 && clips[0].file == clips[1].file && clips[0].file.endsWith (".wav"), "le meme MP3 a deux endroits : un seul WAV");
+    d->reject();
+    w->undo (false);
+    ft::check (clips[0].file != clips[1].file, "Undo : chacun reprend le sien");
 })
