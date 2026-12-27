@@ -168,7 +168,7 @@ void SettingsDialog::refreshDisk()
         for (const QString& file : d.compressed)
             names << QFileInfo (file).fileName();
         if (! d.compressed.isEmpty())
-            text << tr ("Still in memory, because they are compressed: %1. Convert them to WAV to save memory.").arg (names.join (", "));
+            text << tr ("Still in memory, because they are compressed: %1. Convert them to WAV to save memory (only when playback is stopped).").arg (names.join (", "));
         if (! d.lost.isEmpty())
             text << tr ("Not found (disk unplugged?): %1").arg (d.lost.join (", "));
     }
@@ -176,7 +176,8 @@ void SettingsDialog::refreshDisk()
     const bool playing = isPlaying && isPlaying();
     convertButton->setVisible (streamFromDisk() && ! d.compressed.isEmpty());
     convertButton->setEnabled (! playing);
-    convertButton->setToolTip (playing ? tr ("Stop first") : tr ("Makes WAV files in the project folder. Your original files are not changed."));
+    convertButton->setText (playing ? tr ("Convert to WAV... (press Stop first)") : tr ("Convert to WAV..."));   // D3a1
+    convertButton->setToolTip (playing ? tr ("You can convert only when playback is stopped: press Stop first.") : tr ("Makes WAV files in the project folder. Your original files are not changed."));
 }
 
 bool keepLoopsOnOpen()

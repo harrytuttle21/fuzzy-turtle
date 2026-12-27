@@ -11,6 +11,7 @@
 
 namespace
 {
+QString undoKeys() { return QKeySequence (QKeySequence::Undo).toString (QKeySequence::NativeText); }   // Cmd+Z sur Mac, Ctrl+Z ailleurs
 QString mb (double bytes)
 {
     return bytes < 1e9 ? MainWindow::tr ("%1 MB").arg (std::ceil (bytes / 1e6), 0, 'f', 0) : MainWindow::tr ("%1 GB").arg (bytes / 1e9, 0, 'f', 1);
@@ -127,7 +128,7 @@ void MainWindow::openConvert (QWidget* parent)
     auto* col = new QVBoxLayout (d);
     auto* intro = new QLabel (tr ("These long files are compressed, so they stay in memory. As WAV, they can be read from disk.\n"
                                   "The WAV files go into the project (samples folder) and the project uses them.\n"
-                                  "Your original files are not changed or deleted. Undo goes back to them."));
+                                  "Your original files are not changed or deleted. To go back to them: close Settings, then press %1 in the main window.").arg (undoKeys()));
     intro->setWordWrap (true);
     col->addWidget (intro);
     auto* list = new QListWidget;
@@ -286,6 +287,8 @@ void MainWindow::openConvert (QWidget* parent)
             text << tr ("%n file(s) converted. Save the project to keep them.", "", fresh);
         if (run->reused > 0)
             text << tr ("%n file(s) already converted before: the same WAV is used again. Save the project to keep them.", "", run->reused);
+        if (! run->done.isEmpty())                   // D3a1
+            text << tr ("To go back to the original files: close Settings, then press %1 in the main window.").arg (undoKeys());
         if (! run->loud.isEmpty())
             text << tr ("Louder than 0 dB, the peaks were cut: %1. To keep them, undo and convert again in 32-bit float.").arg (run->loud.join (", "));
         if (! run->failed.isEmpty())

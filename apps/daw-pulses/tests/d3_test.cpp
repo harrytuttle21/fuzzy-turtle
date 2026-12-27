@@ -62,7 +62,8 @@ FT_TEST_MAIN ("d3_test", {
     ft::check (! button->isHidden() && button->isEnabled() && info->text().contains ("Kung Fu.mp3, Guitar.flac") && ! info->text().contains (tmp.path()), "bouton la, fichiers nommes sans leur dossier : " + info->text());
     playing = true;
     s.refreshDisk();
-    ft::check (! button->isEnabled() && button->toolTip() == "Stop first", "grise pendant la lecture");
+    ft::check (! button->isEnabled() && button->text().contains ("press Stop first") && button->toolTip().contains ("only when playback is stopped"), "grise pendant la lecture, et le bouton dit pourquoi");
+    if (qEnvironmentVariableIsSet ("SHOT_DIR")) { s.resize (720, 700); if (auto* tabs = s.findChild<QTabWidget*>()) for (int i = 0; i < tabs->count(); ++i) if (tabs->tabText (i) == "Audio") tabs->setCurrentIndex (i); ft::wait (50); s.grab().save (qEnvironmentVariable ("SHOT_DIR") + "/d3-settings.png"); }
     playing = false;
     QSettings().setValue ("audio/diskStream", false);
     s.refreshDisk();
@@ -129,7 +130,7 @@ FT_TEST_MAIN ("d3_test", {
     ft::check (st.samples[0] == wav && st.samples[1] == mp3, "pad Audio SP : le WAV ; pad One-shot : son MP3");
     ft::check (QFileInfo::exists (mp3) && QFileInfo::exists (flac), "les originaux sont toujours la");
     ft::check (stops() == 1, "le moteur sait que c'est fini");
-    ft::check (place->text().contains ("2 file(s)") && place->text().contains ("Save the project") && place->text().contains ("Kung Fu.mp3 (+1.0 dB)") && place->text().contains ("32-bit"), "dit a la fin : " + place->text().replace ("\n", " "));
+    ft::check (place->text().contains ("2 file(s)") && place->text().contains ("Save the project") && place->text().contains ("in the main window") && place->text().contains ("Kung Fu.mp3 (+1.0 dB)") && place->text().contains ("32-bit"), "dit a la fin : " + place->text().replace ("\n", " "));
     if (qEnvironmentVariableIsSet ("SHOT_DIR")) d->grab().save (qEnvironmentVariable ("SHOT_DIR") + "/d3-done.png");
     d->reject();
     ft::wait (50);
