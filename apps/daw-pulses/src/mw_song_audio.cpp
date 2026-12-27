@@ -14,10 +14,48 @@
 #include <QDateTime>
 #include <QDockWidget>
 #include <QMenu>
+#include <QPushButton>
 #include <QSettings>
+
+// AH1 (27/12, choix 1a) : toutes les pistes au plus court ou au plus haut ; le meme bouton une 2e fois : les hauteurs d'avant
+void MainWindow::fitTrackHeights (int height)
+{
+    const auto all = [this] (int h) { return ! state.multi.isEmpty() && std::all_of (state.multi.begin(), state.multi.end(), [h] (const session::MultiTrack& t) { return t.height == h; }); };
+    constexpr int kLow = audio::TrackHeader::kMinHeight, kHigh = audio::TrackHeader::kMaxHeight, kNormal = audio::TrackHeader::kNormal;
+    if (heightsProject != project.file)              // un autre projet a ete ouvert : ce ne sont pas les siennes
+        heightsBefore.clear();
+    heightsProject = project.file;
+    if (all (height))
+    {
+        for (int t = 0; t < state.multi.size(); ++t)
+            state.multi[t].height = t < heightsBefore.size() ? heightsBefore[t] : kNormal;
+        if (all (height))                            // rien a rendre : la hauteur normale
+            multiView->setAllTrackHeights (kNormal);
+        emit multiView->zoomChanged();
+        emit multiView->changed();
+    }
+    else
+    {
+        for (int t = 0; t < state.multi.size(); ++t)   // d'un bouton a l'autre, ou une piste ajoutee : les vraies hauteurs restent
+        {
+            const int h = state.multi[t].height;
+            if (t >= heightsBefore.size())
+                heightsBefore << h;
+            else if (h != kLow && h != kHigh)
+                heightsBefore[t] = h;
+        }
+        multiView->setAllTrackHeights (height);
+    }
+    multiView->updateScrollBar();
+    multiChanged();
+}
 
 void MainWindow::multiChanged()
 {
+    for (auto* b : { multiShortest, multiTallest })   // AH1 : allume quand toutes les pistes y sont
+        if (b)
+            b->setChecked (! state.multi.isEmpty() && std::all_of (state.multi.begin(), state.multi.end(),
+                                                                  [h = b->property ("trackHeight").toInt()] (const session::MultiTrack& t) { return t.height == h; }));
     if (multiView)
         multiView->update();
     if (songView)
@@ -204,6 +242,8 @@ void MainWindow::connectSongAudio()
         switch (which)
         {
             case SongView::AddTrack: addMultiTrack(); break;
+            case SongView::Shortest: fitTrackHeights (audio::TrackHeader::kMinHeight); break;   // AH1
+            case SongView::Tallest: fitTrackHeights (audio::TrackHeader::kMaxHeight); break;
             case SongView::FreeRun: multiFreeRun->toggle(); break;
             case SongView::SoloAll: soloAllBox->toggle(); break;
             case SongView::UnMute: clearMultiMuteSolo (false); break;

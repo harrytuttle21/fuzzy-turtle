@@ -160,7 +160,7 @@ FT_TEST_MAIN ("f1_test", {
     v->setAudioOpen (false);
     ft::check (v->audioOptionAt ({ v->audioOptionRect (0).center() }) < 0, "repliee : pas de boutons caches");
     v->setAudioOpen (true);
-    ft::check (v->audioTip (v->audioHeader (0).fader().center()).contains ("100 (0.0 dB)") && v->audioTip (v->audioOptionRect (1).center()).contains ("straight on"), "info-bulles");
+    ft::check (v->audioTip (v->audioHeader (0).fader().center()).contains ("100 (0.0 dB)") && v->audioTip (v->audioOptionRect (SongView::FreeRun).center()).contains ("straight on"), "info-bulles");
 
     ft::section ("6. Les vumetres ne redessinent que leur colonne");
     {

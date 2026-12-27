@@ -174,7 +174,7 @@ struct MultiTrack
     bool armed = false;                              // bouton R : prête pour l'ecriture (V6a1)
     int volume = 100;
     int pan = 64;                                    // lot 3 (08/12) : 0 gauche, 64 centre, 127 droite
-    int height = 56;                                 // hauteur de la ligne, reglable (32 a 220)
+    int height = 56;                                 // hauteur de la ligne, reglable (18 a 220)
     int out = 0;                                     // E3 : sortie : 0 = Main (1-2), 1 = 3-4... ; 101 : Main et 3-4
     BusSends sends {};                               // BUS2
     QVector<Clip> clips;

@@ -67,7 +67,7 @@ public:
     QString placeText (double seconds) const;        // « bar 13.3 · S3 Refrain »
     void clearAudioPick() { audioTrack = audioClip = -1; update(); }
     int audioTrack = -1, audioClip = -1;             // bloc audio choisi
-    enum AudioOption { AddTrack = 0, FreeRun, SoloAll, UnMute, UnSolo, kAudioOptions };   // F1
+    enum AudioOption { AddTrack = 0, Shortest, Tallest, FreeRun, SoloAll, UnMute, UnSolo, kAudioOptions };   // F1
     void setMeters (const std::vector<float>& peaks);
     std::function<QString (int, int)> trackFxName;   // F1 : comme Multi Audio
     std::function<int (int)> trackFxState;

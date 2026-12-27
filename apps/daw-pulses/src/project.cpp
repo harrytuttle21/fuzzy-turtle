@@ -230,7 +230,7 @@ void readMulti (const QJsonObject& d, session::State& state, double bpm)
         t.pan = std::clamp (o["pan"].toInt (64), 0, 127);   // lot 3
         t.out = session::State::validOut (o["out"].toInt (0));   // E3
         t.sends = sendsFrom (o["sends"]);              // BUS2
-        t.height = std::clamp (o["height"].toInt (56), 32, 220);
+        t.height = std::clamp (o["height"].toInt (56), 18, 220);
         if (state.multi.size() < session::State::kMultiFxTracks)      // effets de la piste (V6a1)
             readFx (o, "fx", state, session::State::multiFxChain (state.multi.size()));
         for (const QJsonValue& cv : o["clips"].toArray())

@@ -32,7 +32,8 @@ public:
     Part partAt (const QPointF& p) const;
     int volumeAt (double x) const;                   // 0-127
     void paint (QPainter& g, const session::MultiTrack& track, const Look& look) const;   // laisse la police de g
-    static constexpr int kMinHeight = 32, kMaxHeight = 220, kNormal = 56;
+    static constexpr int kMinHeight = 18, kMaxHeight = 220, kNormal = 56;   // AH1 : 18 (avant : 32)
+    bool compact() const { return h.height() < 32; } // AH1 : une seule ligne : le nom, M et S
 
 private:
     QRectF h;
@@ -52,6 +53,9 @@ QString panText (int pan);                           // « C », « L20 », « R
 QRectF fadeHandle (const QRectF& block, double in, double out, int side);      // la poignee : 0 ouverture, 1 fermeture
 void paintFades (QPainter& g, const QRectF& block, double in, double out);     // la zone attenuee, et la courbe
 void paintFadeHandles (QPainter& g, const QRectF& block, double in, double out);
+
+// AH1 : pistes au plus court (deux fleches vers un trait) ou au plus haut (deux fleches qui s'en ecartent)
+void paintHeightIcon (QPainter& g, const QRectF& box, bool tall, const QColor& color);
 
 // Vumetres des 16 pistes : ils montent d'un coup, redescendent doucement ; la crete tient un instant
 struct Meters

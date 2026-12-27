@@ -27,6 +27,7 @@
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStatusBar>
+#include <QPainter>
 #include <QVBoxLayout>
 
 #include <cmath>
@@ -44,6 +45,31 @@ QWidget* MainWindow::buildMulti()
     auto* addTrack = new QPushButton (tr ("+ Track"));
     addTrack->setFocusPolicy (Qt::NoFocus);
     addTrack->setToolTip (tr ("Add an audio track, then drop an audio file on it"));
+    // AH1 : toutes les pistes au plus court / au plus haut (aussi sur la ligne AUDIO de Songs)
+    const auto heightButton = [this] (bool tall)
+    {
+        auto* b = new QPushButton;
+        QPixmap icon (QSize (18, 18) * 2);
+        icon.setDevicePixelRatio (2);
+        icon.fill (Qt::transparent);
+        {
+            QPainter g (&icon);
+            audio::paintHeightIcon (g, QRectF (0, 0, 18, 18), tall, QColor (210, 210, 222));
+        }
+        const int height = tall ? audio::TrackHeader::kMaxHeight : audio::TrackHeader::kMinHeight;
+        b->setIcon (QIcon (icon));
+        b->setIconSize ({ 18, 18 });
+        b->setCheckable (true);
+        b->setFocusPolicy (Qt::NoFocus);
+        b->setProperty ("trackHeight", height);
+        b->setObjectName (tall ? "tracksTallest" : "tracksShortest");
+        b->setToolTip (tall ? tr ("All audio tracks as tall as possible. Click again: your heights come back")
+                            : tr ("All audio tracks as short as possible: name, M and S. Click again: your heights come back"));
+        connect (b, &QPushButton::clicked, this, [this, height] { fitTrackHeights (height); });
+        return b;
+    };
+    multiShortest = heightButton (false);
+    multiTallest = heightButton (true);
     // S2a (1b) : Bar / Beat / 1/16 / Off, le meme choix que sur la ligne AUDIO de Songs (avant : une case « Snap to bar »)
     multiSnap = new QComboBox;
     for (const int mode : { audio::SnapBar, audio::SnapBeat, audio::SnapStep, audio::SnapOff })
@@ -73,6 +99,8 @@ QWidget* MainWindow::buildMulti()
                                      : tr ("The audio timeline follows the Song"), 2500);
     });
     head->addWidget (addTrack);
+    head->addWidget (multiShortest);
+    head->addWidget (multiTallest);
     head->addWidget (multiSnap);
     head->addWidget (freeRun);
     // lot 3 (08/12) : Loop : le meme interrupteur et la meme zone que la Song, aussi quand le Multi joue seul
@@ -396,8 +424,10 @@ void MainWindow::connectMulti()
         menu.addSeparator();
         // F1 : la meme hauteur pour toutes (dans les deux vues) ; une seule : tirer le bas de son en-tete
         auto* height = menu.addMenu (tr ("Height of All Tracks"));
+        height->addAction (tr ("Shortest"), this, [this] { fitTrackHeights (audio::TrackHeader::kMinHeight); });   // AH1
         for (const auto& [name, px] : { std::pair { tr ("Small"), 40 }, { tr ("Normal"), 56 }, { tr ("Large"), 100 } })
             height->addAction (name, this, [this, px = px] { multiView->setAllTrackHeights (px); multiChanged(); });
+        height->addAction (tr ("Tallest"), this, [this] { fitTrackHeights (audio::TrackHeader::kMaxHeight); });
         menu.addAction (tr ("Add Track"), this, [this] { addMultiTrack(); });
         menu.addSeparator();
         menu.addAction (tr ("Remove Track"), this, [this, track] { removeMultiTrack (track); });

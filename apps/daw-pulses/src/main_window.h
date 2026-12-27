@@ -1702,6 +1702,12 @@ private:
     QPushButton* padsUnmute = nullptr;               // « Unmute all » / « Unsolo all »
     QPushButton* padsUnsolo = nullptr;
     class QCheckBox* multiFreeRun = nullptr;         // F1 : aussi sur la ligne AUDIO de Songs
+    // AH1 : hauteur de toutes les pistes audio
+    void fitTrackHeights (int height);
+    QPushButton* multiShortest = nullptr;
+    QPushButton* multiTallest = nullptr;
+    QList<int> heightsBefore;                        // celles qu'il avait reglees
+    QString heightsProject;
     QPushButton* multiUnmute = nullptr;              // V6i1 : A/M et A/S des pistes du Multi
     QPushButton* multiUnsolo = nullptr;
     void clearMultiMuteSolo (bool solo);             // V6i1 : toutes les pistes du Multi (mute ou solo)

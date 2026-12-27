@@ -325,6 +325,8 @@ QString SongView::audioTip (const QPointF& p) const
     {
         static const char* const tips[] = {
             QT_TR_NOOP ("Add an audio track, then drop an audio file on it"),
+            QT_TR_NOOP ("All audio tracks as short as possible: name, M and S. Click again: your heights come back"),
+            QT_TR_NOOP ("All audio tracks as tall as possible. Click again: your heights come back"),
             QT_TR_NOOP ("Orange: the audio timeline runs straight on, even when the Song loops or jumps. Off: in Song mode, it stays locked to the scenes"),
             QT_TR_NOOP ("Orange: a solo anywhere (group, sound or audio track) silences everything else that is not solo. Off: pads and audio tracks have their own solos"),
             QT_TR_NOOP ("A/M: turn every muted audio track back on (blue = something is muted)"),
@@ -701,14 +703,14 @@ int SongView::audioHeightAt (const QPointF& p) const
     if (p.x() >= labelW || ! audioSplit())
         return -1;
     for (int t = 0; t < state.multi.size(); ++t)
-        if (std::abs (p.y() - audioHeadRect (t).bottom()) <= 4)
+        if (std::abs (p.y() - audioHeadRect (t).bottom()) <= (audioTrackH (t) < 32 ? 2 : 4))
             return t;
     return -1;
 }
 
 QRectF SongView::audioOptionRect (int which) const
 {
-    static constexpr int widths[] = { 58, 60, 98, 36, 36 };
+    static constexpr int widths[] = { 58, 26, 26, 60, 98, 36, 36 };
     double x = labelW + 8;
     for (int k = 0; k < which; ++k)
         x += widths[k] + 6;
@@ -729,6 +731,8 @@ bool SongView::audioOptionOn (int which) const
     const auto& m = state.multi;
     switch (which)
     {
+        case Shortest: return std::all_of (m.begin(), m.end(), [] (const MultiTrack& t) { return t.height <= audio::TrackHeader::kMinHeight; });
+        case Tallest: return std::all_of (m.begin(), m.end(), [] (const MultiTrack& t) { return t.height >= audio::TrackHeader::kMaxHeight; });
         case FreeRun: return audioFollows && ! audioFollows();
         case SoloAll: return state.soloAll;
         case UnMute: return std::any_of (m.begin(), m.end(), [] (const MultiTrack& t) { return t.mute; });
@@ -739,7 +743,7 @@ bool SongView::audioOptionOn (int which) const
 
 void SongView::paintAudioOptions (QPainter& p)
 {
-    static const char* const names[] = { "+ Track", "Free run", "Solo affects all", "A/M", "A/S" };
+    static const char* const names[] = { "+ Track", "", "", "Free run", "Solo affects all", "A/M", "A/S" };
     p.fillRect (QRectF (labelW, kRulerH + songH(), width() - labelW, kAudioHead), QColor (26, 28, 36));
     QFont f = font();
     f.setPixelSize (11);
@@ -752,7 +756,10 @@ void SongView::paintAudioOptions (QPainter& p)
         p.setBrush (! on ? QColor (38, 38, 47) : k == UnMute ? QColor (42, 76, 140) : k == UnSolo ? QColor (232, 192, 64) : QColor (252, 100, 0));
         p.drawRoundedRect (b, 4, 4);
         p.setPen (! on ? (k >= UnMute ? QColor (120, 120, 132) : QColor (210, 210, 222)) : k == UnMute ? QColor (232, 238, 248) : QColor (15, 15, 18));
-        p.drawText (b, Qt::AlignCenter, names[k]);
+        if (k == Shortest || k == Tallest)           // AH1
+            audio::paintHeightIcon (p, b, k == Tallest, p.pen().color());
+        else
+            p.drawText (b, Qt::AlignCenter, names[k]);
     }
 }
 

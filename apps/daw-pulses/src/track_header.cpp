@@ -14,19 +14,23 @@ QRectF TrackHeader::button (int which) const
     // M, S, R puis FX, sur une ligne sous le nom (comme dans les sequenceurs du commerce)
     if (which == Arm && ! withArm)
         return {};
+    if (compact())                                   // AH1 : a droite du nom ; le reste se cache
+        return which == Mute || which == Solo ? QRectF (h.right() - (which == Mute ? 49 : 30), h.top() + 2.5, 17, std::min (18.0, h.height() - 5)) : QRectF();
     const double w = which == Fx ? 26 : 20;
     return { h.left() + x0 + (which - (which == Fx && ! withArm ? 1 : 0)) * (withArm ? 24.0 : 22.0), std::min (h.top() + 22, h.bottom() - 22), w, 18 };
 }
 
 QRectF TrackHeader::pan() const
 {
+    if (compact())
+        return {};
     const QRectF fx = button (Fx);
     return { fx.right() + (withArm ? 6 : 3), fx.top(), 18, 18 };
 }
 
 QRectF TrackHeader::sends() const
 {
-    if (! withSends)
+    if (! withSends || compact())
         return {};
     if (h.height() >= 40)                            // sur la ligne du nom
         return { h.right() - 41, h.top() + 3, 28, 14 };
@@ -51,6 +55,8 @@ QString sendsTip (const session::State& st, int track)
 
 QRectF TrackHeader::fader() const
 {
+    if (compact())
+        return {};
     // Sous la ligne M S R FX ; cache si la piste est trop basse pour lui (Zoom V petit)
     const double y = button (Mute).bottom() + 5;
     if (y + 8 > h.bottom() - 3)
@@ -65,7 +71,7 @@ QRectF TrackHeader::meter() const
 
 TrackHeader::Part TrackHeader::partAt (const QPointF& p) const
 {
-    if (pan().adjusted (-2, -2, 2, 2).contains (p))
+    if (! compact() && pan().adjusted (-2, -2, 2, 2).contains (p))
         return Pan;
     if (sends().contains (p))                        // BUS2
         return Sends;
@@ -87,9 +93,9 @@ void TrackHeader::paint (QPainter& g, const session::MultiTrack& tr, const Look&
 {
     const QFont f = g.font();
     const QRectF sb = sends();
-    const double nameRight = sb.isEmpty() || sb.top() > h.top() + 5 ? 8 : h.right() - sb.left() + 3;   // BUS2 : le nom s'arrete avant
+    const double nameRight = compact() ? 53 : sb.isEmpty() || sb.top() > h.top() + 5 ? 8 : h.right() - sb.left() + 3;   // BUS2 : le nom s'arrete avant
     g.setPen (look.silent ? QColor (105, 105, 115) : QColor (225, 228, 235));
-    g.drawText (h.adjusted (x0, 4, -nameRight, 0), Qt::AlignTop | Qt::AlignLeft,
+    g.drawText (h.adjusted (x0, compact() ? 0 : 4, -nameRight, 0), (compact() ? Qt::AlignVCenter : Qt::AlignTop) | Qt::AlignLeft,
                 g.fontMetrics().elidedText (tr.out > 0 ? QString (tr.out > session::State::kBoth ? "%1  \u2192 + %2-%3" : "%1  \u2192 %2-%3").arg (tr.name).arg (2 * (tr.out % session::State::kBoth) + 1).arg (2 * (tr.out % session::State::kBoth) + 2) : tr.name,   // E3 : sortie separee
                                              Qt::ElideRight, (int) (h.width() - x0 - nameRight)));
     if (! sb.isEmpty())                              // BUS2 : 4 barres, aux couleurs des bus
@@ -125,6 +131,7 @@ void TrackHeader::paint (QPainter& g, const session::MultiTrack& tr, const Look&
         g.drawText (b, Qt::AlignCenter, k == 0 ? "M" : k == 1 ? "S" : k == 2 ? "R"
                                       : look.fxCount > 0 ? QString ("FX %1").arg (look.fxCount) : QString ("FX"));
     }
+    if (! compact())
     {                                                    // lot 3 : bouton rond de pan
         const QRectF pr = pan();
         const double a = (tr.pan - 64) / 64.0 * 135.0;   // -135 (gauche) a +135 degres (droite)
@@ -174,6 +181,23 @@ void TrackHeader::paint (QPainter& g, const session::MultiTrack& tr, const Look&
             g.fillRect (QRectF (mr.left(), mr.bottom() - hv * mr.height(), mr.width(), 1.5), QColor (240, 240, 245));
     }
     g.setFont (f);
+}
+
+void paintHeightIcon (QPainter& g, const QRectF& box, bool tall, const QColor& color)
+{
+    const QPointF c = box.center();
+    g.save();
+    g.setRenderHint (QPainter::Antialiasing, true);
+    g.setPen (QPen (color, 1.4));
+    g.drawLine (QPointF (c.x() - 5, c.y()), QPointF (c.x() + 5, c.y()));
+    g.setPen (Qt::NoPen);
+    g.setBrush (color);
+    for (const double side : { -1.0, 1.0 })
+    {
+        const double base = c.y() + side * (tall ? 2.4 : 6.6), tip = c.y() + side * (tall ? 6.6 : 2.4);
+        g.drawPolygon (QPolygonF ({ QPointF (c.x() - 3.4, base), QPointF (c.x() + 3.4, base), QPointF (c.x(), tip) }));
+    }
+    g.restore();
 }
 
 QString volumeText (int volume)

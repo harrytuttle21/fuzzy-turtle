@@ -40,7 +40,7 @@ public:
     // V6d1 : Zoom V = toutes les pistes a la meme hauteur (on peut ensuite en regler une seule)
     void setAllTrackHeights (int height);
     int commonTrackHeight() const;                          // hauteur de la 1re piste (56 si aucune)
-    static constexpr int kMinHeight = 32, kMaxHeight = 220;
+    static constexpr int kMinHeight = 18, kMaxHeight = 220;   // AH1 : 18, comme audio::TrackHeader
     double secondsShown() const { return std::max (1.0, (width() - kHeader) / pxPerSecond); }
 
     QSize sizeHint() const override { return { 900, 260 }; }
@@ -116,7 +116,7 @@ private:
     void drawSceneBand (QPainter& g) const;
     double sceneBlockAt (double x, int& entry) const;       // debut (secondes) du bloc sous x ; -1 : aucun
     static constexpr double kTrackH = 56.0;                 // hauteur par defaut d'une piste
-    static constexpr double kMinTrackH = 32.0, kMaxTrackH = 220.0;
+    static constexpr double kMinTrackH = kMinHeight, kMaxTrackH = kMaxHeight;
 
     int trackCount() const { return (int) st.multi.size(); }
     double barSeconds() const { return 240.0 / std::max (20.0, bpmNow ? bpmNow() : bpm); }   // 4 temps
@@ -130,7 +130,9 @@ private:
     double trackHeight (int track) const;
     double totalHeight() const;                             // bas de la derniere piste (a l'ecran)
     double contentHeight() const;                           // V6e : hauteur de toutes les pistes
+public:
     void updateScrollBar();                                 // V6e : barre verticale si ca deborde
+private:
     int trimEdgeAt (const QPointF& p, int& track, int& index) const;   // V6e : 0 gauche, 1 droite, -1
     QRectF fadeHandleRect (int track, int index, int side) const;      // V6f : 0 entree, 1 sortie
     int fadeHandleAt (const QPointF& p, int& track, int& index) const;

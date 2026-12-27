@@ -170,6 +170,7 @@ QString MainWindow::howToText() const
         "<li><b>Bar / Beat / 1/16 / Off</b>, on the same line: where the blocks stick. Same choice in Multi Audio. Hold <b>Cmd</b> (Ctrl) while you drag: no sticking.</li>"
         "<li>On the left of each track: <b>M</b>, <b>S</b>, <b>FX</b>, <b>pan</b>, volume and level, as in Multi Audio. Double-click the volume or the pan: normal value. "
         "Drag the name: move the track. Drag its bottom edge: its height. Right-click: menu.</li>"
+        "<li>The two <b>arrow buttons</b> next to <b>+ Track</b> (here and in Multi Audio): all tracks as short as possible (name, M and S), or as tall as possible. Click the same button again: your heights come back.</li>"
         "<li><b>+ Track</b>, <b>Free run</b>, <b>Solo affects all</b>, <b>A/M</b> and <b>A/S</b> are on the AUDIO line: the same switches as in Multi Audio.</li>"
         "<li>Drop an audio file from the Finder on a track. <b>Delete</b>, <b>Cmd+C</b>, <b>Cmd+V</b> and <b>Cmd+D</b> work on the chosen block. "
         "Double-click: Multi Audio, for the volume, the fades and the effects.</li>"

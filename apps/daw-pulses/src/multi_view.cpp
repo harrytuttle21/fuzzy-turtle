@@ -230,7 +230,8 @@ QRectF MultiView::laneRect (int track) const
 QRectF MultiView::resizeRect (int track) const
 {
     const QRectF h = headerRect (track);
-    return { h.left(), h.bottom() - 4, h.width(), 8 };
+    return h.height() < 32 ? QRectF (h.left(), h.bottom() - 2, h.width(), 4)   // AH1 : piste tres basse : laisser la place a M et S
+                           : QRectF (h.left(), h.bottom() - 4, h.width(), 8);
 }
 
 QRectF MultiView::clipRect (int track, int index) const
@@ -457,8 +458,9 @@ void MultiView::drawClip (QPainter& g, int track, int index, bool lifted) const
     if (! c.peaks.isEmpty() && r.width() > 3)
     {
         g.setPen (kWave);
-        const double mid = r.center().y() + 4;
-        const double half = (r.height() - 20) / 2;
+        const bool low = r.height() < 24;            // AH1 : pas de nom : l'onde prend toute la hauteur
+        const double mid = r.center().y() + (low ? 0 : 4);
+        const double half = (r.height() - (low ? 3 : 20)) / 2;
         const QRectF damaged = g.clipBoundingRect();
         const double x0 = std::max ({ r.left(), kHeader, damaged.left() });
         const double x1 = std::min ({ r.right(), (double) width(), damaged.right() });
@@ -487,7 +489,8 @@ void MultiView::drawClip (QPainter& g, int track, int index, bool lifted) const
                                               + (c.bpm > 0 && std::abs (c.bpm - project) > 0.005 ? QString ("  \u00B7 %1 BPM").arg (c.bpm, 0, 'g', 5) : QString())
                                             : QFileInfo (c.file).fileName() + "  (" + c.error + ")";
     const QRectF tr = r.adjusted (12, 2, -12, 0);              // V6f : entre les deux poignees
-    g.drawText (tr, Qt::AlignTop | Qt::AlignLeft,
+    if (r.height() >= 24)
+        g.drawText (tr, Qt::AlignTop | Qt::AlignLeft,
                 g.fontMetrics().elidedText (label, Qt::ElideMiddle, (int) tr.width()));
     g.restore();
 }
