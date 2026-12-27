@@ -126,7 +126,7 @@ int main()
     }
     const auto from = [&] (int k) { return disk.clips.get (k)->disk != nullptr; };
     check (from (0) && from (1) && from (2) && ! from (3) && ! from (4) && ! mem.clips.get (0)->disk, "WAV et AIFF longs : disque ; court et FLAC : memoire ; reglage eteint : tout en memoire");
-    check (disk.clips.compressedInMemory() == juce::StringArray ({ "packed.flac" }), "le FLAC est signale : " + disk.clips.compressedInMemory().joinIntoString (", "));
+    check (disk.clips.compressedInMemory() == juce::StringArray ({ packed.getFullPathName() + "\t" + juce::String (60 * 44100 * 2) }), "le FLAC est signale : " + disk.clips.compressedInMemory().joinIntoString (", "));
     bool same = true;
     for (int k = 0; k < 5; ++k)
     {
@@ -223,8 +223,8 @@ int main()
         onDisk.clips.setDisk (true, 8);
         const auto put = [&] (Bench& b, int pad, const juce::File& f, bool stream)
         {
-            bool packed = false;
-            auto s = stream ? b.clips.openFromDisk (b.formats, f.getFullPathName(), 600, packed) : nullptr;
+            double heavy = 0;
+            auto s = stream ? b.clips.openFromDisk (b.formats, f.getFullPathName(), 600, heavy) : nullptr;
             const bool streamed = s != nullptr;
             if (s == nullptr) s = loadSample (b.formats, f.getFullPathName(), 60, 600);
             b.bank.set (0, pad, std::move (s));
@@ -294,6 +294,79 @@ int main()
             onDisk.bank.freeRetired ([&] (const Sample* x) { return onDisk.eng.uses (x); });
         }
         check (true, "60 frappes et fichiers remplaces au hasard : pas de plantage");
+    }
+    std::puts ("-- D3 : compresse -> WAV");
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        juce::OggVorbisAudioFormat ogg;
+        // Un son tres fort : une fois compresse en Ogg, il depasse 1 (comme beaucoup de MP3)
+        const juce::File loud1 = folder().getChildFile ("loud.ogg");
+        {
+            loud1.deleteFile();
+            std::unique_ptr<juce::OutputStream> out (loud1.createOutputStream().release());
+            auto w = ogg.createWriterFor (out, juce::AudioFormatWriterOptions {}.withSampleRate (44100).withNumChannels (2).withBitsPerSample (16).withQualityOptionIndex (3));
+            juce::AudioBuffer<float> b (2, 65536);
+            for (int k = 0; k < 40; ++k)
+            {
+                for (int i = 0; i < b.getNumSamples(); ++i)
+                    for (int c = 0; c < 2; ++c)
+                        b.setSample (c, i, std::sin ((double) (k * 65536 + i) * (0.031 + 0.01 * c)) > 0 ? 0.999f : -0.999f);
+                w->writeFromAudioSampleBuffer (b, 0, b.getNumSamples());
+            }
+        }
+        const auto before = loud1.getSize();
+        const auto go = [] (double) { return true; };
+        std::vector<std::pair<juce::File, juce::String>> sources { { packed, "FLAC" }, { loud1, "Ogg" } };
+        if (const char* mp3 = std::getenv ("FUZZY_TEST_MP3"))   // un vrai MP3 (JUCE ne sait pas en ecrire)
+            sources.push_back ({ juce::File (juce::String::fromUTF8 (mp3)), "MP3" });
+        for (const auto& [src, name] : sources)
+        {
+            const auto was = loadSample (formats, src.getFullPathName(), 60, 1200);
+            for (const int bits : { 16, 24, 32 })
+            {
+                const auto to = folder().getChildFile ("samples").getChildFile (name + juce::String (bits) + ".wav");
+                float peak = 0;
+                const auto error = wavconvert::convert (formats, src, to, bits, peak, go);
+                const auto now = loadSample (formats, to.getFullPathName(), 60, 1200);
+                std::unique_ptr<juce::AudioFormatReader> r (formats.createReaderFor (to));
+                float d = now == nullptr || now->size() != was->size() || now->rate != was->rate ? 9.0f : 0.0f;
+                for (int c = 0; d < 9 && c < 2; ++c)
+                    for (int i = 0; i < was->size(); ++i)
+                        d = std::max (d, std::abs ((bits == 32 ? was->data.getSample (c, i) : juce::jlimit (-1.0f, 1.0f, was->data.getSample (c, i))) - now->data.getSample (c, i)));
+                check (error.isEmpty() && r != nullptr && (int) r->bitsPerSample == bits && r->usesFloatingPointData == (bits == 32) && DiskFile::canStream (*r)
+                           && d <= (bits == 16 ? 4e-5f : bits == 24 ? 3e-7f : 0.0f) && (name == "MP3" || (peak > 1) == (name == "Ogg")),
+                       name + " en " + juce::String (bits) + " bits : meme longueur, meme son (ecart " + juce::String (d, 8) + ", plus fort " + juce::String (peak, 3) + ")");
+            }
+        }
+        check (loud1.getSize() == before && folder().getChildFile ("samples").getNumberOfChildFiles (juce::File::findFiles) == 3 * (int) sources.size(), "l'original n'est pas touche ; aucun reste");
+        float peak = 0;
+        const auto there = folder().getChildFile ("samples/FLAC24.wav");
+        const auto size = there.getSize();
+        check (wavconvert::convert (formats, packed, there, 16, peak, go).isNotEmpty() && there.getSize() == size, "un WAV deja la n'est jamais ecrase");
+        check (wavconvert::convert (formats, folder().getChildFile ("absent.mp3"), folder().getChildFile ("samples/a.wav"), 24, peak, go).isNotEmpty()
+                   && ! folder().getChildFile ("samples/a.wav").exists(), "fichier introuvable : erreur, rien d'ecrit");
+        if (juce::File ("/dev/full").exists())
+            check (wavconvert::convert (formats, packed, juce::File ("/proc/a.wav"), 24, peak, go).isNotEmpty(), "dossier interdit : erreur");
+
+        Bench b;                                      // et le WAV est bien lu depuis le disque
+        b.clips.setDisk (true, 8);
+        b.clips.load (b.formats, 0, there.getFullPathName());
+        check (b.clips.get (0)->disk != nullptr && b.clips.compressedInMemory().isEmpty(), "le WAV est lu depuis le disque");
+
+        WavConverter c;
+        c.start (5, packed, folder().getChildFile ("samples/task.wav"), 24);
+        for (int k = 0; k < 200 && c.status().state == WavConverter::working; ++k) wait (50);
+        check (c.status().state == WavConverter::done && c.status().id == 5 && folder().getChildFile ("samples/task.wav").existsAsFile(), "par la tache : fini");
+        const auto big = makeFile ("big.flac", 600, 44100, flac, 16);
+        c.start (6, big, folder().getChildFile ("samples/big.wav"), 24);
+        wait (30);
+        const bool was = c.status().state == WavConverter::working;
+        c.stop();
+        check (was && c.status().state == WavConverter::idle && ! folder().getChildFile ("samples/big.wav").exists() && ! folder().getChildFile ("samples/big.wav.part").exists(), "arrete en route : aucun reste");
+        c.start (7, folder().getChildFile ("absent.mp3"), folder().getChildFile ("samples/b.wav"), 24);
+        for (int k = 0; k < 100 && c.status().state == WavConverter::working; ++k) wait (20);
+        check (c.status().state == WavConverter::failed && c.status().error.isNotEmpty(), "erreur dite : " + c.status().error);
     }
     folder().deleteRecursively();
     std::printf ("\ndisk_stream_tests : %d controles, %d echec(s)\n", count, bad);

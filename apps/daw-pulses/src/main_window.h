@@ -852,6 +852,12 @@ private:
     void applyDiskStream();                          // le reglage -> moteur ; en lecture : au prochain Stop
     void cueDisk();                                  // d'ou Play partirait : le moteur le prepare
     bool diskWaits = false;
+    // D3 (mw_convert.cpp) : longs fichiers compresses -> WAV
+    void openConvert (QWidget* parent);
+    int swapFiles (const QList<QPair<QString, QString>>& files, bool audioPadsOnly);   // ancien fichier -> nouveau
+    static QString freeWavName (const QString& folder, const QString& source, const QStringList& taken);
+    int convertId = 0;
+    qint64 convertPatience = 15000;                  // sans nouvelle du moteur (ms)
     QList<double> diskCue;
     QTimer diskTimer;
     int diskLateSeen = 0, diskLateFrom = 0;
@@ -1573,6 +1579,8 @@ private:
         // T1 : Transpose Notes : le decalage a faire pour revenir, et la tonalite des groupes
         seq::NoteShift shift;
         std::array<session::State::GroupKey, session::kGroups> keys {};
+        QList<QPair<QString, QString>> files;        // D3 : fichiers echanges (ancien -> nouveau) ; filesBack : vers l'original
+        bool filesBack = false;
         QString label;
     };
     // BUS1 (mw_buses.cpp)

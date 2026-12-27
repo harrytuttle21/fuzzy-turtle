@@ -8,7 +8,9 @@
 #include <QAbstractItemView>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QFileInfo>
 #include <QFormLayout>
+#include <QPushButton>
 #include <QLabel>
 #include <QSettings>
 #include <QTabWidget>
@@ -92,7 +94,7 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
                                "From disk = the long WAV and AIFF files (more than 32 MB in memory, about 1 min 30 in stereo) are read while they play,\n"
                                "3 seconds ahead. Much less memory, but the disk must stay connected and be fast enough: try it in a rehearsal first.\n\n"
                                "MP3, AAC, FLAC, Ogg and other compressed files always stay in memory: they cannot be read quickly from any place.\n"
-                               "To save memory, export them as WAV first.\n"
+                               "To save memory, use Convert to WAV, below: your files are not changed.\n"
                                "Pads with Reverse, pads in the other modes and instruments also stay in memory."));
     connect (longFiles, &QComboBox::activated, this, [this] (int i)
     {
@@ -107,6 +109,11 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
     longFilesInfo->setWordWrap (true);
     longFilesInfo->setStyleSheet ("color: #96969e;");
     form->addRow (QString(), longFilesInfo);
+    convertButton = new QPushButton (tr ("Convert to WAV..."));   // D3 : montre seulement s'il y a de longs fichiers compresses
+    convertButton->setObjectName ("convertToWav");
+    convertButton->setAutoDefault (false);
+    connect (convertButton, &QPushButton::clicked, this, [this] { if (convertAsked) convertAsked(); });
+    form->addRow (QString(), convertButton);
     connect (&engine, &EngineLink::diskChanged, this, &SettingsDialog::refreshDisk);
     refreshDisk();
     // V6y11 : boucles (Loop SP, Audio SP) encore en marche quand on ouvre un projet ou un nouveau
@@ -157,12 +164,19 @@ void SettingsDialog::refreshDisk()
     {
         text << (d.files > 0 ? tr ("%n file(s) read from disk, %1 MB of memory saved.", "", d.files).arg (d.savedMB, 0, 'f', 0)
                              : tr ("No long WAV or AIFF file in this project now."));
+        QStringList names;
+        for (const QString& file : d.compressed)
+            names << QFileInfo (file).fileName();
         if (! d.compressed.isEmpty())
-            text << tr ("Still in memory, because they are compressed: %1. Export them as WAV to save memory.").arg (d.compressed.join (", "));
+            text << tr ("Still in memory, because they are compressed: %1. Convert them to WAV to save memory.").arg (names.join (", "));
         if (! d.lost.isEmpty())
             text << tr ("Not found (disk unplugged?): %1").arg (d.lost.join (", "));
     }
     longFilesInfo->setText (text.join ("\n"));
+    const bool playing = isPlaying && isPlaying();
+    convertButton->setVisible (streamFromDisk() && ! d.compressed.isEmpty());
+    convertButton->setEnabled (! playing);
+    convertButton->setToolTip (playing ? tr ("Stop first") : tr ("Makes WAV files in the project folder. Your original files are not changed."));
 }
 
 bool keepLoopsOnOpen()

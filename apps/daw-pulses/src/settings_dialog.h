@@ -27,6 +27,9 @@ public:
     void openToFit();                             // 23/12 : assez grande pour tout lire ; ensuite, la taille choisie
     std::function<QString (int)> outputName;      // E3 : nom d'une paire de sorties (rempli par la fenetre principale)
     std::function<void (int)> clickOutChosen;
+    void refreshDisk();                          // D1 : longs fichiers audio
+    std::function<void()> convertAsked;          // D3 : longs fichiers compresses -> WAV
+    std::function<bool()> isPlaying;
     std::function<void (bool)> diskChosen;        // D1 : longs fichiers audio depuis le disque
     QLabel* engineStatus = nullptr;               // lot 5 : etat du moteur (rempli par la fenetre principale)
 
@@ -50,7 +53,7 @@ private:
     QComboBox* clickOut = nullptr;                // E3 : sortie du metronome
     QComboBox* longFiles = nullptr;               // D1
     QLabel* longFilesInfo = nullptr;
-    void refreshDisk();
+    QPushButton* convertButton = nullptr;        // D3
     QComboBox* projectLoops = nullptr;            // V6y11 : Stop / Keep playing
     QLabel* info = nullptr;
     QTabWidget* tabs = nullptr;

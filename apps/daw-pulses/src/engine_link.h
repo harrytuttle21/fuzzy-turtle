@@ -3,6 +3,7 @@
 // port 57390 pour lui envoyer les notes, port 57391 pour recevoir son etat.
 // Licence : GPLv3.
 #pragma once
+#include <QHash>
 #include <QObject>
 #include <QProcess>
 #include <QStringList>
@@ -86,8 +87,9 @@ public:
     void setBus (int bus, bool mute, bool solo, int volume, int pan) const;
     void setSoundVolume (int group, int sound, int permille) const;   // 08/12 : volume d'un son (1000 = tel quel)
     // D1 : longs fichiers audio lus depuis le disque ; cue : les endroits (s) d'ou Play peut partir, a preparer
-    struct DiskState { int files = 0; double savedMB = 0; int lateMs = 0; QStringList lost, compressed; };   // compressed : longs, mais gardes en memoire
+    struct DiskState { int files = 0; double savedMB = 0; int lateMs = 0; QStringList lost, compressed; QHash<QString, double> packedSamples; };   // compressed : longs, mais gardes en memoire
     void setDisk (bool on) const;
+    void convert (int id, const QString& from = {}, const QString& to = {}, int bits = 24) const;   // D3 : compresse -> WAV (id 0 : arreter)
     void cueClips (const QList<double>& seconds) const;
     const DiskState& diskState() const { return disk; }
     void loadClip (int slot, const QString& file) const;       // V6a : bloc Multi ("" = liberer)
@@ -173,6 +175,7 @@ signals:
     // V6a : bloc charge — emplacement, fichier, duree (s), erreur, 256 crêtes
     void clipWave (int slot, const QString& file, int first, int total, const QByteArray& peaks);   // S2b : un morceau de l'onde detaillee
     void diskChanged();                              // D1
+    void converting (int id, int stage, double progress, double peak, const QString& error);   // D3 : 1 en cours, 2 fini, 3 rate
     void clipLoaded (int slot, const QString& file, double seconds, const QString& error, const QVector<float>& peaks);
     void midiStateChanged();
     void midiNote (int channel, int note, int velocity, const QString& from);   // velocite 0 = relachee ; from : appareil

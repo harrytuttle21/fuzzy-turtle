@@ -41,6 +41,7 @@
 
 #include "clip_timeline.h"        // T2 : timeline du Multi Audio
 #include "disk_stream.h"          // D1 : longs fichiers lus depuis le disque
+#include "wav_convert.h"           // D3 : compresse -> WAV
 #include "midi_bridge.h"
 #include "fuzzy/instrument_format.h"   // SFZ / Decent Sampler (29/11) ; libs/fuzzy-core (O1)
 #include "plugin_host.h"
@@ -321,7 +322,7 @@ public:
     // D2 (27/12) : un long fichier en mode Audio ou Audio SP est lu depuis le disque (meme reglage que Multi Audio)
     static constexpr int kDiskSlot = 1000;           // ses emplacements dans la tache du disque : 1000 + son
     DiskReader* disk = nullptr;
-    struct Source { juce::String path; int root = 60; double maxSeconds = 30; bool compressed = false; };
+    struct Source { juce::String path; int root = 60; double maxSeconds = 30; double compressed = 0; };   // compressed : comme ClipBank::heavy
     std::array<Source, 256> sources;                 // fil principal : d'ou vient chaque sample (pour le relire)
     // Le debut de chaque long fichier reste pret : un pad peut etre frappe a tout moment
     template <typename Give>
@@ -865,19 +866,22 @@ public:
                     again.push_back ({ k, files[(size_t) k] });
         return again;
     }
-    juce::StringArray compressedInMemory() const     // longs fichiers restes en memoire, parce qu'ils sont compresses
+    // Longs fichiers restes en memoire, parce qu'ils sont compresses. D3 : chemin complet, puis tabulation et nombre
+    // d'echantillons (toutes voies), pour dire la place qu'un WAV prendrait
+    static juce::String packedLine (const juce::String& path, double samples) { return path + "\t" + juce::String ((juce::int64) samples); }
+    juce::StringArray compressedInMemory() const
     {
         juce::StringArray out;
         for (int k = 0; k < kClips; ++k)
-            if (heavy[(size_t) k])
-                out.addIfNotAlreadyThere (juce::File (files[(size_t) k]).getFileName());
+            if (heavy[(size_t) k] > 0)
+                out.addIfNotAlreadyThere (packedLine (files[(size_t) k], heavy[(size_t) k]));
         return out;
     }
 
     juce::String load (juce::AudioFormatManager& formats, int slot, const juce::String& path)
     {
         if (slot < 0 || slot >= kClips) return "emplacement hors limites";
-        bool compressed = false;
+        double compressed = 0;
         auto sample = openFromDisk (formats, path, kMaxSeconds, compressed);
         if (sample == nullptr)
             sample = loadSample (formats, path, 60, kMaxSeconds);
@@ -896,7 +900,7 @@ public:
         live[(size_t) slot].store (nullptr, std::memory_order_release);
         retire (slot);
         files[(size_t) slot].clear();
-        heavy[(size_t) slot] = false;
+        heavy[(size_t) slot] = 0;
         disk.set (slot, nullptr);
     }
     const Sample* get (int slot) const                // fil principal (duree, forme d'onde)
@@ -921,7 +925,7 @@ public:
                        retired.end());
     }
 
-    std::unique_ptr<Sample> openFromDisk (juce::AudioFormatManager& formats, const juce::String& path, double maxSeconds, bool& compressed) const   // (D2 : aussi pour les pads)
+    std::unique_ptr<Sample> openFromDisk (juce::AudioFormatManager& formats, const juce::String& path, double maxSeconds, double& compressed) const   // (D2 : aussi pour les pads)
     {
         if (! fromDisk) return nullptr;
         std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (juce::File (path)));
@@ -930,7 +934,7 @@ public:
         if ((double) length * std::min (2u, reader->numChannels) * sizeof (float) <= overBytes) return nullptr;
         if (! DiskFile::canStream (*reader))
         {
-            compressed = true;
+            compressed = (double) reader->lengthInSamples * std::min (2u, reader->numChannels);
             return nullptr;
         }
         auto sample = std::make_unique<Sample>();
@@ -939,7 +943,7 @@ public:
         return sample;
     }
 private:
-    std::array<bool, kClips> heavy {};
+    std::array<double, kClips> heavy {};             // 0 = non ; sinon, nombre d'echantillons du fichier compresse
     void retire (int slot)
     {
         if (owned[(size_t) slot] != nullptr)
@@ -2109,6 +2113,8 @@ struct Requests
     std::vector<MuteRequest> mutes;                      // V5i
     std::vector<std::pair<int, int>> waves;              // S2b : onde detaillee demandee (emplacement, premiere crête)
     std::optional<std::pair<bool, int>> disk;            // D1 : longs fichiers depuis le disque, seuil en Mo
+    struct Convert { int id = 0; juce::String from, to; int bits = 24; };   // D3 (id 0 : arreter)
+    std::optional<Convert> convert;
     std::vector<ClipRequest> clipLoads;                  // V6a : charger un bloc ("" = liberer)
     std::vector<std::pair<int, int>> peaks;              // forme d'onde demandee (groupe, son)
     std::vector<std::pair<int, int>> pluginEdits;        // fenetre du plugin (groupe, son)
@@ -2256,6 +2262,12 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.disk = std::make_pair (num (0) != 0, num (1));
+            return;
+        }
+        if (address == "/fuzzy/proto/convert")        // D3 : compresse -> WAV : numero (0 = arreter), fichier, WAV, bits
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.convert = Requests::Convert { num (0), str (1), str (2), num (3) };
             return;
         }
         if (address == "/fuzzy/proto/mute")           // Mute general : allume, instruments MIDI externes aussi
@@ -2797,12 +2809,14 @@ int main (int argc, char* argv[])
     std::optional<std::pair<int, std::vector<juce::String>>> pendingExport;   // demande en attente
     double pluginRate = 0;
     juce::String diskSaid = "0 0 0  ";                 // D1
+    WavConverter converter;                            // D3
+    juce::uint32 convertSaid = 0;
     // D2 : un sample de pad, en memoire ou depuis le disque (long fichier en mode Audio ou Audio SP, WAV ou AIFF, pas a l'envers)
     bank.disk = &clips.disk;
     const auto loadPad = [&] (const SampleRequest& r, bool inMemory = false)
     {
         if (r.tag < 0 || r.tag > 15 || r.pad < 1 || r.pad > 16) return false;
-        bool compressed = false;
+        double compressed = 0;
         std::unique_ptr<Sample> sample;
         if (r.maxSeconds > 30 && ! inMemory && ! bank.reversed (r.tag, r.pad))
             sample = clips.openFromDisk (formats, r.path, r.maxSeconds, compressed);
@@ -2844,6 +2858,7 @@ int main (int argc, char* argv[])
         std::vector<ClipRequest> clipReqs;
         std::vector<std::pair<int, int>> waveReqs;       // S2b
         std::optional<std::pair<bool, int>> diskReq;     // D1
+        std::optional<Requests::Convert> convertReq;     // D3
         std::vector<std::pair<int, int>> peakReqs, pluginEdits;
         std::vector<SampleRequest> pluginSaves;
         std::vector<std::array<int, 5>> paramGets;       // V6z
@@ -2869,6 +2884,7 @@ int main (int argc, char* argv[])
             clipReqs.swap (requests.clipLoads);
             waveReqs.swap (requests.waves);
             diskReq.swap (requests.disk);
+            convertReq.swap (requests.convert);
             peakReqs.swap (requests.peaks);
             pluginEdits.swap (requests.pluginEdits);
             pluginSaves.swap (requests.pluginSaves);
@@ -3256,6 +3272,24 @@ int main (int argc, char* argv[])
             bank.setAudio (r.tag, r.pad, r.on);
         for (const auto& r : muteReqs)                    // V5i : Mute / Solo pendant la lecture
             bank.setMuted (r.tag, r.pad, r.on);
+        if (convertReq)                                  // D3
+        {
+            if (convertReq->id > 0)
+                converter.start (convertReq->id, juce::File (convertReq->from), juce::File (convertReq->to), convertReq->bits);
+            else
+                converter.stop();
+        }
+        if (const auto s = converter.status(); s.state != WavConverter::idle && juce::Time::getMillisecondCounter() - convertSaid > 100)
+        {
+            convertSaid = juce::Time::getMillisecondCounter();
+            juce::OSCMessage told ("/fuzzy/proto/convert");   // numero, etat (1 en cours, 2 fini, 3 rate), avancement, plus fort, erreur
+            told.addInt32 (s.id);
+            told.addInt32 (s.state);
+            told.addFloat32 (s.progress);
+            told.addFloat32 (s.peak);
+            told.addString (s.error);
+            sendUi (told);
+        }
         if (diskReq)                                     // D1 : les blocs qui changent de place sont relus (avant les nouveaux)
         {
             std::vector<ClipRequest> again;
@@ -3378,9 +3412,13 @@ int main (int argc, char* argv[])
                 md.addString (t.lost.joinIntoString ("\n"));
                 auto packed = clips.compressedInMemory();
                 for (const auto& s : bank.sources)   // D2
-                    if (s.compressed)
-                        packed.addIfNotAlreadyThere (juce::File (s.path).getFileName());
-                md.addString (packed.joinIntoString ("\n"));
+                    if (s.compressed > 0)
+                        packed.addIfNotAlreadyThere (ClipBank::packedLine (s.path, s.compressed));
+                juce::String lines;                  // un message UDP a une taille limitee sur Mac (9 216 octets)
+                for (const auto& line : packed)
+                    if (lines.getNumBytesAsUTF8() + line.getNumBytesAsUTF8() < 7000)
+                        lines += (lines.isEmpty() ? "" : "\n") + line;
+                md.addString (lines);
                 const juce::String now = juce::String (t.files) + " " + juce::String ((int) md[1].getFloat32() / 8) + " " + juce::String (t.lateMs) + " " + md[3].getString() + " " + md[4].getString();
                 if (now != std::exchange (diskSaid, now))
                     sendUi (md);

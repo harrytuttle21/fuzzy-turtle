@@ -285,6 +285,11 @@ void EngineLink::setDisk (bool on) const
     send (fuzzy::osc::message ("/fuzzy/proto/disk/set", { on ? 1 : 0, 32 }));   // a partir de 32 Mo en memoire
 }
 
+void EngineLink::convert (int id, const QString& from, const QString& to, int bits) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/convert", { id, from, to, bits }));
+}
+
 void EngineLink::cueClips (const QList<double>& seconds) const
 {
     QVariantList args;
@@ -571,9 +576,16 @@ void EngineLink::readReplies()
         }
         else if (address == "/fuzzy/proto/disk" && a.size() >= 5)   // D1
         {
-            disk = { a[0].toInt(), a[1].toDouble(), a[2].toInt(), a[3].toString().split ('\n', Qt::SkipEmptyParts), a[4].toString().split ('\n', Qt::SkipEmptyParts) };
+            disk = { a[0].toInt(), a[1].toDouble(), a[2].toInt(), a[3].toString().split ('\n', Qt::SkipEmptyParts), {}, {} };
+            for (const QString& line : a[4].toString().split ('\n', Qt::SkipEmptyParts))   // D3 : chemin, tabulation, nombre d'echantillons
+            {
+                disk.compressed << line.section ('\t', 0, 0);
+                disk.packedSamples.insert (disk.compressed.last(), line.section ('\t', 1, 1).toDouble());
+            }
             emit diskChanged();
         }
+        else if (address == "/fuzzy/proto/convert" && a.size() >= 5)   // D3
+            emit converting (a[0].toInt(), a[1].toInt(), a[2].toDouble(), a[3].toDouble(), a[4].toString());
         else if (address == "/fuzzy/proto/clip/wave" && a.size() >= 5)   // S2b
             emit clipWave (a[0].toInt(), a[1].toString(), a[2].toInt(), a[3].toInt(), a[4].toByteArray());
         else if (address == "/fuzzy/proto/sound/ended" && a.size() >= 2)
