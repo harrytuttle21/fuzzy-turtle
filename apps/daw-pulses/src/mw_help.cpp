@@ -215,6 +215,12 @@ QString MainWindow::howToText() const
         "<li><b>By hand</b>: wheel, <b>&lt; &gt;</b>, or the arrow keys, until you click in another view. <b>Auto</b> comes back by itself at the next block; "
         "click <b>Auto</b> to come back now, or to stop it for good.</li></ul>"
 
+        "<h3>Take a project to another computer</h3>"
+        "<ul><li><b>File &gt; Save With Samples...</b> copies every sound file of the project, pads and audio tracks, into its <b>samples</b> folder. "
+        "Then copy the whole <b>.fuzzy</b> folder. Your original files are not moved or changed.</li>"
+        "<li>The instruments (SFZ, SoundFont) and the plugins are not copied: a window gives their names at the end. Install them on the other computer. The settings of the plugins are in the project.</li>"
+        "<li><b>Save As...</b>: if some sound files are inside the folder of the old project, you choose: copy them into the new one, or leave them there (then do not delete the old folder).</li></ul>"
+
         "<h3>A plugin of the project does not open</h3>"
         "<p>The message gives the reason: not installed, Intel only, VST2, disk not connected... Its last saved settings stay in the "
         "project, also with <b>Save As</b>. Install the plugin or plug in the disk, then open the project again.</p>"

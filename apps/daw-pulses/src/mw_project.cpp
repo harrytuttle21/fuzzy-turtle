@@ -310,41 +310,20 @@ bool MainWindow::saveProjectAs (bool withSamples)
                                   tr ("A project named %1 already exists here. Replace it?").arg (name))
                != QMessageBox::Yes)
         return false;
+    const bool isNew = ! QFileInfo::exists (folder);
     QDir().mkpath (folder);
 
-    if (withSamples)
+    // SWS1 (mw_save_copies.cpp) : les fichiers son vont dans NOM.fuzzy/samples, et le projet utilise les copies
+    SampleCopies copies;
+    QStringList failed;
+    if (! copyIntoProject (folder, withSamples, copies, failed))
     {
-        // Les samples utilises sont copies dans NOM.fuzzy/samples, le projet pointe sur les copies
-        QDir().mkpath (folder + "/samples");
-        QHash<QString, QString> copied;               // fichier d'origine -> copie
-        int count = 0, failed = 0;
-        for (QString& sample : state.samples)
+        if (isNew)                                   // annule : pas de dossier vide derriere
         {
-            if (sample.isEmpty() || QFileInfo (sample).absolutePath() == QDir (folder + "/samples").absolutePath())
-                continue;
-            if (session::isInstrumentPath (sample) || plugins::isPluginSound (sample))   // instrument / plugin : a part
-                continue;
-            if (! copied.contains (sample))
-            {
-                const QFileInfo src (sample);
-                QString dest = folder + "/samples/" + src.fileName();
-                for (int k = 2; QFile::exists (dest); ++k)   // meme nom, autre fichier : numero
-                    dest = folder + "/samples/" + src.completeBaseName() + QString (" (%1).").arg (k) + src.suffix();
-                if (! QFile::copy (sample, dest))
-                {
-                    ++failed;
-                    continue;
-                }
-                copied.insert (sample, dest);
-                ++count;
-            }
-            sample = copied.value (sample);
+            QDir().rmdir (folder + "/samples");
+            QDir().rmdir (folder);
         }
-        syncSamples();
-        refreshAll();
-        if (failed)
-            QMessageBox::warning (this, tr ("Save With Samples"), tr ("%1 sample(s) could not be copied (missing file?).").arg (failed));
-        statusBar()->showMessage (tr ("%1 sample(s) copied into %2").arg (count).arg (folder + "/samples"), 4000);
+        return false;
     }
     const QString oldName = project.name;
     project.name = name;
@@ -354,6 +333,8 @@ bool MainWindow::saveProjectAs (bool withSamples)
     if (! project.save (dir, error))
     {
         project.name = oldName;
+        useCopies (copies, true);                    // SWS1 : le projet ouvert reste comme avant
+        dropCopies (copies);
         QMessageBox::warning (this, tr ("Save Project"), error);
         return false;
     }
@@ -361,8 +342,12 @@ bool MainWindow::saveProjectAs (bool withSamples)
     rememberRecent (project.file);   // dernier projet + File > Open Recent
     projectModified = false;
     updateTitle();
-    if (! withSamples)
+    if (withSamples)
+        tellCopies (copies, failed);
+    else
         statusBar()->showMessage (tr ("Saved %1").arg (project.file), 3000);
+    if (! withSamples && ! failed.isEmpty())
+        QMessageBox::warning (this, tr ("Save Project As"), tr ("Not copied, the new project still uses the old folder:") + "\n" + failed.join ("\n"));
     return true;
 }
 

@@ -18,6 +18,8 @@ void MainWindow::connectDisk()
     {
         if (! on && diskWaits)
             applyDiskStream();
+        if (! on && ! clipsToReload.isEmpty())       // SWS1 : les copies faites pendant la lecture
+            reloadCopies();
     });
     connect (engine, &EngineLink::diskChanged, this, [this]
     {

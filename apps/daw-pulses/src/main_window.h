@@ -872,6 +872,22 @@ private:
     static QString fileMark (const QString& file);
     static QList<Converted> convertedIn (const QString& folder, const QString& mark, double samples);
     int convertId = 0;
+    // SWS1 (mw_save_copies.cpp) : fichiers son copies dans le dossier du projet
+    struct SampleCopies
+    {
+        struct One { QString from, to; qint64 size = 0; bool ready = false; };   // ready : une copie identique est deja la
+        QList<One> files;
+        qint64 bytes = 0;
+        QStringList missing, instruments;
+    };
+    SampleCopies copiesFor (const QString& folder, const QString& onlyIn) const;
+    bool copyIntoProject (const QString& folder, bool withSamples, SampleCopies& copies, QStringList& failed);
+    bool runCopies (SampleCopies& copies, QStringList& failed);
+    static void dropCopies (const SampleCopies& copies, const QStringList& errors = {});
+    void useCopies (const SampleCopies& copies, bool back);
+    void reloadCopies();
+    void tellCopies (const SampleCopies& copies, const QStringList& failed);
+    QSet<int> clipsToReload;                         // emplacements a relire au Stop
     qint64 convertPatience = 15000;                  // sans nouvelle du moteur (ms)
     QList<double> diskCue;
     QTimer diskTimer;

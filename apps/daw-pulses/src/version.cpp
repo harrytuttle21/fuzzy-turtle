@@ -2,8 +2,8 @@
 // 0.9.x : jusqu'a la V1.0 du cahier des charges (RC8).
 #include "version.h"
 
-static const char kVersion[] = "0.9.10";
-static const char kName[] = "TP1";
+static const char kVersion[] = "0.9.11";
+static const char kName[] = "SWS1";
 static const char kDate[] = "27 December 2026";
 
 QString appVersion() { return QString (kVersion); }
