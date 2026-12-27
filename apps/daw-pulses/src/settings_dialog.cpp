@@ -87,12 +87,13 @@ SettingsDialog::SettingsDialog (EngineLink& e, QWidget* parent) : QDialog (paren
     longFiles->addItems ({ tr ("In memory"), tr ("From disk (WAV, AIFF)") });
     longFiles->setMinimumWidth (220);
     longFiles->setCurrentIndex (streamFromDisk() ? 1 : 0);
-    longFiles->setToolTip (tr ("Audio blocks of Multi Audio and Songs.\n\n"
+    longFiles->setToolTip (tr ("Audio blocks of Multi Audio and Songs, and pads in Audio or Audio SP mode.\n\n"
                                "In memory = every file is read whole, about 21 MB per stereo minute. Nothing depends on the disk while you play.\n\n"
                                "From disk = the long WAV and AIFF files (more than 32 MB in memory, about 1 min 30 in stereo) are read while they play,\n"
                                "3 seconds ahead. Much less memory, but the disk must stay connected and be fast enough: try it in a rehearsal first.\n\n"
                                "MP3, AAC, FLAC, Ogg and other compressed files always stay in memory: they cannot be read quickly from any place.\n"
-                               "To save memory, export them as WAV first."));
+                               "To save memory, export them as WAV first.\n"
+                               "Pads with Reverse, pads in the other modes and instruments also stay in memory."));
     connect (longFiles, &QComboBox::activated, this, [this] (int i)
     {
         QSettings().setValue ("audio/diskStream", i == 1);
@@ -151,7 +152,7 @@ void SettingsDialog::refreshDisk()
     const auto& d = engine.diskState();
     QStringList text;
     if (! streamFromDisk())
-        text << tr ("Every audio block is read whole. Uses more memory, safest on stage.");
+        text << tr ("Every audio file is read whole. Uses more memory, safest on stage.");
     else
     {
         text << (d.files > 0 ? tr ("%n file(s) read from disk, %1 MB of memory saved.", "", d.files).arg (d.savedMB, 0, 'f', 0)

@@ -284,6 +284,15 @@ public:
     {
         if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return;
         const size_t i = (size_t) (tag * 16 + pad - 1);
+        sources[i] = {};
+        diskSize[i] = 0;                             // D2
+        if (disk != nullptr)
+            disk->set (kDiskSlot + (int) i, sample != nullptr ? sample->disk : nullptr);
+        if (sample != nullptr && sample->disk != nullptr)
+        {
+            diskRate[i] = sample->rate;
+            diskSize[i] = sample->size();
+        }
         std::unique_ptr<Sample> back;
         if (sample != nullptr && reverse[i])
             back = turned (*sample);
@@ -309,8 +318,23 @@ public:
             sum += bytesOf (r.first);
         return sum;
     }
+    // D2 (27/12) : un long fichier en mode Audio ou Audio SP est lu depuis le disque (meme reglage que Multi Audio)
+    static constexpr int kDiskSlot = 1000;           // ses emplacements dans la tache du disque : 1000 + son
+    DiskReader* disk = nullptr;
+    struct Source { juce::String path; int root = 60; double maxSeconds = 30; bool compressed = false; };
+    std::array<Source, 256> sources;                 // fil principal : d'ou vient chaque sample (pour le relire)
+    // Le debut de chaque long fichier reste pret : un pad peut etre frappe a tout moment
+    template <typename Give>
+    void diskStarts (const Give& give) const
+    {
+        for (int i = 0; i < 256; ++i)
+            if (const int size = diskSize[(size_t) i].load(); size > 2)
+                give (kDiskSlot + i, (double) std::clamp (loops[(size_t) i].start.load(), 0.0f, 1.0f) * (size - 2) / diskRate[(size_t) i].load());
+    }
     juce::uint32 keepMs = 3000;                      // attente avant de liberer (les tests la raccourcissent)
 private:
+    std::array<std::atomic<int>, 256> diskSize {};    // D2 (0 : en memoire)
+    std::array<std::atomic<double>, 256> diskRate {};
     std::array<std::atomic<const Sample*>, 256> slots {}, backwards {};
     std::array<std::atomic<bool>, 256> reverse {}, audioMode {}, muted {};
     static std::unique_ptr<Sample> turned (const Sample& s)   // copie a l'envers (Reverse)
@@ -604,12 +628,20 @@ struct Voice
     double sustainGain = 1;                  // tenue longue : descend lentement (comme une corde)
     double drumRatio = 1;                    // batterie de synthese : 1 = do 4 (hauteur d'origine)
     double loopStart = 0, loopEnd = 0, xfade = 0;   // en echantillons du fichier
+    // D2 : long fichier lu depuis le disque : le passage de ce bloc de calcul (nullptr : pas la a temps, silence)
+    const float* part[2] { nullptr, nullptr };
+    int partBase = 0;
+    float partGain = 1, partStep = 0;
+    DiskFile::Fade partFade;
     double regionEnd = 0;                    // zone Start -> End de l'editeur : fin de lecture (29/11)
 
     void start (const PadEvent& e, const Sample* smp = nullptr, double sr = 48000, LoopInfo loop = {},
                 bool audio = false)
     {
+        audio = audio || (smp != nullptr && smp->disk != nullptr);   // D2 : ce fichier-la ne sait que se lire du debut a la fin
         audioMode = audio;
+        part[0] = part[1] = nullptr;
+        partFade = {};
         note = e.note >= 0 ? e.note : defaultNote (e.pad);
         pad = e.pad; tag = e.tag; active = true; phase = 0; time = 0; fade = 1; fadeStep = 0;
         sample = smp;
@@ -620,10 +652,10 @@ struct Voice
         // Zone Start -> End (editeur de sample) : la lecture part de Start et s'arrete a End,
         // dans tous les modes ; en boucle, elle boucle entre les deux
         pos = 0;
-        regionEnd = smp ? smp->data.getNumSamples() - 1 : 0;
+        regionEnd = smp ? smp->size() - 1 : 0;
         if (smp && loop.zone)
         {
-            const double last = smp->data.getNumSamples() - 2;
+            const double last = smp->size() - 2;
             const double a = juce::jlimit (0.0, last, (double) loop.start * last);
             const double b = juce::jlimit (0.0, last + 1, (double) loop.end * (last + 1));
             if (b - a >= 0.005 * smp->rate)
@@ -693,17 +725,19 @@ struct Voice
         if (sample != nullptr)
         {   // sample : lecture avec interpolation, la voix s'arrete a la fin du fichier
             const auto& data = sample->data;
-            auto readAt = [&data] (double p)
+            const bool streamed = sample->disk != nullptr;   // D2
+            const int size = sample->size(), channels = streamed ? sample->disk->channels : data.getNumChannels();
+            auto readAt = [&] (double p)
             {
-                const int i0 = (int) p;
-                const float frac = (float) (p - i0);
+                const int whole = (int) p, i0 = streamed ? whole - partBase : whole;
+                const float frac = (float) (p - whole);
                 float v = 0;
-                for (int ch = 0; ch < data.getNumChannels(); ++ch)
+                for (int ch = 0; ch < channels; ++ch)
                 {
-                    const float* d = data.getReadPointer (ch);
+                    const float* d = streamed ? part[ch] : data.getReadPointer (ch);
                     v += d[i0] + (d[i0 + 1] - d[i0]) * frac;
                 }
-                return v / (float) data.getNumChannels();
+                return v / (float) channels;
             };
             if (looping)
             {
@@ -732,14 +766,20 @@ struct Voice
             }
             else
             {
-                if ((int) pos + 1 >= data.getNumSamples() || pos >= regionEnd)
+                if ((int) pos + 1 >= size || pos >= regionEnd)
                 {
                     active = false;
                     return 0;
                 }
-                s = readAt (pos);
+                if (! streamed)
+                    s = readAt (pos);
+                else if (part[0] != nullptr)
+                {
+                    s = readAt (pos) * partGain;
+                    partGain += partStep;
+                }
                 // fin du fichier (ou de la zone) : fondu de 5 ms (un son coupe net fait un petit clic)
-                const double left = (std::min ((double) data.getNumSamples() - 1, regionEnd) - pos) / sample->rate / step;
+                const double left = (std::min ((double) size - 1, regionEnd) - pos) / sample->rate / step;
                 if (left < 0.005)
                     s *= (float) std::max (0.0, left / 0.005);
                 pos += step;
@@ -838,7 +878,7 @@ public:
     {
         if (slot < 0 || slot >= kClips) return "emplacement hors limites";
         bool compressed = false;
-        auto sample = openFromDisk (formats, path, compressed);
+        auto sample = openFromDisk (formats, path, kMaxSeconds, compressed);
         if (sample == nullptr)
             sample = loadSample (formats, path, 60, kMaxSeconds);
         if (sample == nullptr) return "fichier illisible";
@@ -881,13 +921,12 @@ public:
                        retired.end());
     }
 
-private:
-    std::unique_ptr<Sample> openFromDisk (juce::AudioFormatManager& formats, const juce::String& path, bool& compressed) const
+    std::unique_ptr<Sample> openFromDisk (juce::AudioFormatManager& formats, const juce::String& path, double maxSeconds, bool& compressed) const   // (D2 : aussi pour les pads)
     {
         if (! fromDisk) return nullptr;
         std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (juce::File (path)));
         if (reader == nullptr || reader->lengthInSamples <= 0) return nullptr;
-        const int length = (int) std::min<juce::int64> (reader->lengthInSamples, (juce::int64) (reader->sampleRate * kMaxSeconds));
+        const int length = (int) std::min<juce::int64> (reader->lengthInSamples, (juce::int64) (reader->sampleRate * maxSeconds));
         if ((double) length * std::min (2u, reader->numChannels) * sizeof (float) <= overBytes) return nullptr;
         if (! DiskFile::canStream (*reader))
         {
@@ -899,6 +938,7 @@ private:
         sample->disk = std::make_shared<DiskFile> (std::move (reader), juce::File (path), length, kWaveRate);
         return sample;
     }
+private:
     std::array<bool, kClips> heavy {};
     void retire (int slot)
     {
@@ -971,6 +1011,8 @@ public:
         for (auto& b : multiBus)                      // V6b : bus des pistes de l'onglet Multi
             b.setSize (2, busCapacity, false, true, false);
         diskPart.setSize (2, busCapacity * 5 + 8, false, true, false);   // D1 : un fichier a 192 kHz sur une carte a 44,1
+        for (auto& p : voicePart)                     // D2 : jusqu'a deux octaves plus haut
+            p.setSize (2, busCapacity * 9 + 8, false, true, false);
         for (auto& b : fxBus)                         // BUS1
             b.setSize (2, busCapacity, false, true, false);
         for (auto& b : directBus)                     // E3
@@ -1007,6 +1049,7 @@ public:
                 places = cues;
             }
             timeline.upcoming (places, DiskFile::kAhead, [&out] (int slot, double at, double due) { out.push_back ({ slot, at, due }); });
+            bank.diskStarts ([&out] (int slot, double at) { out.push_back ({ slot, at, 0.0 }); });   // D2 : les pads
         };
     }
     void setCues (std::vector<double> places)        // D1 : ou Play partirait, et ou la boucle revient : le disque les prepare
@@ -1177,6 +1220,19 @@ public:
             lastWaitMs.store (waited);
             hits.fetch_add (1);
         }
+        for (size_t k = 0; k < voices.size(); ++k)   // D2 : pads en Audio / Audio SP lus depuis le disque : leur passage de ce bloc
+            if (auto& v = voices[k]; v.active && v.sample != nullptr && v.sample->disk != nullptr)
+            {
+                v.part[0] = v.part[1] = nullptr;
+                auto& buffer = voicePart[k];
+                const double last = std::min ((double) v.sample->size() - 1, v.regionEnd);
+                if (fromDisk (*v.sample->disk, (int) k % DiskFile::kTracks, v.partFade, buffer, v.pos, v.step, 0, last, numSamples, v.partBase, v.partGain, v.partStep))
+                {
+                    v.part[0] = buffer.getReadPointer (0);
+                    v.part[1] = buffer.getReadPointer (1);
+                    v.partGain += v.partStep;
+                }
+            }
         ExportSet* const ex = exportSet.load (std::memory_order_acquire);   // V6j : export en cours ?
         // V5f : les sons en Audio SP qui arrivent au bout du fichier (l'appli eteint leur pad)
         std::array<int, 48> watchAudio {};
@@ -1536,7 +1592,7 @@ public:
                 const double last = std::min ((double) c.smp->size() - 2, c.last);   // V6e : fin gardee
                 int base = 0;                            // D1 : premiere image de `data`
                 float late = 1, lateStep = 0;            // D1 : fondu si le disque est en retard
-                if (c.smp->disk && ! fromDisk (*c.smp->disk, c.track, c.pos, c.step, c.first, last, numSamples, base, late, lateStep))
+                if (c.smp->disk && ! fromDisk (*c.smp->disk, c.track, c.smp->disk->fades[(size_t) c.track], diskPart, c.pos, c.step, c.first, last, numSamples, base, late, lateStep))
                     continue;
                 const float* d0 = data.getReadPointer (0);
                 const float* d1 = data.getReadPointer (data.getNumChannels() > 1 ? 1 : 0);
@@ -1841,6 +1897,7 @@ private:
     std::array<juce::AudioBuffer<float>, kMultiTracks> multiBus;   // V6b : un bus par piste du Multi
     std::mutex cueLock;                                  // D1 (jamais pris par le fil audio)
     std::vector<double> cues { 0.0 };
+    std::array<juce::AudioBuffer<float>, 48> voicePart;  // D2 : pareil pour les pads, un par voix
     juce::AudioBuffer<float> diskPart;                   // le passage du fichier pour ce bloc de calcul
     const ClipBank* clipBank = nullptr;                  // blocs charges (pose au demarrage)
     ClipTimeline timeline;                               // T2 : ou en sont les blocs du Multi
@@ -1875,16 +1932,15 @@ private:
     std::array<juce::AudioBuffer<float>, kPairs> directBus;   // une paire de sorties (la 1re, le Main, ne sert pas)
     juce::AudioBuffer<float> masterBus, postBus;          // master (avant / apres ses effets : metronome)
     juce::AudioBuffer<float> exportMix, exportSilence;    // V6j : sortie a ecrire ; piste muette
-    // D1, fil audio : met dans diskPart les images de ce bloc de calcul. Faux : rien a jouer (pas commence, ou le disque est en retard).
+    // D1, fil audio : met dans `part` les images de ce bloc de calcul. Faux : rien a jouer (pas commence, ou le disque est en retard).
     // Si le bloc suivant n'est pas encore la, celui-ci s'eteint en fondu ; quand il revient, il remonte.
-    bool fromDisk (DiskFile& f, int track, double pos, double step, double first, double last, int numSamples, int& base, float& gain, float& gainStep)
+    bool fromDisk (DiskFile& f, int track, DiskFile::Fade& fade, juce::AudioBuffer<float>& part, double pos, double step, double first, double last, int numSamples, int& base, float& gain, float& gainStep)
     {
         const int a = (int) std::max (0.0, std::max (pos, first)), b = (int) std::min (pos + step * (numSamples - 1), last) + 2, n = b - a;
         if (n <= 0 || pos > last || pos + step * numSamples < first) return false;
         const auto now = callbacks.load (std::memory_order_relaxed) + 1;
-        f.reading (track, a);
-        auto& fade = f.fades[(size_t) track];
-        const bool here = n <= diskPart.getNumSamples() && f.copy (a, n, diskPart.getWritePointer (0), diskPart.getWritePointer (1));
+        f.reading (track, a, (float) (step * sampleRate / f.rate));
+        const bool here = n <= part.getNumSamples() && f.copy (a, n, part.getWritePointer (0), part.getWritePointer (1));
         const float to = here && f.ready (b, std::min (b + n, (int) last + 2)) ? 1.0f : 0.0f;
         if (fade.block != now)                       // (deux passages du meme fichier au meme moment : le meme depart)
         {
@@ -2741,6 +2797,29 @@ int main (int argc, char* argv[])
     std::optional<std::pair<int, std::vector<juce::String>>> pendingExport;   // demande en attente
     double pluginRate = 0;
     juce::String diskSaid = "0 0 0  ";                 // D1
+    // D2 : un sample de pad, en memoire ou depuis le disque (long fichier en mode Audio ou Audio SP, WAV ou AIFF, pas a l'envers)
+    bank.disk = &clips.disk;
+    const auto loadPad = [&] (const SampleRequest& r, bool inMemory = false)
+    {
+        if (r.tag < 0 || r.tag > 15 || r.pad < 1 || r.pad > 16) return false;
+        bool compressed = false;
+        std::unique_ptr<Sample> sample;
+        if (r.maxSeconds > 30 && ! inMemory && ! bank.reversed (r.tag, r.pad))
+            sample = clips.openFromDisk (formats, r.path, r.maxSeconds, compressed);
+        if (sample == nullptr)
+            sample = loadSample (formats, r.path, r.root, r.maxSeconds);
+        if (sample == nullptr) return false;
+        sample->root = r.root;
+        bank.set (r.tag, r.pad, std::move (sample));
+        bank.sources[(size_t) (r.tag * 16 + r.pad - 1)] = { r.path, r.root, r.maxSeconds, compressed };
+        return true;
+    };
+    const auto sourceOf = [&] (int tag, int pad) -> SampleRequest
+    {
+        if (tag < 0 || tag > 15 || pad < 1 || pad > 16) return {};
+        const auto& s = bank.sources[(size_t) (tag * 16 + pad - 1)];
+        return { tag, pad, s.root, s.path, s.maxSeconds };
+    };
     bool metersWereOn = false, soundMetersWereOn = false, multiMetersWereOn = false, busMetersWereOn = false;
     while (gRunning.load())
     {
@@ -2939,8 +3018,7 @@ int main (int argc, char* argv[])
                 continue;
             }
             bank.setZones (r.tag, r.pad, nullptr);           // un simple sample remplace l'instrument
-            auto sample = loadSample (formats, r.path, r.root, r.maxSeconds);
-            if (sample == nullptr)
+            if (! loadPad (r))
             {
                 std::printf ("Sample illisible : %s\n", r.path.toRawUTF8());
                 juce::OSCMessage bad ("/fuzzy/proto/sample/error");
@@ -2948,7 +3026,6 @@ int main (int argc, char* argv[])
                 sendUi (bad);
                 continue;
             }
-            bank.set (r.tag, r.pad, std::move (sample));
         }
         for (int i = 0; i < 256; ++i)                    // V5f : Audio SP arrive au bout du fichier
             if (engine.audioEnded[(size_t) i].exchange (false))
@@ -3165,7 +3242,16 @@ int main (int argc, char* argv[])
         for (const auto& r : loopReqs)
             bank.setLoop (r.tag, r.pad, r.loop);
         for (const auto& r : reverseReqs)
+        {
+            const Sample* now = bank.get (r.tag, r.pad);
+            const bool again = now != nullptr && (now->disk != nullptr) == r.on && bank.reversed (r.tag, r.pad) != r.on;   // D2 : a l'envers : en memoire
+            if (again && r.on)
+                loadPad (sourceOf (r.tag, r.pad), true);
             bank.setReverse (r.tag, r.pad, r.on);
+            if (again && ! r.on && clips.fromDisk && sourceOf (r.tag, r.pad).maxSeconds > 30
+                && (double) now->size() * now->data.getNumChannels() * sizeof (float) > clips.overBytes)
+                loadPad (sourceOf (r.tag, r.pad));
+        }
         for (const auto& r : audioModeReqs)               // V5f : modes Audio et Audio SP
             bank.setAudio (r.tag, r.pad, r.on);
         for (const auto& r : muteReqs)                    // V5i : Mute / Solo pendant la lecture
@@ -3176,6 +3262,12 @@ int main (int argc, char* argv[])
             for (const auto& [slot, path] : clips.setDisk (diskReq->first, diskReq->second))
                 again.push_back ({ slot, path });
             clipReqs.insert (clipReqs.begin(), again.begin(), again.end());
+            for (int i = 0; i < 256; ++i)                // D2 : les pads aussi
+                if (const Sample* s = bank.get (i / 16, i % 16 + 1))
+                    if (const auto from = sourceOf (i / 16, i % 16 + 1); from.path.isNotEmpty() && from.maxSeconds > 30 && ! bank.reversed (i / 16, i % 16 + 1)
+                        && (s->disk != nullptr) != clips.fromDisk
+                        && (s->disk != nullptr || (double) s->size() * s->data.getNumChannels() * sizeof (float) > clips.overBytes))
+                        loadPad (from);
         }
         for (const auto& r : clipReqs)                   // V6a : blocs de l'onglet Multi
         {
@@ -3223,7 +3315,7 @@ int main (int argc, char* argv[])
                 sendUi (reply);
                 continue;
             }
-            reply.addFloat32 ((float) (smp->data.getNumSamples() / smp->rate));
+            reply.addFloat32 ((float) (smp->size() / smp->rate));
             for (const float p : samplePeaks (*smp, 256))
                 reply.addFloat32 (p);
             sendUi (reply);
@@ -3284,7 +3376,11 @@ int main (int argc, char* argv[])
                 md.addFloat32 ((float) std::round (t.saved / (1024 * 1024)));
                 md.addInt32 (t.lateMs);
                 md.addString (t.lost.joinIntoString ("\n"));
-                md.addString (clips.compressedInMemory().joinIntoString ("\n"));
+                auto packed = clips.compressedInMemory();
+                for (const auto& s : bank.sources)   // D2
+                    if (s.compressed)
+                        packed.addIfNotAlreadyThere (juce::File (s.path).getFileName());
+                md.addString (packed.joinIntoString ("\n"));
                 const juce::String now = juce::String (t.files) + " " + juce::String ((int) md[1].getFloat32() / 8) + " " + juce::String (t.lateMs) + " " + md[3].getString() + " " + md[4].getString();
                 if (now != std::exchange (diskSaid, now))
                     sendUi (md);

@@ -86,6 +86,8 @@ FT_TEST_MAIN ("d1_test", {
     box->setCurrentIndex (1);
     emit box->activated (1);
 
+    ft::check (box->toolTip().contains ("pads in Audio or Audio SP mode") && box->toolTip().contains ("Pads with Reverse"), "D2 : l'info-bulle parle des pads");
+
     ft::section ("5. En haut : Disk, DISK LATE, DISK LOST");
     says (3, 412, 0, "", "");
     ft::check (w->statsLabel->text().contains ("Disk 3"), "trois fichiers lus depuis le disque");

@@ -216,6 +216,85 @@ int main()
         disk.clips.freeRetired();
     }
     check (true, "30 remplacements et sauts : pas de plantage");
+    std::puts ("-- D2 : pads en modes Audio et Audio SP");
+    {
+        Bench inMem, onDisk;
+        onDisk.bank.disk = &onDisk.clips.disk;
+        onDisk.clips.setDisk (true, 8);
+        const auto put = [&] (Bench& b, int pad, const juce::File& f, bool stream)
+        {
+            bool packed = false;
+            auto s = stream ? b.clips.openFromDisk (b.formats, f.getFullPathName(), 600, packed) : nullptr;
+            const bool streamed = s != nullptr;
+            if (s == nullptr) s = loadSample (b.formats, f.getFullPathName(), 60, 600);
+            b.bank.set (0, pad, std::move (s));
+            b.bank.setAudio (0, pad, true);
+            return streamed;
+        };
+        bool ok = true;
+        for (const auto& [pad, f] : std::vector<std::pair<int, juce::File>> { { 1, longFile }, { 2, mono }, { 3, fast } })
+            ok &= ! put (inMem, pad, f, false) & put (onDisk, pad, f, true);
+        check (ok && ! put (onDisk, 4, shortFile, true) && ! put (onDisk, 5, packed, true), "longs WAV et AIFF : disque ; court et FLAC : memoire");
+        for (Bench* b : { &inMem, &onDisk })
+            b->bank.setLoop (0, 1, { false, 0.4f, 0.9f });    // Start et End de l'editeur
+        const auto hit = [&] (int pad, int note, int mode = 0, int gate = 0, int poly = 1)
+        {
+            for (Bench* b : { &inMem, &onDisk })
+            {
+                PadEvent e;
+                e.pad = pad; e.velocity = 110; e.note = note; e.tag = 0; e.mode = mode; e.gateMs = gate; e.poly = poly;
+                e.ticks = juce::Time::getHighResolutionTicks();
+                b->q.push (e);
+            }
+        };
+        const auto run = [&] (int blocks, int pause = 100) { inMem.run (blocks); onDisk.run (blocks, pause); };
+        wait (400);
+        hit (1, 60);
+        run (1200);
+        check (onDisk.late() == 0 && loud (inMem.L, 0, inMem.L.size()) > 0.1f && apart (inMem.L, onDisk.L) == 0 && apart (inMem.R, onDisk.R) == 0, "frappe : part tout de suite, a Start ; identique a l'image pres (" + juce::String (apart (inMem.L, onDisk.L), 8) + ", retard " + juce::String (onDisk.late()) + ")");
+        hit (1, 72);
+        run (900, 300);
+        hit (2, 55, 1, 700);
+        hit (3, 65, 1, -1, 3);
+        run (900, 300);
+        hit (3, 60, 1, -1, 3);
+        run (900, 300);
+        check (onDisk.late() == 0 && apart (inMem.L, onDisk.L) == 0, "refrappe, autres hauteurs, plusieurs pads a la fois, note relachee : identique (" + juce::String (apart (inMem.L, onDisk.L), 8) + ")");
+        for (Bench* b : { &inMem, &onDisk }) { for (auto& v : b->eng.voices) v.active = false; b->run (4); b->clear(); }
+        wait (300);
+        hit (2, 84);                                        // deux octaves plus haut
+        run (700, 2000);
+        check (onDisk.late() == 0 && apart (inMem.L, onDisk.L) == 0, "deux octaves plus haut : identique (retard " + juce::String (onDisk.late()) + " ms)");
+        for (Bench* b : { &inMem, &onDisk }) { for (auto& v : b->eng.voices) v.active = false; b->run (4); b->clear(); b->bank.setLoop (0, 2, { false, 0.98f, 1.0f }); }
+        wait (300);
+        hit (2, 60, 1, -1);
+        run (600, 200);
+        check (apart (inMem.L, onDisk.L) == 0 && onDisk.eng.audioEnded[1].load() && ! onDisk.eng.voices[0].active, "fin du fichier : meme fondu, et l'appli est prevenue (Audio SP)");
+        const auto* s = onDisk.bank.get (0, 1);
+        check (s->disk->bytesHeld() < 7e6 && onDisk.bank.bytesInUse() < 0.6 * inMem.bank.bytesInUse(), "memoire du pad : " + juce::String (s->disk->bytesHeld() / 1e6, 1) + " Mo au lieu de " + juce::String (s->disk->bytesWhole() / 1e6, 0));
+        PadEvent e; e.pad = 1; e.velocity = 100; e.note = 60; e.tag = 0; e.mode = 1; e.gateMs = 4000;
+        onDisk.bank.setAudio (0, 1, false);                 // le mode vient de changer, le fichier pas encore : pas de boucle inventee
+        onDisk.bank.setLoop (0, 1, { true, 0.1f, 0.2f });
+        wait (200);
+        onDisk.clear();
+        onDisk.q.push (e);
+        onDisk.run (300, 200);
+        check (loud (onDisk.L, 0, onDisk.L.size()) > 0.05f && ! onDisk.eng.voices[0].looping, "mode change a l'instant : il se lit tout droit, sans plantage");
+        onDisk.bank.keepMs = 50;
+        juce::Random dice (3);
+        for (int k = 0; k < 60; ++k)
+        {
+            const int pad = 1 + dice.nextInt (3);
+            hit (pad, 48 + dice.nextInt (36), dice.nextInt (2), dice.nextBool() ? -1 : 300, 3);
+            if (dice.nextInt (3) == 0)
+                put (onDisk, pad, dice.nextBool() ? longFile : mono, dice.nextInt (4) > 0);
+            if (dice.nextInt (6) == 0)
+                onDisk.bank.set (0, pad, nullptr);
+            onDisk.run (20, 100);
+            onDisk.bank.freeRetired ([&] (const Sample* x) { return onDisk.eng.uses (x); });
+        }
+        check (true, "60 frappes et fichiers remplaces au hasard : pas de plantage");
+    }
     folder().deleteRecursively();
     std::printf ("\ndisk_stream_tests : %d controles, %d echec(s)\n", count, bad);
     return bad == 0 ? 0 : 1;

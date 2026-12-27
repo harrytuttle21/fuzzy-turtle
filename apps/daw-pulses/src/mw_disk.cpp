@@ -38,7 +38,7 @@ void MainWindow::connectDisk()
         if (! d.lost.isEmpty())
         {
             toast ("DISK LOST");
-            statusBar()->showMessage (tr ("Audio file not found, its track is silent (disk unplugged?): %1").arg (d.lost.join (", ")), 8000);
+            statusBar()->showMessage (tr ("Audio file not found, its track or pad is silent (disk unplugged?): %1").arg (d.lost.join (", ")), 8000);
         }
         refreshStats();
     });

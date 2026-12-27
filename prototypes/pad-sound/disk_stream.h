@@ -127,8 +127,11 @@ public:
         }
         return true;
     }
-    void reading (int track, int frame)              // ou en est cette piste : la tache du disque garde de l'avance dessus
+    // Ou en est cette piste (ou cette voix), et a quelle vitesse (images du fichier par image du fichier a sa hauteur : 2 = une octave
+    // plus haut) : la tache du disque garde de l'avance dessus
+    void reading (int track, int frame, float speed = 1)
     {
+        heads[(size_t) track].speed.store (speed, std::memory_order_relaxed);
         heads[(size_t) track].frame.store (frame, std::memory_order_relaxed);
         heads[(size_t) track].count.fetch_add (1, std::memory_order_release);
     }
@@ -152,9 +155,10 @@ public:
             if (h.seen == 0 || now - h.when > 500)
                 continue;
             const int c = h.frame.load (std::memory_order_relaxed) / kChunk;
-            for (int k = 0; k * each < kAhead; ++k)
+            const double pace = each / std::max (0.1f, h.speed.load (std::memory_order_relaxed));   // D2 : un pad joue plus haut lit plus vite
+            for (int k = 0; k * pace < kAhead && k < kMaxEntries - 8; ++k)
                 if (c + k < chunks)
-                    out.push_back ({ c + k, k * each });
+                    out.push_back ({ c + k, k * pace });
         }
     }
     void wantAt (double seconds, double due, std::vector<Want>& out) const   // le debut d'un passage : 1 seconde
@@ -212,6 +216,7 @@ private:
     struct Head
     {
         std::atomic<int> frame { 0 };
+        std::atomic<float> speed { 1 };
         std::atomic<unsigned> count { 0 };
         unsigned seen = 0;                           // tache du disque
         juce::uint32 when = 0;
@@ -274,14 +279,15 @@ public:
 
     void set (int slot, std::shared_ptr<DiskFile> f)
     {
+        const bool any = f != nullptr;
         {
             const std::lock_guard<std::mutex> g (lock);
-            if (f != nullptr)
+            if (any)
                 files[slot] = std::move (f);
             else
                 files.erase (slot);
         }
-        if (! isThreadRunning())
+        if (any && ! isThreadRunning())
             startThread (juce::Thread::Priority::high);
         notify();
     }
