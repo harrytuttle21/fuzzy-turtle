@@ -18,6 +18,7 @@ class PatternView : public QWidget
 public:
     PatternView (const seq::Sequencer& sequencer, const session::State& state, QWidget* parent = nullptr);
 
+    void setTrackNames (const QStringList& n, const QStringList& t) { names = n; tips = t; update(); }   // TP1 : noms des 16 sons, ou roles
     void setPlayRow (int row) { playRow = row; update(); }
     void setPlaying (bool p) { playing = p; update(); }
     void setFollow (bool on);                        // A1 : Follow Off : la page ne suit plus la lecture
@@ -45,6 +46,7 @@ signals:
     void cellDoubleClicked (int row, int track);      // double-clic : options de la note
 
 protected:
+    bool event (QEvent*) override;                   // TP1 : info-bulle : le nom entier
     void paintEvent (QPaintEvent*) override;
     void mousePressEvent (QMouseEvent*) override;
     void wheelEvent (QWheelEvent*) override;
@@ -58,6 +60,7 @@ protected:
     void mouseDoubleClickEvent (QMouseEvent*) override;
 
 private:
+    QStringList names, tips;
     static constexpr int kMaxVisible = 16;           // lignes visibles au plus
     static constexpr int kMinRowPx = 16;             // hauteur mini d'une ligne
     int visibleRows() const;                         // selon la hauteur de la vue

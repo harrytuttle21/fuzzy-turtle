@@ -29,7 +29,7 @@ public:
     bool editMode() const { return editOn; }         // lot 4
     void setFollow (bool on) { follow = on; update(); }
     void setTyping (const QString& digits) { typed = digits; update(); }   // chiffres en cours de saisie
-    void setTrackNames (const QStringList& n) { names = n; update(); }
+    void setTrackNames (const QStringList& n, const QStringList& t = {}) { names = n; tips = t; update(); }
     void setSingleTrack (bool on) { single = on; update(); }   // la piste du son choisi seule (Piano Roll)
     bool singleTrack() const { return single; }
 
@@ -78,7 +78,7 @@ private:
     bool playing = false, editOn = true, follow = true;
     int firstTrack = 0;                               // defilement horizontal
     QString typed;
-    QStringList names;
+    QStringList names, tips;                         // TP1 : tips = le nom entier, en info-bulle
     bool single = false;
     int soundTrack() const { return std::clamp (state.sound - 1, 0, seq::kTracks - 1); }                                // noms des 16 sons (en-tete)
     // Cadre de selection a la souris

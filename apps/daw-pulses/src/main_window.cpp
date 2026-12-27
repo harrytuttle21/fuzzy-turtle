@@ -169,15 +169,19 @@ void MainWindow::buildLayout()
     oldKeys->hide();
     // Vue par defaut : en haut, Pattern / Piano Roll / Mixer en onglets sur toute la largeur ;
     // en bas, Groups | Keyboard | Pads cote a cote
-    patternDock = makeDock (tr ("Patterns"), "patternDock", buildLeftPanel());
+    // TP1 (27/12, choix 3a) : une seule vue : l'onglet Tracker, avec un bouton Tracker | Pattern (avant : deux onglets)
+    trackerPages = new QStackedWidget;
+    QWidget* patternPage = buildLeftPanel();         // d'abord : le Tracker utilise son curseur
+    trackerPages->addWidget (buildTracker());
+    trackerPages->addWidget (patternPage);
     mixerDock = makeDock (tr ("Mixer"), "mixerDock", buildMixer());
-    trackerDock = makeDock (tr ("Tracker"), "trackerDock", buildTracker());   // avant le Piano Roll (Edit / Step partages)
+    trackerDock = makeDock (tr ("Tracker"), "trackerDock", trackerPages);   // avant le Piano Roll (Edit / Step partages)
     rollDock = makeDock (tr ("Piano Roll"), "pianoRollDock", buildPianoRoll());
     addDockWidget (Qt::TopDockWidgetArea, rollDock);
     drumsDock = makeDock (tr ("Drums"), "drumsDock", buildDrums());   // Drums 1 : la boite a rythmes, apres le Piano Roll
     tabifyDockWidget (rollDock, drumsDock);
-    tabifyDockWidget (drumsDock, patternDock);      // V6s2 : onglets : Piano Roll, (Drums), Pattern, Tracker, Mixer
-    tabifyDockWidget (patternDock, trackerDock);
+    tabifyDockWidget (drumsDock, trackerDock);      // V6s2 : onglets : Piano Roll, (Drums), Tracker, Mixer
+    setTrackerPage (QSettings().value ("tracker/page", "tracker").toString() == "pattern" ? 1 : 0);
     tabifyDockWidget (trackerDock, mixerDock);
     soundMixDock = makeDock (tr ("Mix Sounds"), "soundMixerDock", buildSoundMixer());
     tabifyDockWidget (mixerDock, soundMixDock);     // onglet Sounds (mixeur des sons), apres le Mixer
@@ -190,7 +194,7 @@ void MainWindow::buildLayout()
     tabifyDockWidget (songDock, multiDock);         // onglet Multi, apres Songs
     // Les grandes vues dans une zone qui defile si le panneau est trop petit : n'importe quel onglet
     // peut aller dans la barre du bas (ou du haut) sans que Qt le refuse pour sa taille minimale
-    for (auto* d : { patternDock, rollDock, drumsDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
+    for (auto* d : { rollDock, drumsDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
     {
         auto* area = new QScrollArea;
         area->setFrameShape (QFrame::NoFrame);
@@ -308,7 +312,7 @@ void MainWindow::buildLayout()
     addDockWidget (Qt::LeftDockWidgetArea, groupColDock);
     splitDockWidget (groupColDock, patternSelDock, Qt::Vertical);
     // Vue de devant : Mixer = colonne et cases cachees ; Scenes / Song = groupes caches (deja en lignes)
-    for (auto* d : { patternDock, rollDock, drumsDock, trackerDock, mixerDock, sceneDock, songDock, multiDock })
+    for (auto* d : { rollDock, drumsDock, trackerDock, mixerDock, sceneDock, songDock, multiDock })
         connect (d, &QDockWidget::visibilityChanged, this, [this, d] (bool shown)
         {
             d->setProperty ("front", shown);
@@ -458,7 +462,7 @@ void MainWindow::buildMenus()
     initialLayout = [this]
     {
         resizeDocks ({ groupsDock, keysTabDock, padsDock }, { width() * 25 / 100, width() * 50 / 100, width() * 25 / 100 }, Qt::Horizontal);
-        resizeDocks ({ patternDock, padsDock }, { height() * 57 / 100, height() * 43 / 100 }, Qt::Vertical);   // vue d'usine (mesuree sur la capture de reference)
+        resizeDocks ({ trackerDock, padsDock }, { height() * 57 / 100, height() * 43 / 100 }, Qt::Vertical);   // vue d'usine (mesuree sur la capture de reference)
         resizeDocks ({ groupColDock, patternSelDock }, { height() * 60 / 100, height() * 40 / 100 }, Qt::Vertical);
         resizeDocks ({ keysTabDock, padsDock }, { width() * 66 / 100, width() * 34 / 100 }, Qt::Horizontal);
         for (auto* d : { groupColDock, patternSelDock })
@@ -1121,6 +1125,7 @@ QWidget* MainWindow::buildLeftPanel()
     panel->setObjectName ("panel");
     auto* col = new QVBoxLayout (panel);
     auto* head = new QHBoxLayout;
+    head->addWidget (makeTrackerSwitch());           // TP1
 
     // Commandes du pattern
     auto* patternTools = new QWidget;
@@ -1268,7 +1273,9 @@ void MainWindow::showLeftTab (int index)
     // 0 = Mixer, 1 = Pattern : le panneau s'affiche et passe devant
     QDockWidget* dock = index == 0 ? mixerDock : index == 2 ? rollDock : index == 3 ? keysTabDock
                       : index == 4 ? soundDock : index == 5 ? trackerDock : index == 6 ? sceneDock
-                      : index == 7 ? songDock : index == 8 ? drumsDock : patternDock;   // 8 : Drums (Drums 1)
+                      : index == 7 ? songDock : index == 8 ? drumsDock : trackerDock;   // 8 : Drums (Drums 1)
+    if (dock == trackerDock)                         // TP1 : 1 = Pattern, 5 = Tracker : la meme place
+        setTrackerPage (index == 5 ? 0 : 1);
     dock->show();
     dock->raise();
     QTimer::singleShot (0, this, [this] { refreshMaschine(); });
@@ -1309,7 +1316,7 @@ void MainWindow::placeTracker()
     // Ordre des onglets du haut (V6s2) : Piano Roll, Pattern, Tracker, Mixer.
     if (! trackerDock->isVisible() && ! trackerDock->isFloating())
     {
-        moveTab (patternDock, trackerDock);
+        moveTab (rollDock, trackerDock);
     }
     if (! sceneDock->isVisible() && ! sceneDock->isFloating())   // disposition d'avant l'onglet Scenes
     {
@@ -1324,10 +1331,10 @@ void MainWindow::placeTracker()
         QStringList titles;
         for (int k = 0; k < bar->count(); ++k)
             titles << bar->tabText (k);
-        if (! titles.contains (patternDock->windowTitle()) || ! titles.contains (trackerDock->windowTitle())
+        if (! titles.contains (trackerDock->windowTitle())
             || ! titles.contains (rollDock->windowTitle()) || ! titles.contains (mixerDock->windowTitle()))
             continue;
-        const int roll = (int) titles.indexOf (rollDock->windowTitle()), pat = (int) titles.indexOf (patternDock->windowTitle()),
+        const int roll = (int) titles.indexOf (rollDock->windowTitle()),
                   trk = (int) titles.indexOf (trackerDock->windowTitle()), mix = (int) titles.indexOf (mixerDock->windowTitle()),
                   drm = (int) titles.indexOf (drumsDock->windowTitle());
         // Drums 1 : l'onglet Drums juste apres le Piano Roll ; une disposition d'avant ne le connait pas : il y vient
@@ -1339,7 +1346,7 @@ void MainWindow::placeTracker()
                 drumsElsewhere = drumsElsewhere || other->tabText (k) == drumsDock->windowTitle();
         const bool drumsOk = drumsElsewhere ? true : drm == roll + 1;
         QSettings().setValue ("layout/drumsPlaced", true);
-        if (drumsOk && pat == (drm == roll + 1 ? drm : roll) + 1 && trk == pat + 1 && mix == trk + 1)
+        if (drumsOk && trk == (drm == roll + 1 ? drm : roll) + 1 && mix == trk + 1)
         {
             QSettings().setValue ("layout/rollFirst", true);
             break;                                   // deja dans le bon ordre
@@ -1353,7 +1360,7 @@ void MainWindow::placeTracker()
         std::vector<QDockWidget*> order;
         if (! drumsElsewhere)
             order.push_back (drumsDock);
-        for (auto* d : { patternDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
+        for (auto* d : { trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
             if (d && titles.contains (d->windowTitle()))
                 order.push_back (d);
         for (auto* d : order)
@@ -1365,7 +1372,7 @@ void MainWindow::placeTracker()
             d->show();
             prev = d;
         }
-        for (auto* d : { patternDock, rollDock, drumsDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
+        for (auto* d : { rollDock, drumsDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
             if (d && d->windowTitle() == front)
                 d->raise();
         QSettings().setValue ("layout/rollFirst", true);
@@ -1388,7 +1395,7 @@ void MainWindow::placeTracker()
                 front = bar->tabText (bar->currentIndex());
             // RC4b2 : vues Live et Mix : le Mixer est en bas, a la place du Keyboard : Mix Sounds reste en haut
             // (avant, il le rejoignait en bas a chaque lancement)
-            if (snd >= 0 && mix < 0 && (titles.contains (rollDock->windowTitle()) || titles.contains (patternDock->windowTitle())))
+            if (snd >= 0 && mix < 0 && (titles.contains (rollDock->windowTitle()) || titles.contains (trackerDock->windowTitle())))
                 placed = true;
         }
         if (! placed && (soundMixDock->isVisible() || ! soundMixDock->property ("closedByUser").toBool()))
@@ -1396,7 +1403,7 @@ void MainWindow::placeTracker()
             removeDockWidget (soundMixDock);
             tabifyDockWidget (mixerDock, soundMixDock);
             soundMixDock->show();
-            for (auto* d : { patternDock, rollDock, drumsDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
+            for (auto* d : { rollDock, drumsDock, trackerDock, mixerDock, soundMixDock, sceneDock, songDock, multiDock })
                 if (d->windowTitle() == front)
                     d->raise();
         }
@@ -1405,7 +1412,7 @@ void MainWindow::placeTracker()
 
 bool MainWindow::patternShown() const
 {
-    return patternDock->isVisible() && ! patternView->visibleRegion().isEmpty();
+    return trackerDock->isVisible() && ! patternView->visibleRegion().isEmpty();
 }
 
 QWidget* MainWindow::buildTransportBar()
@@ -2109,15 +2116,7 @@ void MainWindow::refreshAll()
         pads->setPadColors (own);
     }
     pads->setGroup (state.group);
-    if (tracker)                                     // en-tete du Tracker : noms des sons
-    {
-        QStringList names;
-        for (int p = 1; p <= 16; ++p)
-            names << padName (state.group, p);
-        tracker->setTrackNames (names);
-        if (rollTracker)
-            rollTracker->setTrackNames (names);
-    }
+    refreshTrackNames();                             // en-tetes du Tracker et de Pattern
     pads->setSelected (state.sound);
     for (int p = 1; p <= 16; ++p)
     {
@@ -2876,7 +2875,7 @@ void MainWindow::buildViewMenu (QMenu* menu)
     {
         auto* tabs = menu->addMenu (tr ("Go to Tab"));
         const std::vector<std::pair<QDockWidget*, QString>> order {
-            { patternDock, tr ("Patterns") }, { rollDock, tr ("Piano Roll") }, { trackerDock, tr ("Tracker") },
+            { nullptr, tr ("Patterns") }, { rollDock, tr ("Piano Roll") }, { trackerDock, tr ("Tracker") },
             { mixerDock, tr ("Mixer") }, { soundMixDock, tr ("Mix Sounds") }, { sceneDock, tr ("Scenes") },
             { songDock, tr ("Songs") }, { multiDock, tr ("Multi Audio") },
             { drumsDock, tr ("Drums") } };          // Drums 1 : en dernier (Cmd+Option+9) : les autres raccourcis ne bougent pas
@@ -2885,6 +2884,12 @@ void MainWindow::buildViewMenu (QMenu* menu)
             QDockWidget* d = order[k].first;
             auto* a = tabs->addAction (order[k].second, this, [this, d]
             {
+                if (d == nullptr || d == trackerDock)    // TP1 : la meme place, dans sa vue
+                {
+                    showLeftTab (d == nullptr ? 1 : 5);
+                    toast (d == nullptr ? "PATTERN" : "TRACKER");
+                    return;
+                }
                 d->show();
                 d->raise();
                 toast (d->windowTitle().toUpper());

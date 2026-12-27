@@ -2,15 +2,75 @@
 // Partie de MainWindow (etape O3 : main_window.cpp decoupe par themes). Licence : GPLv3.
 #include "main_window_local.h"
 
+#include <QStackedWidget>
+
+// TP1 (27/12) : le bouton a deux positions, a la place du titre : Tracker | Pattern
+QWidget* MainWindow::makeTrackerSwitch()
+{
+    auto* box = new QWidget;
+    auto* row = new QHBoxLayout (box);
+    row->setContentsMargins (0, 0, 0, 0);
+    row->setSpacing (0);
+    for (int page = 0; page < 2; ++page)
+    {
+        auto* b = new QPushButton (page == 0 ? tr ("Tracker") : tr ("Pattern"));
+        b->setCheckable (true);
+        b->setAutoExclusive (true);
+        b->setFocusPolicy (Qt::NoFocus);
+        b->setObjectName (page == 0 ? "pageTracker" : "pagePattern");
+        b->setProperty ("page", page);
+        b->setStyleSheet (page == 0 ? "QPushButton { border-top-right-radius: 0; border-bottom-right-radius: 0; }"
+                                    : "QPushButton { border-top-left-radius: 0; border-bottom-left-radius: 0; border-left: none; }");
+        b->setToolTip (page == 0 ? tr ("Tracker: note, velocity and length of each line, in figures (Cmd+T)")
+                                 : tr ("Pattern: the 16 sounds as a grid, notes to drag (Cmd+P)"));
+        connect (b, &QPushButton::clicked, this, [this, page] { showLeftTab (page == 0 ? 5 : 1); });
+        row->addWidget (b);
+        trackerSwitch << b;
+    }
+    return box;
+}
+
+void MainWindow::setTrackerPage (int page)
+{
+    for (auto* b : trackerSwitch)
+        b->setChecked (b->property ("page").toInt() == page);
+    if (trackerPages->currentIndex() == page)
+        return;
+    trackerPages->setCurrentIndex (page);
+    QSettings().setValue ("tracker/page", page == 1 ? "pattern" : "tracker");
+    typedDigits.clear();
+    if (tracker)
+        tracker->setTyping ({});
+}
+
+void MainWindow::refreshTrackNames()
+{
+    if (! tracker || ! patternView)
+        return;
+    const bool roles = state.groupPads[(size_t) state.group].roles;
+    QStringList names, tips;
+    for (int p = 1; p <= 16; ++p)
+    {
+        const QString sound = padName (state.group, p), role = roles ? drumsRole (p) : QString();
+        const QString name = role.isEmpty() ? sound : role;
+        names << name;
+        tips << QString ("<b>%1 %2</b>").arg (p, 2, 10, QChar ('0')).arg (name.toHtmlEscaped()) + (role.isEmpty() || sound.isEmpty() ? QString() : "<br>" + sound.toHtmlEscaped())
+                    + "<br>" + tr ("Click: mute. Shift + click: solo");
+    }
+    patternView->setTrackNames (names, tips);
+    tracker->setTrackNames (names, tips);
+    if (rollTracker)
+        rollTracker->setTrackNames (names, tips);
+}
+
 QWidget* MainWindow::buildTracker()
 {
     auto* panel = new QFrame;
     panel->setObjectName ("panel");
     auto* col = new QVBoxLayout (panel);
     auto* head = new QHBoxLayout;
-    auto* title = new QLabel (tr ("TRACKER"));
-    title->setObjectName ("section");
-    head->addWidget (title);
+    head->addWidget (makeTrackerSwitch());           // TP1 : a la place du titre
+    head->addSpacing (8);
     // Edit : le clavier ecrit (ligne rouge) ; sinon il joue seulement
     trackerEditButton = new QPushButton (tr ("KB Edit"));   // lot 4 : renomme (le Piano Roll a son cadenas)
     trackerEditButton->setCheckable (true);

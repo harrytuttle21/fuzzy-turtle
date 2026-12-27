@@ -7,7 +7,7 @@ namespace {
 // Centre d'une case de la vue Patterns (memes calculs que PatternView::cellAt)
 QPoint cellCenter (PatternView& v, MainWindow& w, int row, int track)
 {
-    const double header = 18, rowLabel = 26;
+    const double header = 32, rowLabel = 26;
     const double cw = (v.width() - rowLabel) / double (seq::kTracks);
     const double rh = (v.height() - header) / double (v.visibleRows());
     const int i = row - v.firstRow (w.sequencer.patternLength (w.state.group));

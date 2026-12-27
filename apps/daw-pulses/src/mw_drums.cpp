@@ -175,6 +175,7 @@ QWidget* MainWindow::buildDrums()
     {
         state.groupPads[(size_t) state.group].roles = on;
         drumsView->update();
+        refreshTrackNames();                         // TP1
         refreshMaschine();
     });
     col->addWidget (drumsView, 1);

@@ -465,7 +465,12 @@ private:
     QPushButton* recButton = nullptr;
     MixerView* mixer = nullptr;
     PatternView* patternView = nullptr;
-    QDockWidget* patternDock = nullptr;
+    // TP1 : Tracker et Pattern, une seule place (0 = Tracker, 1 = Pattern)
+    class QStackedWidget* trackerPages = nullptr;
+    QList<QPushButton*> trackerSwitch;               // les deux boutons, dans chacune des deux vues
+    QWidget* makeTrackerSwitch();
+    void setTrackerPage (int page);
+    void refreshTrackNames();                        // noms des sons, ou roles (Drums Roles)
     QDockWidget* mixerDock = nullptr;
     QDockWidget* rollDock = nullptr;
     QDockWidget* keysTabDock = nullptr;              // onglet Keyboard (grand clavier, gammes, accords)

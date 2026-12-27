@@ -21,8 +21,10 @@ FT_TEST_MAIN ("v6w3_test", {
     auto w = ft::makeWindow();
     auto& sq = w->sequencer;
     auto* tabs = ft::topTabs (*w);
-    const auto tab = [&] (const QString& name)
+    const auto tab = [&] (const QString& name)       // TP1 : Patterns et Tracker : le meme onglet, deux vues
     {
+        if (name == "Patterns" || name == "Tracker")
+            w->showLeftTab (name == "Tracker" ? 5 : 1);
         for (int i = 0; i < tabs->count(); ++i)
             if (tabs->tabText (i) == name)
                 tabs->setCurrentIndex (i);

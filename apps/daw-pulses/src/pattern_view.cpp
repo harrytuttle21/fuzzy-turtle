@@ -7,9 +7,10 @@
 #include <QDragEnterEvent>
 #include <QDropEvent>
 #include <QContextMenuEvent>
+#include <QHelpEvent>
 #include <QMouseEvent>
+#include <QToolTip>
 
-#include <QMouseEvent>
 #include <QPainter>
 #include <algorithm>
 #include <cmath>
@@ -18,7 +19,7 @@
 using namespace session;
 
 namespace {
-constexpr double kHeader = 18, kRowLabel = 26;
+constexpr double kHeader = 32, kNumberH = 17, kRowLabel = 26;   // TP1 : le numero, et le nom dessous
 }
 
 int PatternView::visibleRows() const
@@ -53,6 +54,19 @@ void PatternView::setFollow (bool on)
     update();
 }
 
+bool PatternView::event (QEvent* e)
+{
+    if (e->type() == QEvent::ToolTip)
+    {
+        auto* h = static_cast<QHelpEvent*> (e);
+        const double cw = (width() - kRowLabel) / double (seq::kTracks);
+        const QString tip = h->pos().y() < kHeader && h->pos().x() >= kRowLabel ? tips.value (int ((h->pos().x() - kRowLabel) / cw)) : QString();
+        tip.isEmpty() ? QToolTip::hideText() : QToolTip::showText (h->globalPos(), tip, this);
+        return true;
+    }
+    return QWidget::event (e);
+}
+
 void PatternView::paintEvent (QPaintEvent*)
 {
     QPainter g (this);
@@ -67,9 +81,22 @@ void PatternView::paintEvent (QPaintEvent*)
     g.setFont (f);
 
     // En-tete : numeros des pistes ; la piste du son choisi en couleur
+    QFont number = f, small = f;
+    number.setPixelSize (12);
+    small.setPixelSize (10);
+    for (int t = 0; t < seq::kTracks; ++t)           // TP1 : le nom du son, ou son role
+    {
+        const char tag = state.soundTag (state.group, t + 1);
+        const QRectF r (kRowLabel + t * cw + 2, kNumberH - 1, cw - 4, kHeader - kNumberH);
+        g.setFont (small);
+        g.setPen (tag == 'M' || tag == 'm' ? QColor (80, 80, 88) : t + 1 == state.sound ? QColor (240, 240, 245) : QColor (160, 160, 170));
+        const QString name = g.fontMetrics().elidedText (names.value (t), Qt::ElideRight, (int) r.width());
+        g.drawText (r, Qt::AlignVCenter | (g.fontMetrics().horizontalAdvance (name) > r.width() - 1 ? Qt::AlignLeft : Qt::AlignHCenter), name);
+    }
+    g.setFont (number);
     for (int t = 0; t < seq::kTracks; ++t)
     {
-        const QRectF r (kRowLabel + t * cw, 0, cw, kHeader);
+        const QRectF r (kRowLabel + t * cw, 0, cw, kNumberH);
         const char tag = state.soundTag (state.group, t + 1);
         if (tag == 'M' || tag == 'S')                // piste coupee / en solo : M ou S
         {
@@ -80,6 +107,7 @@ void PatternView::paintEvent (QPaintEvent*)
         g.setPen (tag == 'm' ? QColor (70, 70, 78) : t + 1 == state.sound ? color : QColor (120, 120, 128));
         g.drawText (r, Qt::AlignCenter, QString ("%1").arg (t + 1, 2, 10, QChar ('0')));
     }
+    g.setFont (f);
     for (int i = 0; i < rows; ++i)
     {
         const int row = first + i;

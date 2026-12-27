@@ -277,7 +277,7 @@ FT_TEST_MAIN ("arp_test", {
             for (int i = 0; i < bar->count(); ++i)
                 names << bar->tabText (i).remove ('&');
             // Drums 1 (19/12, choix D4a) : l'onglet Drums juste apres le Piano Roll
-            ft::check (names.value (0) == "Piano Roll" && names.value (1) == "Drums" && names.value (2) == "Patterns" && names.value (3) == "Tracker",
+            ft::check (names.value (0) == "Piano Roll" && names.value (1) == "Drums" && names.value (2) == "Tracker" && names.value (3) == "Mixer" && ! names.contains ("Patterns"),
                        "ordre : " + names.join (", "));
         }
     }

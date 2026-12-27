@@ -204,7 +204,7 @@ FT_TEST_MAIN ("drums1_test", {
     w.reset();
     auto w2 = ft::makeWindow (false);
     QStringList names = order (*w2);
-    ft::check (names.value (0) == "Piano Roll" && names.value (1) == "Drums" && names.value (2) == "Patterns", "ordre : " + names.join (", "));
+    ft::check (names.value (0) == "Piano Roll" && names.value (1) == "Drums" && names.value (2) == "Tracker", "ordre : " + names.join (", "));
     w2->drumsDock->close();                          // l'utilisateur ferme l'onglet
     ft::wait (30);
     QSettings().setValue ("windowState", w2->saveState (kLayoutVersion));

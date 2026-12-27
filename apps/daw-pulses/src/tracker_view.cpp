@@ -206,6 +206,8 @@ bool TrackerView::event (QEvent* e)
         QString tip;
         if (hit (h->pos(), row, track, f) && row >= 0)
             tip = music::chordTip (music::notesOf (sequencer.pattern (state.group).rows[(size_t) row][(size_t) track]));
+        if (const int t = firstTrack + int ((h->pos().x() - numW()) / std::max (1, trackW())); h->pos().y() < headerH() && h->pos().x() >= numW())   // TP1
+            tip = tips.value (t);
         if (tip.isEmpty())
         {
             QToolTip::hideText();
