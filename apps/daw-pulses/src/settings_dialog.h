@@ -13,6 +13,7 @@ class QTabWidget;
 
 bool fxTailsRingOut();                            // V6u : reglage FX tails (Ring out par defaut)
 
+bool streamFromDisk();                            // D1 : longs fichiers depuis le disque (non par defaut)
 bool keepLoopsOnOpen();                           // V6y11 : boucles gardees quand un projet s'ouvre (non par defaut)
 
 class SettingsDialog : public QDialog
@@ -26,6 +27,7 @@ public:
     void openToFit();                             // 23/12 : assez grande pour tout lire ; ensuite, la taille choisie
     std::function<QString (int)> outputName;      // E3 : nom d'une paire de sorties (rempli par la fenetre principale)
     std::function<void (int)> clickOutChosen;
+    std::function<void (bool)> diskChosen;        // D1 : longs fichiers audio depuis le disque
     QLabel* engineStatus = nullptr;               // lot 5 : etat du moteur (rempli par la fenetre principale)
 
 protected:
@@ -46,6 +48,9 @@ private:
     QComboBox* fxTails = nullptr;                 // V6u : FX tails Ring out / Cut
     QStringList clickNames;
     QComboBox* clickOut = nullptr;                // E3 : sortie du metronome
+    QComboBox* longFiles = nullptr;               // D1
+    QLabel* longFilesInfo = nullptr;
+    void refreshDisk();
     QComboBox* projectLoops = nullptr;            // V6y11 : Stop / Keep playing
     QLabel* info = nullptr;
     QTabWidget* tabs = nullptr;

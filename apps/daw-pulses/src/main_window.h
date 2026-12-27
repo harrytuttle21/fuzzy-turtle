@@ -848,6 +848,14 @@ private:
     void stopKeptLoops();
     void maschineUnplugged();                        // RC2 : boutons tenus oublies ; la musique continue
     void cutAllSounds();                             // Shift + MUTE de la Maschine
+    void connectDisk();                              // D1 : longs fichiers depuis le disque
+    void applyDiskStream();                          // le reglage -> moteur ; en lecture : au prochain Stop
+    void cueDisk();                                  // d'ou Play partirait : le moteur le prepare
+    bool diskWaits = false;
+    QList<double> diskCue;
+    QTimer diskTimer;
+    int diskLateSeen = 0, diskLateFrom = 0;
+    qint64 diskLateMs = 0, diskAlertUntil = 0;
     void setAllMute (bool on);                       // Mute general : MUTE a cote de PANIC, M sous MASTER
     void syncAllMute (bool all = false);             // -> moteur (et synthes MIDI externes, reglage « midi/muteAll »)
     void panicPressed();                             // V6y10 : bouton PANIC
@@ -1490,6 +1498,7 @@ private:
     void setMaschineText (const QString& text);
     void refreshMaschineButton();
     QLabel* statsLabel = nullptr;
+    int exportLate = 0;                              // D1 : retard du disque au debut de l'export
     QPushButton* allMuteButton = nullptr;
     std::pair<bool, bool> sentAllMute { false, false };   // allume, MIDI externe compris
     QPushButton* panicButton = nullptr;              // V6y10

@@ -161,6 +161,8 @@ void MainWindow::syncFx (bool all)
     if (all)                                         // V6u : moteur (re)demarre : reglage FX tails
     {
         engine->setFxTails (fxTailsRingOut());
+        diskCue.clear();
+        engine->setDisk (streamFromDisk());          // D1
         sendWindowRules();                           // W1
     }
     for (int c = 0; c < State::kFxChains; ++c)

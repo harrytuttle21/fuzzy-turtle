@@ -212,6 +212,7 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
         }
 
     // On garde ce qui doit revenir apres l'export
+    exportLate = engine->diskState().lateMs;         // D1
     exportRun = ExportRun {};
     exportRun.phase = 1;
     exportRun.folder = folder;
@@ -407,6 +408,8 @@ void MainWindow::finishExport (bool ok, double peak, int dropped, double seconds
     if (run.bits != 32 && peak > 0.966)              // -0,3 dB : la sortie est adoucie (tanh) : ca sature
         text += "\n\n" + tr ("Warning: the mix peaks at %1 dB, it is probably saturated. Lower the master or the loudest groups.")
                              .arg (20.0 * std::log10 (std::max (1e-6, peak)), 0, 'f', 1);
+    if (engine->diskState().files > 0 && engine->diskState().lateMs > exportLate + 5)   // D1
+        text += "\n\n" + tr ("Warning: the disk was late, %1 ms of silence in long audio files. Export again, or choose In memory in Settings > Audio.").arg (engine->diskState().lateMs - exportLate);
     if (dropped > 0)
         text += "\n\n" + tr ("Warning: %n block(s) could not be written in time (disk too slow?). Export again.", "", dropped);
     statusBar()->showMessage (tr ("Export finished: %1").arg (run.folder), 6000);

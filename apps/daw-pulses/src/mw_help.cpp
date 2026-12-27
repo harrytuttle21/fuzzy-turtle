@@ -151,6 +151,15 @@ QString MainWindow::howToText() const
         "<li>Leave the mouse on a chord: its name and its notes.</li>"
         "<li>It takes 3 different notes on the <b>same line</b>; with 2 notes, only a fifth has a name (D5). A dash: no chord, or no usual name.</li></ul>"
 
+        "<h3>Long audio files: in memory, or from disk</h3>"
+        "<ul><li>Normally every audio block is read whole in memory: about <b>21 MB per stereo minute</b>. It is the safest: nothing depends on the disk while you play.</li>"
+        "<li><b>Settings &gt; Audio &gt; Long audio files</b>, <b>From disk</b>: the long files of Multi Audio and Songs are read while they play, 3 seconds ahead. For a big project, or a computer with little memory.</li>"
+        "<li><b>Which files</b>: WAV and AIFF that would take more than 32 MB (about 1 min 30 in stereo). Shorter ones stay in memory.</li>"
+        "<li><b>MP3, AAC, FLAC, Ogg</b> always stay in memory: a compressed file cannot be read quickly from any place. To save memory, export them as WAV first. The settings page names them.</li>"
+        "<li><b>The disk must stay connected</b>. If it is unplugged, these files go silent and <b>DISK LOST</b> shows at the top; they come back with the disk. <b>DISK LATE</b>: the disk is too slow, use another one or <b>In memory</b>.</li>"
+        "<li>Play, the loop and the cursor of the song are prepared. A jump while playing can leave a very short silence.</li>"
+        "<li>Changed while playing, the setting waits for Stop. Try it in a rehearsal before a gig.</li></ul>"
+
         "<h3>Place audio next to the scenes</h3>"
         "<ul><li><b>Songs</b>, timeline view: the <b>AUDIO</b> line, under the blocks, shows the sound of Multi Audio. "
         "Click its <b>arrow</b>: one line per track, with M and S.</li>"

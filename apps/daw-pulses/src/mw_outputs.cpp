@@ -161,6 +161,7 @@ void MainWindow::connectOutputs()
     connect (soundMixer, &MixerView::outClicked, this, [this] (int strip, const QPoint& at) { outputMenu (0, state.group * 16 + strip, at); });
     connect (mixer, &MixerView::allMuteClicked, this, [this] { setAllMute (! state.allMute); });
     connectBuses();                                  // BUS1
+    connectDisk();                                   // D1
     connect (engine, &EngineLink::stopped, this, [this] { sentOutputs.clear(); sentAllMute = { false, false }; });   // un moteur relance ne connait plus rien
     connect (engine, &EngineLink::stateChanged, this, [this, known = QStringList()] () mutable
     {

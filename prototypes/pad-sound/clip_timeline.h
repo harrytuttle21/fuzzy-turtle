@@ -15,6 +15,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <vector>
 
 class ClipTimeline
 {
@@ -49,6 +50,7 @@ public:
         const juce::SpinLock::ScopedLockType l (lock);
         asked[(size_t) track][(size_t) index] = s;
         moved = true;
+        ++version;
     }
     void clear (int track)
     {
@@ -56,6 +58,7 @@ public:
         const juce::SpinLock::ScopedLockType l (lock);
         asked[(size_t) track].fill ({});
         moved = true;
+        ++version;
     }
     void setLoop (double from, double to)            // to <= from : pas de boucle
     {
@@ -83,6 +86,42 @@ public:
         const juce::SpinLock::ScopedLockType l (lock);
         jump = held = false;
         on = false;
+    }
+
+    // ------------------------------------------------------------------ tache du disque (D1)
+    // Les passages a preparer : ceux qui commencent dans moins de `ahead` secondes, et ceux qu'il faudrait tout de suite a l'un des
+    // endroits `cues` (curseur, debut de boucle). give (emplacement, secondes dans le fichier, dans combien de temps)
+    template <typename Give>
+    void upcoming (const std::vector<double>& cues, double ahead, const Give& give)
+    {
+        double from = -1, to = -1;
+        {
+            const juce::SpinLock::ScopedLockType l (lock);
+            if (seenVersion != version)              // copie seulement si une place a change (le fil audio n'attend jamais ce verrou)
+            {
+                seen = asked;
+                seenVersion = version;
+            }
+            from = askedFrom;
+            to = askedTo;
+        }
+        const auto at = [&] (double place, bool startsOnly)
+        {
+            for (const auto& track : seen)
+                for (const Spot& s : track)
+                {
+                    const double into = place - s.start;
+                    if (s.slot < 0 || into < -ahead || (into > 0 && (startsOnly || (s.keep > 0 && into * s.rate >= s.keep))))
+                        continue;
+                    give (s.slot, s.in + std::max (0.0, into) * s.rate, std::max (0.0, -into));
+                }
+        };
+        if (on.load())
+            at (seenPos.load(), true);
+        if (to > from && from >= 0)
+            at (from, false);
+        for (const double c : cues)
+            at (c, false);
     }
 
     // ------------------------------------------------------------------ fil audio
@@ -160,6 +199,7 @@ public:
         }
         else
             pos = next;
+        seenPos.store (pos, std::memory_order_relaxed);
         return n;
     }
     double position() const { return pos; }          // (fil audio, tests)
@@ -221,6 +261,10 @@ private:
 
     juce::SpinLock lock;                             // les ordres (asked..., jump..., held)
     Spots asked {};
+    unsigned version = 0;
+    std::atomic<double> seenPos { 0 };
+    Spots seen {};                                   // D1 : tache du disque seulement
+    unsigned seenVersion = 0;
     bool moved = false, held = false, jump = false;
     double jumpTo = 0, jumpWithin = 0, askedFrom = -1, askedTo = -1;
     std::atomic<bool> on { false };

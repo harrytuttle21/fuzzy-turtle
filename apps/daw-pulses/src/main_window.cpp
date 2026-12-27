@@ -937,7 +937,7 @@ QWidget* MainWindow::buildTopBar()
     statsLabel = new QLabel;
     statsLabel->setObjectName ("stats");
     statsLabel->setAlignment (Qt::AlignRight | Qt::AlignVCenter);
-    statsLabel->setToolTip (tr ("Computer CPU and memory, audio engine load, memory of this app"));
+    statsLabel->setToolTip (tr ("Computer CPU and memory, audio engine load, memory of this app.\nDisk: long audio files read while they play (Settings > Audio); DISK LATE: too slow, DISK LOST: file not found"));
     projectLabel = new QLabel;
     projectLabel->setObjectName ("projectName");
     projectLabel->setToolTip (tr ("Project (File > Save, Cmd+S)"));
@@ -2234,6 +2234,9 @@ void MainWindow::refreshStats()
     }
     if (engine->state().cpu >= 0)
         parts << colored (tr ("Audio %1 %").arg (engine->state().cpu, 3, 'f', 0, QChar (0xA0)), engine->state().cpu);
+    if (const auto& d = engine->diskState(); d.files > 0)   // D1
+        parts << (QDateTime::currentMSecsSinceEpoch() < diskAlertUntil ? QString ("<span style='color:#ff4040'><b>%1</b></span>").arg (tr ("DISK LATE"))
+                  : ! d.lost.isEmpty() ? QString ("<span style='color:#ff4040'><b>%1</b></span>").arg (tr ("DISK LOST")) : tr ("Disk %1").arg (d.files));
     parts << tr ("App %1 MB").arg (stats.appMB(), 5, 'f', 0, QChar (0xA0));
     statsLabel->setText (parts.join ("<span style='color:#55555e'> &nbsp;|&nbsp; </span>"));
     // Largeur fixe : chiffres sur une largeur constante, et la zone ne retrecit jamais (pas de saut)

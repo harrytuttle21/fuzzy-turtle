@@ -85,6 +85,11 @@ public:
     void setSend (int kind, int index, int bus, int level) const;   // BUS1 : kind 1 = groupe ; level 100 = autant que le son
     void setBus (int bus, bool mute, bool solo, int volume, int pan) const;
     void setSoundVolume (int group, int sound, int permille) const;   // 08/12 : volume d'un son (1000 = tel quel)
+    // D1 : longs fichiers audio lus depuis le disque ; cue : les endroits (s) d'ou Play peut partir, a preparer
+    struct DiskState { int files = 0; double savedMB = 0; int lateMs = 0; QStringList lost, compressed; };   // compressed : longs, mais gardes en memoire
+    void setDisk (bool on) const;
+    void cueClips (const QList<double>& seconds) const;
+    const DiskState& diskState() const { return disk; }
     void loadClip (int slot, const QString& file) const;       // V6a : bloc Multi ("" = liberer)
     // V6b : lecture des blocs du Multi. La timeline est en secondes et ne reboucle pas.
     void setClipSpot (int track, int index, int slot, double start, double fileIn = 0, double keep = 0,
@@ -167,6 +172,7 @@ signals:
     void soundEnded (int group, int sound);       // V5f : un son Audio SP est arrive au bout
     // V6a : bloc charge — emplacement, fichier, duree (s), erreur, 256 crêtes
     void clipWave (int slot, const QString& file, int first, int total, const QByteArray& peaks);   // S2b : un morceau de l'onde detaillee
+    void diskChanged();                              // D1
     void clipLoaded (int slot, const QString& file, double seconds, const QString& error, const QVector<float>& peaks);
     void midiStateChanged();
     void midiNote (int channel, int note, int velocity, const QString& from);   // velocite 0 = relachee ; from : appareil
@@ -190,6 +196,7 @@ signals:
     void paramTouched (int kind, int a, int b, int index, const QString& name, float value, const QString& text);   // fenetre du plugin
 
 private:
+    DiskState disk;                                  // D1
     void send (const QByteArray& packet) const;
     void readReplies();
 

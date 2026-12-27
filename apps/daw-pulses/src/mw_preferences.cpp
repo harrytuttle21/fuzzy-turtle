@@ -9,6 +9,7 @@ void MainWindow::openSettings (int page)
     SettingsDialog dialog (*engine, this);
     dialog.outputName = [this] (int pair) { return outputName (pair); };   // E3
     dialog.clickOutChosen = [this] (int pair) { setOutput (3, 0, pair); };
+    dialog.diskChosen = [this] (bool) { applyDiskStream(); };   // D1
     dialog.refresh();
     engineLabel = dialog.engineStatus;               // lot 5 : l'etat du moteur, en haut de la page Audio
     engineLabel->setText (engineText);
