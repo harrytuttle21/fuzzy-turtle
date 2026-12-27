@@ -1014,6 +1014,7 @@ public:
             }
         for (auto& b : multiBus)                      // V6b : bus des pistes de l'onglet Multi
             b.setSize (2, busCapacity, false, true, false);
+        tracksSum.setSize (2, busCapacity, false, true, false);
         diskPart.setSize (2, busCapacity * 5 + 8, false, true, false);   // D1 : un fichier a 192 kHz sur une carte a 44,1
         for (auto& p : voicePart)                     // D2 : jusqu'a deux octaves plus haut
             p.setSize (2, busCapacity * 9 + 8, false, true, false);
@@ -1706,9 +1707,14 @@ public:
                 if (ex != nullptr && ex->groups)         // V6j : le groupe, apres ses effets
                     writeStem (ex, 1 + g, gl, gr, numSamples);
             }
+            bool anyTrack = false;                       // AV1 : la somme des pistes, pour la voie AUDIO du Mixer
+            float* sumL = tracksSum.getWritePointer (0);
+            float* sumR = tracksSum.getWritePointer (1);
             for (int t = 0; t < kMultiTracks; ++t)       // V6b : chaque piste du Multi, apres ses effets
             {
                 if (! useBus[(size_t) t]) continue;
+                if (! std::exchange (anyTrack, true))
+                    tracksSum.clear (0, numSamples);
                 float* ml = multiBus[(size_t) t].getWritePointer (0);
                 float* mr = multiBus[(size_t) t].getWritePointer (1);
                 // lot 3 (08/12) : pan de la piste, apres ses effets (comme une table de mixage) ; il glisse
@@ -1734,11 +1740,15 @@ public:
                         masterR[i] += mr[i];
                     }
                     peak = std::max (peak, std::max (std::abs (ml[i]), std::abs (mr[i])));
+                    sumL[i] += ml[i];
+                    sumR[i] += mr[i];
                 }
                 raiseMeter (multiMeters[(size_t) t], peak);   // V6g : vumetre de la piste
                 if (ex != nullptr && ex->multi)          // V6j : la piste, apres son volume et ses effets
                     writeStem (ex, 17 + t, ml, mr, numSamples);
             }
+            if (anyTrack)                                // AV1
+                raiseMeter (tracksMeter, tracksSum.getMagnitude (0, numSamples));
             if (dryFrom < 1 || dryTo < 1)                // BUS1 : un bus en solo : le reste se tait (en fondu sur ce bloc)
                 for (int i = 0; i < numSamples; ++i)
                 {
@@ -1862,6 +1872,7 @@ public:
 
     // Vumetres des sons (vue Sounds) : 16 groupes x 16 sons
     std::array<std::atomic<float>, 256> soundMeters {};
+    std::atomic<float> tracksMeter { 0 };            // AV1 : toutes les pistes ensemble
     std::array<std::atomic<float>, kMultiTracks> multiMeters {};   // V6g : pistes du Multi
 
     // Vumetres : groupes A-H, A2-H2 puis master. Lus (et remis a zero) par le fil principal.
@@ -1898,6 +1909,7 @@ private:
     std::array<float, 256> soundLevel = [] { std::array<float, 256> a {}; a.fill (1.0f); return a; }();   // valeur en cours
     std::array<juce::AudioBuffer<float>, 16> groupBus;   // effets : un bus stereo par groupe
     std::array<juce::AudioBuffer<float>, 256> soundBus;  // V5g : un bus par son qui a des effets
+    juce::AudioBuffer<float> tracksSum;              // AV1 : toutes les pistes ensemble (vumetre)
     std::array<juce::AudioBuffer<float>, kMultiTracks> multiBus;   // V6b : un bus par piste du Multi
     std::mutex cueLock;                                  // D1 (jamais pris par le fil audio)
     std::vector<double> cues { 0.0 };
@@ -3403,6 +3415,7 @@ int main (int argc, char* argv[])
                 anyMulti |= v > 0.0005f;
                 mm.addFloat32 (v);
             }
+            mm.addFloat32 (engine.tracksMeter.exchange (0.0f));   // AV1 : la 17e : toutes ensemble
             if (const auto t = clips.disk.totals(); true)    // D1 : fichiers, Mo gagnes, retard (ms), introuvables, compresses gardes en memoire
             {
                 juce::OSCMessage md ("/fuzzy/proto/disk");

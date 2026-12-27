@@ -94,6 +94,7 @@ void MainWindow::newProject()
         multiChanged();
     refreshMuteSolo();
     state.masterVolume = 100;
+    state.audioVolume = 100;                         // AV1
     bpmBox->setValue (QSettings().value ("general/newBpm", 120).toInt());   // Settings > General
     if (const int len = QSettings().value ("general/newLength", 16).toInt(); len != sequencer.patternLength (0))
         for (int g = 0; g < kGroups; ++g)
@@ -128,6 +129,8 @@ MainWindow::MuteSolo MainWindow::muteSoloNow() const
         m.soundMute[i] = state.soundMute[i];
         m.soundSolo[i] = state.soundSolo[i];
     }
+    m.audioMute = state.audioMute;                   // AV1
+    m.audioSolo = state.audioSolo;
     return m;
 }
 
@@ -143,6 +146,8 @@ void MainWindow::restoreMuteSolo (const MuteSolo& m)
         state.soundMute[i] = m.soundMute[i];
         state.soundSolo[i] = m.soundSolo[i];
     }
+    state.audioMute = m.audioMute;                   // AV1
+    state.audioSolo = m.audioSolo;
 }
 
 void MainWindow::openProject()
@@ -669,6 +674,8 @@ void MainWindow::undo (bool redoIt)
             state.busVolume[b] = step.bus.volume[b];
             state.busPan[b] = step.bus.pan[b];
         }
+        state.audioVolume = step.bus.audio;           // AV1
+        setAudioMain (step.bus.audio, false);
         state.groupSend = step.bus.sends;
         state.soundSend = step.bus.soundSends;        // BUS2
         syncBuses();

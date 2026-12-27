@@ -63,7 +63,7 @@ FT_TEST_MAIN ("bus1_test", {
 
     ft::section ("1. Au depart");
     w->syncSamples (true);
-    ft::check (m->showBuses && m->total() == 13 && w->soundMixer->busesRect().isEmpty() && w->soundMixer->total() == 16, "voies des bus dans la vue des groupes seulement");
+    ft::check (m->showBuses && m->total() == 14 && w->soundMixer->busesRect().isEmpty() && w->soundMixer->total() == 16, "voies des bus dans la vue des groupes seulement");
     ft::check (m->stripLeft (7) < m->stripLeft (9) && m->stripLeft (12) < m->stripLeft (8), "ordre : H, Bus 1 a Bus 4, MASTER");
     ft::check (m->busOf (9) == 0 && m->busOf (12) == 3 && m->busOf (8) == -1 && m->busOf (0) == -1 && m->chainOf (10) == S::busFxChain (1) && m->chainOf (8) == S::kMasterFx, "voies et effets");
     ft::check (st.busTitle (0) == "Bus 1" && st.busTitle (3) == "Bus 4", "noms : Bus 1 a Bus 4");
@@ -257,8 +257,8 @@ FT_TEST_MAIN ("bus1_test", {
     const int h = m->minimumSizeHint().height();
     const QPointF b = m->busesRect().center();
     drag (m, b, b);
-    ft::check (! m->showBuses && m->total() == 9 && ! QSettings().value ("mixer/buses", true).toBool() && m->minimumSizeHint().height() == h - 26, "caches : le Mixer d'avant");
-    ft::check (near (m->stripLeft (1) - m->stripLeft (0), m->width() / 9.4) && m->sendRect (0, 0).isEmpty(), "voies a leur ancienne largeur");
+    ft::check (! m->showBuses && m->total() == 10 && ! QSettings().value ("mixer/buses", true).toBool() && m->minimumSizeHint().height() == h - 26, "caches : les groupes, AUDIO et MASTER");
+    ft::check (near (m->stripLeft (1) - m->stripLeft (0), m->width() / 10.6) && m->sendRect (0, 0).isEmpty(), "voies plus larges (AV1 : une de plus)");
     ft::check (st.groupSend[0][0] == 80 && st.busVolume[0] == 90, "ils jouent toujours");
     shot ("bus1-caches.png", m);
     drag (m, m->busesRect().center(), m->busesRect().center());

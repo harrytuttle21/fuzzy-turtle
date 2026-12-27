@@ -13,7 +13,7 @@ void MainWindow::syncSoundVolumes()
     soundVolumeEngineUp = running;
     if (! running)
         return;
-    if (state.masterVolume.load() != multiMasterSent)   // RC5d1 : le master agit aussi sur les pistes du Multi
+    if (state.masterVolume.load() != multiMasterSent || state.audioVolume.load() != audioMainSent)   // RC5d1 : le master agit aussi sur les pistes du Multi
         syncMultiTimeline();
     for (int g = 0; g < kGroups; ++g)
         for (int s = 1; s <= 16; ++s)

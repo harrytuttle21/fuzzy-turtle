@@ -792,7 +792,7 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
         setCursor (atEdge || onLabelEdge (pos) ? Qt::SizeHorCursor : more ? Qt::PointingHandCursor : Qt::ArrowCursor);
         return;
     }
-    if (headTrack >= 0 || drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim || drag == Drag::AudioFade)
+    if (headTrack >= 0 || drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim || drag == Drag::AudioFade || drag == Drag::AudioMain)
     {
         audioDrag (e);
         return;
@@ -849,7 +849,7 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
 
 void SongView::mouseReleaseEvent (QMouseEvent* e)
 {
-    if (headTrack >= 0 || drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim || drag == Drag::AudioFade)   // S2a
+    if (headTrack >= 0 || drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim || drag == Drag::AudioFade || drag == Drag::AudioMain)   // S2a
     {
         audioRelease();
         return;

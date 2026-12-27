@@ -1,5 +1,6 @@
 // Fuzzy John DAW Pulses — mixeur. Licence : GPLv3.
 #include "mixer_view.h"
+#include "audio_main.h"
 
 #include "session.h"
 
@@ -83,6 +84,17 @@ void MixerView::setBusLevels (const std::vector<float>& peaks)
         applyLevels (peaks.data(), (size_t) State::kBuses, 17);
 }
 
+void MixerView::setAudioLevel (float peak)            // AV1
+{
+    if (! soundsMode)
+        applyLevels (&peak, 1, 21);
+}
+
+QString MixerView::volumeWhat (int strip) const
+{
+    return isAudio (strip) ? tr ("Volume of the audio tracks") : tr ("Volume of the bus");
+}
+
 void MixerView::applyLevels (const float* peaks, size_t count, size_t first)
 {
     for (size_t k = 0; k < count; ++k)
@@ -115,6 +127,8 @@ std::atomic<int>& MixerView::volumeOf (int strip)
         return st.soundVolume[(size_t) (st.group * 16 + strip)];
     if (const int b = busOf (strip); b >= 0)                // BUS1
         return st.busVolume[(size_t) b];
+    if (isAudio (strip))                                    // AV1
+        return st.audioVolume;
     const int g = groupOf (strip);
     return g < 0 ? st.masterVolume : st.groupVolume[(size_t) g];
 }
@@ -130,6 +144,8 @@ std::atomic<bool>& MixerView::muteOf (int strip)
 {
     if (const int b = busOf (strip); b >= 0)                // BUS1
         return st.busMute[(size_t) b];
+    if (isAudio (strip))
+        return st.audioMute;
     return soundsMode ? st.soundMute[(size_t) (st.group * 16 + strip)] : st.groupMute[(size_t) groupOf (strip)];
 }
 
@@ -137,6 +153,8 @@ std::atomic<bool>& MixerView::soloOf (int strip)
 {
     if (const int b = busOf (strip); b >= 0)                // BUS1
         return st.busSolo[(size_t) b];
+    if (isAudio (strip))
+        return st.audioSolo;
     return soundsMode ? st.soundSolo[(size_t) (st.group * 16 + strip)] : st.groupSolo[(size_t) groupOf (strip)];
 }
 
@@ -146,8 +164,10 @@ double MixerView::stripLeft (int strip) const
     if (soundsMode || strip < 8)
         return strip * w;
     if (const int b = busOf (strip); b >= 0)                // BUS1 : entre les groupes et le master, un peu a part
-        return (8.2 + b) * w;
-    return (showBuses ? 12.6 : 8.4) * w;
+        return (9.4 + b) * w;
+    if (isAudio (strip))                                    // AV1
+        return 8.2 * w;
+    return (showBuses ? 13.8 : 9.6) * w;
 }
 
 QRectF MixerView::meterRect (int strip) const
@@ -189,7 +209,7 @@ QRectF MixerView::fxLineRect (int strip) const
 // E3 : sous le pan (au-dessus des effets)
 QRectF MixerView::outRect (int strip) const
 {
-    if (! outText || isMaster (strip))
+    if (! outText || isMaster (strip) || isAudio (strip))
         return {};
     const double w = stripW();
     return { stripLeft (strip) + 3, meterRect (strip).bottom() + (soundsMode ? 46 : 60) + sendRow(), std::max (20.0, w - 6), 16.0 };
@@ -211,6 +231,8 @@ QRectF MixerView::fxRect (int strip, int slot) const
         const double x0 = 96, w = (width() - x0 - 28) / kFxRows;
         return { x0 + slot * w + 2, bandTop() + 7, w - 6, bh - 14 };
     }
+    if (isAudio (strip))                                 // AV1
+        return {};
     const double w = stripW(), step = fxStep();
     const double y = meterRect (strip).bottom() + 60 + sendRow() + kOutRow + slot * step;
     return { stripLeft (strip) + 3, y, std::max (20.0, w - 6), step - 2 };
@@ -244,12 +266,16 @@ QRectF MixerView::buttonRect (int strip, int which) const
     const double bw = std::min (22.0, (w - (soundsMode ? 14.0 : 6.0)) / 3.0), y = m.bottom() + 6;
     if (isMaster (strip))                                   // master : M (Mute general) et FX, centres
         return { m.center().x() + (which == 2 ? 1 : -1 - bw), y, bw, 18.0 };
+    if (isAudio (strip))                                    // AV1 : M et S, centres
+        return which == 2 ? QRectF() : QRectF (m.center().x() + (which == 1 ? 1 : -1 - bw), y, bw, 18.0);
     const double left = m.center().x() - (3 * bw + 4) / 2;
     return { left + which * (bw + 2), y, bw, 18.0 };
 }
 
 QRectF MixerView::panRect (int strip) const
 {
+    if (isAudio (strip))
+        return {};
     const QRectF m = meterRect (strip);
     const double w = std::min (64.0, stripW() * (soundsMode ? 0.72 : showBuses ? 0.6 : 0.8));
     return { m.center().x() - w / 2, m.bottom() + 30, w, 12.0 };
@@ -257,7 +283,7 @@ QRectF MixerView::panRect (int strip) const
 
 void MixerView::setPanFromX (int strip, double x)
 {
-    if (isMaster (strip))
+    if (isMaster (strip) || isAudio (strip))
         return;
     const QRectF r = panRect (strip);
     int v = std::clamp ((int) std::lround ((x - r.left()) / r.width() * 127.0), 0, 127);
@@ -285,7 +311,7 @@ void MixerView::setVolumeFromY (int strip, double y)
     const QRectF r = meterRect (strip);
     const int v = (int) std::lround ((r.bottom() - y) / r.height() * 127.0);
     volumeOf (strip) = std::clamp (v, 0, 127);
-    busOf (strip) >= 0 ? busDone ({}) : volumeChanged();    // BUS1
+    undoable (strip) ? busDone ({}) : volumeChanged();    // BUS1
     update();
 }
 
@@ -365,6 +391,8 @@ bool MixerView::event (QEvent* e)
             tip = tr ("Show or hide the 4 effect buses, and what each group sends to them (they keep playing)");
         else if (const int at = stripAt (h->pos().x()); busOf (at) >= 0 && h->pos().y() < 20)
             tip = tr ("Effect bus %1. Double-click: name it (Reverb, Delay...)").arg (busOf (at) + 1);
+        else if (isAudio (at))
+            tip = h->pos().y() > meterRect (at).bottom() + 28 ? QString() : tr ("All the audio tracks together (Multi Audio and Songs): volume %1<br>S: only the audio tracks, and the groups that are solo").arg (db (st.audioVolume));
         tip.isEmpty() ? QToolTip::hideText() : QToolTip::showText (h->globalPos(), tip, this);
         return true;
     }
@@ -410,10 +438,11 @@ void MixerView::paintEvent (QPaintEvent*)
     for (int s = 0; s < total(); ++s)
     {
         const int grp = groupOf (s), bus = busOf (s);
-        const bool own = grp >= 0 || bus >= 0;              // BUS1 : tout sauf le master
+        const bool own = grp >= 0 || bus >= 0;              // BUS1 : tout sauf le master (AV1 : et sauf AUDIO)
+        const bool tracks = isAudio (s);                    // AV1 : toutes les pistes audio
         // Sounds : son s + 1 du groupe choisi (muet si coupe, hors solo, ou groupe coupe)
         const bool silent = soundsMode ? ! st.audible (st.group, s + 1) || st.anyBusSolo() : bus >= 0 ? ! st.busAudible (bus) : grp >= 0 && (! st.groupAudible (grp) || st.anyBusSolo());
-        const QColor color = ! own ? kAccent : silent ? QColor (90, 90, 98) : bus >= 0 ? session::busColor (bus) : groupColor (soundsMode ? st.group.load() : grp);
+        const QColor color = tracks ? (st.audioAudible() ? audio::kMainColor : QColor (90, 90, 98)) : ! own ? kAccent : silent ? QColor (90, 90, 98) : bus >= 0 ? session::busColor (bus) : groupColor (soundsMode ? st.group.load() : grp);
         const QRectF r = meterRect (s);
         // Nom au-dessus, centre
         const double nameW = soundsMode ? width() / 16.0 - 4 : std::min (showBuses ? 88.0 : 68.0, stripW() - 4);
@@ -439,7 +468,7 @@ void MixerView::paintEvent (QPaintEvent*)
         {
             g.setPen (grp >= 0 && grp == st.group ? QColor (Qt::white) : color);
             g.drawText (QRectF (r.center().x() - nameW / 2, 2, nameW, 16), Qt::AlignCenter,
-                        g.fontMetrics().elidedText (bus >= 0 ? busText (bus) : grp < 0 ? QString ("MASTER") : session::groupTitle (st, grp), Qt::ElideRight, (int) nameW));
+                        g.fontMetrics().elidedText (bus >= 0 ? busText (bus) : tracks ? QString ("AUDIO") : grp < 0 ? QString ("MASTER") : session::groupTitle (st, grp), Qt::ElideRight, (int) nameW));
         }
         // Fond du vumetre
         g.setPen (QColor (40, 40, 48));
@@ -493,7 +522,7 @@ void MixerView::paintEvent (QPaintEvent*)
             g.drawText (box, Qt::AlignCenter, QString::number (vol));
         }
         // Boutons M (mute) et S (solo) des groupes
-        if (own)
+        if (own || tracks)
             for (const bool solo : { false, true })
             {
                 const QRectF b = buttonRect (s, solo ? 1 : 0);
@@ -517,7 +546,7 @@ void MixerView::paintEvent (QPaintEvent*)
         }
         // Bouton FX (V5d) : toute la chaine court-circuitee. Eteint et pale si la voie n'a aucun
         // effet. Rouge quand les effets sont coupes, comme le M d'un groupe muet.
-        if (fxName && (own || ! soundsMode))
+        if (fxName && ! tracks && (own || ! soundsMode))
         {
             const int chain = chainOf (s);
             bool any = false;
@@ -796,7 +825,7 @@ void MixerView::mousePressEvent (QMouseEvent* e)
                 return;
             }
     for (int strip = 0; strip < total(); ++strip)        // pan : barre gauche / droite
-        if (! isMaster (strip) && panRect (strip).adjusted (-4, -4, 4, 4).contains (e->position()))
+        if (! isMaster (strip) && ! isAudio (strip) && panRect (strip).adjusted (-4, -4, 4, 4).contains (e->position()))
         {
             if (e->modifiers() & Qt::AltModifier)            // Option + clic : au centre
             {
@@ -818,7 +847,7 @@ void MixerView::mousePressEvent (QMouseEvent* e)
     dragging = stripAt (e->position().x());
     if (dragging >= 0 && e->position().y() <= meterRect (dragging).bottom() + 4)
     {
-        if (busOf (dragging) >= 0)                           // BUS1
+        if (undoable (dragging))                             // BUS1
             emit busStarting();
         setVolumeFromY (dragging, e->position().y());
     }
@@ -882,7 +911,7 @@ void MixerView::mouseDoubleClickEvent (QMouseEvent* e)
         if (outRect (strip).contains (e->position()))
             return;
     for (int strip = 0; strip < total(); ++strip)        // pan : double-clic = centre
-        if (! isMaster (strip) && panRect (strip).adjusted (-4, -4, 4, 4).contains (e->position()))
+        if (! isMaster (strip) && ! isAudio (strip) && panRect (strip).adjusted (-4, -4, 4, 4).contains (e->position()))
         {
             if (busOf (strip) >= 0)
                 emit busStarting();
@@ -894,10 +923,10 @@ void MixerView::mouseDoubleClickEvent (QMouseEvent* e)
     const int s = stripAt (e->position().x());
     if (s >= 0)
     {
-        if (busOf (s) >= 0)
+        if (undoable (s))
             emit busStarting();
         volumeOf (s) = 100;                                 // niveau normal
-        busOf (s) >= 0 ? busDone (tr ("Volume of the bus")) : volumeChanged();
+        undoable (s) ? busDone (volumeWhat (s)) : volumeChanged();
         update();
     }
 }
@@ -936,10 +965,10 @@ void MixerView::wheelEvent (QWheelEvent* e)
     const int step = wheelSteps (e, wheelRest, 2, 4);
     if (step == 0)
         return;
-    if (busOf (s) >= 0)
+    if (undoable (s))
         emit busStarting();
     volumeOf (s) = std::clamp (volumeOf (s) + step, 0, 127);
-    busOf (s) >= 0 ? busDone (tr ("Volume of the bus")) : volumeChanged();
+    undoable (s) ? busDone (volumeWhat (s)) : volumeChanged();
     update();
 }
 
@@ -960,8 +989,8 @@ void MixerView::mouseReleaseEvent (QMouseEvent*)
     }
     if (sendStrip >= 0)                                  // BUS1
         busDone (sendWhat (sendStrip));
-    else if (busOf (dragging) >= 0)
-        busDone (panDrag ? tr ("Pan of the bus") : tr ("Volume of the bus"));
+    else if (undoable (dragging))
+        busDone (panDrag ? tr ("Pan of the bus") : volumeWhat (dragging));
     sendStrip = sendBus = -1;
     dragging = -1;
     panDrag = false;

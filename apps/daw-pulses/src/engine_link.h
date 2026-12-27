@@ -97,7 +97,7 @@ public:
     void setClipSpot (int track, int index, int slot, double start, double fileIn = 0, double keep = 0,
                       double fadeIn = 0, double fadeOut = 0, double rate = 1) const;   // T2 : rate = tempo du projet / du bloc ; slot -1 = place vide ; V6e : rognage ; V6f : fondus
     void clearClipSpots (int track) const;
-    void setClipTrack (int track, bool mute, bool solo, int volume, int pan = 64) const;   // volume 0-100 ; lot 3 : pan 0-127
+    void setClipTrack (int track, bool mute, bool solo, double volume, int pan = 64) const;   // volume 0-100 ; lot 3 : pan 0-127
     void playClips (double fromSeconds, double within = 0) const;   // T2 : within : ecart (s) laisse tel quel
     void holdClips() const;                          // T2 : les places envoyees apres attendent le prochain playClips
     void stopClips() const;
@@ -164,6 +164,7 @@ signals:
     void meters (const std::array<float, 17>& peaks);   // vumetres : groupes 0-15 + master
     void soundMeters (const std::vector<float>& peaks); // vumetres des 256 sons (groupe x 16 + son - 1)
     void busMeters (const std::vector<float>& peaks);   // BUS1 : vumetres des 4 bus
+    void multiMainMeter (float peak);                // AV1 : toutes les pistes ensemble
     void multiMeters (const std::vector<float>& peaks); // V6g : vumetres des 16 pistes du Multi
     void exportReady (double sampleRate);                // V6j : le moteur ecrit, on peut jouer
     // V6j : export fini (ok = 0 : annule ou erreur ; files = fichiers ecrits, ou « error: ... »)

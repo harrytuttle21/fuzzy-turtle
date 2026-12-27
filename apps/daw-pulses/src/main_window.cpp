@@ -3299,8 +3299,8 @@ void MainWindow::refreshMuteSolo()
     refreshSoloLamp();
     if (multiUnmute)                                 // V6i1 : A/M et A/S du Multi
     {
-        multiUnmute->setEnabled (std::any_of (state.multi.cbegin(), state.multi.cend(), [] (const session::MultiTrack& t) { return t.mute; }));
-        multiUnsolo->setEnabled (state.multiSolo);
+        multiUnmute->setEnabled (std::any_of (state.multi.cbegin(), state.multi.cend(), [] (const session::MultiTrack& t) { return t.mute; }) || state.audioMute);   // AV1
+        multiUnsolo->setEnabled (state.multiSolo || state.audioSolo);
     }
     syncMutes();                                     // V5i : le moteur coupe aussi ce qui joue deja
     if (sceneView)
@@ -3320,7 +3320,8 @@ void MainWindow::refreshMuteSolo()
         anyGSolo |= state.groupSolo[(size_t) g].load();
     }
     for (const auto& m : state.busMute) anyGMute |= m.load();   // BUS1
-    anyGSolo |= state.anyBusSolo();
+    anyGMute |= state.audioMute;                     // AV1
+    anyGSolo |= state.anyBusSolo() || state.audioSolo;
     syncBuses();
     padsUnmute->setEnabled (anyMute);
     padsUnsolo->setEnabled (anySolo);
@@ -3377,6 +3378,7 @@ QString MainWindow::soloSignatureNow() const
         sig += t.solo ? '1' : '0';
     for (const auto& s : state.busSolo)              // BUS1
         sig += s ? '1' : '0';
+    sig += state.audioSolo ? '1' : '0';              // AV1
     return sig;
 }
 
@@ -3401,6 +3403,7 @@ void MainWindow::clearAllSolos()
     for (auto& s : state.soundSolo) s = false;
     for (session::MultiTrack& t : state.multi) t.solo = false;
     for (auto& s : state.busSolo) s = false;         // BUS1
+    state.audioSolo = false;                         // AV1
     refreshMuteSolo();
     statusBar()->showMessage (tr ("Every solo cleared (pads and Multi Audio)"), 2500);
 }
@@ -3433,6 +3436,8 @@ QWidget* MainWindow::muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bo
             (groups ? state.groupMute[(size_t) i] : state.soundMute[(size_t) (state.group * 16 + i)]) = false;
         if (groups)                                  // BUS1 : les bus aussi
             for (auto& m : state.busMute) m = false;
+        if (groups)
+            state.audioMute = false;                 // AV1
         refreshMuteSolo();
     });
     connect (unsolo, &QPushButton::clicked, this, [this, groups]
@@ -3441,6 +3446,8 @@ QWidget* MainWindow::muteSoloRow (QPushButton*& unmute, QPushButton*& unsolo, bo
             (groups ? state.groupSolo[(size_t) i] : state.soundSolo[(size_t) (state.group * 16 + i)]) = false;
         if (groups)
             for (auto& s : state.busSolo) s = false;
+        if (groups)
+            state.audioSolo = false;
         refreshMuteSolo();
     });
     if (! groups)

@@ -144,6 +144,17 @@ void SongView::audioPress (QMouseEvent* e)
         emit audioOption (k);
         return;
     }
+    if (const int k = audioMainAt (p); k >= 0)       // AV1 : volume general des pistes
+    {
+        if (k == audio::MainVolume::Fader)
+        {
+            drag = Drag::AudioMain;
+            emit audioMain (audioMainVolume().volumeAt (p.x()), false);
+        }
+        else
+            emit audioMainMuteSolo (k == audio::MainVolume::Solo);
+        return;
+    }
     int t = -1, i = -1;
     if (! audioClipAt (p, t, i))
         return;
@@ -170,6 +181,11 @@ void SongView::audioDrag (QMouseEvent* e)
 {
     if (headTrack >= 0)                              // F1
         return audioLabelDrag (e->position());
+    if (drag == Drag::AudioMain)                     // AV1
+    {
+        emit audioMain (audioMainVolume().volumeAt (e->position().x()), false);
+        return;
+    }
     if (! audioPicked())                             // le projet a change sous la souris
     {
         drag = Drag::None;
@@ -224,6 +240,12 @@ void SongView::audioRelease()
         return audioLabelRelease();
     const Drag was = drag;
     drag = Drag::None;
+    if (was == Drag::AudioMain)                      // AV1
+    {
+        emit audioMain (state.audioVolume, true);
+        update();
+        return;
+    }
     guide = -1;
     if (audioPicked())
     {
@@ -250,7 +272,7 @@ void SongView::audioRelease()
 void SongView::audioHover (const QPointF& p)
 {
     int t = -1, i = -1;
-    Qt::CursorShape shape = (p.x() < labelW && audioLaneAt (p.y()) < 0) || audioOptionAt (p) >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor;
+    Qt::CursorShape shape = (p.x() < labelW && audioLaneAt (p.y()) < 0) || audioOptionAt (p) >= 0 || audioMainAt (p) >= 0 ? Qt::PointingHandCursor : Qt::ArrowCursor;
     if (const int k = audioLaneAt (p.y()); p.x() < labelW && k >= 0 && audioSplit())   // F1
         shape = audioHeightAt (p) >= 0 ? Qt::SizeVerCursor : audioHeader (k).partAt (p) == audio::TrackHeader::None ? Qt::OpenHandCursor : Qt::ArrowCursor;
     if (audioFadeAt (p, t, i) >= 0)                  // F2
@@ -305,6 +327,11 @@ void SongView::audioDoubleClick (const QPointF& p)
     }
     if (audioOptionAt (p) >= 0)
         return;
+    if (const int k = audioMainAt (p); k >= 0)       // AV1
+    {
+        k == audio::MainVolume::Fader ? emit audioMain (100, true) : emit audioMainMuteSolo (k == audio::MainVolume::Solo);
+        return;
+    }
     audioClipAt (p, t, i);
     emit audioShow (t >= 0 ? t : audioLaneAt (p.y()), i, p.x() >= labelW ? secOfX (p.x()) : 0);
 }
@@ -333,6 +360,8 @@ QString SongView::audioTip (const QPointF& p) const
             QT_TR_NOOP ("A/S: clear the solo of every audio track (yellow = something is solo)") };
         return tr (tips[k]);
     }
+    if (const int k = audioMainAt (p); k >= 0)       // AV1
+        return audio::MainVolume::tip (state, (audio::MainVolume::Part) k);
     if (const int k = audioLaneAt (p.y()); p.x() < labelW && k >= 0 && audioSplit())
     {
         const MultiTrack& m = state.multi[k];
@@ -388,7 +417,7 @@ QString SongView::placeText (double seconds) const
 bool SongView::audioHeard (int track) const
 {
     const auto& m = state.multi;
-    if (state.multiSilencedByPads())                 // V6i : solo commun, un solo cote pads
+    if (state.multiSilenced())                       // V6i : solo commun, un solo cote pads
         return false;
     return ! m[track].mute && (m[track].solo || std::none_of (m.begin(), m.end(), [] (const MultiTrack& t) { return t.solo; }));
 }
@@ -726,6 +755,18 @@ int SongView::audioOptionAt (const QPointF& p) const
     return -1;
 }
 
+// AV1 : a droite des options, s'il y a la place
+audio::MainVolume SongView::audioMainVolume() const
+{
+    const QRectF last = audioOptionRect (kAudioOptions - 1);
+    return audio::MainVolume (QRectF (last.right() + 14, last.top(), audio::MainVolume::kWidth, last.height()));
+}
+
+int SongView::audioMainAt (const QPointF& p) const
+{
+    return audioSplit() && audioShown() && ! dropFiles ? (int) audioMainVolume().partAt (p) : -1;
+}
+
 bool SongView::audioOptionOn (int which) const
 {
     const auto& m = state.multi;
@@ -761,6 +802,7 @@ void SongView::paintAudioOptions (QPainter& p)
         else
             p.drawText (b, Qt::AlignCenter, names[k]);
     }
+    audioMainVolume().paint (p, state, drag == Drag::AudioMain);   // AV1
 }
 
 bool SongView::audioLabelPress (QMouseEvent* e, int track)
@@ -849,6 +891,13 @@ void SongView::audioLabelRelease()
 bool SongView::audioLabelWheel (QWheelEvent* e)      // Cmd + molette sur un fader : cran par cran, comme dans Multi Audio
 {
     const QPointF p = e->position();
+    if (audioMainAt (p) == audio::MainVolume::Fader && unstuck (p) == p)   // AV1
+    {
+        const int turn = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
+        if (turn != 0)
+            emit audioMain (std::clamp (state.audioVolume + (turn > 0 ? 1 : -1) * std::max (1, std::abs (turn) / 120), 0, 127), true);
+        return true;
+    }
     const int t = inAudio (p) && p.x() < labelW && audioSplit() ? audioLaneAt (p.y()) : -1;
     const int d = e->angleDelta().y() ? e->angleDelta().y() : e->angleDelta().x();
     if (t < 0 || d == 0 || unstuck (p) != p || audioHeader (t).partAt (p) != audio::TrackHeader::Fader)

@@ -358,6 +358,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
     d["name"] = name;
     d["bpm"] = bpm;
     d["master"] = state.masterVolume.load();
+    if (state.audioVolume != 100)                    // AV1 : volume general des pistes audio
+        d["audio_volume"] = state.audioVolume.load();
+    else
+        d.remove ("audio_volume");
     {                                                // BUS1 : les 4 bus ; rien d'ecrit s'ils sont comme au depart
         QJsonArray buses;
         bool any = false;
@@ -673,7 +677,8 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
         };
         d["mute_solo"] = QJsonObject { { "group_mute", on (state.groupMute) }, { "group_solo", on (state.groupSolo) },
                                        { "sound_mute", on (state.soundMute) }, { "sound_solo", on (state.soundSolo) },
-                                       { "bus_mute", on (state.busMute) }, { "bus_solo", on (state.busSolo) } };   // BUS1
+                                       { "bus_mute", on (state.busMute) }, { "bus_solo", on (state.busSolo) },   // BUS1
+                                       { "audio_mute", state.audioMute.load() }, { "audio_solo", state.audioSolo.load() } };   // AV1
     }
     // Toutes les songs (versions) : cle de l'app (le pilote joue « arrangement » = la song choisie)
     const auto songs = sequencer.allSongs();
@@ -836,6 +841,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         state.notes.notes = n["text"].toString();
     }
     state.masterVolume = std::clamp (data["master"].toInt (100), 0, 127);
+    state.audioVolume = std::clamp (data["audio_volume"].toInt (100), 0, 127);   // AV1
     readFx (data, "master_fx", state, session::State::kMasterFx);   // effets du master (V5b)
     {                                                // BUS1 (absents : comme au depart, rien ne reste du projet d'avant)
         state.clearBuses();
@@ -1042,6 +1048,8 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         read ("sound_solo", state.soundSolo);
         read ("bus_mute", state.busMute);            // BUS1
         read ("bus_solo", state.busSolo);
+        state.audioMute = ms["audio_mute"].toBool (false);   // AV1
+        state.audioSolo = ms["audio_solo"].toBool (false);
     }
     sequencer.setSongLoopRange (data["song_loop_from"].toInt (-1), data["song_loop_to"].toInt (-1));
     // Plusieurs songs : la choisie vient d'« arrangement » (peut-etre modifiee par la Maschine)

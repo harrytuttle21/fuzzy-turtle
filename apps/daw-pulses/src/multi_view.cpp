@@ -564,7 +564,7 @@ void MultiView::paintEvent (QPaintEvent*)
         g.drawLine (h.bottomLeft(), h.bottomRight());
         audio::TrackHeader::Look look;                       // F1 : dessine comme dans Songs
         look.silent = tr.mute || (! tr.solo && std::any_of (st.multi.begin(), st.multi.end(), [] (const MultiTrack& o) { return o.solo; }))
-                      || st.multiSilencedByPads();           // V6i : solo commun, un solo cote pads
+                      || st.multiSilenced();                // V6i : solo commun, un solo cote pads
         look.panHeld = t == panTrack;
         look.volumeHeld = t == volumeTrack;
         look.meter = t < 16;

@@ -4,6 +4,8 @@
 #include "engine_link.h"
 #include "mixer_view.h"
 #include "multi_view.h"
+#include "audio_main.h"
+#include "song_view.h"
 #include "send_panel.h"
 
 #include <QInputDialog>
@@ -14,6 +16,11 @@ using session::State;
 void MainWindow::connectBuses()
 {
     connect (engine, &EngineLink::busMeters, mixer, &MixerView::setBusLevels);
+    connect (engine, &EngineLink::multiMainMeter, mixer, &MixerView::setAudioLevel);   // AV1
+    connect (audioMainBar, &audio::MainVolumeBar::moved, this, &MainWindow::setAudioMain);
+    connect (audioMainBar, &audio::MainVolumeBar::muteSolo, this, &MainWindow::setAudioMuteSolo);
+    connect (songView, &SongView::audioMain, this, &MainWindow::setAudioMain);
+    connect (songView, &SongView::audioMainMuteSolo, this, &MainWindow::setAudioMuteSolo);
     connect (engine, &EngineLink::stopped, this, [this]   // un moteur relance ne connait plus rien
     {
         for (auto& g : sentSends) g.fill (0);
@@ -24,9 +31,11 @@ void MainWindow::connectBuses()
     for (auto* view : { mixer, soundMixer })         // BUS2 : les envois des sons aussi
     {
         connect (view, &MixerView::busStarting, this, [this] { busBegin(); });
-        connect (view, &MixerView::busChanged, this, [this] (const QString& what)   // vide : le geste continue
+        connect (view, &MixerView::busChanged, this, [this, view] (const QString& what)   // vide : le geste continue
         {
             syncBuses();
+            if (view == mixer)                       // AV1 : la voie AUDIO
+                setAudioMain (state.audioVolume, false);
             if (! what.isEmpty())
                 busEnd (what);
         });
@@ -45,6 +54,29 @@ void MainWindow::connectBuses()
     const bool on = QSettings().value ("mixer/buses", true).toBool();
     mixer->setShowBuses (on);
     show (on);
+}
+
+// AV1 : depuis Songs ou Multi Audio (le Mixer change lui-meme l'etat). Le meme Cmd+Z que les bus
+void MainWindow::setAudioMain (int volume, bool done)
+{
+    if (volume != state.audioVolume)
+    {
+        busBegin();
+        state.audioVolume = std::clamp (volume, 0, 127);
+    }
+    if (audioMainSent != state.audioVolume)
+        syncMultiTimeline();
+    multiChanged();
+    mixer->update();
+    if (done)
+        busEnd (tr ("Volume of the audio tracks"));
+}
+
+void MainWindow::setAudioMuteSolo (bool solo)
+{
+    auto& flag = solo ? state.audioSolo : state.audioMute;
+    flag = ! flag;
+    refreshMuteSolo();
 }
 
 void MainWindow::syncBuses (bool all)
@@ -143,6 +175,7 @@ MainWindow::UndoStep::BusMix MainWindow::busMixNow() const
         m.volume[b] = state.busVolume[b];
         m.pan[b] = state.busPan[b];
     }
+    m.audio = state.audioVolume;                     // AV1
     m.sends = state.groupSend;
     m.soundSends = state.soundSend;                  // BUS2
     return m;

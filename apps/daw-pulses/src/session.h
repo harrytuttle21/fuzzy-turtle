@@ -260,6 +260,10 @@ struct State
     std::array<GroupPads, kGroups> groupPads {};
     std::atomic<int> swing { 0 };                        // 0-100 % : une double-croche sur deux plus tard      // mixeur : stereo du groupe (0 G, 64 centre, 127 D)
     std::atomic<int> masterVolume { 100 };
+    // AV1 : toutes les pistes audio ensemble (voie AUDIO du Mixer) ; solo : on n'entend qu'elles, et les groupes en solo
+    std::atomic<int> audioVolume { 100 };
+    std::atomic<bool> audioMute { false }, audioSolo { false };
+    bool audioAudible() const { return ! audioMute && ! anyBusSolo() && ! multiSilencedByPads(); }
     std::atomic<bool> allMute { false };             // Mute general (26/12) : jamais dans le projet, eteint au demarrage
 
     // Onglet Multi (V6a) : pistes ajoutees a la demande. Lu et ecrit par la tache de l'interface.
@@ -358,6 +362,7 @@ struct State
         for (auto& b : soundSolo) b = false;
         for (auto& b : busMute) b = false;           // BUS1
         for (auto& b : busSolo) b = false;
+        audioMute = audioSolo = false;               // AV1
     }
 
     // V6i : « Solo affects all » (projet) : un solo n'importe ou (groupe, son, piste du Multi)
@@ -384,17 +389,18 @@ struct State
             return false;
         if (soloAll)                                 // V6i : solo commun
         {
-            if (multiSolo || anyPadSolo())
+            if (multiSolo || audioSolo || anyPadSolo())
                 return groupSolo[(size_t) g] || groupHasSoundSolo (g);
             return true;
         }
         for (const auto& s : groupSolo)
             if (s)
                 return groupSolo[(size_t) g];
-        return true;
+        return ! audioSolo;                          // AV1
     }
     // V6i : les pistes du Multi se taisent toutes (solo commun, solo cote pads, aucun dans le Multi)
-    bool multiSilencedByPads() const { return soloAll && ! multiSolo && anyPadSolo(); }
+    bool multiSilencedByPads() const { return soloAll && ! multiSolo && ! audioSolo && anyPadSolo(); }
+    bool multiSilenced() const { return audioMute || multiSilencedByPads(); }   // AV1
     bool soundAudible (int g, int sound) const       // son 1-16
     {
         const size_t i = (size_t) (g * 16 + sound - 1);

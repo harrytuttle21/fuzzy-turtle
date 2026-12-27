@@ -67,6 +67,7 @@ struct Options
 
 namespace fzinst { struct Instrument; }
 
+namespace audio { class MainVolumeBar; }
 class MainWindow : public QMainWindow
 {
     Q_OBJECT
@@ -287,7 +288,8 @@ private:
     struct SentClipTrack
     {
         bool known = false, mute = false, solo = false;
-        int volume = 0, pan = 0;
+        double volume = 0;
+        int pan = 0;
         bool operator== (const SentClipTrack&) const = default;
     };
     struct SentClipSpot
@@ -420,6 +422,7 @@ private:
     {
         std::array<bool, session::kGroups> groupMute {}, groupSolo {};
         std::array<bool, session::kGroups * 16> soundMute {}, soundSolo {};
+        bool audioMute = false, audioSolo = false;   // AV1
     };
     static QString muteSoloRule();
     // A3 : vues detachees (barre de titre de l'appli, dock_title_bar.h)
@@ -1216,6 +1219,11 @@ private:
     // Drums 1b (V2 a) : un seul bouton FOLLOW, dans la barre du haut (avant : un dans le Tracker, un dans les Songs)
     class QPushButton* followButton = nullptr;
     int multiMasterSent = -1;
+    // AV1 : volume general des pistes audio (audio_main.h, mw_buses.cpp)
+    int audioMainSent = -1;
+    void setAudioMain (int volume, bool done);
+    void setAudioMuteSolo (bool solo);
+    audio::MainVolumeBar* audioMainBar = nullptr;
     // RC5e : reglage « Computer view follows the Maschine » (Settings > General, Shift + ARRANGER) ; avec No,
     // la Maschine change ses ecrans mais plus l'onglet de l'ordinateur, et ARRANGER a son propre etat
     static bool viewFollowsMaschine();
@@ -1561,6 +1569,7 @@ private:
             bool has = false;
             std::array<QString, session::State::kBuses> name {};
             std::array<int, session::State::kBuses> volume {}, pan {};
+            int audio = 100;                         // AV1 : volume general des pistes audio
             std::array<std::array<int, session::State::kBuses>, session::kGroups> sends {};
             std::array<session::BusSends, session::kGroups * 16> soundSends {};   // BUS2
             bool operator== (const BusMix&) const = default;

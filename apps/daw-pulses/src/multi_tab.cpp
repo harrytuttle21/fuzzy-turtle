@@ -7,6 +7,7 @@
 
 #include "engine_link.h"
 #include "multi_view.h"
+#include "audio_main.h"
 #include "audio_blocks.h"
 #include <QComboBox>
 #include "maschine_link.h"
@@ -143,6 +144,9 @@ QWidget* MainWindow::buildMulti()
     }
     connect (multiUnmute, &QPushButton::clicked, this, [this] { clearMultiMuteSolo (false); });
     connect (multiUnsolo, &QPushButton::clicked, this, [this] { clearMultiMuteSolo (true); });
+    head->addSpacing (10);                           // AV1 : volume general des pistes
+    audioMainBar = new audio::MainVolumeBar (state);
+    head->addWidget (audioMainBar);
     head->addStretch();
     col->addLayout (head);
 
@@ -950,6 +954,7 @@ void MainWindow::syncMultiTimeline()
     if (! engine->running())
         return;
     multiMasterSent = state.masterVolume.load();
+    audioMainSent = state.audioVolume.load();        // AV1
     syncOutputs();                                   // E3 : piste ajoutee, retiree ou deplacee
     for (int t = 0; t < session::State::kMultiFxTracks; ++t)
     {
@@ -958,8 +963,8 @@ void MainWindow::syncMultiTimeline()
         if (t < state.multi.size())
         {
             const session::MultiTrack& track = state.multi[t];
-            const int volume = (int) std::lround (track.volume * state.masterVolume.load() / 100.0);   // RC5d1 : x master
-            const SentClipTrack now { true, track.mute || state.multiSilencedByPads(), track.solo, volume, track.pan };
+            const double volume = track.volume * (state.masterVolume.load() / 100.0) * (state.audioVolume.load() / 100.0);   // RC5d1 : x master ; AV1 : x AUDIO, sans arrondi
+            const SentClipTrack now { true, track.mute || state.multiSilenced(), track.solo, volume, track.pan };
             if (! (now == sentClipTracks[(size_t) t]))
             {
                 engine->setClipTrack (t, now.mute, now.solo, now.volume, now.pan);   // V6i ; lot 3 : pan
@@ -993,6 +998,7 @@ void MainWindow::clearMultiMuteSolo (bool solo)
 {
     for (session::MultiTrack& t : state.multi)
         (solo ? t.solo : t.mute) = false;
+    (solo ? state.audioSolo : state.audioMute) = false;   // AV1
     refreshMuteSolo();                               // moteur, vue, temoin SOLO, boutons
     statusBar()->showMessage (solo ? tr ("Multi Audio: every solo cleared") : tr ("Multi Audio: every track unmuted"), 2500);
 }

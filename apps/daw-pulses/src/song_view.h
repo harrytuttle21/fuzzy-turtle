@@ -1,6 +1,7 @@
 #pragma once
 #include "sequencer.h"
 #include "track_header.h"
+#include "audio_main.h"
 
 #include <QList>
 #include <QSet>
@@ -93,6 +94,8 @@ signals:
     void audioOrder (int from, int to);
     void audioSends (int track, const QPoint& at);   // BUS2 : bouton aux 4 barres
     void audioFx (int track, const QPoint& globalPos);
+    void audioMain (int volume, bool done);          // AV1 : volume general des pistes audio
+    void audioMainMuteSolo (bool solo);
     void audioOption (int which);                    // AudioOption
     void audioMoved (int track, int index, int newTrack, double startSeconds);
     void audioTrimmed (int track, int index, double startSeconds, double fileIn, double keep);
@@ -168,6 +171,8 @@ private:
     audio::TrackHeader audioHeader (int track) const { return { audioHeadRect (track), false, 4, audio::showSends (state, track) }; }
     int audioHeightAt (const QPointF& p) const;      // piste dont on touche le bas de l'en-tete (-1)
     QRectF audioOptionRect (int which) const;
+    audio::MainVolume audioMainVolume() const;       // AV1
+    int audioMainAt (const QPointF& p) const;        // audio::MainVolume::Part
     bool audioOptionOn (int which) const;
     int audioOptionAt (const QPointF& p) const;
     void paintAudioOptions (QPainter& p);
@@ -247,7 +252,7 @@ private:
     const seq::Sequencer& sequencer;
     const session::State& state;
     double barPx = 64, scrollPx = 0;
-    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label, Column, AudioPending, AudioMove, AudioTrim, AudioVolume, AudioPan, AudioHeight, AudioOrder, AudioFade } drag = Drag::None;
+    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label, Column, AudioPending, AudioMove, AudioTrim, AudioVolume, AudioPan, AudioHeight, AudioOrder, AudioFade, AudioMain } drag = Drag::None;
     int regionA = -1, regionB = -1;                  // zone en cours de glisser
     QPointF pressPos;
     int pressEntry = -1, dropIndex = -1;

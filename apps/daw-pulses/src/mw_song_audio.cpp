@@ -4,6 +4,7 @@
 #include "audio_blocks.h"
 #include "engine_link.h"
 #include "multi_view.h"
+#include "audio_main.h"
 #include "song_view.h"
 #include "transport.h"
 #include "wave_loader.h"
@@ -60,6 +61,8 @@ void MainWindow::multiChanged()
         multiView->update();
     if (songView)
         songView->update();
+    if (audioMainBar)                                // AV1
+        audioMainBar->update();
 }
 
 void MainWindow::setAudioSnap (int mode)

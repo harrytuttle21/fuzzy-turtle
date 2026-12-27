@@ -336,7 +336,7 @@ static double panToEngine (int pan)
     return pan <= 64 ? pan / 128.0 : 0.5 + (pan - 64) / 126.0;
 }
 
-void EngineLink::setClipTrack (int track, bool mute, bool solo, int volume, int pan) const
+void EngineLink::setClipTrack (int track, bool mute, bool solo, double volume, int pan) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/clip/track",
                                { track, mute ? 1 : 0, solo ? 1 : 0, volume / 100.0, panToEngine (pan) }));
@@ -627,6 +627,8 @@ void EngineLink::readReplies()
             for (int i = 0; i < 16; ++i)
                 peaks[(size_t) i] = (float) a[i].toDouble();
             emit multiMeters (peaks);
+            if (a.size() > 16)                       // AV1
+                emit multiMainMeter ((float) a[16].toDouble());
         }
         else if (address == "/fuzzy/proto/busmeters" && a.size() >= 4)   // BUS1
         {

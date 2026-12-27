@@ -151,6 +151,13 @@ int main()
     check (disk.late() == 0, "aucun retard (" + juce::String (disk.late()) + ")");
     check (loud (mem.L, 0, mem.L.size()) > 0.2f && apart (mem.L, disk.L) == 0 && apart (mem.R, disk.R) == 0, "10 s, trois pistes (44,1, 96 et 48 kHz, fondus, pan) : identique a l'image pres (" + juce::String (apart (mem.L, disk.L), 8) + ")");
 
+    {                                                     // AV1 : la voie AUDIO du Mixer montre la somme des pistes (la sortie passe par une tanh)
+        const float all = mem.eng.tracksMeter.exchange (0.0f), out = std::max (loud (mem.L, 0, mem.L.size()), loud (mem.R, 0, mem.R.size()));
+        float one = 0;
+        for (auto& m : mem.eng.multiMeters) one = std::max (one, m.exchange (0.0f));
+        check (std::abs (std::tanh (all) - out) < 0.0001f && all > one + 0.01f, "vumetre de toutes les pistes : leur somme (" + juce::String (all, 3) + ", la plus forte seule : " + juce::String (one, 3) + ")");
+    }
+
     std::puts ("-- depart au curseur, boucle");
     for (Bench* b : { &mem, &disk }) { b->eng.stopClips(); b->run (20); b->clear(); b->eng.setCues ({ 71.25 }); }
     wait (300);

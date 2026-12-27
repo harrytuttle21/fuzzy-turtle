@@ -33,7 +33,11 @@ public:
     std::function<std::pair<QString, int> (int)> outText;
     int groupAt (int strip) const { return groupOf (strip); }
     // BUS1 : voies 0-7 : groupes, 8 : master, 9-12 : les 4 bus (dessines entre les deux) ; -1 : pas un bus
-    int busOf (int strip) const { return ! soundsMode && strip >= 9 ? strip - 9 : -1; }
+    int busOf (int strip) const { return ! soundsMode && strip >= 9 && strip < 13 && ! isAudio (strip) ? strip - 9 : -1; }
+    // AV1 : toutes les pistes audio ensemble : la derniere voie, dessinee juste apres les groupes (ni pan, ni effets, ni sortie)
+    int audioStrip() const { return soundsMode ? -1 : showBuses ? 13 : 9; }
+    bool isAudio (int strip) const { return ! soundsMode && strip == audioStrip(); }
+    void setAudioLevel (float peak);
     bool showBuses = false;                                 // les bus et les envois (bouton « Buses » sous le master)
     void setShowBuses (bool on);
     QSize sizeHint() const override { return { 460, (soundsMode ? 278 : 318) + (int) sendRow() }; }
@@ -77,10 +81,10 @@ private:
     std::atomic<int>& volumeOf (int strip);
     int groupOf (int strip) const;                          // groupe 0-15, -1 = master (Sounds : le son 0-15)
     const bool soundsMode;
-    int total() const { return soundsMode ? 16 : showBuses ? 13 : 9; }   // voies dessinees
+    int total() const { return soundsMode ? 16 : showBuses ? 14 : 10; }   // voies dessinees
     bool isMaster (int strip) const { return ! soundsMode && strip == 8; }
-    double stripW() const { return width() / (soundsMode ? 16.0 : showBuses ? 13.6 : 9.4); }
-    int levelOf (int strip) const { return isMaster (strip) ? 16 : busOf (strip) >= 0 ? 17 + busOf (strip) : groupOf (strip); }
+    double stripW() const { return width() / (soundsMode ? 16.0 : showBuses ? 14.8 : 10.6); }
+    int levelOf (int strip) const { return isMaster (strip) ? 16 : isAudio (strip) ? 21 : busOf (strip) >= 0 ? 17 + busOf (strip) : groupOf (strip); }
     // BUS1 : les 4 cases d'envoi d'un groupe (BUS2 : ou d'un son)
     double sendRow() const { return ! showBuses ? 0.0 : soundsMode ? 34.0 : 26.0; }
     int& sendOf (int strip, int bus)                        // BUS2 : du groupe, ou du son du groupe choisi
@@ -94,6 +98,8 @@ private:
     int sendStrip = -1, sendBus = -1, sendFrom = 0;         // envoi qu'on tire
     double sendY = 0;
     void setSend (int strip, int bus, int level);
+    bool undoable (int strip) const { return busOf (strip) >= 0 || isAudio (strip); }   // Cmd+Z par busStarting / busChanged
+    QString volumeWhat (int strip) const;
     void busDone (const QString& what) { emit busChanged (what); }
     QString busText (int bus) const { return st.busTitle (bus); }
     double stripLeft (int strip) const;
@@ -131,9 +137,9 @@ private:
     QPointF fxPressPos;
 
     session::State& st;
-    std::array<float, 21> hold {};                          // trait de crete (reste ~1 s)
-    std::array<int, 21> holdTicks {};
-    std::array<float, 21> shown {};                         // niveaux affiches (retombent doucement)
+    std::array<float, 22> hold {};                          // trait de crete (reste ~1 s)
+    std::array<int, 22> holdTicks {};
+    std::array<float, 22> shown {};                         // niveaux affiches (retombent doucement)
     QTimer fall;
     int dragging = -1;
 };
