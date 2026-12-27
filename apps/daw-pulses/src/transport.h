@@ -59,6 +59,9 @@ public:
     // reachedSongEnd : elle s'est arretee seule (fin du morceau ou cette ligne), pas par STOP
     void setStopAtSongRow (int row) { stopSongRow = row; reachedEnd = false; }
     bool reachedSongEnd() const { return reachedEnd; }
+    // EX1 : export du Multi Audio seul : les pistes audio jouent, aucune note des patterns ; la lecture s'arrete toute seule a
+    // cette heure de la timeline (s). -1 : lecture normale
+    void setAudioOnlyUntil (double seconds) { audioUntil = seconds; reachedEnd = false; }
     bool multiFollowsSong() const { return multiFollow; }
     // lot 3 (08/12) : boucle du Multi quand il joue seul (pas cale sur la Song) : meme interrupteur
     // Loop et meme zone que la Song (sans zone : toute la Song). Recalculee au Play et a chaque ligne ;
@@ -100,6 +103,7 @@ private:
     std::atomic<double> loopFrom { -1 }, loopTo { -1 };   // lot 3 : boucle du Multi seul (s)
     std::mutex loopLock;                         // lot 3 : updateMultiLoop depuis 2 taches
     std::atomic<int> stopSongRow { -1 };         // V6j
+    std::atomic<double> audioUntil { -1 };       // EX1
     std::atomic<bool> reachedEnd { false };
     std::atomic<long long> currentRowStartNs { 0 };   // heure de la ligne en cours (steady_clock)
 };

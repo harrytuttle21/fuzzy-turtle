@@ -69,6 +69,7 @@ public:
     void clearAudioPick() { audioTrack = audioClip = -1; update(); }
     int audioTrack = -1, audioClip = -1;             // bloc audio choisi
     enum AudioOption { AddTrack = 0, Shortest, Tallest, FreeRun, SoloAll, UnMute, UnSolo, kAudioOptions };   // F1
+    bool audioHeard (int track) const;               // Mute, Solo, volume general : cette piste s'entend
     void setMeters (const std::vector<float>& peaks);
     std::function<QString (int, int)> trackFxName;   // F1 : comme Multi Audio
     std::function<int (int)> trackFxState;
@@ -209,7 +210,6 @@ private:
     void audioMenuAt (const QPointF& p, const QPoint& global);
     void audioDoubleClick (const QPointF& p);
     QString audioTip (const QPointF& p) const;
-    bool audioHeard (int track) const;
     double audioPeak (const session::Clip& c, double inBlock, double shown, double fileIn, double width) const;
     void paintAudioClip (QPainter& p, int track, int index);
     void paintAudio (QPainter& p);

@@ -215,6 +215,11 @@ QString MainWindow::howToText() const
         "<li><b>By hand</b>: wheel, <b>&lt; &gt;</b>, or the arrow keys, until you click in another view. <b>Auto</b> comes back by itself at the next block; "
         "click <b>Auto</b> to come back now, or to stop it for good.</li></ul>"
 
+        "<h3>Export only the audio tracks</h3>"
+        "<ul><li><b>File &gt; Export Audio &gt; Multi Audio only</b>: from the start of the project to the end of the last audio block you hear, even if the Song is empty. No pattern plays. "
+        "The volumes, pans, effects, sends and the effects of the master are in the file; Mute and Solo are respected.</li>"
+        "<li>The export of the <b>Song</b> stops at the end of the Song. If an audio track goes on longer, the window says so: add an empty scene at the end of the Song to keep it all.</li></ul>"
+
         "<h3>Take a project to another computer</h3>"
         "<ul><li><b>File &gt; Save With Samples...</b> copies every sound file of the project, pads and audio tracks, into its <b>samples</b> folder. "
         "Then copy the whole <b>.fuzzy</b> folder. Your original files are not moved or changed.</li>"

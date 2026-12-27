@@ -958,7 +958,8 @@ private:
         QTimer* ticker = nullptr;
     } exportRun;
     void exportAudio();                              // la fenetre de reglages, puis le depart
-    void startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses = false);   // BUS2 : un fichier par bus
+    void startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses = false, bool audioOnly = false);   // BUS2 : un fichier par bus ; EX1 : les pistes audio seules
+    double audioEnd() const;                         // EX1 : fin du dernier bloc audio qu'on entend (s), 0 : aucun
     void cancelExport();
     void finishExport (bool ok, double peak, int dropped, double seconds, const QStringList& files);
     double exportProgress() const;                   // 0-1

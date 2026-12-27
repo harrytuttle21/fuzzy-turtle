@@ -270,7 +270,10 @@ void Transport::run()
         const double rowSec = rowSeconds();
         currentRow = r;
         currentRowStartNs = std::chrono::duration_cast<std::chrono::nanoseconds> (at.time_since_epoch()).count();
-        const std::vector<seq::Hit> hits = sequencer.hitsForRow (r, rowSec * 1000.0);   // Song 3 : avant le metronome (un bloc commence ici)
+        std::vector<seq::Hit> hits = sequencer.hitsForRow (r, rowSec * 1000.0);   // Song 3 : avant le metronome (un bloc commence ici)
+        const double until = audioUntil;
+        if (until >= 0)                              // EX1 : les pistes audio seules
+            hits.clear();
         // Un coup par temps, accent sur la mesure. Drums 2d (1a) : la signature du pattern du groupe choisi ; Song 3 : en PLAY SONG,
         // celle du bloc ; tout en 4/4 : comme avant
         const auto [meter, inBar] = sequencer.pulse (r, state.group);
@@ -327,7 +330,7 @@ void Transport::run()
             barsWaited = 0;
         }
         const int stopAt = stopSongRow.load();       // V6j : export : fin demandee a cette ligne
-        const bool stopHere = stopAt >= 0 && sequencer.lastSongRow() >= stopAt;
+        const bool stopHere = (stopAt >= 0 && sequencer.lastSongRow() >= stopAt) || (until >= 0 && lineAt (atNs) >= until - 1e-6);   // EX1
         if (sequencer.takeSongEnd() || stopHere)     // fin du morceau (sans boucle) : STOP
         {
             reachedEnd = true;                       // V6j
