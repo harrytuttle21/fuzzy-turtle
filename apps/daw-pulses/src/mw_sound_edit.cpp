@@ -83,7 +83,7 @@ bool MainWindow::soundEditPlace (QWidget* parent)
 
 // « Kick.wav » -> « Kick_edit.wav ». Le meme rendu deja la (memes reglages, meme original) sert encore ; un autre : un numero, car
 // Cmd+Z et le projet enregistre peuvent encore avoir besoin du premier
-QString MainWindow::keepRendered (const QString& rendered, const QString& original)
+QString MainWindow::keepRendered (const QString& rendered, const QString& original, bool* wrote)
 {
     const QString folder = QFileInfo (project.file).absolutePath() + "/samples";
     QDir().mkpath (folder);
@@ -108,6 +108,8 @@ QString MainWindow::keepRendered (const QString& rendered, const QString& origin
         QMessageBox::warning (this, tr ("Edit Sound"), tr ("The edited sound could not be written. Nothing was changed.") + "\n" + failed.join ("\n"));
         return {};
     }
+    if (wrote != nullptr)                            // un nouveau fichier, pas un WAV deja la
+        *wrote = true;
     return copies.files.first().to;
 }
 
@@ -172,6 +174,7 @@ void MainWindow::editClip (int track, int index)
 // A l'arret seulement : jamais de trou dans la musique
 void MainWindow::applyClipEdits()
 {
+    int batch = 0, changed = 0;
     for (const ClipEdit& e : std::exchange (clipEdits, {}))
     {
         if (e.project != project.file)               // un autre projet a ete ouvert entre-temps
@@ -186,7 +189,13 @@ void MainWindow::applyClipEdits()
             statusBar()->showMessage (tr ("Edit Sound: this block has moved or gone, nothing was changed"), 5000);
             continue;
         }
-        rememberMulti (tr ("Edit sound"));
+        if (e.batch == 0 || e.batch != batch)        // ED3b : tous les blocs d'une commande : une seule etape
+        {
+            rememberMulti (e.batch == 0 ? tr ("Edit sound") : tr ("Stretch blocks"));
+            changed = 0;
+        }
+        batch = e.batch;
+        changed += (int) blocks.size();
         for (const auto& [t, i] : blocks)
         {
             session::Clip* c = &state.multi[t].clips[i];
@@ -206,7 +215,7 @@ void MainWindow::applyClipEdits()
             c->wave.clear();
             c->clampFades();
         }
-        statusBar()->showMessage (tr ("Edit Sound: %n block(s) changed", "", (int) blocks.size()), 3000);
+        statusBar()->showMessage (tr ("Edit Sound: %n block(s) changed", "", changed), 3000);
     }
     syncClips();
     multiChanged();

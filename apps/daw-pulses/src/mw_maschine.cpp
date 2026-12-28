@@ -591,7 +591,9 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         if (openLoopDialog)                          // fenetre Edit Sound ouverte : SAMPLING la ferme (reglages gardes)
         {
             auto* d = qobject_cast<LoopDialog*> (openLoopDialog);
-            if (d && d->needsProject() && project.file.isEmpty())   // ED1 : aucune question ne s'ouvre depuis la Maschine
+            if (! d)                                 // ED3b : la liste des blocs se regle a l'ordinateur
+                toast ("FINISH ON THE COMPUTER");
+            else if (d->needsProject() && project.file.isEmpty())   // ED1 : aucune question ne s'ouvre depuis la Maschine
                 toast ("SAVE THE PROJECT FIRST");
             else
             {

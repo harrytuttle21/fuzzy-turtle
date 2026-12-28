@@ -432,6 +432,7 @@ void MainWindow::connectMulti()
         for (const auto& [name, px] : { std::pair { tr ("Small"), 40 }, { tr ("Normal"), 56 }, { tr ("Large"), 100 } })
             height->addAction (name, this, [this, px = px] { multiView->setAllTrackHeights (px); multiChanged(); });
         height->addAction (tr ("Tallest"), this, [this] { fitTrackHeights (audio::TrackHeader::kMaxHeight); });
+        addStretchAll (menu);                        // ED3b
         menu.addAction (tr ("Add Track"), this, [this] { addMultiTrack(); });
         menu.addSeparator();
         menu.addAction (tr ("Remove Track"), this, [this, track] { removeMultiTrack (track); });
@@ -480,6 +481,8 @@ void MainWindow::connectMulti()
             menu.addSeparator();
             menu.addAction (tr ("Remove"), this, [this, track, index] { emit multiView->clipRemoved (track, index); });
         }
+        menu.addSeparator();
+        addStretchAll (menu);                        // ED3b
         menu.exec (where);
     });
     // Bouton FX d'une piste : les 4 cases, comme dans le Mixer

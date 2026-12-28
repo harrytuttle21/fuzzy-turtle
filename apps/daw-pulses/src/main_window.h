@@ -1769,12 +1769,14 @@ private:
     // ED3 : un bloc audio. OK pendant la lecture : le bloc change au prochain Stop
     void editClip (int track, int index);
     std::function<QString()> trialNames();
-    struct ClipEdit { int track = -1, index = -1; QString from; session::SoundEdit edit; bool others = false; QString project; };   // edit.file : le nouveau fichier
+    struct ClipEdit { int track = -1, index = -1; QString from; session::SoundEdit edit; bool others = false; QString project; int batch = 0; };   // meme batch (ED3b) : un seul Cmd+Z. edit.file : le nouveau fichier
     std::vector<ClipEdit> clipEdits;
     void applyClipEdits();
+    void addStretchAll (QMenu& menu);
+    void openStretchAll();                           // ED3b (mw_stretch_all.cpp) : tous les blocs au tempo du projet
     bool playClipAlone (int track, int slot, const session::Clip& like);   // a l'arret : ce son, sur sa piste (slot -1 : fini)
     int clipAlone = -1;                              // la piste ecoutee
-    QString keepRendered (const QString& rendered, const QString& original);   // le WAV d'essai va dans le dossier du projet ("" : rate)
+    QString keepRendered (const QString& rendered, const QString& original, bool* wrote = nullptr);   // le WAV d'essai va dans le dossier du projet ("" : rate)
     static bool sameContent (const QString& a, const QString& b);
     bool soundEditPlace (QWidget* parent);           // projet jamais enregistre : le demander d'abord
     std::unique_ptr<QTemporaryDir> soundEditTrials;  // les WAV d'essai de la derniere fenetre
