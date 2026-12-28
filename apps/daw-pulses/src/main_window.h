@@ -398,6 +398,9 @@ private:
     void refreshStats();
     void onMaschineButton (const QString& name, bool down);
     bool handleKey (QKeyEvent* e, bool down);
+    void spaceKey();                                 // Espace : lecture / pause
+    bool playPcKey (QKeyEvent* e);                   // les touches qui jouent (PC KEYS) : notes, octave, velocite
+    void relayedKey (int character, bool down);      // FX1a : une touche tapee dans la fenetre d'un plugin
     void updateKeyLabels();
 
     Options opts;

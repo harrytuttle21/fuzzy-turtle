@@ -413,6 +413,81 @@ int main (int argc, char** argv)
         dynamic_cast<fuzzyfx::Editor*> (te.get())->choices[0]->click();
         check (t.fx->knobs[T::SoftClip]->getCurrentValueAsText() == "On", "bouton Soft Clip");
     }
+    {
+        // Retour du 28/12, 21 h 15 : fenetre fermee puis rouverte : c'est toujours la notre
+        PluginRack rack;
+        juce::String name;
+        const int slot = PluginRack::fxSlot (1, 0);
+        rack.load (slot, file (fzfx::all()[0]), kRate, 128, name);
+        const auto ours = [&] { return dynamic_cast<fuzzyfx::Editor*> (dynamic_cast<juce::DocumentWindow&> (rack.windowAtForTest (slot)).getContentComponent()) != nullptr; };
+        rack.openEditor (slot, "B FX 1");
+        const bool first = ours();
+        rack.closeEditor (slot);
+        rack.openEditor (slot, "B FX 1");
+        check (first && ours(), "fermee puis rouverte : la meme fenetre");
+        rack.closeEditor (slot);
+        rack.keepWindows = 2;                        // W1 : gardee prete, cachee, puis remontree
+        rack.openEditor (slot, "B FX 1");
+        rack.dismissEditor (slot);
+        rack.openEditor (slot, "B FX 1");
+        check (ours(), "gardee prete : la meme fenetre");
+        rack.closeEditor (slot);
+    }
+
+    std::printf ("\n-- 8. Le clavier de l'ordinateur, fenetre du plugin devant (FX1a)\n");
+    {
+        PluginRack rack;
+        std::string got;
+        rack.keys.send = [&] (int c, bool down) { got += (down ? "+" : "-") + std::string (1, (char) c); };
+        std::set<int> physical;                      // les touches vraiment enfoncees
+        rack.keys.stillDown = [&] (int code) { return physical.count (code) != 0; };
+        juce::String name;
+        const int slot = PluginRack::fxSlot (1, 0);
+        rack.load (slot, file (fzfx::all()[2]), kRate, 128, name);
+        rack.openEditor (slot, "B FX 1");
+        auto& w = rack.windowAtForTest (slot);
+        const auto key = [&] (int code, int c, int mods = 0) { physical.insert (code); return w.keyPressed (juce::KeyPress (code, juce::ModifierKeys (mods), (juce::juce_wchar) c)); };
+        const auto up = [&] (int code) { physical.erase (code); w.keyStateChanged (false); };
+        bool took = key ('Q', 'q');
+        took &= key ('Q', 'q');                      // repetition
+        took &= key ('S', 's');
+        up ('Q');
+        took &= key (' ', ' ');
+        up ('S'); up (' ');
+        check (took && got == "+q+s-q+ -s- ", "fenetre Fuzzy : notes et Espace partent vers l'appli, une fois, et se relachent : " + got);
+        got.clear();
+        const bool cmd = key ('S', 's', juce::ModifierKeys::commandModifier), arrow = key (juce::KeyPress::leftKey, 0), esc = key (juce::KeyPress::escapeKey, 27), enter = key (juce::KeyPress::returnKey, 13);
+        check (got.empty() && ! cmd && ! arrow && ! esc && ! enter, "Cmd+S, fleches, Echap, Entree : pas renvoyes");
+        physical.clear();
+        key ('D', 'd');
+        w.modifierKeysChanged (juce::ModifierKeys (juce::ModifierKeys::commandModifier));
+        check (got == "+d-d", "Cmd pendant une note : elle s'arrete (sur Mac, son relachement ne se voit pas)");
+        got.clear();
+        key ('F', 'f');
+        physical.clear();
+        rack.keys.check();
+        check (got == "+f-f", "relachement manque : rattrape au tour suivant");
+        got.clear();
+        key ('G', 'g');
+        rack.closeEditor (slot);
+        check (got == "+g-g", "fenetre fermee touche enfoncee : pas de note coincee");
+
+        // le guetteur du Mac (la decision ; les appels au systeme ne s'essaient que sur un Mac)
+        got.clear();
+        auto& k = rack.keys;
+        check (! k.native (12, 'a', true, false, false, true, false) && got.empty(), "autre plugin, reglage eteint : la touche reste au plugin");
+        rack.setKeysInOthers (true);
+        const bool a1 = k.native (12, 'a', true, false, false, true, false), a2 = k.native (12, 'a', true, true, false, true, false), a3 = k.native (12, 0, false, false, false, false, false);
+        check (a1 && a2 && a3 && got == "+a-a", "reglage allume : renvoyee, repetition ignoree, relachee : " + got);
+        got.clear();
+        check (! k.native (12, 'a', true, false, false, true, true) && ! k.native (12, 'a', true, false, true, true, false) && ! k.native (12, 'a', true, false, false, false, false) && ! k.native (12, 0, false, false, false, true, false) && got.empty(),
+               "champ de texte, raccourci, boite de dialogue, relachement d'une touche du plugin : au plugin");
+        k.native (13, 'z', true, false, false, true, false);
+        rack.setKeysInOthers (false);
+        k.native (13, 0, false, false, false, true, false);
+        check (got == "+z-z", "reglage eteint pendant une note : elle s'arrete quand meme");
+        check (! k.native (123, 0xf702, true, false, false, true, false), "fleche du Mac : au plugin");
+    }
     dir.deleteRecursively();
     std::printf ("\nfuzzy_effects_tests : %d controles, %d echec(s)\n", checks, failures);
     return failures == 0 ? 0 : 1;

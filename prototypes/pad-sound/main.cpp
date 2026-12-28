@@ -2158,6 +2158,7 @@ struct Requests
     std::vector<std::array<int, 4>> pluginSyncs;         // P2 : kind (0 instrument, 1 effet), a, b, 1 = Sync allume
     std::vector<std::array<int, 3>> crashTests;          // P3d : kind, a, b
     std::optional<std::pair<int, juce::StringArray>> windowRules;   // W1 : fenetres gardees (nombre), plugins sauf
+    std::optional<bool> keysInOthers;                // FX1a
     bool askWindows = false;                             // W1 : combien, et la memoire
     std::vector<std::pair<std::array<int, 3>, juce::String>> pluginCopies;   // P3e : kind, a, b, fichier
     std::vector<std::pair<int, int>> fxChainOff;         // V5d : chaine, 1 = toute la chaine coupee
@@ -2359,6 +2360,12 @@ private:
                     names.add (m[k].getString());
             std::lock_guard<std::mutex> g (requests.lock);
             requests.windowRules = { num (0), names };
+            return;
+        }
+        if (address == "/fuzzy/proto/plugin/keys")    // FX1a : 1 = le clavier joue aussi dans les fenetres des autres plugins
+        {
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.keysInOthers = num (0) != 0;
             return;
         }
         if (address == "/fuzzy/proto/plugin/windows/ask")   // -> /fuzzy/proto/plugin/windows : gardees, Mo du moteur, Mo des plugins separes
@@ -2630,6 +2637,15 @@ static std::unique_ptr<Engine::ExportSet> openExport (Engine& engine, juce::Time
 
 // P1a2 : le banc d'essai n'a ni fenetre ni son : macOS (App Nap) pourrait le ralentir. On lui dit que ce travail est attendu
 // (NSProcessInfo beginActivityWithOptions:reason:, sans fichier Objective-C)
+// FX1a : une touche tapee dans la fenetre d'un plugin, pour l'appli (moteur, ou processus d'un plugin). Fil principal
+static void sendKey (int character, bool down)
+{
+    static juce::OSCSender toApp;
+    static const bool ok = toApp.connect ("127.0.0.1", 57391);
+    if (ok)
+        toApp.send (juce::OSCMessage ("/fuzzy/proto/key", character, down ? 1 : 0));
+}
+
 static void stayAwake()
 {
    #if JUCE_MAC
@@ -2695,7 +2711,7 @@ int main (int argc, char* argv[])
     if (processMemory.isNotEmpty())                  // P3b : ne revient pas
     {
         stayAwake();
-        PluginProcess::run (processMemory, juce::File (processFile));
+        PluginProcess::run (processMemory, juce::File (processFile), [] (PluginRack& r) { r.keys.send = sendKey; });   // FX1a
     }
     if (helperName.isNotEmpty())                     // P3 : assistant : ne revient pas
     {
@@ -2829,6 +2845,8 @@ int main (int argc, char* argv[])
         std::lock_guard<std::mutex> g (toUiLock);
         toUi.send (m);
     };
+    if (oscMode)
+        rack.keys.send = sendKey;                     // FX1a
     MidiBridge midi (sendUi);
     Requests requests;
 
@@ -2934,6 +2952,7 @@ int main (int argc, char* argv[])
         std::vector<std::array<int, 4>> pluginSyncs;
         std::vector<std::array<int, 3>> crashTests;
         std::optional<std::pair<int, juce::StringArray>> windowRules;
+        std::optional<bool> keysInOthers;
         bool askWindows = false;
         std::vector<std::pair<std::array<int, 3>, juce::String>> pluginCopies;
         std::vector<std::pair<int, int>> fxChainOff;
@@ -2963,6 +2982,7 @@ int main (int argc, char* argv[])
             pluginSyncs.swap (requests.pluginSyncs);
             crashTests.swap (requests.crashTests);
             windowRules.swap (requests.windowRules);
+            keysInOthers.swap (requests.keysInOthers);
             std::swap (askWindows, requests.askWindows);
             pluginCopies.swap (requests.pluginCopies);
             fxChainOff.swap (requests.fxChainOff);
@@ -3214,6 +3234,9 @@ int main (int argc, char* argv[])
         if (windowRules)                                  // W1 : fenetres gardees pretes
             rack.setWindowRules (windowRules->first, windowRules->second);
         rack.trimWindows();
+        if (keysInOthers)                                 // FX1a
+            rack.setKeysInOthers (*keysInOthers);
+        rack.tickKeys();
         if (askWindows)
         {
             juce::OSCMessage kept ("/fuzzy/proto/plugin/windows");

@@ -1440,6 +1440,17 @@ QWidget* MainWindow::prefPlugins()
     windowRow->addWidget (alwaysClose);
     windowRow->addWidget (windowInfo, 1);
     mcol->addLayout (windowRow);
+    auto* keysThere = new QCheckBox (tr ("Computer keyboard plays in the plugin windows too"));   // FX1a (28/12, choix 1a)
+    keysThere->setObjectName ("keysInPlugins");
+    keysThere->setChecked (plugins::keysInWindows());
+    keysThere->setToolTip (tr ("While the window of a plugin is in front: the notes, the octave and Space (Play) of the computer keyboard still work.\n"
+                               "Always on in the windows of the Fuzzy effects. Turn it off to type in a plugin (search field, name of a preset)."));
+    mcol->addWidget (keysThere);
+    connect (keysThere, &QCheckBox::toggled, page, [this] (bool on)
+    {
+        plugins::setKeysInWindows (on);
+        sendWindowRules();
+    });
     connect (keepWindows, &QCheckBox::toggled, page, [this] (bool on)
     {
         plugins::setKeepWindows (on);

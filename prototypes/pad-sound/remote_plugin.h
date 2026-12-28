@@ -38,6 +38,7 @@ struct PluginShared
     std::atomic<std::int64_t> memory { 0 };
     std::atomic<bool> editorOpen { false };          // P3d : sa fenetre est ouverte (dit par l'assistant)
     std::atomic<bool> editorKept { false };          // W1 : cachee, prete a revenir
+    std::atomic<bool> relayKeys { false };           // FX1a : sa fenetre renvoie les touches a l'appli (dit par le moteur)
     MidiEvent midi[kMidiRing] {};
     float audio[2][kMaxFrames] {};
 };
@@ -156,6 +157,7 @@ public:
         body.writeBool (keep);
         channel.send (fzproc::Edit, 0, body);
     }
+    void relayKeys (bool on) { if (region.data != nullptr) region.data->relayKeys.store (on); }   // FX1a
     void hideEditor() { channel.send (fzproc::CloseEdit); }
 
     struct ParamInfo { juce::String name, text; float value = 0; int steps = 0; };

@@ -122,6 +122,7 @@ QString MainWindow::howToText() const
         "<li><b>Fuzzy Compressor</b>: evens out the level. Lower <b>Threshold</b> until <b>Reduction</b> moves. <b>Low Cut</b>: the low notes no longer trigger it.</li>"
         "<li><b>Fuzzy Transient</b>: <b>Attack</b> makes the hits sharper or softer, <b>Sustain</b> makes them longer or shorter, at any level.</li>"
         "<li><b>Fuzzy Filter</b>: the LFO follows the tempo; <b>Follow</b> opens the filter with the level of the sound. Turn Sync off to free it from the song.</li>"
+        "<li>The computer keyboard still plays when their window is in front (notes, octave, Space). For the other plugins: <b>Settings &gt; Plugins &gt; Computer keyboard plays in the plugin windows too</b>.</li>"
         "<li>Drag a knob up or down. <b>Shift</b>: finer. <b>Double-click</b>: back to its start value. The name at the top right opens the presets.</li></ul>"
 
         "<h3>One reverb for several groups (effect buses)</h3>"

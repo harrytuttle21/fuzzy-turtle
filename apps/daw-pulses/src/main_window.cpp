@@ -702,6 +702,12 @@ void MainWindow::connectEngine()
             refreshSpLoops();
     });
     connect (engine, &EngineLink::crashed, this, &MainWindow::restartAfterCrash);
+    connect (engine, &EngineLink::keyRelayed, this, &MainWindow::relayedKey);   // FX1a
+    connect (engine, &EngineLink::stopped, this, [this]        // il ne dira plus qu'une touche est relachee
+    {
+        if (! keyNotes.isEmpty() || std::any_of (pcPadDown.begin(), pcPadDown.end(), [] (bool d) { return d; }))
+            releaseAllKeys();
+    });
     connectFx();                                     // effets en insert dans le Mixer (V5b)
     connectCopies();                                 // P3e : copies automatiques des reglages
     if (opts.engine && ! engine->start (settings.value ("output").toString()))
@@ -2628,13 +2634,7 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
     }
     if (e->key() == Qt::Key_Space)
     {
-        if (! cancelCountIn())                        // V6g : pendant le decompte, espace l'annule
-        {
-            if (transport->playing())
-                transport->pause();
-            else if (! refusePlay())                  // lot 2b : rien a jouer
-                transport->play();
-        }
+        spaceKey();
         return true;
     }
     if (const int pad = pcPadsOn() ? padOfPcKey (e) : 0)
@@ -2699,6 +2699,53 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
             return true;
         }
     }
+    return playPcKey (e);
+}
+
+void MainWindow::spaceKey()
+{
+    if (cancelCountIn())                              // V6g : pendant le decompte, espace l'annule
+        return;
+    if (transport->playing())
+        transport->pause();
+    else if (! refusePlay())                          // lot 2b : rien a jouer
+        transport->play();
+}
+
+// FX1a (28/12) : une touche tapee dans la fenetre d'un plugin, renvoyee par le moteur. Seulement ce qui joue : notes, octave,
+// velocite, pads (PC KEYS > Pads) et Espace ; elle n'ecrit et n'efface rien dans les vues
+void MainWindow::relayedKey (int character, bool down)
+{
+    const QChar c ((ushort) character);
+    QKeyEvent e (down ? QEvent::KeyPress : QEvent::KeyRelease, character == ' ' ? (int) Qt::Key_Space : (int) c.toUpper().unicode(), Qt::NoModifier, QString (c));
+    const int pad = padOfPcKey (&e);
+    if (! down)                                      // toujours, meme si un menu s'est ouvert entre-temps
+    {
+        if (pad > 0 && pcPadDown[(size_t) pad])
+            pcPad (pad, false);
+        if (keyNotes.contains (e.key()))
+        {
+            const int note = keyNotes.take (e.key());
+            playKey (note, 0, false);
+            piano->setHeld (note, false);
+        }
+        return;
+    }
+    if (QApplication::activePopupWidget() || QApplication::activeModalWidget())
+        return;
+    if (e.key() == Qt::Key_Space)
+        spaceKey();
+    else if (pcPadsOn())
+    {
+        if (pad > 0)
+            pcPad (pad, true);
+    }
+    else if (! keyNotes.contains (e.key()))
+        playPcKey (&e);
+}
+
+bool MainWindow::playPcKey (QKeyEvent* e)
+{
     if (! keysButton->isChecked() || pcPads)         // jeu au clavier coupe (bouton PC KEYS), ou sur les pads
         return false;
     char c = 0;

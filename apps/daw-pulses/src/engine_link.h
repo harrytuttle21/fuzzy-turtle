@@ -136,6 +136,7 @@ public:
     void moveFx (int chain, int from, int to) const;  // V5d : ordre des effets (plugins gardes)
     void editFx (int chain, int slot) const;
     void copyPlugin (int kind, int a, int b, const QString& file) const;   // P3e : copie de ses reglages, sans attendre ; reponse : pluginCopied
+    void setKeysInPlugins (bool on) const;         // FX1a : le clavier joue aussi dans les fenetres des autres plugins
     void crashTest (int kind, int a, int b) const;   // P3d : arrete net le processus de ce plugin (0 instrument, 1 effet)
     void saveFx (int chain, int slot, const QString& file) const;
     // Groupe joue par un instrument MIDI externe : canal 1-16 (0 = sons de l'app)
@@ -204,6 +205,7 @@ signals:
     // V6z : total = nombre de parametres (-1 : pas de plugin ouvert) ; first = index du premier de la liste
     void paramsReceived (int kind, int a, int b, int total, int first, const QList<EngineLink::PluginParam>& params);
     void paramChanged (int kind, int a, int b, int index, float value, const QString& text);
+    void keyRelayed (int character, bool down);   // FX1a : touche tapee dans la fenetre d'un plugin
     void paramTouched (int kind, int a, int b, int index, const QString& name, float value, const QString& text);   // fenetre du plugin
 
 private:

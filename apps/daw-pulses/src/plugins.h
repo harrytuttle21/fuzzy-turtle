@@ -58,6 +58,8 @@ void setKeptInside (const QStringList& names);
 constexpr int kKeptWindows = 4;
 bool keepWindows();
 void setKeepWindows (bool on);
+bool keysInWindows();                              // FX1a (choix 1a) : le clavier de l'ordinateur joue dans leurs fenetres ; non au depart
+void setKeysInWindows (bool on);
 QStringList closedWindows();                       // « format|nom » : fenetre toujours detruite (Manager)
 void setClosedWindows (const QStringList& names);
 void setDisabled (const QStringList& keys);

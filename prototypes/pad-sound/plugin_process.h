@@ -52,6 +52,8 @@ private:
                 touched.writeInt (index);
                 send (fzproc::Touched, 0, touched);
             }
+            rack.keys.others = s.relayKeys.load();   // FX1a : ses touches vont droit a l'appli, sans passer par le moteur
+            rack.tickKeys();
             s.editorOpen.store (rack.editorIsOpen (0));   // P3d
             s.editorKept.store (rack.editorIsKept (0));   // W1
             if (const double now = fzproc::nowMs(); now >= next)

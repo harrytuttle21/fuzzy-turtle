@@ -426,6 +426,11 @@ void EngineLink::setKeptWindows (int count, const QStringList& except) const
     send (fuzzy::osc::message ("/fuzzy/proto/plugin/windows", args));
 }
 
+void EngineLink::setKeysInPlugins (bool on) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/plugin/keys", { on ? 1 : 0 }));
+}
+
 void EngineLink::askKeptWindows() const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/plugin/windows/ask", {}));
@@ -572,6 +577,8 @@ void EngineLink::readReplies()
         }
         else if (address == "/fuzzy/proto/param" && a.size() >= 6)
             emit paramChanged (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toInt(), (float) a[4].toDouble(), a[5].toString());
+        else if (address == "/fuzzy/proto/key" && a.size() >= 2)   // FX1a
+            emit keyRelayed (a[0].toInt(), a[1].toInt() != 0);
         else if (address == "/fuzzy/proto/params/touched" && a.size() >= 7)
             emit paramTouched (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toInt(), a[4].toString(), (float) a[5].toDouble(), a[6].toString());
         else if (address == "/fuzzy/proto/plugin/saved" && a.size() >= 4)

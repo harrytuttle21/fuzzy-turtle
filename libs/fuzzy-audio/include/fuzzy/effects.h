@@ -109,7 +109,7 @@ inline std::string text (int p, float v)
         case Attack: return say (attack (v) < 0.01f ? "%.1f ms" : "%.0f ms", 1000.0 * attack (v));
         case Release: return say ("%.0f ms", 1000.0 * release (v));
         case Knee: return say ("%.1f dB", knee (v));
-        case Makeup: return say ("+%.1f dB", makeup (v));
+        case Makeup: return makeup (v) < 0.05f ? "0 dB" : say ("+%.1f dB", makeup (v));
         case LowCut: return lowCut (v) <= 0 ? "Off" : hertz (lowCut (v));
         default: return percent (v);
     }

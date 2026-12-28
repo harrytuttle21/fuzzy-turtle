@@ -21,6 +21,7 @@
 #include "play_clock.h"
 #include "remote_plugin.h"
 #include "fuzzy_effects.h"
+#include "key_relay.h"
 #include <array>
 #include <atomic>
 #include <map>
@@ -97,6 +98,30 @@ public:
     static bool validFx (int chain, int k) { return chain >= 0 && chain < kFxChains && k >= 0 && k < kFxPerChain; }
 
     PluginRack() { juce::addDefaultFormatsToManager (formats); }
+    KeyRelay keys;                                   // FX1a : le clavier de l'ordinateur, de nos fenetres vers l'appli (avant `windows`)
+    void setKeysInOthers (bool on)                   // autres plugins que les Fuzzy (reglage)
+    {
+        keys.others = on;
+        for (int i = 0; i < kSlots; ++i)
+            if (auto* r = remoteAt (i))
+                r->relayKeys (on);
+    }
+    // A chaque tour de la boucle principale
+    void tickKeys()
+    {
+       #if JUCE_MAC
+        if (keys.others)                             // le guetteur n'est pose que si on s'en sert
+            keys.watchMac ([this] (id window)
+            {
+                for (const auto& w : windows)
+                    if (w != nullptr && w->isVisible() && w->getPeer() != nullptr
+                        && reinterpret_cast<id (*) (id, SEL)> (objc_msgSend) (static_cast<id> (w->getPeer()->getNativeHandle()), sel_registerName ("window")) == window)
+                        return true;
+                return false;
+            });
+       #endif
+        keys.tick();
+    }
     juce::AudioPluginFormatManager formats;
 
     // --- fil principal ------------------------------------------------------------------
@@ -601,6 +626,7 @@ public:
         if (s == nullptr || s->plugin == nullptr) return;
         if (s->remote != nullptr)                    // P3b : sa fenetre est dans son processus
         {
+            s->remote->relayKeys (keys.others);      // FX1a
             s->remote->showEditor (title, keeps (s->description));
             s->windowAt = fzproc::nowMs();
             return;
@@ -626,7 +652,7 @@ public:
             for (int i = 0; i < kSlots; ++i)         // W1 : cherchee : un effet deplace a emporte sa fenetre
                 if (w != nullptr && windows[(size_t) i].get() == w)
                     return dismissEditor (i);
-        });
+        }, keys, fuzzyfx::isBuiltIn (s->description));
         windows[(size_t) slot]->toFront (true);
     }
 
@@ -1114,8 +1140,8 @@ private:
 
     struct Window : juce::DocumentWindow
     {
-        Window (const juce::String& title, juce::AudioProcessorEditor* editor, std::function<void (const Window*)> onClose)
-            : DocumentWindow (title, juce::Colours::darkgrey, DocumentWindow::closeButton), closed (std::move (onClose))
+        Window (const juce::String& title, juce::AudioProcessorEditor* editor, std::function<void (const Window*)> onClose, KeyRelay& relay, bool fuzzy)
+            : DocumentWindow (title, juce::Colours::darkgrey, DocumentWindow::closeButton), closed (std::move (onClose)), keys (relay), ours (fuzzy)
         {
             setUsingNativeTitleBar (true);
             setContentOwned (editor, true);
@@ -1125,6 +1151,27 @@ private:
             setBounds (area.withSizeKeepingCentre (getWidth(), getHeight()));
             setAlwaysOnTop (true);                    // toujours au-dessus de DAW Pulses (sinon cachee dessous)
             setVisible (true);
+        }
+        ~Window() override { keys.releaseAll(); }
+        // FX1a : les touches qui jouent vont a l'appli
+        bool keyPressed (const juce::KeyPress& k) override { return (ours || keys.others) && keys.pressed (k) ? true : DocumentWindow::keyPressed (k); }
+        bool keyStateChanged (bool down) override
+        {
+            if (! down)
+                keys.check();
+            return DocumentWindow::keyStateChanged (down);
+        }
+        void modifierKeysChanged (const juce::ModifierKeys& m) override
+        {
+            if (m.isCommandDown())                    // sur Mac, une touche lachee avec Cmd ne se voit pas
+                keys.releaseAll();
+            DocumentWindow::modifierKeysChanged (m);
+        }
+        void activeWindowStatusChanged() override
+        {
+            DocumentWindow::activeWindowStatusChanged();
+            if (! isActiveWindow())
+                keys.releaseAll();
         }
         void closeButtonPressed() override { juce::MessageManager::callAsync ([to = closed, w = this] { to (w); }); }
         // W1 : l'ecran ou elle etait n'est plus la (ecran externe debranche) : au centre du principal
@@ -1137,6 +1184,8 @@ private:
             setBounds (juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea.withSizeKeepingCentre (getWidth(), getHeight()));
         }
         std::function<void (const Window*)> closed;
+        KeyRelay& keys;
+        const bool ours;
     };
 
     static bool scheduled (const PluginSlot& s, int note)

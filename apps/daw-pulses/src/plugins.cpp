@@ -528,6 +528,8 @@ QStringList keptInside() { return QSettings().value ("plugins/inside").toStringL
 void setKeptInside (const QStringList& names) { QSettings().setValue ("plugins/inside", names); }
 bool keepWindows() { return QSettings().value ("plugins/keepWindows", false).toBool(); }
 void setKeepWindows (bool on) { QSettings().setValue ("plugins/keepWindows", on); }
+bool keysInWindows() { return QSettings().value ("plugins/keysInWindows", false).toBool(); }
+void setKeysInWindows (bool on) { QSettings().setValue ("plugins/keysInWindows", on); }
 QStringList closedWindows() { return QSettings().value ("plugins/closeWindows").toStringList(); }
 void setClosedWindows (const QStringList& names) { QSettings().setValue ("plugins/closeWindows", names); }
 QStringList disabled() { return QSettings().value ("plugins/disabled").toStringList(); }

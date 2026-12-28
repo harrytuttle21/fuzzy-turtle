@@ -333,7 +333,11 @@ public:
         refresh();
         startTimerHz (30);
     }
-    ~Editor() override { stopTimer(); }
+    ~Editor() override
+    {
+        stopTimer();
+        processor.editorBeingDeleted (this);         // sinon JUCE croit la fenetre encore ouverte, et la suivante est celle « sans dessin »
+    }
 
     void resized() override
     {
@@ -384,7 +388,7 @@ public:
 private:
     enum Kind { Comp, Trans, Filt } kind = Comp;
 
-    static juce::String level (float db) { return db <= -99.0f ? juce::String ("-") : juce::String (db, 1) + " dB"; }
+    static juce::String level (float db) { return db <= -99.0f ? juce::String ("-") : juce::String (std::abs (db) < 0.05f ? 0.0f : db, 1) + " dB"; }
     void drawCurve (juce::Graphics& g)
     {
         namespace c = fzfx::comp;

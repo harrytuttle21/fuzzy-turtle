@@ -265,6 +265,7 @@ void MainWindow::sendWindowRules() const
     // Une fenetre qui a deja fait planter le moteur (⚠) n'est jamais gardee
     engine->setKeptWindows (plugins::keepWindows() ? plugins::kKeptWindows : 0,
                             plugins::closedWindows() + QSettings().value ("plugins/badWindows").toStringList());
+    engine->setKeysInPlugins (plugins::keysInWindows());   // FX1a
 }
 
 bool MainWindow::ownProcess (const QString& path) const
