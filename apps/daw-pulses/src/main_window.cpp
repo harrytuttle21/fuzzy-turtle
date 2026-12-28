@@ -54,7 +54,14 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
         std::lock_guard<std::mutex> lk (recLock);
         if (! takeSaved[(size_t) s.group].exchange (true))
             remember (s.group);
-        const auto w = sequencer.record (s.group, s.sound - 1, s.note, s.velocity, transport->position(), merge);
+        // C2 : les notes s'ajoutent, sauf celles d'un arpege : a chaque tour il tombe autrement, il finirait en accords
+        const bool add = ! recReplace && ! s.arp && state.poly (s.group, s.sound) > 1;
+        const auto w = sequencer.record (s.group, s.sound - 1, s.note, s.velocity, transport->position(), merge, {},
+                                         merge ? &repeatWrote : nullptr, add);
+        if (w.full)
+            chordFull();
+        if (! merge)
+            repeatWrote = w;
         sequencer.setLength (w, gateRows);
         QMetaObject::invokeMethod (this, [this] { patternView->update(); }, Qt::QueuedConnection);
     };
@@ -1455,7 +1462,16 @@ QWidget* MainWindow::buildTransportBar()
     recButton = new QPushButton (QStringLiteral ("●"));                      // enregistrement
     recButton->setCheckable (true);
     recButton->setObjectName ("rec");
-    recButton->setToolTip (tr ("Record (arms recording, used by the sequencer coming next)"));
+    recButton->setToolTip (tr ("Record: with PLAY on, the notes you play go into the pattern of the chosen group.\n"
+                               "Right click: at the next pass of the loop, add notes to the ones already there, or replace them"));
+    recReplace = QSettings().value ("record/replace", false).toBool();
+    recButton->setContextMenuPolicy (Qt::CustomContextMenu);
+    connect (recButton, &QPushButton::customContextMenuRequested, this, [this] (const QPoint& at)
+    {
+        QMenu menu (this);
+        recMenu (menu);
+        menu.exec (recButton->mapToGlobal (at));
+    });
     connect (recButton, &QPushButton::clicked, this, [this] (bool on)   // V6g : clic sur REC, case Count-in cochee
     {
         if (on && countInBox && countInBox->isChecked() && ! transport->playing())
@@ -1993,14 +2009,55 @@ void MainWindow::recordStart (RecNote& slot, int track, int note, int velocity)
         return;
     if (! takeSaved[(size_t) state.group].exchange (true))
         remember (state.group);                       // avant la 1re note de la prise
+    const auto now = std::chrono::steady_clock::now();
+    const int group = state.group;
+    const bool mono = state.poly (group, track + 1) < 2;   // C2 : une seule note a la fois, la nouvelle remplace toujours
+    const double near = std::min (kSameChordMs / 1000.0, transport->rowSeconds() / 2.0);
     std::vector<seq::Sequencer::Written> held;       // E2 : touches du clavier encore tenues
+    const RecNote* last = nullptr;                   // C2 : la touche jouee juste avant, encore tenue
     for (auto it = noteRec.cbegin(); it != noteRec.cend(); ++it)
         if (it->active && &*it != &slot)
+        {
             held.push_back (it->where);
-    slot.where = sequencer.record (state.group, track, note, velocity, transport->position(), chordMerge, held);
-    slot.start = std::chrono::steady_clock::now();
+            if (! mono && it->where.group == group && it->where.track == track && std::chrono::duration<double> (now - it->start).count() < near
+                && (last == nullptr || it->start > last->start))
+                last = &*it;
+        }
+    const seq::Sequencer::Written* join = chordMerge ? (chordFirst.note >= 0 ? &chordFirst : nullptr) : last ? &last->where : nullptr;
+    slot.where = sequencer.record (group, track, note, velocity, transport->position(), chordMerge, held, join, ! recReplace && ! mono);
+    if (slot.where.full)
+    {
+        chordFull();
+        return;
+    }
+    slot.start = now;
     slot.active = true;
     QMetaObject::invokeMethod (this, [this] { patternView->update(); }, Qt::QueuedConnection);
+}
+
+void MainWindow::chordFull()
+{
+    QMetaObject::invokeMethod (this, [this] { toast ("CHORD FULL: 8 NOTES"); }, Qt::QueuedConnection);
+}
+
+void MainWindow::recMenu (QMenu& menu)
+{
+    // C2 (choix 1a) : ce que devient une note jouee la ou il y en a deja une (tour de boucle suivant)
+    menu.addSection (tr ("Recording over notes already there"));
+    auto* choice = new QActionGroup (&menu);
+    for (const bool replace : { false, true })
+    {
+        auto* a = menu.addAction (replace ? tr ("Replace the Notes") : tr ("Add to the Notes"));
+        a->setCheckable (true);
+        a->setChecked (recReplace == replace);
+        choice->addAction (a);
+        connect (a, &QAction::triggered, this, [this, replace]
+        {
+            recReplace = replace;
+            QSettings().setValue ("record/replace", replace);
+            toast (replace ? "REC: REPLACE NOTES" : "REC: ADD NOTES");
+        });
+    }
 }
 
 void MainWindow::recordEnd (RecNote& slot)

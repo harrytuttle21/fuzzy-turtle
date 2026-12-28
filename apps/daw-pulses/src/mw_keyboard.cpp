@@ -156,6 +156,12 @@ void MainWindow::playKey (int key, int velocity, bool down, bool chords, bool fr
         {
             chordMerge = i > 0;                       // un accord s'enregistre dans une seule case
             playNote (notes[i], velocity, true);
+            if (i == 0)
+            {
+                std::lock_guard<std::mutex> lk (recLock);
+                const RecNote first = noteRec.value (notes[0]);
+                chordFirst = first.active ? first.where : seq::Sequencer::Written {};
+            }
         }
         chordMerge = false;
         return;

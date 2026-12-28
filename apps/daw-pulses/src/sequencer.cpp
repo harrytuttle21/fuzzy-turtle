@@ -582,7 +582,8 @@ bool Sequencer::takeSongEnd()
     return was;
 }
 
-Sequencer::Written Sequencer::record (int group, int track, int note, int velocity, double rowPos, bool merge, const std::vector<Written>& held)
+Sequencer::Written Sequencer::record (int group, int track, int note, int velocity, double rowPos, bool merge, const std::vector<Written>& held,
+                                      const Written* join, bool add)
 {
     std::lock_guard<std::mutex> g (lock);
     Pattern& p = cur (group);
@@ -596,33 +597,52 @@ Sequencer::Written Sequencer::record (int group, int track, int note, int veloci
         offset -= kTiming;
     }
     row = ((row % p.length) + p.length) % p.length;
-    Cell& c = p.rows[(size_t) row][(size_t) track];
-    const bool oneKey = merge;                       // accord d'une seule touche (Chords, Arp) : toutes ses notes ensemble
-    for (const Written& w : held)
-        merge |= w.group == group && w.row == row && w.track == track;
-    if (merge && ! c.empty())                        // accord joue : les notes vont dans la meme case
+    const bool oneKey = merge;                       // accord d'une seule touche (Chords, Repeat) : toutes ses notes ensemble
+    bool added = false;
+    if (join != nullptr && join->group == group && join->track == track && join->row >= 0 && join->row < p.length
+        && ! p.rows[(size_t) join->row][(size_t) track].empty())
     {
-        if (c.note == note)
-            return { group, row, track };
-        for (int& e : c.extra)
-        {
-            if (e == note)
-                break;
-            if (e < 0)
-            {
-                e = note;
-                c.setVelocityOf (note, velocity);    // E2 (choix 3a) : la force jouee
-                if (! oneKey)
-                    c.setOffsetOf (note, offset);    // E2d (choix 1a) : a plusieurs touches, le moment de chaque doigt
-                break;
-            }
-        }
-        return { group, row, track };
+        // C2 : meme accord, meme si ce doigt tombe apres le milieu de la ligne (12/24 au plus : la fin de sa moitie)
+        const double late = std::remainder (rowPos - join->row, (double) p.length);
+        row = join->row;
+        offset = Cell::inRow ((int) std::lround (late * kTiming));
+        merge = true;
+        added = join->added;
     }
-    c = { note, velocity, 1, offset };
+    Cell& c = p.rows[(size_t) row][(size_t) track];
+    for (const Written& w : held)
+        if (w.group == group && w.row == row && w.track == track)
+        {
+            merge = true;
+            added |= w.added;
+        }
+    const bool alone = c.chordSize() == 1 && c.note == note;   // la meme note, seule : refaite entierement
+    if (! c.empty() && (merge || (add && ! alone)))  // accord joue, ou notes d'avant gardees : dans la meme case
+    {
+        if (oneKey)                                  // d'un bloc : le moment de sa premiere note
+            offset = c.offsetOf (join != nullptr && join->note >= 0 ? join->note : c.note);
+        added |= ! merge;
+        bool there = c.note == note;
+        for (int e : c.extra)
+            there |= e == note;
+        if (! there)
+        {
+            const auto place = std::find (c.extra.begin(), c.extra.end(), -1);
+            if (place == c.extra.end())
+                return { -1, row, track, note, false, true };
+            *place = note;
+        }
+        if (! there || add)                          // E2 (choix 3a) : la force jouee ; E2d (choix 1a) : le moment de chaque doigt
+        {
+            c.setVelocityOf (note, velocity);
+            c.setOffsetOf (note, offset);
+        }
+    }
+    else
+        c = { note, velocity, 1, offset };
     if (off[(size_t) group] && queue[(size_t) group] == kNoQueue)
         off[(size_t) group] = false;                 // enregistrement : le pattern s'active
-    return { group, row, track };
+    return { group, row, track, note, added, false };
 }
 
 void Sequencer::setLength (const Written& w, double rows)
@@ -631,8 +651,10 @@ void Sequencer::setLength (const Written& w, double rows)
         return;
     std::lock_guard<std::mutex> g (lock);
     Cell& c = cur (w.group).rows[(size_t) w.row][(size_t) w.track];
-    if (! c.empty())
-        c.length = std::clamp ((int) std::lround (rows), 1, kMaxRows);
+    if (c.empty())
+        return;
+    const int length = std::clamp ((int) std::lround (rows), 1, kMaxRows);
+    c.length = w.added ? std::max (c.length, length) : length;   // C2 : une seule duree par case, la plus longue
 }
 
 void Sequencer::copyPattern (int group, Pattern& to) const

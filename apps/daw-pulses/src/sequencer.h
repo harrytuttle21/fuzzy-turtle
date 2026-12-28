@@ -320,11 +320,15 @@ public:
 
     // Enregistrement : `rowPos` = position de lecture en lignes (avec la fraction).
     // Renvoie l'adresse de la case ecrite (pour lui donner sa duree au relachement).
-    struct Written { int group = -1, row = -1, track = -1; };
+    // note : celle qui vient d'etre ecrite ; added (C2) : ajoutee a des notes d'avant ; full : la case avait deja 8 notes (rien ecrit)
+    struct Written { int group = -1, row = -1, track = -1, note = -1; bool added = false, full = false; };
     // merge : ajouter a l'accord de la case. held (E2) : cases des touches encore tenues ; la meme case : c'est un accord joue
     // a plusieurs touches (avant : chaque note effacait la precedente) ; E2d : chacune garde sa force et son moment
-    Written record (int group, int track, int note, int velocity, double rowPos, bool merge = false, const std::vector<Written>& held = {});
-    void setLength (const Written& w, double rows);       // duree, au relachement
+    // C2 (28/12). join : la touche d'a cote, jouee juste avant : meme case, meme si la ligne la plus proche est deja la suivante.
+    // add : les notes deja la restent (tour de boucle suivant) ; sinon la case est remplacee
+    Written record (int group, int track, int note, int velocity, double rowPos, bool merge = false, const std::vector<Written>& held = {},
+                    const Written* join = nullptr, bool add = false);
+    void setLength (const Written& w, double rows);       // duree, au relachement ; note ajoutee : la plus longue des deux
 
     Sequencer();
     // Les fonctions ci-dessous (pattern, setCell...) agissent sur le pattern CHOISI du groupe.

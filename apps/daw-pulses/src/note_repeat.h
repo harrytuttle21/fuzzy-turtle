@@ -35,7 +35,7 @@ using session::SoundArp;
 class NoteRepeat
 {
 public:
-    struct Source { int group = 0, sound = 1, note = 60, velocity = 100; };
+    struct Source { int group = 0, sound = 1, note = 60, velocity = 100; bool arp = false; };   // arp : note d'un arpege
     static constexpr int kRates = 9;                 // V6s3 : 1/2, 1/4 ... 1/32T
     static constexpr int kRate16 = 5;                // 1/16 (par defaut)
     static int rateFromName (const QString& name, int fallback);

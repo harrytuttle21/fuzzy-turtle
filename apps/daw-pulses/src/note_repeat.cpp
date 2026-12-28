@@ -302,6 +302,7 @@ void NoteRepeat::tickArp (Runner& r, double rowSec, double interval)
     }
     Source s = d == 4 ? seq[(size_t) (random() % seq.size())] : seq[(size_t) (r.arpIndex % (int) seq.size())];
     ++r.arpIndex;
+    s.arp = true;
     s.note = std::clamp (s.note + st.transpose, 0, 127);
     s.velocity = std::clamp (s.velocity * st.velocity / 100, 1, 127);
     // ratchet : jamais plus serre que kMinRatchetMs (sinon le son devient une bouillie)

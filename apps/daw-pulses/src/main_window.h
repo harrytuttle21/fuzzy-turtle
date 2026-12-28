@@ -600,6 +600,7 @@ private:
     void setPcChordsSeparate (bool on);
     QHash<int, QList<int>> keyChords;                // touche -> notes jouees (accord compris)
     bool chordMerge = false;                         // enregistrement : ajouter a l'accord de la case
+    seq::Sequencer::Written chordFirst;              // C2 : la premiere note de cet accord d'une seule touche
     int viewBefore = -1;                             // Maschine : 2e appui sur une vue = retour
     int currentView() const;                         // 0 Mixer, 1 Pattern, 2 Piano Roll, 3 Keyboard
     void toggleView (int index, const QString& name);
@@ -1564,6 +1565,11 @@ private:
     // Enregistrement en cours (REC + lecture) : la duree est donnee au relachement
     struct RecNote { seq::Sequencer::Written where; std::chrono::steady_clock::time_point start; bool active = false; };
     std::atomic<bool> recArmed { false };
+    std::atomic<bool> recReplace { false };          // C2 : une note jouee remplace celles d'avant ; false : elle s'ajoute (choix 1a)
+    static constexpr int kSameChordMs = 35;          // C2 : deux touches plus proches que cela : le meme accord
+    seq::Sequencer::Written repeatWrote;             // derniere note enregistree par le Repeat (sous recLock)
+    void recMenu (QMenu& menu);                      // clic droit sur REC
+    void chordFull();                                // « CHORD FULL » (depuis n'importe quelle tache)
     std::mutex recLock;                              // pads (tache de la Maschine) et interface
     std::array<RecNote, 17> padRec {};
     QHash<int, RecNote> noteRec;                     // note du clavier -> case ecrite

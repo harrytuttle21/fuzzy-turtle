@@ -46,6 +46,11 @@ QString MainWindow::howToText() const
         "<b>Quantize</b> puts the timing back on the grid.</li>"
         "<li>A chord recorded with several keys keeps the exact moment of each finger; Quantize makes it straight.</li></ul>"
 
+        "<h3>Record in a loop, pass after pass</h3>"
+        "<ul><li>The notes you play are <b>added</b> to the ones already there (8 notes in a chord at most). The same note again: its velocity and its timing are replaced.</li>"
+        "<li><b>Right click on REC &gt; Replace the Notes</b>: a new note replaces the ones of its line.</li>"
+        "<li>A sound with Polyphony 1 and the notes of the Arp always replace. A chord has one length: the longest is kept. Undo removes the whole take.</li></ul>"
+
         "<h3>Use a plugin again after a crash</h3>"
         "<p><b>⚠ Window crashed</b>: in <b>Settings &gt; Plugins &gt; Manager</b>, check the plugin again. "
         "When you open its window, choose <b>Open and forget the warning</b>.</p>"
