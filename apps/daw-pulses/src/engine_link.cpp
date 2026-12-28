@@ -295,7 +295,8 @@ void EngineLink::convert (int id, const QString& from, const QString& to, int bi
 void EngineLink::renderSound (int id, const session::SoundEdit& e, const QString& to, const QString& comment) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/sound/render", { id, e.original, to, e.normalize ? 1 : 0, (float) e.from, (float) e.to,
-                                                              (float) e.fadeIn, (float) e.fadeOut, comment }));
+                                                              (float) e.fadeIn, (float) e.fadeOut, comment,
+                                                              (float) (e.sameLength() ? 1.0 : e.factor()), (float) e.tune, (float) e.limit }));   // ED2
 }
 
 void EngineLink::cueClips (const QList<double>& seconds) const

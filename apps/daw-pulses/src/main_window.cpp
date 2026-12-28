@@ -3641,7 +3641,7 @@ void MainWindow::showAbout()
     col->addWidget (logo);
     auto* text = new QLabel (tr ("<p align='center'><b>Fuzzy John DAW Pulses</b><br>Version %1 &middot; %2<br>%3</p>"
                                  "<p align='center'>Fuzzy Turtle Software<br>Free software, GPLv3 license</p>"
-                                 "<p align='center' style='color:#8a8a92'>Qt %4 &middot; JUCE engine &middot; Maschine MK3 / Maschine+</p>")
+                                 "<p align='center' style='color:#8a8a92'>Qt %4 &middot; JUCE engine &middot; Maschine MK3 / Maschine+<br>Stretch and Tune: Signalsmith Stretch, MIT license</p>")
                                  .arg (appVersion(), appVersionName(), appVersionDate(), qVersion()));
     text->setObjectName ("aboutText");
     text->setTextInteractionFlags (Qt::TextSelectableByMouse);   // a copier dans un message

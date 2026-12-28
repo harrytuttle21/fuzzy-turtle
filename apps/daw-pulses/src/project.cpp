@@ -547,8 +547,18 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             if (state.edited (i))                         // ED1 : « sample » : l'original, « file » : le WAV modifie (chemins relatifs : mapPaths)
             {
                 const session::SoundEdit& e = state.soundEdit[i];
-                sd["edit"] = QJsonObject { { "sample", e.original }, { "file", e.file }, { "normalize", e.normalize }, { "from", e.from },
+                QJsonObject o { { "sample", e.original }, { "file", e.file }, { "normalize", e.normalize }, { "from", e.from },
                                            { "to", e.to }, { "fade_in", e.fadeIn }, { "fade_out", e.fadeOut } };
+                if (e.newBpm > 0)                         // ED2
+                {
+                    o["bpm"] = e.bpm;
+                    o["new_bpm"] = e.newBpm;
+                    if (e.bars > 0)
+                        o["bars"] = e.bars;
+                }
+                if (std::abs (e.tune) >= 0.005)
+                    o["tune"] = e.tune;
+                sd["edit"] = o;
             }
             else
                 sd.remove ("edit");
@@ -920,7 +930,9 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             {
                 const auto secs = [&e] (const char* what) { return std::clamp (e[what].toDouble(), 0.0, 36000.0); };
                 state.soundEdit[i] = { e["sample"].toString(), e["file"].toString(), e["normalize"].toBool(),
-                                       secs ("from"), secs ("to"), secs ("fade_in"), secs ("fade_out") };
+                                       secs ("from"), secs ("to"), secs ("fade_in"), secs ("fade_out"),
+                                       std::clamp (e["bars"].toDouble(), 0.0, 1000.0), std::clamp (e["bpm"].toDouble(), 0.0, 100000.0),   // ED2
+                                       std::clamp (e["new_bpm"].toDouble(), 0.0, 1000.0), std::clamp (e["tune"].toDouble(), -24.0, 24.0) };
             }
             for (const bool cuts : { false, true })      // sons lies et coupures ("B-03")
             {

@@ -2299,11 +2299,11 @@ private:
             requests.convert = Requests::Convert { num (0), str (1), str (2), num (3), str (4) };
             return;
         }
-        if (address == "/fuzzy/proto/sound/render")   // ED1 : numero (0 = arreter), fichier, WAV, normaliser, zone (s), fondus (s), commentaire
+        if (address == "/fuzzy/proto/sound/render")   // ED1 : numero (0 = arreter), fichier, WAV, normaliser, zone (s), fondus (s), commentaire ; ED2 : duree x, demi-tons, limite (s)
         {
             const auto sec = [&m] (int i) { return i < m.size() && m[i].isFloat32() ? (double) m[i].getFloat32() : 0.0; };
             std::lock_guard<std::mutex> g (requests.lock);
-            requests.render = SoundRenderer::Ask { num (0), {}, {}, { num (3) != 0, sec (4), sec (5), sec (6), sec (7) }, str (8) };
+            requests.render = SoundRenderer::Ask { num (0), {}, {}, { num (3) != 0, sec (4), sec (5), sec (6), sec (7), m.size() > 9 ? sec (9) : 1.0, sec (10), sec (11) }, str (8) };
             if (num (0) > 0)
             {
                 requests.render->from = juce::File (str (1));

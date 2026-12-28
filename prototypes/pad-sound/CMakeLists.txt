@@ -20,6 +20,8 @@ pkg_search_module(HIDAPI REQUIRED IMPORTED_TARGET hidapi hidapi-hidraw)
 
 # O1 : en-tetes communs avec DAW Pulses (instrument_format.h, une seule copie dans libs/fuzzy-core)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-core/include)
+# ED2 : Signalsmith Stretch (licence MIT), copie dans le depot ; SYSTEM : pas nos avertissements
+include_directories(SYSTEM ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/third-party/signalsmith)
 
 juce_add_console_app(fuzzy_pad_sound PRODUCT_NAME "Fuzzy Pad Sound"
     PLUGINHOST_AU TRUE)   # Mac : AU + les frameworks necessaires (CoreAudioKit...)

@@ -17,6 +17,7 @@
 
 class QLabel;
 class QCheckBox;
+class QDoubleSpinBox;
 class QPushButton;
 class QSpinBox;
 class QTimer;
@@ -82,6 +83,7 @@ public:
     float startBefore() const { return oldStart; }
     float endBefore() const { return oldEnd; }
     bool needsProject() const;                       // OK ecrira un WAV dans le dossier du projet
+    void setTempo (double bpm);                      // ED2 : le tempo du projet, avant d'ouvrir
     std::function<QString()> trialFile;              // un nom neuf pour chaque WAV d'essai
     std::function<bool()> beforeKeep;                // projet jamais enregistre : faux = la fenetre reste
     qint64 patience = 15000;                         // sans nouvelle du moteur (ms)
@@ -90,6 +92,7 @@ public:
 
 protected:
     void reject() override;                          // Cancel : reglages d'avant
+    void keyPressEvent (QKeyEvent*) override;        // Entree dans une case : valide le nombre, ne ferme pas la fenetre
 
 private:
     void apply();                                    // etat + moteur (s'entend tout de suite)
@@ -134,4 +137,20 @@ private:
     QSpinBox* fadeBoxes[2] { nullptr, nullptr };
     QPushButton* original = nullptr;
     QLabel* editInfo = nullptr;
+    // ED2 : Stretch (2a : on donne les mesures, ou le tempo, du son entre Start et End) et Tune
+    double source = 0;                               // duree du fichier d'origine sur ce pad ; seconds : celle du son qu'on entend
+    double projectBpm = 120, bars = 0, bpm = 0;      // byBars : bars commande, bpm suit Start et End ; sinon l'inverse
+    bool byBars = true, guess = true;                // guess : rien de regle encore, le nombre de mesures est une proposition
+    double longest() const;                          // ce qu'un pad lit au plus, dans son mode
+    double zoneSource() const;                       // Start -> End, dans l'original
+    double soundBpm() const;
+    double outSeconds() const;                       // duree du son avec les reglages a l'ecran
+    void firstBars();                                // mesures proposees : 1/4, 1/2, 1, 2, 4... au plus pres du tempo voulu
+    void showTempo();
+    QCheckBox* stretch = nullptr;
+    QDoubleSpinBox* barsBox = nullptr;
+    QDoubleSpinBox* bpmBox = nullptr;
+    QDoubleSpinBox* newBpmBox = nullptr;
+    QDoubleSpinBox* tuneBox = nullptr;
+    QPushButton* projectTempo = nullptr;
 };

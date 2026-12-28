@@ -370,20 +370,20 @@ void MainWindow::applyTheme()
         QPushButton { background: #22222a; border: 1px solid #34343e; border-radius: 6px; padding: 6px 12px; }
         QPushButton:hover { border-color: %1; }
         QPushButton:checked { background: %1; color: #111; }
-        QComboBox, QSpinBox { background: #22222a; border: 1px solid #34343e; border-radius: 6px; padding: 4px 8px; }
+        QComboBox, QSpinBox, QDoubleSpinBox { background: #22222a; border: 1px solid #34343e; border-radius: 6px; padding: 4px 8px; }
         QScrollBar:horizontal { background: #15151a; height: 12px; margin: 0; border: none; }
         QScrollBar:vertical { background: #15151a; width: 12px; margin: 0; border: none; }
         QScrollBar::handle { background: #3a3a46; border-radius: 5px; min-width: 24px; min-height: 24px; }
         QScrollBar::handle:hover { background: #50505e; }
         QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; border: none; background: none; }
         QScrollBar::add-page, QScrollBar::sub-page { background: none; }
-        QSpinBox { padding-right: 22px; }
-        QSpinBox::up-button, QSpinBox::down-button { width: 20px; border: none; background: #30303a; }
-        QSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; border-top-right-radius: 6px; border-bottom: 1px solid #22222a; }
-        QSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; border-bottom-right-radius: 6px; }
-        QSpinBox::up-button:hover, QSpinBox::down-button:hover { background: #44444f; }
-        QSpinBox::up-arrow { image: url(:/arrow_up.png); width: 10px; height: 6px; }
-        QSpinBox::down-arrow { image: url(:/arrow_down.png); width: 10px; height: 6px; }
+        QSpinBox, QDoubleSpinBox { padding-right: 22px; }
+        QSpinBox::up-button, QSpinBox::down-button, QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 20px; border: none; background: #30303a; }
+        QSpinBox::up-button, QDoubleSpinBox::up-button { subcontrol-origin: border; subcontrol-position: top right; border-top-right-radius: 6px; border-bottom: 1px solid #22222a; }
+        QSpinBox::down-button, QDoubleSpinBox::down-button { subcontrol-origin: border; subcontrol-position: bottom right; border-bottom-right-radius: 6px; }
+        QSpinBox::up-button:hover, QSpinBox::down-button:hover, QDoubleSpinBox::up-button:hover, QDoubleSpinBox::down-button:hover { background: #44444f; }
+        QSpinBox::up-arrow, QDoubleSpinBox::up-arrow { image: url(:/arrow_up.png); width: 10px; height: 6px; }
+        QSpinBox::down-arrow, QDoubleSpinBox::down-arrow { image: url(:/arrow_down.png); width: 10px; height: 6px; }
         QPushButton#unmute, QPushButton#unsolo { font-size: 11px; font-weight: bold; padding: 2px 8px; min-width: 30px; }
         QPushButton#pluginSmall { font-size: 11px; font-weight: bold; padding: 2px 8px; min-width: 30px; }
         QPushButton#pluginSmall:disabled, QPushButton#pluginBtn:disabled { background: #17171c; color: #55555e; }

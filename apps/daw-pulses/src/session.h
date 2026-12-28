@@ -209,12 +209,18 @@ struct SoundEdit
     QString original, file;                          // file : ne vaut que si le pad joue ce fichier-la
     bool normalize = false;
     double from = 0, to = 0, fadeIn = 0, fadeOut = 0;   // from, to : la zone Start -> End de ce rendu
-    bool neutral() const { return ! normalize && fadeIn <= 0 && fadeOut <= 0; }
+    // ED2 : Stretch : du tempo du son (bpm) a newBpm (0 : pas etire) ; bars : le nombre de mesures donne (0 : le tempo a ete tape).
+    // Tune : demi-tons. Avec Stretch, from, to et les fondus sont dans le son etire. limit : pas garde (voir LoopDialog::wanted)
+    double bars = 0, bpm = 0, newBpm = 0, tune = 0, limit = 0;
+    double factor() const { return bpm > 0 && newBpm > 0 ? std::clamp (bpm / newBpm, 0.25, 4.0) : 1.0; }   // duree x factor
+    bool sameLength() const { return std::abs (factor() - 1) < 1e-5; }
+    bool neutral() const { return ! normalize && fadeIn <= 0 && fadeOut <= 0 && sameLength() && std::abs (tune) < 0.005; }
     bool sameSound (const SoundEdit& e) const        // le meme rendu (a un demi-millieme de seconde pres)
     {
         const auto near = [] (double a, double b) { return std::abs (a - b) < 0.0005; };
         return (neutral() && e.neutral())
-            || (normalize == e.normalize && near (from, e.from) && near (to, e.to) && near (fadeIn, e.fadeIn) && near (fadeOut, e.fadeOut));
+            || (normalize == e.normalize && near (from, e.from) && near (to, e.to) && near (fadeIn, e.fadeIn) && near (fadeOut, e.fadeOut)
+                && std::abs (factor() - e.factor()) < 1e-4 && std::abs (tune - e.tune) < 0.005);
     }
 };
 

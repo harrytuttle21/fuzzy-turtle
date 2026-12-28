@@ -8389,7 +8389,7 @@ def draw_fx_list(st: State) -> Image.Image:
 DRIVER_VERSION = 'V6v8'
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 LOGO_FILE = REPO_ROOT / 'apps' / 'daw-pulses' / 'resources' / 'logo.png'
-APP_CMAKE = REPO_ROOT / 'apps' / 'daw-pulses' / 'CMakeLists.txt'
+APP_VERSION = REPO_ROOT / 'apps' / 'daw-pulses' / 'src' / 'version.cpp'
 SPLASH_SECONDS = 5.0                             # V6v6 : 5 s (le 1er geste l'efface)
 CONTACT_EMAIL = 'fuzzyturtlesoftware@gmail.com'
 SOURCE_URL = 'github.com/harrytuttle21/fuzzy-turtle'
@@ -8412,10 +8412,10 @@ def logo_image(size: int, bg=(0, 0, 0)):
 
 
 def app_version() -> str:
-    """Version de DAW Pulses (CMakeLists.txt de l'appli) ; '?' si introuvable."""
+    """Version de DAW Pulses (src/version.cpp de l'appli, depuis la 0.9.1) ; '?' si introuvable."""
     try:
         import re
-        found = re.search(r'project\s*\(\s*\w+\s+VERSION\s+([\d.]+)', APP_CMAKE.read_text())
+        found = re.search(r'kVersion\[\]\s*=\s*"([\d.]+)"', APP_VERSION.read_text())
         return found.group(1) if found else '?'
     except OSError:
         return '?'

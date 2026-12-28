@@ -1,9 +1,10 @@
 // Fuzzy DAW Pulses — ED1 (28/12) : modifier le son d'un pad : normaliser (crete de la zone jouee a -1 dB), fondu d'ouverture et de
 // fermeture. Toujours a partir du fichier d'origine, jamais touche ; un nouveau WAV, de la meme longueur a l'echantillon pres (Start et
-// End restent au meme endroit). Meme decodeur que la lecture. Une tache a part : la lecture n'est pas genee. Licence : GPLv3.
+// End restent au meme endroit). ED2 : etirer (duree) et accorder (hauteur) avant ; alors zone et fondus sont dans le son etire. Meme decodeur que la lecture. Une tache a part : la lecture n'est pas genee. Licence : GPLv3.
 #pragma once
 
 #include <juce_audio_formats/juce_audio_formats.h>
+#include "signalsmith-stretch.h"      // ED2 (libs/third-party/signalsmith, MIT)
 #include <algorithm>
 #include <cmath>
 #include <functional>
@@ -20,6 +21,9 @@ struct Settings                                       // en secondes, dans le se
     bool normalize = false;
     double from = 0, to = 0;                          // la zone jouee (Start -> End)
     double fadeIn = 0, fadeOut = 0;
+    double stretch = 1, tune = 0;                     // ED2 : duree x stretch (1/4 a 4), hauteur + tune demi-tons
+    double limit = 0;                                 // ED2 : seulement les premieres secondes du fichier (ce que lit un pad) ; 0 = tout
+    bool stretched() const { return std::abs (stretch - 1) > 1e-6 || std::abs (tune) > 1e-3; }
 };
 struct Result { float gain = 1; int bits = 24; };
 
@@ -38,11 +42,88 @@ inline float fadeAt (juce::int64 at, juce::int64 a, juce::int64 b, double in, do
     return (float) g;
 }
 
+// ED2 : etire et accorde tout le fichier dans un WAV de travail (32 bits flottants). Le debut et la fin restent a leur place, la
+// longueur est exacte. Toujours le meme tirage : les memes reglages donnent le meme fichier
+inline juce::String stretchTo (juce::AudioFormatManager& formats, const juce::File& from, const juce::File& to, const Settings& s,
+                               const std::function<bool (double)>& goOn)
+{
+    std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (from));
+    if (reader == nullptr || reader->lengthInSamples <= 0) return "cannot read this file";
+    const double rate = reader->sampleRate, factor = juce::jlimit (0.25, 4.0, s.stretch);
+    juce::int64 length = reader->lengthInSamples;
+    if (s.limit > 0)
+        length = juce::jlimit<juce::int64> (1, length, std::llround (s.limit * rate));
+    const juce::int64 wanted = std::max<juce::int64> (1, std::llround ((double) length * factor));
+    const int channels = (int) std::min (2u, reader->numChannels);
+    to.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream (to.createOutputStream().release());
+    if (stream == nullptr) return "cannot write in the folder";
+    juce::WavAudioFormat wav;
+    auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions {}
+                                                   .withSampleRate (rate).withNumChannels (channels).withBitsPerSample (32)
+                                                   .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+    if (writer == nullptr) return "cannot write this WAV";
+
+    signalsmith::stretch::SignalsmithStretch<float> engine (1);
+    engine.presetDefault (channels, (float) rate);
+    engine.setTransposeSemitones ((float) juce::jlimit (-24.0, 24.0, s.tune), (float) (8000.0 / rate));
+    juce::AudioBuffer<float> in, out (channels, 16384);
+    juce::int64 readTo = 0;
+    const auto take = [&] (juce::int64 upTo)          // la suite du fichier, puis du silence. -1 : illisible
+    {
+        const int n = (int) std::max<juce::int64> (0, upTo - readTo);
+        in.setSize (channels, std::max (1, n), false, false, true);
+        in.clear();
+        const int real = (int) juce::jlimit<juce::int64> (0, n, length - readTo);
+        if (real > 0 && ! reader->read (&in, 0, real, readTo, true, channels > 1))
+            return -1;
+        readTo += n;
+        return n;
+    };
+    // Le moment du fichier qu'il faut avoir donne pour que la sortie arrive a cette place
+    const auto needed = [&] (juce::int64 at) { return std::llround ((double) (at + engine.outputLatency()) / factor) + engine.inputLatency(); };
+    const int first = take (engine.outputSeekLength ((float) (1 / factor)));
+    if (first < 0) return "cannot read this file to the end";
+    engine.outputSeek (in.getArrayOfReadPointers(), first);
+    const juce::int64 body = std::max<juce::int64> (0, wanted - engine.intervalSamples());
+    for (juce::int64 at = 0; at < body;)
+    {
+        if (! goOn ((double) at / (double) wanted)) return "stopped";
+        const int n = (int) std::min<juce::int64> (out.getNumSamples(), body - at), given = take (needed (at + n));
+        if (given < 0) return "cannot read this file to the end";
+        engine.process (in.getArrayOfReadPointers(), given, out.getArrayOfWritePointers(), n);
+        if (! writer->writeFromAudioSampleBuffer (out, 0, n)) return "cannot write: is the disk full?";
+        at += n;
+    }
+    const int rest = (int) (wanted - body);
+    engine.flush (out.getArrayOfWritePointers(), rest);
+    if (! writer->writeFromAudioSampleBuffer (out, 0, rest) || ! writer->flush())
+        return "cannot write: is the disk full?";
+    return {};
+}
+
 // "" = ok. goOn (0..1) : faux = arreter. Ecrit a cote (« .part »), renomme a la fin
 inline juce::String render (juce::AudioFormatManager& formats, const juce::File& from, const juce::File& to, const Settings& s, Result& result,
                             const std::function<bool (double)>& goOn, const juce::String& comment = {})
 {
     result = {};
+    if (s.stretched())                                // ED2 : d'abord un WAV de travail etire, puis comme d'habitude
+    {
+        if (! from.existsAsFile()) return "cannot read this file";
+        if (to.exists()) return "a file with this name already exists";
+        if (! to.getParentDirectory().createDirectory()) return "cannot write in the folder";
+        const juce::File work = to.getSiblingFile (to.getFileNameWithoutExtension() + ".stretch.wav");
+        juce::String error = stretchTo (formats, from, work, s, [&goOn] (double p) { return goOn (0.8 * p); });
+        if (error.isEmpty())
+        {
+            Settings after = s;
+            after.stretch = 1;
+            after.tune = after.limit = 0;
+            error = render (formats, work, to, after, result, [&goOn] (double p) { return goOn (0.8 + 0.2 * p); }, comment);
+        }
+        work.deleteFile();
+        return error;
+    }
     std::unique_ptr<juce::AudioFormatReader> reader (formats.createReaderFor (from));
     if (reader == nullptr || reader->lengthInSamples <= 0) return "cannot read this file";
     if (to.exists()) return "a file with this name already exists";

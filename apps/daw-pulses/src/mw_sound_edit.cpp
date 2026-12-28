@@ -1,4 +1,4 @@
-// Fuzzy DAW Pulses — ED1 (28/12, choix 1a 3a) : Edit Sound : Start, End, mode de jeu, Normalize, Fade In et Fade Out d'un pad. Le son
+// Fuzzy DAW Pulses — ED1 (28/12, choix 1a 3a) : Edit Sound : Start, End, mode de jeu, Normalize, Fade In, Fade Out et (ED2) Stretch, Tune d'un pad. Le son
 // modifie est un nouveau WAV dans le dossier « samples » du projet, toujours fait a partir de l'original, qui n'est jamais touche ;
 // l'original et les reglages sont gardes avec le son (session::SoundEdit). Cmd+Z revient au son d'avant. Licence : GPLv3.
 #include "main_window_local.h"
@@ -10,6 +10,7 @@ void MainWindow::editSound (int pad)
     soundEditTrials = std::make_unique<QTemporaryDir>();   // les essais d'avant s'en vont : plus aucun pad ne les joue
     LoopDialog dialog (*engine, state, g, pad, padName (g, pad), groupColor (g), this);
     dialog.setObjectName ("editSound");
+    dialog.setTempo (bpmBox->value());                // ED2
     dialog.trialFile = [this, count = 0] () mutable
     {
         if (! soundEditTrials->isValid())

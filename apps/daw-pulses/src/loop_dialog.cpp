@@ -5,8 +5,10 @@
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QFileInfo>
 #include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
@@ -252,9 +254,9 @@ LoopDialog::LoopDialog (EngineLink& e, session::State& s, int g, int snd, const 
         {
             (side == 0 ? fadeIn : fadeOut) = ms / 1000.0;
             if (side == 0)                           // celui qu'on regle garde sa valeur, l'autre cede la place
-                fadeOut = std::min (fadeOut, std::max (0.0, (state.loopEnd[slot] - state.loopStart[slot]) * seconds - fadeIn));
+                fadeOut = std::min (fadeOut, std::max (0.0, (state.loopEnd[slot] - state.loopStart[slot]) * outSeconds() - fadeIn));
             else
-                fadeIn = std::min (fadeIn, std::max (0.0, (state.loopEnd[slot] - state.loopStart[slot]) * seconds - fadeOut));
+                fadeIn = std::min (fadeIn, std::max (0.0, (state.loopEnd[slot] - state.loopStart[slot]) * outSeconds() - fadeOut));
             fitFades();
             editChanged();
         });
@@ -263,43 +265,111 @@ LoopDialog::LoopDialog (EngineLink& e, session::State& s, int g, int snd, const 
     original = new QPushButton (tr ("Back to Original"));
     original->setObjectName ("editOriginal");
     original->setAutoDefault (false);
-    original->setToolTip (tr ("No normalize, no fades: the file you loaded, unchanged"));
+    original->setToolTip (tr ("No normalize, no fades, no stretch, no tune: the file you loaded, unchanged"));
     tools->addWidget (original);
     editInfo = new QLabel;
     editInfo->setObjectName ("editInfo");
     editInfo->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
     tools->addWidget (editInfo, 1);
     col->addLayout (tools);
+    // ED2 : Stretch et Tune
+    auto* tempo = new QHBoxLayout;
+    stretch = new QCheckBox (tr ("Stretch"));
+    stretch->setObjectName ("editStretch");
+    stretch->setToolTip (tr ("Changes the length, not the pitch: the sound goes from its own tempo to the new one"));
+    stretch->setChecked (opened.newBpm > 0);
+    tempo->addWidget (stretch);
+    const auto number = [tempo] (const QString& name, const char* id, double lo, double hi, const QString& tip)
+    {
+        auto* box = new QDoubleSpinBox;
+        box->setObjectName (id);
+        box->setDecimals (2);
+        box->setRange (lo, hi);
+        box->setMinimumWidth (92);
+        box->setKeyboardTracking (false);
+        box->setToolTip (tip);
+        tempo->addSpacing (10);
+        tempo->addWidget (new QLabel (name));
+        tempo->addWidget (box);
+        return box;
+    };
+    barsBox = number (tr ("Bars"), "editBars", 0.01, 1000, tr ("How many bars there are between Start and End (1 bar = 4 beats).\nThe BPM of the sound follows"));
+    bpmBox = number (tr ("BPM"), "editBpm", 1, 9999, tr ("The tempo of the sound, if you know it. The number of bars follows"));
+    newBpmBox = number (tr ("New BPM"), "editNewBpm", 20, 400, tr ("The tempo you want. At first: the tempo of the project"));
+    newBpmBox->setValue (opened.newBpm > 0 ? opened.newBpm : projectBpm);
+    projectTempo = new QPushButton;
+    projectTempo->setObjectName ("editProjectTempo");
+    projectTempo->setAutoDefault (false);
+    projectTempo->setToolTip (tr ("Use the tempo of the project"));
+    tempo->addWidget (projectTempo);
+    tempo->addSpacing (10);
+    tuneBox = number (tr ("Tune"), "editTune", -24, 24, tr ("Changes the pitch, not the length. In semitones: 1.00 = one semitone, 0.01 = one cent"));
+    tuneBox->setSuffix (tr (" st"));
+    tuneBox->setValue (opened.tune);
+    tempo->addStretch (1);
+    col->addLayout (tempo);
+    guess = opened.newBpm <= 0;
+    byBars = guess || opened.bars > 0;
+    bars = opened.bars;
+    bpm = opened.bpm;
+    const auto tempoChanged = [this]
+    {
+        fitFades();
+        showTempo();
+        editChanged();
+    };
+    connect (stretch, &QCheckBox::toggled, this, [this, tempoChanged] (bool on)
+    {
+        if (on && guess)
+            firstBars();
+        guess = guess && ! on;
+        tempoChanged();
+    });
+    connect (barsBox, &QDoubleSpinBox::valueChanged, this, [this, tempoChanged] (double v) { byBars = true; bars = v; tempoChanged(); });
+    connect (bpmBox, &QDoubleSpinBox::valueChanged, this, [this, tempoChanged] (double v) { byBars = false; bpm = v; tempoChanged(); });
+    connect (newBpmBox, &QDoubleSpinBox::valueChanged, this, tempoChanged);
+    connect (tuneBox, &QDoubleSpinBox::valueChanged, this, tempoChanged);
+    connect (projectTempo, &QPushButton::clicked, this, [this] { newBpmBox->setValue (projectBpm); });
     connect (normalize, &QCheckBox::toggled, this, &LoopDialog::editChanged);
     connect (original, &QPushButton::clicked, this, [this]
     {
         fadeIn = fadeOut = 0;
-        const QSignalBlocker b (normalize);
+        const QSignalBlocker b (normalize), b2 (stretch), b3 (tuneBox);
         normalize->setChecked (false);
+        stretch->setChecked (false);
+        tuneBox->setValue (0);
+        showTempo();
         editChanged();
     });
     connect (wave, &WaveView::fadesChanged, this, [this] (float in, float out)
     {
-        fadeIn = in * seconds;
-        fadeOut = out * seconds;
+        fadeIn = in * outSeconds();
+        fadeOut = out * outSeconds();
         editChanged();
     });
     soon = new QTimer (this);
     soon->setSingleShot (true);
     soon->setInterval (200);
     connect (soon, &QTimer::timeout, this, &LoopDialog::render);
-    connect (&engine, &EngineLink::soundRendered, this, [this] (int id, int stage, double, double gain, const QString& error)
+    connect (&engine, &EngineLink::soundRendered, this, [this] (int id, int stage, double progress, double gain, const QString& error)
     {
         if (! pending || id != renderId)             // une vieille nouvelle, ou la fin redite
             return;
         news.start();
         if (stage == 1)
-            return;
+            return say (tr ("Working... %1%").arg ((int) (100 * progress)), false);
         pending = false;
         if (stage == 2 && QFileInfo::exists (asked.file))
         {
             put (asked, asked.file);
-            say (asked.normalize ? tr ("%1%2 dB").arg (gain >= 1 ? "+" : "").arg (20 * std::log10 (std::max (1e-6, gain)), 0, 'f', 1) : QString(), false);
+            QStringList text;
+            if (asked.normalize)
+                text << tr ("%1%2 dB").arg (gain >= 1 ? "+" : "").arg (20 * std::log10 (std::max (1e-6, gain)), 0, 'f', 1);
+            if (! asked.sameLength())                // ED2
+                text << tr ("length x %1").arg (asked.factor(), 0, 'f', 2);
+            if (asked.newBpm > 0 && std::abs (asked.bpm / asked.newBpm - asked.factor()) > 1e-6)
+                text << tr ("(limit)");
+            say (text.join ("   "), false);
             if (closing)
                 accept();
             return;
@@ -319,6 +389,7 @@ LoopDialog::LoopDialog (EngineLink& e, session::State& s, int g, int snd, const 
     if (soundFile && ! editable)
         say (tr ("Original file not found: %1").arg (QFileInfo (opened.original).fileName()), true);
     showFades();
+    showTempo();
 
     info = new QLabel;
     auto* bottom = new QHBoxLayout;
@@ -360,6 +431,7 @@ LoopDialog::LoopDialog (EngineLink& e, session::State& s, int g, int snd, const 
         state.loopStart[slot] = s;
         state.loopEnd[slot] = e;
         apply();
+        showTempo();                                 // ED2 : le meme nombre de mesures, un autre tempo
         fitFades();                                  // ED1 : les fondus suivent Start et End
         editChanged();
     });
@@ -373,15 +445,20 @@ LoopDialog::LoopDialog (EngineLink& e, session::State& s, int g, int snd, const 
         if (secs > 0 && ! ready)                     // ED1 : la duree est connue : on peut regler
         {
             ready = true;
+            source = secs / opened.factor();
             fitFades();
+            showTempo();
             editChanged();                           // Start, End ou Reverse changes depuis : le son est refait
         }
+        else if (secs > 0 && ready && heard.neutral())
+            source = secs;                           // ED2 : revenu a l'original (un pad passe en mode Audio le lit en entier)
         refreshText();
     });
     if (hasSample)
         engine.requestPeaks (group, sound);
     refreshText();
-    resize (820, 370);
+    setStyleSheet ("QSpinBox:disabled, QDoubleSpinBox:disabled, QPushButton:disabled { background: #17171c; color: #55555e; }");
+    resize (860, 410);
 }
 
 void LoopDialog::apply()
@@ -470,10 +547,9 @@ void LoopDialog::tickPlayhead()
         wave->setPlayhead (-1);
         return;
     }
-    double f = a + t / seconds;
-    if (state.soundReverse[slot])                   // a l'envers : de End vers Start
-        f = b - t / seconds;
-    wave->setPlayhead ((float) f);
+    // Reverse aussi : le moteur retourne le fichier, puis lit de Start a End ; la forme d'onde affichee est deja retournee
+    // (corrige avec l'ED2 : le curseur allait de End vers Start)
+    wave->setPlayhead ((float) (a + t / seconds));
 }
 
 // ------------------------------------------------------------------------------- ED1 : Normalize, Fade In, Fade Out
@@ -483,14 +559,25 @@ session::SoundEdit LoopDialog::wanted() const
     session::SoundEdit e;
     e.original = opened.original;
     e.normalize = normalize->isChecked();
-    e.from = state.loopStart[slot] * seconds;
-    e.to = state.loopEnd[slot] * seconds;
+    e.tune = tuneBox->value();
+    if (stretch->isChecked() && source > 0)          // ED2
+    {
+        e.bars = byBars ? bars : 0;
+        e.bpm = soundBpm();
+        e.newBpm = newBpmBox->value();
+        // Un pad ne lit que 30 s (10 minutes en modes Audio) : on etire ce qu'il lit, sinon Start et End ne tomberaient plus au meme endroit
+        if (! e.sameLength() && source > longest() - 0.1)
+            e.limit = source;
+    }
+    const double out = source * e.factor();
+    e.from = state.loopStart[slot] * out;
+    e.to = state.loopEnd[slot] * out;
     e.fadeIn = fadeIn;
     e.fadeOut = fadeOut;
     if (state.soundReverse[slot])                    // le moteur retourne le fichier : la fin du son est au debut du fichier
     {
-        e.from = std::exchange (e.to, seconds - e.from);
-        e.from = seconds - e.from;
+        e.from = std::exchange (e.to, out - e.from);
+        e.from = out - e.from;
         std::swap (e.fadeIn, e.fadeOut);
     }
     return e;
@@ -504,11 +591,78 @@ bool LoopDialog::needsProject() const
     return ! e.neutral() && ! e.sameSound (opened);
 }
 
+// ------------------------------------------------------------------------------- ED2 : Stretch, Tune
+
+void LoopDialog::setTempo (double tempo)
+{
+    projectBpm = tempo;
+    if (opened.newBpm <= 0)
+    {
+        const QSignalBlocker b (newBpmBox);
+        newBpmBox->setValue (tempo);
+    }
+    showTempo();
+}
+
+double LoopDialog::longest() const { return state.isAudio (group, sound) ? session::State::kAudioMaxSeconds : 30; }
+
+double LoopDialog::zoneSource() const
+{
+    return std::max (0.0, (double) (state.loopEnd[slot] - state.loopStart[slot]) * source);
+}
+
+double LoopDialog::soundBpm() const
+{
+    return byBars ? bars * 240 / std::max (0.001, zoneSource()) : bpm;
+}
+
+double LoopDialog::outSeconds() const
+{
+    session::SoundEdit e;
+    if (stretch->isChecked())
+    {
+        e.bpm = soundBpm();
+        e.newBpm = newBpmBox->value();
+    }
+    return source * e.factor();
+}
+
+void LoopDialog::firstBars()
+{
+    byBars = true;
+    double best = 1e9;
+    for (double n = 0.25; n <= 128; n *= 2)
+        if (const double far = std::abs (std::log2 (std::max (1e-6, n * 240 / std::max (0.001, zoneSource()) / newBpmBox->value()))); far < best)
+        {
+            best = far;
+            bars = n;
+        }
+}
+
+void LoopDialog::showTempo()
+{
+    const bool on = editable && ready;
+    stretch->setEnabled (on);
+    tuneBox->setEnabled (on);
+    for (QDoubleSpinBox* box : { barsBox, bpmBox, newBpmBox })
+        box->setEnabled (on && stretch->isChecked());
+    projectTempo->setText (tr ("= Project (%1)").arg (projectBpm));
+    projectTempo->setEnabled (on && stretch->isChecked() && std::abs (newBpmBox->value() - projectBpm) > 0.004);
+    if (on && guess)
+        firstBars();
+    if (on && soundBpm() > 0)
+    {
+        const QSignalBlocker b1 (barsBox), b2 (bpmBox);
+        barsBox->setValue (byBars ? bars : bpm * zoneSource() / 240);
+        bpmBox->setValue (soundBpm());
+    }
+}
+
 void LoopDialog::fitFades()
 {
-    if (seconds > 0)
+    if (outSeconds() > 0)
     {
-        const double zone = std::max (0.0, (state.loopEnd[slot] - state.loopStart[slot]) * seconds);
+        const double zone = std::max (0.0, (state.loopEnd[slot] - state.loopStart[slot]) * outSeconds());
         fadeIn = std::clamp (fadeIn, 0.0, zone);
         fadeOut = std::clamp (fadeOut, 0.0, zone - fadeIn);
     }
@@ -526,7 +680,8 @@ void LoopDialog::showFades()
     }
     normalize->setEnabled (on);
     original->setEnabled (on && ! wanted().neutral());
-    wave->setFades (seconds > 0 ? (float) (fadeIn / seconds) : 0, seconds > 0 ? (float) (fadeOut / seconds) : 0, on);
+    const double out = outSeconds();
+    wave->setFades (out > 0 ? (float) (fadeIn / out) : 0, out > 0 ? (float) (fadeOut / out) : 0, on);
 }
 
 void LoopDialog::say (const QString& text, bool error)
@@ -561,6 +716,9 @@ void LoopDialog::render()
         return put (opened, openedFile);
     if (e.neutral())
         return put (e, e.original);
+    if (! e.sameLength() && source * e.factor() > longest() + 0.01)   // ED2 : le pad couperait la fin
+        return say (state.isAudio (group, sound) ? tr ("Not done: longer than 10 minutes")
+                                                 : tr ("Not done: longer than 30 s. Set this pad to Audio first (Sound tab, Play)"), true);
     e.file = trialFile ? trialFile() : QString();
     if (e.file.isEmpty())
         return say (tr ("Not done: %1").arg (tr ("cannot write in the temporary folder")), true);
@@ -582,6 +740,13 @@ void LoopDialog::put (const session::SoundEdit& e, const QString& file)
     engine.setSample (group, sound, file, session::defaultNote (sound), state.isAudio (group, sound) ? session::State::kAudioMaxSeconds : 30);
     apply();                                         // Start et End apres le fichier
     engine.requestPeaks (group, sound);
+}
+
+void LoopDialog::keyPressEvent (QKeyEvent* e)
+{
+    if ((e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) && qobject_cast<QAbstractSpinBox*> (focusWidget()))
+        return;
+    QDialog::keyPressEvent (e);
 }
 
 void LoopDialog::accept()
