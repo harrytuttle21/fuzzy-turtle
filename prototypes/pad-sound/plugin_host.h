@@ -14,6 +14,8 @@
 // s'enregistrent comme les instruments (meme fichier .fzplugin).
 #pragma once
 
+#include <string_view>
+
 #include <cstdio>
 #include <cstdlib>
 
@@ -998,6 +1000,18 @@ public:
         return false;
     }
 
+    // FX3 (choix 1a) : le dernier effet allume du master est un Fuzzy Maximizer : l'arrondi de sortie ne sert plus sous 0 dB
+    bool masterIsLimited() const
+    {
+        for (int k = kFxPerChain; --k >= 0;)
+            if (fxRunning (kMasterChain, k))
+            {
+                const PluginSlot* s = get (fxSlot (kMasterChain, k));
+                return s != nullptr && s->own != nullptr && s->own->spec.id == std::string_view (fzfx::maxi::kId);
+            }
+        return false;
+    }
+
     // Moteur audio : le bus stereo (L, R, n echantillons) passe dans les effets de la chaine, dans
     // l'ordre 1 -> 4. Un effet en bypass est saute. Un effet mono : sa sortie va a gauche et a droite.
     // V6u : la queue d'un effet coupe (entree silencieuse, plus les queues des effets d'avant) suit
@@ -1022,6 +1036,21 @@ public:
             if (! running && wasRunning[(size_t) slot] && fxTails.load())   // vient d'etre coupe : queue
                 tailLeft[(size_t) slot] = (int) (kTailMaxSeconds * (s->rate > 0 ? s->rate : 48000.0));
             wasRunning[(size_t) slot] = running;
+            if (s->own != nullptr && s->own->core->latency() > 0)   // FX3 : Maximizer : pas de queue, il fond lui-meme vers le son direct
+            {
+                auto& core = *s->own->core;
+                core.wanted = running;
+                tailLeft[(size_t) slot] = 0;
+                if (running || core.leaving())
+                {
+                    if (tail)
+                        for (int i = 0; i < tn; ++i) { left[i] += tailL[(size_t) i]; right[i] += tailR[(size_t) i]; }
+                    tail = false;
+                    runFx (*s, left, right, n);
+                }
+                wasRunning[(size_t) slot] = running || core.leaving();
+                continue;
+            }
             if (! fxTails.load())
                 tailLeft[(size_t) slot] = 0;
             if (running)
@@ -1135,6 +1164,8 @@ private:
             tailPlugin[slot] = get ((int) slot);
             tailLeft[slot] = 0;
             wasRunning[slot] = tailPlugin[slot] != nullptr && ! isBypassed ((int) slot) && ! chainIsOff (chain);
+            if (wasRunning[slot] && tailPlugin[slot]->own != nullptr)
+                tailPlugin[slot]->own->core->wanted = true;
         }
         return true;
     }

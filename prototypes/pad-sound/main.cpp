@@ -1804,19 +1804,21 @@ public:
             float* xl = exportMix.getWritePointer (0);   // V6j
             float* xr = exportMix.getWritePointer (1);
             const bool rawMix = ex != nullptr && ex->normalize;   // NOR1 (choix 1a)
+            const float limitedTo = masterFx && rack.masterIsLimited() ? 1.0f : 0.0f, limitedStep = (float) (1.0 / (0.01 * std::max (8000.0, sampleRate)));
             float rawPeak = 0;
             for (int i = 0; i < numSamples; ++i)
             {
                 const float ml = std::isfinite (masterL[i]) ? masterL[i] : 0.0f;
                 const float mr = std::isfinite (masterR[i]) ? masterR[i] : 0.0f;
+                limitedNow = limitedTo > limitedNow ? std::min (1.0f, limitedNow + limitedStep) : std::max (limitedTo, limitedNow - limitedStep);
                 if (ex != nullptr)                       // V6j : la sortie, sans le metronome
                 {
-                    xl[i] = rawMix ? ml : std::tanh (ml);
-                    xr[i] = rawMix ? mr : std::tanh (mr);
+                    xl[i] = rawMix ? ml : lastRound (ml);
+                    xr[i] = rawMix ? mr : lastRound (mr);
                     rawPeak = std::max (rawPeak, std::max (std::abs (ml), std::abs (mr)));
                 }
-                const float left = std::tanh (ml + postL[i]);
-                const float right = std::tanh (mr + postR[i]);
+                const float left = lastRound (ml + postL[i]);
+                const float right = lastRound (mr + postR[i]);
                 masterPeak = std::max (masterPeak, std::max (std::abs (left), std::abs (right)));
                 for (int ch = 0; ch < numOut; ++ch)
                     if (out[ch] != nullptr)
@@ -1828,7 +1830,7 @@ public:
                             {
                                 const float d = directBus[(size_t) p].getSample (side, i);
                                 const float mix = ch < kMaxOut && playOn[ch] ? (side == 0 ? ml + postL[i] : mr + postR[i]) : 0.0f;
-                                out[ch][i] = std::tanh (mix + (std::isfinite (d) ? d : 0.0f));
+                                out[ch][i] = lastRound (mix + (std::isfinite (d) ? d : 0.0f));
                             }
             }
             if (ex != nullptr)
@@ -1956,6 +1958,14 @@ private:
     float dryNow = 1.0f;
     std::atomic<bool> allMute { false };                 // Mute general ; allGain : ou en est le fondu
     float allGain = 1.0f;
+    // Fin du son : un arrondi (tanh) si trop de notes s'empilent. FX3 (choix 1a) : avec un Fuzzy Maximizer allume en dernier
+    // sur le master, le son passe tel quel jusqu'a 0 dB ; limitedNow : fondu de 10 ms entre les deux
+    float limitedNow = 0;
+    float lastRound (float x) const
+    {
+        const float usual = std::tanh (x);
+        return limitedNow <= 0 ? usual : usual + (std::clamp (x, -1.0f, 1.0f) - usual) * limitedNow;
+    }
     std::array<juce::AudioBuffer<float>, kBuses> fxBus;
     std::array<juce::AudioBuffer<float>, kPairs> directBus;   // une paire de sorties (la 1re, le Main, ne sert pas)
     juce::AudioBuffer<float> masterBus, postBus;          // master (avant / apres ses effets : metronome)

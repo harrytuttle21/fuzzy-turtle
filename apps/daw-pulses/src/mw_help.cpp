@@ -125,6 +125,8 @@ QString MainWindow::howToText() const
         "<li><b>Fuzzy Delay</b>: <b>Time</b> follows the tempo (T: triplet, D: dotted). <b>Ping-Pong</b>: left, right, left. <b>Hold</b>: the echoes go round for ever, and what you play on top stays out.</li>"
         "<li><b>Fuzzy Reverb</b>: <b>Room</b>, <b>Hall</b> or <b>Plate</b>; <b>Decay</b>: how long it lasts. <b>Freeze</b>: the sound stays in the air, <b>Size</b> and the type wait until you turn it off.</li>"
         "<li><b>Duck</b> (both): the effect goes down while the sound plays, and comes back in the gaps. Their presets never change <b>Mix</b>. <b>Shift + MUTE</b> stops the echoes too.</li>"
+        "<li><b>Fuzzy Maximizer</b>: louder, without going over <b>Ceiling</b>. Put it <b>last on MASTER</b> and raise <b>Gain</b>. <b>Punch</b> keeps the hits; <b>Same Level</b> plays the result as loud as before, to compare (always off when you open a project). <b>Loudness</b>: the last 3 seconds, in LUFS.</li>"
+        "<li>The Maximizer delays the sound by 2 ms: fine on MASTER, not on one group only. The volume of MASTER comes before it: turning it down also makes the Maximizer work less.</li>"
         "<li>The computer keyboard still plays when their window is in front (notes, octave, Space). For the other plugins: <b>Settings &gt; Plugins &gt; Computer keyboard plays in the plugin windows too</b>.</li>"
         "<li>Drag a knob up or down. <b>Shift</b>: finer. <b>Double-click</b>: back to its start value. The name at the top right opens the presets.</li></ul>"
 

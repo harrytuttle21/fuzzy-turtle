@@ -65,10 +65,11 @@ public:
     {
         const auto& p = spec.presets[(size_t) juce::jlimit (0, (int) spec.presets.size() - 1, i)];
         for (size_t k = 0; k < knobs.size() && k < p.values.size(); ++k)
-            if ((int) k != spec.mix)
+            if (! free (k))
                 knobs[k]->setValue (p.values[k]);    // sans « touche » : LEARN attend un vrai geste
         presetName = p.name;
     }
+    bool free (size_t k) const { return (int) k == spec.mix || spec.params[k].listening; }   // les presets n'y touchent pas
     int presetIndex() const
     {
         for (size_t i = 0; i < spec.presets.size(); ++i)
@@ -82,7 +83,7 @@ public:
         if (i < 0) return true;
         const auto& v = spec.presets[(size_t) i].values;
         for (size_t k = 0; k < knobs.size() && k < v.size(); ++k)
-            if ((int) k != spec.mix && std::abs (knobs[k]->value.load() - knobs[k]->snapped (v[k])) > 1.0e-4f)
+            if (! free (k) && std::abs (knobs[k]->value.load() - knobs[k]->snapped (v[k])) > 1.0e-4f)
                 return true;
         return false;
     }
@@ -96,7 +97,7 @@ public:
             knobs[(size_t) spec.mix]->setValue (1.0f);
         }
     }
-    void prepareToPlay (double sampleRate, int) override { core->prepare (sampleRate > 0 ? sampleRate : 48000.0); }
+    void prepareToPlay (double sampleRate, int) override { core->prepare (sampleRate > 0 ? sampleRate : 48000.0); setLatencySamples (core->latency()); }
     void releaseResources() override {}
     void reset() override {}
     void processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer&) override
@@ -173,7 +174,8 @@ public:
             return;
         presetName = x->getStringAttribute ("preset", "Default");
         for (auto* k : knobs)
-            k->setValue ((float) x->getDoubleAttribute (juce::Identifier (juce::String ("p_") + k->about().id), (double) k->home));
+            if (! k->about().listening)              // (Same Level : juste pour ecouter)
+                k->setValue ((float) x->getDoubleAttribute (juce::Identifier (juce::String ("p_") + k->about().id), (double) k->home));
     }
     bool hasEditor() const override { return true; }
     juce::AudioProcessorEditor* createEditor() override;
@@ -322,12 +324,12 @@ public:
     explicit Editor (Effect& e) : juce::AudioProcessorEditor (e), fx (e)
     {
         const juce::String id = e.spec.id;
-        kind = id.endsWith ("compressor") ? Comp : id.endsWith ("transient") ? Trans : id.endsWith ("filter") ? Filt : id.endsWith ("delay") ? Echo : Verb;
+        kind = id.endsWith ("compressor") ? Comp : id.endsWith ("transient") ? Trans : id.endsWith ("filter") ? Filt : id.endsWith ("delay") ? Echo : id.endsWith ("reverb") ? Verb : Maxi;
         add (previous, "<", [this] { stepPreset (-1); });
         add (preset, "", [this] { presetMenu(); });
         add (next, ">", [this] { stepPreset (1); });
         for (auto* k : fx.knobs)
-            if (! (kind == Trans && k->index == fzfx::trans::SoftClip) && ! (kind == Filt && k->index == fzfx::filt::Type) && ! (kind >= Echo && k->index > fzfx::delay::Mix))
+            if (! (kind == Trans && k->index == fzfx::trans::SoftClip) && ! (kind == Filt && k->index == fzfx::filt::Type) && ! ((kind == Echo || kind == Verb) && k->index > fzfx::delay::Mix) && ! (kind == Maxi && k->index > fzfx::maxi::Release))
             {
                 dials.push_back (std::make_unique<Dial> (*k));
                 addAndMakeVisible (*dials.back());
@@ -353,6 +355,9 @@ public:
                 choice (fzfx::reverb::kTypeNames[t], [this, t] { push (fx.knobs[fzfx::reverb::Type], (float) t / (fzfx::reverb::kTypes - 1)); });
             choice ("Freeze", [this] { toggle (fzfx::reverb::Freeze); });
         }
+        if (kind == Maxi)
+            for (int i : { (int) fzfx::maxi::Auto, (int) fzfx::maxi::Same })
+                choice ("Off", [this, i] { toggle (i); });
         setOpaque (true);
         setSize (720, 420);
         refresh();
@@ -369,13 +374,16 @@ public:
         previous->setBounds (500, 10, 32, 32);
         preset->setBounds (538, 10, 128, 32);
         next->setBounds (672, 10, 32, 32);
-        view = { 20, 70, kind == Comp ? 260 : kind == Trans ? 680 : 516, 148 };
-        const int count = (int) dials.size() + (kind == Trans ? 1 : 0);
+        view = { 20, 70, kind == Comp ? 260 : kind == Trans ? 680 : kind == Maxi ? fzfx::Core::kTrace : 516, 148 };
+        const int count = (int) dials.size() + (kind == Trans ? 1 : kind == Maxi ? 2 : 0);
         const int wide = kind == Trans ? 122 : 692 / count, first = (720 - wide * count) / 2;
         for (size_t i = 0; i < dials.size(); ++i)
             dials[i]->setBounds (first + (int) i * wide, 268, wide, 130);
         if (kind == Trans)
             choices[0]->setBounds (first + 4 * wide + 25, 306, 72, 44);
+        if (kind == Maxi)
+            for (int i = 0; i < 2; ++i)
+                choices[(size_t) i]->setBounds (first + (4 + i) * wide + (wide - 76) / 2, 308, 76, 44);
         if (kind == Filt)
             for (int i = 0; i < 6; ++i)
                 choices[(size_t) i]->setBounds (552 + i % 2 * 78, 70 + i / 2 * 52, 70, 44);
@@ -407,19 +415,27 @@ public:
             g.setFont (look::font (14.0f));
             g.drawText ("Soft Clip", choices[0]->getX() - 20, 268, 112, 18, juce::Justification::centred);
         }
+        if (kind == Maxi)
+        {
+            g.setColour (look::kSoft);
+            g.setFont (look::font (14.0f));
+            for (int i = 0; i < 2; ++i)
+                g.drawText (fx.knobs[(size_t) (fzfx::maxi::Auto + i)]->about().name, choices[(size_t) i]->getX() - 20, 268, 116, 18, juce::Justification::centred);
+        }
         g.setColour (look::kBar);
         g.fillRoundedRectangle (view.toFloat(), 8.0f);
-        if (kind == Comp) drawMeters (g);
+        if (kind == Comp || kind == Maxi) drawMeters (g);
         juce::Graphics::ScopedSaveState keep (g);          // les dessins restent dans leur cadre
         if (kind == Comp) drawCurve (g);
         else if (kind == Trans) drawTrace (g);
         else if (kind == Filt) drawResponse (g);
         else if (kind == Echo) drawEchoes (g);
-        else drawTail (g);
+        else if (kind == Verb) drawTail (g);
+        else drawLevels (g);
     }
 
 private:
-    enum Kind { Comp, Trans, Filt, Echo, Verb } kind = Comp;
+    enum Kind { Comp, Trans, Filt, Echo, Verb, Maxi } kind = Comp;
 
     static juce::String level (float db) { return db <= -99.0f ? juce::String ("-") : juce::String (std::abs (db) < 0.05f ? 0.0f : db, 1) + " dB"; }
     void drawCurve (juce::Graphics& g)
@@ -455,23 +471,52 @@ private:
     }
     void drawMeters (juce::Graphics& g)
     {
-        const struct { const char* name; float db; bool cut; } rows[] { { "In", inDb, false }, { "Reduction", grDb, true }, { "Out", outDb, false } };
-        for (int i = 0; i < 3; ++i)
+        const bool loud = kind == Maxi;
+        const juce::String lufs = loudness <= -70 ? juce::String ("-") : juce::String (loudness, 1) + " LUFS";
+        const struct { const char* name; float part; juce::Colour colour; bool cut; juce::String text; } rows[] {
+            { "In", (inDb + 60) / 60, inDb > 0 ? juce::Colour (0xffe84040) : look::kGrey, false, level (inDb) },
+            { "Reduction", -grDb / (loud ? 12.0f : 24.0f), look::kOrange, true, level (grDb) },
+            { "Out", (outDb + 60) / 60, outDb > 0 ? juce::Colour (0xffe84040) : look::kGrey, false, level (outDb) },
+            { "Loudness", (loudness + 40) / 40, look::kText, false, lufs } };
+        const int names = view.getRight() + 20, bars = names + (loud ? 78 : 84), wide = loud ? 158 : 240, gap = loud ? 30 : 34, top = loud ? 92 : 96;
+        for (int i = 0; i < (loud ? 4 : 3); ++i)
         {
-            const int y = 96 + i * 34;
+            const int y = top + i * gap;
             g.setFont (look::font (14.0f));
             g.setColour (look::kSoft);
-            g.drawText (rows[i].name, 300, y - 4, 76, 22, juce::Justification::centredLeft);
-            const juce::Rectangle<float> bar (384, (float) y, 240, 14);
+            g.drawText (rows[i].name, names, y - 4, 76, 22, juce::Justification::centredLeft);
+            const juce::Rectangle<float> bar ((float) bars, (float) y, (float) wide, 14);
             g.setColour (look::kBar);
             g.fillRoundedRectangle (bar, 3.0f);
-            const float part = juce::jlimit (0.0f, 1.0f, rows[i].cut ? -rows[i].db / 24 : (rows[i].db + 60) / 60);
-            g.setColour (rows[i].cut ? look::kOrange : rows[i].db > 0 ? juce::Colour (0xffe84040) : look::kGrey);
+            const float part = juce::jlimit (0.0f, 1.0f, rows[i].part);
+            g.setColour (rows[i].colour);
             if (part > 0)
                 g.fillRoundedRectangle (rows[i].cut ? bar.withTrimmedLeft (bar.getWidth() * (1 - part)) : bar.withWidth (bar.getWidth() * part), 3.0f);
             g.setColour (look::kText);
-            g.drawText (level (rows[i].db), 630, y - 4, 72, 22, juce::Justification::centredRight);
+            g.drawText (rows[i].text, bars + wide + 4, y - 4, 700 - bars - wide - 2, 22, juce::Justification::centredRight);
         }
+    }
+    void drawLevels (juce::Graphics& g)              // Maximizer : les 3 dernieres secondes ; en gris fonce ce qui depassait, en orange ce qui est retire
+    {
+        namespace m = fzfx::maxi;
+        g.reduceClipRegion (view);
+        const auto r = view.toFloat();
+        const auto high = [&r] (float v) { return std::min (1.3f, v) * (r.getHeight() - 36); };
+        const int from = fx.core->tracePos.load();
+        for (int i = 0; i < fzfx::Core::kTrace; ++i)
+        {
+            const size_t k = (size_t) ((from + i) % fzfx::Core::kTrace);
+            const float x = r.getX() + (float) i, was = high (fx.core->before[k].load()), is = high (fx.core->after[k].load()), cut = std::min (60.0f, 5 * fx.core->cut[k].load());
+            g.setColour (look::kRing);
+            g.fillRect (x, r.getBottom() - was, 1.0f, was);
+            g.setColour (look::kGrey);
+            g.fillRect (x, r.getBottom() - is, 1.0f, is);
+            g.setColour (look::kOrange);
+            g.fillRect (x, r.getY(), 1.0f, cut);
+        }
+        const float y = r.getBottom() - high (fzfx::toGain (m::ceiling (at (m::Ceiling)))), dash[] { 4, 4 };
+        g.setColour (look::kText);
+        g.drawDashedLine ({ r.getX(), y, r.getRight(), y }, dash, 2, 1.5f);
     }
     void drawTrace (juce::Graphics& g)
     {
@@ -672,8 +717,9 @@ private:
         const auto db = [this] (float peak) { return running && peak > 1.0e-5f ? fzfx::toDb (peak) : -100.0f; };
         inDb = fallTo (inDb, db (fx.core->inPeak), 1.2f);
         outDb = fallTo (outDb, db (fx.core->outPeak), 1.2f);
-        const float gr = kind == Comp && running ? fx.core->shown.load() : 0.0f;
-        grDb = std::abs (gr - grDb) < 0.05f ? gr : grDb + (gr - grDb) * 0.4f;
+        const float gr = (kind == Comp || kind == Maxi) && running ? fx.core->shown.load() : 0.0f;
+        grDb = std::abs (gr - grDb) < 0.05f ? gr : kind == Maxi ? (gr < grDb ? gr : std::min (gr, grDb + 0.4f)) : grDb + (gr - grDb) * 0.4f;   // (Maximizer : crete, puis retombe)
+        loudness = running ? fx.core->loudness.load() : -100.0f;
         refresh();
         repaint (0, 53, getWidth(), 178);
     }
@@ -700,6 +746,13 @@ private:
             choices[1]->set (ping);
             choices[2]->set (hold);
             dials[fzfx::delay::Feedback]->say (hold ? "Hold" : "");
+        }
+        if (kind == Maxi)
+        {
+            const bool automatic = at (fzfx::maxi::Auto) >= 0.5f, same = at (fzfx::maxi::Same) >= 0.5f;
+            choices[0]->set (automatic, automatic ? "On" : "Off");
+            choices[1]->set (same, same ? "On" : "Off");
+            dials[fzfx::maxi::Release]->say (automatic ? "Auto" : "");
         }
         if (kind == Verb)
         {
@@ -758,7 +811,7 @@ private:
     std::vector<std::unique_ptr<Button>> choices;
     std::array<float, fzfx::kMaxParams> exampleFor = [] { std::array<float, fzfx::kMaxParams> v; v.fill (-1); return v; }();
     std::array<float, fzfx::Core::kTrace> exampleIn {}, exampleOut {};
-    float inDb = -100, outDb = -100, grDb = 0;
+    float inDb = -100, outDb = -100, grDb = 0, loudness = -100;
     unsigned blocksSeen = 0;
     int still = 100;
     bool running = false;

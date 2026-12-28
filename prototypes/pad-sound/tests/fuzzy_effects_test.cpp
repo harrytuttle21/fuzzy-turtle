@@ -71,7 +71,7 @@ struct Unit
     }
 };
 const char* const kComp = "fuzzy.compressor"; const char* const kTrans = "fuzzy.transient"; const char* const kFilt = "fuzzy.filter";
-const char* const kDelay = "fuzzy.delay"; const char* const kVerb = "fuzzy.reverb";
+const char* const kDelay = "fuzzy.delay"; const char* const kVerb = "fuzzy.reverb"; const char* const kMaxi = "fuzzy.maximizer";
 Buf drum (double seconds = 0.5) { Buf b ((size_t) (seconds * kRate)); for (size_t i = 0; i < b.size(); ++i) { const double t = (double) i / kRate; b[i] = (float) (0.4 * std::exp (-t * 9) * std::sin (2 * 3.14159265 * 200 * t)); } return b; }
 bool finite (const Buf& b) { return std::all_of (b.begin(), b.end(), [] (float v) { return std::isfinite (v); }); }
 }
@@ -80,7 +80,7 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     std::printf ("fuzzy_effects_tests\n");
-    namespace C = fzfx::comp; namespace T = fzfx::trans; namespace F = fzfx::filt; namespace D = fzfx::delay; namespace V = fzfx::reverb;
+    namespace C = fzfx::comp; namespace T = fzfx::trans; namespace F = fzfx::filt; namespace D = fzfx::delay; namespace V = fzfx::reverb; namespace M = fzfx::maxi;
 
     std::printf ("\n-- 1. Dans le moteur, comme un plugin\n");
     const juce::File dir = juce::File::createTempFile ("fx1");
@@ -96,7 +96,7 @@ int main (int argc, char** argv)
             const auto error = rack.load (PluginRack::fxSlot (0, (int) i), file (fzfx::all()[i]), kRate, 128, name);
             ok += error.isEmpty() && name == fzfx::all()[i].name && rack.remoteAt (PluginRack::fxSlot (0, (int) i)) == nullptr;
         }
-        check (ok == 5 && PluginRack::kFxPerChain == 4, "les cinq s'ouvrent, toujours dans le moteur");
+        check (ok == 6 && PluginRack::kFxPerChain == 4, "les six s'ouvrent, toujours dans le moteur");
         PluginRack::ParamInfo q;
         rack.paramInfo (PluginRack::fxSlot (0, 3), D::Time, q);
         const auto time = q.text;
@@ -512,10 +512,115 @@ int main (int argc, char** argv)
         check (alive > 0.03 && dead == 0, "tout couper (Shift + MUTE) : les echos aussi");
     }
 
+    std::printf ("\n-- 5e. Maximizer (FX3)\n");
+    {
+        const int late = [] { Unit u (kMaxi); return u.fx->getLatencySamples(); }();
+        check (late > 80 && late < 110, "retard : " + num (1000.0 * late / kRate) + " ms, annonce");
+        const float minus1 = 11.0f / 12;
+        // batterie, basse et charleston : fort, avec des aigus
+        std::mt19937 rnd (11);
+        std::normal_distribution<float> white (0, 1);
+        Buf song (kRate * 6);
+        float n1 = 0, n2 = 0;
+        for (size_t i = 0; i < song.size(); ++i)
+        {
+            const double t = (double) i / kRate, k = std::fmod (t, 0.5), h = std::fmod (t, 0.125);
+            const float n0 = white (rnd), hat = 0.25f * n0 + 0.5f * n1 + 0.25f * n2;
+            n2 = n1; n1 = n0;
+            song[i] = (float) (0.55 * std::exp (-k * 8) * std::sin (2 * 3.14159265 * (50 + 120 * std::exp (-k * 40)) * k) + 0.2 * std::exp (-h * 50) * hat + 0.12 * std::sin (2 * 3.14159265 * 110 * t));
+        }
+        const auto between = [] (const Buf& b, double from)   // crete reelle, 8 fois plus fin, avec un autre calcul que celui de l'effet
+        {
+            double top = 0;
+            for (size_t n = (size_t) (from * kRate); n + 32 < b.size(); ++n)
+                if (std::abs (b[n]) > 0.5f)
+                    for (int p = -4; p < 4; ++p)
+                    {
+                        double v = 0;
+                        for (int k = -31; k <= 31; ++k) { const double d = k - p / 8.0; v += b[(size_t) ((long) n + k)] * (std::abs (d) < 1e-9 ? 1 : std::sin (3.14159265358979 * d) / (3.14159265358979 * d)) * (0.5 + 0.5 * std::cos (3.14159265358979 * d / 32)); }
+                        top = std::max (top, std::abs (v));
+                    }
+            return db (top);
+        };
+        {
+            Unit u (kMaxi);
+            Buf quiet = song;
+            for (auto& x : quiet) x *= 0.5f;
+            const auto out = u.run (quiet);
+            double off = 0;
+            for (size_t i = 2000; i < out.size(); ++i) off = std::max (off, (double) std::abs (out[i] - quiet[i - (size_t) late]));
+            check (off == 0, "sous la limite, Gain a 0 : le son d'origine, au bit pres");
+        }
+        double worst = -100, worst2 = -100, least = 0;
+        for (float g : { 0.25f, 0.5f, 1.0f })
+            for (float p : { 0.0f, 0.4f, 1.0f })
+                for (float a : { 0.0f, 1.0f })
+                    for (float r : { 0.0f, 0.5f })
+                    {
+                        Unit u (kMaxi);
+                        u.set (M::Gain, g).set (M::Punch, p).set (M::Auto, a).set (M::Release, r).set (M::Ceiling, minus1);
+                        const auto out = u.run (song);
+                        worst = std::max (worst, db (peak (out, 0.1, 6)));
+                        worst2 = std::max (worst2, between (out, 5));
+                        least = std::min (least, db (peak (out, 1, 6)));
+                    }
+        check (worst < -0.999 && least > -1.3, "36 reglages : la crete reste a -1 dB (de " + num (least) + " a " + num (worst) + ")");
+        check (worst2 < -0.7, "entre deux echantillons aussi : " + num (worst2) + " dB au plus");
+        for (double hz : { 45.0, 1000.0 })
+        {
+            Unit u (kMaxi);
+            u.set (M::Gain, 0.5f).set (M::Punch, 0.4f);
+            const auto out = u.run (sine (hz, 0.5, 3));
+            double a = 0, b = 0, all = 0;
+            for (size_t i = (size_t) kRate; i < (size_t) (2 * kRate); ++i) { const double w = 2 * 3.14159265358979 * hz * (double) i / kRate; a += out[i] * std::sin (w); b += out[i] * std::cos (w); all += (double) out[i] * out[i]; }
+            const double pure = 2 * (a * a + b * b) / kRate, bad = 100 * std::sqrt (std::max (0.0, all - pure) / pure);
+            check (bad < 0.1, "un son tenu de " + num (hz) + " Hz, pousse de 6 dB trop haut : distorsion " + num (bad) + " %");
+        }
+        {
+            const auto first = [&] (float p) { Unit u (kMaxi); u.set (M::Gain, 0.5f).set (M::Punch, p); const auto o = u.run (song); return db (rms (o, 4.002, 4.012) / rms (o, 4.1, 4.4)); };
+            check (first (1) > first (0) + 0.5, "Punch : l'attaque ressort mieux (+" + num (first (1) - first (0)) + " dB par rapport a la suite)");
+            Unit s (kMaxi), f (kMaxi);
+            Buf two = sine (1000, 0.9, 2);
+            for (size_t i = (size_t) (kRate / 2); i < two.size(); ++i) two[i] *= 0.1f;
+            const auto after = [&] (Unit& u, float r) { u.set (M::Gain, 0.5f).set (M::Auto, 0).set (M::Release, r); const auto o = u.run (two); return db (rms (o, 0.55, 0.60) / rms (o, 1.8, 2)); };
+            const double slow = after (s, 0.8f), quick = after (f, 0.1f);
+            check (quick > -1 && slow < -6, "Release : court, le volume revient tout de suite (" + num (quick) + " dB) ; long, plus tard (" + num (slow) + " dB)");
+        }
+        {
+            const auto lufs = [&] (double hz, double level) { Unit u (kMaxi); u.set (M::Ceiling, 1); u.run (sine (hz, std::pow (10, level / 20), 4)); return (double) u.fx->core->loudness.load(); };
+            check (std::abs (lufs (997, -23) + 23) < 0.1, "Loudness : la mire de la norme a -23 donne " + num (lufs (997, -23)) + " LUFS");
+            check (std::abs (lufs (100, -20) + 21.8) < 0.1, "et les graves comptent un peu moins, comme dans la norme (" + num (lufs (100, -20)) + ")");
+            Unit u (kMaxi);
+            u.set (M::Gain, 0.4f).set (M::Same, 1);
+            const auto out = u.run (song);
+            Unit w (kMaxi);
+            w.set (M::Gain, 0.4f);
+            const auto loud = w.run (song);
+            const double same = db (rms (out, 4, 6) / rms (song, 4, 6)), more = db (rms (loud, 4, 6) / rms (song, 4, 6));
+            check (std::abs (same) < 1.5 && more > 4, "Same Level : le meme volume qu'a l'entree (" + num (same) + " dB ; sans : +" + num (more) + ")");
+            juce::MemoryBlock kept;
+            u.fx->getStateInformation (kept);
+            Unit back (kMaxi);
+            back.fx->setStateInformation (kept.getData(), (int) kept.getSize());
+            check (back.fx->knobs[M::Gain]->value.load() > 0.39f && back.fx->knobs[M::Same]->value.load() == 0.0f, "projet rouvert : les reglages reviennent, Same Level est eteint");
+            u.fx->applyPreset (1);
+            check (u.fx->knobs[M::Same]->value.load() == 1.0f && ! u.fx->presetChanged(), "un preset ne touche pas a Same Level : on peut les comparer");
+        }
+        {
+            Unit u (kMaxi);                          // allume, eteint : fondu vers le son direct (c'est le rack qui le demande)
+            u.set (M::Gain, 0.3f);
+            const auto s = sine (200, 0.4, 2);
+            const auto out = u.run (s, 128, [&] (int at) { u.fx->core->wanted = at / 9600 % 2 == 0; });
+            double jump = 0;
+            for (size_t i = 1; i < out.size(); ++i) jump = std::max (jump, (double) std::abs (out[i] - out[i - 1]));
+            check (jump < 0.035 && std::abs (db (rms (out, 0.25, 0.39) / rms (s, 0.25, 0.39))) < 0.01, "allume et eteint en jouant : pas de claquement (" + num (jump * 1000) + " / 1000), et eteint = le son d'origine");
+        }
+    }
+
     std::printf ("\n-- 6. Sur scene : rien ne casse\n");
     std::mt19937 rnd (1);
     std::uniform_real_distribution<float> any (0, 1), noise (-1, 1);
-    for (const char* id : { kComp, kTrans, kFilt, kDelay, kVerb })
+    for (const char* id : { kComp, kTrans, kFilt, kDelay, kVerb, kMaxi })
     {
         bool fine = true;
         double most = 0;
@@ -542,7 +647,7 @@ int main (int argc, char** argv)
         Unit z (id);
         const auto s = sine (100, 0.3, 1);
         const auto turned = z.run (s, 128, [&] (int at) { for (size_t k = 0; k < z.fx->knobs.size(); ++k) if (juce::String (z.fx->knobs[k]->about().id) == "mix" || k == 0) z.fx->knobs[k]->setValue (at / 12800 % 2 ? 0.45f : 0.75f); });
-        const double calm = id == kDelay || id == kVerb ? 0.05 : 0.02;   // (l'effet s'ajoute au son)
+        const double calm = id == kDelay || id == kVerb || id == kMaxi ? 0.05 : 0.02;   // (l'effet s'ajoute au son ; Gain le pousse)
         double jump = 0;
         for (size_t i = 1; i < turned.size(); ++i) jump = std::max (jump, (double) std::abs (turned[i] - turned[i - 1]));
         check (jump < calm, std::string (id) + " : un bouton tourne d'un coup ne claque pas (" + num (jump * 1000) + " / 1000)");
@@ -587,7 +692,7 @@ int main (int argc, char** argv)
 
     std::printf ("\n-- 7. Les fenetres\n");
     const juce::File shots = argc > 1 ? juce::File (argv[1]) : juce::File();
-    for (const char* id : { kComp, kTrans, kFilt, kDelay, kVerb })
+    for (const char* id : { kComp, kTrans, kFilt, kDelay, kVerb, kMaxi })
     {
         Unit u (id);
         u.fx->applyPreset (1);
@@ -657,6 +762,13 @@ int main (int argc, char** argv)
         xd->choices[2]->click();
         xd->choices[3]->click();
         check (xd->dials.size() == 8 && x.fx->knobs[V::Type]->getCurrentValueAsText() == "Plate" && xd->choices[2]->on && ! xd->choices[1]->on && xd->dials[V::Decay]->instead == "Freeze", "Reverb : boutons Plate et Freeze");
+        Unit o (kMaxi);
+        std::unique_ptr<juce::AudioProcessorEditor> oe (o.fx->createEditor());
+        auto* od = dynamic_cast<fuzzyfx::Editor*> (oe.get());
+        const bool automatic = od->dials.size() == 4 && od->dials[M::Release]->instead == "Auto" && od->choices[0]->on && ! od->choices[1]->on;
+        od->choices[0]->click();
+        od->choices[1]->click();
+        check (automatic && od->dials[M::Release]->instead.isEmpty() && ! od->choices[0]->on && o.fx->knobs[M::Same]->getCurrentValueAsText() == "On", "Maximizer : boutons Auto Release et Same Level");
         Unit t (kTrans);
         std::unique_ptr<juce::AudioProcessorEditor> te (t.fx->createEditor());
         dynamic_cast<fuzzyfx::Editor*> (te.get())->choices[0]->click();

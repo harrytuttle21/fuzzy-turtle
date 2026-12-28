@@ -29,7 +29,7 @@ FT_TEST_MAIN ("fx2_test", {
 
     ft::section ("1. La liste, un bus, une voie");
     const auto ours = plugins::builtIn();
-    ft::check (ours.size() == 5 && ours[3].name == "Fuzzy Delay" && ours[4].name == "Fuzzy Reverb", "cinq effets maison, les nouveaux a la suite");
+    ft::check (ours.size() >= 5 && ours[3].name == "Fuzzy Delay" && ours[4].name == "Fuzzy Reverb", "les deux nouveaux a la suite des trois premiers");
     const int bus = session::State::busFxChain (0);
     pick (bus, 0, "verb");
     pick (2, 0, "delay");

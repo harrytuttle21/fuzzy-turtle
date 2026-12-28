@@ -354,6 +354,62 @@ int main()
         check (midi.passes (on), "rallume : elles repartent");
     }
 
+    std::puts ("-- Fuzzy Maximizer en dernier sur le master : l'arrondi de sortie s'efface (FX3, choix 1a)");
+    {
+        e.setOut (1, 1, 0);
+        synthA->level = 0.6f;
+        b.run (20);
+        p = b.run (4);
+        check (p[0] == std::tanh (0.7f) || p[0] == std::tanh (0.6f + 0.1f), "sans lui : l'arrondi, exactement comme avant (" + text (p) + ")");
+        const auto put = [&] (int chain, int k)
+        {
+            const auto f = juce::File::createTempFile (".fzplugin");
+            juce::XmlElement root ("FUZZYPLUGIN");
+            root.addChildElement (fuzzyfx::Effect::describe (*fzfx::find (fzfx::maxi::kId)).createXml().release());
+            root.writeTo (f);
+            juce::String name;
+            const auto error = b.rack.load (PluginRack::fxSlot (chain, k), f, 48000, 256, name);
+            f.deleteFile();
+            return error;
+        };
+        check (put (0, 0).isEmpty(), "pose sur le groupe A");
+        b.run (20);
+        p = b.run (4);
+        check (is (p[0], 0.7f), "sur un groupe : l'arrondi reste (" + text (p) + ")");
+        b.rack.clear (PluginRack::fxSlot (0, 0));
+        const int slot = PluginRack::fxSlot (PluginRack::kMasterChain, 0);
+        b.run (20);
+        check (put (PluginRack::kMasterChain, 0).isEmpty(), "pose sur le master");
+        p = b.run (20);
+        check (std::abs (p[0] - 0.7f) < 1e-4f && b.jump < 0.003f, "le son passe tel quel, sans clic (" + text (p) + ", saut " + juce::String (b.jump, 5) + ")");
+        synthA->level = 2.0f;
+        b.run (100);
+        p = b.run (4);
+        check (std::abs (p[0] - 0.8913f) < 2e-3f, "trop fort : il s'arrete a -1 dB (" + text (p) + ")");
+        synthA->level = 0.6f;
+        b.run (600);
+        b.rack.setBypass (slot, true);
+        p = b.run (20);
+        check (is (p[0], 0.7f) && b.jump < 0.003f, "bypass : l'arrondi revient, sans clic (saut " + juce::String (b.jump, 5) + ")");
+        b.rack.setBypass (slot, false);
+        p = b.run (20);
+        check (std::abs (p[0] - 0.7f) < 1e-4f && b.jump < 0.003f, "rallume : pareil (saut " + juce::String (b.jump, 5) + ")");
+        auto* after = install (b.rack, slot + 1, Fake::Twice);
+        juce::ignoreUnused (after);
+        b.run (20);
+        p = b.run (4);
+        check (is (p[0], 1.4f), "un autre effet apres lui : l'arrondi protege encore (" + text (p) + ")");
+        b.rack.setBypass (slot + 1, true);
+        b.run (200);
+        p = b.run (4);
+        check (std::abs (p[0] - 0.7f) < 1e-3f, "cet effet en bypass : le Maximizer est de nouveau le dernier (" + text (p) + ")");
+        b.rack.clear (slot + 1);
+        b.rack.clear (slot);
+        b.run (20);
+        p = b.run (4);
+        check (is (p[0], 0.7f), "retire : comme avant");
+    }
+
     std::printf ("\nbus_fx_tests : %d echec(s)\n", bad);
     return bad == 0 ? 0 : 1;
 }

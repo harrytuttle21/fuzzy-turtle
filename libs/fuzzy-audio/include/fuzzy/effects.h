@@ -1,8 +1,8 @@
-// fuzzy : effets maison (28/12/2026) : Compressor, Transient, Filter (FX1), Delay, Reverb (FX2). Seulement les calculs, sans JUCE ni Qt : la meme
-// source pourra servir a un vrai plugin ou a une autre appli de la suite. Licence : GPLv3.
+// fuzzy : effets maison (28/12/2026) : Compressor, Transient, Filter (FX1), Delay, Reverb (FX2), Maximizer
+// (FX3). Seulement les calculs, sans JUCE ni Qt : la meme source pourra servir a un vrai plugin ou a une autre appli de la suite. Licence : GPLv3.
 //
 // Un reglage va de 0 a 1 (comme un parametre de plugin) ; `text` dit sa valeur en clair. process() traite left / right sur
-// place, sans allocation ni verrou (moteur audio) ; aucun de ces effets ne retarde le son direct.
+// place, sans allocation ni verrou (moteur audio) ; seul le Maximizer retarde le son (2 ms).
 #pragma once
 
 #include <algorithm>
@@ -30,6 +30,7 @@ struct Param
     float start = 0;                                 // valeur de depart (double-clic)
     int steps = 0;                                   // 0 : continu ; sinon nombre de crans
     bool centred = false;                            // -100 % a +100 % : l'arc part du milieu
+    bool listening = false;                          // sert a ecouter : un projet rouvert le remet au depart (Same Level)
 };
 struct Preset { const char* name; std::vector<float> values; };
 
@@ -43,6 +44,10 @@ public:
     virtual void prepare (double sampleRate) = 0;    // remet aussi tout a zero
     virtual void process (float* left, float* right, int n, const float* values, const SongTime& time) = 0;
 
+    virtual int latency() const { return 0; }        // echantillons
+    // Maximizer : allume ou eteint en jouant, il passe du son direct au sien en 10 ms (sinon son retard claque)
+    bool wanted = true;                              // fil audio
+    virtual bool leaving() const { return false; }   // eteint, mais le fondu n'est pas fini : l'appeler encore
     std::atomic<bool> silence { false };             // Shift + MUTE : les echos et la reverb en cours s'arretent (sans clic)
 
     // Pour la fenetre (fil principal), ecrit par le moteur audio
@@ -50,7 +55,8 @@ public:
     std::atomic<float> shown { 0 };                  // Compressor : reduction (dB, <= 0) ; Filter : frequence du moment (Hz)
     std::atomic<unsigned> blocks { 0 };              // avance tant que l'effet travaille
     static constexpr int kTrace = 340;               // Transient : ce qui vient de passer, avant et apres
-    std::array<std::atomic<float>, kTrace> before {}, after {};
+    std::array<std::atomic<float>, kTrace> before {}, after {}, cut {};   // cut : Maximizer, reduction (dB, >= 0)
+    std::atomic<float> loudness { -100 };            // Maximizer : LUFS, sur 3 secondes
     std::atomic<int> tracePos { 0 };
 };
 
@@ -806,6 +812,335 @@ private:
 };
 }
 
+// ------------------------------------------------------------------------------------------------ Maximizer
+namespace maxi
+{
+enum { Gain, Ceiling, Punch, Release, Auto, Same, Count };
+constexpr const char* kId = "fuzzy.maximizer";
+inline float gain (float v) { return 24.0f * v; }                                    // dB
+inline float ceiling (float v) { return -12.0f + 12.0f * v; }                        // dB
+inline float release (float v) { return 0.01f * std::pow (100.0f, v); }              // 10 ms a 1 s
+inline std::string text (int p, float v)
+{
+    switch (p)
+    {
+        case Gain: return gain (v) < 0.05f ? "0 dB" : say ("+%.1f dB", gain (v));
+        case Ceiling: return ceiling (v) > -0.05f ? "0 dB" : say ("%.1f dB", ceiling (v));
+        case Release: return say ("%.0f ms", 1000.0 * release (v));
+        case Auto: case Same: return v >= 0.5f ? "On" : "Off";
+        default: return percent (v);
+    }
+}
+
+// La plus grande valeur des `size` dernieres
+struct Highest
+{
+    void prepare (int n) { size = n; value.assign ((size_t) n + 1, 0.0f); when.assign ((size_t) n + 1, 0); first = count = 0; now = 0; }
+    float next (float x)
+    {
+        const int all = size + 1;
+        while (count > 0 && value[(size_t) ((first + count - 1) % all)] <= x) --count;
+        value[(size_t) ((first + count) % all)] = x;
+        when[(size_t) ((first + count) % all)] = now;
+        ++count;
+        if (now - when[(size_t) first] >= (unsigned) size) { first = (first + 1) % all; --count; }
+        ++now;
+        return value[(size_t) first];
+    }
+    std::vector<float> value;
+    std::vector<unsigned> when;
+    int size = 1, first = 0, count = 0;
+    unsigned now = 0;
+};
+// La moyenne des `size` dernieres : une baisse qui arrive en douceur, mais finie quand la crete passe
+struct Average
+{
+    void prepare (int n) { data.assign ((size_t) n, 0.0f); at = 0; sum = 0; }
+    float next (float x)
+    {
+        sum += (double) x - (double) data[at];
+        data[at] = x;
+        at = at + 1 < data.size() ? at + 1 : 0;
+        return (float) std::max (0.0, sum / (double) data.size());
+    }
+    std::vector<float> data;
+    size_t at = 0;
+    double sum = 0;
+};
+constexpr int kPhases = 4, kHalf = 12;               // le son vu 4 fois plus finement : les cretes entre deux echantillons
+struct Sinc
+{
+    Sinc()
+    {
+        for (int p = 0; p < kPhases; ++p)
+            for (int k = 0; k <= 2 * kHalf; ++k)
+                up[(size_t) p][(size_t) k] = at ((double) k - kHalf + (double) p / kPhases);
+        for (int u = 0; u <= 2 * kHalf * kPhases; ++u)
+            down[(size_t) u] = at ((double) u / kPhases - kHalf) / (float) kPhases;
+    }
+    static float at (double d)
+    {
+        constexpr double pi = 3.14159265358979;
+        if (std::abs (d) < 1.0e-9) return 1.0f;
+        if (std::abs (d) >= kHalf || std::abs (d - std::round (d)) < 1.0e-9) return 0.0f;
+        const auto bessel = [] (double x) { double sum = 1, term = 1; for (int k = 1; k < 20; ++k) { term *= (x / (2 * k)) * (x / (2 * k)); sum += term; } return sum; };
+        const double x = d / kHalf;                  // fenetre de Kaiser : juste jusque dans les aigus
+        return (float) (std::sin (pi * d) / (pi * d) * bessel (3.5 * std::sqrt (1 - x * x)) / bessel (3.5));
+    }
+    std::array<std::array<float, 2 * kHalf + 1>, kPhases> up {};
+    std::array<float, 2 * kHalf * kPhases + 1> down {};
+};
+inline const Sinc& sinc() { static const Sinc table; return table; }
+
+// Les derniers echantillons, toujours lisibles d'un trait (ecrits deux fois)
+struct Line
+{
+    void prepare (int n) { size = n; data.assign ((size_t) (2 * n), 0.0f); at = 0; }
+    void push (float x) { at = at == 0 ? size - 1 : at - 1; data[(size_t) at] = data[(size_t) (at + size)] = x; }
+    const float* last() const { return data.data() + at; }   // last()[d] : il y a d echantillons
+    std::vector<float> data;
+    int size = 1, at = 0;
+};
+
+// Volume ressenti (norme ITU-R BS.1770) : le poids des frequences pour l'oreille, puis l'energie
+struct Weight
+{
+    void prepare (double rate)
+    {
+        const double pi = 3.14159265358979;
+        double k = std::tan (pi * 1681.974450955533 / rate), q = 0.7071752369554196, vh = std::pow (10.0, 3.999843853973347 / 20), vb = std::pow (vh, 0.4996667741545416), a0 = 1 + k / q + k * k;
+        a = { (float) ((vh + vb * k / q + k * k) / a0), (float) (2 * (k * k - vh) / a0), (float) ((vh - vb * k / q + k * k) / a0), (float) (2 * (k * k - 1) / a0), (float) ((1 - k / q + k * k) / a0) };
+        k = std::tan (pi * 38.13547087602444 / rate);
+        q = 0.5003270373238773;
+        a0 = 1 + k / q + k * k;
+        b = { 1, -2, 1, (float) (2 * (k * k - 1) / a0), (float) ((1 - k / q + k * k) / a0) };
+        z = {};
+    }
+    float next (size_t c, float x)
+    {
+        const float y = a[0] * x + z[c][0];
+        z[c][0] = a[1] * x - a[3] * y + z[c][1];
+        z[c][1] = a[2] * x - a[4] * y;
+        const float w = b[0] * y + z[c][2];
+        z[c][2] = b[1] * y - b[3] * w + z[c][3];
+        z[c][3] = b[2] * y - b[4] * w;
+        return w;
+    }
+    std::array<float, 5> a {}, b {};
+    std::array<std::array<float, 4>, 2> z {};
+};
+
+// Deux etages. 1 : une baisse douce, prevue 0,75 ms d'avance ; les attaques peuvent en depasser un peu (Punch) et sont
+// arrondies. 2 : un garde-fou tres rapide : rien ne depasse Ceiling, meme entre deux echantillons.
+class Maximizer final : public Core
+{
+public:
+    void prepare (double sampleRate) override
+    {
+        rate = sampleRate;
+        sinc();
+        ahead1 = std::max (8, (int) std::lround (0.00075 * rate));
+        ahead2 = std::max (8, (int) std::lround (0.00060 * rate));
+        for (auto& k : weight) k.prepare (rate);
+        column = std::max (1, (int) (3.0 * rate / kTrace));
+        slice = std::max (1, (int) (0.1 * rate));
+        energy = {};
+        sliceIn = sliceOut = 0;
+        sliceLeft = slice;
+        slices = 0;
+        trimTo = 0;
+        columnIn = columnOut = columnCut = 0;
+        columnLeft = column;
+        clean();
+    }
+    int latency() const override { return 3 * kHalf + ahead1 + ahead2 - 2; }
+    bool leaving() const override { return ! wanted && mixIn > 0; }
+
+    void process (float* left, float* right, int n, const float* v, const SongTime&) override
+    {
+        const float punch = v[Punch], room = 6.0f * punch;
+        const bool automatic = v[Auto] >= 0.5f, same = v[Same] >= 0.5f;
+        const float back = std::exp (-1.0f / (float) ((automatic ? 0.080 : (double) release (v[Release])) * rate)), back2 = std::exp (-1.0f / (float) (0.030 * rate));
+        const float follow = onePole (0.4, rate), attack = onePole (0.012, rate), step = (float) (1.0 / (0.010 * rate));
+        push.begin (toGain (gain (v[Gain])));
+        top.begin (ceiling (v[Ceiling]));
+        trim.begin (1);
+        if (wanted && asleep) clean();               // rallume : rien de l'ancien son
+        const auto& table = sinc();
+        float in = 0, out = 0, most = 0;
+        for (int i = 0; i < n; ++i)
+        {
+            if (i % 16 == 0)                         // Ceiling glisse aussi
+            {
+                topDb = top.next (ceiling (v[Ceiling]));
+                topGain = toGain (topDb);
+            }
+            const std::array<float, 2> dry { left[i], right[i] };
+            const float g = push.next (toGain (gain (v[Gain])));
+            // 1. la crete du son pousse, entre les echantillons aussi
+            float peak = 0;
+            for (size_t c = 0; c < 2; ++c)
+            {
+                raw[c].push (dry[c] * g);
+                for (size_t p = 0; p < kPhases; ++p)
+                {
+                    const float x = p == 0 ? raw[c].last()[kHalf] : dot (table.up[p].data(), raw[c].last(), 2 * kHalf + 1);
+                    fine[c][p].push (x);
+                    peak = std::max (peak, std::abs (x));
+                }
+            }
+            const float need = hold.next (peak > topGain ? toDb (peak) - topDb : 0.0f);   // tenu 12 ms : une basse ne fait pas trembler le volume
+            quick = std::max (need, quick * back);
+            slow += (quick - slow) * follow;         // Auto Release : revient vite, mais pas tout de suite entierement si le son reste fort
+            const float held = automatic ? std::max (quick, slow) : quick;
+            settled = held > settled ? settled + (held - settled) * attack : held;
+            const float passing = std::min (held - settled, room);   // ce qu'une attaque a le droit de depasser
+            const float bend = smoothBend.next (highestBend.next (passing));   // l'arrondi, seulement pendant une attaque
+            knee = bend > 0 ? topGain * std::exp (-0.115129255f * 0.42f * bend) : topGain;
+            const float cut1 = smooth1.next (highest1.next (std::max (0.0f, held - passing))), g1 = cut1 > 0 ? std::exp (-0.115129255f * cut1) : 1.0f;
+            // l'attaque qui depasse encore est arrondie, a 4 fois la frequence (pas de sifflement)
+            for (size_t c = 0; c < 2; ++c)
+                for (size_t p = 0; p < kPhases; ++p)
+                {
+                    const float x = fine[c][p].last()[ahead1 - 1] * g1, y = rounded (x);
+                    if (p == 0) base[c].push (x);
+                    if (std::abs (y - x) > 0) rounding = 2 * kHalf + 2;
+                    over[c].push (y - x);
+                }
+            std::array<float, 2> sound;
+            float peak2 = 0;
+            for (size_t c = 0; c < 2; ++c)
+            {
+                sound[c] = base[c].last()[kHalf];
+                if (rounding > 0)                    // over[0] est la phase 3 : le centre est la phase 0 d'il y a kHalf echantillons
+                    sound[c] += dot (table.down.data(), over[c].last() + (kPhases - 1), 2 * kHalf * kPhases + 1);
+                held2[c].push (sound[c]);
+                for (size_t p = 0; p < kPhases; ++p)
+                    peak2 = std::max (peak2, std::abs (p == 0 ? held2[c].last()[kHalf] : dot (table.up[p].data(), held2[c].last(), 2 * kHalf + 1)));
+            }
+            rounding = std::max (0, rounding - 1);
+            // 2. le garde-fou
+            const float need2 = peak2 > topGain ? toDb (peak2) - topDb : 0.0f;
+            guard = std::max (highest2.next (need2), guard * back2);
+            const float cut2 = smooth2.next (guard), g2 = cut2 > 0 ? std::exp (-0.115129255f * cut2) : 1.0f;
+            const float level = trim.next (same ? toGain (trimTo) : 1.0f);
+            if (warming > 0) --warming;              // le fondu attend que le son retarde soit la
+            else mixIn = wanted ? std::min (1.0f, mixIn + step) : std::max (0.0f, mixIn - step);
+            float loud = 0;
+            for (size_t c = 0; c < 2; ++c)
+            {
+                const float wet = held2[c].last()[kHalf + ahead2 - 1] * g2, a = weight[0].next (c, dry[c]), b = weight[1].next (c, wet);
+                sliceIn += a * a;
+                sliceOut += b * b;
+                const float y = mixIn >= 1.0f ? wet * level : dry[c] + (wet * level - dry[c]) * mixIn;
+                (c == 0 ? left : right)[i] = y;
+                loud = std::max (loud, std::abs (y));
+            }
+            const float hot = std::max (std::abs (dry[0]), std::abs (dry[1])), cut12 = cut1 + cut2;
+            in = std::max (in, hot);
+            out = std::max (out, loud);
+            most = std::max (most, cut12);
+            columnIn = std::max (columnIn, hot * g);
+            columnOut = std::max (columnOut, loud);
+            columnCut = std::max (columnCut, cut12);
+            if (--columnLeft <= 0)
+            {
+                const int at = tracePos.load (std::memory_order_relaxed);
+                before[(size_t) at] = columnIn;
+                after[(size_t) at] = columnOut;
+                cut[(size_t) at] = columnCut;
+                tracePos = (at + 1) % kTrace;
+                columnIn = columnOut = columnCut = 0;
+                columnLeft = column;
+            }
+            if (--sliceLeft <= 0) measure (level);
+        }
+        asleep = ! wanted && mixIn <= 0;
+        inPeak = in;
+        outPeak = out;
+        shown = -most;
+        ++blocks;
+    }
+
+private:
+    static float dot (const float* a, const float* b, int n)
+    {
+        std::array<float, 4> s {};
+        int k = 0;
+        for (; k + 4 <= n; k += 4)
+            for (int j = 0; j < 4; ++j) s[(size_t) j] += a[k + j] * b[k + j];
+        for (; k < n; ++k) s[0] += a[k] * b[k];
+        return s[0] + s[1] + s[2] + s[3];
+    }
+    float rounded (float x) const
+    {
+        const float a = std::abs (x);
+        if (a <= knee) return x;
+        const float soft = topGain - knee;
+        return std::copysign (soft < 1.0e-5f ? topGain : knee + soft * std::tanh ((a - knee) / soft), x);
+    }
+    void measure (float level)                       // toutes les 100 ms, sur les 3 dernieres secondes
+    {
+        energy[(size_t) (slices % 30)] = { sliceIn / slice, sliceOut / slice };
+        ++slices;
+        sliceIn = sliceOut = 0;
+        sliceLeft = slice;
+        double a = 0, b = 0;
+        const int count = std::min (30, slices);
+        for (int k = 0; k < count; ++k) { a += energy[(size_t) k][0]; b += energy[(size_t) k][1]; }
+        a /= count;
+        b /= count;
+        if (a > 1.0e-6 && b > 1.0e-7)                // (silence : la correction ne bouge plus)
+            trimTo = std::clamp ((float) (10 * std::log10 (a / b)), -30.0f, 0.0f);
+        loudness = (float) (-0.691 + 10 * std::log10 (std::max (1.0e-10, b))) + toDb (level);
+    }
+    void clean()
+    {
+        for (size_t c = 0; c < 2; ++c)
+        {
+            raw[c].prepare (2 * kHalf + 1);
+            for (auto& p : fine[c]) p.prepare (ahead1);
+            base[c].prepare (kHalf + 1);
+            over[c].prepare ((2 * kHalf + 1) * kPhases + kPhases);
+            held2[c].prepare (std::max (2 * kHalf + 1, kHalf + ahead2));
+        }
+        hold.prepare ((int) (0.0125 * rate));
+        highest1.prepare (ahead1);
+        smooth1.prepare (ahead1);
+        highestBend.prepare (ahead1);
+        smoothBend.prepare (ahead1);
+        highest2.prepare (ahead2);
+        smooth2.prepare (ahead2);
+        quick = slow = settled = guard = 0;
+        warming = latency() + kHalf;
+        mixIn = 0;
+        asleep = false;
+        rounding = 0;
+        push.prepare (rate, 0.02);
+        top.prepare (rate / 16, 0.02);
+        trim.prepare (rate, 0.10);
+    }
+
+    double rate = 48000;
+    int ahead1 = 40, ahead2 = 32;
+    std::array<Line, 2> raw, base, over, held2;
+    std::array<std::array<Line, kPhases>, 2> fine;
+    Highest hold, highest1, highest2, highestBend;
+    Average smooth1, smooth2, smoothBend;
+    float quick = 0, slow = 0, settled = 0, guard = 0, topDb = 0, topGain = 1, knee = 1;
+    int rounding = 0;
+    Glide push, top, trim;
+    float mixIn = 0;                                 // 0 : le son direct ; 1 : celui du Maximizer
+    int warming = 0;
+    bool asleep = false;
+    std::array<Weight, 2> weight;
+    std::array<std::array<double, 2>, 30> energy {};
+    double sliceIn = 0, sliceOut = 0;
+    float trimTo = 0, columnIn = 0, columnOut = 0, columnCut = 0;
+    int slice = 4800, sliceLeft = 4800, slices = 0, column = 400, columnLeft = 400;
+};
+}
+
 // ------------------------------------------------------------------------------------------------ la liste
 template <typename T> std::unique_ptr<Core> makeCore() { return std::make_unique<T>(); }
 
@@ -865,6 +1200,16 @@ inline const std::vector<Spec>& all()
             { "Endless Pad", { 1.0f, 0.93f, 0.35f, 0.60f, 0.55f, 1.0f, 0.30f, 0.20f, 0.5f, 0.0f } },
             { "Small and Dark", { 0.15f, 0.30f, 0.0f, 0.40f, 0.30f, 0.80f, 0.0f, 0.20f, 0.0f, 0.0f } } },
           reverb::text, makeCore<reverb::Reverb>, reverb::Mix },
+        { maxi::kId, "Fuzzy Maximizer",
+          { { "gain", "Gain", 0.0f }, { "ceiling", "Ceiling", 11.0f / 12.0f }, { "punch", "Punch", 0.40f }, { "release", "Release", 0.50f }, { "auto", "Auto Release", 1.0f, 2 },
+            { "same", "Same Level", 0.0f, 2, false, true } },
+          { { "Default", { 0.0f, 11.0f / 12.0f, 0.40f, 0.50f, 1.0f, 0.0f } },
+            { "Loud and Clean", { 0.25f, 11.0f / 12.0f, 0.40f, 0.50f, 1.0f, 0.0f } },
+            { "Gentle Lift", { 0.125f, 11.0f / 12.0f, 0.15f, 0.65f, 1.0f, 0.0f } },
+            { "Punchy Drums", { 0.29f, 11.0f / 12.0f, 1.0f, 0.35f, 0.0f, 0.0f } },
+            { "Very Loud", { 0.42f, 0.97f, 0.60f, 0.40f, 1.0f, 0.0f } },
+            { "Safety Only", { 0.0f, 0.975f, 0.0f, 0.55f, 1.0f, 0.0f } } },
+          maxi::text, makeCore<maxi::Maximizer> },
     };
     return list;
 }
