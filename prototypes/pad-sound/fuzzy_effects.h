@@ -15,7 +15,7 @@ inline bool isBuiltIn (const juce::PluginDescription& d) { return d.pluginFormat
 // Un reglage, de 0 a 1. Ecrit par la fenetre, la Maschine ou le projet ; lu par le moteur audio
 struct Knob final : juce::AudioPluginInstance::HostedParameter
 {
-    Knob (const fzfx::Spec& s, int i) : spec (s), index (i), value (s.params[(size_t) i].start) {}
+    Knob (const fzfx::Spec& s, int i) : spec (s), index (i), value (s.params[(size_t) i].start), home (s.params[(size_t) i].start) {}
     const fzfx::Param& about() const { return spec.params[(size_t) index]; }
     float getValue() const override { return value.load(); }
     void setValue (float v) override { value.store (snapped (v)); }
@@ -25,7 +25,7 @@ struct Knob final : juce::AudioPluginInstance::HostedParameter
         const int n = about().steps;
         return n > 1 ? std::round (v * (float) (n - 1)) / (float) (n - 1) : v;
     }
-    float getDefaultValue() const override { return about().start; }
+    float getDefaultValue() const override { return home; }
     juce::String getName (int length) const override { return juce::String (about().name).substring (0, length); }
     juce::String getLabel() const override { return {}; }
     juce::String getText (float v, int length) const override { return juce::String (spec.text (index, snapped (v))).substring (0, std::max (length, 12)); }
@@ -37,6 +37,7 @@ struct Knob final : juce::AudioPluginInstance::HostedParameter
     const fzfx::Spec& spec;
     const int index;
     std::atomic<float> value;
+    float home;                                      // le depart (double-clic) : celui de l'effet, sauf Mix sur un bus
 };
 
 class Effect final : public juce::AudioPluginInstance
@@ -64,7 +65,8 @@ public:
     {
         const auto& p = spec.presets[(size_t) juce::jlimit (0, (int) spec.presets.size() - 1, i)];
         for (size_t k = 0; k < knobs.size() && k < p.values.size(); ++k)
-            knobs[k]->setValue (p.values[k]);        // sans « touche » : LEARN attend un vrai geste
+            if ((int) k != spec.mix)
+                knobs[k]->setValue (p.values[k]);    // sans « touche » : LEARN attend un vrai geste
         presetName = p.name;
     }
     int presetIndex() const
@@ -80,11 +82,20 @@ public:
         if (i < 0) return true;
         const auto& v = spec.presets[(size_t) i].values;
         for (size_t k = 0; k < knobs.size() && k < v.size(); ++k)
-            if (std::abs (knobs[k]->value.load() - knobs[k]->snapped (v[k])) > 1.0e-4f)
+            if ((int) k != spec.mix && std::abs (knobs[k]->value.load() - knobs[k]->snapped (v[k])) > 1.0e-4f)
                 return true;
         return false;
     }
 
+    // FX2 : Delay et Reverb poses sur un bus partent de 100 % d'effet : le son d'origine passe deja ailleurs
+    void placedOnBus()
+    {
+        if (spec.mix >= 0)
+        {
+            knobs[(size_t) spec.mix]->home = 1.0f;
+            knobs[(size_t) spec.mix]->setValue (1.0f);
+        }
+    }
     void prepareToPlay (double sampleRate, int) override { core->prepare (sampleRate > 0 ? sampleRate : 48000.0); }
     void releaseResources() override {}
     void reset() override {}
@@ -162,7 +173,7 @@ public:
             return;
         presetName = x->getStringAttribute ("preset", "Default");
         for (auto* k : knobs)
-            k->setValue ((float) x->getDoubleAttribute (juce::Identifier (juce::String ("p_") + k->about().id), (double) k->about().start));
+            k->setValue ((float) x->getDoubleAttribute (juce::Identifier (juce::String ("p_") + k->about().id), (double) k->home));
     }
     bool hasEditor() const override { return true; }
     juce::AudioProcessorEditor* createEditor() override;
@@ -230,9 +241,10 @@ public:
         g.setColour (look::kText);
         g.drawLine ({ tip (ring.getWidth() * 0.10f), tip (ring.getWidth() * 0.27f) }, 3.0f);
         g.setFont (look::font (15.0f, true));
-        g.drawText (knob.getCurrentValueAsText(), 0, (int) (24 + size + 4), getWidth(), 20, juce::Justification::centred);
+        g.drawText (instead.isNotEmpty() ? instead : knob.getCurrentValueAsText(), 0, (int) (24 + size + 4), getWidth(), 20, juce::Justification::centred);
     }
     void refresh() { if (std::abs (knob.value.load() - shown) > 1.0e-5f) repaint(); }
+    void say (const juce::String& t) { if (t != instead) { instead = t; repaint(); } }   // Hold, Freeze : le reglage ne compte plus
 
     void mouseDown (const juce::MouseEvent& e) override
     {
@@ -247,7 +259,7 @@ public:
         turn ((d.x - d.y) / (e.mods.isShiftDown() ? 5.0f * kTravel : kTravel));
     }
     void mouseUp (const juce::MouseEvent&) override { knob.endChangeGesture(); }
-    void mouseDoubleClick (const juce::MouseEvent&) override { knob.setValueNotifyingHost (at = knob.about().start); repaint(); }
+    void mouseDoubleClick (const juce::MouseEvent&) override { knob.setValueNotifyingHost (at = knob.home); repaint(); }
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
         const float d = (w.isReversed ? -1.0f : 1.0f) * (std::abs (w.deltaY) >= std::abs (w.deltaX) ? w.deltaY : -w.deltaX);
@@ -269,6 +281,7 @@ private:
         }
     }
     Knob& knob;
+    juce::String instead;
     float at = 0, shown = -1;
     juce::Point<float> lastPos;
 };
@@ -309,12 +322,12 @@ public:
     explicit Editor (Effect& e) : juce::AudioProcessorEditor (e), fx (e)
     {
         const juce::String id = e.spec.id;
-        kind = id.endsWith ("compressor") ? Comp : id.endsWith ("transient") ? Trans : Filt;
+        kind = id.endsWith ("compressor") ? Comp : id.endsWith ("transient") ? Trans : id.endsWith ("filter") ? Filt : id.endsWith ("delay") ? Echo : Verb;
         add (previous, "<", [this] { stepPreset (-1); });
         add (preset, "", [this] { presetMenu(); });
         add (next, ">", [this] { stepPreset (1); });
         for (auto* k : fx.knobs)
-            if (! (kind == Trans && k->index == fzfx::trans::SoftClip) && ! (kind == Filt && k->index == fzfx::filt::Type))
+            if (! (kind == Trans && k->index == fzfx::trans::SoftClip) && ! (kind == Filt && k->index == fzfx::filt::Type) && ! (kind >= Echo && k->index > fzfx::delay::Mix))
             {
                 dials.push_back (std::make_unique<Dial> (*k));
                 addAndMakeVisible (*dials.back());
@@ -327,6 +340,18 @@ public:
                 choice (juce::StringArray { "Low", "High", "Band", "Notch" }[t], [this, t] { type (t, fzfx::filt::shape (typeKnob().value.load()).steep); });
             choice ("12 dB", [this] { type (fzfx::filt::shape (typeKnob().value.load()).type, false); });
             choice ("24 dB", [this] { type (fzfx::filt::shape (typeKnob().value.load()).type, true); });
+        }
+        if (kind == Echo)
+        {
+            choice ("Stereo", [this] { push (fx.knobs[fzfx::delay::Mode], 0.0f); });
+            choice ("Ping-Pong", [this] { push (fx.knobs[fzfx::delay::Mode], 1.0f); });
+            choice ("Hold", [this] { toggle (fzfx::delay::Hold); });
+        }
+        if (kind == Verb)
+        {
+            for (int t = 0; t < fzfx::reverb::kTypes; ++t)
+                choice (fzfx::reverb::kTypeNames[t], [this, t] { push (fx.knobs[fzfx::reverb::Type], (float) t / (fzfx::reverb::kTypes - 1)); });
+            choice ("Freeze", [this] { toggle (fzfx::reverb::Freeze); });
         }
         setOpaque (true);
         setSize (720, 420);
@@ -354,6 +379,12 @@ public:
         if (kind == Filt)
             for (int i = 0; i < 6; ++i)
                 choices[(size_t) i]->setBounds (552 + i % 2 * 78, 70 + i / 2 * 52, 70, 44);
+        if (kind == Echo)
+            for (int i = 0; i < 3; ++i)
+                choices[(size_t) i]->setBounds (552, 70 + i * 52, 148, 44);
+        if (kind == Verb)
+            for (int i = 0; i < 4; ++i)
+                choices[(size_t) i]->setBounds (552 + i % 2 * 78, 70 + i / 2 * 78, 70, 70);
     }
 
     void paint (juce::Graphics& g) override
@@ -382,11 +413,13 @@ public:
         juce::Graphics::ScopedSaveState keep (g);          // les dessins restent dans leur cadre
         if (kind == Comp) drawCurve (g);
         else if (kind == Trans) drawTrace (g);
-        else drawResponse (g);
+        else if (kind == Filt) drawResponse (g);
+        else if (kind == Echo) drawEchoes (g);
+        else drawTail (g);
     }
 
 private:
-    enum Kind { Comp, Trans, Filt } kind = Comp;
+    enum Kind { Comp, Trans, Filt, Echo, Verb } kind = Comp;
 
     static juce::String level (float db) { return db <= -99.0f ? juce::String ("-") : juce::String (std::abs (db) < 0.05f ? 0.0f : db, 1) + " dB"; }
     void drawCurve (juce::Graphics& g)
@@ -538,6 +571,97 @@ private:
         g.strokePath (p, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved));
     }
 
+    float at (int i) const { return fx.knobs[(size_t) i]->value.load(); }
+    static void stick (juce::Graphics& g, float x, float from, float to, float thick)
+    {
+        juce::Path p;
+        p.startNewSubPath (x, from);
+        p.lineTo (x, to);
+        g.strokePath (p, juce::PathStrokeType (thick, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+    void drawEchoes (juce::Graphics& g)              // une colonne par temps ; a gauche en haut, a droite en bas
+    {
+        namespace d = fzfx::delay;
+        g.reduceClipRegion (view);
+        const auto r = view.toFloat();
+        const float mid = r.getCentreY(), first = r.getX() + 20, beat = 59;
+        g.setColour (look::kLine);
+        for (int i = 0; i <= 8; ++i) g.fillRect (first + (float) i * beat, r.getY() + 8, 1.0f, r.getHeight() - 16);
+        g.setColour (look::kRing);
+        g.fillRect (r.getX(), mid, r.getWidth(), 1.0f);
+        const float mix = at (d::Mix), direct = std::sqrt (fzfx::space::dry (mix)), wide = at (d::Width);
+        const bool hold = at (d::Hold) >= 0.5f, ping = at (d::Mode) >= 0.5f;
+        g.setColour (look::kText);
+        if (direct > 0.03f)
+            for (float side : { -1.0f, 1.0f }) stick (g, first, mid + side * 4, mid + side * (4 + 60 * direct), 5);
+        g.setColour (look::kOrange);
+        float level = std::sqrt (fzfx::space::wet (mix));
+        const float step = (float) d::kQuarters[d::time (at (d::Time))], again = hold ? 1.0f : d::feedback (at (d::Feedback));
+        int n = 0;
+        for (float b = step; b <= 8.05f && level > 0.02f; b += step, ++n, level *= again)
+            for (int side = 0; side < 2; ++side)
+                if (const float h = 60 * level * (! ping || n % 2 == side ? 1.0f : 1.0f - wide); h > 1.5f)
+                    stick (g, first + b * beat, mid + (side == 0 ? -4.0f : 4.0f), mid + (side == 0 ? -4 - h : 4 + h), step < 0.3f ? 3.5f : 5.0f);
+        g.setFont (look::font (13.0f));
+        for (const auto& [text, y] : { std::pair { "Left", view.getY() + 6 }, { "Right", view.getBottom() - 22 } })
+        {
+            const juce::Rectangle<int> place (view.getRight() - 52, y, 46, 16);
+            g.setColour (look::kBar);
+            g.fillRect (place);
+            g.setColour (look::kSoft);
+            g.drawText (text, place.reduced (4, 0), juce::Justification::centredRight);
+        }
+    }
+    void drawTail (juce::Graphics& g)                // le son direct, les premieres reflexions, puis la reverb qui s'eteint
+    {
+        namespace v = fzfx::reverb;
+        g.reduceClipRegion (view);
+        const auto r = view.toFloat();
+        const int type = v::type (at (v::Type));
+        const float decay = v::decay (at (v::Decay)), wait = v::preDelay (at (v::PreDelay)), mix = at (v::Mix), size = at (v::Size);
+        const bool freeze = at (v::Freeze) >= 0.5f;
+        const float whole = decay < 0.8f ? 1.0f : decay < 2 ? 2.0f : decay < 4 ? 4.0f : decay < 8 ? 8.0f : 12.0f, left = r.getX() + 24, wide = r.getWidth() - 32, base = r.getBottom() - 26;
+        const auto px = [&] (float t) { return left + t / whole * wide; };
+        g.setFont (look::font (13.0f));
+        g.setColour (look::kLine);
+        g.fillRect (left, base, r.getRight() - left, 1.0f);
+        for (int i = 1; i <= 4; ++i)
+        {
+            const float t = whole * (float) i / 4;
+            g.setColour (look::kLine);
+            g.fillRect (px (t), r.getY() + 8, 1.0f, base - r.getY() - 8);
+            g.setColour (look::kSoft);
+            if (i < 4) g.drawText (juce::String (t, t < 1 || std::abs (t - std::round (t)) > 0.01f ? (whole < 2 ? 2 : 1) : 0) + " s", (int) px (t) - 30, (int) base + 5, 60, 16, juce::Justification::centred);
+        }
+        const float build = (type == v::Hall ? 0.05f : type == v::Room ? 0.01f : 0.004f) * (0.4f + size * 1.6f), wet = std::sqrt (fzfx::space::wet (mix)), high = (base - r.getY() - 14) * (0.2f + 0.8f * wet);
+        const float from = px (wait);
+        if (mix > 0.001f)
+        {
+            juce::Path p;
+            p.startNewSubPath (from, base);
+            for (float x = from + 1; x <= r.getRight() + 4; x += 2)
+            {
+                const float t = (x - from) / wide * whole;
+                p.lineTo (x, base - high * std::min (1.0f, t / build) * std::max (0.0f, freeze ? 1.0f : 1.0f - t / decay));
+            }
+            juce::Path under (p);
+            under.lineTo (r.getRight() + 4, base);
+            under.closeSubPath();
+            g.setColour (look::kOrange.withAlpha (0.3f));
+            g.fillPath (under);
+            g.setColour (look::kOrange);
+            g.strokePath (p, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved));
+            const float spots[] { 0.12f, 0.30f, 0.42f, 0.63f, 0.80f };
+            for (int i = 0; i < (type == v::Room ? 5 : type == v::Hall ? 3 : 0); ++i)
+                stick (g, px (wait + spots[i] * build * 2.2f + 0.004f), base, base - high * (0.95f - (float) i * 0.13f), 3);
+        }
+        if (const float direct = std::sqrt (fzfx::space::dry (mix)); direct > 0.03f)
+        {
+            g.setColour (look::kText);
+            stick (g, left, base, base - (base - r.getY() - 14) * direct, 5);
+        }
+    }
+
     void timerCallback() override
     {
         const unsigned now = fx.core->blocks.load();
@@ -569,6 +693,21 @@ private:
             choices[4]->set (! s.steep);
             choices[5]->set (s.steep);
         }
+        if (kind == Echo)
+        {
+            const bool ping = at (fzfx::delay::Mode) >= 0.5f, hold = at (fzfx::delay::Hold) >= 0.5f;
+            choices[0]->set (! ping);
+            choices[1]->set (ping);
+            choices[2]->set (hold);
+            dials[fzfx::delay::Feedback]->say (hold ? "Hold" : "");
+        }
+        if (kind == Verb)
+        {
+            for (int i = 0; i < fzfx::reverb::kTypes; ++i) choices[(size_t) i]->set (i == fzfx::reverb::type (at (fzfx::reverb::Type)));
+            const bool freeze = at (fzfx::reverb::Freeze) >= 0.5f;
+            choices[3]->set (freeze);
+            dials[fzfx::reverb::Decay]->say (freeze ? "Freeze" : "");
+        }
     }
     void stepPreset (int d)
     {
@@ -592,6 +731,7 @@ private:
     }
     Knob& typeKnob() const { return *fx.knobs[fzfx::filt::Type]; }
     void type (int t, bool steep) { push (&typeKnob(), fzfx::filt::stepValue (t * 2 + (steep ? 0 : 1), fzfx::filt::kTypes)); }
+    void toggle (int i) { push (fx.knobs[(size_t) i], at (i) >= 0.5f ? 0.0f : 1.0f); }
     void push (Knob* k, float v)
     {
         k->beginChangeGesture();

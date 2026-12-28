@@ -1,8 +1,8 @@
-// fuzzy : effets maison (FX1, 28/12/2026) : Compressor, Transient, Filter. Seulement les calculs, sans JUCE ni Qt : la meme
+// fuzzy : effets maison (28/12/2026) : Compressor, Transient, Filter (FX1), Delay, Reverb (FX2). Seulement les calculs, sans JUCE ni Qt : la meme
 // source pourra servir a un vrai plugin ou a une autre appli de la suite. Licence : GPLv3.
 //
 // Un reglage va de 0 a 1 (comme un parametre de plugin) ; `text` dit sa valeur en clair. process() traite left / right sur
-// place, sans allocation ni verrou (moteur audio) ; aucun de ces effets ne retarde le son.
+// place, sans allocation ni verrou (moteur audio) ; aucun de ces effets ne retarde le son direct.
 #pragma once
 
 #include <algorithm>
@@ -43,6 +43,8 @@ public:
     virtual void prepare (double sampleRate) = 0;    // remet aussi tout a zero
     virtual void process (float* left, float* right, int n, const float* values, const SongTime& time) = 0;
 
+    std::atomic<bool> silence { false };             // Shift + MUTE : les echos et la reverb en cours s'arretent (sans clic)
+
     // Pour la fenetre (fil principal), ecrit par le moteur audio
     std::atomic<float> inPeak { 0 }, outPeak { 0 };  // cretes du dernier bloc
     std::atomic<float> shown { 0 };                  // Compressor : reduction (dB, <= 0) ; Filter : frequence du moment (Hz)
@@ -60,6 +62,7 @@ struct Spec
     std::vector<Preset> presets;                     // le 1er : les valeurs de depart
     std::string (*text) (int param, float value);
     std::unique_ptr<Core> (*make)();
+    int mix = -1;                                    // >= 0 : le Mix depend de l'endroit (100 % sur un bus) : un preset n'y touche pas
 };
 
 inline std::string say (const char* format, double v) { char t[40]; std::snprintf (t, sizeof t, format, v); return t; }
@@ -403,6 +406,406 @@ private:
 };
 }
 
+// ------------------------------------------------------------------------------------------------ commun a Delay et Reverb
+namespace space
+{
+inline float lowCut (float v) { return v < 0.005f ? 0.0f : 20.0f * std::pow (50.0f, v); }        // 20 Hz a 1 kHz
+inline float highCut (float v) { return v > 0.995f ? 0.0f : 1000.0f * std::pow (20.0f, v); }     // 1 a 20 kHz ; 0 : pas de coupure
+inline std::string cutText (float hz) { return hz <= 0 ? "Off" : hertz (hz); }
+// Jusqu'a 50 %, l'effet monte et le son direct reste entier ; ensuite le direct descend
+inline float dry (float mix) { return mix <= 0.5f ? 1.0f : 2.0f * (1.0f - mix); }
+inline float wet (float mix) { return mix <= 0.5f ? 2.0f * mix : 1.0f; }
+
+// Duck : l'effet baisse (24 dB au plus) tant que le son direct joue
+struct Ducker
+{
+    void prepare (double rate) { up = onePole (0.004, rate); down = onePole (0.090, rate); slow = onePole (0.010, rate); env = 0; gain = 1; }
+    float next (float in, float amount)
+    {
+        env += (in - env) * (in > env ? up : down);
+        const float want = amount < 0.001f ? 1.0f : toGain (-24.0f * amount * std::clamp ((toDb (env) + 40.0f) / 24.0f, 0.0f, 1.0f));
+        return gain += (want - gain) * slow;
+    }
+    float up = 1, down = 1, slow = 1, env = 0, gain = 1;
+};
+// Shift + MUTE : 5 ms pour se taire, puis 45 ms sourd (les sons s'arretent en 10 ms : leur fin ne doit pas laisser d'echo)
+struct Hush
+{
+    void prepare (double rate) { fall = 1.0f / (float) (0.005 * rate); whole = (int) (0.05 * rate); left = 0; level = 1; }
+    void begin (std::atomic<bool>& ask) { if (ask.exchange (false, std::memory_order_relaxed)) left = whole; }
+    bool done() { if (left != 1) return false; left = 0; level = 1; return true; }   // vrai : vider maintenant
+    float next()
+    {
+        if (left <= 0) return 1.0f;
+        left = std::max (1, left - 1);
+        return level = std::max (0.0f, level - fall);
+    }
+    float fall = 1, level = 1;
+    int whole = 0, left = 0;
+};
+struct Ring                                          // une ligne a retard ; 1 <= d < taille
+{
+    void prepare (double samples) { size_t n = 64; while ((double) n < samples + 8) n *= 2; data.assign (n, 0.0f); mask = (unsigned) n - 1; }
+    float at (unsigned w, float d) const             // place exacte : au bit pres (Hold, Freeze) ; entre deux : interpolee
+    {
+        const unsigned i = (unsigned) d;
+        const float f = d - (float) i, a = data[(w - i) & mask], b = data[(w - i - 1) & mask];
+        if (f < 1.0e-6f) return a;
+        const float before = data[(w - i + 1) & mask], after = data[(w - i - 2) & mask];
+        const float c1 = 0.5f * (b - before), c2 = before - 2.5f * a + 2.0f * b - 0.5f * after, c3 = 0.5f * (after - before) + 1.5f * (a - b);
+        return ((c3 * f + c2) * f + c1) * f + a;
+    }
+    void clear() { std::fill (data.begin(), data.end(), 0.0f); }
+    std::vector<float> data;
+    unsigned mask = 0;
+};
+inline float tamed (float x) { const float a = std::abs (x); return a <= 1.0f ? x : std::copysign (1.0f + std::tanh (a - 1.0f), x); }   // jamais au-dela de +6 dB dans une boucle
+}
+
+// ------------------------------------------------------------------------------------------------ Delay
+namespace delay
+{
+enum { Time, Feedback, LowCut, HighCut, Mod, Width, Duck, Mix, Mode, Hold, Count };
+constexpr int kTimes = 14;
+constexpr const char* kTimeNames[kTimes] { "1/32", "1/16 T", "1/16", "1/8 T", "1/16 D", "1/8", "1/4 T", "1/8 D", "1/4", "1/2 T", "1/4 D", "1/2", "1/2 D", "1 bar" };
+constexpr double kQuarters[kTimes] { 0.125, 1.0 / 6, 0.25, 1.0 / 3, 0.375, 0.5, 2.0 / 3, 0.75, 1, 4.0 / 3, 1.5, 2, 3, 4 };
+constexpr double kLongest = 8.0;                     // secondes ; au-dela (tempo tres lent), la moitie
+inline int time (float v) { return std::clamp ((int) std::lround (v * (kTimes - 1)), 0, kTimes - 1); }
+inline float feedback (float v) { return 0.95f * v; }
+inline std::string text (int p, float v)
+{
+    switch (p)
+    {
+        case Time: return kTimeNames[time (v)];
+        case Feedback: return percent (feedback (v));
+        case LowCut: return space::cutText (space::lowCut (v));
+        case HighCut: return space::cutText (space::highCut (v));
+        case Mode: return v >= 0.5f ? "Ping-Pong" : "Stereo";
+        case Hold: return v >= 0.5f ? "On" : "Off";
+        default: return percent (v);
+    }
+}
+
+class Delay final : public Core
+{
+public:
+    void prepare (double sampleRate) override
+    {
+        rate = sampleRate;
+        for (auto& l : line) l.prepare ((kLongest + 0.05) * rate);
+        w = 0;
+        to = from = 0;
+        fade = 1;
+        turn = 0;
+        low = high = {};
+        written = 0;
+        hush.prepare (rate);
+        duck.prepare (rate);
+        for (auto* g : { &fb, &mod, &width, &mix, &ping, &hold }) g->prepare (rate, 0.03);
+    }
+    void process (float* left, float* right, int n, const float* v, const SongTime& song) override
+    {
+        double samples = kQuarters[time (v[Time])] * 60.0 / song.bpm * rate;
+        while (samples > kLongest * rate) samples /= 2;
+        const float want = (float) std::round (std::max (samples, 0.004 * rate));
+        if (to <= 0) to = from = want;
+        const float hz1 = space::lowCut (v[LowCut]), hz2 = space::highCut (v[HighCut]);
+        const float kLow = hz1 <= 0 ? 0.0f : onePole (1.0 / (2.0 * 3.14159265358979 * hz1), rate), kHigh = hz2 <= 0 ? 1.0f : onePole (1.0 / (2.0 * 3.14159265358979 * hz2), rate);
+        const float toFb = feedback (v[Feedback]), toPing = v[Mode] >= 0.5f ? 1.0f : 0.0f, toHold = v[Hold] >= 0.5f ? 1.0f : 0.0f;
+        fb.begin (toFb); mod.begin (v[Mod]); width.begin (v[Width]); mix.begin (v[Mix]); ping.begin (toPing); hold.begin (toHold);
+        hush.begin (silence);
+        const float fadeStep = (float) (1.0 / (0.05 * rate)), deep = (float) (0.0025 * rate);
+        const double spin = 2.0 * 3.14159265358979 * 0.55 / rate;
+        const float lfoL = (float) std::sin (turn), lfoR = (float) std::cos (turn), nextL = (float) std::sin (turn + spin * n), nextR = (float) std::cos (turn + spin * n);
+        turn = std::fmod (turn + spin * n, 2.0 * 3.14159265358979);
+        float in = 0, out = 0;
+        for (int i = 0; i < n; ++i, ++w)
+        {
+            if (hush.done())                         // (lignes trop longues pour etre videes ici : on ne relit que ce qui suit)
+            {
+                written = 0;
+                low = high = {};
+                for (unsigned k = 1; k < 4; ++k) for (auto& q : line) q.data[(w - k) & q.mask] = 0;
+            }
+            if (fade >= 1.0f && std::abs (want - to) > std::max (1.0f, to * 0.0005f))   // autre duree ou autre tempo : fondu, la hauteur ne bouge pas
+            {
+                from = to;
+                to = want;
+                fade = 0;
+            }
+            const float l = left[i], r = right[i], h = hold.next (toHold), p = ping.next (toPing), m = mix.next (v[Mix]), wide = width.next (v[Width]);
+            const float md = mod.next (v[Mod]), depth = h > 0.999f || md < 0.002f ? 0.0f : deep * md * md * (1.0f - h), part = (float) i / (float) n;
+            const std::array<float, 2> shift { depth * (1.0f + lfoL + (nextL - lfoL) * part), depth * (1.0f + lfoR + (nextR - lfoR) * part) };
+            std::array<float, 2> echo {};
+            const auto read = [&] (size_t c, float d) { return d > (float) written ? 0.0f : line[c].at (w, d); };
+            if (fade < 1.0f)
+            {
+                const bool loop = h > 0.5f;          // Hold : un fondu qui n'ajoute jamais d'energie
+                const float a = loop ? 1.0f - fade : std::sqrt (1.0f - fade), b = loop ? fade : std::sqrt (fade);
+                for (size_t c = 0; c < 2; ++c) echo[c] = a * read (c, from + shift[c]) + b * read (c, to + shift[c]);
+                fade = std::min (1.0f, fade + fadeStep);
+            }
+            else
+                for (size_t c = 0; c < 2; ++c) echo[c] = read (c, to + shift[c]);
+            for (size_t c = 0; c < 2; ++c)           // plus fin et plus sombre a chaque tour ; Hold : la boucle ne s'use pas
+            {
+                high[c] += (echo[c] - high[c]) * kHigh;
+                low[c] += (high[c] - low[c]) * kLow;
+                echo[c] += (high[c] - low[c] - echo[c]) * (h > 0.999f ? 0.0f : 1.0f - h);
+            }
+            const float back = fb.next (toFb) * (1.0f - h) + h, open = 1.0f - h, mono = 0.5f * (l + r);
+            line[0].data[w & line[0].mask] = space::tamed (open * (l + (mono - l) * p) + back * (echo[0] + (echo[1] - echo[0]) * p));
+            line[1].data[w & line[1].mask] = space::tamed (open * r * (1.0f - p) + back * (echo[1] + (echo[0] - echo[1]) * p));
+            written = std::min (written + 1, 1 << 23);
+            const float x = std::max (std::abs (l), std::abs (r)), level = hush.next() * space::wet (m) * duck.next (x, v[Duck]), direct = space::dry (m);
+            const float mid = 0.5f * (echo[0] + echo[1]), side = 0.5f * (echo[0] - echo[1]) * wide;
+            left[i] = l * direct + (mid + side) * level;
+            right[i] = r * direct + (mid - side) * level;
+            in = std::max (in, x);
+            out = std::max (out, std::max (std::abs (left[i]), std::abs (right[i])));
+        }
+        inPeak = in;
+        outPeak = out;
+        ++blocks;
+    }
+
+private:
+    double rate = 48000, turn = 0;
+    std::array<space::Ring, 2> line;
+    unsigned w = 0;
+    int written = 0;                                 // ce que la ligne contient de bon
+    float to = 0, from = 0, fade = 1;
+    std::array<float, 2> low {}, high {};
+    space::Ducker duck;
+    space::Hush hush;
+    Glide fb, mod, width, mix, ping, hold;
+};
+}
+
+// ------------------------------------------------------------------------------------------------ Reverb
+namespace reverb
+{
+enum { Size, Decay, PreDelay, LowCut, HighCut, Width, Duck, Mix, Type, Freeze, Count };
+enum { Room, Hall, Plate };
+constexpr int kTypes = 3, kLines = 16, kEarly = 6;
+constexpr const char* kTypeNames[kTypes] { "Room", "Hall", "Plate" };
+inline int type (float v) { return std::clamp ((int) std::lround (v * (kTypes - 1)), 0, kTypes - 1); }
+inline float decay (float v) { return 0.2f * std::pow (60.0f, v); }                  // 0,2 a 12 s (le temps de perdre 60 dB)
+inline float preDelay (float v) { return 0.25f * v * v; }                           // 0 a 250 ms
+inline std::string text (int p, float v)
+{
+    switch (p)
+    {
+        case Decay: return say (decay (v) < 10 ? "%.1f s" : "%.0f s", decay (v));
+        case PreDelay: return say ("%.0f ms", 1000.0 * preDelay (v));
+        case LowCut: return space::cutText (space::lowCut (v));
+        case HighCut: return space::cutText (space::highCut (v));
+        case Type: return kTypeNames[type (v)];
+        case Freeze: return v >= 0.5f ? "On" : "Off";
+        default: return percent (v);
+    }
+}
+// Le caractere de chaque type : taille des lignes, aigus qui s'eteignent plus vite, premieres reflexions, diffusion, ondulation
+struct Character { float small, big, bright, early, diffusion, spread, wave, level; };
+constexpr Character kCharacters[kTypes] { { 0.28f, 0.95f, 0.45f, 0.48f, 0.62f, 0.55f, 0.16f, 0.82f }, { 0.65f, 1.90f, 0.40f, 0.30f, 0.66f, 1.00f, 0.30f, 1.12f }, { 0.36f, 0.95f, 0.72f, 0.0f, 0.72f, 0.75f, 0.24f, 0.95f } };
+
+// 16 lignes a retard qui se renvoient le son (matrice de Hadamard : aucune energie creee), apres 4 diffuseurs par cote
+class Reverb final : public Core
+{
+public:
+    void prepare (double sampleRate) override
+    {
+        rate = sampleRate;
+        for (auto& l : line) l.prepare (0.18 * rate);
+        for (auto& p : pre) p.prepare (0.42 * rate);
+        for (auto& side : diffuser) for (auto& d : side) d.prepare (0.03 * rate);
+        hush.prepare (rate);
+        turned = onePole (0.03, rate / kChunk);
+        w = 0;
+        now = next = {};
+        fade = 1;
+        ready = false;
+        empty();
+        for (int k = 0; k < kLines; ++k) phase[(size_t) k] = (double) k * 0.39;
+        wave.fill (0);
+        duck.prepare (rate);
+        for (auto* g : { &width, &mix, &freeze }) g->prepare (rate, 0.04);
+    }
+    void process (float* left, float* right, int n, const float* v, const SongTime&) override
+    {
+        const Shape want = shape (type (v[Type]), v[Size], preDelay (v[PreDelay]));
+        const Character& c = kCharacters[type (v[Type])];
+        const std::array<float, 4> goal { decay (v[Decay]), c.bright, c.diffusion, c.level };
+        if (! ready) { now = next = want; smooth = goal; ready = true; }
+        const float toFreeze = v[Freeze] >= 0.5f ? 1.0f : 0.0f;
+        const float hz1 = std::max (18.0f, space::lowCut (v[LowCut])), hz2 = space::highCut (v[HighCut]);   // (18 Hz : jamais de courant continu dans la boucle)
+        const float lowG = std::tan (kPi * (float) std::min (0.45, hz1 / rate)), highG = std::tan (kPi * (float) std::min (0.45, (hz2 <= 0 ? 20000.0f : hz2) / rate));
+        width.begin (v[Width]); mix.begin (v[Mix]); freeze.begin (toFreeze);
+        hush.begin (silence);
+        const float fadeStep = (float) (1.0 / (0.06 * rate));
+        float in = 0, out = 0;
+        for (int at = 0; at < n; at += kChunk)
+        {
+            const int len = std::min (kChunk, n - at);
+            if (fade >= 1.0f && toFreeze < 0.5f && ! (want == next))   // autre taille, autre type : fondu, la hauteur ne bouge pas (Freeze : plus tard)
+            {
+                now = next;
+                next = want;
+                fade = 0;
+            }
+            // chaque ligne perd juste ce qu'il faut pour que le son dure `t60` (les aigus : moins longtemps)
+            if (hush.done())
+            {
+                for (auto& q : line) q.clear();
+                for (auto& q : pre) q.clear();
+                for (auto& side : diffuser) for (auto& q : side) q.clear();
+                empty();
+            }
+            for (size_t k = 0; k < smooth.size(); ++k) smooth[k] += (goal[k] - smooth[k]) * turned;
+            const float h = freeze.now, t60 = smooth[0], diffusion = smooth[2];
+            std::array<float, kLines> a, b, from, step;
+            float kept = 0;
+            for (size_t k = 0; k < kLines; ++k)
+            {
+                const float seconds = next.length[k] / (float) rate, lowGain = std::exp (-6.9077553f * seconds / t60), highGain = std::exp (-6.9077553f * seconds / (t60 * smooth[1]));
+                const float pole = (lowGain - highGain) / (lowGain + highGain);
+                kept += lowGain * lowGain;
+                a[k] = pole * (1.0f - h);
+                b[k] = lowGain * (1.0f - pole) * (1.0f - h) + 0.99999f * h;
+                phase[k] += 2.0 * 3.14159265358979 * (0.31 + 0.047 * (double) k) * len / rate;
+                if (phase[k] > 6.28318530717959) phase[k] -= 6.28318530717959;
+                const float target = h > 0.0f || toFreeze > 0 ? 0.0f : (float) (c.wave * 0.001 * rate) * (1.0f + (float) std::sin (phase[k]));
+                from[k] = wave[k];
+                const float to = wave[k] + std::clamp (target - wave[k], -0.05f, 0.05f);   // Freeze : revient a une place exacte, sans saut
+                step[k] = (to - wave[k]) / (float) len;
+                wave[k] = to;
+            }
+            const float feed = 0.42f * smooth[3] * std::pow (std::max (1.0e-4f, 1.0f - kept / kLines), 0.35f);
+            for (int i = at; i < at + len; ++i, ++w)
+            {
+                const float l = left[i], r = right[i], hold = freeze.next (toFreeze), open = 1.0f - hold;
+                const std::array<float, 2> clean { cut (0, l, lowG, highG), cut (1, r, lowG, highG) };
+                std::array<float, 2> x {}, first {};
+                const float f0 = fade < 1.0f ? std::sqrt (1.0f - fade) : 0.0f, f1 = fade < 1.0f ? std::sqrt (fade) : 1.0f;
+                const float g0 = 1.0f - fade, g1 = fade;   // dans la boucle : un fondu qui n'ajoute jamais d'energie
+                for (size_t s = 0; s < 2; ++s)
+                {
+                    auto& p = pre[s];
+                    p.data[w & p.mask] = clean[s];
+                    x[s] = f1 * p.at (w, next.before) + (f0 > 0 ? f0 * p.at (w, now.before) : 0.0f);
+                    if (next.earlyGain > 0 || (f0 > 0 && now.earlyGain > 0))
+                        for (size_t e = 0; e < kEarly; ++e)
+                            first[s] += f1 * next.earlyGain * kEarlyGains[e] * p.at (w, next.before + next.early[s][e]) + (f0 > 0 ? f0 * now.earlyGain * kEarlyGains[e] * p.at (w, now.before + now.early[s][e]) : 0.0f);
+                    for (size_t d = 0; d < 4; ++d)   // diffuseurs : une attaque devient un nuage
+                    {
+                        auto& q = diffuser[s][d];
+                        const float z = g1 * q.at (w, next.diffuse[s][d]) + (g0 > 0 ? g0 * q.at (w, now.diffuse[s][d]) : 0.0f), in1 = x[s] + diffusion * z;
+                        q.data[w & q.mask] = in1;
+                        x[s] = z - diffusion * in1;
+                    }
+                }
+                std::array<float, kLines> y;
+                for (size_t k = 0; k < kLines; ++k)
+                {
+                    const float d = from[k] + step[k] * (float) (i - at);
+                    const float got = g1 * line[k].at (w, next.length[k] + d) + (g0 > 0 ? g0 * line[k].at (w, now.length[k] + d) : 0.0f);
+                    y[k] = damp[k] = b[k] * got + a[k] * damp[k];
+                }
+                if (fade < 1.0f) fade = std::min (1.0f, fade + fadeStep);
+                float wl = 0, wr = 0;
+                for (size_t k = 0; k < kLines; k += 4)
+                {
+                    wl += y[k] - y[k + 2];
+                    wr += y[k + 1] - y[k + 3];
+                }
+                for (size_t half = 1; half < kLines; half *= 2)
+                    for (size_t k = 0; k < kLines; k += 2 * half)
+                        for (size_t j = k; j < k + half; ++j)
+                        {
+                            const float p = y[j], q = y[j + half];
+                            y[j] = p + q;
+                            y[j + half] = p - q;
+                        }
+                const float inL = x[0] * feed * open, inR = x[1] * feed * open;
+                for (size_t k = 0; k < kLines; ++k)
+                    line[k].data[w & line[k].mask] = 0.25f * y[k] + (k & 1 ? inR : inL) * (k & 4 ? -1.0f : 1.0f);
+                wl += first[0] * open;
+                wr += first[1] * open;
+                const float peak = std::max (std::abs (l), std::abs (r)), m = mix.next (v[Mix]), level = hush.next() * space::wet (m) * duck.next (peak, v[Duck]), direct = space::dry (m);
+                const float mid = 0.5f * (wl + wr), side = 0.5f * (wl - wr) * width.next (v[Width]);
+                left[i] = l * direct + (mid + side) * level;
+                right[i] = r * direct + (mid - side) * level;
+                in = std::max (in, peak);
+                out = std::max (out, std::max (std::abs (left[i]), std::abs (right[i])));
+            }
+        }
+        inPeak = in;
+        outPeak = out;
+        ++blocks;
+    }
+
+private:
+    static constexpr int kChunk = 16;
+    static constexpr std::array<float, kLines> kLengths { 23.3f, 26.9f, 29.3f, 31.7f, 34.1f, 37.9f, 41.3f, 43.7f, 47.9f, 52.1f, 56.3f, 61.1f, 65.7f, 71.3f, 78.1f, 85.9f };   // ms
+    static constexpr float kDiffuse[2][4] { { 4.71f, 7.93f, 11.27f, 14.83f }, { 5.03f, 7.37f, 12.11f, 14.29f } };
+    static constexpr float kEarlyTimes[2][kEarly] { { 7.1f, 13.9f, 19.3f, 29.7f, 37.1f, 47.3f }, { 9.3f, 11.7f, 22.9f, 27.1f, 41.9f, 44.7f } };
+    static constexpr float kEarlyGains[kEarly] { 0.80f, -0.66f, 0.58f, 0.47f, -0.38f, 0.30f };
+    struct Shape                                     // tout ce qui est une longueur, en echantillons entiers
+    {
+        std::array<float, kLines> length {};
+        std::array<std::array<float, 4>, 2> diffuse {};
+        std::array<std::array<float, kEarly>, 2> early {};
+        float before = 1, earlyGain = 0;
+        bool operator== (const Shape&) const = default;
+    };
+    Shape shape (int t, float size, float wait) const
+    {
+        const Character& c = kCharacters[t];
+        const float ms = (float) (rate / 1000.0), scale = c.small + (c.big - c.small) * std::round (size * 200.0f) / 200.0f;
+        Shape s;
+        for (size_t k = 0; k < kLines; ++k)
+            s.length[k] = 2.0f * std::round (0.5f * kLengths[k] * scale * ms) + (k % 3 == 1 ? 1.0f : 3.0f);   // longueurs impaires : moins de resonances communes
+        for (size_t side = 0; side < 2; ++side)
+        {
+            for (size_t d = 0; d < 4; ++d) s.diffuse[side][d] = std::round (kDiffuse[side][d] * c.spread * ms);
+            for (size_t e = 0; e < kEarly; ++e) s.early[side][e] = std::round (kEarlyTimes[side][e] * (0.35f + 1.4f * scale) * 0.8f * ms);
+        }
+        s.before = 1.0f + std::round (wait * (float) rate);
+        s.earlyGain = c.early;
+        return s;
+    }
+    void empty() { damp.fill (0); filter = {}; }
+    struct Cut { float hp1 = 0, hp2 = 0, lp1 = 0, lp2 = 0; };
+    float cut (size_t side, float x, float g1, float g2)   // Low Cut et High Cut, 12 dB par octave
+    {
+        auto& z = filter[side];
+        const float a1 = 1.0f / (1.0f + g1 * (g1 + 1.4142f)), v3 = x - z.hp2, v1 = a1 * (z.hp1 + g1 * v3), v2 = z.hp2 + g1 * v1;
+        z.hp1 = 2 * v1 - z.hp1;
+        z.hp2 = 2 * v2 - z.hp2;
+        const float y = x - 1.4142f * v1 - v2, a2 = 1.0f / (1.0f + g2 * (g2 + 1.4142f)), u3 = y - z.lp2, u1 = a2 * (z.lp1 + g2 * u3), u2 = z.lp2 + g2 * u1;
+        z.lp1 = 2 * u1 - z.lp1;
+        z.lp2 = 2 * u2 - z.lp2;
+        return u2;
+    }
+    double rate = 48000;
+    std::array<space::Ring, kLines> line;
+    std::array<space::Ring, 2> pre;
+    std::array<std::array<space::Ring, 4>, 2> diffuser;
+    unsigned w = 0;
+    Shape now, next;
+    float fade = 1;
+    bool ready = false;
+    std::array<float, 4> smooth {};                  // Decay et caractere : glissent aussi
+    float turned = 1;
+    space::Hush hush;
+    std::array<float, kLines> damp {}, wave {};
+    std::array<double, kLines> phase {};
+    std::array<Cut, 2> filter {};
+    space::Ducker duck;
+    Glide width, mix, freeze;
+};
+}
+
 // ------------------------------------------------------------------------------------------------ la liste
 template <typename T> std::unique_ptr<Core> makeCore() { return std::make_unique<T>(); }
 
@@ -440,6 +843,28 @@ inline const std::vector<Spec>& all()
             { "Thin Radio", { 0.63f, 0.20f, 0.50f, 4.0f / 7.0f, 0.5f, 0.5f, 1.0f, 5.0f / 7.0f } },
             { "Low Cut 100 Hz", { 0.233f, 0.0f, 0.0f, 4.0f / 7.0f, 0.5f, 0.5f, 1.0f, 2.0f / 7.0f } } },
           filt::text, makeCore<filt::Filter> },
+        { "fuzzy.delay", "Fuzzy Delay",
+          { { "time", "Time", 7.0f / 13.0f, delay::kTimes }, { "feedback", "Feedback", 0.50f }, { "lowcut", "Low Cut", 0.35f }, { "highcut", "High Cut", 0.62f },
+            { "mod", "Mod", 0.10f }, { "width", "Width", 1.0f }, { "duck", "Duck", 0.0f }, { "mix", "Mix", 0.30f }, { "mode", "Mode", 1.0f, 2 }, { "hold", "Hold", 0.0f, 2 } },
+          { { "Default", { 7.0f / 13.0f, 0.50f, 0.35f, 0.62f, 0.10f, 1.0f, 0.0f, 0.30f, 1.0f, 0.0f } },
+            { "Clean Eighths", { 5.0f / 13.0f, 0.42f, 0.30f, 0.85f, 0.0f, 0.70f, 0.40f, 0.30f, 0.0f, 0.0f } },
+            { "Slapback", { 0.0f, 0.10f, 0.20f, 0.70f, 0.0f, 0.60f, 0.0f, 0.25f, 0.0f, 0.0f } },
+            { "Dub Echo", { 8.0f / 13.0f, 0.78f, 0.55f, 0.32f, 0.45f, 0.80f, 0.25f, 0.25f, 0.0f, 0.0f } },
+            { "Triplet Rain", { 3.0f / 13.0f, 0.62f, 0.45f, 0.75f, 0.15f, 1.0f, 0.30f, 0.25f, 1.0f, 0.0f } },
+            { "Wide Quarter", { 8.0f / 13.0f, 0.45f, 0.40f, 0.80f, 0.25f, 1.0f, 0.45f, 0.25f, 1.0f, 0.0f } },
+            { "Worn Tape", { 5.0f / 13.0f, 0.65f, 0.50f, 0.25f, 0.80f, 0.70f, 0.0f, 0.25f, 0.0f, 0.0f } } },
+          delay::text, makeCore<delay::Delay>, delay::Mix },
+        { "fuzzy.reverb", "Fuzzy Reverb",
+          { { "size", "Size", 0.60f }, { "decay", "Decay", 0.52f }, { "predelay", "Pre-Delay", 0.12f }, { "lowcut", "Low Cut", 0.45f }, { "highcut", "High Cut", 0.60f },
+            { "width", "Width", 1.0f }, { "duck", "Duck", 0.0f }, { "mix", "Mix", 0.25f }, { "type", "Type", 0.5f, reverb::kTypes }, { "freeze", "Freeze", 0.0f, 2 } },
+          { { "Default", { 0.60f, 0.52f, 0.12f, 0.45f, 0.60f, 1.0f, 0.0f, 0.25f, 0.5f, 0.0f } },
+            { "Warm Hall", { 0.65f, 0.60f, 0.30f, 0.50f, 0.50f, 1.0f, 0.0f, 0.20f, 0.5f, 0.0f } },
+            { "Drum Room", { 0.40f, 0.28f, 0.0f, 0.42f, 0.78f, 0.90f, 0.0f, 0.20f, 0.0f, 0.0f } },
+            { "Bright Plate", { 0.60f, 0.50f, 0.22f, 0.58f, 0.92f, 1.0f, 0.0f, 0.20f, 1.0f, 0.0f } },
+            { "Vocal Plate", { 0.50f, 0.45f, 0.45f, 0.62f, 0.72f, 1.0f, 0.35f, 0.20f, 1.0f, 0.0f } },
+            { "Endless Pad", { 1.0f, 0.93f, 0.35f, 0.60f, 0.55f, 1.0f, 0.30f, 0.20f, 0.5f, 0.0f } },
+            { "Small and Dark", { 0.15f, 0.30f, 0.0f, 0.40f, 0.30f, 0.80f, 0.0f, 0.20f, 0.0f, 0.0f } } },
+          reverb::text, makeCore<reverb::Reverb>, reverb::Mix },
     };
     return list;
 }

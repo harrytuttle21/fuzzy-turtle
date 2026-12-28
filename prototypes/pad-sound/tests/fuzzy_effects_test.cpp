@@ -71,6 +71,7 @@ struct Unit
     }
 };
 const char* const kComp = "fuzzy.compressor"; const char* const kTrans = "fuzzy.transient"; const char* const kFilt = "fuzzy.filter";
+const char* const kDelay = "fuzzy.delay"; const char* const kVerb = "fuzzy.reverb";
 Buf drum (double seconds = 0.5) { Buf b ((size_t) (seconds * kRate)); for (size_t i = 0; i < b.size(); ++i) { const double t = (double) i / kRate; b[i] = (float) (0.4 * std::exp (-t * 9) * std::sin (2 * 3.14159265 * 200 * t)); } return b; }
 bool finite (const Buf& b) { return std::all_of (b.begin(), b.end(), [] (float v) { return std::isfinite (v); }); }
 }
@@ -79,7 +80,7 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     std::printf ("fuzzy_effects_tests\n");
-    namespace C = fzfx::comp; namespace T = fzfx::trans; namespace F = fzfx::filt;
+    namespace C = fzfx::comp; namespace T = fzfx::trans; namespace F = fzfx::filt; namespace D = fzfx::delay; namespace V = fzfx::reverb;
 
     std::printf ("\n-- 1. Dans le moteur, comme un plugin\n");
     const juce::File dir = juce::File::createTempFile ("fx1");
@@ -95,7 +96,16 @@ int main (int argc, char** argv)
             const auto error = rack.load (PluginRack::fxSlot (0, (int) i), file (fzfx::all()[i]), kRate, 128, name);
             ok += error.isEmpty() && name == fzfx::all()[i].name && rack.remoteAt (PluginRack::fxSlot (0, (int) i)) == nullptr;
         }
-        check (ok == 3, "les trois s'ouvrent, toujours dans le moteur");
+        check (ok == 5 && PluginRack::kFxPerChain == 4, "les cinq s'ouvrent, toujours dans le moteur");
+        PluginRack::ParamInfo q;
+        rack.paramInfo (PluginRack::fxSlot (0, 3), D::Time, q);
+        const auto time = q.text;
+        rack.paramInfo (PluginRack::fxSlot (0, 3), D::HighCut, q);
+        check (rack.paramCount (PluginRack::fxSlot (0, 3)) == 10 && q.name == "High Cut" && time == "1/8 D" && q.text == "6.4 kHz", "Delay : 10 reglages, depart " + time.toStdString() + ", " + q.text.toStdString());
+        rack.paramInfo (PluginRack::fxSlot (0, 4), V::Decay, q);
+        const auto decay = q.text;
+        rack.paramInfo (PluginRack::fxSlot (0, 4), V::Type, q);
+        check (rack.paramCount (PluginRack::fxSlot (0, 4)) == 10 && q.steps == 3 && q.text == "Hall" && decay == "1.7 s", "Reverb : 10 reglages, depart " + q.text.toStdString() + ", " + decay.toStdString());
         const int slot = PluginRack::fxSlot (0, 0);
         PluginRack::ParamInfo p;
         check (rack.paramCount (slot) == 8 && rack.paramInfo (slot, C::Threshold, p) && p.name == "Threshold" && p.text == "-18.0 dB" && p.steps == 0, "page PARAMS : " + p.name.toStdString() + " " + p.text.toStdString());
@@ -154,7 +164,7 @@ int main (int argc, char** argv)
         for (size_t i = 0; i < in.size(); ++i) worst = std::max (worst, (double) std::abs (rms (out, 0.2, 0.5) - rms (in, 0.2, 0.5)));
         check (worst < 0.002, std::string (id) + " : meme niveau");
     }
-    for (const char* id : { kComp, kTrans, kFilt })
+    for (const char* id : { kComp, kTrans, kFilt, kDelay, kVerb })
     {
         Unit u (id);
         for (size_t p = 0; p < u.fx->spec.presets.size(); ++p) if (u.fx->spec.presets[p].values.size() != u.fx->knobs.size()) check (false, "preset incomplet");
@@ -294,10 +304,218 @@ int main (int argc, char** argv)
         check (rms (hot, 0.2, 0.5) > 0.2 && peak (hot, 0.2, 0.5) < 0.8, "Drive a fond : plus epais, pas plus fort en crete (" + num (peak (hot, 0.2, 0.5)) + ")");
     }
 
+    std::printf ("\n-- 5b. Delay (FX2)\n");
+    const auto tick = [] (double seconds) { Buf b ((size_t) (seconds * kRate)); b[0] = 1; return b; };
+    const auto echoes = [] (const Buf& b, double level = 0.02) { std::vector<std::pair<size_t, double>> e; for (size_t i = 1; i < b.size(); ++i) if (std::abs (b[i]) > level && (e.empty() || i > e.back().first + 400)) e.push_back ({ i, std::abs (b[i]) }); return e; };
+    const auto open = [&] (Unit& u) -> Unit& { return u.set (D::LowCut, 0).set (D::HighCut, 1).set (D::Mod, 0).set (D::Mix, 0.5f); };
+    {
+        bool right = true;
+        for (int t = 0; t < D::kTimes; ++t)
+            for (double bpm : { 90.0, 120.0, 174.0 })
+            {
+                Unit u (kDelay);
+                u.head.bpm = bpm;
+                open (u).set (D::Time, (float) t / (D::kTimes - 1)).set (D::Mode, 0);
+                const auto e = echoes (u.run (tick (3)));
+                right &= ! e.empty() && std::abs ((double) e[0].first - D::kQuarters[t] * 60 / bpm * kRate) < 1.01 && std::abs (e[0].second - 1) < 1e-4;
+            }
+        check (right, "14 durees x 3 tempos : l'echo tombe juste, a un echantillon pres");
+        Unit u (kDelay);
+        open (u).set (D::Time, 5.0f / 13).set (D::Mode, 0).set (D::Feedback, 0.6f);
+        auto l = u.run (tick (3));
+        auto e = echoes (l, 0.05);
+        check (e.size() == 6 && std::abs (e[1].second / e[0].second - 0.57) < 1e-3 && std::abs (e[4].second / e[3].second - 0.57) < 1e-3 && l[0] == 1.0f, "Feedback 57 % : chaque echo garde 57 % ; le son direct passe tout de suite, entier");
+        Unit p (kDelay);
+        open (p).set (D::Time, 5.0f / 13).set (D::Mode, 1).set (D::Feedback, 0.8f);
+        l = p.run (tick (2));
+        const auto a = echoes (l), b = echoes (p.right);
+        check (a.size() >= 3 && b.size() >= 3 && a[0].first == 12000 && b[0].first == 24000 && a[1].first == 36000, "Ping-Pong : gauche, droite, gauche");
+        Unit m (kDelay);
+        open (m).set (D::Time, 5.0f / 13).set (D::Mode, 1).set (D::Width, 0);
+        l = m.run (tick (1));
+        check (l == m.right && ! echoes (l).empty(), "Width 0 : pareil des deux cotes");
+        Unit f (kDelay);
+        f.set (D::Time, 5.0f / 13).set (D::Mode, 0).set (D::Mix, 1).set (D::Mod, 0).set (D::Feedback, 1);
+        Buf burst (kRate * 3);
+        std::mt19937 rnd (3);
+        std::normal_distribution<float> white (0, 0.2f);
+        for (size_t i = 0; i < 4800; ++i) burst[i] = white (rnd);
+        l = f.run (burst);
+        const auto bright = [&] (double from) { double d = 0, s = 0; for (size_t i = (size_t) (from * kRate) + 1; i < (size_t) ((from + 0.1) * kRate); ++i) { d += std::pow (l[i] - l[i - 1], 2); s += std::pow (l[i], 2); } return std::sqrt (d / s); };
+        check (bright (0.25) > 1.4 * bright (1.5), "High Cut : chaque echo est plus sombre (" + num (bright (0.25)) + " puis " + num (bright (1.5)) + ")");
+        check (rms (l, 0, 0.1) < 1e-6, "Mix 100 % : plus de son direct");
+        // Hold : la boucle tourne sans rien perdre, et n'ecoute plus
+        Unit h (kDelay);
+        h.set (D::Time, 8.0f / 13).set (D::Mode, 0).set (D::Mix, 0.5f).set (D::Mod, 0.6f);
+        h.run (sine (300, 0.3, 1));
+        h.set (D::Hold, 1);
+        h.run (Buf (48000, 0.0f));
+        const double before = rms (h.run (Buf (48000, 0.0f)), 0, 1);
+        h.run (Buf (48000 * 60, 0.0f));
+        const double after = rms (h.run (Buf (48000, 0.0f)), 0, 1);
+        check (before > 0.05 && std::abs (db (after / before)) < 0.05, "Hold : apres une minute, le meme niveau (" + num (db (after / before)) + " dB)");
+        h.run (sine (1000, 0.5, 1));
+        check (std::abs (db (rms (h.run (Buf (48000, 0.0f)), 0, 1) / after)) < 0.05, "Hold : ce qu'on joue par-dessus n'entre pas dans la boucle");
+        h.set (D::Hold, 0).set (D::Feedback, 0.3f);
+        h.run (Buf (48000 * 8, 0.0f));
+        check (rms (h.run (Buf (48000, 0.0f)), 0, 1) < 1e-4, "Hold eteint : les echos finissent");
+        // changer de duree ou de tempo en jouant : pas de saut, pas de changement de hauteur
+        Unit c (kDelay);
+        c.set (D::Mode, 0).set (D::Mix, 1).set (D::Feedback, 0).set (D::Mod, 0).set (D::LowCut, 0).set (D::HighCut, 1);
+        const auto moved = c.run (sine (440, 0.3, 4), 128, [&] (int at) { c.set (D::Time, (float) (at / 24000 % 2 ? 5 : 6) / 13); c.head.bpm = at > 96000 ? 128 : 120; });
+        double jump = 0, wrong = 0;
+        for (size_t i = 48000; i < moved.size(); ++i) jump = std::max (jump, (double) std::abs (moved[i] - moved[i - 1]));
+        for (size_t at = 48000; at + 960 < moved.size(); at += 480) { int ups = 0; for (size_t i = at; i < at + 960; ++i) ups += moved[i] < 0 && moved[i + 1] >= 0; if (rms (moved, at / kRate, (at + 960) / kRate) > 0.12) wrong = std::max (wrong, std::abs (ups - 8.8)); }
+        check (jump < 0.035 && wrong < 1.9, "Time et tempo changes en jouant : pas de claquement (" + num (jump * 1000) + " / 1000), meme hauteur");
+        Unit k (kDelay);
+        k.set (D::Feedback, 1).set (D::Time, 0).set (D::Mode, 0).set (D::LowCut, 0).set (D::HighCut, 1);
+        const auto wall = k.run (sine (500, 1, 20));
+        check (peak (wall, 0, 20) < 3.6, "Feedback au plus fort pendant 20 s : jamais d'emballement (crete " + num (peak (wall, 0, 20)) + ")");
+        Unit slow (kDelay);
+        slow.head.bpm = 20;
+        slow.set (D::Time, 1).set (D::Mode, 0);
+        const auto far = echoes (slow.run (tick (7)));
+        check (! far.empty() && std::abs ((double) far[0].first - 6 * kRate) < 60, "1 mesure a 20 BPM (12 s) : la moitie, 6 s");
+    }
+
+    std::printf ("\n-- 5c. Reverb (FX2)\n");
+    {
+        const auto fall = [] (const Buf& b)          // temps pour perdre 60 dB, mesure de -5 a -35
+        {
+            std::vector<double> e (b.size() + 1);
+            for (size_t i = b.size(); i-- > 0;) e[i] = e[i + 1] + (double) b[i] * b[i];
+            double from = 0, to = 0;
+            for (size_t i = 0; i < b.size() && to == 0; ++i) { const double d = 10 * std::log10 (e[i] / e[0] + 1e-30); if (from == 0 && d < -5) from = (double) i / kRate; if (d < -35) to = (double) i / kRate; }
+            return 2 * (to - from);
+        };
+        for (int t = 0; t < V::kTypes; ++t)
+        {
+            std::string said;
+            bool good = true;
+            for (float d : { 0.2f, 0.52f, 0.85f })
+                for (float size : { 0.0f, 0.6f, 1.0f })
+                {
+                    Unit u (kVerb);
+                    u.set (V::Type, (float) t / 2).set (V::Mix, 1).set (V::Decay, d).set (V::Size, size).set (V::LowCut, 0).set (V::HighCut, 1);
+                    const auto l = u.run (tick (10));
+                    const double got = fall (l) / V::decay (d);
+                    double lr = 0, ll = 0, rr = 0;
+                    for (size_t i = 0; i < l.size(); ++i) { lr += l[i] * u.right[i]; ll += l[i] * l[i]; rr += u.right[i] * u.right[i]; }
+                    good &= got > 0.75 && got < 1.15 && std::abs (lr / std::sqrt (ll * rr)) < 0.15;
+                    if (size > 0.5f && size < 0.7f) said += " " + num (fall (l)) + " s (" + V::text (V::Decay, d) + ")";
+                }
+            check (good, std::string (V::kTypeNames[t]) + " : la duree est celle du bouton, quelle que soit la taille ; large :" + said);
+        }
+        std::mt19937 rnd (5);
+        std::normal_distribution<float> white (0, 0.1f);
+        Buf noise (kRate * 4);
+        for (auto& x : noise) x = white (rnd);
+        double least = 100, most = -100;
+        for (int t = 0; t < V::kTypes; ++t)
+            for (float d : { 0.3f, 0.52f, 0.9f })
+            {
+                Unit u (kVerb);
+                u.set (V::Type, (float) t / 2).set (V::Mix, 1).set (V::Decay, d).set (V::LowCut, 0).set (V::HighCut, 1);
+                const double g = db (rms (u.run (noise), 2.5, 4) / rms (noise, 2.5, 4));
+                least = std::min (least, g);
+                most = std::max (most, g);
+            }
+        check (least > -8 && most < 3, "changer de type ou de duree ne fait pas de saut de volume : de " + num (least) + " a " + num (most) + " dB");
+        // la reverb ne sonne pas « metal » : apres 0,3 s, aucune frequence ne depasse beaucoup les autres, et le son est dense
+        Unit u (kVerb);
+        u.set (V::Mix, 1).set (V::LowCut, 0).set (V::HighCut, 1).set (V::Decay, 0.7f);
+        const auto tail = u.run (tick (3));
+        const double level = rms (tail, 0.4, 0.5);
+        int over = 0;
+        for (size_t i = 19200; i < 24000; ++i) over += std::abs (tail[i]) > level;
+        check (over / 4800.0 > 0.26 && over / 4800.0 < 0.36, "dense comme une vraie salle (" + num (over / 48.0) + " % ; du bruit pur : 32 %)");
+        const auto start = [&] (float pre) { Unit q (kVerb); q.set (V::Mix, 1).set (V::PreDelay, pre).set (V::Type, 1); const auto b = q.run (tick (1)); for (size_t i = 0; i < b.size(); ++i) if (std::abs (b[i]) > 0.002) return (double) i / kRate; return 9.0; };
+        check (std::abs (start (1) - start (0) - 0.25) < 0.004 && start (0) < 0.03, "Pre-Delay : 250 ms de silence avant la reverb");
+        const auto low = [&] (float cut) { Unit q (kVerb); q.set (V::Mix, 1).set (V::LowCut, cut); const auto s = sine (60, 0.3, 2); return db (rms (q.run (s), 1, 2) / rms (s, 1, 2)); };
+        check (low (0.0f) - low (0.8f) > 20, "Low Cut : les graves n'entrent plus (" + num (low (0.8f) - low (0.0f)) + " dB a 60 Hz)");
+        Unit w (kVerb);
+        w.set (V::Mix, 1).set (V::Width, 0);
+        const auto mono = w.run (tick (1));
+        check (mono == w.right, "Width 0 : pareil des deux cotes");
+        Unit z (kVerb);
+        z.set (V::Mix, 1);
+        z.run (sine (300, 0.3, 2));
+        z.set (V::Freeze, 1);
+        z.run (Buf (48000 * 2, 0.0f));
+        const double before = rms (z.run (Buf (48000, 0.0f)), 0, 1);
+        z.run (Buf (48000 * 60, 0.0f));
+        const double after = rms (z.run (Buf (48000, 0.0f)), 0, 1);
+        check (before > 0.03 && std::abs (db (after / before)) < 1, "Freeze : apres une minute, le meme niveau (" + num (db (after / before)) + " dB)");
+        z.run (sine (1000, 0.5, 1));
+        check (std::abs (db (rms (z.run (Buf (48000 * 2, 0.0f)), 0, 2) / after)) < 1, "Freeze : ce qu'on joue par-dessus n'y entre pas");
+        z.set (V::Freeze, 0);
+        z.run (Buf (48000 * 4, 0.0f));
+        check (rms (z.run (Buf (48000, 0.0f)), 0, 1) < 1e-4, "Freeze eteint : elle s'eteint");
+    }
+
+    std::printf ("\n-- 5d. Commun a Delay et Reverb (FX2)\n");
+    for (const char* id : { kDelay, kVerb })
+    {
+        const int duck = D::Duck, mix = D::Mix;      // memes places dans les deux
+        check (V::Duck == duck && V::Mix == mix, "memes places");
+        const auto wet = [&] (float amount)          // l'effet seul, pendant un son fort puis juste apres
+        {
+            Unit u (id);
+            u.set (mix, 1).set (duck, amount);
+            Buf in = sine (400, 0.5, 2);
+            in.resize (kRate * 4);
+            const auto out = u.run (in);
+            return std::pair { rms (out, 1, 2), rms (out, 2.5, 2.9) };
+        };
+        const auto off = wet (0), on = wet (1);
+        check (db (on.first / off.first) < -20 && std::abs (db (on.second / off.second)) < 0.7, std::string (id) + " : Duck : " + num (db (on.first / off.first)) + " dB pendant le son, " + num (db (on.second / off.second)) + " dB dans le trou");
+        Unit u (id);
+        u.set (mix, 0.5f).set (duck == D::Duck ? (juce::String (id) == kDelay ? (int) D::Feedback : (int) V::Decay) : 0, 1);
+        u.run (sine (400, 0.5, 2));
+        const double ringing = rms (u.run (Buf (4800, 0.0f)), 0, 0.1);
+        u.fx->core->silence = true;                  // Shift + MUTE
+        const auto cut = u.run (Buf (48000 * 12, 0.0f));
+        double jump = 0;
+        for (size_t i = 1; i < cut.size(); ++i) jump = std::max (jump, (double) std::abs (cut[i] - cut[i - 1]));
+        check (ringing > 0.05 && peak (cut, 0.006, 12) == 0 && jump < 0.1, std::string (id) + " : Shift + MUTE : silence en 5 ms, sans claquer, et rien ne revient");
+        check (rms (u.run (sine (400, 0.5, 2)), 1, 2) > 0.3, std::string (id) + " : puis il repart normalement");
+        const auto quiet = u.run (Buf (48000 * 200, 0.0f));
+        check (peak (quiet, 190, 200) < 1e-5, std::string (id) + " : silence en entree : la queue finit");
+    }
+    {
+        // Sur un bus : Mix part de 100 % ; un preset n'y touche pas ; le projet a le dernier mot
+        PluginRack rack;
+        juce::String name;
+        const auto mixOf = [&] (int slot) { return dynamic_cast<fuzzyfx::Effect*> (rack.owned[(size_t) slot]->plugin.get())->knobs[D::Mix]; };
+        const int bus = PluginRack::fxSlot (PluginRack::busChain (0), 0), track = PluginRack::fxSlot (3, 0), last = PluginRack::fxSlot (PluginRack::multiChain (15), 3);
+        const auto verb = file (*fzfx::find (kVerb));
+        rack.load (bus, verb, kRate, 128, name);
+        rack.load (track, verb, kRate, 128, name);
+        rack.load (last, file (*fzfx::find (kDelay)), kRate, 128, name);
+        check (mixOf (bus)->value.load() == 1.0f && mixOf (track)->value.load() == 0.25f && mixOf (last)->value.load() == 0.30f, "Mix au depart : bus 100 %, voie 25 %, Delay 30 %");
+        auto* fx = dynamic_cast<fuzzyfx::Effect*> (rack.owned[(size_t) bus]->plugin.get());
+        fx->applyPreset (2);
+        check (mixOf (bus)->value.load() == 1.0f && ! fx->presetChanged() && mixOf (bus)->home == 1.0f, "un preset ne change pas Mix ; double-clic sur le bus : 100 %");
+        mixOf (bus)->setValue (0.6f);
+        const auto kept = dir.getChildFile ("bus.fzplugin");
+        rack.save (bus, kept);
+        rack.load (bus, kept, kRate, 128, name);
+        check (std::abs (mixOf (bus)->value.load() - 0.6f) < 1e-6f, "projet rouvert : le Mix choisi reste");
+        // Shift + MUTE passe bien par le moteur ; un effet coupe finit de sonner
+        rack.load (track, file (*fzfx::find (kDelay)), kRate, 128, name);
+        rack.setParam (track, D::Hold, 0); rack.setParam (track, D::Feedback, 0.8f); rack.setParam (track, D::Mix, 1);
+        const auto play = [&] (Buf l) { Buf r = l; for (size_t at = 0; at + 128 <= l.size(); at += 128) rack.processChain (3, l.data() + at, r.data() + at, 128); return l; };
+        play (sine (400, 0.5, 1));
+        const double alive = rms (play (Buf (24064, 0.0f)), 0, 0.5);
+        rack.panic();
+        const double dead = rms (play (Buf (48000, 0.0f)), 0.05, 1);
+        check (alive > 0.03 && dead == 0, "tout couper (Shift + MUTE) : les echos aussi");
+    }
+
     std::printf ("\n-- 6. Sur scene : rien ne casse\n");
     std::mt19937 rnd (1);
     std::uniform_real_distribution<float> any (0, 1), noise (-1, 1);
-    for (const char* id : { kComp, kTrans, kFilt })
+    for (const char* id : { kComp, kTrans, kFilt, kDelay, kVerb })
     {
         bool fine = true;
         double most = 0;
@@ -317,16 +535,17 @@ int main (int argc, char** argv)
         bad[5000] = std::numeric_limits<float>::quiet_NaN();
         bad[5127] = std::numeric_limits<float>::infinity();
         const auto out = u.run (bad);
-        check (finite (Buf (out.begin() + 6000, out.end())) && rms (out, 0.2, 0.3) > 0.05, std::string (id) + " : un son casse par un autre plugin : il repart tout de suite");
+        check (finite (Buf (out.begin() + 6000, out.end())) && rms (out, 0.2, 0.3) > 0.05 && peak (out, 0.13, 0.3) < 2, std::string (id) + " : un son casse par un autre plugin : il repart tout de suite");
         const auto silent = u.run (Buf (48000, 0.0f));
-        check (peak (silent, 0.5, 1) < 1e-5, std::string (id) + " : silence en entree, silence en sortie");
+        if (id != kDelay && id != kVerb) check (peak (silent, 0.5, 1) < 1e-5, std::string (id) + " : silence en entree, silence en sortie");
         // tourner un bouton sans craquement : le plus grand saut d'une image a l'autre reste celui du son
         Unit z (id);
         const auto s = sine (100, 0.3, 1);
         const auto turned = z.run (s, 128, [&] (int at) { for (size_t k = 0; k < z.fx->knobs.size(); ++k) if (juce::String (z.fx->knobs[k]->about().id) == "mix" || k == 0) z.fx->knobs[k]->setValue (at / 12800 % 2 ? 0.45f : 0.75f); });
+        const double calm = id == kDelay || id == kVerb ? 0.05 : 0.02;   // (l'effet s'ajoute au son)
         double jump = 0;
         for (size_t i = 1; i < turned.size(); ++i) jump = std::max (jump, (double) std::abs (turned[i] - turned[i - 1]));
-        check (jump < 0.02, std::string (id) + " : un bouton tourne d'un coup ne claque pas (" + num (jump * 1000) + " / 1000)");
+        check (jump < calm, std::string (id) + " : un bouton tourne d'un coup ne claque pas (" + num (jump * 1000) + " / 1000)");
         Unit c (id);
         c.fx->applyPreset (1);
         Buf l (48000 * 10);
@@ -334,6 +553,20 @@ int main (int argc, char** argv)
         const auto t0 = std::chrono::steady_clock::now();
         c.run (l);
         std::printf ("         calcul : %.2f %% d'un coeur ici\n", 100 * std::chrono::duration<double> (std::chrono::steady_clock::now() - t0).count() / 10);
+    }
+    {
+        // Freeze ou Hold, et tout ce qui touche a la taille ou au temps tourne sans arret : le son ne gonfle pas
+        Unit z (kVerb), h (kDelay);
+        z.set (V::Mix, 1).set (V::Decay, 1); h.set (D::Mix, 1).set (D::Mod, 0.5f);
+        const auto tone = sine (220, 0.3, 3);
+        const double was = peak (z.run (tone), 1, 3), hadBeen = peak (h.run (tone), 1, 3);
+        z.set (V::Freeze, 1); h.set (D::Hold, 1);
+        const Buf none (48000 * 30, 0.0f);
+        const double now = peak (z.run (none, 128, [&] (int) { z.set (V::Size, any (rnd)).set (V::Type, any (rnd)); }), 0, 30);
+        const double is = peak (h.run (none, 128, [&] (int) { h.set (D::Time, any (rnd)); h.head.bpm = 60 + 120 * any (rnd); }), 0, 30);
+        z.set (V::Freeze, 0);
+        const double shaken = peak (z.run (sine (220, 0.3, 20), 128, [&] (int) { z.set (V::Size, any (rnd)).set (V::Type, any (rnd)); }), 0, 20);
+        check (now < 2 * was && is < 1.5 * hadBeen && shaken < 2 * was, "Freeze, Hold, puis Size et Time tournes sans arret : jamais plus fort (" + num (now / was) + ", " + num (is / hadBeen) + ", " + num (shaken / was) + ")");
     }
     {
         Unit u (kFilt);                              // changer de type en jouant
@@ -354,7 +587,7 @@ int main (int argc, char** argv)
 
     std::printf ("\n-- 7. Les fenetres\n");
     const juce::File shots = argc > 1 ? juce::File (argv[1]) : juce::File();
-    for (const char* id : { kComp, kTrans, kFilt })
+    for (const char* id : { kComp, kTrans, kFilt, kDelay, kVerb })
     {
         Unit u (id);
         u.fx->applyPreset (1);
@@ -370,8 +603,9 @@ int main (int argc, char** argv)
         ed->timerCallback();
         save (juce::String (id).replace (".", "-") + "-playing");
         // glisser : 300 points = toute la course ; Shift : cinq fois plus fin
-        auto& dial = *ed->dials[0];
-        auto& knob = *u.fx->knobs[0];
+        const size_t first = id == kDelay ? 1 : 0;   // (Time est a crans)
+        auto& dial = *ed->dials[first];
+        auto& knob = *u.fx->knobs[first];
         knob.setValue (0.5f);
         auto src = juce::Desktop::getInstance().getMainMouseSource();
         const auto ev = [&] (float y, bool shift) { const juce::Time now; return juce::MouseEvent (src, { 40, y }, juce::ModifierKeys (juce::ModifierKeys::leftButtonModifier | (shift ? juce::ModifierKeys::shiftModifier : 0)), 0, {}, {}, {}, {}, &dial, &dial, now, { 40, 100 }, now, 1, true); };
@@ -408,6 +642,21 @@ int main (int argc, char** argv)
         rate.mouseDown (ev (200));
         for (int y = 199; y >= 157; --y) rate.mouseDrag (ev ((float) y));
         check (u.fx->knobs[F::LfoRate]->getCurrentValueAsText() == "1/8", "LFO Rate, 43 points un par un : un cran");
+        Unit y (kDelay);
+        std::unique_ptr<juce::AudioProcessorEditor> ye (y.fx->createEditor());
+        auto* yd = dynamic_cast<fuzzyfx::Editor*> (ye.get());
+        yd->choices[0]->click();
+        const auto mode = y.fx->knobs[D::Mode]->getCurrentValueAsText();
+        yd->choices[2]->click();
+        check (yd->dials.size() == 8 && mode == "Stereo" && y.fx->knobs[D::Hold]->getCurrentValueAsText() == "On" && yd->dials[D::Feedback]->instead == "Hold" && yd->choices[2]->on, "Delay : boutons Stereo et Hold");
+        yd->choices[2]->click();
+        check (yd->dials[D::Feedback]->instead.isEmpty() && ! yd->choices[2]->on, "Hold s'eteint");
+        Unit x (kVerb);
+        std::unique_ptr<juce::AudioProcessorEditor> xe (x.fx->createEditor());
+        auto* xd = dynamic_cast<fuzzyfx::Editor*> (xe.get());
+        xd->choices[2]->click();
+        xd->choices[3]->click();
+        check (xd->dials.size() == 8 && x.fx->knobs[V::Type]->getCurrentValueAsText() == "Plate" && xd->choices[2]->on && ! xd->choices[1]->on && xd->dials[V::Decay]->instead == "Freeze", "Reverb : boutons Plate et Freeze");
         Unit t (kTrans);
         std::unique_ptr<juce::AudioProcessorEditor> te (t.fx->createEditor());
         dynamic_cast<fuzzyfx::Editor*> (te.get())->choices[0]->click();

@@ -58,6 +58,7 @@ struct PluginSlot
     SlotPlayHead head;                                // P2 (avant le plugin : detruite apres lui)
     std::unique_ptr<juce::AudioPluginInstance> plugin;
     RemotePlugin* remote = nullptr;                  // P3b : le meme, s'il tourne dans son processus
+    fuzzyfx::Effect* own = nullptr;                  // FX2 : le meme, si c'est un effet maison
     juce::File copyTo;                               // P3e : copie automatique demandee (vide : aucune)
     bool windowSeen = false;                         // P3e : sa fenetre etait ouverte au dernier tour
     double windowAt = 0;                             // W1 : derniere fois qu'elle a servi (-1 : detruite, l'assistant va le faire)
@@ -164,6 +165,9 @@ public:
         // Disposition des sorties : celle du plugin (ne pas la forcer : certains, comme Waldorf
         // Attack / PPG, ecrivent dans toutes leurs sorties et plantent s'il en manque)
         made->plugin->prepareToPlay (sampleRate, maxBlock);
+        made->own = dynamic_cast<fuzzyfx::Effect*> (made->plugin.get());
+        if (made->own != nullptr && slot >= fxSlot (kBusChainBase, 0))   // FX2 : avant l'etat du projet, qui a le dernier mot
+            made->own->placedOnBus();
         if (auto* st = xml->getChildByName ("STATE"))
         {
             juce::MemoryBlock state;
@@ -836,6 +840,9 @@ public:
     void panic()
     {
         tailLeft.fill (0);                            // V6u : les queues des effets coupes s'arretent aussi
+        for (int i = kSounds; i < kSlots; ++i)        // FX2 : et les echos, la reverb des effets maison (Hold, Freeze compris)
+            if (PluginSlot* s = get (i); s != nullptr && s->own != nullptr)
+                s->own->core->silence.store (true, std::memory_order_relaxed);
         for (int i = 0; i < 256; ++i)
             if (cut (i))
                 if (PluginSlot* s = get (i))
