@@ -44,6 +44,7 @@
 #include "disk_stream.h"          // D1 : longs fichiers lus depuis le disque
 #include "wav_convert.h"           // D3 : compresse -> WAV
 #include "export_normalize.h"      // NOR1 : normaliser un export
+#include "sound_edit.h"            // ED1 : normaliser et fondus d'un pad
 #include "midi_bridge.h"
 #include "fuzzy/instrument_format.h"   // SFZ / Decent Sampler (29/11) ; libs/fuzzy-core (O1)
 #include "plugin_host.h"
@@ -2139,6 +2140,7 @@ struct Requests
     std::optional<std::pair<bool, int>> disk;            // D1 : longs fichiers depuis le disque, seuil en Mo
     struct Convert { int id = 0; juce::String from, to; int bits = 24; juce::String comment; };   // D3 (id 0 : arreter)
     std::optional<Convert> convert;
+    std::optional<SoundRenderer::Ask> render;            // ED1 (id 0 : arreter)
     std::vector<ClipRequest> clipLoads;                  // V6a : charger un bloc ("" = liberer)
     std::vector<std::pair<int, int>> peaks;              // forme d'onde demandee (groupe, son)
     std::vector<std::pair<int, int>> pluginEdits;        // fenetre du plugin (groupe, son)
@@ -2295,6 +2297,18 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.convert = Requests::Convert { num (0), str (1), str (2), num (3), str (4) };
+            return;
+        }
+        if (address == "/fuzzy/proto/sound/render")   // ED1 : numero (0 = arreter), fichier, WAV, normaliser, zone (s), fondus (s), commentaire
+        {
+            const auto sec = [&m] (int i) { return i < m.size() && m[i].isFloat32() ? (double) m[i].getFloat32() : 0.0; };
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.render = SoundRenderer::Ask { num (0), {}, {}, { num (3) != 0, sec (4), sec (5), sec (6), sec (7) }, str (8) };
+            if (num (0) > 0)
+            {
+                requests.render->from = juce::File (str (1));
+                requests.render->to = juce::File (str (2));
+            }
             return;
         }
         if (address == "/fuzzy/proto/mute")           // Mute general : allume, instruments MIDI externes aussi
@@ -2857,6 +2871,8 @@ int main (int argc, char* argv[])
     juce::String diskSaid = "0 0 0  ";                 // D1
     WavConverter converter;                            // D3
     juce::uint32 convertSaid = 0;
+    SoundRenderer renderer;                            // ED1
+    juce::uint32 renderSaid = 0;
     // D2 : un sample de pad, en memoire ou depuis le disque (long fichier en mode Audio ou Audio SP, WAV ou AIFF, pas a l'envers)
     bank.disk = &clips.disk;
     const auto loadPad = [&] (const SampleRequest& r, bool inMemory = false)
@@ -2905,6 +2921,7 @@ int main (int argc, char* argv[])
         std::vector<std::pair<int, int>> waveReqs;       // S2b
         std::optional<std::pair<bool, int>> diskReq;     // D1
         std::optional<Requests::Convert> convertReq;     // D3
+        std::optional<SoundRenderer::Ask> renderReq;     // ED1
         std::vector<std::pair<int, int>> peakReqs, pluginEdits;
         std::vector<SampleRequest> pluginSaves;
         std::vector<std::array<int, 5>> paramGets;       // V6z
@@ -2931,6 +2948,7 @@ int main (int argc, char* argv[])
             waveReqs.swap (requests.waves);
             diskReq.swap (requests.disk);
             convertReq.swap (requests.convert);
+            renderReq.swap (requests.render);
             peakReqs.swap (requests.peaks);
             pluginEdits.swap (requests.pluginEdits);
             pluginSaves.swap (requests.pluginSaves);
@@ -3365,6 +3383,25 @@ int main (int argc, char* argv[])
             told.addInt32 (s.state);
             told.addFloat32 (s.progress);
             told.addFloat32 (s.peak);
+            told.addString (s.error);
+            sendUi (told);
+        }
+        if (renderReq)                                   // ED1
+        {
+            if (renderReq->id > 0)
+                renderer.start (std::move (*renderReq));
+            else
+                renderer.stop();
+            renderSaid = 0;
+        }
+        if (const auto s = renderer.status(); s.state != SoundRenderer::idle && juce::Time::getMillisecondCounter() - renderSaid > (s.state == SoundRenderer::working ? 100u : 400u))
+        {
+            renderSaid = juce::Time::getMillisecondCounter();
+            juce::OSCMessage told ("/fuzzy/proto/sound/render");   // numero, etat (1 en cours, 2 fini, 3 rate), avancement, gain, erreur
+            told.addInt32 (s.id);
+            told.addInt32 (s.state);
+            told.addFloat32 (s.progress);
+            told.addFloat32 (s.gain);
             told.addString (s.error);
             sendUi (told);
         }

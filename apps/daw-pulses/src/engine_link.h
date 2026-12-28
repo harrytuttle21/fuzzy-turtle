@@ -3,6 +3,8 @@
 // port 57390 pour lui envoyer les notes, port 57391 pour recevoir son etat.
 // Licence : GPLv3.
 #pragma once
+#include "session.h"
+
 #include <QHash>
 #include <QObject>
 #include <QProcess>
@@ -103,6 +105,8 @@ public:
     void stopClips() const;
     void setClipLoop (double from, double to) const;   // lot 3 : boucle du Multi seul (s) ; to <= from : aucune
     // Boucle d'un son (debut et fin en fractions du fichier) ; forme d'onde pour l'editeur
+    // ED1 : un WAV avec gain et fondus, fait a partir de from (id 0 : arreter) ; secondes dans le sens du fichier
+    void renderSound (int id, const session::SoundEdit& edit = {}, const QString& to = {}, const QString& comment = {}) const;
     void setLoop (int group, int sound, bool on, float start, float end) const;
     void requestPeaks (int group, int sound) const;
     void requestClipWave (int slot, int first) const;   // S2b
@@ -178,6 +182,7 @@ signals:
     // V6a : bloc charge — emplacement, fichier, duree (s), erreur, 256 crêtes
     void clipWave (int slot, const QString& file, int first, int total, const QByteArray& peaks);   // S2b : un morceau de l'onde detaillee
     void diskChanged();                              // D1
+    void soundRendered (int id, int stage, double progress, double gain, const QString& error);   // ED1 : 1 en cours, 2 fini, 3 rate
     void converting (int id, int stage, double progress, double peak, const QString& error);   // D3 : 1 en cours, 2 fini, 3 rate
     void clipLoaded (int slot, const QString& file, double seconds, const QString& error, const QVector<float>& peaks);
     void midiStateChanged();

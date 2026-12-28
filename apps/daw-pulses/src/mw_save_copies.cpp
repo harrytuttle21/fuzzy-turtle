@@ -102,6 +102,9 @@ MainWindow::SampleCopies MainWindow::copiesFor (const QString& folder, const QSt
         }
         else if (! plugins::isPluginSound (sample))
             add (sample);
+    for (size_t i = 0; i < state.samples.size(); ++i)   // ED1 : l'original aussi, pour pouvoir refaire le son sur l'autre ordinateur
+        if (state.edited (i) && QFileInfo (state.soundEdit[i].original).isFile())
+            add (state.soundEdit[i].original);
     for (const auto& track : state.multi)
         for (const auto& clip : track.clips)
             add (clip.file);
@@ -183,6 +186,11 @@ void MainWindow::useCopies (const SampleCopies& copies, bool back)
     for (QString& sample : state.samples)
         if (! session::isInstrumentPath (sample) && ! plugins::isPluginSound (sample))
             change (sample);
+    for (auto& e : state.soundEdit)                  // ED1
+    {
+        change (e.original);
+        change (e.file);
+    }
     const bool playing = transport->playing();
     for (auto& track : state.multi)
         for (auto& clip : track.clips)

@@ -82,7 +82,7 @@ QString MainWindow::drumsKitFolder (int g) const
     QHash<QString, int> count;
     QString best;
     for (int p = 1; p <= 16; ++p)
-        if (const QString s = state.samples[(size_t) state.index (g, p)]; ! s.isEmpty() && ! session::isInstrumentPath (s))
+        if (const QString s = state.sourceFile ((size_t) state.index (g, p)); ! s.isEmpty() && ! session::isInstrumentPath (s))
         {
             const QString dir = QFileInfo (s).absolutePath();
             if (++count[dir] > count.value (best, 0) || best.isEmpty())
@@ -147,7 +147,7 @@ void MainWindow::drumsRolesChanged()
         QStringList roles = read;
         if (ordered && read.size() == 16)            // Drums 3 : ancien projet, sons dans l'ordre d'avant : le role suit le son
             for (int p = 1; p <= 16; ++p)
-                if (const int at = (int) files.indexOf (state.samples[(size_t) state.index (g, p)]); at >= 0)
+                if (const int at = (int) files.indexOf (state.sourceFile ((size_t) state.index (g, p))); at >= 0)
                     roles[p - 1] = read[at];
         if (state.groupPads[(size_t) g].roleNames != roles)
         {

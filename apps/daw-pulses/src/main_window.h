@@ -523,6 +523,7 @@ private:
         session::SoundArp arp;                       // V6s : arpege du son (suit le son)
         QString params;                              // V6z1 : liens PARAMS (suivent le son)
         int moves = 0, keepBelow = 0;                // T1 : Transpose Notes (suivent le son)
+        session::SoundEdit edit;                     // ED1 : son d'origine et reglages (suivent le son)
     };
     void remapSoundRefs (int from, int to, bool swap);   // deplacer / echanger : les liens des autres suivent
     SoundCopy takeSound (int group, int pad) const;
@@ -745,7 +746,7 @@ private:
         QLabel* sample = nullptr;
         QPushButton* removeSample = nullptr;
         QComboBox* mode = nullptr;
-        QPushButton* editLoop = nullptr;
+        QPushButton* editSound = nullptr;
         QSpinBox* release = nullptr;
         std::array<QSlider*, 4> sliders {};          // Volume, Pan, Pitch, Cutoff
         std::array<QLabel*, 4> values {};
@@ -1364,7 +1365,7 @@ private:
     void paintModeLeft (fuzzy::control::Canvas& c, const QColor& acc) const;
     void paintModeRight (fuzzy::control::Canvas& c, const QColor& acc) const;
     QDialog* openLoopDialog = nullptr;
-    QSpinBox* polyBox = nullptr;                     // onglet Sound : polyphonie               // fenetre Edit Loop ouverte (SAMPLING la ferme)
+    QSpinBox* polyBox = nullptr;                     // onglet Sound : polyphonie               // openLoopDialog : fenetre Edit Sound ouverte (SAMPLING la ferme)
     class ChordField* trackerChord = nullptr;        // K1 : « Chord: Dm », Tracker et Piano Roll
     class ChordField* rollChord = nullptr;
     QString maschineChord (const seq::Pattern& p) const;   // K1 : page TRACKER : l'accord de la ligne en cours
@@ -1764,7 +1765,11 @@ private:
     std::array<QString, session::kGroups * 16> sentSamples;
     std::array<bool, session::kGroups * 16> sentSyncOff {};   // P2
     std::array<QString, session::kGroups * 16> sentLoops;   // « mode;debut;fin » deja envoye
-    void editLoop (int pad);
+    void editSound (int pad);                        // ED1 (mw_sound_edit.cpp), avant : editLoop
+    QString keepRendered (const QString& rendered, const QString& original);   // le WAV d'essai va dans le dossier du projet ("" : rate)
+    static bool sameContent (const QString& a, const QString& b);
+    bool soundEditPlace (QWidget* parent);           // projet jamais enregistre : le demander d'abord
+    std::unique_ptr<QTemporaryDir> soundEditTrials;  // les WAV d'essai de la derniere fenetre
     void openGenerate();                             // remplissage aleatoire du son choisi
     void openHumanize();                             // V6y2 : HUMANIZE (fenetre, puis humanizeVelocity)
     int humanizeVelocity (int amount, int timing = 0);   // V6y2 : velocite +- amount ; E2c : decalage +- timing (1/24 de ligne) ; renvoie le nombre de notes

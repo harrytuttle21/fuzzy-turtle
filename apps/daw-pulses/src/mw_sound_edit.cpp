@@ -1,0 +1,117 @@
+// Fuzzy DAW Pulses — ED1 (28/12, choix 1a 3a) : Edit Sound : Start, End, mode de jeu, Normalize, Fade In et Fade Out d'un pad. Le son
+// modifie est un nouveau WAV dans le dossier « samples » du projet, toujours fait a partir de l'original, qui n'est jamais touche ;
+// l'original et les reglages sont gardes avec le son (session::SoundEdit). Cmd+Z revient au son d'avant. Licence : GPLv3.
+#include "main_window_local.h"
+
+void MainWindow::editSound (int pad)
+{
+    const int g = state.group;
+    const size_t i = (size_t) session::State::index (g, pad);
+    soundEditTrials = std::make_unique<QTemporaryDir>();   // les essais d'avant s'en vont : plus aucun pad ne les joue
+    LoopDialog dialog (*engine, state, g, pad, padName (g, pad), groupColor (g), this);
+    dialog.setObjectName ("editSound");
+    dialog.trialFile = [this, count = 0] () mutable
+    {
+        if (! soundEditTrials->isValid())
+            return QString();
+        QFile::remove (soundEditTrials->filePath (QString ("trial-%1.wav").arg (count - 2)));   // deux de garde : le moteur lit peut-etre le dernier
+        return soundEditTrials->filePath (QString ("trial-%1.wav").arg (++count));
+    };
+    dialog.beforeKeep = [this, &dialog] { return soundEditPlace (&dialog); };
+    openLoopDialog = &dialog;                        // SAMPLING (Maschine) la ferme
+    const bool ok = dialog.exec() == QDialog::Accepted;
+    openLoopDialog = nullptr;
+    engine->renderSound (0);
+    const bool sound = ok && dialog.soundChanged();
+    const bool zone = ok && state.samples[i] == dialog.openedSample()
+        && (dialog.modeBefore() != state.playMode[i] || dialog.startBefore() != state.loopStart[i] || dialog.endBefore() != state.loopEnd[i]);
+    if (sound || zone)
+    {
+        SoundCopy before = takeSound (g, pad);
+        before.mode = dialog.modeBefore();
+        before.loopStart = dialog.startBefore();
+        before.loopEnd = dialog.endBefore();
+        bool kept = true;
+        if (sound)
+        {
+            session::SoundEdit edit = dialog.edit();
+            const QString file = edit.neutral() ? edit.original : keepRendered (dialog.editedFile(), edit.original);
+            kept = ! file.isEmpty();
+            if (kept)
+            {
+                edit.file = file;
+                state.samples[i] = file;
+                state.soundEdit[i] = edit.neutral() ? session::SoundEdit {} : edit;
+            }
+            sentSamples[i] = "?";                    // le moteur jouait l'essai (ou : il reprend le son d'avant)
+        }
+        if (kept || zone)
+        {
+            UndoStep step;
+            step.label = tr ("Edit sound");
+            step.sounds.push_back ({ (int) i, before });
+            std::lock_guard<std::mutex> lk (undoLock);
+            undoStack.push_back (std::move (step));
+            if (undoStack.size() > 100)
+                undoStack.erase (undoStack.begin());
+            redoStack.clear();
+        }
+    }
+    // Ce que la fenetre a envoye au moteur est maintenant la reference
+    sentLoops[i] = QString ("%1;%2;%3").arg (state.playMode[i] == session::State::Loop || state.playMode[i] == session::State::LoopSP)
+                       .arg (state.loopStart[i].load()).arg (state.loopEnd[i].load());
+    syncSamples();
+    refreshAll();
+}
+
+// Le WAV va dans le dossier du projet, qui doit exister : comme Convert to WAV
+bool MainWindow::soundEditPlace (QWidget* parent)
+{
+    if (! project.file.isEmpty())
+        return true;
+    return QMessageBox::question (parent, tr ("Edit Sound"), tr ("The edited sound goes into the project folder.\nSave the project first?"),
+                                  QMessageBox::Save | QMessageBox::Cancel, QMessageBox::Save) == QMessageBox::Save
+        && saveProjectAs() && ! project.file.isEmpty();
+}
+
+// « Kick.wav » -> « Kick_edit.wav ». Le meme rendu deja la (memes reglages, meme original) sert encore ; un autre : un numero, car
+// Cmd+Z et le projet enregistre peuvent encore avoir besoin du premier
+QString MainWindow::keepRendered (const QString& rendered, const QString& original)
+{
+    const QString folder = QFileInfo (project.file).absolutePath() + "/samples";
+    QDir().mkpath (folder);
+    QString base = QFileInfo (original).completeBaseName();
+    if (! base.endsWith ("_edit"))
+        base += "_edit";
+    const QFileInfo made (rendered);
+    if (made.size() == 0)
+    {
+        QMessageBox::warning (this, tr ("Edit Sound"), tr ("The edited sound could not be written. The pad keeps its sound."));
+        return {};
+    }
+    for (const QFileInfo& f : QDir (folder).entryInfoList ({ "*.wav" }, QDir::Files, QDir::Name))
+        if (f.fileName().startsWith (base) && f.size() == made.size() && sameContent (f.filePath(), rendered))
+            return f.filePath();
+    SampleCopies copies;
+    copies.files.append ({ rendered, freeWavName (folder, base + ".wav", {}), made.size(), false });
+    copies.bytes = made.size();
+    QStringList failed;
+    if (! runCopies (copies, failed) || copies.files.isEmpty())
+    {
+        QMessageBox::warning (this, tr ("Edit Sound"), tr ("The edited sound could not be written. The pad keeps its sound.") + "\n" + failed.join ("\n"));
+        return {};
+    }
+    return copies.files.first().to;
+}
+
+// Octet par octet : deux fondus de fermeture peuvent ne differer qu'au milieu d'un long fichier
+bool MainWindow::sameContent (const QString& a, const QString& b)
+{
+    QFile x (a), y (b);
+    if (! x.open (QIODevice::ReadOnly) || ! y.open (QIODevice::ReadOnly) || x.size() != y.size())
+        return false;
+    while (! x.atEnd())
+        if (const QByteArray part = x.read (1 << 20); part.isEmpty() || part != y.read (1 << 20))
+            return false;
+    return true;
+}

@@ -1058,8 +1058,8 @@ void MainWindow::connectPadsAndKeys()
         connect (renameAction, &QAction::triggered, this, [this, g, pad] { renameSound (g, pad); });
         auto* colorMenu = menu.addMenu (many ? tr ("Pad Color (%1 pads)").arg (targets.size()) : tr ("Pad Color"));   // V6y13
         fillColorMenu (colorMenu, targets);
-        auto* editLoopAction = menu.addAction (tr ("Edit Loop..."));
-        editLoopAction->setEnabled (! state.samples[i].isEmpty() && ! many);
+        auto* editSoundAction = menu.addAction (tr ("Edit Sound..."));
+        editSoundAction->setEnabled (! state.samples[i].isEmpty() && ! many);
         menu.addSeparator();
         auto* load = menu.addAction (tr ("Load Sample..."));
         load->setEnabled (! many);
@@ -1145,8 +1145,8 @@ void MainWindow::connectPadsAndKeys()
             refreshAll();
             refreshSpLoops();                        // plus en Loop SP : sa boucle s'arrete
         }
-        else if (chosen == editLoopAction)
-            editLoop (pad);
+        else if (chosen == editSoundAction)
+            editSound (pad);
         else if (chosen == load)
             loadSampleDialog (pad);
         else if (chosen == loadPlugin)

@@ -544,6 +544,14 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 sd["keep_below"] = state.soundKeepBelow[i];
             else
                 sd.remove ("keep_below");
+            if (state.edited (i))                         // ED1 : « sample » : l'original, « file » : le WAV modifie (chemins relatifs : mapPaths)
+            {
+                const session::SoundEdit& e = state.soundEdit[i];
+                sd["edit"] = QJsonObject { { "sample", e.original }, { "file", e.file }, { "normalize", e.normalize }, { "from", e.from },
+                                           { "to", e.to }, { "fade_in", e.fadeIn }, { "fade_out", e.fadeOut } };
+            }
+            else
+                sd.remove ("edit");
             // Sons lies et coupures : "B-03" = groupe B, son 3 (meme format pour le pilote)
             for (const bool cuts : { false, true })
             {
@@ -907,6 +915,13 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             state.soundPoly[i] = std::clamp (sd["polyphony"].toInt (4), 1, 16);
             state.soundMoves[i] = ! sd["transpose"].isBool() ? 0 : sd["transpose"].toBool() ? 1 : 2;   // T1
             state.soundKeepBelow[i] = std::clamp (sd["keep_below"].toInt (0), 0, 126);
+            state.soundEdit[i] = {};
+            if (const QJsonObject e = sd["edit"].toObject(); ! e.isEmpty())   // ED1
+            {
+                const auto secs = [&e] (const char* what) { return std::clamp (e[what].toDouble(), 0.0, 36000.0); };
+                state.soundEdit[i] = { e["sample"].toString(), e["file"].toString(), e["normalize"].toBool(),
+                                       secs ("from"), secs ("to"), secs ("fade_in"), secs ("fade_out") };
+            }
             for (const bool cuts : { false, true })      // sons lies et coupures ("B-03")
             {
                 auto& m = (cuts ? state.cutMask : state.linkMask)[i];

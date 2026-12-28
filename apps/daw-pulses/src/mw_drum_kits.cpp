@@ -142,7 +142,7 @@ QString MainWindow::exportKitTo (const QString& base, const QString& name, QStri
             continue;
         }
         const SoundCopy s = takeSound (g, p);
-        QString title = kitName (s.label.isEmpty() ? QFileInfo (sample).completeBaseName() : s.label);
+        QString title = kitName (s.label.isEmpty() ? QFileInfo (state.sourceFile (i)).completeBaseName() : s.label);   // ED1 : sans « _edit »
         title.remove (number);                       // « 03 Closed HH » d'un autre kit : le numero du pad le remplace
         const QString to = QString ("%1%2.%3").arg (p, 2, 10, QChar ('0')).arg (title.isEmpty() ? QString() : " " + title, QFileInfo (sample).suffix());
         sounds.push_back ({ p, sample, to });
@@ -244,7 +244,7 @@ void MainWindow::deleteKit()
     QStringList users;                               // groupes du projet ouvert qui jouent ses sons
     for (int g = 0; g < kGroups; ++g)
         for (int p = 1; p <= 16; ++p)
-            if (state.samples[(size_t) state.index (g, p)].startsWith (kits[at] + "/"))
+            if (state.sourceFile ((size_t) state.index (g, p)).startsWith (kits[at] + "/"))
             {
                 users << groupName (g);
                 break;

@@ -105,7 +105,7 @@ QString MainWindow::padName (int group, int sound) const
     const QString& label = state.soundLabel[(size_t) (group * 16 + sound - 1)];
     if (! label.isEmpty())                            // V6r : nom donne au son
         return label;
-    const QString& path = state.samples[(size_t) (group * 16 + sound - 1)];
+    const QString& path = state.sourceFile ((size_t) (group * 16 + sound - 1));   // ED1 : « Kick », pas « Kick_edit »
     if (plugins::isPluginSound (path))                // plugin VST3 / AU
     {
         const QString name = plugins::nameOf (path);
@@ -552,19 +552,6 @@ void MainWindow::movePads (int g, const std::array<int, 16>& to)
             t.pattern = moved (t.pattern);
 }
 
-void MainWindow::editLoop (int pad)
-{
-    LoopDialog dialog (*engine, state, state.group, pad, padName (state.group, pad), groupColor (state.group), this);
-    openLoopDialog = &dialog;                        // SAMPLING (Maschine) la ferme
-    dialog.exec();
-    openLoopDialog = nullptr;
-    // Ce que la fenetre a envoye au moteur est maintenant la reference
-    const size_t i = (size_t) session::State::index (state.group, pad);
-    sentLoops[i] = QString ("%1;%2;%3").arg (state.playMode[i] == session::State::Loop || state.playMode[i] == session::State::LoopSP)
-                       .arg (state.loopStart[i].load()).arg (state.loopEnd[i].load());
-    refreshAll();
-}
-
 QWidget* MainWindow::buildSoundTab()
 {
     auto* panel = new QFrame;
@@ -645,7 +632,7 @@ QWidget* MainWindow::buildSoundTab()
         refreshAll();
         refreshSpLoops();
     });
-    soundUi.editLoop = button (tr ("Edit Loop..."), tr ("Loop start and end, on the waveform"));
+    soundUi.editSound = button (tr ("Edit Sound..."), tr ("Start and end, normalize, fade in and fade out, on the waveform"));
     reverseBox = new QCheckBox (tr ("Reverse"));
     reverseBox->setFocusPolicy (Qt::NoFocus);
     reverseBox->setToolTip (tr ("Play the sample backwards"));
@@ -654,7 +641,7 @@ QWidget* MainWindow::buildSoundTab()
         state.soundReverse[(size_t) state.index (state.group, state.sound)] = on;
         syncSamples();
     });
-    connect (soundUi.editLoop, &QPushButton::clicked, this, [this] { editLoop (state.sound); });
+    connect (soundUi.editSound, &QPushButton::clicked, this, [this] { editSound (state.sound); });
     soundUi.release = new QSpinBox;
     soundUi.release->setRange (5, 5000);
     soundUi.release->setSuffix (" ms");
@@ -667,7 +654,7 @@ QWidget* MainWindow::buildSoundTab()
     connect (soundUi.release, &QSpinBox::editingFinished, soundUi.release, [this] { soundUi.release->clearFocus(); });
     auto* play = new QHBoxLayout;
     play->addWidget (soundUi.mode);
-    play->addWidget (soundUi.editLoop);
+    play->addWidget (soundUi.editSound);
     play->addWidget (reverseBox);
     play->addSpacing (10);
     play->addWidget (label (tr ("Release")));
@@ -749,13 +736,13 @@ void MainWindow::refreshSoundPanel()
     }
     const QString path = state.samples[i];
     soundUi.sample->setText (path.isEmpty() ? tr ("no sample") : QFileInfo (path).fileName());
-    soundUi.sample->setToolTip (path);
+    soundUi.sample->setToolTip (state.edited (i) ? path + "\n" + tr ("Edited from %1").arg (state.soundEdit[i].original) : path);   // ED1
     soundUi.removeSample->setEnabled (! path.isEmpty());
     {
         const QSignalBlocker b (soundUi.mode);
         soundUi.mode->setCurrentIndex (state.playMode[i]);
     }
-    soundUi.editLoop->setEnabled (! path.isEmpty());
+    soundUi.editSound->setEnabled (! path.isEmpty());
     {
         const QSignalBlocker b (reverseBox);
         reverseBox->setChecked (state.soundReverse[i]);
@@ -1035,6 +1022,8 @@ MainWindow::SoundCopy MainWindow::takeSound (int g, int p) const
     s.params = state.soundParams[i];                 // V6z1 : liens PARAMS (suivent le son)
     s.moves = state.soundMoves[i];                   // T1
     s.keepBelow = state.soundKeepBelow[i];
+    if (state.edited (i))                            // ED1
+        s.edit = state.soundEdit[i];
     return s;
 }
 
@@ -1068,6 +1057,7 @@ void MainWindow::putSound (int g, int p, const SoundCopy& s)
     state.soundParams[i] = s.params;                 // V6z1
     state.soundMoves[i] = s.moves;                   // T1
     state.soundKeepBelow[i] = s.keepBelow;
+    state.soundEdit[i] = s.edit;                     // ED1
     noteRepeat->setArp ((int) i, s.arp);
 }
 
@@ -1977,7 +1967,7 @@ void MainWindow::importGroupFrom (const QString& path, const QJsonObject& doc)
     toast (QString ("GROUP %1 imported").arg (groupName (g)));
 }
 
-// Editeur de sample (Edit Loop) ouvert : le curseur de lecture suit les frappes de son son
+// Editeur de sample (Edit Sound) ouvert : le curseur de lecture suit les frappes de son son
 void MainWindow::loopDialogPad (int pad, bool down)
 {
     auto* d = qobject_cast<LoopDialog*> (openLoopDialog);

@@ -118,7 +118,9 @@ void MainWindow::resetSound (int g, int pad)
         return;
     rememberSounds ({ { g, pad } }, {}, tr ("Reset sound"));
     const size_t i = (size_t) state.index (g, pad);
-    const QString file = state.samples[i];
+    if (state.edited (i) && QFileInfo (state.soundEdit[i].original).isFile())   // ED1 : Start et End repartent de zero : les fondus aussi
+        state.samples[i] = QString (state.soundEdit[i].original);
+    const QString file = state.sourceFile (i);
     const bool instrument = plugins::isPluginSound (file) || session::isInstrumentPath (file);
     QString kit;
     const QJsonObject o = ! file.isEmpty() && ! instrument ? kitSound (file, kit) : QJsonObject();

@@ -586,15 +586,21 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
         mixerPressed();
     else if (name == "variation")                    // nouveau tirage ; Shift = la fenetre Generate
         shift ? openGenerate() : quickVariation();
-    else if (name == "sampling")                     // mode du son ; Shift = Edit Loop
+    else if (name == "sampling")                     // mode du son ; Shift = Edit Sound
     {
-        if (openLoopDialog)                          // fenetre Edit Loop ouverte : SAMPLING la ferme (reglages gardes)
+        if (openLoopDialog)                          // fenetre Edit Sound ouverte : SAMPLING la ferme (reglages gardes)
         {
-            openLoopDialog->accept();
-            toast ("EDIT LOOP closed");
+            auto* d = qobject_cast<LoopDialog*> (openLoopDialog);
+            if (d && d->needsProject() && project.file.isEmpty())   // ED1 : aucune question ne s'ouvre depuis la Maschine
+                toast ("SAVE THE PROJECT FIRST");
+            else
+            {
+                openLoopDialog->accept();
+                toast (openLoopDialog->isVisible() ? "EDIT SOUND: WAIT" : "EDIT SOUND closed");
+            }
         }
         else
-            shift ? editLoop (state.sound) : cyclePlayMode();
+            shift ? editSound (state.sound) : cyclePlayMode();
     }
     else if (name == "nav_left" || name == "nav_right")   // case du pattern : ligne (Shift = piste)
     {

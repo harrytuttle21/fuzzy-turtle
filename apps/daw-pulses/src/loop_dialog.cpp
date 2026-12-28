@@ -1,20 +1,25 @@
 // Fuzzy John DAW Pulses — reglage One-shot / Gate / Loop d'un son. Licence : GPLv3.
 #include "loop_dialog.h"
+#include "track_header.h"
 
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QDialogButtonBox>
+#include <QFileInfo>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
 #include <QRadioButton>
+#include <QSpinBox>
 #include <QVBoxLayout>
 #include <QDateTime>
 #include <QTimer>
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 namespace {
 constexpr double kMargin = 10;                       // marge gauche / droite de la forme d'onde
@@ -42,6 +47,30 @@ void WaveView::setLoop (float s, float e, bool on)
     end = e;
     active = on;
     update();
+}
+
+void WaveView::setFades (float in, float out, bool on)
+{
+    fadeIn = in;
+    fadeOut = out;
+    fades = on;
+    update();
+}
+
+QRectF WaveView::fadeBox() const
+{
+    return QRectF (QPointF (xOf (start), 14), QPointF (xOf (end), height() - 18));
+}
+
+int WaveView::fadeAt (const QPointF& p) const
+{
+    if (! fades || fadeBox().width() < 24)
+        return 0;
+    const double w = width() - 2 * kMargin;
+    for (int side = 0; side < 2; ++side)
+        if (audio::fadeHandle (fadeBox(), fadeIn * w, fadeOut * w, side).adjusted (-2, -1, 2, 3).contains (p))
+            return 3 + side;
+    return 0;
 }
 
 double WaveView::xOf (float f) const
@@ -80,6 +109,12 @@ void WaveView::paintEvent (QPaintEvent*)
         g.fillRect (QRectF (x, mid - peaks[i] * half, std::max (1.0, w - 0.5), std::max (1.0, 2 * peaks[i] * half)),
                     inside ? color : QColor (110, 110, 120));
     }
+    if (fades)                                       // ED1 : les memes que dans Multi Audio
+    {
+        const double full = width() - 2 * kMargin;
+        audio::paintFades (g, fadeBox(), fadeIn * full, fadeOut * full);
+        audio::paintFadeHandles (g, fadeBox(), fadeIn * full, fadeOut * full);
+    }
     if (playhead >= 0)                               // curseur de lecture
     {
         const double x = xOf (playhead);
@@ -106,6 +141,8 @@ void WaveView::mousePressEvent (QMouseEvent* e)
 {
     // La poignee la plus proche du clic ; clic loin des deux = la plus proche aussi
     const double x = e->position().x();
+    if ((dragging = fadeAt (e->position())) != 0)    // ED1 : une poignee de fondu
+        return;
     dragging = std::abs (x - xOf (start)) <= std::abs (x - xOf (end)) ? 1 : 2;
     mouseMoveEvent (e);
 }
@@ -116,10 +153,22 @@ void WaveView::mouseMoveEvent (QMouseEvent* e)
     if (! dragging)
     {
         const bool near = std::min (std::abs (x - xOf (start)), std::abs (x - xOf (end))) < 8;
-        setCursor (near ? Qt::SizeHorCursor : Qt::ArrowCursor);
+        const int fade = fadeAt (e->position());
+        setCursor (near || fade ? Qt::SizeHorCursor : Qt::ArrowCursor);
+        setToolTip (fade == 3 ? tr ("Fade in: drag") : fade == 4 ? tr ("Fade out: drag") : QString());
         return;
     }
     const float f = fractionAt (x);
+    if (dragging >= 3)
+    {
+        if (dragging == 3)
+            fadeIn = std::clamp (f - start, 0.0f, end - start - fadeOut);
+        else
+            fadeOut = std::clamp (end - f, 0.0f, end - start - fadeIn);
+        update();
+        emit fadesChanged (fadeIn, fadeOut);
+        return;
+    }
     if (dragging == 1)
         start = std::min (f, end - kMinLoop);
     else
@@ -138,7 +187,7 @@ void WaveView::mouseReleaseEvent (QMouseEvent*)
 LoopDialog::LoopDialog (EngineLink& e, session::State& s, int g, int snd, const QString& title,
                         const QColor& color, QWidget* parent)
     : QDialog (parent), engine (e), state (s), group (g), sound (snd),
-      slot ((size_t) session::State::index (g, snd))
+      slot ((size_t) session::State::index (g, snd)), openedFile (s.samples[slot])
 {
     setWindowTitle (tr ("Sound %1 — %2").arg (snd, 2, 10, QChar ('0')).arg (title));
     oldMode = state.playMode[slot];
@@ -168,6 +217,108 @@ LoopDialog::LoopDialog (EngineLink& e, session::State& s, int g, int snd, const 
     wave->setLoop (oldStart, oldEnd, oldMode >= session::State::Loop);
     wave->setEnabled (hasSample);
     col->addWidget (wave, 1);
+
+    // ED1 : Normalize, Fade In, Fade Out
+    opened.original = openedFile;
+    if (state.edited (slot))
+        opened = state.soundEdit[slot];
+    heard = opened;
+    heardFile = openedFile;
+    const bool soundFile = hasSample && ! session::isInstrumentPath (openedFile) && ! openedFile.endsWith (".fzplugin", Qt::CaseInsensitive);
+    editable = soundFile && QFileInfo (opened.original).isFile();
+    fadeIn = state.soundReverse[slot] ? opened.fadeOut : opened.fadeIn;   // a l'envers : comme on l'entend
+    fadeOut = state.soundReverse[slot] ? opened.fadeIn : opened.fadeOut;
+    auto* tools = new QHBoxLayout;
+    normalize = new QCheckBox (tr ("Normalize"));
+    normalize->setObjectName ("editNormalize");
+    normalize->setToolTip (tr ("The loudest point between Start and End goes to -1 dB"));
+    normalize->setChecked (opened.normalize);
+    tools->addWidget (normalize);
+    for (int side = 0; side < 2; ++side)
+    {
+        auto* box = fadeBoxes[side] = new QSpinBox;
+        box->setObjectName (side == 0 ? "editFadeIn" : "editFadeOut");
+        box->setRange (0, 600000);
+        box->setSingleStep (10);
+        box->setSuffix (" ms");
+        box->setMinimumWidth (100);
+        box->setKeyboardTracking (false);
+        box->setToolTip (side == 0 ? tr ("From silence, at Start. Or drag the small square on the waveform")
+                                   : tr ("To silence, at End. Or drag the small square on the waveform.\nGate: a note held longer than the sound does not reach its end"));
+        tools->addSpacing (14);
+        tools->addWidget (new QLabel (side == 0 ? tr ("Fade In") : tr ("Fade Out")));
+        tools->addWidget (box);
+        connect (box, &QSpinBox::valueChanged, this, [this, side] (int ms)
+        {
+            (side == 0 ? fadeIn : fadeOut) = ms / 1000.0;
+            if (side == 0)                           // celui qu'on regle garde sa valeur, l'autre cede la place
+                fadeOut = std::min (fadeOut, std::max (0.0, (state.loopEnd[slot] - state.loopStart[slot]) * seconds - fadeIn));
+            else
+                fadeIn = std::min (fadeIn, std::max (0.0, (state.loopEnd[slot] - state.loopStart[slot]) * seconds - fadeOut));
+            fitFades();
+            editChanged();
+        });
+    }
+    tools->addSpacing (14);
+    original = new QPushButton (tr ("Back to Original"));
+    original->setObjectName ("editOriginal");
+    original->setAutoDefault (false);
+    original->setToolTip (tr ("No normalize, no fades: the file you loaded, unchanged"));
+    tools->addWidget (original);
+    editInfo = new QLabel;
+    editInfo->setObjectName ("editInfo");
+    editInfo->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+    tools->addWidget (editInfo, 1);
+    col->addLayout (tools);
+    connect (normalize, &QCheckBox::toggled, this, &LoopDialog::editChanged);
+    connect (original, &QPushButton::clicked, this, [this]
+    {
+        fadeIn = fadeOut = 0;
+        const QSignalBlocker b (normalize);
+        normalize->setChecked (false);
+        editChanged();
+    });
+    connect (wave, &WaveView::fadesChanged, this, [this] (float in, float out)
+    {
+        fadeIn = in * seconds;
+        fadeOut = out * seconds;
+        editChanged();
+    });
+    soon = new QTimer (this);
+    soon->setSingleShot (true);
+    soon->setInterval (200);
+    connect (soon, &QTimer::timeout, this, &LoopDialog::render);
+    connect (&engine, &EngineLink::soundRendered, this, [this] (int id, int stage, double, double gain, const QString& error)
+    {
+        if (! pending || id != renderId)             // une vieille nouvelle, ou la fin redite
+            return;
+        news.start();
+        if (stage == 1)
+            return;
+        pending = false;
+        if (stage == 2 && QFileInfo::exists (asked.file))
+        {
+            put (asked, asked.file);
+            say (asked.normalize ? tr ("%1%2 dB").arg (gain >= 1 ? "+" : "").arg (20 * std::log10 (std::max (1e-6, gain)), 0, 'f', 1) : QString(), false);
+            if (closing)
+                accept();
+            return;
+        }
+        closing = false;
+        say (tr ("Not done: %1").arg (error.isEmpty() ? tr ("no file written") : error), true);
+    });
+    auto* watch = new QTimer (this);
+    connect (watch, &QTimer::timeout, this, [this]
+    {
+        if (! pending || news.elapsed() < patience)
+            return;
+        pending = closing = false;
+        say (tr ("Not done: no answer from the audio engine"), true);
+    });
+    watch->start (300);
+    if (soundFile && ! editable)
+        say (tr ("Original file not found: %1").arg (QFileInfo (opened.original).fileName()), true);
+    showFades();
 
     info = new QLabel;
     auto* bottom = new QHBoxLayout;
@@ -209,6 +360,8 @@ LoopDialog::LoopDialog (EngineLink& e, session::State& s, int g, int snd, const 
         state.loopStart[slot] = s;
         state.loopEnd[slot] = e;
         apply();
+        fitFades();                                  // ED1 : les fondus suivent Start et End
+        editChanged();
     });
     // Forme d'onde : demandee au moteur (c'est lui qui a le fichier en memoire)
     connect (&engine, &EngineLink::samplePeaks, this, [this] (int g, int snd, double secs, const QList<float>& p)
@@ -217,12 +370,18 @@ LoopDialog::LoopDialog (EngineLink& e, session::State& s, int g, int snd, const 
             return;
         seconds = secs;
         wave->setPeaks (p, secs);
+        if (secs > 0 && ! ready)                     // ED1 : la duree est connue : on peut regler
+        {
+            ready = true;
+            fitFades();
+            editChanged();                           // Start, End ou Reverse changes depuis : le son est refait
+        }
         refreshText();
     });
     if (hasSample)
         engine.requestPeaks (group, sound);
     refreshText();
-    resize (720, 320);
+    resize (820, 370);
 }
 
 void LoopDialog::apply()
@@ -317,8 +476,148 @@ void LoopDialog::tickPlayhead()
     wave->setPlayhead ((float) f);
 }
 
+// ------------------------------------------------------------------------------- ED1 : Normalize, Fade In, Fade Out
+
+session::SoundEdit LoopDialog::wanted() const
+{
+    session::SoundEdit e;
+    e.original = opened.original;
+    e.normalize = normalize->isChecked();
+    e.from = state.loopStart[slot] * seconds;
+    e.to = state.loopEnd[slot] * seconds;
+    e.fadeIn = fadeIn;
+    e.fadeOut = fadeOut;
+    if (state.soundReverse[slot])                    // le moteur retourne le fichier : la fin du son est au debut du fichier
+    {
+        e.from = std::exchange (e.to, seconds - e.from);
+        e.from = seconds - e.from;
+        std::swap (e.fadeIn, e.fadeOut);
+    }
+    return e;
+}
+
+bool LoopDialog::needsProject() const
+{
+    if (! editable || ! ready || ! stillOurs())
+        return false;
+    const auto e = wanted();
+    return ! e.neutral() && ! e.sameSound (opened);
+}
+
+void LoopDialog::fitFades()
+{
+    if (seconds > 0)
+    {
+        const double zone = std::max (0.0, (state.loopEnd[slot] - state.loopStart[slot]) * seconds);
+        fadeIn = std::clamp (fadeIn, 0.0, zone);
+        fadeOut = std::clamp (fadeOut, 0.0, zone - fadeIn);
+    }
+    showFades();
+}
+
+void LoopDialog::showFades()
+{
+    const bool on = editable && ready;
+    for (int side = 0; side < 2; ++side)
+    {
+        const QSignalBlocker b (fadeBoxes[side]);
+        fadeBoxes[side]->setValue ((int) std::lround ((side == 0 ? fadeIn : fadeOut) * 1000));
+        fadeBoxes[side]->setEnabled (on);
+    }
+    normalize->setEnabled (on);
+    original->setEnabled (on && ! wanted().neutral());
+    wave->setFades (seconds > 0 ? (float) (fadeIn / seconds) : 0, seconds > 0 ? (float) (fadeOut / seconds) : 0, on);
+}
+
+void LoopDialog::say (const QString& text, bool error)
+{
+    editInfo->setText (text);
+    editInfo->setToolTip (text);
+    editInfo->setStyleSheet (error ? "color: #ff9040;" : QString());
+}
+
+void LoopDialog::editChanged()
+{
+    if (! editable || ! ready)
+        return;
+    showFades();
+    if (wanted().sameSound (pending ? asked : heard))
+        soon->stop();
+    else
+        soon->start();
+}
+
+void LoopDialog::render()
+{
+    soon->stop();
+    auto e = wanted();
+    if (pending)
+        engine.renderSound (0);
+    pending = false;
+    if (! stillOurs() || e.sameSound (heard))
+        return;
+    say ({}, false);
+    if (e.sameSound (opened))                        // comme a l'ouverture : rien a refaire
+        return put (opened, openedFile);
+    if (e.neutral())
+        return put (e, e.original);
+    e.file = trialFile ? trialFile() : QString();
+    if (e.file.isEmpty())
+        return say (tr ("Not done: %1").arg (tr ("cannot write in the temporary folder")), true);
+    asked = e;
+    static int ids = 0;
+    renderId = ++ids;
+    pending = true;
+    news.start();
+    say (tr ("Working..."), false);
+    engine.renderSound (renderId, e, e.file);
+}
+
+void LoopDialog::put (const session::SoundEdit& e, const QString& file)
+{
+    heard = e;
+    heardFile = file;
+    if (! stillOurs())
+        return;
+    engine.setSample (group, sound, file, session::defaultNote (sound), state.isAudio (group, sound) ? session::State::kAudioMaxSeconds : 30);
+    apply();                                         // Start et End apres le fichier
+    engine.requestPeaks (group, sound);
+}
+
+void LoopDialog::accept()
+{
+    if (editable && ready && stillOurs())
+    {
+        if (! wanted().sameSound (pending ? asked : heard))
+            render();
+        if (pending)                                 // presque fini : la fenetre se ferme toute seule
+        {
+            closing = true;
+            return;
+        }
+        if (! wanted().sameSound (heard) || (needsProject() && beforeKeep && ! beforeKeep()))
+        {
+            closing = false;
+            return;
+        }
+    }
+    QDialog::accept();
+}
+
 void LoopDialog::reject()
 {
+    soon->stop();
+    if (pending)
+        engine.renderSound (0);
+    pending = closing = false;
+    if (! stillOurs())                               // ED1 : un autre son est sur ce pad : ses reglages restent
+        return QDialog::reject();
+    if (heardFile != openedFile)
+    {
+        heard = opened;
+        heardFile = openedFile;
+        engine.setSample (group, sound, openedFile, session::defaultNote (sound), state.isAudio (group, sound) ? session::State::kAudioMaxSeconds : 30);
+    }
     state.playMode[slot] = oldMode;
     state.loopStart[slot] = oldStart;
     state.loopEnd[slot] = oldEnd;

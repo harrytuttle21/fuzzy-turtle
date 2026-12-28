@@ -292,6 +292,12 @@ void EngineLink::convert (int id, const QString& from, const QString& to, int bi
     send (fuzzy::osc::message ("/fuzzy/proto/convert", { id, from, to, bits, comment }));
 }
 
+void EngineLink::renderSound (int id, const session::SoundEdit& e, const QString& to, const QString& comment) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/sound/render", { id, e.original, to, e.normalize ? 1 : 0, (float) e.from, (float) e.to,
+                                                              (float) e.fadeIn, (float) e.fadeOut, comment }));
+}
+
 void EngineLink::cueClips (const QList<double>& seconds) const
 {
     QVariantList args;
@@ -586,6 +592,8 @@ void EngineLink::readReplies()
             }
             emit diskChanged();
         }
+        else if (address == "/fuzzy/proto/sound/render" && a.size() >= 5)   // ED1
+            emit soundRendered (a[0].toInt(), a[1].toInt(), a[2].toDouble(), a[3].toDouble(), a[4].toString());
         else if (address == "/fuzzy/proto/convert" && a.size() >= 5)   // D3
             emit converting (a[0].toInt(), a[1].toInt(), a[2].toDouble(), a[3].toDouble(), a[4].toString());
         else if (address == "/fuzzy/proto/clip/wave" && a.size() >= 5)   // S2b

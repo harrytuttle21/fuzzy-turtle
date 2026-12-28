@@ -202,6 +202,22 @@ struct ArpPattern
 
 // V6s : l'arpege d'un son (une propriete du son, comme son volume) : allume ou non, et ses
 // reglages a lui. Il ne s'applique qu'au jeu en direct (jamais aux notes du pattern).
+// ED1 (28/12) : le son d'un pad modifie (Edit Sound) : son fichier d'origine, le WAV fait a partir de lui, et les reglages, pour le
+// refaire sans perte ou revenir a l'original. Secondes, dans le sens du fichier (Reverse : l'ouverture est a la fin).
+struct SoundEdit
+{
+    QString original, file;                          // file : ne vaut que si le pad joue ce fichier-la
+    bool normalize = false;
+    double from = 0, to = 0, fadeIn = 0, fadeOut = 0;   // from, to : la zone Start -> End de ce rendu
+    bool neutral() const { return ! normalize && fadeIn <= 0 && fadeOut <= 0; }
+    bool sameSound (const SoundEdit& e) const        // le meme rendu (a un demi-millieme de seconde pres)
+    {
+        const auto near = [] (double a, double b) { return std::abs (a - b) < 0.0005; };
+        return (neutral() && e.neutral())
+            || (normalize == e.normalize && near (from, e.from) && near (to, e.to) && near (fadeIn, e.fadeIn) && near (fadeOut, e.fadeOut));
+    }
+};
+
 struct SoundArp
 {
     bool on = false;
@@ -428,6 +444,10 @@ struct State
 
     // Sample de chaque son (chemin du fichier ; vide = son de synthese). Interface seulement.
     std::array<QString, kGroups * 16> samples;
+    // ED1 : un autre fichier pose sur le pad (kit, Load, Maschine...) : l'edition ne compte plus, sans rien avoir a effacer
+    std::array<SoundEdit, kGroups * 16> soundEdit {};
+    bool edited (size_t i) const { return ! samples[i].isEmpty() && ! soundEdit[i].original.isEmpty() && soundEdit[i].file == samples[i]; }
+    const QString& sourceFile (size_t i) const { return edited (i) ? soundEdit[i].original : samples[i]; }   // pour le nom, le kit d'ou il vient
     // V6y13 : couleur donnee au son (non valide = celle du groupe) ; elle suit le son (copier, deplacer)
     std::array<QColor, kGroups * 16> soundColor;
     QColor padColor (int g, int sound) const { const QColor& c = soundColor[(size_t) index (g, sound)]; return c.isValid() ? c : groupColor (g); }
@@ -557,6 +577,7 @@ struct State
         for (int i = 0; i < kGroups * 16; ++i)
         {
             samples[(size_t) i].clear();
+            soundEdit[(size_t) i] = {};             // ED1
             playMode[(size_t) i] = defaultMode (i % 16 + 1);
             loopStart[(size_t) i] = 0.0f;
             loopEnd[(size_t) i] = 1.0f;
