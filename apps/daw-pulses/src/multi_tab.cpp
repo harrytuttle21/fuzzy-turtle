@@ -454,6 +454,11 @@ void MainWindow::connectMulti()
         if (onClip)
         {
             menu.addSeparator();
+            {   // ED3 : aussi dans Songs (le meme menu)
+                const session::Clip& c = state.multi[track].clips[index];
+                auto* sound = menu.addAction (tr ("Edit Sound..."), this, [this, track, index] { editClip (track, index); });
+                sound->setEnabled (engine->running() && c.error.isEmpty() && ! c.peaks.isEmpty());
+            }
             {   // T2 : le tempo auquel ce son a ete joue : au retour dans la mesure, on lit le bon passage
                 const double own = state.multi[track].clips[index].bpm > 0 ? state.multi[track].clips[index].bpm : transport->bpm();
                 const auto shown = [] (double v) { return QString::number (v, 'f', 2).remove (QRegularExpression ("\\.?0+$")); };
@@ -466,7 +471,7 @@ void MainWindow::connectMulti()
                 {
                     bool ok = false;
                     const double v = QInputDialog::getDouble (this, tr ("Audio Tempo"),
-                        tr ("Tempo at which this audio was played (BPM).\nThe audio is never stretched: this only finds the right place in it."), own, 20, 400, 2, &ok);
+                        tr ("Tempo at which this audio was played (BPM).\nThis does not stretch the audio, it only finds the right place in it.\nTo stretch it: Edit Sound."), own, 20, 400, 2, &ok);
                     if (ok)
                         setClipTempo (track, index, v);
                 });
@@ -755,6 +760,7 @@ void MainWindow::placeCopy (int track, const session::Clip& like, double start)
         state.multi[track].clips.back().fadeIn = like.fadeIn;     // V6f
         state.multi[track].clips.back().fadeOut = like.fadeOut;
         state.multi[track].clips.back().bpm = like.bpm;           // T2
+        state.multi[track].clips.back().edit = like.edit;         // ED3
         syncMultiTimeline();
         multiChanged();
     }

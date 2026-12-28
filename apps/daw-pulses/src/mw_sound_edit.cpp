@@ -3,21 +3,27 @@
 // l'original et les reglages sont gardes avec le son (session::SoundEdit). Cmd+Z revient au son d'avant. Licence : GPLv3.
 #include "main_window_local.h"
 
-void MainWindow::editSound (int pad)
+// Un nom neuf pour chaque WAV d'essai
+std::function<QString()> MainWindow::trialNames()
 {
-    const int g = state.group;
-    const size_t i = (size_t) session::State::index (g, pad);
-    soundEditTrials = std::make_unique<QTemporaryDir>();   // les essais d'avant s'en vont : plus aucun pad ne les joue
-    LoopDialog dialog (*engine, state, g, pad, padName (g, pad), groupColor (g), this);
-    dialog.setObjectName ("editSound");
-    dialog.setTempo (bpmBox->value());                // ED2
-    dialog.trialFile = [this, count = 0] () mutable
+    soundEditTrials = std::make_unique<QTemporaryDir>();   // les essais d'avant s'en vont : plus aucun son ne les joue
+    return [this, count = 0] () mutable
     {
         if (! soundEditTrials->isValid())
             return QString();
         QFile::remove (soundEditTrials->filePath (QString ("trial-%1.wav").arg (count - 2)));   // deux de garde : le moteur lit peut-etre le dernier
         return soundEditTrials->filePath (QString ("trial-%1.wav").arg (++count));
     };
+}
+
+void MainWindow::editSound (int pad)
+{
+    const int g = state.group;
+    const size_t i = (size_t) session::State::index (g, pad);
+    LoopDialog dialog (*engine, state, g, pad, padName (g, pad), groupColor (g), this);
+    dialog.setObjectName ("editSound");
+    dialog.setTempo (bpmBox->value());                // ED2
+    dialog.trialFile = trialNames();
     dialog.beforeKeep = [this, &dialog] { return soundEditPlace (&dialog); };
     openLoopDialog = &dialog;                        // SAMPLING (Maschine) la ferme
     const bool ok = dialog.exec() == QDialog::Accepted;
@@ -87,7 +93,7 @@ QString MainWindow::keepRendered (const QString& rendered, const QString& origin
     const QFileInfo made (rendered);
     if (made.size() == 0)
     {
-        QMessageBox::warning (this, tr ("Edit Sound"), tr ("The edited sound could not be written. The pad keeps its sound."));
+        QMessageBox::warning (this, tr ("Edit Sound"), tr ("The edited sound could not be written. Nothing was changed."));
         return {};
     }
     for (const QFileInfo& f : QDir (folder).entryInfoList ({ "*.wav" }, QDir::Files, QDir::Name))
@@ -99,7 +105,7 @@ QString MainWindow::keepRendered (const QString& rendered, const QString& origin
     QStringList failed;
     if (! runCopies (copies, failed) || copies.files.isEmpty())
     {
-        QMessageBox::warning (this, tr ("Edit Sound"), tr ("The edited sound could not be written. The pad keeps its sound.") + "\n" + failed.join ("\n"));
+        QMessageBox::warning (this, tr ("Edit Sound"), tr ("The edited sound could not be written. Nothing was changed.") + "\n" + failed.join ("\n"));
         return {};
     }
     return copies.files.first().to;
@@ -114,5 +120,123 @@ bool MainWindow::sameContent (const QString& a, const QString& b)
     while (! x.atEnd())
         if (const QByteArray part = x.read (1 << 20); part.isEmpty() || part != y.read (1 << 20))
             return false;
+    return true;
+}
+
+// ------------------------------------------------------------------------------- ED3 (28/12, choix 1a 2a) : un bloc audio
+
+void MainWindow::editClip (int track, int index)
+{
+    if (track < 0 || track >= state.multi.size() || index < 0 || index >= state.multi[track].clips.size() || openLoopDialog)
+        return;
+    LoopDialog::ClipTarget target;
+    target.clip = state.multi[track].clips[index];
+    const QString from = target.clip.file;
+    for (const auto& t : state.multi)
+        for (const auto& c : t.clips)
+            target.others += c.file == from ? 1 : 0;
+    --target.others;
+    target.spare = freeClipSlot();
+    target.play = [this, track, like = target.clip] (int slot, double in, double keep)
+    {
+        session::Clip c = like;
+        c.fileIn = in;
+        c.keep = keep;
+        return playClipAlone (track, slot, c);
+    };
+    LoopDialog dialog (*engine, state, target, QFileInfo (target.clip.sourceFile()).fileName(), QColor (90, 150, 220), this);
+    dialog.setObjectName ("editSound");
+    dialog.setTempo (transport->bpm());
+    dialog.trialFile = trialNames();
+    dialog.beforeKeep = [this, &dialog] { return soundEditPlace (&dialog); };
+    openLoopDialog = &dialog;                        // SAMPLING (Maschine) la ferme aussi
+    const bool ok = dialog.exec() == QDialog::Accepted;
+    openLoopDialog = nullptr;
+    engine->renderSound (0);
+    playClipAlone (track, -1, {});
+    if (target.spare >= 0 && sentClips[(size_t) target.spare].isEmpty())   // l'essai quitte la memoire du moteur
+        engine->loadClip (target.spare, {});
+    if (! ok || ! dialog.soundChanged())
+        return;
+    session::SoundEdit edit = dialog.edit();
+    edit.file = edit.neutral() ? edit.original : keepRendered (dialog.editedFile(), edit.original);
+    if (edit.file.isEmpty())
+        return;
+    clipEdits.push_back ({ track, index, from, edit, dialog.allBlocks(), project.file });
+    if (transport->playing())
+        statusBar()->showMessage (tr ("Edit Sound: the block changes at the next Stop"), 5000);
+    else
+        applyClipEdits();
+}
+
+// A l'arret seulement : jamais de trou dans la musique
+void MainWindow::applyClipEdits()
+{
+    for (const ClipEdit& e : std::exchange (clipEdits, {}))
+    {
+        if (e.project != project.file)               // un autre projet a ete ouvert entre-temps
+            continue;
+        QList<std::pair<int, int>> blocks;           // piste, place : la photo pour Cmd+Z partage la memoire tant que rien ne change
+        for (int t = 0; t < state.multi.size(); ++t)
+            for (int i = 0; i < state.multi[t].clips.size(); ++i)
+                if (state.multi.at (t).clips.at (i).file == e.from && (e.others || (t == e.track && i == e.index)))
+                    blocks.append ({ t, i });
+        if (blocks.isEmpty())
+        {
+            statusBar()->showMessage (tr ("Edit Sound: this block has moved or gone, nothing was changed"), 5000);
+            continue;
+        }
+        rememberMulti (tr ("Edit sound"));
+        for (const auto& [t, i] : blocks)
+        {
+            session::Clip* c = &state.multi[t].clips[i];
+            const bool was = c->edited() && c->edit.newBpm > 0;
+            const double ratio = e.edit.factor() / (c->edited() ? c->edit.factor() : 1.0);
+            // Son tempo : le nouveau ; Stretch enleve : celui du son d'origine
+            if (e.edit.newBpm > 0)
+                c->bpm = std::clamp (e.edit.newBpm, 20.0, 400.0);
+            else if (was)
+                c->bpm = std::clamp (c->edit.bpm, 20.0, 400.0);
+            c->fileIn *= ratio;                      // la meme coupe, dans le son etire
+            c->keep *= ratio;
+            c->length *= ratio;
+            c->file = e.edit.file;
+            c->edit = e.edit.neutral() ? session::SoundEdit {} : e.edit;
+            c->error.clear();
+            c->wave.clear();
+            c->clampFades();
+        }
+        statusBar()->showMessage (tr ("Edit Sound: %n block(s) changed", "", (int) blocks.size()), 3000);
+    }
+    syncClips();
+    multiChanged();
+}
+
+// « Hold to preview » : ce passage seul, sur sa piste, donc avec son volume et ses effets. slot -1 : fini, tout est remis en place
+bool MainWindow::playClipAlone (int track, int slot, const session::Clip& like)
+{
+    if (slot < 0)
+    {
+        if (clipAlone < 0)
+            return true;
+        clipAlone = -1;
+        if (! transport->playing())
+            engine->stopClips();
+        sentClipTracks = {};
+        sentClipSpots = {};
+        transport->resendMultiLoop();
+        syncMultiTimeline();
+        return true;
+    }
+    if (transport->playing() || track < 0 || track >= std::min ((int) state.multi.size(), (int) session::State::kMultiFxTracks))
+        return false;
+    clipAlone = track;
+    for (int t = 0; t < session::State::kMultiFxTracks; ++t)
+        engine->clearClipSpots (t);
+    const auto& t = state.multi[track];
+    engine->setClipTrack (track, false, true, t.volume * (state.masterVolume.load() / 100.0) * (state.audioVolume.load() / 100.0), t.pan);
+    engine->setClipSpot (track, 0, slot, 0, like.fileIn, like.keep, like.fadeIn, like.fadeOut);
+    engine->setClipLoop (-1, -1);
+    engine->playClips (0);
     return true;
 }

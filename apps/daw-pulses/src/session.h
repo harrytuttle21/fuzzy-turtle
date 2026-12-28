@@ -120,6 +120,28 @@ inline QString soundName (int sound)
 // Sons 1-4 : ONE-SHOT (le son joue jusqu'au bout) ; 5-16 : ADSR (la note tient).
 inline bool adsr (int sound) { return sound > 4; }
 
+// ED1 (28/12) : le son d'un pad modifie (Edit Sound) : son fichier d'origine, le WAV fait a partir de lui, et les reglages, pour le
+// refaire sans perte ou revenir a l'original. Secondes, dans le sens du fichier (Reverse : l'ouverture est a la fin).
+struct SoundEdit
+{
+    QString original, file;                          // file : ne vaut que si le pad joue ce fichier-la
+    bool normalize = false;
+    double from = 0, to = 0, fadeIn = 0, fadeOut = 0;   // from, to : la zone Start -> End de ce rendu
+    // ED2 : Stretch : du tempo du son (bpm) a newBpm (0 : pas etire) ; bars : le nombre de mesures donne (0 : le tempo a ete tape).
+    // Tune : demi-tons. Avec Stretch, from, to et les fondus sont dans le son etire. limit : pas garde (voir LoopDialog::wanted)
+    double bars = 0, bpm = 0, newBpm = 0, tune = 0, limit = 0;
+    double factor() const { return bpm > 0 && newBpm > 0 ? std::clamp (bpm / newBpm, 0.25, 4.0) : 1.0; }   // duree x factor
+    bool sameLength() const { return std::abs (factor() - 1) < 1e-5; }
+    bool neutral() const { return ! normalize && fadeIn <= 0 && fadeOut <= 0 && sameLength() && std::abs (tune) < 0.005; }
+    bool sameSound (const SoundEdit& e) const        // le meme rendu (a un demi-millieme de seconde pres)
+    {
+        const auto near = [] (double a, double b) { return std::abs (a - b) < 0.0005; };
+        return (neutral() && e.neutral())
+            || (normalize == e.normalize && near (from, e.from) && near (to, e.to) && near (fadeIn, e.fadeIn) && near (fadeOut, e.fadeOut)
+                && std::abs (factor() - e.factor()) < 1e-4 && std::abs (tune - e.tune) < 0.005);
+    }
+};
+
 // --- Onglet Multi (V6a) : des blocs audio poses sur une ligne de temps -----------------
 // Un bloc est place en secondes, au tempo du moment (State::multiBpm). T2 (25/12, choix 2b) : quand le tempo change, il reste
 // a sa mesure (toTempo) ; le son n'est jamais etire. bpm : le tempo auquel il a ete joue, pour lire le bon passage.
@@ -161,6 +183,10 @@ struct Clip
     int slot = -1;                                   // emplacement dans le moteur (-1 = pas charge)
     QString error;                                   // fichier illisible : la raison
     QVector<float> peaks;                            // 256 crêtes, pour le dessin
+    // ED3 (28/12) : Edit Sound sur un bloc : ne compte que si le bloc joue ce fichier-la (comme pour un pad)
+    SoundEdit edit;
+    bool edited() const { return ! file.isEmpty() && ! edit.original.isEmpty() && edit.file == file; }
+    const QString& sourceFile() const { return edited() ? edit.original : file; }   // pour le nom affiche
     QByteArray wave;                                 // S2b : une crête par milliseconde (0-255) ; vide : pas encore recue
 };
 
@@ -202,28 +228,6 @@ struct ArpPattern
 
 // V6s : l'arpege d'un son (une propriete du son, comme son volume) : allume ou non, et ses
 // reglages a lui. Il ne s'applique qu'au jeu en direct (jamais aux notes du pattern).
-// ED1 (28/12) : le son d'un pad modifie (Edit Sound) : son fichier d'origine, le WAV fait a partir de lui, et les reglages, pour le
-// refaire sans perte ou revenir a l'original. Secondes, dans le sens du fichier (Reverse : l'ouverture est a la fin).
-struct SoundEdit
-{
-    QString original, file;                          // file : ne vaut que si le pad joue ce fichier-la
-    bool normalize = false;
-    double from = 0, to = 0, fadeIn = 0, fadeOut = 0;   // from, to : la zone Start -> End de ce rendu
-    // ED2 : Stretch : du tempo du son (bpm) a newBpm (0 : pas etire) ; bars : le nombre de mesures donne (0 : le tempo a ete tape).
-    // Tune : demi-tons. Avec Stretch, from, to et les fondus sont dans le son etire. limit : pas garde (voir LoopDialog::wanted)
-    double bars = 0, bpm = 0, newBpm = 0, tune = 0, limit = 0;
-    double factor() const { return bpm > 0 && newBpm > 0 ? std::clamp (bpm / newBpm, 0.25, 4.0) : 1.0; }   // duree x factor
-    bool sameLength() const { return std::abs (factor() - 1) < 1e-5; }
-    bool neutral() const { return ! normalize && fadeIn <= 0 && fadeOut <= 0 && sameLength() && std::abs (tune) < 0.005; }
-    bool sameSound (const SoundEdit& e) const        // le meme rendu (a un demi-millieme de seconde pres)
-    {
-        const auto near = [] (double a, double b) { return std::abs (a - b) < 0.0005; };
-        return (neutral() && e.neutral())
-            || (normalize == e.normalize && near (from, e.from) && near (to, e.to) && near (fadeIn, e.fadeIn) && near (fadeOut, e.fadeOut)
-                && std::abs (factor() - e.factor()) < 1e-4 && std::abs (tune - e.tune) < 0.005);
-    }
-};
-
 struct SoundArp
 {
     bool on = false;

@@ -66,6 +66,7 @@ public:
     // lot 3 (08/12) : boucle du Multi quand il joue seul (pas cale sur la Song) : meme interrupteur
     // Loop et meme zone que la Song (sans zone : toute la Song). Recalculee au Play et a chaque ligne ;
     // l'interface l'appelle aussi apres un changement. from / to en secondes (-1 : pas de boucle).
+    void resendMultiLoop() const;                    // ED3 : apres l'ecoute d'un bloc seul
     void updateMultiLoop();
     void multiLoop (double& from, double& to) const { from = loopFrom; to = loopTo; }
 

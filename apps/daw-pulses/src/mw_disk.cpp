@@ -20,6 +20,10 @@ void MainWindow::connectDisk()
             applyDiskStream();
         if (! on && ! clipsToReload.isEmpty())       // SWS1 : les copies faites pendant la lecture
             reloadCopies();
+        if (on && clipAlone >= 0)                    // ED3 : Play pendant l'ecoute d'un bloc
+            playClipAlone (clipAlone, -1, {});
+        if (! on && ! clipEdits.empty())             // ED3 : Edit Sound sur un bloc, OK pendant la lecture
+            applyClipEdits();
     });
     connect (engine, &EngineLink::diskChanged, this, [this]
     {

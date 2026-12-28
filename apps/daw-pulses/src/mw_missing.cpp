@@ -135,17 +135,23 @@ int MainWindow::applyFound (const QList<MissingFile>& list)
     for (size_t i = 0; i < state.samples.size(); ++i)
         if (fix (state.samples[i]))
             sentSamples[i] = "?";                    // a renvoyer au moteur, meme si le chemin n'a pas change (disque rebranche)
-    for (auto& e : state.soundEdit)                  // ED1 : l'original est souvent a cote du son retrouve
-        if (! e.original.isEmpty())
-        {
-            const bool found = fix (e.file);
-            const QString near = QFileInfo (e.file).absolutePath() + "/" + QFileInfo (e.original).fileName();
-            if (! fix (e.original) && found && ! isFile (e.original) && isFile (near))
-                e.original = near;
-        }
+    const auto fixEdit = [&fix] (session::SoundEdit& e)   // ED1 : l'original est souvent a cote du son retrouve
+    {
+        if (e.original.isEmpty())
+            return;
+        const bool found = fix (e.file);
+        const QString near = QFileInfo (e.file).absolutePath() + "/" + QFileInfo (e.original).fileName();
+        if (! fix (e.original) && found && ! isFile (e.original) && isFile (near))
+            e.original = near;
+    };
+    for (auto& e : state.soundEdit)
+        fixEdit (e);
     for (auto& track : state.multi)
         for (auto& clip : track.clips)
+        {
             fix (clip.file);
+            fixEdit (clip.edit);                     // ED3
+        }
     for (auto& chain : state.fxPath)
         for (auto& p : chain)
             fix (p);

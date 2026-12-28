@@ -108,6 +108,10 @@ MainWindow::SampleCopies MainWindow::copiesFor (const QString& folder, const QSt
     for (const auto& track : state.multi)
         for (const auto& clip : track.clips)
             add (clip.file);
+    for (const auto& track : state.multi)            // ED3 : et l'original d'un bloc modifie
+        for (const auto& clip : track.clips)
+            if (clip.edited() && QFileInfo (clip.edit.original).isFile())
+                add (clip.edit.original);
     return out;
 }
 
@@ -194,6 +198,9 @@ void MainWindow::useCopies (const SampleCopies& copies, bool back)
     const bool playing = transport->playing();
     for (auto& track : state.multi)
         for (auto& clip : track.clips)
+        {
+            change (clip.edit.original);             // ED3
+            change (clip.edit.file);
             if (to.contains (clip.file))
             {
                 change (clip.file);
@@ -203,6 +210,7 @@ void MainWindow::useCopies (const SampleCopies& copies, bool back)
                     clipsToReload.insert (clip.slot);
                 }
             }
+        }
     {
         std::lock_guard<std::mutex> lk (undoLock);   // Cmd+Z suit aussi (Convert to WAV, pistes retirees)
         for (auto* stack : { &undoStack, &redoStack })
@@ -215,7 +223,11 @@ void MainWindow::useCopies (const SampleCopies& copies, bool back)
                 }
                 for (auto& track : step.multi)
                     for (auto& clip : track.clips)
+                    {
                         change (clip.file);
+                        change (clip.edit.original);
+                        change (clip.edit.file);
+                    }
             }
     }
     syncSamples();

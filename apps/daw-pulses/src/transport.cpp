@@ -73,6 +73,8 @@ double Transport::lineAt (long long ns) const
     return at;
 }
 
+void Transport::resendMultiLoop() const { engine.setClipLoop (loopFrom.load(), loopTo.load()); }
+
 void Transport::updateMultiLoop()
 {
     std::lock_guard<std::mutex> g (loopLock);

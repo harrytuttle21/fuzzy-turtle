@@ -34,6 +34,7 @@ public:
     void setPlayhead (float f) { playhead = f; update(); }   // curseur de lecture (< 0 : cache)
     void setColor (const QColor& c) { color = c; update(); }
     void setFades (float in, float out, bool on);    // ED1 : fractions du fichier ; on : les poignees se tirent
+    void setMovable (bool on) { movable = on; update(); }   // ED3 : un bloc se coupe sur la timeline, pas ici
     QSize sizeHint() const override { return { 640, 180 }; }
 
 signals:
@@ -58,6 +59,7 @@ private:
     int fadeAt (const QPointF& p) const;             // 3 = ouverture, 4 = fermeture, 0 = rien
     float fadeIn = 0, fadeOut = 0;
     bool fades = false;
+    bool movable = true;
     int dragging = 0;                                // 1 = debut, 2 = fin, 3 et 4 = fondus
     QColor color { 230, 60, 60 };
 };
@@ -68,6 +70,18 @@ class LoopDialog : public QDialog
 public:
     LoopDialog (EngineLink& engine, session::State& state, int group, int sound,
                 const QString& title, const QColor& color, QWidget* parent = nullptr);
+    // ED3 (28/12, choix 1a 2a) : la meme fenetre pour un bloc audio (Multi Audio, Songs) : Normalize, Stretch, Tune sur la partie
+    // visible. Le bloc garde sa place, sa coupe et ses fondus ; l'essai est charge a cote, le bloc ne change qu'apres OK
+    struct ClipTarget
+    {
+        session::Clip clip;
+        int others = 0;                              // autres blocs qui jouent le meme fichier
+        int spare = -1;                              // emplacement libre du moteur, pour l'essai (-1 : pas d'ecoute)
+        std::function<bool (int slot, double in, double keep)> play;   // slot -1 : arreter. Faux : pas possible (lecture en cours)
+    };
+    LoopDialog (EngineLink& engine, session::State& state, const ClipTarget& target,
+                const QString& title, const QColor& color, QWidget* parent = nullptr);
+    bool allBlocks() const;                          // la case « Also the other blocks »
 
     int groupIndex() const { return group; }
     int soundIndex() const { return sound; }
@@ -95,6 +109,19 @@ protected:
     void keyPressEvent (QKeyEvent*) override;        // Entree dans une case : valide le nombre, ne ferme pas la fenetre
 
 private:
+    LoopDialog (EngineLink& engine, session::State& state, int group, int sound, const ClipTarget* target,
+                const QString& title, const QColor& color, QWidget* parent);
+    // Un pad : dans l'etat ; un bloc : sa partie visible (fixe)
+    float zoneStart() const { return isClip ? clipFrom : state.loopStart[slot].load(); }
+    float zoneEnd() const { return isClip ? clipTo : state.loopEnd[slot].load(); }
+    bool reversed() const { return ! isClip && state.soundReverse[slot]; }
+    int mode() const { return isClip ? (int) session::State::OneShot : (int) state.playMode[slot]; }
+    void gotPeaks (double secs, const QList<float>& p);
+    const bool isClip;
+    ClipTarget target;
+    float clipFrom = 0, clipTo = 1;
+    bool touched = false;                            // bloc : rien n'est refait tant qu'on n'a touche a rien
+    QCheckBox* othersBox = nullptr;
     void apply();                                    // etat + moteur (s'entend tout de suite)
     void refreshText();
 
@@ -118,7 +145,7 @@ private:
 
     // ED1
     session::SoundEdit wanted() const;               // les reglages a l'ecran, dans le sens du fichier
-    bool stillOurs() const { return state.samples[slot] == openedFile; }   // un autre son pose depuis la Maschine : on n'y touche plus
+    bool stillOurs() const { return isClip || state.samples[slot] == openedFile; }   // un autre son pose depuis la Maschine : on n'y touche plus
     void editChanged();                              // rendu dans un instant (un seul pour tout un geste)
     void render();
     void put (const session::SoundEdit& e, const QString& file);   // ce que joue le pad

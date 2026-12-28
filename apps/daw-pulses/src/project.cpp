@@ -166,6 +166,34 @@ void readFx (const QJsonObject& o, const char* keyName, session::State& state, i
     state.fxChainOff[(size_t) chain] = o[QString (keyName) + "_off"].toBool (false);   // V5d
 }
 
+// ED1 : le son modifie d'un pad ou (ED3) d'un bloc. « sample » : l'original, « file » : le WAV fait (chemins relatifs : mapPaths)
+QJsonObject editToJson (const session::SoundEdit& e)
+{
+    QJsonObject o { { "sample", e.original }, { "file", e.file }, { "normalize", e.normalize }, { "from", e.from },
+                    { "to", e.to }, { "fade_in", e.fadeIn }, { "fade_out", e.fadeOut } };
+    if (e.newBpm > 0)                                // ED2
+    {
+        o["bpm"] = e.bpm;
+        o["new_bpm"] = e.newBpm;
+        if (e.bars > 0)
+            o["bars"] = e.bars;
+    }
+    if (std::abs (e.tune) >= 0.005)
+        o["tune"] = e.tune;
+    return o;
+}
+
+session::SoundEdit editFrom (const QJsonObject& e)
+{
+    if (e.isEmpty())
+        return {};
+    const auto secs = [&e] (const char* what) { return std::clamp (e[what].toDouble(), 0.0, 36000.0); };
+    return { e["sample"].toString(), e["file"].toString(), e["normalize"].toBool(),
+             secs ("from"), secs ("to"), secs ("fade_in"), secs ("fade_out"),
+             std::clamp (e["bars"].toDouble(), 0.0, 1000.0), std::clamp (e["bpm"].toDouble(), 0.0, 100000.0),   // ED2
+             std::clamp (e["new_bpm"].toDouble(), 0.0, 1000.0), std::clamp (e["tune"].toDouble(), -24.0, 24.0) };
+}
+
 // Onglet Multi (V6a) : les pistes audio et leurs blocs. La duree et la forme d'onde ne sont pas
 // enregistrees : le moteur les redonne au chargement, a partir des fichiers.
 void writeMulti (QJsonObject& d, const session::State& state, double bpm)
@@ -190,6 +218,8 @@ void writeMulti (QJsonObject& d, const session::State& state, double bpm)
                     co["fadeOut"] = c.fadeOut;
                 if (c.bpm > 0 && c.bpm != bpm)            // T2 : tempo du bloc (absent = celui du projet)
                     co["bpm"] = c.bpm;
+                if (c.edited())                           // ED3
+                    co["edit"] = editToJson (c.edit);
                 clips.append (co);
             }
         QJsonObject td { { "name", t.name }, { "mute", t.mute }, { "solo", t.solo }, { "armed", t.armed },
@@ -246,6 +276,7 @@ void readMulti (const QJsonObject& d, session::State& state, double bpm)
             c.fadeIn = std::max (0.0, co["fadeIn"].toDouble (0));      // V6f
             c.fadeOut = std::max (0.0, co["fadeOut"].toDouble (0));
             c.bpm = std::clamp (co["bpm"].toDouble (bpm), 20.0, 400.0);   // T2
+            c.edit = editFrom (co["edit"].toObject());    // ED3
             t.clips.append (c);
         }
         state.multi.append (t);
@@ -546,19 +577,7 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 sd.remove ("keep_below");
             if (state.edited (i))                         // ED1 : « sample » : l'original, « file » : le WAV modifie (chemins relatifs : mapPaths)
             {
-                const session::SoundEdit& e = state.soundEdit[i];
-                QJsonObject o { { "sample", e.original }, { "file", e.file }, { "normalize", e.normalize }, { "from", e.from },
-                                           { "to", e.to }, { "fade_in", e.fadeIn }, { "fade_out", e.fadeOut } };
-                if (e.newBpm > 0)                         // ED2
-                {
-                    o["bpm"] = e.bpm;
-                    o["new_bpm"] = e.newBpm;
-                    if (e.bars > 0)
-                        o["bars"] = e.bars;
-                }
-                if (std::abs (e.tune) >= 0.005)
-                    o["tune"] = e.tune;
-                sd["edit"] = o;
+                sd["edit"] = editToJson (state.soundEdit[i]);
             }
             else
                 sd.remove ("edit");
@@ -925,15 +944,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             state.soundPoly[i] = std::clamp (sd["polyphony"].toInt (4), 1, 16);
             state.soundMoves[i] = ! sd["transpose"].isBool() ? 0 : sd["transpose"].toBool() ? 1 : 2;   // T1
             state.soundKeepBelow[i] = std::clamp (sd["keep_below"].toInt (0), 0, 126);
-            state.soundEdit[i] = {};
-            if (const QJsonObject e = sd["edit"].toObject(); ! e.isEmpty())   // ED1
-            {
-                const auto secs = [&e] (const char* what) { return std::clamp (e[what].toDouble(), 0.0, 36000.0); };
-                state.soundEdit[i] = { e["sample"].toString(), e["file"].toString(), e["normalize"].toBool(),
-                                       secs ("from"), secs ("to"), secs ("fade_in"), secs ("fade_out"),
-                                       std::clamp (e["bars"].toDouble(), 0.0, 1000.0), std::clamp (e["bpm"].toDouble(), 0.0, 100000.0),   // ED2
-                                       std::clamp (e["new_bpm"].toDouble(), 0.0, 1000.0), std::clamp (e["tune"].toDouble(), -24.0, 24.0) };
-            }
+            state.soundEdit[i] = editFrom (sd["edit"].toObject());   // ED1
             for (const bool cuts : { false, true })      // sons lies et coupures ("B-03")
             {
                 auto& m = (cuts ? state.cutMask : state.linkMask)[i];

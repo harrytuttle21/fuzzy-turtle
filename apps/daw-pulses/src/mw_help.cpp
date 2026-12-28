@@ -191,10 +191,12 @@ QString MainWindow::howToText() const
         "<li>If you insert or remove a scene, the audio stays at its place in time.</li></ul>"
 
         "<h3>Change the tempo with audio in Multi Audio</h3>"
-        "<ul><li>The audio is never stretched: it keeps its speed. Each block stays at its bar and starts at the right time.</li>"
+        "<ul><li>The audio is never stretched by itself: it keeps its speed. Each block stays at its bar and starts at the right time.</li>"
         "<li>While playing, the audio is put back in place at the start of the next bar, once the tempo no longer moves. At a slightly different tempo it drifts a little, then comes back at the next jump or tempo change.</li>"
         "<li>Each block remembers the tempo of the project when you dropped it. If the file was played at another tempo, right-click the block, <b>Audio Tempo</b>. "
-        "The tempo is written on the block when it is not the one of the project.</li></ul>"
+        "The tempo is written on the block when it is not the one of the project.</li>"
+        "<li>To make a block follow the new tempo without changing its pitch: right-click it, <b>Edit Sound...</b>, <b>Stretch</b>. "
+        "A new WAV goes into the project, your file is not changed.</li></ul>"
 
         "<h3>Loop a part of the song</h3>"
         "<ul><li>The <b>two arrows</b> next to <b>PLAY SONG</b> are the <b>Loop</b> of the song, the same switch as in Songs and Multi Audio.</li>"

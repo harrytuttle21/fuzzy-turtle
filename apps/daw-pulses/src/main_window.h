@@ -1766,6 +1766,14 @@ private:
     std::array<bool, session::kGroups * 16> sentSyncOff {};   // P2
     std::array<QString, session::kGroups * 16> sentLoops;   // « mode;debut;fin » deja envoye
     void editSound (int pad);                        // ED1 (mw_sound_edit.cpp), avant : editLoop
+    // ED3 : un bloc audio. OK pendant la lecture : le bloc change au prochain Stop
+    void editClip (int track, int index);
+    std::function<QString()> trialNames();
+    struct ClipEdit { int track = -1, index = -1; QString from; session::SoundEdit edit; bool others = false; QString project; };   // edit.file : le nouveau fichier
+    std::vector<ClipEdit> clipEdits;
+    void applyClipEdits();
+    bool playClipAlone (int track, int slot, const session::Clip& like);   // a l'arret : ce son, sur sa piste (slot -1 : fini)
+    int clipAlone = -1;                              // la piste ecoutee
     QString keepRendered (const QString& rendered, const QString& original);   // le WAV d'essai va dans le dossier du projet ("" : rate)
     static bool sameContent (const QString& a, const QString& b);
     bool soundEditPlace (QWidget* parent);           // projet jamais enregistre : le demander d'abord

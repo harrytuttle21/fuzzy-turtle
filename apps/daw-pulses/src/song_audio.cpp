@@ -343,7 +343,8 @@ QString SongView::audioTip (const QPointF& p) const
     {
         const Clip& c = state.multi[t].clips[i];
         return tr ("<b>%1</b><br>Starts at %2<br>%3 s<br>Drag: move it (Cmd: free). Edges: shorten it. White squares: fade in, fade out. Double-click: Multi Audio")
-            .arg (QFileInfo (c.file).fileName().toHtmlEscaped(), placeText (c.start).toHtmlEscaped()).arg (c.shown(), 0, 'f', 2);
+            .arg (QFileInfo (c.sourceFile()).fileName().toHtmlEscaped() + (c.edited() ? tr (" (edited)") : QString()),   // ED3
+                  placeText (c.start).toHtmlEscaped()).arg (c.shown(), 0, 'f', 2);
     }
     if (p.x() < labelW && audioLaneAt (p.y()) < 0)
         return audioSnapBox().contains (p) ? tr ("Snap: where the audio blocks stick when you move them (same choice in Multi Audio)")
@@ -482,7 +483,7 @@ void SongView::paintAudioClip (QPainter& p, int track, int index)
         const double x0 = std::max (r.left(), (double) labelW) + 12;   // F2 : apres la poignee
         if (! (sel && drag == Drag::AudioFade))
             p.drawText (QRectF (x0, r.top() + 1, std::max (0.0, r.right() - 12 - x0), 13), Qt::AlignVCenter | Qt::AlignLeft,
-                    p.fontMetrics().elidedText (QFileInfo (c.file).completeBaseName(), Qt::ElideRight, (int) std::max (0.0, r.right() - 12 - x0)));
+                    p.fontMetrics().elidedText (QFileInfo (c.sourceFile()).completeBaseName(), Qt::ElideRight, (int) std::max (0.0, r.right() - 12 - x0)));
     }
     p.setOpacity (1.0);
 }
