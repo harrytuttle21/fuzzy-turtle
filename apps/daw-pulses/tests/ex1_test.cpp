@@ -89,7 +89,7 @@ FT_TEST_MAIN ("ex1_test", {
     const auto start = fake.only ("/fuzzy/proto/export/start");
     QStringList paths;
     for (const auto& a : start.empty() ? QVariantList() : start[0].args) if (! a.toString().isEmpty() && a.toString().endsWith (".wav")) paths << QFileInfo (a.toString()).fileName();
-    ft::check (paths == QStringList { w->project.name + " - Audio.wav", "Multi 1 - Voice.wav", "Multi 2 - Muted.wav" }, "fichiers : " + paths.join (", "));
+    ft::check (paths == QStringList { w->project.name + " - Audio.wav", "Multi 1 - Voice_audio.wav", "Multi 2 - Muted_audio.wav" }, "fichiers : " + paths.join (", "));
     ft::check (fake.count ("/fuzzy/proto/clip/play") == 0 && ! w->transport->playing(), "il attend le moteur");
     fake.clear();
     QElapsedTimer time;

@@ -956,11 +956,13 @@ private:
         std::chrono::steady_clock::time_point started, news;   // news : dernier signe du moteur pendant la fermeture
         bool normalize = false;                      // NOR1
         double normalizing = 0, mixGain = 1, othersGain = 1;
+        QStringList previous;                        // EXN1 : fichiers remplaces, gardes en « .previous » jusqu'a la fin
         class QProgressDialog* dialog = nullptr;
         QTimer* ticker = nullptr;
     } exportRun;
     void exportAudio();                              // la fenetre de reglages, puis le depart
     void startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses = false, bool audioOnly = false, bool normalize = false);   // BUS2 : un fichier par bus ; EX1 : les pistes audio seules ; NOR1
+    bool askOverwrite (QStringList& paths, QStringList& old);   // EXN1 : faux = Cancel
     QString exportBase() const;                      // le dossier qui recoit les exports
     static double exportSpace (double seconds, double rate, int files, int bits);   // NOR1 : octets pris au plus fort, avec Normalize
     double audioEnd() const;                         // EX1 : fin du dernier bloc audio qu'on entend (s), 0 : aucun

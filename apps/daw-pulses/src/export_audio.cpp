@@ -249,6 +249,52 @@ void MainWindow::exportAudio()
                  tail->value() * 1000, format->currentData().toInt(), buses->isChecked(), alone->isChecked(), level->isChecked());
 }
 
+// EXN1 : des fichiers de ce nom sont deja la (choix 2a) : Replace (« old » = ceux a remplacer), Keep Both (tous les nouveaux prennent
+// le meme numero) ou Cancel (faux). Chaque export a son dossier date : c'est donc tres rare.
+bool MainWindow::askOverwrite (QStringList& paths, QStringList& old)
+{
+    const auto there = [] (const QStringList& list)
+    {
+        QStringList l;
+        for (const QString& p : list)
+            if (! p.isEmpty() && QFileInfo::exists (p))
+                l << p;
+        return l;
+    };
+    old = there (paths);
+    if (old.isEmpty())
+        return true;
+    QStringList names;
+    for (const QString& p : old.mid (0, 12))
+        names << QFileInfo (p).fileName();
+    if (old.size() > 12)
+        names << "...";
+    QMessageBox ask (QMessageBox::Warning, tr ("Export Audio"),
+                     tr ("%n file(s) with the same name already here:", "", (int) old.size()) + "\n\n" + names.join ("\n") + "\n\n" + QFileInfo (old[0]).absolutePath(),
+                     QMessageBox::Cancel, this);
+    auto* replace = ask.addButton (tr ("Replace"), QMessageBox::DestructiveRole);
+    auto* both = ask.addButton (tr ("Keep Both"), QMessageBox::AcceptRole);
+    ask.setDefaultButton (both);
+    ask.exec();
+    if (ask.clickedButton() == replace)
+        return true;
+    old.clear();
+    if (ask.clickedButton() != both)
+        return false;
+    for (int n = 2; ; ++n)
+    {
+        QStringList next = paths;
+        for (QString& p : next)
+            if (! p.isEmpty())
+                p = p.chopped (4) + QString (" %1.wav").arg (n);
+        if (there (next).isEmpty())
+        {
+            paths = next;
+            return true;
+        }
+    }
+}
+
 void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses, bool audioOnly, bool normalize)
 {
     const std::vector<seq::SongEntry> song = sequencer.song();
@@ -279,24 +325,30 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
     QStringList paths;
     for (int k = 0; k < 33 + session::State::kBuses; ++k)   // mix, 16 groupes, 16 pistes, 4 bus (BUS2)
         paths << QString();
-    paths[0] = QDir (folder).filePath (fileSafe (project.name + (audioOnly ? " - Audio.wav" : " - Mix.wav")));
+    // EXN1 (28/12) : ce qui a ete exporte, apres le nom et avant « .wav »
+    const QString end = (loopOnly ? QString ("_loop") : QString()) + (normalize ? "_norm" : "") + ".wav";
+    const QString stemEnd = (audioOnly ? "_audio" : "") + end;
+    paths[0] = QDir (folder).filePath (fileSafe (project.name + (audioOnly ? " - Audio" : " - Mix") + end));
     if (groups)
         for (int g = 0; g < session::kGroups; ++g)
         {
             const QString label = state.groupLabel[(size_t) g].trimmed();
-            paths[1 + g] = QDir (folder).filePath (fileSafe (QString ("Group %1%2.wav").arg (session::groupName (g),
-                                                              label.isEmpty() ? QString() : " - " + label)));
+            paths[1 + g] = QDir (folder).filePath (fileSafe (QString ("Group %1%2").arg (session::groupName (g),
+                                                              label.isEmpty() ? QString() : " - " + label) + stemEnd));
         }
     if (tracks)
         for (int t = 0; t < std::min ((int) state.multi.size(), 16); ++t)
-            paths[17 + t] = QDir (folder).filePath (fileSafe (QString ("Multi %1 - %2.wav").arg (t + 1).arg (state.multi[t].name)));
+            paths[17 + t] = QDir (folder).filePath (fileSafe (QString ("Multi %1 - %2").arg (t + 1).arg (state.multi[t].name) + stemEnd));
 
     if (buses)
         for (int b = 0; b < session::State::kBuses; ++b)
         {
             const QString& name = state.busName[(size_t) b];
-            paths[33 + b] = QDir (folder).filePath (fileSafe (QString ("Bus %1%2.wav").arg (b + 1).arg (name.isEmpty() ? QString() : " - " + name)));
+            paths[33 + b] = QDir (folder).filePath (fileSafe (QString ("Bus %1%2").arg (b + 1).arg (name.isEmpty() ? QString() : " - " + name) + stemEnd));
         }
+    QStringList old;                                 // EXN1 : ceux qu'on remplace
+    if (! askOverwrite (paths, old))
+        return;
 
     // On garde ce qui doit revenir apres l'export
     exportLate = engine->diskState().lateMs;         // D1
@@ -306,6 +358,9 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
     exportRun.tailMs = tailMs;
     exportRun.bits = bits;
     exportRun.normalize = normalize;
+    for (const QString& f : old)                     // gardes a cote jusqu'a la fin : Cancel ou une erreur les remet
+        if (QFile::remove (f + ".previous"); QFile::rename (f, f + ".previous"))
+            exportRun.previous << f;
     exportRun.startRow = startRow;
     exportRun.songSeconds = audioOnly ? audio : (endRow - startRow) * transport->rowSeconds();
     exportRun.metro = transport->metronome();
@@ -488,6 +543,14 @@ void MainWindow::finishExport (bool ok, double peak, int dropped, double seconds
     for (const QString& f : files)
         if (f.startsWith ("error: "))
             error = f.mid (7);
+    for (const QString& f : run.previous)            // EXN1 : remplaces pour de bon, ou remis
+        if (ok && error.isEmpty())
+            QFile::remove (f + ".previous");
+        else
+        {
+            QFile::remove (f);
+            QFile::rename (f + ".previous", f);
+        }
     if (! ok || ! error.isEmpty())                   // V6j1 : annule ou rate : pas de dossier vide qui reste
     {
         QDir().rmdir (run.folder);                   // seulement s'il est vide

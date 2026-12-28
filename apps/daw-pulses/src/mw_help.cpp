@@ -227,6 +227,10 @@ QString MainWindow::howToText() const
         "<li>It sets the level, it does not compress: one loud hit keeps the rest lower. It needs free disk space while exporting (about 23 MB per minute and per file).</li>"
         "<li>Without it, the window tells you after the export if the mix went over 0 dB.</li></ul>"
 
+        "<h3>Names of the exported files</h3>"
+        "<ul><li>Each export has its own folder, with the date and the time. The end of each name says what is inside: "
+        "<b>_loop</b> (the loop of the Song), <b>_norm</b> (Normalize), <b>_audio</b> (a track or a bus, with Multi Audio only).</li></ul>"
+
         "<h3>Take a project to another computer</h3>"
         "<ul><li><b>File &gt; Save With Samples...</b> copies every sound file of the project, pads and audio tracks, into its <b>samples</b> folder. "
         "Then copy the whole <b>.fuzzy</b> folder. Your original files are not moved or changed.</li>"
