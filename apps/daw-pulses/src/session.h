@@ -523,7 +523,10 @@ struct State
     std::array<QString, kGroups * 16> soundParams {};   // V6z1 : liens PARAMS du son (comme fxParams)
     std::array<int, kGroups * 16> soundMoves {};                 // T1 : Transpose Notes : 0 = selon le son, 1 = toujours, 2 = jamais
     std::array<int, kGroups * 16> soundKeepBelow {};             // T1 : notes sous celle-ci : jamais transposees (touches de fonction) ; 0 = aucune
-    std::array<std::atomic<int>, kGroups * 16> soundPoly {};     // polyphonie : notes en meme temps (1-16, 4 par defaut)
+    std::array<std::atomic<int>, kGroups * 16> soundPoly {};     // polyphonie : notes en meme temps (1-16)
+    static constexpr int kPoly = 16;                 // au depart (28/12, sa demande ; avant : 4)
+    // Sans cle « polyphony » dans un projet : 4, comme avant (un ancien morceau ne change pas) ; pad vide : la valeur de depart
+    int polyUnwritten (int g, int sound) const { return samples[(size_t) index (g, sound)].isEmpty() && effSynth (g, sound) == 0 ? kPoly : 4; }
     int pitchSemitones (int g, int sound) const { return std::clamp (soundPitch[(size_t) index (g, sound)].load() - 64, -24, 24); }
     int pitched (int g, int sound, int note) const { return std::clamp (note + pitchSemitones (g, sound), 0, 127); }
     // lot 6 : ce son suit-il le decalage des pads ? Oui : plugin, instrument (SFZ...), synthe melodique ;
@@ -574,7 +577,7 @@ struct State
         soundPitch[i] = 64;
         soundCutoff[i] = 90;
         soundReverse[i] = false;
-        soundPoly[i] = 4;
+        soundPoly[i] = kPoly;
         soundMoves[i] = soundKeepBelow[i] = 0;       // T1
     }
     int poly (int g, int sound) const { return std::clamp (soundPoly[(size_t) index (g, sound)].load(), 1, 16); }

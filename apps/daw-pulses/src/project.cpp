@@ -563,7 +563,7 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                 sd["reverse"] = true;
             else
                 sd.remove ("reverse");
-            if (state.poly (g, s) != 4)                   // polyphonie (4 par defaut : pas ecrite)
+            if (state.poly (g, s) != state.polyUnwritten (g, s))   // polyphonie
                 sd["polyphony"] = state.poly (g, s);
             else
                 sd.remove ("polyphony");
@@ -941,7 +941,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             const QString syn = sd["synth"].toString();
             state.synth[i] = syn == "None" ? 0 : synthNames.contains (syn) ? (int) synthNames.indexOf (syn) + 1 : -1;
             state.soundReverse[i] = sd["reverse"].toBool (false);
-            state.soundPoly[i] = std::clamp (sd["polyphony"].toInt (4), 1, 16);
+            state.soundPoly[i] = std::clamp (sd["polyphony"].toInt (state.polyUnwritten (g, s)), 1, 16);   // samples et synth sont deja lus
             state.soundMoves[i] = ! sd["transpose"].isBool() ? 0 : sd["transpose"].toBool() ? 1 : 2;   // T1
             state.soundKeepBelow[i] = std::clamp (sd["keep_below"].toInt (0), 0, 126);
             state.soundEdit[i] = editFrom (sd["edit"].toObject());   // ED1

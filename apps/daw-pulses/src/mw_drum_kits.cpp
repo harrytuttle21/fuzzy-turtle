@@ -305,7 +305,7 @@ void MainWindow::applyKitSettings (int g, const QJsonObject& now, const QJsonObj
             back (state.soundPitch[i], "pitch", kPitch);
             back (state.soundCutoff[i], "cutoff", kCutoff);
             back (state.releaseMs[i], "release", 150);
-            back (state.soundPoly[i], "polyphony", 4);
+            back (state.soundPoly[i], "polyphony", session::State::kPoly);
             const auto links = maskOf (old["links"].toArray(), g), cuts = maskOf (old["cuts"].toArray(), g);
             for (size_t w = 0; w < 4; ++w)
             {

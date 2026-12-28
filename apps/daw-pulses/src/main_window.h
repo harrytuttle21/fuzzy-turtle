@@ -516,7 +516,7 @@ private:
         session::BusSends sends {};                  // BUS2 : ses envois vers les bus (suivent le son)
         float loopStart = 0.0f, loopEnd = 1.0f;
         bool reverse = false;
-        int poly = 4;
+        int poly = session::State::kPoly;
         std::array<std::uint64_t, 4> links {}, cuts {};   // sons lies et coupures (suivent le son)
         QString label;                               // V6r : nom donne au son (suit le son)
         QColor color;                                // V6y13 : couleur donnee au son (suit le son)

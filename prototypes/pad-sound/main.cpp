@@ -962,6 +962,7 @@ private:
 class Engine : public juce::AudioIODeviceCallback
 {
 public:
+    static constexpr int kVoices = 96;                // notes en meme temps, tous sons ensemble (samples et synthes ; pas les plugins)
     // 08/12 : volume d'un son (0-255 ; samples, synthese, plugins), pris en compte au bloc audio suivant
     void setSoundVolume (int slot, float v) { soundVolume[(size_t) slot].v = v; }
     Engine (EventQueue& q, const SampleBank& b, PluginRack& r) : queue (q), bank (b), rack (r)
@@ -1246,7 +1247,7 @@ public:
             }
         ExportSet* const ex = exportSet.load (std::memory_order_acquire);   // V6j : export en cours ?
         // V5f : les sons en Audio SP qui arrivent au bout du fichier (l'appli eteint leur pad)
-        std::array<int, 48> watchAudio {};
+        std::array<int, kVoices> watchAudio {};
         for (size_t k = 0; k < voices.size(); ++k)
         {
             const auto& v = voices[k];
@@ -1254,7 +1255,7 @@ public:
                             && v.pad >= 1 && v.pad <= 16 ? v.tag * 16 + v.pad - 1 : -1;
         }
         std::array<float, 16> groupPeak {};
-        std::array<float, 48> voicePeak {};             // crete de chaque voix (vumetres des sons)
+        std::array<float, kVoices> voicePeak {};             // crete de chaque voix (vumetres des sons)
         float masterPeak = 0;
         rack.clock.beginBlock (numSamples, sampleRate);  // P2 : tempo, lecture et position pour les plugins
         const int pluginCount = rack.process (numSamples, activePlugins);   // sons plugins de ce bloc
@@ -1924,7 +1925,7 @@ private:
     std::array<juce::AudioBuffer<float>, kMultiTracks> multiBus;   // V6b : un bus par piste du Multi
     std::mutex cueLock;                                  // D1 (jamais pris par le fil audio)
     std::vector<double> cues { 0.0 };
-    std::array<juce::AudioBuffer<float>, 48> voicePart;  // D2 : pareil pour les pads, un par voix
+    std::array<juce::AudioBuffer<float>, kVoices> voicePart;  // D2 : pareil pour les pads, un par voix
     juce::AudioBuffer<float> diskPart;                   // le passage du fichier pour ce bloc de calcul
     const ClipBank* clipBank = nullptr;                  // blocs charges (pose au demarrage)
     ClipTimeline timeline;                               // T2 : ou en sont les blocs du Multi
@@ -1999,8 +2000,9 @@ private:
     }
     int busCapacity = 0;
     // Un pad rejoue (meme note) fait s'eteindre son son precedent en 10 ms (fondu),
-    // comme sur une Maschine. 48 voix laissent la place a ces fondus.
-    std::array<Voice, 48> voices {};
+    // comme sur une Maschine. 96 voix (48 avant le 28/12 : la polyphonie d'un son part maintenant de 16) laissent la place
+    // a ces fondus et a plusieurs sons longs ; au-dela, la plus ancienne est prise, sans fondu
+    std::array<Voice, kVoices> voices {};
 
     void trigger (const PadEvent& e)
     {

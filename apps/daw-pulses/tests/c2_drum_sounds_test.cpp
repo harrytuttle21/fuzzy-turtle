@@ -80,7 +80,7 @@ FT_TEST_MAIN ("c2_drum_sounds_test", {
     spoil (at (0, 7));
     const QString spoiled = shown (at (0, 7));
     w->resetSound (0, 7);
-    ft::check (shown (at (0, 7)) == QString ("100 64 64 90 r150 p4 m%1 0 0 1").arg ((int) S::Gate), "son seul : ceux de l'appli : " + shown (at (0, 7)));
+    ft::check (shown (at (0, 7)) == QString ("100 64 64 90 r150 p16 m%1 0 0 1").arg ((int) S::Gate), "son seul : ceux de l'appli : " + shown (at (0, 7)));
     ft::check (st.samples[at (0, 7)] == plain && st.soundLabel[at (0, 7)] == "NAME" && st.soundColor[at (0, 7)] == QColor (1, 2, 3) && S::hasBit (st.cutMask[at (0, 7)], S::index (0, 9)), "le son, son nom, sa couleur et ses coupures restent");
     w->undo (false);
     ft::check (shown (at (0, 7)) == spoiled, "Cmd + Z : ses reglages d'avant");
@@ -91,7 +91,7 @@ FT_TEST_MAIN ("c2_drum_sounds_test", {
     st.samples[at (0, 5)] = kit + "/01 Kick.wav";
     spoil (at (0, 5));
     w->resetSound (0, 5);
-    ft::check (shown (at (0, 5)) == QString ("100 64 64 90 r150 p4 m%1 0 0 1").arg ((int) S::OneShot), "kit qui ne dit rien de ce son : One-shot : " + shown (at (0, 5)));
+    ft::check (shown (at (0, 5)) == QString ("100 64 64 90 r150 p16 m%1 0 0 1").arg ((int) S::OneShot), "kit qui ne dit rien de ce son : One-shot : " + shown (at (0, 5)));
 
     ft::section ("3. Menu du nom : Empty, Clear Notes ; cadenas");
     QStringList texts;

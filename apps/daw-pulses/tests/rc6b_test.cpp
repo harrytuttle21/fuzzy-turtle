@@ -60,6 +60,7 @@ FT_TEST_MAIN ("rc6b_test", {
                QString ("encodeur 1 : les deux prennent la valeur du premier, modifiee : %1 / %2").arg (w->state.soundVolume[idx (5)].load()).arg (w->state.soundVolume[idx (6)].load()));
 
     ft::section ("4. Encodeurs 5-7 : Mode, Release, Poly");
+    w->state.soundPoly[(size_t) w->state.index (g, 5)] = w->state.soundPoly[(size_t) w->state.index (g, 6)] = 4;   // POLY1 : 16 au depart, on ne monte plus
     w->state.playMode[idx (5)] = S::OneShot;
     w->soundKnob (5, 12);
     ft::check (w->state.playMode[idx (5)] == S::Gate && w->state.playMode[idx (6)] == S::Gate, "encodeur 5 : GATE pour les deux");

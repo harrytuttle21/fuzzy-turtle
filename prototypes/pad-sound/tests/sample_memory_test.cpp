@@ -67,12 +67,14 @@ struct Bench
     EventQueue q; SampleBank bank; PluginRack rack; Engine eng { q, bank, rack };
     std::vector<float> L = std::vector<float> (kN), R = std::vector<float> (kN);
     Bench() { eng.prepareBuses (48000, kN); bank.keepMs = 60; }
-    void hit (int pad, int mode = 0)
+    void hit (int pad, int mode = 0, int note = 60, int poly = 0)
     {
         PadEvent e;
         e.pad = pad;
         e.velocity = 127;
-        e.note = 60;
+        e.note = note;
+        if (poly > 0)
+            e.poly = poly;
         e.tag = 0;
         e.mode = mode;
         e.ticks = juce::Time::getHighResolutionTicks();
@@ -111,6 +113,23 @@ bool heard (const std::vector<float>& a) { return std::any_of (a.begin(), a.end(
 int main()
 {
     std::printf ("sample_memory_test\n");
+    {
+        std::printf ("\n-- 0. Polyphonie a 16 (28/12) : cinq sons longs, 80 notes\n");
+        Bench b;
+        const auto on = [&] (int pad) { return std::count_if (b.eng.voices.begin(), b.eng.voices.end(), [pad] (const auto& v) { return v.active && v.pad == pad && v.fadeStep <= 0; }); };
+        for (int pad = 1; pad <= 5; ++pad)
+            b.bank.set (0, pad, ramp (2));
+        for (int k = 0; k < 20; ++k)
+        {
+            for (int pad = 1; pad <= 5; ++pad)
+                b.hit (pad, 0, 40 + k, 16);
+            b.render (2);
+        }
+        check (on (1) == 16 && on (2) == 16 && on (3) == 16 && on (4) == 16 && on (5) == 16, "16 notes par son, aucune volee par un autre");
+        b.hit (1, 0, 70, 1);
+        b.render (2);
+        check (on (1) == 1 && on (2) == 16, "Polyphony 1 : la nouvelle note arrete les autres de ce son, pas celles des autres sons");
+    }
     const double one = (double) (48000 * 2 + 1) * 2 * sizeof (float);     // 2 s en stereo
     {
         std::printf ("\n-- 1. Un sample : une seule fois en memoire\n");

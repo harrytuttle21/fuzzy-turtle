@@ -130,7 +130,7 @@ void MainWindow::resetSound (int g, int pad)
     state.soundPitch[i] = take ("pitch", 64, 0, 127);
     state.soundCutoff[i] = take ("cutoff", 90, 0, 127);
     state.releaseMs[i] = take ("release", 150, 5, 5000);
-    state.soundPoly[i] = take ("polyphony", 4, 1, 16);
+    state.soundPoly[i] = take ("polyphony", State::kPoly, 1, 16);
     // une batterie joue jusqu'au bout (comme loadKit) ; un plugin ou un instrument tient la note ; sinon : celui du pad
     state.playMode[i] = take ("mode", ! kit.isEmpty() ? (int) State::OneShot : instrument ? (int) State::Gate : State::defaultMode (pad), 0, State::kPlayModes - 1);
     state.soundReverse[i] = o["reverse"].toBool (false);
