@@ -9,6 +9,8 @@
 // transport s'arrete tout seul a la fin (setStopAtSongRow) -> on laisse sonner la queue (reverbs)
 // -> /export/stop -> le moteur ferme les fichiers, efface ceux qui sont restes muets, et repond
 // /export/done. STOP, Cancel ou une erreur : /export/cancel, les fichiers sont effaces.
+// NOR1 (27/12) : « Normalize » : le moteur ecrit d'abord des fichiers de travail (mix pris avant l'arrondi de la sortie), puis,
+// apres /export/stop, les vrais fichiers avec un gain (crete du mix a -1 dB) ; il dit ou il en est par /export/normalize.
 #include "main_window.h"
 #include "engine_link.h"
 #include "maschine_link.h"
@@ -33,6 +35,7 @@
 #include <QSettings>
 #include <QSpinBox>
 #include <QStatusBar>
+#include <QStorageInfo>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -60,10 +63,25 @@ double MainWindow::exportProgress() const
     if (exportRun.phase <= 1)
         return 0;
     if (exportRun.phase >= 4)
-        return 1;
+        return exportRun.normalizing > 0 ? std::min (1.0, exportRun.normalizing) : 1;   // NOR1
     const double total = exportRun.songSeconds + exportRun.tailMs / 1000.0;
     const double done = std::chrono::duration<double> (std::chrono::steady_clock::now() - exportRun.started).count();
     return std::clamp (done / std::max (0.1, total), 0.0, 1.0);
+}
+
+// Dossier : <projet>.fuzzy/Exports ; lot 2b (08/12) : ou « Exports Folder » s'il est regle (Preferences > General)
+QString MainWindow::exportBase() const
+{
+    const QString chosen = QSettings().value ("general/exportsDir").toString();
+    return ! chosen.isEmpty()     ? chosen
+         : project.file.isEmpty() ? QDir (projectsDir()).filePath ("Exports")
+                                  : QDir (QFileInfo (project.file).absolutePath()).filePath ("Exports");
+}
+
+// NOR1 : tous les fichiers de travail (stereo, 32 bits), et un fichier fini a cote (ils sont effaces un par un)
+double MainWindow::exportSpace (double seconds, double rate, int files, int bits)
+{
+    return seconds * rate * 2 * (4.0 * files + bits / 8.0);
 }
 
 // EX1 : les pistes qu'on entend (Mute, Solo, volume AUDIO), jusqu'a la fin de leur dernier bloc
@@ -169,6 +187,13 @@ void MainWindow::exportAudio()
     format->setCurrentIndex (std::max (0, format->findData (set.value ("exportBits", 24).toInt())));
     const double rate = engine->state().rate > 0 ? engine->state().rate : 0;
     form->addRow (tr ("Format"), format);
+    auto* level = new QCheckBox (tr ("Normalize (loudest point of the mix at -1 dB)"));   // NOR1 (3a)
+    level->setObjectName ("exportNormalize");
+    level->setToolTip (tr ("The whole file is turned up or down at once, at the end: nothing is compressed.\n"
+                           "A mix that is too loud comes out clean, so it can sound a little different from what you hear.\n"
+                           "The files of the groups, tracks and buses get the same change: their balance stays the same."));
+    level->setChecked (set.value ("exportNormalize", false).toBool());
+    form->addRow (tr ("Level"), level);
     auto* info = new QLabel (tr ("Real-time export: the music plays while it is written (%1). "
                                  "The metronome is left out. Mute and Solo are respected. "
                                  "Files go to %2.")
@@ -194,11 +219,37 @@ void MainWindow::exportAudio()
     set.setValue ("exportBuses", buses->isChecked());
     set.setValue ("exportTail", tail->value());
     set.setValue ("exportBits", format->currentData().toInt());
+    set.setValue ("exportNormalize", level->isChecked());
+    if (level->isChecked())                          // NOR1 : la place des fichiers de travail
+    {
+        const double seconds = (alone->isChecked() ? audio : (loop->isChecked() ? loopRows : totalRows) * transport->rowSeconds()) + tail->value();
+        const int files = 1 + (groups->isChecked() && groups->isEnabled() ? session::kGroups : 0)
+                        + (tracks->isChecked() && tracks->isEnabled() ? std::min ((int) state.multi.size(), 16) : 0)
+                        + (buses->isChecked() ? session::State::kBuses : 0);
+        const double need = exportSpace (seconds, rate > 0 ? rate : 48000, files, format->currentData().toInt());
+        QString where = exportBase();
+        while (! QFileInfo::exists (where) && QFileInfo (where).absolutePath() != where)
+            where = QFileInfo (where).absolutePath();
+        const double room = (double) QStorageInfo (where).bytesAvailable();
+        if (room >= 0 && need > room)
+        {
+            QMessageBox ask (QMessageBox::Warning, tr ("Export Audio"),
+                             tr ("Normalize needs up to %1 MB on this disk while it exports, and only %2 MB are free.\n\n"
+                                 "Make some room, export fewer files, or untick Normalize.")
+                                 .arg (need / 1e6, 0, 'f', 0).arg (room / 1e6, 0, 'f', 0),
+                             QMessageBox::Cancel, this);
+            auto* anyway = ask.addButton (tr ("Export Anyway"), QMessageBox::AcceptRole);
+            ask.setDefaultButton (QMessageBox::Cancel);
+            ask.exec();
+            if (ask.clickedButton() != anyway)
+                return;
+        }
+    }
     startExport (loop->isChecked(), groups->isChecked(), tracks->isChecked() && tracks->isEnabled(),
-                 tail->value() * 1000, format->currentData().toInt(), buses->isChecked(), alone->isChecked());
+                 tail->value() * 1000, format->currentData().toInt(), buses->isChecked(), alone->isChecked(), level->isChecked());
 }
 
-void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses, bool audioOnly)
+void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses, bool audioOnly, bool normalize)
 {
     const std::vector<seq::SongEntry> song = sequencer.song();
     const double audio = audioOnly ? audioEnd() : 0;   // EX1
@@ -221,12 +272,7 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
         endRow += rows;
     }
 
-    // Dossier : <projet>.fuzzy/Exports/<nom> <date> ; lot 2b (08/12) : ou <Exports Folder>/<nom> <date>
-    // si « Exports Folder » est regle (Preferences > General)
-    const QString exportsDir = QSettings().value ("general/exportsDir").toString();
-    const QString base = ! exportsDir.isEmpty() ? exportsDir
-                       : project.file.isEmpty() ? QDir (projectsDir()).filePath ("Exports")
-                                                : QDir (QFileInfo (project.file).absolutePath()).filePath ("Exports");
+    const QString base = exportBase();               // puis /<nom> <date>
     const QString stamp = QDateTime::currentDateTime().toString ("yyyy-MM-dd HH'h'mm'm'ss");
     const QString folder = QDir (base).filePath (fileSafe (QString ("%1 %2%3").arg (project.name, stamp,
                                                                                      audioOnly ? QString (" audio") : loopOnly ? QString (" loop") : QString())));
@@ -259,6 +305,7 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
     exportRun.folder = folder;
     exportRun.tailMs = tailMs;
     exportRun.bits = bits;
+    exportRun.normalize = normalize;
     exportRun.startRow = startRow;
     exportRun.songSeconds = audioOnly ? audio : (endRow - startRow) * transport->rowSeconds();
     exportRun.metro = transport->metronome();
@@ -299,7 +346,9 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
             // V6m : le texte d'abord, la valeur ensuite : setValue d'une fenetre modale traite les
             // evenements en attente, et la fin de l'export peut fermer la fenetre a ce moment-la
             QPointer<QProgressDialog> d = exportRun.dialog;
-            d->setLabelText (exportRun.phase == 3 ? tr ("Letting the tail ring out... %1 / %2").arg (clock (exportProgress() * total), clock (total))
+            d->setLabelText (exportRun.cancelled ? tr ("Cancelling...")
+                             : exportRun.normalizing > 0 ? tr ("Normalizing... %1 %").arg ((int) (exportRun.normalizing * 100))   // NOR1
+                             : exportRun.phase == 3 ? tr ("Letting the tail ring out... %1 / %2").arg (clock (exportProgress() * total), clock (total))
                                                   : tr ("Exporting in real time... %1 / %2").arg (clock (exportProgress() * total), clock (total)));
             d->setValue ((int) (exportProgress() * 1000));
             if (! d || exportRun.phase == 0)
@@ -307,10 +356,13 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
         }
         if (maschine)
             maschine->updateScreens();
+        // pas de nouvelles du moteur : on rend la main quand meme (NOR1 : normaliser peut durer, il dit ou il en est)
+        if (exportRun.phase == 4 && ! exportRun.cancelled && std::chrono::steady_clock::now() - exportRun.news > std::chrono::seconds (6))
+            finishExport (false, 0, 0, 0, { "error: the audio engine did not close the files" });
     });
     exportRun.ticker->start();
     statusBar()->showMessage (tr ("Export: starting..."));
-    engine->exportStart (bits, paths);
+    engine->exportStart (bits, paths, normalize);
     // Le moteur ne repond pas : on abandonne proprement
     QTimer::singleShot (4000, this, [this]
     {
@@ -352,19 +404,27 @@ void MainWindow::connectExport()
             if (exportRun.phase != 3)
                 return;
             exportRun.phase = 4;
+            exportRun.news = std::chrono::steady_clock::now();
             engine->exportStop();
-            QTimer::singleShot (6000, this, [this]   // pas de reponse : on rend la main quand meme
-            {
-                if (exportRun.phase == 4)
-                    finishExport (false, 0, 0, 0, { "error: the audio engine did not close the files" });
-            });
         });
     });
     connect (engine, &EngineLink::exportDone, this, [this] (bool ok, double peak, int dropped, double seconds, const QStringList& files)
     {
         if (exportRun.phase == 0)
             return;
+        if (ok && exportRun.cancelled)               // Cancel est arrive trop tard au moteur : les fichiers sont deja la
+            for (const QString& f : files)
+                QFile::remove (f);
         finishExport (ok && ! exportRun.cancelled, peak, dropped, seconds, files);
+    });
+    connect (engine, &EngineLink::exportNormalizing, this, [this] (double progress, double mixGain, double othersGain)   // NOR1
+    {
+        if (exportRun.phase != 4)
+            return;
+        exportRun.news = std::chrono::steady_clock::now();
+        exportRun.normalizing = std::max (0.001, progress);
+        exportRun.mixGain = mixGain;
+        exportRun.othersGain = othersGain;
     });
 }
 
@@ -449,9 +509,17 @@ void MainWindow::finishExport (bool ok, double peak, int dropped, double seconds
     QString text = tr ("%n file(s) written (%1) in:\n%2", "", (int) files.size()).arg (clock (seconds), run.folder);
     if (names.size() <= 12)
         text += "\n\n" + names.join ("\n");
-    if (run.bits != 32 && peak > 0.966)              // -0,3 dB : la sortie est adoucie (tanh) : ca sature
-        text += "\n\n" + tr ("Warning: the mix peaks at %1 dB, it is probably saturated. Lower the master or the loudest groups.")
-                             .arg (20.0 * std::log10 (std::max (1e-6, peak)), 0, 'f', 1);
+    const auto db = [] (double v) { return 20.0 * std::log10 (std::max (1e-6, v)); };
+    const auto plus = [db] (double v) { const double d = db (v); return QString ("%1%2 dB").arg (d >= 0 ? "+" : "").arg (d, 0, 'f', 1); };
+    if (run.normalize)                               // NOR1
+    {
+        text += "\n\n" + tr ("Normalized: %1, the loudest point of the mix is at -1 dB.").arg (plus (run.mixGain));
+        if (names.size() > 1 && std::abs (db (run.othersGain) - db (run.mixGain)) > 0.05)
+            text += " " + tr ("The other files: %1, so that none is cut (they are louder than the mix).").arg (plus (run.othersGain));
+    }
+    else if (peak > 1.005)                           // NOR1 (4a) : avant l'arrondi de la sortie, aussi en 32 bits
+        text += "\n\n" + tr ("Warning: the mix goes %1 dB over the limit: its loudest parts are saturated. Lower the master or the loudest groups, or tick Normalize.")
+                             .arg (db (peak), 0, 'f', 1);
     if (engine->diskState().files > 0 && engine->diskState().lateMs > exportLate + 5)   // D1
         text += "\n\n" + tr ("Warning: the disk was late, %1 ms of silence in long audio files. Export again, or choose In memory in Settings > Audio.").arg (engine->diskState().lateMs - exportLate);
     if (dropped > 0)

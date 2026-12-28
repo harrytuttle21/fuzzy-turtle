@@ -75,7 +75,7 @@ public:
     void stopNotes() const;                          // 03/12 : Stop : les notes du pattern (avec duree) s'arretent
     // V6j : export WAV en temps reel : bits (16, 24, 32 flottant), 33 chemins (mix, 16 groupes,
     // 16 pistes du Multi ; "" = pas de fichier). stop : les fichiers restent ; cancel : effaces.
-    void exportStart (int bits, const QStringList& paths) const;
+    void exportStart (int bits, const QStringList& paths, bool normalize = false) const;   // NOR1 : normalize : crete du mix a -1 dB
     void exportStop() const;
     void exportCancel() const;
     // Sample d'un son (WAV, AIFF, FLAC, Ogg, MP3... lu directement) ; "" = retour au son de synthese
@@ -168,7 +168,9 @@ signals:
     void multiMeters (const std::vector<float>& peaks); // V6g : vumetres des 16 pistes du Multi
     void exportReady (double sampleRate);                // V6j : le moteur ecrit, on peut jouer
     // V6j : export fini (ok = 0 : annule ou erreur ; files = fichiers ecrits, ou « error: ... »)
+    // mixPeak : avant l'arrondi de la sortie, 1 = 0 dB (NOR1)
     void exportDone (bool ok, double mixPeak, int dropped, double seconds, const QStringList& files);
+    void exportNormalizing (double progress, double mixGain, double othersGain);   // NOR1 : entre /export/stop et exportDone
     void stopped (const QString& why);
     void sampleError (const QString& path);       // fichier illisible
     void samplePeaks (int group, int sound, double seconds, const QList<float>& peaks);   // 0-1

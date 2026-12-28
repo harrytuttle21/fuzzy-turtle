@@ -24,8 +24,9 @@
 //   /fuzzy/proto/plugin/copy   i 0 instrument / 1 effet, i groupe / chaine, i son / effet, s fichier : copie de ses reglages (P3e)
 //     -> /fuzzy/proto/plugin/copied : pareil, puis i 1 = ok ; /fuzzy/proto/plugin/window i, i, i, i 1 = ouverte, 0 = fermee
 //   /fuzzy/proto/plugin/sync   i 0 instrument / 1 effet, i groupe / chaine, i son / effet, i 1 = suit tempo et lecture
-//   /fuzzy/proto/export/start i bits, 37 x s chemin (mix, groupes, pistes, bus) ; /export/stop ; /export/cancel
-//     -> /fuzzy/proto/export/ready f frequence ; /export/done i ok, f crete, i perdus, f secondes, s fichiers...
+//   /fuzzy/proto/export/start i bits, 37 x s chemin (mix, groupes, pistes, bus), i 1 = normaliser (NOR1) ; /export/stop ; /export/cancel
+//     -> /fuzzy/proto/export/ready f frequence ; /export/done i ok, f crete du mix (avant l'arrondi de la sortie), i perdus, f secondes, s fichiers...
+//     -> /fuzzy/proto/export/normalize f avancement, f gain du mix, f gain des autres fichiers (toutes les 200 ms, apres /export/stop)
 // et renvoie son etat a l'interface (port 57391) : /fuzzy/proto/audio/state, /midi/state,
 // /midi/in, /midi/cc, /clock/in, /transport/in.
 // Licence : GPLv3 (JUCE utilise sous AGPLv3).
@@ -42,6 +43,7 @@
 #include "clip_timeline.h"        // T2 : timeline du Multi Audio
 #include "disk_stream.h"          // D1 : longs fichiers lus depuis le disque
 #include "wav_convert.h"           // D3 : compresse -> WAV
+#include "export_normalize.h"      // NOR1 : normaliser un export
 #include "midi_bridge.h"
 #include "fuzzy/instrument_format.h"   // SFZ / Decent Sampler (29/11) ; libs/fuzzy-core (O1)
 #include "plugin_host.h"
@@ -1076,6 +1078,9 @@ public:
         std::array<juce::File, kStems> files;
         std::array<std::atomic<float>, kStems> peak {};
         std::atomic<long long> frames { 0 };
+        std::atomic<float> rawPeak { 0 };           // NOR1 : le mix avant l'arrondi (tanh) : plus de 1 = ca sature
+        bool normalize = false;                     // NOR1 : fichiers de travail en 32 bits, mix pris avant l'arrondi
+        int bits = 24;                              // le format demande
         std::atomic<int> dropped { 0 };             // blocs perdus (disque trop lent)
         bool groups = false, multi = false, buses = false;
     };
@@ -1796,14 +1801,17 @@ public:
                 rack.processChain (PluginRack::kMasterChain, masterL, masterR, numSamples);
             float* xl = exportMix.getWritePointer (0);   // V6j
             float* xr = exportMix.getWritePointer (1);
+            const bool rawMix = ex != nullptr && ex->normalize;   // NOR1 (choix 1a)
+            float rawPeak = 0;
             for (int i = 0; i < numSamples; ++i)
             {
                 const float ml = std::isfinite (masterL[i]) ? masterL[i] : 0.0f;
                 const float mr = std::isfinite (masterR[i]) ? masterR[i] : 0.0f;
                 if (ex != nullptr)                       // V6j : la sortie, sans le metronome
                 {
-                    xl[i] = std::tanh (ml);
-                    xr[i] = std::tanh (mr);
+                    xl[i] = rawMix ? ml : std::tanh (ml);
+                    xr[i] = rawMix ? mr : std::tanh (mr);
+                    rawPeak = std::max (rawPeak, std::max (std::abs (ml), std::abs (mr)));
                 }
                 const float left = std::tanh (ml + postL[i]);
                 const float right = std::tanh (mr + postR[i]);
@@ -1821,6 +1829,8 @@ public:
                                 out[ch][i] = std::tanh (mix + (std::isfinite (d) ? d : 0.0f));
                             }
             }
+            if (ex != nullptr)
+                raiseMeter (ex->rawPeak, rawPeak);
         }
         if (const float to = allMute.load() ? 0.0f : 1.0f; to < 1 || allGain < 1)   // Mute general
         {
@@ -2113,6 +2123,8 @@ struct AudioRequestMode { int tag = 0, pad = 1; bool on = false; };   // V5f : m
 struct MuteRequest { int tag = 0, pad = 1; bool on = false; };        // V5i : son coupe (Mute / Solo)
 struct ClipRequest { int slot = 0; juce::String path; };              // V6a : bloc de l'onglet Multi
 
+struct ExportAsk { int bits = 24; std::vector<juce::String> paths; bool normalize = false; };   // V6j, NOR1 : un export demande
+
 struct Requests
 {
     std::mutex lock;
@@ -2147,7 +2159,7 @@ struct Requests
     std::vector<std::pair<int, int>> fxChainOff;         // V5d : chaine, 1 = toute la chaine coupee
     std::vector<std::array<int, 3>> fxMoves;             // V5d : chaine, place de depart, place d'arrivee
     // V6j : export WAV : bits (16, 24, 32 = flottant) et un chemin par fichier ("" = pas de fichier)
-    std::optional<std::pair<int, std::vector<juce::String>>> exportStart;
+    std::optional<ExportAsk> exportStart;
     int exportStop = 0;                                  // 1 = fin normale, 2 = annule (fichiers effaces)
 };
 
@@ -2238,11 +2250,14 @@ private:
         // "" = pas de fichier). stop : fin (les fichiers restent) ; cancel : annule (effaces).
         if (address == "/fuzzy/proto/export/start")
         {
-            std::vector<juce::String> paths;
+            ExportAsk ask { num (0), {}, false };
             for (int i = 1; i < m.size(); ++i)
-                paths.push_back (str (i));
+                if (m[i].isString())
+                    ask.paths.push_back (str (i));
+                else
+                    ask.normalize = num (i) != 0;      // NOR1 : apres les chemins
             std::lock_guard<std::mutex> g (requests.lock);
-            requests.exportStart = std::make_pair (num (0), paths);
+            requests.exportStart = std::move (ask);
             return;
         }
         if (address == "/fuzzy/proto/export/stop" || address == "/fuzzy/proto/export/cancel")
@@ -2555,16 +2570,21 @@ juce::String joinInts (const juce::Array<int>& values)
 
 // ----------------------------------------------------------------------------
 // V6j : prepare un export (fil principal) : un fichier WAV par chemin non vide. nullptr + error si rate.
+// NOR1 : normalize : des fichiers de travail (« .part », 32 bits) a la place, voir export_normalize.h
 static std::unique_ptr<Engine::ExportSet> openExport (Engine& engine, juce::TimeSliceThread& thread, int bits,
-                                                      const std::vector<juce::String>& paths, juce::String& error)
+                                                      const std::vector<juce::String>& paths, juce::String& error, bool normalize = false)
 {
     auto ex = std::make_unique<Engine::ExportSet>();
     bits = bits == 16 || bits == 32 ? bits : 24;
+    ex->bits = bits;
+    ex->normalize = normalize;
+    if (normalize)
+        bits = 32;
     juce::WavAudioFormat wav;
     for (int k = 0; k < Engine::kStems && k < (int) paths.size(); ++k)
     {
         if (paths[(size_t) k].isEmpty()) continue;
-        const juce::File f (paths[(size_t) k]);
+        const juce::File f (paths[(size_t) k] + (normalize ? ".part" : ""));
         f.getParentDirectory().createDirectory();
         f.deleteFile();
         std::unique_ptr<juce::OutputStream> stream (f.createOutputStream().release());
@@ -2818,7 +2838,21 @@ int main (int argc, char* argv[])
     bool closingCancel = false;
     unsigned long long closeAfter = 0;
     double closeDeadline = 0;
-    std::optional<std::pair<int, std::vector<juce::String>>> pendingExport;   // demande en attente
+    std::optional<ExportAsk> pendingExport;            // demande en attente
+    ExportNormalizer normalizer;                       // NOR1
+    juce::OSCMessage normalized ("/fuzzy/proto/export/done");   // la reponse, dite quand il a fini
+    juce::uint32 normalizeSaid = 0;
+    const auto exportFailed = [] (const juce::String& error)
+    {
+        juce::OSCMessage m ("/fuzzy/proto/export/done");
+        m.addInt32 (0);
+        m.addFloat32 (0);
+        m.addInt32 (0);
+        m.addFloat32 (0);
+        if (error.isNotEmpty())
+            m.addString ("error: " + error);
+        return m;
+    };
     double pluginRate = 0;
     juce::String diskSaid = "0 0 0  ";                 // D1
     WavConverter converter;                            // D3
@@ -2885,7 +2919,7 @@ int main (int argc, char* argv[])
         std::vector<std::pair<std::array<int, 3>, juce::String>> pluginCopies;
         std::vector<std::pair<int, int>> fxChainOff;
         std::vector<std::array<int, 3>> fxMoves;
-        std::optional<std::pair<int, std::vector<juce::String>>> exportStartReq;   // V6j
+        std::optional<ExportAsk> exportStartReq;       // V6j
         int exportStopReq = 0;
         {
             std::lock_guard<std::mutex> g (requests.lock);
@@ -2924,6 +2958,30 @@ int main (int argc, char* argv[])
             pendingExport = std::move (exportStartReq);
         else if (exportStopReq != 0)
             pendingExport.reset();                          // stop / cancel : aussi une demande pas encore partie
+        if ((exportStopReq == 2 || pendingExport) && normalizer.status().state != ExportNormalizer::idle)   // NOR1 : annule pendant la fin
+        {
+            normalizer.stop();
+            if (! pendingExport)
+                sendUi (exportFailed ({}));
+        }
+        if (const auto s = normalizer.status(); s.state != ExportNormalizer::idle
+            && (s.state != ExportNormalizer::working || juce::Time::getMillisecondCounter() - normalizeSaid > 200))
+        {
+            normalizeSaid = juce::Time::getMillisecondCounter();
+            juce::OSCMessage told ("/fuzzy/proto/export/normalize");
+            told.addFloat32 (s.progress);
+            told.addFloat32 (s.gains.mix);
+            told.addFloat32 (s.gains.others);
+            sendUi (told);
+            if (s.state != ExportNormalizer::working)
+            {
+                std::printf ("Export normalise : mix %+.1f dB, autres %+.1f dB %s\n", 20 * std::log10 (std::max (1e-6f, s.gains.mix)),
+                             20 * std::log10 (std::max (1e-6f, s.gains.others)), s.error.toRawUTF8());
+                std::fflush (stdout);
+                normalizer.finish();
+                sendUi (s.error.isEmpty() ? normalized : exportFailed (s.error));
+            }
+        }
         if (exportStopReq != 0 || pendingExport)            // arreter celui en cours (un nouveau le remplace)
             if (Engine::ExportSet* ex = engine.exportSet.exchange (nullptr); ex != nullptr)
             {
@@ -2942,9 +3000,10 @@ int main (int argc, char* argv[])
                                    || juce::Time::getMillisecondCounterHiRes() > closeDeadline))
         {
             for (auto& w : closing->writers) w.reset();     // vide la file et ferme les fichiers
+            std::vector<normalize::Item> list;              // NOR1
             juce::OSCMessage done ("/fuzzy/proto/export/done");   // ok, crete du mix, blocs perdus, secondes, fichiers
             done.addInt32 (closingCancel ? 0 : 1);
-            done.addFloat32 (closing->peak[0].load());
+            done.addFloat32 (closing->rawPeak.load());      // NOR1 (4a) : avant l'arrondi (tanh)
             done.addInt32 (closing->dropped.load());
             done.addFloat32 ((float) (closing->frames.load() / std::max (1.0, engine.sampleRate)));
             for (int k = 0; k < Engine::kStems; ++k)
@@ -2953,30 +3012,37 @@ int main (int argc, char* argv[])
                 if (f == juce::File()) continue;
                 if (closingCancel || (k > 0 && closing->peak[(size_t) k].load() <= 0.0f))
                     f.deleteFile();                         // annule, ou groupe / piste muet tout du long
+                else if (closing->normalize)
+                {
+                    const juce::File to (f.getFullPathName().dropLastCharacters (5));   // sans « .part »
+                    list.push_back ({ f, to, closing->peak[(size_t) k].load(), k == 0 });
+                    done.addString (to.getFullPathName());
+                }
                 else
                     done.addString (f.getFullPathName());
             }
             std::printf ("Export %s : %.1f s, crete %.3f, %d bloc(s) perdu(s)\n", closingCancel ? "annule" : "fini",
-                         closing->frames.load() / std::max (1.0, engine.sampleRate), closing->peak[0].load(), closing->dropped.load());
+                         closing->frames.load() / std::max (1.0, engine.sampleRate), closing->rawPeak.load(), closing->dropped.load());
             std::fflush (stdout);
+            const int bits = closing->bits;
             delete closing;
             closing = nullptr;
-            if (! pendingExport)                            // un nouvel export remplace l'ancien : pas de done
+            if (! list.empty())                             // NOR1 : la reponse part quand les fichiers sont prets
+            {
+                normalized = done;
+                normalizeSaid = 0;
+                normalizer.start (std::move (list), bits);
+            }
+            else if (! pendingExport)                       // un nouvel export remplace l'ancien : pas de done
                 sendUi (done);
         }
         if (pendingExport && closing == nullptr)
         {
             juce::String error;
-            auto ex = openExport (engine, exportThread, pendingExport->first, pendingExport->second, error);
+            auto ex = openExport (engine, exportThread, pendingExport->bits, pendingExport->paths, error, pendingExport->normalize);
             if (ex == nullptr)
             {
-                juce::OSCMessage done ("/fuzzy/proto/export/done");
-                done.addInt32 (0);
-                done.addFloat32 (0);
-                done.addInt32 (0);
-                done.addFloat32 (0);
-                done.addString ("error: " + error);
-                sendUi (done);
+                sendUi (exportFailed (error));
             }
             else
             {

@@ -953,12 +953,16 @@ private:
         double songSeconds = 0;                      // duree du morceau exporte (sans la queue)
         int tailMs = 2000, bits = 24, startRow = 0;
         bool metro = true, songMode = false, songLoop = true, follow = true;
-        std::chrono::steady_clock::time_point started;
+        std::chrono::steady_clock::time_point started, news;   // news : dernier signe du moteur pendant la fermeture
+        bool normalize = false;                      // NOR1
+        double normalizing = 0, mixGain = 1, othersGain = 1;
         class QProgressDialog* dialog = nullptr;
         QTimer* ticker = nullptr;
     } exportRun;
     void exportAudio();                              // la fenetre de reglages, puis le depart
-    void startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses = false, bool audioOnly = false);   // BUS2 : un fichier par bus ; EX1 : les pistes audio seules
+    void startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses = false, bool audioOnly = false, bool normalize = false);   // BUS2 : un fichier par bus ; EX1 : les pistes audio seules ; NOR1
+    QString exportBase() const;                      // le dossier qui recoit les exports
+    static double exportSpace (double seconds, double rate, int files, int bits);   // NOR1 : octets pris au plus fort, avec Normalize
     double audioEnd() const;                         // EX1 : fin du dernier bloc audio qu'on entend (s), 0 : aucun
     void cancelExport();
     void finishExport (bool ok, double peak, int dropped, double seconds, const QStringList& files);

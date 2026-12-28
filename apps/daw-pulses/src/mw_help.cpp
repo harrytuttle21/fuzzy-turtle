@@ -220,6 +220,13 @@ QString MainWindow::howToText() const
         "The volumes, pans, effects, sends and the effects of the master are in the file; Mute and Solo are respected.</li>"
         "<li>The export of the <b>Song</b> stops at the end of the Song. If an audio track goes on longer, the window says so: add an empty scene at the end of the Song to keep it all.</li></ul>"
 
+        "<h3>Export at full level: Normalize</h3>"
+        "<ul><li><b>File &gt; Export Audio &gt; Normalize</b>: at the end, the whole mix is turned up or down so that its loudest point is at -1 dB. "
+        "The files of the groups, tracks and buses get the same change, so their balance stays the same.</li>"
+        "<li>A mix that is too loud is taken before the output rounds it: the file is clean, and can sound a little different from what you hear.</li>"
+        "<li>It sets the level, it does not compress: one loud hit keeps the rest lower. It needs free disk space while exporting (about 23 MB per minute and per file).</li>"
+        "<li>Without it, the window tells you after the export if the mix went over 0 dB.</li></ul>"
+
         "<h3>Take a project to another computer</h3>"
         "<ul><li><b>File &gt; Save With Samples...</b> copies every sound file of the project, pads and audio tracks, into its <b>samples</b> folder. "
         "Then copy the whole <b>.fuzzy</b> folder. Your original files are not moved or changed.</li>"

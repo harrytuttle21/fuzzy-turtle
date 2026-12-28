@@ -239,11 +239,13 @@ void EngineLink::panic() const
     send (fuzzy::osc::message ("/fuzzy/proto/panic"));
 }
 
-void EngineLink::exportStart (int bits, const QStringList& paths) const
+void EngineLink::exportStart (int bits, const QStringList& paths, bool normalize) const
 {
     QVariantList args { bits };
     for (int k = 0; k < std::max (33, (int) paths.size()); ++k)   // mix, groupes, pistes, bus
         args << (k < paths.size() ? paths[k] : QString());
+    if (normalize)                                   // NOR1 : apres les chemins
+        args << 1;
     send (fuzzy::osc::message ("/fuzzy/proto/export/start", args));
 }
 
@@ -639,6 +641,8 @@ void EngineLink::readReplies()
         }
         else if (address == "/fuzzy/proto/export/ready")                 // V6j
             emit exportReady (a.value (0).toDouble());
+        else if (address == "/fuzzy/proto/export/normalize" && a.size() >= 3)   // NOR1
+            emit exportNormalizing (a[0].toDouble(), a[1].toDouble(), a[2].toDouble());
         else if (address == "/fuzzy/proto/export/done" && a.size() >= 4)
         {
             QStringList files;

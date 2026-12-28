@@ -94,6 +94,14 @@ if(FUZZY_ENGINE_TESTS)
     target_link_libraries(disk_stream_tests
         PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_audio_processors juce::juce_events juce::juce_osc PkgConfig::HIDAPI
         PUBLIC juce::juce_recommended_config_flags)
+    # NOR1 : normaliser un export : normalize_tests
+    juce_add_console_app(normalize_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Normalize Tests")
+    target_sources(normalize_tests PRIVATE tests/normalize_test.cpp)
+    target_compile_definitions(normalize_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+    JUCE_USE_MP3AUDIOFORMAT=1 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(normalize_tests
+        PRIVATE juce::juce_audio_devices juce::juce_audio_basics juce::juce_audio_formats juce::juce_audio_processors juce::juce_events juce::juce_osc PkgConfig::HIDAPI
+        PUBLIC juce::juce_recommended_config_flags)
     # M1 : memoire des samples (Reverse, samples remplaces) : sample_memory_tests
     juce_add_console_app(sample_memory_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Sample Memory Tests")
     target_sources(sample_memory_tests PRIVATE tests/sample_memory_test.cpp)
