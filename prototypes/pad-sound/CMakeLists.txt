@@ -20,6 +20,8 @@ pkg_search_module(HIDAPI REQUIRED IMPORTED_TARGET hidapi hidapi-hidraw)
 
 # O1 : en-tetes communs avec DAW Pulses (instrument_format.h, une seule copie dans libs/fuzzy-core)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-core/include)
+# FX1 : effets maison (calculs)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-audio/include)
 # ED2 : Signalsmith Stretch (licence MIT), copie dans le depot ; SYSTEM : pas nos avertissements
 include_directories(SYSTEM ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/third-party/signalsmith)
 
@@ -168,6 +170,13 @@ if(FUZZY_ENGINE_TESTS)
     target_sources(plugin_params_tests PRIVATE tests/plugin_params_test.cpp)
     target_compile_definitions(plugin_params_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(plugin_params_tests
+        PRIVATE juce::juce_audio_processors juce::juce_events
+        PUBLIC juce::juce_recommended_config_flags)
+    # FX1 : effets maison (Compressor, Transient, Filter) : fuzzy_effects_tests [dossier des images]
+    juce_add_console_app(fuzzy_effects_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Fuzzy Effects Tests")
+    target_sources(fuzzy_effects_tests PRIVATE tests/fuzzy_effects_test.cpp)
+    target_compile_definitions(fuzzy_effects_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_PLUGINHOST_VST3=1 JUCE_MODAL_LOOPS_PERMITTED=1)
+    target_link_libraries(fuzzy_effects_tests
         PRIVATE juce::juce_audio_processors juce::juce_events
         PUBLIC juce::juce_recommended_config_flags)
     # Sons plugins : plugin_tests Plugin.vst3

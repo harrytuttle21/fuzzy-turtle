@@ -117,6 +117,13 @@ QString MainWindow::howToText() const
         "<ul><li>The <b>AUDIO</b> strip of the <b>Mixer</b>, between H and the buses, is the volume of every audio track at once, on top of their own volumes. "
         "The same control, <b>ALL</b>, is at the top of <b>Multi Audio</b> and on the <b>AUDIO</b> line of <b>Songs</b> (when it is open).</li>"
         "<li><b>M</b>: no audio track. <b>S</b>: only the audio tracks, and the groups that are solo. The sends of the tracks and the exported tracks follow this volume too.</li></ul>"
+        "<h3>The Fuzzy effects (built in, nothing to install)</h3>"
+        "<ul><li><b>+ FX</b> in the Mixer, or <b>MIXER &gt; FX &gt; ADD FX</b> on the Maschine: they are at the top of the list.</li>"
+        "<li><b>Fuzzy Compressor</b>: evens out the level. Lower <b>Threshold</b> until <b>Reduction</b> moves. <b>Low Cut</b>: the low notes no longer trigger it.</li>"
+        "<li><b>Fuzzy Transient</b>: <b>Attack</b> makes the hits sharper or softer, <b>Sustain</b> makes them longer or shorter, at any level.</li>"
+        "<li><b>Fuzzy Filter</b>: the LFO follows the tempo; <b>Follow</b> opens the filter with the level of the sound. Turn Sync off to free it from the song.</li>"
+        "<li>Drag a knob up or down. <b>Shift</b>: finer. <b>Double-click</b>: back to its start value. The name at the top right opens the presets.</li></ul>"
+
         "<h3>One reverb for several groups (effect buses)</h3>"
         "<ul><li>The <b>Mixer</b> has <b>4 effect buses</b>, between H and MASTER. Add a reverb or a delay to a bus like to a group: <b>+ FX</b> under it. Set the plugin to 100 % wet: the dry sound already plays.</li>"
         "<li><b>Boxes 1 2 3 4 under a group</b>: how much of the group goes to each bus. <b>Drag up</b> for more, <b>double-click</b> for zero, or <b>Cmd + wheel</b>. The send follows the volume of the group.</li>"

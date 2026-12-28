@@ -16,6 +16,11 @@ QList<MainWindow::PluginUse> MainWindow::projectPlugins() const
     // "" : rien a signaler. Un plugin avec un chemin (VST3) : le fichier ; sans chemin (AU) : la liste de cet ordinateur
     const auto absent = [&known] (const plugins::Info& p)
     {
+        if (p.builtIn())                             // FX1 : dans l'appli ; une version plus ancienne ne l'a peut-etre pas
+        {
+            const auto ours = plugins::builtIn();
+            return std::none_of (ours.begin(), ours.end(), [&p] (const plugins::Info& k) { return k.file == p.file; });
+        }
         if (QDir::isAbsolutePath (p.file))
             return ! QFile::exists (p.file);
         return ! known.isEmpty() && std::none_of (known.begin(), known.end(), [&p] (const plugins::Info& k)

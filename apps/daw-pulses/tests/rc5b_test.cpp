@@ -37,9 +37,11 @@ FT_TEST_MAIN ("rc5b_test", {
 
     ft::section ("2. 5 ADD FX : la liste (sans les instruments)");
     ft::press (*w, "screen_5");
-    ft::check (w->mixFxList && w->fxItems.size() == 2, "liste : 2 effets (Piano exclu)");
+    ft::check (w->mixFxList && w->fxItems.size() == 2 + plugins::builtIn().size() && w->fxItems.first().builtIn(), "liste : les effets maison, puis 2 effets (Piano exclu)");   // FX1
+    const int first = (int) plugins::builtIn().size();
+    w->fxListSel = first;
     w->soundKnob (5, 12);
-    ft::check (w->fxListSel == 1, "encodeur 5 : effet suivant");
+    ft::check (w->fxListSel == first + 1, "encodeur 5 : effet suivant");
     ft::screens (*w).save ("rc5b_list.png");
     ft::press (*w, "screen_6");
     ft::wait (50);
@@ -47,6 +49,7 @@ FT_TEST_MAIN ("rc5b_test", {
     w->soundKnob (1, 12);
     ft::check (w->fxSel == QPoint (0, 1), "encodeur 1 : effet 2 de A");
     ft::press (*w, "screen_5");
+    w->fxListSel = first;
     ft::press (*w, "nav_click");
     ft::wait (50);
     ft::check (name (0, 1) == "Big Reverb", "4D clic : Big Reverb sur A, effet 2");

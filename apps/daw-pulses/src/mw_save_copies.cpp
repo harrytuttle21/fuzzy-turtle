@@ -314,7 +314,8 @@ void MainWindow::tellCopies (const SampleCopies& copies, const QStringList& fail
     const QString said = tr ("%1 file(s) copied into %2").arg (count).arg (project.name + ".fuzzy/samples");
     QStringList names;
     for (const auto& use : projectPlugins())
-        names << use.info.name;
+        if (! use.info.builtIn())                    // FX1 : rien a installer
+            names << use.info.name;
     names.removeDuplicates();
     QStringList text;
     if (! failed.isEmpty())

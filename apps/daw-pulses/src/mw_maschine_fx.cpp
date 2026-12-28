@@ -74,15 +74,7 @@ void MainWindow::fxSetView (bool on)
 
 void MainWindow::fxListOpen()
 {
-    fxItems.clear();
-    for (const auto& p : plugins::load())
-        if (! p.instrument && plugins::usable (p))   // coche dans Settings > Plugins > Manager
-            fxItems << p;
-    if (fxItems.isEmpty())
-    {
-        toast ("No effect: check them in Settings > Plugins");
-        return;
-    }
+    fxItems = plugins::effects();                    // FX1 : les effets maison d'abord, puis ceux coches dans le Manager
     mixFxList = true;
     fxListSel = 0;
 }
@@ -300,7 +292,7 @@ void MainWindow::paintFxHalf (fc::Canvas& c, const QColor& acc, int half) const
             const plugins::Info& p = fxItems[i];
             const fc::Rgb ink = i == fxListSel ? fc::kBlack : fc::kWhite;
             c.text (10, y, plainText (p.name).left (34).toStdString(), ink);
-            const std::string info = plainText (plugins::shortFormat (p.format) + " " + p.maker).left (20).toStdString();
+            const std::string info = (p.builtIn() ? QString ("built in") : plainText (plugins::shortFormat (p.format) + " " + p.maker)).left (20).toStdString();
             c.text (470 - fc::Canvas::textWidth (info), y, info, i == fxListSel ? fc::kBlack : kSoft);
         }
         c.text (8, 254, "4D / encoder 5: choose. 6 LOAD (or 4D click), 7 CANCEL", kSoft);

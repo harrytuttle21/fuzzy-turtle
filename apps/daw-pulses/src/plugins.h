@@ -14,12 +14,15 @@ struct Info
     QString name, maker, format, category, file, xml;   // xml : l'element <PLUGIN .../> du moteur
     QString version, uid;                              // RC4b3
     bool instrument = false;
+    bool builtIn() const { return format == QLatin1String ("Fuzzy"); }   // FX1 : effet maison, dans le moteur : rien a installer
     QString key() const { return format + "|" + file + "|" + name; }   // identifiant (cases a cocher)
 };
 
 inline QString thisCpu() { return QSysInfo::buildCpuArchitecture(); }
 QString listFile();                                // ~/.config/fuzzy-turtle/plugins.xml
 QList<Info> load();                                // plugins trouves par la derniere recherche
+QList<Info> builtIn();                             // FX1 (28/12) : les effets maison (libs/fuzzy-audio), toujours la
+QList<Info> effects();                             // ce qu'on peut poser sur une voie : les effets maison, puis les plugins coches
 QString newSound (const Info& plugin);             // nouveau .fzplugin (sans reglages) ; "" si erreur
 QString newSoundFile();                            // chemin libre pour un .fzplugin
 // V6c : duplique un .fzplugin (nouveau fichier, memes reglages) ; le chemin d'origine si impossible

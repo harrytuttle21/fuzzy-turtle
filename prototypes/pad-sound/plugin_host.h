@@ -20,6 +20,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "play_clock.h"
 #include "remote_plugin.h"
+#include "fuzzy_effects.h"
 #include <array>
 #include <atomic>
 #include <map>
@@ -127,7 +128,8 @@ public:
             madeForeground = true;
         }
        #endif
-        made->plugin = formats.createPluginInstance (made->description, sampleRate, maxBlock, error);
+        made->plugin = fuzzyfx::isBuiltIn (made->description) ? fuzzyfx::create (made->description, sampleRate, maxBlock, error)   // FX1
+                                                              : formats.createPluginInstance (made->description, sampleRate, maxBlock, error);
         if (made->plugin == nullptr)
         {
             note ("done", slot, made->description.name, file);   // pas ouvert, mais pas plante
@@ -161,7 +163,7 @@ public:
     int audioFrames = 128;                           // taille des blocs de la carte son
     bool isSeparate (const juce::PluginDescription& d) const
     {
-        return separateProgram.isNotEmpty() && ! inside.contains (d.pluginFormatName + "|" + d.name);
+        return separateProgram.isNotEmpty() && ! fuzzyfx::isBuiltIn (d) && ! inside.contains (d.pluginFormatName + "|" + d.name);
     }
     juce::String loadSeparate (int slot, const juce::File& file, const juce::XmlElement& xml, std::unique_ptr<PluginSlot> made,
                                double sampleRate, int maxBlock, juce::String& name)

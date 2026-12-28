@@ -1,5 +1,7 @@
 #include "plugins.h"
 
+#include <fuzzy/effects.h>
+
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QVariantMap>
@@ -58,6 +60,29 @@ QList<Info> load()
         xml.skipCurrentElement();
     }
     std::sort (out.begin(), out.end(), [] (const Info& x, const Info& y) { return x.name.compare (y.name, Qt::CaseInsensitive) < 0; });
+    return out;
+}
+
+QList<Info> builtIn()
+{
+    QList<Info> out;
+    for (const fzfx::Spec& s : fzfx::all())
+    {
+        QXmlStreamAttributes a;                      // la meme description que le moteur (fuzzyfx::Effect::describe)
+        for (const auto& [name, value] : { std::pair { "name", s.name }, { "format", "Fuzzy" }, { "category", "Fx" }, { "manufacturer", "Fuzzy Turtle Software" },
+                                           { "version", "1" }, { "file", s.id }, { "isInstrument", "0" }, { "numInputs", "2" }, { "numOutputs", "2" } })
+            a.append (QString::fromLatin1 (name), QString::fromUtf8 (value));
+        out << readInfo (a);
+    }
+    return out;
+}
+
+QList<Info> effects()
+{
+    QList<Info> out = builtIn();
+    for (const Info& p : load())
+        if (! p.instrument && usable (p))            // coche dans Settings > Plugins > Manager
+            out << p;
     return out;
 }
 
@@ -427,6 +452,8 @@ QString whyNotOpened (const QString& soundFile, const QString& engineError, cons
     }
     const Info p = infoOf (soundFile);
     const bool path = QDir::isAbsolutePath (p.file);     // (un AU n'a pas de chemin)
+    if (p.builtIn())
+        return engineError;
     if (p.format == "VST")
         return tell ("VST2: not supported. Use its VST3 or AU version");
     if (path && ! missingDisk (p.file).isEmpty())
