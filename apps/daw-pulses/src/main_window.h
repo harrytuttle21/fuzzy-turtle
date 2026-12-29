@@ -260,6 +260,11 @@ private:
     QString enginePath (int slot) const;             // son ou effet du projet a cet emplacement
     // Plugins dont la fenetre a fait planter le moteur : marques, l'appli previent avant de la rouvrir
     void openPluginWindow (int group, int pad, bool askIfRisky = true);
+    // SC1 : les noms des groupes et des pads, pour la liste Side-chain de Fuzzy Compressor (fenetre et page PARAMS)
+    QStringList placeNames (int group) const;        // le groupe, puis ses 16 pads ; vide : rien a entendre
+    void syncPlaceNames();                           // chaque seconde, et avant d'ouvrir une fenetre : seulement ce qui a change
+    std::array<QStringList, session::kGroups> placesSent;
+    int nextTrigger (int key, int step) const;       // Maschine : le choix suivant qui a un son
     void sendWindowRules() const;                    // W1 : fenetres gardees pretes (option, exceptions) -> moteur
     QString lastWindowPlugin, lastWindowKey;         // fenetre demandee juste avant un plantage ?
     // Effets en insert (V5b, mixer_fx.cpp) : 4 par groupe et 4 sur le master, dans le Mixer

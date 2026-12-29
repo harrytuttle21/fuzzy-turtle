@@ -108,7 +108,7 @@ int main (int argc, char** argv)
         check (rack.paramCount (PluginRack::fxSlot (0, 4)) == 10 && q.steps == 3 && q.text == "Hall" && decay == "1.7 s", "Reverb : 10 reglages, depart " + q.text.toStdString() + ", " + decay.toStdString());
         const int slot = PluginRack::fxSlot (0, 0);
         PluginRack::ParamInfo p;
-        check (rack.paramCount (slot) == 8 && rack.paramInfo (slot, C::Threshold, p) && p.name == "Threshold" && p.text == "-18.0 dB" && p.steps == 0, "page PARAMS : " + p.name.toStdString() + " " + p.text.toStdString());
+        check (rack.paramCount (slot) == 9 && rack.paramInfo (slot, C::Key, p) && p.name == "Side-chain" && p.steps == 273 && p.text == "Off" && rack.paramInfo (slot, C::Threshold, p) && p.name == "Threshold" && p.text == "-18.0 dB" && p.steps == 0, "page PARAMS : " + p.name.toStdString() + " " + p.text.toStdString());
         rack.paramInfo (slot, C::Ratio, p);
         const auto ratio = p.text;
         rack.paramInfo (slot, C::Attack, p);
@@ -1114,6 +1114,90 @@ int main (int argc, char** argv)
         Unit k (kComp);
         k.fx->processBlock (a, m);
         check (std::isfinite (mono[63]), "un tampon mono ne le fait pas planter");
+    }
+
+    std::printf ("\n-- 6b. Side-chain (SC1)\n");
+    {
+        check (C::key (C::keyValue (C::keyOf (15, 16))) == C::kKeys - 1 && C::keyGroup (C::keyOf (9, 0)) == 9 && C::keyPad (C::keyOf (9, 16)) == 16, "273 choix : Off, 16 groupes, 256 pads");
+        bool same = true;
+        for (int k = 0; k < C::kKeys; ++k) same &= C::key (C::keyValue (k)) == k;
+        check (same, "chacun se retrouve exactement");
+        const auto bass = sine (60, 0.25, 2);
+        Unit off (kComp), keyed (kComp);
+        const auto plain = off.run (bass);
+        Buf kick ((size_t) (2 * kRate));
+        for (size_t i = 0; i < kick.size(); ++i) { const double t = std::fmod ((double) i / kRate, 0.5); kick[i] = (float) (0.5 * std::exp (-t * 12) * std::cos (2 * 3.14159265 * 55 * t)); }
+        const auto feed = [&] (Unit& u) { return [&u, &kick] (int at) { u.fx->core->keyLeft = u.fx->core->keyRight = kick.data() + at; }; };
+        check (off.run (bass, 128, feed (off)) == [&] { Unit u (kComp); u.run (bass); return u.run (bass); }(), "Off : le signal du kick ne change rien, a l'echantillon pres");
+        for (int i = 0; i < (int) keyed.fx->spec.presets.size(); ++i) if (keyed.fx->spec.presets[(size_t) i].name == std::string ("Kick Ducks Bass")) keyed.fx->applyPreset (i);
+        const auto quiet = keyed.set (C::Key, C::keyValue (C::keyOf (0, 1))).run (bass);
+        check (quiet == bass, "un kick silencieux : la basse passe telle quelle");
+        const auto pumped = keyed.run (bass, 128, feed (keyed));
+        const double low = db (rms (pumped, 1.005, 1.022) / rms (bass, 1.005, 1.022)), high = db (rms (pumped, 1.45, 1.4999) / rms (bass, 1.45, 1.4999));
+        check (low < -9 && low > -16 && high > -1.5, "Kick Ducks Bass : " + num (low) + " dB sur le coup, " + num (high) + " dB juste avant le suivant");
+        double jump = 0;
+        for (size_t i = 1; i < pumped.size(); ++i) jump = std::max (jump, (double) std::abs (pumped[i] - pumped[i - 1]));
+        check (jump < 0.02, "sans clic : plus grand saut " + num (jump * 1000) + " milliemes");
+        float most = 0, least = 100;
+        for (const auto& x : keyed.fx->core->cut) { most = std::max (most, x.load()); }
+        for (int k = 0; k < 250; ++k) least = std::min (least, keyed.fx->core->cut[(size_t) k].load());
+        check (most > 9 && least < 1.5f, "le dessin suit : de " + num (least) + " a " + num (most) + " dB");
+        for (int i = 0; i < 9; ++i) { keyed.fx->applyPreset (i); same &= keyed.fx->key() == C::keyOf (0, 1); }
+        check (same && ! keyed.fx->presetChanged(), "un preset garde le son choisi, et ce choix ne le marque pas comme modifie");
+        juce::MemoryBlock state;
+        keyed.fx->getStateInformation (state);
+        Unit again (kComp);
+        again.fx->setStateInformation (state.getData(), (int) state.getSize());
+        check (again.fx->key() == C::keyOf (0, 1), "garde dans le projet");
+        juce::XmlElement old ("FUZZYFX");
+        old.setAttribute ("p_threshold", 0.4);
+        juce::MemoryBlock was;
+        juce::AudioProcessor::copyXmlToBinary (old, was);
+        again.fx->setStateInformation (was.getData(), (int) was.getSize());
+        check (again.fx->key() == 0, "un projet d'avant : Off");
+        auto& all = fuzzyfx::places();
+        auto& knob = *keyed.fx->knobs[C::Key];
+        const auto bare = knob.getCurrentValueAsText();
+        all.groups[0] = "A DRUMS"; all.pads[0] = "Kick"; all.pads[1] = "Snare"; all.pads[2] = "Closed HH"; all.pads[4] = juce::String::fromUTF8 ("\xc3\x89toile"); ++all.version;
+        all.groups[2] = "C KEYS"; all.pads[32] = "Piano";
+        check (bare == "A-01" && knob.getCurrentValueAsText() == "A-01 Kick" && knob.getText (C::keyValue (C::keyOf (0, 0)), 40) == "A DRUMS (all)" && knob.getText (0, 40) == "Off", "textes : " + bare.toStdString() + ", " + knob.getCurrentValueAsText().toStdString() + ", " + knob.getText (C::keyValue (1), 40).toStdString());
+
+        const juce::File shots = argc > 1 ? juce::File (argv[1]) : juce::File();
+        std::unique_ptr<juce::AudioProcessorEditor> e (keyed.fx->createEditor());
+        auto* ed = dynamic_cast<fuzzyfx::Editor*> (e.get());
+        const auto save = [&] (const juce::String& n) { if (shots == juce::File()) return; const auto f = shots.getChildFile (n); f.deleteFile(); juce::FileOutputStream o (f); juce::PNGImageFormat().writeImageToStream (e->createComponentSnapshot (e->getLocalBounds(), true, 2.0f), o); };
+        for (int i = 0; i < 8; ++i) if (keyed.fx->spec.presets[(size_t) i].name == std::string ("Kick Ducks Bass")) keyed.fx->applyPreset (i);
+        keyed.run (bass, 128, feed (keyed));
+        ed->timerCallback();
+        save ("fuzzy-compressor-sidechain.png");
+        check (ed->source->on && ed->source->text == "A-01 Kick" && ed->dials.size() == 8, "fenetre : le bouton dit « A-01 Kick », toujours 8 boutons a tourner");
+        ed->list->open (keyed.fx->key());
+        save ("fuzzy-compressor-list.png");
+        const auto names = [&] { juce::StringArray n; for (const auto& r : ed->list->rows) n.add (r.text); return n.joinIntoString ("|"); };
+        check (names() == juce::String::fromUTF8 ("Off|A DRUMS|C KEYS|Whole group|1  Kick|2  Snare|3  Closed HH|5  \xc3\x89toile"), "liste : seulement ce qui a un son : " + names().toStdString());
+        auto src = juce::Desktop::getInstance().getMainMouseSource();
+        const auto press = [&] (juce::Point<int> at) { const juce::Time now; ed->list->mouseDown (juce::MouseEvent (src, at.toFloat(), juce::ModifierKeys::leftButtonModifier, 0, {}, {}, {}, {}, ed->list.get(), ed->list.get(), now, at.toFloat(), now, 1, false)); };
+        const auto row = [&] (const juce::String& t) { for (const auto& r : ed->list->rows) if (r.text == t) return r.at.getCentre(); return juce::Point<int>(); };
+        press (row ("C KEYS"));
+        press (row ("1  Piano"));
+        check (keyed.fx->key() == C::keyOf (2, 1) && ! ed->list->isVisible(), "un groupe, puis un pad : choisi, la liste se ferme");
+        ed->list->open (keyed.fx->key());
+        press ({ 40, 390 });
+        check (keyed.fx->key() == C::keyOf (2, 1) && ! ed->list->isVisible(), "clic a cote : la liste se ferme, rien ne change");
+        ed->list->open (keyed.fx->key());
+        press (row ("Off"));
+        ed->timerCallback();
+        check (keyed.fx->key() == 0 && ! ed->source->on, "Off");
+        for (int g = 0; g < 16; ++g) for (int p = 0; p < 16; ++p) all.pads[(size_t) (g * 16 + p)] = "Percussion longue";
+        ++all.version;
+        ed->list->open (C::keyOf (12, 16));
+        bool inside = true;
+        for (const auto& r : ed->list->rows) inside &= e->getLocalBounds().contains (r.at) && ed->list->panel.contains (r.at);
+        check (inside && ed->list->rows.size() == 17 + 17, "16 groupes et 16 pads : tout tient dans la fenetre");
+        save ("fuzzy-compressor-full.png");
+        all = {};
+        ed->list->setVisible (false);
+        ed->timerCallback();
     }
 
     std::printf ("\n-- 7. Les fenetres\n");

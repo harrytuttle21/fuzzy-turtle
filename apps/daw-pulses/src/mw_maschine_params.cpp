@@ -8,6 +8,7 @@
 // State::fxParams), enregistres dans le projet (cle « param_links »). Licence : GPLv3.
 #include "maschine_draw.h"
 
+#include <fuzzy/effects.h>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -342,7 +343,9 @@ bool MainWindow::paramsKnob (int knob, int delta)
         acc %= 12;
         if (! n)
             return true;
-        const int k = std::clamp ((int) std::lround (value * (float) (v.steps - 1)) + n, 0, v.steps - 1);
+        const int at = (int) std::lround (value * (float) (v.steps - 1));
+        const int k = v.steps == fzfx::comp::kKeys && v.name == "Side-chain" ? nextTrigger (at, n)   // SC1 : saute les pads vides
+                                                                             : std::clamp (at + n, 0, v.steps - 1);
         value = (float) k / (float) (v.steps - 1);
     }
     else

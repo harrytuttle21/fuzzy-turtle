@@ -4,6 +4,7 @@
 #include "main_window_local.h"
 #include "plugin_tester.h"
 
+#include <fuzzy/effects.h>
 #include <QSaveFile>
 
 QString MainWindow::afterPluginError (const QString& file, const QString& error, const QString& place, const QString& title)
@@ -258,6 +259,46 @@ void MainWindow::connectCopies()
         touchedPlugins.clear();
         pluginWindows.clear();
     });
+}
+
+QStringList MainWindow::placeNames (int group) const
+{
+    QStringList out { session::groupTitle (state, group) };
+    const bool empty = groupEmpty (group);
+    for (int p = 1; p <= 16; ++p)
+        out << (empty || (state.sourceFile ((size_t) state.index (group, p)).isEmpty() && state.effSynth (group, p) == 0) ? QString() : padName (group, p));
+    return out;
+}
+
+void MainWindow::syncPlaceNames()
+{
+    if (! engine->running())
+        return;
+    for (int g = 0; g < kGroups; ++g)
+        if (const QStringList now = placeNames (g); now != placesSent[(size_t) g])
+        {
+            placesSent[(size_t) g] = now;
+            engine->setPlaceNames (g, now);
+        }
+}
+
+int MainWindow::nextTrigger (int key, int step) const
+{
+    namespace c = fzfx::comp;
+    const auto heard = [this] (int k)
+    {
+        if (k == 0) return true;
+        const QStringList& names = placesSent[(size_t) c::keyGroup (k)];
+        if (names.size() != 17) return true;         // (pas encore envoyes)
+        return c::keyPad (k) > 0 ? ! names[c::keyPad (k)].isEmpty() : std::any_of (names.begin() + 1, names.end(), [] (const QString& n) { return ! n.isEmpty(); });
+    };
+    for (int left = std::abs (step), k = key; left > 0;)
+    {
+        k += step > 0 ? 1 : -1;
+        if (k < 0 || k >= c::kKeys) break;
+        if (heard (k)) { key = k; --left; }
+    }
+    return key;
 }
 
 void MainWindow::sendWindowRules() const

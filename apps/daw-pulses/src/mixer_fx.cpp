@@ -164,6 +164,8 @@ void MainWindow::syncFx (bool all)
         diskCue.clear();
         engine->setDisk (streamFromDisk());          // D1
         sendWindowRules();                           // W1
+        placesSent.fill ({});                        // SC1
+        syncPlaceNames();
     }
     for (int c = 0; c < State::kFxChains; ++c)
     {
@@ -492,6 +494,7 @@ void MainWindow::openFxWindow (int chain, int slot, bool askIfRisky)
     lastWindowPlugin = name;                         // un plantage juste apres : la fenetre est marquee
     lastWindowKey = plugins::keyOf (path);
     lastWindowMs = QDateTime::currentMSecsSinceEpoch();
+    syncPlaceNames();                                // SC1
     engine->editFx (chain, slot);
 }
 

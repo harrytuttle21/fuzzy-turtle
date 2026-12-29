@@ -32,6 +32,7 @@ struct Param
     int steps = 0;                                   // 0 : continu ; sinon nombre de crans
     bool centred = false;                            // -100 % a +100 % : l'arc part du milieu
     bool listening = false;                          // sert a ecouter : un projet rouvert le remet au depart (Same Level)
+    bool place = false;                              // SC1 : un endroit du morceau (Side-chain) : un preset n'y touche pas
 };
 struct Preset { const char* name; std::vector<float> values; };
 
@@ -68,6 +69,10 @@ public:
     std::array<Note, 256> notes {};                  // synthe : les notes du bloc, dans l'ordre, posees avant process()
     int noteCount = 0;
     virtual const Scope* scope() const { return nullptr; }   // EQ
+    // SC1 : Compressor, Side-chain : le son qui declenche, pose par le moteur avant process() (aucun : silence, rien ne baisse)
+    const float* keyLeft = nullptr;
+    const float* keyRight = nullptr;
+    std::atomic<float> keyPeak { 0 };
     // Maximizer : allume ou eteint en jouant, il passe du son direct au sien en 10 ms (sinon son retard claque)
     bool wanted = true;                              // fil audio
     virtual bool leaving() const { return false; }   // eteint, mais le fondu n'est pas fini : l'appeler encore
@@ -117,7 +122,20 @@ struct Glide
 // ------------------------------------------------------------------------------------------------ Compressor
 namespace comp
 {
-enum { Threshold, Ratio, Attack, Release, Knee, Makeup, Mix, LowCut, Count };
+enum { Threshold, Ratio, Attack, Release, Knee, Makeup, Mix, LowCut, Key, Count };
+// SC1 : ce qui declenche la compression. 0 : le son lui-meme (Off) ; sinon, pour chacun des 16 groupes : le groupe entier, puis ses 16 pads
+constexpr int kKeyGroups = 16, kKeyPads = 16, kKeys = 1 + kKeyGroups * (1 + kKeyPads);
+inline int key (float v) { return std::clamp ((int) std::lround (v * (float) (kKeys - 1)), 0, kKeys - 1); }
+inline float keyValue (int k) { return (float) k / (float) (kKeys - 1); }
+inline int keyOf (int group, int pad) { return 1 + group * (1 + kKeyPads) + pad; }   // pad 0 : le groupe entier ; 1 a 16
+inline int keyGroup (int k) { return k < 1 ? -1 : (k - 1) / (1 + kKeyPads); }
+inline int keyPad (int k) { return k < 1 ? 0 : (k - 1) % (1 + kKeyPads); }
+inline std::string groupLetter (int g) { return std::string (1, (char) ('A' + g % 8)) + (g >= 8 ? "2" : ""); }
+inline std::string keyText (int k)                   // sans les noms : A-01, ou A (all)
+{
+    if (k < 1) return "Off";
+    return groupLetter (keyGroup (k)) + (keyPad (k) == 0 ? " (all)" : say ("-%02.0f", keyPad (k)));
+}
 inline float threshold (float v) { return -48.0f + 48.0f * v; }                     // dB
 inline float slope (float v) { return v >= 0.999f ? 1.0f : 1.0f - 1.0f / (1.0f + 19.0f * v * v); }   // 0 : rien, 1 : limite
 inline float attack (float v) { return 0.0001f * std::pow (1000.0f, v); }           // 0,1 a 100 ms
@@ -144,6 +162,7 @@ inline std::string text (int p, float v)
         case Knee: return say ("%.1f dB", knee (v));
         case Makeup: return makeup (v) < 0.05f ? "0 dB" : say ("+%.1f dB", makeup (v));
         case LowCut: return lowCut (v) <= 0 ? "Off" : hertz (lowCut (v));
+        case Key: return keyText (key (v));
         default: return percent (v);
     }
 }
@@ -158,24 +177,36 @@ public:
         low = {};
         gain.prepare (rate);
         mix.prepare (rate);
+        every = std::max (1, (int) (rate * kStep));
+        count = 0;
+        loudest = lowest = 0;
+        for (auto& t : before) t = 0.0f;
+        for (auto& t : cut) t = 0.0f;
     }
+    static constexpr double kStep = 0.008;           // une colonne du dessin (Side-chain)
     void process (float* left, float* right, int n, const float* v, const SongTime&) override
     {
+        const bool other = key (v[Key]) > 0;         // SC1 : un autre son commande
         const float thr = threshold (v[Threshold]), slp = slope (v[Ratio]), kn = knee (v[Knee]);
         const float up = onePole (attack (v[Attack]), rate), down = onePole (release (v[Release]), rate);
-        const float make = toGain (makeup (v[Makeup])), cut = lowCut (v[LowCut]);
-        const float g = std::tan (kPi * std::min (0.45f, (float) (cut / rate))), a1 = 1.0f / (1.0f + g * (g + 1.4142f));
+        const float make = toGain (makeup (v[Makeup])), bottom = lowCut (v[LowCut]);
+        const float g = std::tan (kPi * std::min (0.45f, (float) (bottom / rate))), a1 = 1.0f / (1.0f + g * (g + 1.4142f));
         gain.begin (make);
         mix.begin (v[Mix]);
-        float in = 0, out = 0, most = 0;
+        float in = 0, out = 0, most = 0, trigger = 0;
         for (int i = 0; i < n; ++i)
         {
             const float l = left[i], r = right[i];
             float kl = l, kr = r;                    // ce qui commande la compression : sans les graves si Low Cut
-            if (cut > 0)
+            if (other)
             {
-                kl = highPass (0, l, g, a1);
-                kr = highPass (1, r, g, a1);
+                kl = keyLeft != nullptr && std::isfinite (keyLeft[i]) ? keyLeft[i] : 0.0f;
+                kr = keyRight != nullptr && std::isfinite (keyRight[i]) ? keyRight[i] : 0.0f;
+            }
+            if (bottom > 0)
+            {
+                kl = highPass (0, kl, g, a1);
+                kr = highPass (1, kr, g, a1);
             }
             const float want = reduction (toDb (std::max (std::abs (kl), std::abs (kr))), thr, slp, kn);
             held = std::max (want, held + (want - held) * down);   // le relachement, puis l'attaque : pas de grincement dans les graves
@@ -186,14 +217,33 @@ public:
             in = std::max (in, std::max (std::abs (l), std::abs (r)));
             out = std::max (out, std::max (std::abs (left[i]), std::abs (right[i])));
             most = std::max (most, smooth);
+            if (other)                               // le dessin : le son qui declenche, et de combien celui-ci baisse
+            {
+                const float k = std::max (std::abs (kl), std::abs (kr));
+                trigger = std::max (trigger, k);
+                loudest = std::max (loudest, k);
+                lowest = std::max (lowest, smooth);
+                if (++count >= every)
+                {
+                    const int at = tracePos.load (std::memory_order_relaxed);
+                    before[(size_t) at] = loudest;
+                    cut[(size_t) at] = -toDb (1.0f - m + m * toGain (-lowest));
+                    tracePos = (at + 1) % kTrace;
+                    count = 0;
+                    loudest = lowest = 0;
+                }
+            }
         }
         inPeak = in;
         outPeak = out;
+        keyPeak = trigger;
         shown = -most;
         ++blocks;
     }
 
 private:
+    int every = 384, count = 0;
+    float loudest = 0, lowest = 0;
     float highPass (int c, float x, float g, float a1)
     {
         auto& s = low[(size_t) c];
@@ -1368,14 +1418,17 @@ inline const std::vector<Spec>& all()
     static const std::vector<Spec> list {
         { "fuzzy.compressor", "Fuzzy Compressor",
           { { "threshold", "Threshold", 0.625f }, { "ratio", "Ratio", 0.3244f }, { "attack", "Attack", 0.6667f }, { "release", "Release", 0.5396f },
-            { "knee", "Knee", 0.5f }, { "makeup", "Makeup", 0.0f }, { "mix", "Mix", 1.0f }, { "lowcut", "Low Cut", 0.0f } },
-          { { "Default", { 0.625f, 0.3244f, 0.6667f, 0.5396f, 0.5f, 0.0f, 1.0f, 0.0f } },
-            { "Drum Glue", { 0.62f, 0.33f, 0.80f, 0.50f, 0.60f, 0.10f, 1.0f, 0.45f } },
-            { "Punchy Drums", { 0.52f, 0.46f, 0.83f, 0.35f, 0.30f, 0.20f, 1.0f, 0.30f } },
-            { "Steady Bass", { 0.50f, 0.46f, 0.55f, 0.55f, 0.50f, 0.25f, 1.0f, 0.0f } },
-            { "Vocal", { 0.52f, 0.36f, 0.50f, 0.55f, 0.70f, 0.22f, 1.0f, 0.60f } },
-            { "Parallel Crush", { 0.25f, 0.75f, 0.20f, 0.45f, 0.20f, 0.60f, 0.35f, 0.0f } },
-            { "Gentle Master", { 0.72f, 0.20f, 0.85f, 0.60f, 1.00f, 0.05f, 1.0f, 0.50f } } },
+            { "knee", "Knee", 0.5f }, { "makeup", "Makeup", 0.0f }, { "mix", "Mix", 1.0f }, { "lowcut", "Low Cut", 0.0f }, { "key", "Side-chain", 0.0f, comp::kKeys, false, false, true } },
+          { { "Default", { 0.625f, 0.3244f, 0.6667f, 0.5396f, 0.5f, 0.0f, 1.0f, 0.0f, 0.0f } },
+            { "Drum Glue", { 0.62f, 0.33f, 0.80f, 0.50f, 0.60f, 0.10f, 1.0f, 0.45f, 0.0f } },
+            { "Punchy Drums", { 0.52f, 0.46f, 0.83f, 0.35f, 0.30f, 0.20f, 1.0f, 0.30f, 0.0f } },
+            { "Steady Bass", { 0.50f, 0.46f, 0.55f, 0.55f, 0.50f, 0.25f, 1.0f, 0.0f, 0.0f } },
+            { "Vocal", { 0.52f, 0.36f, 0.50f, 0.55f, 0.70f, 0.22f, 1.0f, 0.60f, 0.0f } },
+            { "Parallel Crush", { 0.25f, 0.75f, 0.20f, 0.45f, 0.20f, 0.60f, 0.35f, 0.0f, 0.0f } },
+            { "Gentle Master", { 0.72f, 0.20f, 0.85f, 0.60f, 1.00f, 0.05f, 1.0f, 0.50f, 0.0f } },
+            { "Kick Ducks Bass", { 0.58f, 0.51f, 0.3333f, 0.59f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f } },
+            { "Soft Duck", { 0.71f, 0.32f, 0.57f, 0.54f, 0.50f, 0.0f, 1.0f, 0.0f, 0.0f } },
+            { "Hard Pump", { 0.38f, 0.76f, 0.16f, 0.77f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f } } },
           comp::text, makeCore<comp::Compressor> },
         { "fuzzy.transient", "Fuzzy Transient",
           { { "attack", "Attack", 0.5f, 0, true }, { "sustain", "Sustain", 0.5f, 0, true }, { "output", "Output", 0.5f, 0, true }, { "mix", "Mix", 1.0f }, { "softclip", "Soft Clip", 0.0f, 2 } },

@@ -2255,6 +2255,7 @@ void MainWindow::refreshGroups()
 void MainWindow::refreshStats()
 {
     stats.update();
+    syncPlaceNames();                                // SC1
 #ifndef _WIN32
     if (cpuLogOn)                                    // A2 : FUZZY_CPU_LOG=1 : CPU de l'appli seule (100 % = un coeur)
     {

@@ -1026,6 +1026,8 @@ public:
             b.setSize (2, busCapacity, false, true, false);
         for (auto& b : directBus)                     // E3
             b.setSize (2, busCapacity, false, true, false);
+        for (auto& b : keyBus)                        // SC1
+            b.setSize (2, busCapacity, false, true, false);
         exportMix.setSize (2, busCapacity, false, true, false);   // V6j
         exportSilence.setSize (2, busCapacity, false, true, false);
         exportSilence.clear();
@@ -1040,6 +1042,22 @@ public:
             return;
         soundBus[(size_t) sound].setSize (2, busCapacity, false, true, false);
         soundBusReady[(size_t) sound].store (true);
+    }
+    // SC1 : les pads d'un choix de Side-chain (un pad, ou les 16 d'un groupe)
+    template <typename F> static void eachKeyPad (int key, F&& f)
+    {
+        const int g = fzfx::comp::keyGroup (key), p = fzfx::comp::keyPad (key);
+        for (int k = 0; k < 16 && g >= 0; ++k)
+            if (p == 0 || k == p - 1)
+                f (g * 16 + k);
+    }
+    // Fil principal, a chaque tour : les sons qui declenchent un Compressor ont besoin de leur bus
+    void prepareKeys()
+    {
+        std::array<int, PluginRack::kKeySounds> keys {};
+        const int count = rack.keysWanted (keys);
+        for (int k = 0; k < count; ++k)
+            eachKeyPad (keys[(size_t) k], [this] (int sound) { ensureSoundBus (sound); });
     }
     // ------------------------------------------------- V6b : blocs audio de l'onglet Multi
     // La timeline est en secondes, en ligne droite : elle ne reboucle pas avec les patterns.
@@ -1393,12 +1411,16 @@ public:
         const bool masterFx = fxReady && rack.chainActive (PluginRack::kMasterChain);
         // V5g : chaque son peut avoir ses propres effets. Ses voix (et son instrument plugin) sont
         // additionnees dans son bus, passent dans ses effets, puis rejoignent son groupe.
-        std::array<bool, 256> fxSound {}, chainSound {};
+        std::array<bool, 256> fxSound {}, chainSound {}, keySound {};
         bool anySoundFx = false;
+        std::array<int, PluginRack::kKeySounds> keys {};   // SC1 : les sons qui declenchent un Compressor passent aussi par leur bus
+        const int keyCount = fxReady ? rack.keysWanted (keys) : 0;
+        for (int k = 0; k < keyCount; ++k)
+            eachKeyPad (keys[(size_t) k], [&] (int s) { keySound[(size_t) s] = soundBusReady[(size_t) s].load(); });
         for (int i = 0; i < 256; ++i)
         {
             chainSound[(size_t) i] = fxReady && soundBusReady[(size_t) i].load() && rack.chainActive (PluginRack::soundChain (i));
-            fxSound[(size_t) i] = chainSound[(size_t) i] || sendSound[(size_t) i];   // BUS2
+            fxSound[(size_t) i] = chainSound[(size_t) i] || sendSound[(size_t) i] || keySound[(size_t) i];   // BUS2, SC1
             if (fxSound[(size_t) i])
             {
                 soundBus[(size_t) i].clear (0, numSamples);
@@ -1640,6 +1662,20 @@ public:
                         fxBus[b].getWritePointer (1)[i] += r * k;
                     }
             };
+            // SC1 : une copie des sons qui declenchent, avant tous les effets. Un pad muet (ou coupe par un solo) n'y est pas
+            for (int k = 0; k < keyCount; ++k)
+            {
+                auto& bus = keyBus[(size_t) k];
+                bus.clear (0, numSamples);
+                eachKeyPad (keys[(size_t) k], [&] (int s)
+                {
+                    if (keySound[(size_t) s])
+                        for (int c = 0; c < 2; ++c)
+                            juce::FloatVectorOperations::add (bus.getWritePointer (c), soundBus[(size_t) s].getReadPointer (c), numSamples);
+                });
+                rack.keySounds[(size_t) k] = { keys[(size_t) k], bus.getReadPointer (0), bus.getReadPointer (1) };
+            }
+            rack.keyCount = keyCount;
             int runs = 0;                                // P3c : les effets de tous les sons, en meme temps
             for (int i = 0; i < 256; ++i)
                 if (chainSound[(size_t) i])
@@ -1968,6 +2004,7 @@ private:
     }
     std::array<juce::AudioBuffer<float>, kBuses> fxBus;
     std::array<juce::AudioBuffer<float>, kPairs> directBus;   // une paire de sorties (la 1re, le Main, ne sert pas)
+    std::array<juce::AudioBuffer<float>, PluginRack::kKeySounds> keyBus;   // SC1 : les sons qui declenchent un Compressor
     juce::AudioBuffer<float> masterBus, postBus;          // master (avant / apres ses effets : metronome)
     juce::AudioBuffer<float> exportMix, exportSilence;    // V6j : sortie a ecrire ; piste muette
     // D1, fil audio : met dans `part` les images de ce bloc de calcul. Faux : rien a jouer (pas commence, ou le disque est en retard).
@@ -2169,6 +2206,7 @@ struct Requests
     std::vector<std::array<int, 3>> crashTests;          // P3d : kind, a, b
     std::optional<std::pair<int, juce::StringArray>> windowRules;   // W1 : fenetres gardees (nombre), plugins sauf
     std::optional<bool> keysInOthers;                // FX1a
+    std::map<int, juce::StringArray> keyNames;       // SC1 : groupe -> son nom, puis ceux de ses 16 pads
     bool askWindows = false;                             // W1 : combien, et la memoire
     std::vector<std::pair<std::array<int, 3>, juce::String>> pluginCopies;   // P3e : kind, a, b, fichier
     std::vector<std::pair<int, int>> fxChainOff;         // V5d : chaine, 1 = toute la chaine coupee
@@ -2376,6 +2414,15 @@ private:
         {
             std::lock_guard<std::mutex> g (requests.lock);
             requests.keysInOthers = num (0) != 0;
+            return;
+        }
+        if (address == "/fuzzy/proto/names" && num (0) >= 0 && num (0) < 16)   // SC1 : groupe, son nom, noms de ses 16 pads (vide : rien)
+        {
+            juce::StringArray names;
+            for (int k = 1; k < 18; ++k)
+                names.add (k < m.size() && m[k].isString() ? m[k].getString() : juce::String());
+            std::lock_guard<std::mutex> g (requests.lock);
+            requests.keyNames[num (0)] = names;
             return;
         }
         if (address == "/fuzzy/proto/plugin/windows/ask")   // -> /fuzzy/proto/plugin/windows : gardees, Mo du moteur, Mo des plugins separes
@@ -2963,6 +3010,7 @@ int main (int argc, char* argv[])
         std::vector<std::array<int, 3>> crashTests;
         std::optional<std::pair<int, juce::StringArray>> windowRules;
         std::optional<bool> keysInOthers;
+        std::map<int, juce::StringArray> keyNames;
         bool askWindows = false;
         std::vector<std::pair<std::array<int, 3>, juce::String>> pluginCopies;
         std::vector<std::pair<int, int>> fxChainOff;
@@ -2993,6 +3041,7 @@ int main (int argc, char* argv[])
             crashTests.swap (requests.crashTests);
             windowRules.swap (requests.windowRules);
             keysInOthers.swap (requests.keysInOthers);
+            keyNames.swap (requests.keyNames);
             std::swap (askWindows, requests.askWindows);
             pluginCopies.swap (requests.pluginCopies);
             fxChainOff.swap (requests.fxChainOff);
@@ -3247,6 +3296,15 @@ int main (int argc, char* argv[])
         if (keysInOthers)                                 // FX1a
             rack.setKeysInOthers (*keysInOthers);
         rack.tickKeys();
+        engine.prepareKeys();                             // SC1
+        for (const auto& names : keyNames)
+        {
+            auto& all = fuzzyfx::places();
+            all.groups[(size_t) names.first] = names.second[0];
+            for (int p = 0; p < 16; ++p)
+                all.pads[(size_t) (names.first * 16 + p)] = names.second[p + 1];
+            ++all.version;
+        }
         if (askWindows)
         {
             juce::OSCMessage kept ("/fuzzy/proto/plugin/windows");

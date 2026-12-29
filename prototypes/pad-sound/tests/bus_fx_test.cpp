@@ -410,6 +410,99 @@ int main()
         check (is (p[0], 0.7f), "retire : comme avant");
     }
 
+    std::puts ("-- Side-chain de Fuzzy Compressor (SC1) : un autre son fait baisser celui-ci");
+    {
+        namespace c = fzfx::comp;
+        synthA->level = 0.5f;                        // A-01 : le « kick » ; B-01 : la « basse »
+        synthB->level = 0.1f;
+        b.run (100);
+        const auto put = [&] (int chain, int k, int key)
+        {
+            const auto f = juce::File::createTempFile (".fzplugin");
+            juce::XmlElement root ("FUZZYPLUGIN");
+            root.addChildElement (fuzzyfx::Effect::describe (*fzfx::find ("fuzzy.compressor")).createXml().release());
+            root.writeTo (f);
+            juce::String name;
+            const auto error = b.rack.load (PluginRack::fxSlot (chain, k), f, 48000, 256, name);
+            f.deleteFile();
+            auto* fx = b.rack.get (PluginRack::fxSlot (chain, k))->own;
+            const float v[] { c::Threshold, 0.75f, c::Ratio, 1.0f, c::Attack, 0.0f, c::Release, 0.0f, c::Knee, 0.0f, c::Key, c::keyValue (key) };   // -12 dB, Limit
+            for (int i = 0; i < 12; i += 2) fx->knobs[(size_t) v[i]]->setValue (v[i + 1]);
+            if (error.isEmpty() && chain < PluginRack::kSoundChainBase + 256 && chain >= PluginRack::kSoundChainBase) e.ensureSoundBus (chain - PluginRack::kSoundChainBase);
+            return fx;
+        };
+        const float down = 0.2512f / 0.5f;           // 0,5 ramene a -12 dB : la basse baisse d'autant
+        const int bass = PluginRack::soundChain (16);
+        p = b.run();
+        check (is (p[0], 0.6f), "au depart : 0,5 + 0,1 (" + text (p) + ")");
+        auto* fx = put (bass, 0, 0);
+        p = b.run (20);
+        check (is (p[0], 0.6f), "Off : la basse, trop faible pour le seuil, ne baisse pas");
+        e.soundBusReady[0].store (false);            // (deja prepare par les essais d'avant)
+        fx->knobs[c::Key]->setValue (c::keyValue (c::keyOf (0, 1)));
+        p = b.run (4);
+        check (is (p[0], 0.6f), "le bus du kick pas encore pret (quelques ms) : rien ne baisse, rien ne casse");
+        e.prepareKeys();
+        p = b.run (100);
+        check (is (p[0], 0.5f + 0.1f * down), "A-01 choisi : la basse baisse de moitie, le kick ne change pas (" + text (p) + ")");
+        check (std::abs (fx->core->keyPeak.load() - 0.5f) < 1e-4f && std::abs (fx->core->inPeak.load() - 0.1f) < 1e-4f, "vumetres : Trigger 0,5, In 0,1");
+        b.bank.setMuted (0, 1, true);
+        p = b.run (200);
+        check (is (p[0], 0.1f), "kick muet : la basse remonte en entier (3a) (" + text (p) + ")");
+        b.bank.setMuted (0, 1, false);
+        p = b.run (100);
+        check (is (p[0], 0.5f + 0.1f * down), "kick de retour : elle baisse de nouveau");
+        e.setSoundVolume (0, 0.25f);
+        p = b.run (200);
+        check (is (p[0], 0.125f + 0.1f), "kick tres baisse : sous le seuil, la basse ne baisse plus");
+        e.setSoundVolume (0, 1.0f);
+        install (b.rack, PluginRack::fxSlot (PluginRack::soundChain (0), 0), Fake::Twice);
+        p = b.run (200);
+        check (is (p[0], 1.0f + 0.1f * down), "un effet sur le kick : c'est le kick d'avant ses effets qui commande (" + text (p) + ")");
+        b.rack.clear (PluginRack::fxSlot (PluginRack::soundChain (0), 0));
+        fx->knobs[c::Key]->setValue (c::keyValue (c::keyOf (0, 2)));
+        e.prepareKeys();
+        p = b.run (200);
+        check (is (p[0], 0.6f), "un pad qui ne joue pas : rien ne baisse");
+        auto* clap = install (b.rack, 3, Fake::Synth);   // A-04
+        clap->level = 0.5f;
+        fx->knobs[c::Key]->setValue (c::keyValue (c::keyOf (0, 0)));
+        e.prepareKeys();
+        p = b.run (200);
+        check (is (p[0], 1.0f + 0.1f * 0.2512f), "le groupe A entier : ses deux sons ensemble (" + text (p) + ")");
+        b.rack.clear (3);
+        b.rack.setBypass (PluginRack::fxSlot (bass, 0), true);
+        p = b.run (400);
+        check (is (p[0], 0.6f) && b.rack.keyCount == 0, "bypass : comme avant, et plus rien a copier");
+        b.rack.clear (PluginRack::fxSlot (bass, 0));
+
+        put (1, 0, c::keyOf (0, 1));                 // le groupe B
+        e.prepareKeys();
+        p = b.run (200);
+        check (is (p[0], 0.5f + 0.1f * down), "pose sur le groupe de la basse : pareil");
+        b.rack.clear (PluginRack::fxSlot (1, 0));
+        put (PluginRack::busChain (1), 0, c::keyOf (0, 1));
+        e.setSend (1, 1, 1, 1.0f);
+        p = b.run (200);
+        check (is (p[0], 0.6f + 0.1f * down), "sur un bus : seule la copie du bus baisse (" + text (p) + ")");
+        e.setSend (1, 1, 1, 0);
+        b.rack.clear (PluginRack::fxSlot (PluginRack::busChain (1), 0));
+        put (PluginRack::kMasterChain, 0, c::keyOf (0, 1));
+        p = b.run (200);
+        check (is (p[0], 0.6f * down), "sur le master : tout baisse (" + text (p) + ")");
+        b.rack.clear (PluginRack::fxSlot (PluginRack::kMasterChain, 0));
+        fx = put (PluginRack::soundChain (0), 0, c::keyOf (0, 1));
+        p = b.run (200);
+        check (is (p[0], 0.2512f + 0.1f), "un son qui se commande lui-meme : comme Off");
+        b.rack.clear (PluginRack::fxSlot (PluginRack::soundChain (0), 0));
+        for (int k = 0; k < 4; ++k) put (PluginRack::soundChain (32 + k), 0, c::keyOf (k, 0));
+        std::array<int, PluginRack::kKeySounds> keys {};
+        check (b.rack.keysWanted (keys) == 4 && keys[0] == c::keyOf (0, 0) && keys[3] == c::keyOf (3, 0), "quatre Compressor, quatre sons differents");
+        for (int k = 0; k < 4; ++k) b.rack.clear (PluginRack::fxSlot (PluginRack::soundChain (32 + k), 0));
+        p = b.run (20);
+        check (is (p[0], 0.6f), "tout retire : comme avant");
+    }
+
     std::printf ("\nbus_fx_tests : %d echec(s)\n", bad);
     return bad == 0 ? 0 : 1;
 }

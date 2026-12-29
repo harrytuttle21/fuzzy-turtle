@@ -1000,6 +1000,27 @@ public:
         return false;
     }
 
+    // SC1, moteur audio : les sons que les Compressor allumes attendent (Side-chain), chacun une fois. Au-dela de kKeySounds, les
+    // derniers ne baissent pas (jamais vu : il faudrait 17 sons qui declenchent en meme temps)
+    static constexpr int kKeySounds = 16;
+    int keysWanted (std::array<int, kKeySounds>& out) const
+    {
+        int count = 0;
+        for (int slot = kSounds; slot < kSlots; ++slot)
+        {
+            const PluginSlot* s = get (slot);
+            if (s == nullptr || s->own == nullptr) continue;
+            const int key = s->own->key(), chain = (slot - kSounds) / kFxPerChain;
+            if (key <= 0 || isBypassed (slot) || chainIsOff (chain) || std::find (out.begin(), out.begin() + count, key) != out.begin() + count) continue;
+            if (count < kKeySounds) out[(size_t) count++] = key;
+        }
+        return count;
+    }
+    // Le son de chacun, pour ce bloc (avant les effets) ; keyCount = 0 : aucun
+    struct KeySound { int key; const float* left; const float* right; };
+    std::array<KeySound, kKeySounds> keySounds {};
+    int keyCount = 0;
+
     // FX3 (choix 1a) : le dernier effet allume du master est un Fuzzy Maximizer : l'arrondi de sortie ne sert plus sous 0 dB
     bool masterIsLimited() const
     {
@@ -1139,6 +1160,17 @@ public:
         s.buffer.copyFrom (0, 0, left, len);
         if (chans > 1) s.buffer.copyFrom (1, 0, right, len);
         juce::AudioBuffer<float> view (s.buffer.getArrayOfWritePointers(), chans, len);
+        if (s.own != nullptr)                        // SC1
+        {
+            const int key = s.own->key();
+            s.own->core->keyLeft = s.own->core->keyRight = nullptr;
+            for (int k = 0; k < keyCount && key > 0; ++k)
+                if (keySounds[(size_t) k].key == key)
+                {
+                    s.own->core->keyLeft = keySounds[(size_t) k].left;
+                    s.own->core->keyRight = keySounds[(size_t) k].right;
+                }
+        }
         s.plugin->processBlock (view, s.midi);
         s.midi.clear();
         const bool mono = s.plugin->getTotalNumOutputChannels() < 2 || chans < 2;

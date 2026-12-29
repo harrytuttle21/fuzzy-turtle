@@ -13,6 +13,29 @@ namespace fuzzyfx
 constexpr const char* kFormat = "Fuzzy";
 inline bool isBuiltIn (const juce::PluginDescription& d) { return d.pluginFormatName == kFormat; }
 
+// SC1 : les noms des groupes et des pads, envoyes par l'appli (pour la liste Side-chain). Fil principal seulement
+struct Places
+{
+    std::array<juce::String, 16> groups;             // « A DRUMS »
+    std::array<juce::String, 256> pads;              // vide : rien sur ce pad
+    unsigned version = 0;
+    juce::String group (int g) const { return groups[(size_t) g].isNotEmpty() ? groups[(size_t) g] : juce::String (fzfx::comp::groupLetter (g)); }
+    bool used (int g) const
+    {
+        for (int p = 0; p < 16; ++p) if (pads[(size_t) (g * 16 + p)].isNotEmpty()) return true;
+        return false;
+    }
+    juce::String text (int key) const                // « A-01 Kick », « A DRUMS (all) »
+    {
+        namespace c = fzfx::comp;
+        const int g = c::keyGroup (key), p = c::keyPad (key);
+        if (g < 0) return c::keyText (key);
+        if (p == 0) return group (g) + " (all)";
+        return (juce::String (c::keyText (key)) + " " + pads[(size_t) (g * 16 + p - 1)]).trimEnd();
+    }
+};
+inline Places& places() { static Places p; return p; }
+
 // Un reglage, de 0 a 1. Ecrit par la fenetre, la Maschine ou le projet ; lu par le moteur audio
 struct Knob final : juce::AudioPluginInstance::HostedParameter
 {
@@ -29,8 +52,9 @@ struct Knob final : juce::AudioPluginInstance::HostedParameter
     float getDefaultValue() const override { return home; }
     juce::String getName (int length) const override { return juce::String (about().name).substring (0, length); }
     juce::String getLabel() const override { return {}; }
-    juce::String getText (float v, int length) const override { return juce::String (spec.text (index, snapped (v))).substring (0, std::max (length, 12)); }
-    juce::String getCurrentValueAsText() const override { return juce::String (spec.text (index, value.load())); }
+    juce::String getText (float v, int length) const override { return say (snapped (v)).substring (0, std::max (length, 12)); }
+    juce::String getCurrentValueAsText() const override { return say (value.load()); }
+    juce::String say (float v) const { return about().place ? places().text (fzfx::comp::key (v)) : juce::String (spec.text (index, v)); }
     float getValueForText (const juce::String& t) const override { return t.getFloatValue(); }
     int getNumSteps() const override { return about().steps > 1 ? about().steps : juce::AudioProcessor::getDefaultNumParameterSteps(); }
     bool isDiscrete() const override { return about().steps > 1; }
@@ -52,6 +76,7 @@ public:
         {
             auto k = std::make_unique<Knob> (s, i);
             knobs.push_back (k.get());
+            if (s.params[(size_t) i].place) keyKnob = k.get();
             addHostedParameter (std::move (k));
         }
         core->prepare (48000);
@@ -61,6 +86,8 @@ public:
     std::unique_ptr<fzfx::Core> core;
     std::vector<Knob*> knobs;
     juce::String presetName = "Default";             // fil principal
+    const Knob* keyKnob = nullptr;                   // SC1 : Side-chain
+    int key() const { return keyKnob != nullptr ? fzfx::comp::key (keyKnob->value.load (std::memory_order_relaxed)) : 0; }
 
     void applyPreset (int i)
     {
@@ -70,7 +97,7 @@ public:
                 knobs[k]->setValue (p.values[k]);    // sans « touche » : LEARN attend un vrai geste
         presetName = p.name;
     }
-    bool free (size_t k) const { return (int) k == spec.mix || spec.params[k].listening; }   // les presets n'y touchent pas
+    bool free (size_t k) const { return (int) k == spec.mix || spec.params[k].listening || spec.params[k].place; }   // les presets n'y touchent pas
     int presetIndex() const
     {
         for (size_t i = 0; i < spec.presets.size(); ++i)
@@ -347,6 +374,118 @@ private:
     std::function<void()> click;
 };
 
+// SC1 : le bouton qui dit le son choisi, avec sa petite fleche
+class SourceButton final : public juce::Component
+{
+public:
+    explicit SourceButton (std::function<void()> f) : click (std::move (f)) { setTitle ("Side-chain"); }
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (on ? look::kOrange : isMouseOver() ? look::kRing : look::kLine);
+        g.fillRoundedRectangle (getLocalBounds().toFloat(), 6.0f);
+        g.setColour (on ? look::kBar : look::kText);
+        g.setFont (look::font (15.0f, true));
+        g.drawText (text, 12, 0, getWidth() - 40, getHeight(), juce::Justification::centredLeft);
+        juce::Path arrow;
+        const float x = (float) getWidth() - 20, y = (float) getHeight() / 2 - 3;
+        arrow.addTriangle (x, y, x + 10, y, x + 5, y + 7);
+        g.fillPath (arrow);
+    }
+    void set (bool isOn, const juce::String& t) { if (isOn != on || t != text) { on = isOn; text = t; repaint(); } }
+    void mouseEnter (const juce::MouseEvent&) override { repaint(); }
+    void mouseExit (const juce::MouseEvent&) override { repaint(); }
+    void mouseDown (const juce::MouseEvent&) override { click(); }
+    juce::String text = "Off";
+    bool on = false;
+
+private:
+    std::function<void()> click;
+};
+
+// SC1 : la liste des sons qui peuvent declencher : les groupes a gauche, les pads du groupe a droite. Seulement ceux qui ont un
+// son (et celui qui est choisi). Elle couvre la fenetre : un clic a cote la ferme.
+class SourceList final : public juce::Component
+{
+public:
+    std::function<void (int)> chosen;                // -1 : fermer
+    void open (int current)
+    {
+        now = current;
+        shown = fzfx::comp::keyGroup (current);
+        layOut();
+        if (shown < 0 && ! groups.empty()) { shown = groups.front(); layOut(); }
+        setVisible (true);
+        toFront (false);
+    }
+    void refresh() { if (isVisible() && version != places().version) layOut(); }
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (look::kBar);
+        g.fillRoundedRectangle (panel.toFloat(), 8.0f);
+        g.setColour (juce::Colour (0xff55555f));
+        g.drawRoundedRectangle (panel.toFloat().reduced (0.5f), 8.0f, 1.0f);
+        g.setColour (look::kLine);
+        g.fillRect (split, panel.getY() + 8, 1, panel.getHeight() - 16);
+        g.setFont (look::font (14.0f));
+        for (const auto& r : rows)
+        {
+            const bool mine = r.key == now;
+            g.setColour (mine ? look::kOrange : r.at.contains (getMouseXYRelative()) || (r.group >= 0 && r.group == shown) ? look::kLine : look::kBar);
+            g.fillRoundedRectangle (r.at.toFloat(), 5.0f);
+            g.setColour (mine ? look::kBar : look::kText);
+            g.drawText (r.text, r.at.reduced (10, 0), juce::Justification::centredLeft);
+        }
+    }
+    void mouseMove (const juce::MouseEvent&) override { repaint(); }
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! panel.contains (e.getPosition())) { chosen (-1); return; }
+        for (const auto& r : rows)
+            if (r.at.contains (e.getPosition()))
+            {
+                if (r.group >= 0) { shown = r.group; layOut(); }
+                else chosen (r.key);
+                return;
+            }
+    }
+    struct Row { juce::String text; int key, group; juce::Rectangle<int> at; };   // group >= 0 : montre ses pads ; sinon choisit `key`
+    std::vector<Row> rows;
+    juce::Rectangle<int> panel;
+    int shown = -1;
+
+private:
+    void layOut()
+    {
+        namespace c = fzfx::comp;
+        const auto& all = places();
+        version = all.version;
+        groups.clear();
+        bool known = false;
+        for (int g = 0; g < 16; ++g) known |= all.used (g);
+        for (int g = 0; g < 16; ++g)
+            if (all.used (g) || g == c::keyGroup (now) || ! known) groups.push_back (g);
+        std::vector<int> pads { 0 };
+        for (int p = 1; p <= 16 && shown >= 0; ++p)
+            if (all.pads[(size_t) (shown * 16 + p - 1)].isNotEmpty() || (shown == c::keyGroup (now) && p == c::keyPad (now)) || ! known) pads.push_back (p);
+        constexpr int high = 29, lines = 9, groupWide = 128, padWide = 160;
+        const auto columns = [] (size_t count) { return (int) (count + lines - 1) / lines; };
+        const int left = columns (groups.size() + 1), right = columns (pads.size()), wide = 24 + left * groupWide + right * padWide;
+        panel = { 700 - wide, 114, wide, lines * high + 16 };
+        split = panel.getX() + 12 + left * groupWide;
+        rows.clear();
+        const auto cell = [&] (int x, int i, int w) { return juce::Rectangle<int> (x + i / lines * w, panel.getY() + 8 + i % lines * high, w - 6, high - 3); };
+        rows.push_back ({ "Off", 0, -1, cell (panel.getX() + 8, 0, groupWide) });
+        for (size_t i = 0; i < groups.size(); ++i)
+            rows.push_back ({ all.group (groups[i]), -1, groups[i], cell (panel.getX() + 8, (int) i + 1, groupWide) });
+        for (size_t i = 0; i < pads.size() && shown >= 0; ++i)
+            rows.push_back ({ pads[i] == 0 ? juce::String ("Whole group") : juce::String (pads[i]) + "  " + all.pads[(size_t) (shown * 16 + pads[i] - 1)], c::keyOf (shown, pads[i]), -1, cell (split + 8, (int) i, padWide) });
+        repaint();
+    }
+    std::vector<int> groups;
+    int now = 0, split = 0;
+    unsigned version = 0;
+};
+
 namespace q = fzfx::eq;
 namespace s1 = fzfx::bass;
 namespace s2 = fzfx::poly;
@@ -362,12 +501,24 @@ public:
         add (preset, "", [this] { presetMenu(); });
         add (next, ">", [this] { stepPreset (1); });
         for (auto* k : fx.knobs)
-            if (! (kind == Trans && k->index == fzfx::trans::SoftClip) && ! (kind == Filt && k->index == fzfx::filt::Type) && ! ((kind == Echo || kind == Verb) && k->index > fzfx::delay::Mix) && ! (kind == Maxi && k->index > fzfx::maxi::Release) && ! (kind == Synth && (k->index == s1::Wave || k->index == s1::Octave))
+            if (! (kind == Comp && k->index == fzfx::comp::Key) && ! (kind == Trans && k->index == fzfx::trans::SoftClip) && ! (kind == Filt && k->index == fzfx::filt::Type) && ! ((kind == Echo || kind == Verb) && k->index > fzfx::delay::Mix) && ! (kind == Maxi && k->index > fzfx::maxi::Release) && ! (kind == Synth && (k->index == s1::Wave || k->index == s1::Octave))
                 && ! (kind == Poly && (k->index == s2::Wave1 || k->index == s2::Wave2 || k->index == s2::Octave || k->index == s2::Play || k->index == s2::LfoTo)))
             {
                 dials.push_back (std::make_unique<Dial> (*k));
                 addAndMakeVisible (*dials.back());
             }
+        if (kind == Comp)
+        {
+            source = std::make_unique<SourceButton> ([this] { list->open (fx.key()); });
+            addAndMakeVisible (*source);
+            list = std::make_unique<SourceList>();
+            list->chosen = [this] (int k)
+            {
+                list->setVisible (false);
+                if (k >= 0) push (fx.knobs[fzfx::comp::Key], fzfx::comp::keyValue (k));
+            };
+            addChildComponent (*list);
+        }
         if (kind == Trans)
             choice ("Off", [this] { auto* k = fx.knobs[fzfx::trans::SoftClip]; push (k, k->value.load() >= 0.5f ? 0.0f : 1.0f); });
         if (kind == Filt)
@@ -428,6 +579,11 @@ public:
         previous->setBounds (500, 10, 32, 32);
         preset->setBounds (538, 10, 128, 32);
         next->setBounds (672, 10, 32, 32);
+        if (kind == Comp)
+        {
+            source->setBounds (384, 72, 316, 34);
+            list->setBounds (getLocalBounds());
+        }
         if (kind == Synth)
         {
             view = { 20, 66, 400, 148 };
@@ -537,7 +693,7 @@ public:
         g.fillRoundedRectangle (view.toFloat(), 8.0f);
         if (kind == Comp || kind == Maxi) drawMeters (g);
         juce::Graphics::ScopedSaveState keep (g);          // les dessins restent dans leur cadre
-        if (kind == Comp) drawCurve (g);
+        if (kind == Comp) fx.key() > 0 ? drawDucking (g) : drawCurve (g);
         else if (kind == Trans) drawTrace (g);
         else if (kind == Filt) drawResponse (g);
         else if (kind == Echo) drawEchoes (g);
@@ -874,19 +1030,53 @@ private:
             g.fillEllipse (juce::Rectangle<float> (10, 10).withCentre ({ px (std::min (0.0f, inDb)), py (result (inDb)) }));
         }
     }
+    // SC1 : les 2 dernieres secondes : en gris le son qui declenche, en orange le volume de celui-ci (en haut : rien ne baisse)
+    void drawDucking (juce::Graphics& g)
+    {
+        g.reduceClipRegion (view);
+        const auto r = view.toFloat();
+        g.setColour (look::kLine);
+        for (int k = 1; k < 4; ++k)
+            g.fillRect (r.getX(), r.getY() + r.getHeight() * (float) k / 4, r.getWidth(), 1.0f);
+        juce::Path under, line;
+        under.startNewSubPath (r.getX(), r.getBottom());
+        const int wide = view.getWidth(), from = fx.core->tracePos.load() + fzfx::Core::kTrace - wide;
+        for (int i = 0; i < wide; ++i)
+        {
+            const size_t k = (size_t) ((from + i) % fzfx::Core::kTrace);
+            const float x = r.getX() + (float) i, db = fzfx::toDb (fx.core->before[k].load());
+            under.lineTo (x, r.getBottom() - juce::jlimit (0.0f, 1.0f, (db + 60) / 60) * (r.getHeight() - 28));
+            const float y = r.getY() + 14 + std::min (1.0f, fx.core->cut[k].load() / 24.0f) * (r.getHeight() - 28);
+            i == 0 ? line.startNewSubPath (x, y) : line.lineTo (x, y);
+        }
+        under.lineTo (r.getRight(), r.getBottom());
+        under.closeSubPath();
+        g.setColour (juce::Colour (0xff55555f));
+        g.fillPath (under);
+        g.setColour (look::kOrange);
+        g.strokePath (line, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved));
+    }
     void drawMeters (juce::Graphics& g)
     {
-        const bool loud = kind == Maxi;
+        const bool loud = kind == Maxi, keyed = kind == Comp && fx.key() > 0;
+        if (kind == Comp)
+        {
+            g.setFont (look::font (14.0f));
+            g.setColour (look::kSoft);
+            g.drawText ("Side-chain", view.getRight() + 20, 72, 82, 34, juce::Justification::centredLeft);
+        }
         const juce::String lufs = loudness <= -70 ? juce::String ("-") : juce::String (loudness, 1) + " LUFS";
         const struct { const char* name; float part; juce::Colour colour; bool cut; juce::String text; } rows[] {
+            { "Trigger", (keyDb + 60) / 60, look::kSoft, false, level (keyDb) },
             { "In", (inDb + 60) / 60, inDb > 0 ? juce::Colour (0xffe84040) : look::kGrey, false, level (inDb) },
             { "Reduction", -grDb / (loud ? 12.0f : 24.0f), look::kOrange, true, level (grDb) },
             { "Out", (outDb + 60) / 60, outDb > 0 ? juce::Colour (0xffe84040) : look::kGrey, false, level (outDb) },
             { "Loudness", (loudness + 40) / 40, look::kText, false, lufs } };
-        const int names = view.getRight() + 20, bars = names + (loud ? 78 : 84), wide = loud ? 158 : 240, gap = loud ? 30 : 34, top = loud ? 92 : 96;
-        for (int i = 0; i < (loud ? 4 : 3); ++i)
+        const int names = view.getRight() + 20, bars = names + (loud ? 78 : 84), wide = loud ? 158 : 240, gap = loud ? 30 : keyed ? 27 : 30, top = loud ? 92 : keyed ? 119 : 125;
+        const int first = keyed ? 0 : 1, last = loud ? 5 : 4;
+        for (int i = first; i < last; ++i)
         {
-            const int y = top + i * gap;
+            const int y = top + (i - first) * gap;
             g.setFont (look::font (14.0f));
             g.setColour (look::kSoft);
             g.drawText (rows[i].name, names, y - 4, 76, 22, juce::Justification::centredLeft);
@@ -1122,6 +1312,7 @@ private:
         const auto db = [this] (float peak) { return running && peak > 1.0e-5f ? fzfx::toDb (peak) : -100.0f; };
         inDb = fallTo (inDb, db (fx.core->inPeak), 1.2f);
         outDb = fallTo (outDb, db (fx.core->outPeak), 1.2f);
+        keyDb = fallTo (keyDb, db (fx.core->keyPeak), 1.2f);
         const float gr = (kind == Comp || kind == Maxi) && running ? fx.core->shown.load() : 0.0f;
         grDb = std::abs (gr - grDb) < 0.05f ? gr : kind == Maxi ? (gr < grDb ? gr : std::min (gr, grDb + 0.4f)) : grDb + (gr - grDb) * 0.4f;   // (Maximizer : crete, puis retombe)
         loudness = running ? fx.core->loudness.load() : -100.0f;
@@ -1132,6 +1323,11 @@ private:
     void refresh()
     {
         for (auto& d : dials) d->refresh();
+        if (kind == Comp)
+        {
+            source->set (fx.key() > 0, places().text (fx.key()));
+            list->refresh();
+        }
         preset->set (false, fx.presetName + (fx.presetChanged() ? " *" : ""));
         if (kind == Trans)
         {
@@ -1227,10 +1423,12 @@ private:
     std::unique_ptr<Button> previous, preset, next;
     std::vector<std::unique_ptr<Dial>> dials;
     std::vector<std::unique_ptr<Button>> choices;
+    std::unique_ptr<SourceButton> source;            // SC1 : Compressor
+    std::unique_ptr<SourceList> list;
     std::array<float, fzfx::kMaxParams> exampleFor = [] { std::array<float, fzfx::kMaxParams> v; v.fill (-1); return v; }();
     std::array<float, 401> wave {};                  // Fuzzy Bass
     std::array<float, fzfx::Core::kTrace> exampleIn {}, exampleOut {};
-    float inDb = -100, outDb = -100, grDb = 0, loudness = -100;
+    float inDb = -100, outDb = -100, keyDb = -100, grDb = 0, loudness = -100;
     unsigned blocksSeen = 0;
     int still = 100;
     int band = q::Mid1, grabbed = -1;                // EQ

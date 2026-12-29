@@ -426,6 +426,14 @@ void EngineLink::setKeptWindows (int count, const QStringList& except) const
     send (fuzzy::osc::message ("/fuzzy/proto/plugin/windows", args));
 }
 
+void EngineLink::setPlaceNames (int group, const QStringList& names) const
+{
+    QVariantList args { group };
+    for (const QString& name : names)
+        args << name;
+    send (fuzzy::osc::message ("/fuzzy/proto/names", args));
+}
+
 void EngineLink::setKeysInPlugins (bool on) const
 {
     send (fuzzy::osc::message ("/fuzzy/proto/plugin/keys", { on ? 1 : 0 }));
