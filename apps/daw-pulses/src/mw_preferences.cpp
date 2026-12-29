@@ -371,6 +371,12 @@ void MainWindow::applyTheme()
         QPushButton:hover { border-color: %1; }
         QPushButton:checked { background: %1; color: #111; }
         QComboBox, QSpinBox, QDoubleSpinBox { background: #22222a; border: 1px solid #34343e; border-radius: 6px; padding: 4px 8px; }
+        QLineEdit, QPlainTextEdit, QTextEdit { background: #15151a; border: 1px solid #4a4a56; border-radius: 4px;
+                                               selection-background-color: #f5c9a0; selection-color: #111; }
+        QLineEdit { padding: 2px 5px; }
+        QLineEdit:focus, QPlainTextEdit:focus { border-color: %1; }
+        QLineEdit:disabled, QPlainTextEdit:disabled { color: #66666e; border-color: #2c2c36; }
+        QAbstractItemView QLineEdit { padding: 0; border-radius: 0; }
         QScrollBar:horizontal { background: #15151a; height: 12px; margin: 0; border: none; }
         QScrollBar:vertical { background: #15151a; width: 12px; margin: 0; border: none; }
         QScrollBar::handle { background: #3a3a46; border-radius: 5px; min-width: 24px; min-height: 24px; }

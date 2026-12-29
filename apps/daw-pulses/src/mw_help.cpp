@@ -237,6 +237,7 @@ QString MainWindow::howToText() const
         "<h3>Write the chords and a reminder for the gig</h3>"
         "<p>Open the <b>Notes</b> tab. <b>Project</b>: the chords of each part, the important point (shown big) and free notes. "
         "<b>Scene</b> and <b>Pattern</b>: a reminder for the scene that plays, or the chosen pattern; it is copied with them.</p>"
+        "<p><b>A-</b> and <b>A+</b> (or <b>Cmd + mouse wheel</b>): smaller or bigger text in this tab; the size is kept.</p>"
         "<p>On the Maschine, press <b>NOTES</b>: chords on the left screen (4D wheel: the part you play), and on the right the "
         "reminder of the scene, else of the pattern, else of the project. <b>Settings &gt; General &gt; Show notes on</b> "
         "chooses the Maschine, the app, or both.</p>"

@@ -11,12 +11,46 @@
 
 #include <QButtonGroup>
 #include <QPlainTextEdit>
+#include <QWheelEvent>
 
 using namespace maschinedraw;
 
 namespace
 {
 const char* const kParts[5] { "Intro", "Verse", "Chorus", "Bridge", "Outro" };
+
+constexpr int kTextSizes[] { 13, 15, 18, 22, 27, 33, 40 };   // N2 : texte de l'onglet Notes, en points
+
+// Cmd + molette (ou deux doigts) sur la page : un cran de taille
+class TextWheel : public QObject
+{
+public:
+    using QObject::QObject;
+    std::function<void (int)> step;
+
+    bool eventFilter (QObject*, QEvent* e) override
+    {
+        if (e->type() != QEvent::Wheel)
+            return false;
+        auto* w = static_cast<QWheelEvent*> (e);
+        if (! (w->modifiers() & Qt::ControlModifier))
+        {
+            turned = 0;
+            return false;
+        }
+        if (w->phase() != Qt::ScrollMomentum)        // l'elan du trackpad apres le geste : ignore
+            turned += w->angleDelta().y();
+        if (std::abs (turned) >= 120)
+        {
+            step (turned > 0 ? 1 : -1);
+            turned = 0;
+        }
+        return true;
+    }
+
+private:
+    int turned = 0;
+};
 
 // Les ecrans n'ont que l'alphabet simple : « Été » s'affiche « Ete »
 QString plain (const QString& text)
@@ -116,6 +150,18 @@ QWidget* MainWindow::buildNotesTab()
     target->setObjectName ("notesTarget");
     target->setStyleSheet ("color: #a8a8b4;");
     top->addWidget (target, 1);
+    // N2 (3a) : taille du texte de la page : A- et A+, ou Cmd + molette ; gardee au lancement suivant
+    auto* smaller = new QPushButton (QStringLiteral ("A-"));
+    auto* bigger = new QPushButton (QStringLiteral ("A+"));
+    smaller->setObjectName ("notesSmaller");
+    bigger->setObjectName ("notesBigger");
+    smaller->setToolTip (tr ("Smaller text (or Cmd + mouse wheel)"));
+    bigger->setToolTip (tr ("Bigger text (or Cmd + mouse wheel)"));
+    for (auto* b : { smaller, bigger })
+    {
+        b->setFocusPolicy (Qt::NoFocus);
+        top->addWidget (b);
+    }
     col->addLayout (top);
 
     // Fiche du projet : BPM, tonalite (ceux du projet, choix 2b), accords par partie
@@ -168,6 +214,31 @@ QWidget* MainWindow::buildNotesTab()
     none->setObjectName ("notesNone");
     none->setStyleSheet ("color: #a8a8b4;");
     col->addWidget (none);
+
+    const auto resizeText = [page, notes, smaller, bigger] (int dir)
+    {
+        const int count = (int) std::size (kTextSizes);
+        int at = 0;                                  // la plus proche de la taille gardee
+        const int kept = QSettings().value ("notes/textSize", kTextSizes[0]).toInt();
+        while (at + 1 < count && kTextSizes[at + 1] <= kept)
+            ++at;
+        at = std::clamp (at + dir, 0, count - 1);
+        const int px = kTextSizes[at];
+        if (dir != 0)
+            QSettings().setValue ("notes/textSize", px);
+        page->setStyleSheet (QString ("#notesTab QLabel, #notesTab QLineEdit, #notesTab QPlainTextEdit { font-size: %1px; } #notesTab #notesTarget { font-size: 13px; }").arg (px));
+        notes->setMinimumHeight (std::max (60, px * 3));
+        smaller->setEnabled (at > 0);
+        bigger->setEnabled (at < count - 1);
+    };
+    resizeText (0);
+    connect (smaller, &QPushButton::clicked, page, [resizeText] { resizeText (-1); });
+    connect (bigger, &QPushButton::clicked, page, [resizeText] { resizeText (1); });
+    auto* wheel = new TextWheel (page);
+    wheel->step = resizeText;
+    for (auto* w : page->findChildren<QWidget*>())   // les champs aussi (et l'interieur du champ Notes)
+        w->installEventFilter (wheel);
+    page->installEventFilter (wheel);
 
     // Ce que l'onglet modifie : ecrit tout de suite (le projet devient « modifie » par la comparaison habituelle)
     struct Target { int sheet = 0, group = -1, index = -1; bool operator== (const Target&) const = default; };

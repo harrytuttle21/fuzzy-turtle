@@ -1,5 +1,6 @@
 // Fuzzy John DAW Pulses — fenetre principale : Scenes, gestionnaire de patterns, Song, Maschine en mode ARRANGER, colonne des groupes, Scene Grid.
 // Partie de MainWindow (etape O3 : main_window.cpp decoupe par themes). Licence : GPLv3.
+#include "elided_label.h"
 #include "main_window_local.h"
 
 #include <QPainterPath>
@@ -2081,7 +2082,7 @@ QWidget* MainWindow::buildGroupColumn()
             b->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Expanding);
             b->setFocusPolicy (Qt::NoFocus);
         }
-        r.name = new QPushButton;
+        r.name = new ElidedButton;                   // N2 : un nom long se coupe (avant : le bouton depassait de la colonne)
         r.name->setMinimumHeight (19);
         r.name->setMaximumHeight (46);
         r.name->setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Expanding);
@@ -2121,8 +2122,9 @@ QWidget* MainWindow::buildGroupColumn()
     pcol->setContentsMargins (6, 6, 6, 6);
     pcol->setSpacing (3);
     auto* phead = new QHBoxLayout;
-    auto* ptitle = new QLabel;
+    auto* ptitle = new ElidedLabel;                  // N2 : un nom long se coupe (avant : il elargissait toute la colonne)
     ptitle->setObjectName ("hint");
+    ptitle->setProperty ("patternsTitle", true);
     auto* prev = new QPushButton (QStringLiteral ("\u25C0"));
     auto* next = new QPushButton (QStringLiteral ("\u25B6"));
     auto* bankLabel = new QLabel;
