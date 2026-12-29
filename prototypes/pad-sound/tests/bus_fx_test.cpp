@@ -510,6 +510,68 @@ int main()
         check (is (p[0], 0.6f), "tout retire : comme avant");
     }
 
+    std::puts ("-- Live FX (PF1) : a la toute fin du master, mais avant le Maximizer");
+    {
+        namespace L = fzfx::live;
+        const auto put = [&] (int k)
+        {
+            const auto f = juce::File::createTempFile (".fzplugin");
+            juce::XmlElement root ("FUZZYPLUGIN");
+            root.addChildElement (fuzzyfx::Effect::describe (*fzfx::find (fzfx::maxi::kId)).createXml().release());
+            root.writeTo (f);
+            juce::String name;
+            const auto error = b.rack.load (PluginRack::fxSlot (PluginRack::kMasterChain, k), f, 48000, 256, name);
+            f.deleteFile();
+            return error;
+        };
+        synthA->level = 0.5f;
+        synthB->level = 0.1f;
+        b.run (100);
+        p = b.run();
+        check (is (p[0], 0.6f) && ! e.liveFx.busy(), "sans doigt : le son ne change pas");
+        // le son du test est constant (0 Hz) : un passe-haut l'enleve entierement, un passe-bas le laisse
+        e.liveFx.set (L::FilterFx, 0, 0);
+        e.liveFx.set (L::FilterFx, 1, 0);
+        e.liveFx.strip (L::FilterFx, 0.9f, true);
+        p = b.run (100);
+        check (std::abs (p[0]) < 1e-3f, "High pass : le son constant du test disparait (" + text (p) + ")");
+        e.liveFx.strip (L::FilterFx, 0.1f, true);
+        p = b.run (200);
+        check (std::abs (p[0] - std::tanh (0.6f)) < 0.05f, "Low pass : il reste (" + text (p) + ")");
+        e.liveFx.strip (L::FilterFx, 0.1f, false);
+        p = b.run (60);
+        check (is (p[0], 0.6f) && ! e.liveFx.busy(), "doigt leve : exactement comme avant");
+        // apres un effet du master, avant le Maximizer : Crush a 3 bits arrondit 1,2 (x 2) a 1,25 ; le Maximizer ramene a -1 dB
+        auto* twice = install (b.rack, PluginRack::fxSlot (PluginRack::kMasterChain, 0), Fake::Twice);
+        juce::ignoreUnused (twice);
+        e.liveFx.set (L::Crush, 1, 0);
+        e.liveFx.strip (L::Crush, 1, true);
+        p = b.run (60);
+        check (is (p[0], 1.25f), "apres les effets du master : 1,2 arrondi a 1,25 (" + text (p) + ")");
+        b.rack.setBypass (PluginRack::fxSlot (PluginRack::kMasterChain, 1), false);   // (laisse par l'essai d'avant)
+        check (put (1).isEmpty(), "un Maximizer en dernier");
+        p = b.run (400);
+        check (std::abs (p[0] - 0.8913f) < 2e-3f, "le Maximizer passe apres Live FX : la sortie reste a -1 dB (" + text (p) + ")");
+        e.liveFx.strip (L::Crush, 0, false);
+        b.run (400);
+        for (int k : { 0, 1 }) b.rack.clear (PluginRack::fxSlot (PluginRack::kMasterChain, k));
+        p = b.run (60);
+        check (is (p[0], 0.6f), "tout retire : comme avant");
+        e.liveFx.strip (L::Echo, 1, true);
+        b.run (300);
+        check (e.liveFx.busy(), "echo en cours");
+        b.q.push ({ kPanic, 0, -1, juce::Time::getHighResolutionTicks() });
+        synthA->level = synthB->level = 0;
+        p = b.run (40);
+        check (std::abs (p[0]) < 1e-4f, "PANIC : l'echo se tait aussi (" + text (p) + ")");
+        p = b.run (1100);
+        check (! e.liveFx.busy(), "puis plus rien ne tourne");
+        synthA->level = 0.5f;
+        synthB->level = 0.1f;
+        p = b.run (40);
+        check (is (p[0], 0.6f), "le son d'apres : comme avant");
+    }
+
     std::printf ("\nbus_fx_tests : %d echec(s)\n", bad);
     return bad == 0 ? 0 : 1;
 }

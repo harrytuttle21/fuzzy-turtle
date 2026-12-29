@@ -246,6 +246,13 @@ QString MainWindow::howToText() const
         "reminder of the scene, else of the pattern, else of the project. <b>Settings &gt; General &gt; Show notes on</b> "
         "chooses the Maschine, the app, or both.</p>"
 
+        "<h3>Play effects on the whole song (Live FX)</h3>"
+        "<ul><li>Menu <b>View &gt; Live FX</b> (Cmd+Shift+X). Choose an effect, then press on the strip and slide: the effect follows your finger. Let go: the sound is back to normal.</li>"
+        "<li><b>HOLD</b>: the effect stays when you let go. Click HOLD again to stop it.</li>"
+        "<li><b>Filter</b>: left keeps the bass, right keeps the highs. <b>Crush</b>: a broken, digital sound. <b>Echo</b> and <b>Reverb</b>: let go, and the end still rings.</li>"
+        "<li>The four knobs change the chosen effect; they are kept, the same for every song. <b>PANIC</b> stops everything.</li>"
+        "<li>Live FX comes after the effects of the master, but before a Fuzzy Maximizer placed last. An export records what you play on the strip.</li></ul>"
+
         "<h3>Read the notes from far, on stage</h3>"
         "<ul><li>Menu <b>View &gt; Live Notes</b>: the notes of the scene in very big letters; you still write them in the <b>Notes</b> tab. "
         "Drag the tab out of the window, then double-click its title bar: the whole screen.</li>"

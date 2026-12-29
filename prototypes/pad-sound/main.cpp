@@ -1028,6 +1028,21 @@ public:
             b.setSize (2, busCapacity, false, true, false);
         for (auto& b : keyBus)                        // SC1
             b.setSize (2, busCapacity, false, true, false);
+        liveFx.prepare (rate);                        // PF1
+        liveBetween.run = [this] (float* l, float* r, int n)
+        {
+            for (int i = 0; i < n; ++i)               // un effet qui deraille avant : ses echos ne le gardent pas
+            {
+                if (! std::isfinite (l[i])) l[i] = 0;
+                if (! std::isfinite (r[i])) r[i] = 0;
+            }
+            const auto p = rack.clock.position (-1, false);
+            fzfx::SongTime song;
+            song.bpm = juce::jlimit (20.0, 999.0, p.getBpm().orFallback (120.0));
+            song.quarter = p.getPpqPosition().orFallback (0.0);
+            song.playing = p.getIsPlaying();
+            liveFx.process (l, r, n, song);
+        };
         exportMix.setSize (2, busCapacity, false, true, false);   // V6j
         exportSilence.setSize (2, busCapacity, false, true, false);
         exportSilence.clear();
@@ -1205,6 +1220,7 @@ public:
                 for (auto& v : voices)
                     if (v.active) v.release (sampleRate);   // fondu de 10 ms, sans clic
                 rack.panic();
+                liveFx.panic();                          // PF1
                 continue;
             }
             const int pluginSlot = e.tag >= 0 && e.tag < 16 && e.pad >= 1 && e.pad <= 16 ? e.tag * 16 + e.pad - 1 : -1;
@@ -1477,6 +1493,7 @@ public:
         const bool twoPass = anyFx || masterFx || anySoundFx || anyMultiFx || readCount > 0
                              || anyDirect                     // E3
                              || (fxReady && (anyBus || dryTo < 1 || dryFrom < 1))   // BUS1
+                             || (fxReady && liveFx.busy())    // PF1
                              || (ex != nullptr && fxReady);   // V6j : l'export passe par le master
         float* masterL = twoPass ? masterBus.getWritePointer (0) : nullptr;
         float* masterR = twoPass ? masterBus.getWritePointer (1) : nullptr;
@@ -1835,8 +1852,13 @@ public:
                 if (ex != nullptr && ex->buses)          // BUS2 : le bus, apres ses effets, son volume et son pan
                     writeStem (ex, kBusStem + b, bl, br, numSamples);
             }
+            // PF1 (choix 3a) : Live FX, a la fin du master, mais avant un Maximizer qui le finit
+            const bool liveNow = liveFx.busy();
+            liveBetween.at = liveNow && masterFx ? rack.limiterPlace() : -1;
             if (masterFx)
-                rack.processChain (PluginRack::kMasterChain, masterL, masterR, numSamples);
+                rack.processChain (PluginRack::kMasterChain, masterL, masterR, numSamples, liveBetween.at >= 0 ? &liveBetween : nullptr);
+            if (liveNow && liveBetween.at < 0)
+                liveBetween.run (masterL, masterR, numSamples);
             float* xl = exportMix.getWritePointer (0);   // V6j
             float* xr = exportMix.getWritePointer (1);
             const bool rawMix = ex != nullptr && ex->normalize;   // NOR1 (choix 1a)
@@ -2005,6 +2027,10 @@ private:
     }
     std::array<juce::AudioBuffer<float>, kBuses> fxBus;
     std::array<juce::AudioBuffer<float>, kPairs> directBus;   // une paire de sorties (la 1re, le Main, ne sert pas)
+public:
+    fzfx::live::Master liveFx;                           // PF1 : effets de jeu, a la fin du master
+private:
+    PluginRack::Between liveBetween;
     std::array<juce::AudioBuffer<float>, PluginRack::kKeySounds> keyBus;   // SC1 : les sons qui declenchent un Compressor
     juce::AudioBuffer<float> masterBus, postBus;          // master (avant / apres ses effets : metronome)
     juce::AudioBuffer<float> exportMix, exportSilence;    // V6j : sortie a ecrire ; piste muette
@@ -2367,6 +2393,15 @@ private:
         {
             engine.setAllMute (num (0) != 0);
             midi.setSilent (num (0) != 0 && num (1) != 0);
+            return;
+        }
+        if (address == "/fuzzy/proto/live/strip" || address == "/fuzzy/proto/live/set")   // PF1 : directement au son, sans attendre
+        {
+            const auto flt = [&m] (int i) { return i < m.size() && m[i].isFloat32() ? m[i].getFloat32() : 0.0f; };
+            if (address.endsWith ("strip"))           // effet, place (0-1), doigt pose
+                engine.liveFx.strip (num (0), flt (1), num (2) != 0);
+            else                                      // effet, reglage, valeur (0-1)
+                engine.liveFx.set (num (0), num (1), flt (2));
             return;
         }
         if (address == "/fuzzy/proto/bus/send" || address == "/fuzzy/proto/bus/mix")   // BUS1

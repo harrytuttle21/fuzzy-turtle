@@ -70,6 +70,8 @@ public:
     struct PluginParam { QString name, text; float value = 0; int steps = 0; };   // steps 0 = continu
     void getParams (int kind, int a, int b, int first, int count) const;   // reponse : paramsReceived
     void setParam (int kind, int a, int b, int index, float value) const;   // reponse : paramChanged
+    void liveStrip (int fx, float x, bool on) const;  // PF1 : effet, place sur le ruban (0-1), doigt pose
+    void liveSet (int fx, int knob, float value) const;
     void setPlaceNames (int group, const QStringList& names) const;   // SC1 : le nom du groupe, puis ceux de ses 16 pads (vide : rien)
     void offLive() const;                            // plus rien de tenu : le moteur relache les notes jouees en direct
     void click (bool accent, int volume) const;   // metronome

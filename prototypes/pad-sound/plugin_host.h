@@ -1033,28 +1033,38 @@ public:
     int keyCount = 0;
 
     // FX3 (choix 1a) : le dernier effet allume du master est un Fuzzy Maximizer : l'arrondi de sortie ne sert plus sous 0 dB
-    bool masterIsLimited() const
+    bool masterIsLimited() const { return limiterPlace() >= 0; }
+    int limiterPlace() const                         // sa place dans le master ; -1 : non
     {
         for (int k = kFxPerChain; --k >= 0;)
             if (fxRunning (kMasterChain, k))
             {
                 const PluginSlot* s = get (fxSlot (kMasterChain, k));
-                return s != nullptr && s->own != nullptr && s->own->spec.id == std::string_view (fzfx::maxi::kId);
+                return s != nullptr && s->own != nullptr && s->own->spec.id == std::string_view (fzfx::maxi::kId) ? k : -1;
             }
-        return false;
+        return -1;
     }
 
     // Moteur audio : le bus stereo (L, R, n echantillons) passe dans les effets de la chaine, dans
     // l'ordre 1 -> 4. Un effet en bypass est saute. Un effet mono : sa sortie va a gauche et a droite.
     // V6u : la queue d'un effet coupe (entree silencieuse, plus les queues des effets d'avant) suit
     // la chaine ; un effet allume la recoit avec le son ; ce qui reste a la fin s'ajoute au son.
-    void processChain (int chain, float* left, float* right, int n)
+    // PF1 : `between` (Live FX) passe juste avant l'effet de la place `at` (le Maximizer)
+    struct Between { int at = -1; std::function<void (float*, float*, int)> run; };
+    void processChain (int chain, float* left, float* right, int n, const Between* between = nullptr)
     {
         if (chain < 0 || chain >= kFxChains) return;
         const int tn = std::min (n, (int) tailL.size());   // queues : taille de leur bus
         bool tail = false;                            // tailL / tailR : queues en route dans la chaine
         for (int k = 0; k < kFxPerChain; ++k)
         {
+            if (between != nullptr && k == between->at)
+            {
+                if (tail)
+                    for (int i = 0; i < tn; ++i) { left[i] += tailL[(size_t) i]; right[i] += tailR[(size_t) i]; }
+                tail = false;
+                between->run (left, right, n);
+            }
             const int slot = fxSlot (chain, k);
             PluginSlot* s = get (slot);
             if (s != tailPlugin[(size_t) slot])        // effet change ou retire : pas de queue (coupe net)

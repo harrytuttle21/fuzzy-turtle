@@ -381,22 +381,27 @@ void MainWindow::buildLiveNotes()
     follow->start (300);
 }
 
-void MainWindow::showLiveNotes()
+void MainWindow::showLowDock (QDockWidget* dock)
 {
     // Une disposition enregistree avant ne connait pas ce panneau : il se range avec Notes, sinon en bas
-    if (! liveNotesDock->isFloating() && ! liveNotesDock->isVisible())
+    if (! dock->isFloating() && ! dock->isVisible())
     {
         QDockWidget* with = nullptr;
         for (auto* d : { notesDock, arpDock, soundDock, keysTabDock })
             if (! with && d->isVisible() && ! d->isFloating())
                 with = d;
         if (with)
-            moveTab (with, liveNotesDock);
+            moveTab (with, dock);
         else
-            addDockWidget (Qt::BottomDockWidgetArea, liveNotesDock);
+            addDockWidget (Qt::BottomDockWidgetArea, dock);
     }
-    liveNotesDock->show();
-    liveNotesDock->raise();
+    dock->show();
+    dock->raise();
+}
+
+void MainWindow::showLiveNotes()
+{
+    showLowDock (liveNotesDock);
     liveKeys = true;                                 // N1a : les fleches tout de suite, sans clic dans la vue
     notesView->setFocus();
     refreshLiveNotes();

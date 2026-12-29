@@ -179,6 +179,11 @@ if(FUZZY_ENGINE_TESTS)
     target_link_libraries(fuzzy_effects_tests
         PRIVATE juce::juce_audio_processors juce::juce_events
         PUBLIC juce::juce_recommended_config_flags)
+    # PF1 : Live FX, effets de jeu a la fin du master : live_fx_tests
+    juce_add_console_app(live_fx_tests PRODUCT_NAME "Live FX Tests")
+    target_sources(live_fx_tests PRIVATE tests/live_fx_test.cpp)
+    target_compile_definitions(live_fx_tests PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0)
+    target_link_libraries(live_fx_tests PRIVATE juce::juce_core PUBLIC juce::juce_recommended_config_flags)
     # Sons plugins : plugin_tests Plugin.vst3
     juce_add_console_app(plugin_tests PLUGINHOST_AU TRUE PRODUCT_NAME "Plugin Tests")
     target_sources(plugin_tests PRIVATE tests/plugin_test.cpp)

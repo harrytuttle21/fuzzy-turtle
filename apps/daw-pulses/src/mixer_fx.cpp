@@ -6,6 +6,7 @@
 //   clic sur une case vide = choisir un effet ; clic sur un effet = sa fenetre ;
 //   point a droite = bypass ; clic droit = menu (fenetre, bypass, remplacer, retirer).
 // Seuls les effets coches dans Settings > Plugins > Manager sont proposes.
+#include "live_fx.h"
 #include "main_window.h"
 
 #include "engine_link.h"
@@ -165,6 +166,7 @@ void MainWindow::syncFx (bool all)
         sendWindowRules();                           // W1
         placesSent.fill ({});                        // SC1
         syncPlaceNames();
+        if (liveFx) liveFx->sendAll();               // PF1
     }
     for (int c = 0; c < State::kFxChains; ++c)
     {
@@ -203,6 +205,18 @@ void MainWindow::syncFx (bool all)
     }
     syncBuses();                                     // BUS3a : un bus dont les effets sont coupes se ferme
 }
+
+// ------------------------------------------------------------------------------ Live FX (PF1)
+
+void MainWindow::buildLiveFx()
+{
+    liveFx = new LiveFx;
+    liveFx->strip = [this] (int fx, float x, bool on) { engine->liveStrip (fx, x, on); };
+    liveFx->set = [this] (int fx, int knob, float v) { engine->liveSet (fx, knob, v); };
+    liveFxDock = makeDock (tr ("Live FX"), "liveFxDock", liveFx);
+}
+
+void MainWindow::showLiveFx() { showLowDock (liveFxDock); }
 
 void MainWindow::toggleFxBypass (int chain, int slot)
 {

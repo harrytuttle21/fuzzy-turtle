@@ -1,5 +1,6 @@
 // Fuzzy John DAW Pulses — fenetre principale : projets .fuzzy (New, Open, Save, Save As, recents) et annuler / retablir.
 // Partie de MainWindow (etape O3 : main_window.cpp decoupe par themes). Licence : GPLv3.
+#include "live_fx.h"
 #include "main_window_local.h"
 
 QString MainWindow::projectsDir() const
@@ -47,6 +48,7 @@ void MainWindow::newProject()
     if (! maybeSave())
         return;
     transport->stop();
+    liveFx->letGo();                                 // PF1
     forgetAllCopies();                               // P3e
     loopsBeforeProject();                            // V6y11
     project.reset();
@@ -179,6 +181,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
         return false;
     }
     transport->stop();
+    liveFx->letGo();                                 // PF1 : l'effet tenu ne passe pas au morceau suivant
     forgetAllCopies();                               // P3e : ce projet repart de ses fichiers
     loopsBeforeProject();                            // V6y11 : couper les boucles, ou les garder
     project = loaded;

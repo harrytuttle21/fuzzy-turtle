@@ -426,6 +426,16 @@ void EngineLink::setKeptWindows (int count, const QStringList& except) const
     send (fuzzy::osc::message ("/fuzzy/proto/plugin/windows", args));
 }
 
+void EngineLink::liveStrip (int fx, float x, bool on) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/live/strip", { fx, x, on ? 1 : 0 }));
+}
+
+void EngineLink::liveSet (int fx, int knob, float value) const
+{
+    send (fuzzy::osc::message ("/fuzzy/proto/live/set", { fx, knob, value }));
+}
+
 void EngineLink::setPlaceNames (int group, const QStringList& names) const
 {
     QVariantList args { group };

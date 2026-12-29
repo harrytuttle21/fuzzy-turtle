@@ -1197,6 +1197,11 @@ private:
     // N1 : Live Notes (live_notes.h) : les memes notes en tres gros, qui avancent avec le morceau ; ferme au depart (menu View)
     QDockWidget* liveNotesDock = nullptr;
     class LiveNotes* notesView = nullptr;
+    class LiveFx* liveFx = nullptr;                  // PF1 : effets de jeu a la fin du master
+    QDockWidget* liveFxDock = nullptr;
+    void buildLiveFx();
+    void showLiveFx();
+    void showLowDock (QDockWidget* dock);            // Live Notes, Live FX : se range avec les onglets du bas
     void buildLiveNotes();
     void showLiveNotes();
     void refreshLiveNotes();

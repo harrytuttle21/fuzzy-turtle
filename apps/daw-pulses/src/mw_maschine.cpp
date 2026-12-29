@@ -1,5 +1,6 @@
 // Fuzzy John DAW Pulses — fenetre principale : Maschine : boutons, ecrans, mode STEP.
 // Partie de MainWindow (etape O3 : main_window.cpp decoupe par themes). Licence : GPLv3.
+#include "live_fx.h"
 #include "main_window_local.h"
 
 static constexpr int kLoopSpHue = 7;                 // V6y9 : vert de la palette NI (pads Loop SP qui tournent)
@@ -114,6 +115,7 @@ void MainWindow::maschineUnplugged()
 // Shift + MUTE : tout couper (la lecture, elle, continue)
 void MainWindow::cutAllSounds()
 {
+    if (liveFx) liveFx->letGo();                     // PF1 : HOLD compris
     releaseAllKeys();
     noteRepeat->releaseAll();                        // V6s4 : le Repeat et les arpeges s'arretent aussi
     for (auto& r : padRepeat)                        //        (notes gardees par Hold comprises)

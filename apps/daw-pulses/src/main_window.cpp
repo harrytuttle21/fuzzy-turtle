@@ -273,6 +273,7 @@ void MainWindow::buildLayout()
                                      makePluginButton (0, true)));   // Plugin, puis A/M sur A/S, a droite
         padsCol->addLayout (row);
     }
+    buildLiveFx();                                   // PF1
     buildLiveNotes();                                // N1 : apres Songs (bandeau) et le bouton Play
     padsDock = makeDock (tr ("Pads"), "padsDock", padsPanel);
     addDockWidget (Qt::BottomDockWidgetArea, groupsDock);
@@ -332,6 +333,8 @@ void MainWindow::buildLayout()
     tabifyDockWidget (arpDock, notesDock);           // RC4b4 : puis Notes
     tabifyDockWidget (notesDock, liveNotesDock);     // N1 : sa place, mais ferme : menu View > Live Notes
     liveNotesDock->hide();
+    tabifyDockWidget (liveNotesDock, liveFxDock);    // PF1 : pareil : menu View > Live FX
+    liveFxDock->hide();
     keysTabDock->raise();
 
 
@@ -2975,6 +2978,7 @@ void MainWindow::buildViewMenu (QMenu* menu)
     soundAction->setShortcut (QKeySequence ("Ctrl+U"));
     auto* liveAction = menu->addAction (tr ("Live Notes"), this, [this] { showLiveNotes(); });   // N1
     liveAction->setShortcut (QKeySequence ("Ctrl+Shift+L"));
+    menu->addAction (tr ("Live FX"), this, [this] { showLiveFx(); })->setShortcut (QKeySequence ("Ctrl+Shift+X"));   // PF1
     menu->addAction (tr ("Project Plugins..."), this, [this] { showProjectPlugins(); });   // C4 (choix 1a)
     // Les onglets du haut dans l'ordre : Cmd+Option+1 a 9 (Drums : 9)
     {
@@ -3927,6 +3931,7 @@ void MainWindow::showShortcuts()
         "<tr><td><b>%1+I</b></td><td>Status window</td></tr>"
         "<tr><td><b>%1+U</b></td><td>Sound tab</td></tr>"
         "<tr><td><b>%1+Shift+L</b></td><td>Live Notes</td></tr>"
+        "<tr><td><b>%1+Shift+X</b></td><td>Live FX</td></tr>"
         "<tr><td><b>F12</b></td><td>Display diagnostics</td></tr>"
         "<tr><td><b>W / X (Z / X)</b></td><td>Octave - / + (PC keys)</td></tr>"
         "<tr><td><b>C / V</b></td><td>Velocity - / + (PC keys)</td></tr>"
