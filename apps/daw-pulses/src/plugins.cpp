@@ -69,17 +69,34 @@ QList<Info> builtIn()
     for (const fzfx::Spec& s : fzfx::all())
     {
         QXmlStreamAttributes a;                      // la meme description que le moteur (fuzzyfx::Effect::describe)
-        for (const auto& [name, value] : { std::pair { "name", s.name }, { "format", "Fuzzy" }, { "category", "Fx" }, { "manufacturer", "Fuzzy Turtle Software" },
-                                           { "version", "1" }, { "file", s.id }, { "isInstrument", "0" }, { "numInputs", "2" }, { "numOutputs", "2" } })
+        for (const auto& [name, value] : { std::pair { "name", s.name }, { "format", "Fuzzy" }, { "category", s.instrument ? "Instrument" : "Fx" }, { "manufacturer", "Fuzzy Turtle Software" },
+                                           { "version", "1" }, { "file", s.id }, { "isInstrument", s.instrument ? "1" : "0" }, { "numInputs", s.instrument ? "0" : "2" }, { "numOutputs", "2" } })
             a.append (QString::fromLatin1 (name), QString::fromUtf8 (value));
         out << readInfo (a);
     }
+    std::sort (out.begin(), out.end(), [] (const Info& x, const Info& y) { return x.name.compare (y.name, Qt::CaseInsensitive) < 0; });
+    return out;
+}
+
+static QList<Info> ours (bool instruments)
+{
+    QList<Info> out = builtIn();
+    out.removeIf ([instruments] (const Info& p) { return p.instrument != instruments; });
+    return out;
+}
+
+QList<Info> instruments()
+{
+    QList<Info> out = ours (true);
+    for (const Info& p : load())
+        if (p.instrument && usable (p))              // coche dans Settings > Plugins > Manager
+            out << p;
     return out;
 }
 
 QList<Info> effects()
 {
-    QList<Info> out = builtIn();
+    QList<Info> out = ours (false);
     for (const Info& p : load())
         if (! p.instrument && usable (p))            // coche dans Settings > Plugins > Manager
             out << p;

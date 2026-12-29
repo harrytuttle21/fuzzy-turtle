@@ -80,7 +80,7 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     std::printf ("fuzzy_effects_tests\n");
-    namespace C = fzfx::comp; namespace T = fzfx::trans; namespace F = fzfx::filt; namespace D = fzfx::delay; namespace V = fzfx::reverb; namespace M = fzfx::maxi; namespace Q = fzfx::eq;
+    namespace C = fzfx::comp; namespace T = fzfx::trans; namespace F = fzfx::filt; namespace D = fzfx::delay; namespace V = fzfx::reverb; namespace M = fzfx::maxi; namespace Q = fzfx::eq; namespace S = fzfx::bass;
 
     std::printf ("\n-- 1. Dans le moteur, comme un plugin\n");
     const juce::File dir = juce::File::createTempFile ("fx1");
@@ -96,7 +96,7 @@ int main (int argc, char** argv)
             const auto error = rack.load (PluginRack::fxSlot (0, (int) i), file (fzfx::all()[i]), kRate, 128, name);
             ok += error.isEmpty() && name == fzfx::all()[i].name && rack.remoteAt (PluginRack::fxSlot (0, (int) i)) == nullptr;
         }
-        check (ok == 7 && PluginRack::kFxPerChain == 4, "les sept s'ouvrent, toujours dans le moteur");
+        check (ok == 8 && PluginRack::kFxPerChain == 4, "les huit s'ouvrent, toujours dans le moteur");
         PluginRack::ParamInfo q;
         rack.paramInfo (PluginRack::fxSlot (0, 3), D::Time, q);
         const auto time = q.text;
@@ -671,6 +671,209 @@ int main (int argc, char** argv)
             sane &= most < 8 && p.values.size() == Q::Count && std::all_of (p.values.begin(), p.values.end(), [] (float x) { return x >= 0 && x <= 1; });
         }
         check (sane, "presets : aucun ne pousse a plus de 8 dB");
+    }
+
+    std::printf ("\n-- 5g. Fuzzy Bass (SY1)\n");
+    {
+        static juce::File sound;                     // (une classe locale ne voit que ce qui est statique)
+        sound = file (*fzfx::find ("fuzzy.bass"));
+        // Le vrai chemin : le synthe est pose sur un pad, les notes passent par le moteur
+        struct Pad
+        {
+            PluginRack rack;
+            fuzzyfx::Effect* fx = nullptr;
+            juce::String error;
+            int block;
+            explicit Pad (int b = 128) : block (b)
+            {
+                juce::String name;
+                error = rack.load (5, sound, kRate, 512, name);
+                fx = dynamic_cast<fuzzyfx::Effect*> (rack.owned[5]->plugin.get());
+            }
+            Pad& set (int p, float v) { fx->knobs[(size_t) p]->setValue (v); return *this; }
+            Pad& plain() { return set (S::Wave, 1).set (S::Sub, 0).set (S::Fat, 0).set (S::Drive, 0).set (S::Cutoff, 0.8f).set (S::Resonance, 0).set (S::FilterEnv, 0).set (S::Sustain, 1).set (S::Attack, 0).set (S::Octave, 2.0f / 3); }
+            // notes : { moment (s), note, force, duree (s ; 0 : tenue, -1 : fin de cette note) }
+            struct Ev { double at; int note, force; double gate; };
+            Buf play (std::vector<Ev> notes, double seconds)
+            {
+                Buf out;
+                const auto total = (size_t) (seconds * kRate);
+                std::array<PluginSlot*, 256> active {};
+                size_t next = 0;
+                while (out.size() < total)
+                {
+                    while (next < notes.size() && notes[next].at * kRate <= (double) out.size() + 0.5)
+                    {
+                        const auto& e = notes[next++];
+                        if (e.gate < 0) rack.noteOff (5, e.note);
+                        else rack.noteOn (5, e.note, e.force, (int) (e.gate * kRate), 64);
+                    }
+                    const int n = rack.process (block, active);
+                    const float* l = n == 1 ? active[0]->buffer.getReadPointer (0) : nullptr;
+                    for (int i = 0; i < block; ++i) out.push_back (l != nullptr ? l[i] : 0.0f);
+                }
+                return out;
+            }
+        };
+        // la hauteur entre deux instants : la phase avance de combien ?
+        const auto pitchOf = [] (const Buf& b, double from, double to)
+        {
+            double first = -1, last = 0;
+            int count = 0;
+            for (auto i = (size_t) (from * kRate) + 1; i < (size_t) (to * kRate); ++i)
+                if (b[i - 1] < 0 && b[i] >= 0) { last = (double) i - (double) b[i] / ((double) b[i] - (double) b[i - 1]); if (first < 0) first = last; else ++count; }
+            return count == 0 ? 0.0 : 69 + 12 * std::log2 (kRate * count / (last - first) / 440);
+        };
+        const auto jumpOf = [] (const Buf& b, double from = 0) { double j = 0; for (auto i = (size_t) (from * kRate) + 1; i < b.size(); ++i) j = std::max (j, (double) std::abs (b[i] - b[i - 1])); return j; };
+        {
+            Pad p;
+            check (p.error.isEmpty() && p.fx != nullptr && p.rack.owned[5]->description.isInstrument && p.rack.paramCount (5) == 16, "pose sur un pad : un instrument, 16 reglages");
+            const auto silent = p.play ({}, 0.2);
+            check (peak (silent, 0, 0.2) == 0, "sans note : silence complet");
+            double worst = 0;
+            for (int note : { 28, 36, 45, 60, 72 })
+            {
+                Pad q;
+                q.plain();
+                worst = std::max (worst, std::abs (pitchOf (q.play ({ { 0, note, 100, 0 } }, 1.2), 0.2, 1.2) - note));
+            }
+            check (worst < 0.01, "juste, de E1 a C5 (ecart au plus " + num (100 * worst) + " centieme de demi-ton)");
+            Pad o;
+            o.plain().set (S::Octave, 0);
+            check (std::abs (pitchOf (o.play ({ { 0, 60, 100, 0 } }, 1.2), 0.2, 1.2) - 36) < 0.01, "Octave -2 : deux octaves plus bas");
+        }
+        {
+            Pad a (64), b (512);
+            const std::vector<Pad::Ev> tune { { 0, 48, 100, 0.2 }, { 0.256, 51, 80, 0.2 }, { 0.512, 43, 120, 0.3 } };
+            a.set (S::Slide, 0.4f); b.set (S::Slide, 0.4f);
+            const auto x = a.play (tune, 1), y = b.play (tune, 1);
+            check (std::equal (x.begin(), x.begin() + 47000, y.begin()), "le meme son quelle que soit la taille des blocs de la carte");
+            Pad c;
+            const auto z = c.play ({ { 0, 40, 100, 0.2 }, { 1.024, 40, 100, 0.2 } }, 2);
+            double off = 0;
+            for (size_t i = 0; i < 9600; ++i) off = std::max (off, (double) std::abs (z[i] - z[i + (size_t) (1.024 * kRate)]));
+            check (off < 1e-4, "chaque attaque depuis le silence est pareille");
+        }
+        {
+            Pad p;
+            p.plain();
+            const auto x = p.play ({ { 0, 48, 100, 0 }, { 0, 52, 100, 0 }, { 0, 55, 100, 0 }, { 0.5, 55, 0, -1 }, { 1.0, 48, 0, -1 }, { 1.0, 52, 0, -1 } }, 2);
+            check (std::abs (pitchOf (x, 0.1, 0.45) - 55) < 0.02, "un accord : la derniere note seulement");
+            check (std::abs (pitchOf (x, 0.6, 0.95) - 52) < 0.02, "la touche du haut lachee : retour a celle d'avant, encore tenue");
+            check (peak (x, 1.5, 2) == 0, "tout lache : silence");
+        }
+        // Glide (choix 1a) : comme un pattern a 120 BPM : une ligne = 125 ms, chaque note s'arrete 12,5 ms avant la suivante
+        const auto slides = [&] (float glide, double gap, bool playing = false)
+        {
+            Pad p;
+            p.plain().set (S::Slide, glide);
+            if (playing) { p.rack.clock.tempo = 120.0; p.rack.clock.playing = true; }
+            const double second = 0.512;
+            const auto x = p.play ({ { 0, 36, 100, second - gap }, { second, 48, 100, 0.6 } }, 1.2);
+            return std::tuple { pitchOf (x, second + 0.004, second + 0.05), pitchOf (x, second + 0.35, second + 0.55), rms (x, second - 0.03, second + 0.03) / rms (x, 0.3, 0.45), jumpOf (x) };
+        };
+        const auto [start1, end1, level1, jump1] = slides (0.7f, 0.0125);
+        check (start1 < 46.5 && std::abs (end1 - 48) < 0.1, "Glide : deux notes qui se touchent glissent (" + num (start1) + " puis " + num (end1) + ")");
+        check (level1 > 0.93 && level1 < 1.07, "sans trou de volume entre les deux (" + num (100 * level1) + " %)");
+        const auto [start2, end2, level2, jump2] = slides (0.7f, 0.1375);
+        check (std::abs (start2 - 48) < 0.3, "une ligne vide entre les deux : pas de glisse (" + num (start2) + ")");
+        const auto [start3, end3, level3, jump3] = slides (0, 0.0125);
+        check (std::abs (start3 - 48) < 0.3, "Glide a Off : jamais (" + num (start3) + ")");
+        check (std::max ({ jump1, jump2, jump3 }) < 0.12, "aucun claquement au changement de note (" + num (std::max ({ jump1, jump2, jump3 })) + ")");
+        juce::ignoreUnused (end2, end3, level2, level3);
+        {
+            // Swing a fond, morceau en lecture : le trou fait 0,6 ligne ; en jouant a la main, un tel trou est un vrai silence
+            const auto core = [&] (bool playing)
+            {
+                auto c = fzfx::find ("fuzzy.bass")->make();
+                c->prepare (kRate);
+                Pad p;
+                p.plain().set (S::Slide, 0.7f);
+                std::array<float, fzfx::kMaxParams> v {};
+                for (size_t i = 0; i < 16; ++i) v[i] = p.fx->knobs[i]->value.load();
+                Buf l (48000), r (48000);
+                c->notes[0] = { 0, fzfx::Note::On, 36, 0.8f };
+                c->notes[1] = { 20400, fzfx::Note::Off, 36, 0 };
+                c->notes[2] = { 24000, fzfx::Note::On, 48, 0.8f };
+                c->noteCount = 3;
+                fzfx::SongTime t;
+                t.playing = playing;
+                c->process (l.data(), r.data(), 48000, v.data(), t);
+                return pitchOf (l, 0.504, 0.55);
+            };
+            check (core (true) < 46.5 && std::abs (core (false) - 48) < 0.3, "avec le Swing, les notes qui se suivent glissent encore (" + num (core (true)) + ")");
+        }
+        {
+            Pad p;
+            p.set (S::Sustain, 1).set (S::Slide, 0.4f);
+            p.play ({ { 0, 40, 110, 0 } }, 0.5);
+            const double loud = p.fx->core->outPeak.load();
+            p.rack.panic();
+            const auto after = p.play ({}, 0.5);
+            check (loud > 0.05 && peak (after, 0.02, 0.5) == 0 && jumpOf (after) < 0.1, "Shift + MUTE : silence en 20 ms, sans claquer");
+            const auto again = p.play ({ { 0, 40, 110, 0 } }, 0.3);
+            check (peak (again, 0.05, 0.3) > 0.05, "puis il rejoue");
+            Pad soft, hard, same1, same2;
+            const auto l1 = rms (soft.set (S::Velocity, 1).play ({ { 0, 40, 40, 0 } }, 0.5), 0.05, 0.4), l2 = rms (hard.set (S::Velocity, 1).play ({ { 0, 40, 127, 0 } }, 0.5), 0.05, 0.4);
+            const auto l3 = rms (same1.set (S::Velocity, 0).play ({ { 0, 40, 40, 0 } }, 0.5), 0.05, 0.4), l4 = rms (same2.set (S::Velocity, 0).play ({ { 0, 40, 127, 0 } }, 0.5), 0.05, 0.4);
+            check (db (l2 / l1) > 10 && std::abs (db (l4 / l3)) < 0.05, "Velocity : a 100 % la force compte (" + num (db (l2 / l1)) + " dB), a 0 plus du tout");
+        }
+        {
+            double least = 0, most = -100, clicks = 0;
+            for (const auto& preset : fzfx::find ("fuzzy.bass")->presets)
+            {
+                Pad p;
+                for (size_t i = 0; i < 16; ++i) p.fx->knobs[i]->setValue (preset.values[i]);
+                const auto x = p.play ({ { 0, 48, 100, 0.4 }, { 0.512, 55, 100, 0.4 } }, 2);
+                const double top = db (peak (x, 0, 1));
+                least = std::min (least, top);
+                most = std::max (most, top);
+                clicks = std::max (clicks, (double) std::abs (x.back()));
+            }
+            check (least > -14 && most < -4, "les 10 presets : meme niveau a peu pres (cretes de " + num (least) + " a " + num (most) + " dB)");
+            std::mt19937 rnd (9);
+            std::uniform_real_distribution<float> any (0, 1);
+            double wild = 0;
+            bool fine = true;
+            for (int k = 0; k < 40; ++k)
+            {
+                Pad p (k % 2 ? 128 : 37);
+                std::vector<Pad::Ev> tune;
+                for (int i = 0; i < 12; ++i) tune.push_back ({ i * 0.08, 20 + (int) (90 * any (rnd)), 1 + (int) (126 * any (rnd)), 0.02 + 0.1 * any (rnd) });
+                for (int i = 0; i < 16; ++i) p.set (i, any (rnd));
+                p.set (S::Resonance, k % 3 ? any (rnd) : 1.0f);
+                const auto x = p.play (tune, 1);
+                for (float y : x) { fine &= std::isfinite (y); wild = std::max (wild, (double) std::abs (y)); }
+            }
+            check (fine && wild < 4, "40 sons au hasard, notes au hasard : rien ne s'emballe (crete " + num (wild) + ")");
+            Pad p;
+            p.set (S::Cutoff, 0.61f).set (S::Wave, 1.0f / 3);
+            const auto kept = dir.getChildFile ("bass.fzplugin");
+            p.rack.save (5, kept);
+            juce::String name;
+            p.rack.load (5, kept, kRate, 128, name);
+            const auto* back = dynamic_cast<fuzzyfx::Effect*> (p.rack.owned[5]->plugin.get());
+            check (std::abs (back->knobs[S::Cutoff]->value.load() - 0.61f) < 1e-6f && back->knobs[S::Wave]->getCurrentValueAsText() == "Square", "projet rouvert : les reglages reviennent");
+        }
+        {
+            Pad p;
+            std::unique_ptr<juce::AudioProcessorEditor> e (p.fx->createEditor());
+            auto* ed = dynamic_cast<fuzzyfx::Editor*> (e.get());
+            ed->choices[1]->click();
+            ed->choices[4]->click();
+            check (ed->dials.size() == 14 && ed->getHeight() == 538 && ed->choices[1]->on && ! ed->choices[0]->on && p.fx->knobs[S::Wave]->getCurrentValueAsText() == "Square" && p.fx->knobs[S::Octave]->getCurrentValueAsText() == "-2", "fenetre : 14 boutons a tourner, Wave et Octave");
+            bool inside = true;
+            for (const auto& d : ed->dials) inside &= ed->getLocalBounds().contains (d->getBounds()) && d->getWidth() > 0;
+            check (inside, "tout tient dans la fenetre");
+            const juce::File shots = argc > 1 ? juce::File (argv[1]) : juce::File();
+            for (int k : { 0, 2 })
+            {
+                p.fx->applyPreset (k);
+                ed->refresh();
+                const auto image = e->createComponentSnapshot (e->getLocalBounds(), true, 2.0f);
+                if (shots != juce::File()) { const auto f = shots.getChildFile (k == 0 ? "fuzzy-bass.png" : "fuzzy-bass-acid.png"); f.deleteFile(); juce::FileOutputStream o2 (f); juce::PNGImageFormat().writeImageToStream (image, o2); }
+            }
+        }
     }
 
     std::printf ("\n-- 6. Sur scene : rien ne casse\n");

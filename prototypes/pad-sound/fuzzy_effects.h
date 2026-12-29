@@ -98,13 +98,14 @@ public:
             knobs[(size_t) spec.mix]->setValue (1.0f);
         }
     }
-    void prepareToPlay (double sampleRate, int) override { core->prepare (sampleRate > 0 ? sampleRate : 48000.0); setLatencySamples (core->latency()); }
+    void prepareToPlay (double sampleRate, int) override { core->prepare (sampleRate > 0 ? sampleRate : 48000.0); core->noteCount = 0; setLatencySamples (core->latency()); }
     void releaseResources() override {}
     void reset() override {}
-    void processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer&) override
+    void processBlock (juce::AudioBuffer<float>& audio, juce::MidiBuffer& midi) override
     {
         const juce::ScopedNoDenormals noDenormals;
         const int n = audio.getNumSamples();
+        if (spec.instrument) take (midi);
         if (audio.getNumChannels() < 1 || n < 1)
             return;
         std::array<float, fzfx::kMaxParams> v {};
@@ -140,17 +141,19 @@ public:
         juce::PluginDescription d;
         d.name = d.descriptiveName = s.name;
         d.pluginFormatName = kFormat;
-        d.category = "Fx";
+        d.category = s.instrument ? "Instrument" : "Fx";
+        d.isInstrument = s.instrument;
         d.manufacturerName = "Fuzzy Turtle Software";
         d.version = "1";
         d.fileOrIdentifier = s.id;
         d.uniqueId = d.deprecatedUid = juce::String (s.id).hashCode();
-        d.numInputChannels = d.numOutputChannels = 2;
+        d.numInputChannels = s.instrument ? 0 : 2;
+        d.numOutputChannels = 2;
         return d;
     }
     const juce::String getName() const override { return spec.name; }
     double getTailLengthSeconds() const override { return 0; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return spec.instrument; }
     bool producesMidi() const override { return false; }
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }
@@ -182,6 +185,29 @@ public:
     juce::AudioProcessorEditor* createEditor() override;
 
 private:
+    void take (const juce::MidiBuffer& midi)         // SY1 : les notes de ce bloc, pour le synthe
+    {
+        int k = 0;
+        for (const auto item : midi)
+        {
+            const auto m = item.getMessage();
+            fzfx::Note note;
+            note.at = item.samplePosition;
+            note.note = m.isNoteOnOrOff() ? m.getNoteNumber() : -1;
+            if (m.isNoteOn()) { note.kind = fzfx::Note::On; note.level = (float) m.getVelocity() / 127.0f; }
+            else if (m.isNoteOff()) note.kind = fzfx::Note::Off;
+            else if (m.isAllNotesOff()) note.kind = fzfx::Note::Quiet;
+            else if (m.isAllSoundOff()) note.kind = fzfx::Note::Kill;
+            else continue;
+            if (k == (int) core->notes.size())       // jamais vu : plus de 256 dans un bloc ; les dernieres comptent (des fins de note)
+            {
+                std::move (core->notes.begin() + 1, core->notes.end(), core->notes.begin());
+                --k;
+            }
+            core->notes[(size_t) k++] = note;
+        }
+        core->noteCount = k;
+    }
     double lastBpm = 120;
     std::array<float, 8192> spare {};
 };
@@ -191,11 +217,11 @@ inline std::unique_ptr<juce::AudioPluginInstance> create (const juce::PluginDesc
     const auto* s = fzfx::find (d.fileOrIdentifier.toStdString());
     if (s == nullptr)
     {
-        error = "this Fuzzy effect is not in this version of DAW Pulses: install the latest one";
+        error = "this Fuzzy plugin is not in this version of DAW Pulses: install the latest one";
         return {};
     }
     auto made = std::make_unique<Effect> (*s);
-    made->setPlayConfigDetails (2, 2, sampleRate, block);
+    made->setPlayConfigDetails (s->instrument ? 0 : 2, 2, sampleRate, block);
     return made;
 }
 
@@ -321,6 +347,7 @@ private:
 };
 
 namespace q = fzfx::eq;
+namespace s1 = fzfx::bass;
 
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -328,12 +355,12 @@ public:
     explicit Editor (Effect& e) : juce::AudioProcessorEditor (e), fx (e)
     {
         const juce::String id = e.spec.id;
-        kind = id.endsWith ("compressor") ? Comp : id.endsWith ("transient") ? Trans : id.endsWith ("filter") ? Filt : id.endsWith ("delay") ? Echo : id.endsWith ("reverb") ? Verb : id.endsWith ("eq") ? Equal : Maxi;
+        kind = id.endsWith ("compressor") ? Comp : id.endsWith ("transient") ? Trans : id.endsWith ("filter") ? Filt : id.endsWith ("delay") ? Echo : id.endsWith ("reverb") ? Verb : id.endsWith ("eq") ? Equal : id.endsWith ("bass") ? Synth : Maxi;
         add (previous, "<", [this] { stepPreset (-1); });
         add (preset, "", [this] { presetMenu(); });
         add (next, ">", [this] { stepPreset (1); });
         for (auto* k : fx.knobs)
-            if (! (kind == Trans && k->index == fzfx::trans::SoftClip) && ! (kind == Filt && k->index == fzfx::filt::Type) && ! ((kind == Echo || kind == Verb) && k->index > fzfx::delay::Mix) && ! (kind == Maxi && k->index > fzfx::maxi::Release))
+            if (! (kind == Trans && k->index == fzfx::trans::SoftClip) && ! (kind == Filt && k->index == fzfx::filt::Type) && ! ((kind == Echo || kind == Verb) && k->index > fzfx::delay::Mix) && ! (kind == Maxi && k->index > fzfx::maxi::Release) && ! (kind == Synth && (k->index == s1::Wave || k->index == s1::Octave)))
             {
                 dials.push_back (std::make_unique<Dial> (*k));
                 addAndMakeVisible (*dials.back());
@@ -374,8 +401,13 @@ public:
             }
             pickBand (q::Mid1);
         }
+        if (kind == Synth)
+        {
+            for (int i = 0; i < s1::kWaves; ++i) choice (s1::kWaveNames[i], [this, i] { push (fx.knobs[s1::Wave], (float) i / (s1::kWaves - 1)); });
+            for (int i = 0; i < s1::kOctaves; ++i) choice (s1::kOctaveNames[i], [this, i] { push (fx.knobs[s1::Octave], (float) i / (s1::kOctaves - 1)); });
+        }
         setOpaque (true);
-        setSize (720, 420);
+        setSize (720, kind == Synth ? 538 : 420);
         refresh();
         startTimerHz (30);
     }
@@ -390,6 +422,16 @@ public:
         previous->setBounds (500, 10, 32, 32);
         preset->setBounds (538, 10, 128, 32);
         next->setBounds (672, 10, 32, 32);
+        if (kind == Synth)
+        {
+            view = { 20, 66, 400, 148 };
+            constexpr int order[] { s1::Sub, s1::Fat, s1::Cutoff, s1::Resonance, s1::FilterEnv, s1::FilterDecay, s1::Drive, s1::Attack, s1::Decay, s1::Sustain, s1::Release, s1::Slide, s1::Velocity, s1::Volume };
+            for (int k = 0; k < 14; ++k)
+                dialOf (order[k])->setBounds (13 + k % 7 * 99, 240 + k / 7 * 156, 99, 130);
+            for (int i = 0; i < 8; ++i)
+                choices[(size_t) i]->setBounds (440 + i % 4 * 66, 94 + i / 4 * 80, 61, 40);
+            return;
+        }
         if (kind == Equal)
         {
             view = { 20, 66, 680, 196 };
@@ -431,7 +473,7 @@ public:
         g.setColour (look::kBar);
         g.fillRect (0, 0, getWidth(), 52);
         g.setColour (look::kLower);
-        const int lower = kind == Equal ? 275 : 232;
+        const int lower = kind == Equal ? 275 : kind == Synth ? 227 : 232;
         g.fillRect (0, lower, getWidth(), getHeight() - lower);
         g.setColour (look::kLine);
         g.fillRect (0, lower - 1, getWidth(), 1);
@@ -440,6 +482,15 @@ public:
         g.drawText ("Fuzzy", 20, 0, 60, 52, juce::Justification::centredLeft);
         g.setColour (look::kOrange);
         g.drawText (juce::String (fx.spec.name).fromFirstOccurrenceOf (" ", false, false), 20 + (int) std::ceil (juce::GlyphArrangement::getStringWidth (look::font (20.0f, true), "Fuzzy ")), 0, 240, 52, juce::Justification::centredLeft);
+        if (kind == Synth)
+        {
+            g.setColour (look::kLine);
+            g.fillRect (0, 382, getWidth(), 1);
+            g.setColour (look::kSoft);
+            g.setFont (look::font (14.0f));
+            g.drawText ("Wave", 440, 66, 100, 20, juce::Justification::centredLeft);
+            g.drawText ("Octave", 440, 146, 100, 20, juce::Justification::centredLeft);
+        }
         if (kind == Trans)
         {
             g.setColour (look::kSoft);
@@ -463,7 +514,8 @@ public:
         else if (kind == Echo) drawEchoes (g);
         else if (kind == Verb) drawTail (g);
         else if (kind == Maxi) drawLevels (g);
-        else drawEqualizer (g);
+        else if (kind == Equal) drawEqualizer (g);
+        else drawNote (g);
     }
 
     // EQ : tirer un point = frequence et gain ; molette = largeur ; double-clic = bande a zero
@@ -514,7 +566,79 @@ public:
     }
 
 private:
-    enum Kind { Comp, Trans, Filt, Echo, Verb, Maxi, Equal } kind = Comp;
+    enum Kind { Comp, Trans, Filt, Echo, Verb, Maxi, Equal, Synth } kind = Comp;
+
+    // ---- Fuzzy Bass
+    Dial* dialOf (int param) const { return dials[(size_t) (param < s1::Wave ? param : param - 2)].get(); }   // (Wave et Octave ont des boutons)
+    // Deux tours d'une note, calculees par le meme synthe que celui qu'on entend ; dessous, son volume et son filtre
+    void drawNote (juce::Graphics& g)
+    {
+        std::array<float, fzfx::kMaxParams> v {};
+        for (size_t i = 0; i < fx.knobs.size(); ++i) v[i] = fx.knobs[i]->value.load();
+        if (v != exampleFor)
+        {
+            exampleFor = v;
+            const auto core = fx.spec.make();
+            constexpr double rate = 48000;
+            core->prepare (rate);
+            core->notes[0] = { 0, fzfx::Note::On, 48, 0.8f };
+            core->noteCount = 1;
+            const double turn = rate / (440.0 * std::pow (2.0, (48 - 69 + 12 * (s1::step (v[s1::Octave], s1::kOctaves) - 2)) / 12.0));
+            const int from = (int) std::lround (2 * turn * std::ceil (0.09 * rate / (2 * turn))), length = from + (int) (2 * turn) + 24;
+            std::vector<float> l ((size_t) length), r (l);
+            core->process (l.data(), r.data(), length, v.data(), {});
+            float top = 0.02f;
+            for (size_t i = 0; i < wave.size(); ++i)
+            {
+                const double at = from + 7.5 + 2 * turn * (double) i / (double) (wave.size() - 1);
+                const auto k = (size_t) at;
+                wave[i] = l[k] + (l[k + 1] - l[k]) * (float) (at - (double) k);
+                top = std::max (top, std::abs (wave[i]));
+            }
+            for (auto& x : wave) x /= top;
+        }
+        g.reduceClipRegion (view);
+        const auto r = view.toFloat();
+        const float mid = r.getY() + 48, base = r.getBottom() - 4;
+        g.setColour (look::kRing);
+        g.fillRect (r.getX(), mid, r.getWidth(), 1.0f);
+        g.setColour (look::kLine);
+        g.fillRect (r.getX(), r.getY() + 98, r.getWidth(), 1.0f);
+        juce::Path volume, filter, line;
+        constexpr float whole = 1.5f, held = 1.0f;   // une note tenue 1 s, puis lachee
+        volume.startNewSubPath (r.getX(), base);
+        for (int i = 0; i <= 400; ++i)
+        {
+            const float t = whole * (float) i / 400, x = r.getX() + (float) i;
+            volume.lineTo (x, base - 40 * s1::volumeAt (t, held, v.data()));
+            if (t <= held)
+            {
+                const float octaves = std::log2 (s1::cutoff (v[s1::Cutoff]) / 30) + s1::kEnvOctaves * v[s1::FilterEnv] * s1::filterAt (t, v.data()), y = base - 40 * std::min (1.0f, octaves / std::log2 (14000.0f / 30));
+                i == 0 ? filter.startNewSubPath (x, y) : filter.lineTo (x, y);
+            }
+        }
+        volume.lineTo (r.getRight(), base);
+        volume.closeSubPath();
+        g.setColour (look::kRing);
+        g.fillPath (volume);
+        g.setColour (look::kText);
+        const float dash[] { 4, 4 };
+        juce::Path dashed;
+        juce::PathStrokeType (2.0f).createDashedStroke (dashed, filter, dash, 2);
+        g.fillPath (dashed);
+        for (size_t i = 0; i < wave.size(); ++i)
+        {
+            const float x = r.getX() + r.getWidth() * (float) i / (float) (wave.size() - 1), y = mid - 38 * wave[i];
+            i == 0 ? line.startNewSubPath (x, y) : line.lineTo (x, y);
+        }
+        g.setColour (look::kOrange);
+        g.strokePath (line, juce::PathStrokeType (2.5f, juce::PathStrokeType::curved));
+        g.setFont (look::font (13.0f));
+        g.setColour (look::kSoft);
+        g.drawText ("Volume", view.getRight() - 68, view.getY() + 101, 60, 16, juce::Justification::centredRight);
+        g.setColour (look::kText);
+        g.drawText ("Filter", view.getRight() - 68, view.getY() + 119, 60, 16, juce::Justification::centredRight);
+    }
 
     // ---- EQ
     static constexpr int kEqDials = 316, kEqWide = 97;
@@ -992,6 +1116,12 @@ private:
             choices[1]->set (same, same ? "On" : "Off");
             dials[fzfx::maxi::Release]->say (automatic ? "Auto" : "");
         }
+        if (kind == Synth)
+            for (int i = 0; i < 4; ++i)
+            {
+                choices[(size_t) i]->set (i == s1::step (at (s1::Wave), s1::kWaves));
+                choices[(size_t) i + 4]->set (i == s1::step (at (s1::Octave), s1::kOctaves));
+            }
         if (kind == Verb)
         {
             for (int i = 0; i < fzfx::reverb::kTypes; ++i) choices[(size_t) i]->set (i == fzfx::reverb::type (at (fzfx::reverb::Type)));
@@ -1048,6 +1178,7 @@ private:
     std::vector<std::unique_ptr<Dial>> dials;
     std::vector<std::unique_ptr<Button>> choices;
     std::array<float, fzfx::kMaxParams> exampleFor = [] { std::array<float, fzfx::kMaxParams> v; v.fill (-1); return v; }();
+    std::array<float, 401> wave {};                  // Fuzzy Bass
     std::array<float, fzfx::Core::kTrace> exampleIn {}, exampleOut {};
     float inDb = -100, outDb = -100, grDb = 0, loudness = -100;
     unsigned blocksSeen = 0;

@@ -28,23 +28,23 @@ FT_TEST_MAIN ("fx1_test", {
     };
 
     ft::section ("1. Aucun plugin sur cet ordinateur");
-    ft::check (plugins::load().isEmpty() && plugins::builtIn().size() >= 3 && plugins::effects().size() == plugins::builtIn().size(), "les effets maison sont la, sans recherche");
+    ft::check (plugins::load().isEmpty() && plugins::builtIn().size() >= 3 && plugins::effects().size() >= 7 && plugins::effects().first().builtIn(), "les effets maison sont la, sans recherche");
     dialog (0, 0, [&] (QDialog* d, QListWidget* l)
     {
-        ft::check (l->item (0)->text() == "Fuzzy Compressor   (built in)" && l->item (1)->text().startsWith ("Fuzzy Transient") && l->item (2)->text().startsWith ("Fuzzy Filter"), "en tete de liste : " + l->item (0)->text());
+        ft::check (l->item (0)->text() == "Fuzzy Compressor   (built in)" && l->item (1)->text().startsWith ("Fuzzy Delay") && l->item (6)->text().startsWith ("Fuzzy Transient"), "en tete de liste, par ordre alphabetique (SY1) : " + l->item (0)->text());
         ft::check (d->findChild<QPushButton*> ("morePlugins") != nullptr, "un bouton mene aux reglages des plugins");
         QDir().mkpath (shotDir);
         d->grab().save (shotDir + "/fx1_list.png");
         d->findChild<QLineEdit*>()->setText ("filter");
-        ft::check (l->item (0)->isHidden() && ! l->item (2)->isHidden(), "Search : seul le Filter reste");
-        ft::check (l->currentRow() == 2, "et il est choisi : OK suffit");
+        ft::check (l->item (0)->isHidden() && ! l->item (3)->isHidden(), "Search : seul le Filter reste");
+        ft::check (l->currentRow() == 3, "et il est choisi : OK suffit");
         d->accept();
     });
     ft::check (name (0, 0) == "Fuzzy Filter", "pose sur le groupe A : " + name (0, 0));
     dialog (0, 1, [&] (QDialog* d, QListWidget* l) { l->setCurrentRow (0); d->findChild<QLineEdit*>()->setText ("zzz"); d->accept(); });
     ft::check (name (0, 1) == "-", "recherche sans resultat puis OK : rien n'est pose");
     dialog (0, 1, [&] (QDialog* d, QListWidget* l) { l->setCurrentRow (0); d->accept(); });
-    dialog (session::State::kMasterFx, 0, [&] (QDialog* d, QListWidget* l) { l->setCurrentRow (1); d->accept(); });
+    dialog (session::State::kMasterFx, 0, [&] (QDialog* d, QListWidget* l) { l->setCurrentRow (6); d->accept(); });
     ft::check (name (0, 1) == "Fuzzy Compressor" && name (session::State::kMasterFx, 0) == "Fuzzy Transient", "un autre a cote, un sur le master");
     const auto sent = fake.only ("/fuzzy/proto/fx/set");
     ft::check (sent.size() >= 3, "le moteur les recoit comme un plugin");
@@ -80,7 +80,7 @@ FT_TEST_MAIN ("fx1_test", {
         for (const auto& u : all) missing |= u.absent;
         ft::check (! missing, "avec d'autres plugins connus : toujours aucun absent");
         const auto fx = plugins::effects();
-        ft::check (fx.last().name == "Echo" && fx.size() == plugins::builtIn().size() + 1, "les plugins cochés suivent les effets maison (pas les instruments)");
+        ft::check (fx.last().name == "Echo" && std::all_of (fx.begin(), fx.end() - 1, [] (const plugins::Info& p) { return p.builtIn() && ! p.instrument; }), "les plugins cochés suivent les effets maison (pas les instruments)");
     }
     ft::check (plugins::whyNotOpened (st.fxPath[0][0], "not in this version") == "not in this version", "effet inconnu d'une vieille version : le message du moteur, tel quel");
     dialog (1, 0, [&] (QDialog* d, QListWidget*) { ft::check (d->findChild<QPushButton*> ("morePlugins") == nullptr, "des plugins sont connus : plus de bouton"); d->reject(); });
@@ -103,5 +103,5 @@ FT_TEST_MAIN ("fx1_test", {
     w->soundKnob (5, 12);
     ft::press (*w, "screen_6");
     ft::wait (50);
-    ft::check (name (2, 0) == "Fuzzy Transient", "LOAD : sur le groupe C");
+    ft::check (name (2, 0) == "Fuzzy Delay", "LOAD : sur le groupe C");
 })

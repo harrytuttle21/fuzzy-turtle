@@ -2211,18 +2211,8 @@ void MainWindow::scanPlugins (std::function<void (const QString&)> progress, std
 
 void MainWindow::loadPluginDialog (int pad)
 {
-    QList<plugins::Info> found;
-    for (const auto& p : plugins::load())
-        if (p.instrument && plugins::usable (p))     // coche dans Settings > Plugins > Manager
-            found << p;
-    if (found.isEmpty())
-    {
-        if (QMessageBox::question (this, tr ("Load Instrument Plugin"),
-                                   tr ("No instrument plugin known yet. Search the plugins installed on this computer now?"))
-            == QMessageBox::Yes)
-            openSettings (5);                         // Settings > Plugins
-        return;
-    }
+    const QList<plugins::Info> found = plugins::instruments();   // SY1 : les synthes maison d'abord, puis ceux coches dans le Manager
+    const bool onlyOurs = std::all_of (found.begin(), found.end(), [] (const plugins::Info& p) { return p.builtIn(); });
     QDialog dialog (this);
     dialog.setWindowTitle (tr ("Instrument plugin for pad %1 of group %2").arg (pad).arg (groupName (state.group)));
     dialog.resize (480, 480);
@@ -2233,7 +2223,8 @@ void MainWindow::loadPluginDialog (int pad)
     auto* list = new QListWidget;
     for (int k = 0; k < found.size(); ++k)
     {
-        auto* item = new QListWidgetItem (QString ("%1   (%2, %3)").arg (found[k].name, found[k].maker, found[k].format));
+        auto* item = new QListWidgetItem (found[k].builtIn() ? tr ("%1   (built in)").arg (found[k].name)
+                                                            : QString ("%1   (%2, %3)").arg (found[k].name, found[k].maker, found[k].format));
         item->setData (Qt::UserRole, k);
         list->addItem (item);
     }
@@ -2242,6 +2233,9 @@ void MainWindow::loadPluginDialog (int pad)
     {
         for (int i = 0; i < list->count(); ++i)
             list->item (i)->setHidden (! t.isEmpty() && ! list->item (i)->text().contains (t, Qt::CaseInsensitive));
+        for (int i = 0; i < list->count() && (! list->currentItem() || list->currentItem()->isHidden()); ++i)   // OK prend ce qui se voit
+            if (! list->item (i)->isHidden())
+                list->setCurrentRow (i);
     });
     auto* buttons = new QDialogButtonBox (QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
     connect (buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -2249,8 +2243,16 @@ void MainWindow::loadPluginDialog (int pad)
     connect (list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
     col->addWidget (search);
     col->addWidget (list, 1);
+    if (onlyOurs)                                    // aucun plugin connu, ou aucun coche
+    {
+        auto* more = new QPushButton (tr ("No other instrument plugin known. Open Settings > Plugins..."));
+        more->setObjectName ("morePlugins");
+        more->setAutoDefault (false);
+        connect (more, &QPushButton::clicked, &dialog, [this, &dialog] { dialog.reject(); QTimer::singleShot (0, this, [this] { openSettings (5); }); });
+        col->addWidget (more);
+    }
     col->addWidget (buttons);
-    if (dialog.exec() != QDialog::Accepted || ! list->currentItem())
+    if (dialog.exec() != QDialog::Accepted || ! list->currentItem() || list->currentItem()->isHidden())
         return;
     const plugins::Info& chosen = found[list->currentItem()->data (Qt::UserRole).toInt()];
     const QString file = plugins::newSound (chosen);

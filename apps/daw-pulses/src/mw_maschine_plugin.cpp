@@ -71,15 +71,7 @@ void MainWindow::pluginOpenList (int list)
     plSel = 0;
     if (list == PlPlugin)
     {
-        plItems.clear();
-        for (const auto& p : plugins::load())
-            if (p.instrument && plugins::usable (p))   // coche dans Settings > Plugins > Manager
-                plItems << p;
-        if (plItems.isEmpty())
-        {
-            toast ("No instrument plugin: scan them in Settings > Plugins");
-            return;
-        }
+        plItems = plugins::instruments();            // SY1 : les synthes maison d'abord, puis ceux coches dans le Manager
         const QString cur = plugins::isPluginSound (src) ? plugins::nameOf (src) : QString();
         for (int k = 0; k < plItems.size(); ++k)
             if (plItems[k].name == cur)
@@ -389,7 +381,7 @@ void MainWindow::paintPluginRight (fc::Canvas& c, const QColor& acc) const
         QList<std::pair<QString, QString>> items;
         if (plList == PlPlugin)
             for (const auto& p : plItems)
-                items << std::pair { p.name, (p.maker + " " + plugins::shortFormat (p.format)).trimmed() };
+                items << std::pair { p.name, p.builtIn() ? QString ("built in") : (p.maker + " " + plugins::shortFormat (p.format)).trimmed() };
         else if (plList == PlKit)
             for (const QString& k : plKits)
                 items << std::pair { QFileInfo (k).fileName(), QString ("%1 sounds").arg (kitFiles (k).size()) };

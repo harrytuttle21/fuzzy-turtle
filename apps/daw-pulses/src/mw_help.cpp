@@ -131,6 +131,12 @@ QString MainWindow::howToText() const
         "<li>The computer keyboard still plays when their window is in front (notes, octave, Space). For the other plugins: <b>Settings &gt; Plugins &gt; Computer keyboard plays in the plugin windows too</b>.</li>"
         "<li>Drag a knob up or down. <b>Shift</b>: finer. <b>Double-click</b>: back to its start value. The name at the top right opens the presets.</li></ul>"
 
+        "<h3>Fuzzy Bass (built in, nothing to install)</h3>"
+        "<ul><li>Right-click a pad, <b>Load Instrument Plugin...</b>: <b>Fuzzy Bass</b> is at the top of the list, then your plugins. On the Maschine: <b>PLUG-IN</b>.</li>"
+        "<li>It plays <b>one note at a time</b>: of a chord, the last note. <b>Sub</b>: one more octave below, not touched by the filter. <b>Fat</b>: a second wave, slightly out of tune.</li>"
+        "<li><b>Filter Env</b> and <b>Filter Decay</b>: how far the filter opens at the start of a note, and how fast it closes.</li>"
+        "<li><b>Glide</b>: a note slides from the one before only if they touch. In a pattern, make the first note long enough to reach the next one; leave an empty line, and it does not slide.</li>"
+        "<li><b>PARAMS</b> on the Maschine: filter, Sub, Fat, Drive and Volume on the first page, the rest on the second.</li></ul>"
         "<h3>One reverb for several groups (effect buses)</h3>"
         "<ul><li>The <b>Mixer</b> has <b>4 effect buses</b>, between H and MASTER. Add a reverb or a delay to a bus like to a group: <b>+ FX</b> under it. Set the plugin to 100 % wet: the dry sound already plays (<b>Fuzzy Delay</b> and <b>Fuzzy Reverb</b> do it by themselves).</li>"
         "<li><b>Boxes 1 2 3 4 under a group</b>: how much of the group goes to each bus. <b>Drag up</b> for more, <b>double-click</b> for zero, or <b>Cmd + wheel</b>. The send follows the volume of the group.</li>"

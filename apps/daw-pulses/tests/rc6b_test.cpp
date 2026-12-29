@@ -86,7 +86,8 @@ FT_TEST_MAIN ("rc6b_test", {
 
     ft::section ("6. 5 PLUGIN : liste des instruments, 2e appui = LOAD, sans fenetre (choix 3a)");
     ft::press (*w, "screen_5");
-    ft::check (w->plList == MainWindow::PlPlugin && w->plItems.size() == 1 && w->plItems[0].name == "Lofi Keys 2", "1 instrument (l'effet n'y est pas)");
+    ft::check (w->plList == MainWindow::PlPlugin && w->plItems.size() == plugins::instruments().size() && w->plItems.first().builtIn() && w->plItems.last().name == "Lofi Keys 2", "les synthes maison, puis 1 instrument (l'effet n'y est pas)");   // SY1
+    w->plSel = (int) w->plItems.size() - 1;
     fake.clear();
     ft::press (*w, "screen_5");
     ft::wait (50);

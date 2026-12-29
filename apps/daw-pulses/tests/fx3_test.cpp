@@ -13,7 +13,7 @@ FT_TEST_MAIN ("fx3_test", {
     auto w = ft::makeWindow();
     auto& st = w->state;
     const auto ours = plugins::builtIn();
-    ft::check (ours.size() >= 6 && ours[5].name == "Fuzzy Maximizer", "sixieme effet maison, a la suite");
+    ft::check (std::ranges::count (ours, QString ("Fuzzy Maximizer"), &plugins::Info::name) == 1, "dans la liste");
     QTimer::singleShot (60, w.get(), [&]
     {
         auto* d = qobject_cast<QDialog*> (QApplication::activeModalWidget());

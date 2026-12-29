@@ -21,7 +21,8 @@ struct Info
 inline QString thisCpu() { return QSysInfo::buildCpuArchitecture(); }
 QString listFile();                                // ~/.config/fuzzy-turtle/plugins.xml
 QList<Info> load();                                // plugins trouves par la derniere recherche
-QList<Info> builtIn();                             // FX1 (28/12) : les effets maison (libs/fuzzy-audio), toujours la
+QList<Info> builtIn();                             // FX1 (28/12) : les plugins maison (libs/fuzzy-audio), toujours la ; SY1 : par ordre alphabetique
+QList<Info> instruments();                         // SY1 : ce qu'on peut poser sur un pad : les synthes maison, puis les plugins coches
 QList<Info> effects();                             // ce qu'on peut poser sur une voie : les effets maison, puis les plugins coches
 QString newSound (const Info& plugin);             // nouveau .fzplugin (sans reglages) ; "" si erreur
 QString newSoundFile();                            // chemin libre pour un .fzplugin

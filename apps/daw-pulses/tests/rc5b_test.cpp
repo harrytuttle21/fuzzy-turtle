@@ -37,8 +37,8 @@ FT_TEST_MAIN ("rc5b_test", {
 
     ft::section ("2. 5 ADD FX : la liste (sans les instruments)");
     ft::press (*w, "screen_5");
-    ft::check (w->mixFxList && w->fxItems.size() == 2 + plugins::builtIn().size() && w->fxItems.first().builtIn(), "liste : les effets maison, puis 2 effets (Piano exclu)");   // FX1
-    const int first = (int) plugins::builtIn().size();
+    const int first = (int) std::ranges::count_if (plugins::builtIn(), [] (const plugins::Info& p) { return ! p.instrument; });
+    ft::check (w->mixFxList && w->fxItems.size() == 2 + first && w->fxItems.first().builtIn(), "liste : les effets maison, puis 2 effets (Piano exclu)");   // FX1
     w->fxListSel = first;
     w->soundKnob (5, 12);
     ft::check (w->fxListSel == first + 1, "encodeur 5 : effet suivant");

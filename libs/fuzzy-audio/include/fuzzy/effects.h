@@ -1,5 +1,5 @@
 // fuzzy : effets maison (28/12/2026) : Compressor, Transient, Filter (FX1), Delay, Reverb (FX2), Maximizer
-// (FX3), EQ (FX4). Seulement les calculs, sans JUCE ni Qt : la meme source pourra servir a un vrai plugin ou a une autre appli de la suite. Licence : GPLv3.
+// (FX3), EQ (FX4) ; synthes : Fuzzy Bass (SY1, bass.h). Seulement les calculs, sans JUCE ni Qt : la meme source pourra servir a un vrai plugin ou a une autre appli de la suite. Licence : GPLv3.
 //
 // Un reglage va de 0 a 1 (comme un parametre de plugin) ; `text` dit sa valeur en clair. process() traite left / right sur
 // place, sans allocation ni verrou (moteur audio) ; seul le Maximizer retarde le son (2 ms).
@@ -46,6 +46,16 @@ struct Scope
     std::atomic<float> rate { 48000 };
 };
 
+// Une note recue par un synthe, a l'echantillon `at` du bloc
+struct Note
+{
+    enum Kind { On, Off, Quiet, Kill };              // Quiet : toutes les notes finissent ; Kill : silence tout de suite
+    int at = 0;
+    Kind kind = On;
+    int note = 60;
+    float level = 0.8f;                              // force, 0 a 1
+};
+
 class Core
 {
 public:
@@ -54,6 +64,8 @@ public:
     virtual void process (float* left, float* right, int n, const float* values, const SongTime& time) = 0;
 
     virtual int latency() const { return 0; }        // echantillons
+    std::array<Note, 256> notes {};                  // synthe : les notes du bloc, dans l'ordre, posees avant process()
+    int noteCount = 0;
     virtual const Scope* scope() const { return nullptr; }   // EQ
     // Maximizer : allume ou eteint en jouant, il passe du son direct au sien en 10 ms (sinon son retard claque)
     bool wanted = true;                              // fil audio
@@ -79,6 +91,7 @@ struct Spec
     std::string (*text) (int param, float value);
     std::unique_ptr<Core> (*make)();
     int mix = -1;                                    // >= 0 : le Mix depend de l'endroit (100 % sur un bus) : un preset n'y touche pas
+    bool instrument = false;                         // SY1 : se pose sur un pad et joue des notes
 };
 
 inline std::string say (const char* format, double v) { char t[40]; std::snprintf (t, sizeof t, format, v); return t; }
@@ -1341,6 +1354,10 @@ inline std::vector<float> preset (float lowCut, Shelf low, Bell mid1, Bell mid2,
 }
 }
 
+}
+#include "bass.h"
+namespace fzfx
+{
 // ------------------------------------------------------------------------------------------------ la liste
 template <typename T> std::unique_ptr<Core> makeCore() { return std::make_unique<T>(); }
 
@@ -1425,6 +1442,22 @@ inline const std::vector<Spec>& all()
             { "Warm and Soft", eq::preset (0, { 140, 2.5f }, { 400, 0, 1 }, { 3000, -2.5f, 1.8f }, { 7000, -2 }, 14000, 0) },
             { "Phone", eq::preset (450, { 120, 0 }, { 800, 2, 1 }, { 1800, 6, 1 }, { 8000, 0 }, 3000, -2) } },
           eq::text, makeCore<eq::Equalizer> },
+        // SY1 : reglages dans l'ordre Cutoff, Resonance, Filter Env, Filter Decay, Sub, Fat, Drive, Volume | Wave, Octave, Attack, Decay, Sustain, Release, Glide, Velocity
+        { "fuzzy.bass", "Fuzzy Bass",
+          { { "cutoff", "Cutoff", 0.42f }, { "resonance", "Resonance", 0.20f }, { "filterenv", "Filter Env", 0.40f }, { "filterdecay", "Filter Decay", 0.42f }, { "sub", "Sub", 0.45f },
+            { "fat", "Fat", 0.20f }, { "drive", "Drive", 0.25f }, { "volume", "Volume", 0.75f }, { "wave", "Wave", 0.0f, bass::kWaves }, { "octave", "Octave", 1.0f / 3.0f, bass::kOctaves },
+            { "attack", "Attack", 0.05f }, { "decay", "Decay", 0.55f }, { "sustain", "Sustain", 0.70f }, { "release", "Release", 0.25f }, { "glide", "Glide", 0.0f }, { "velocity", "Velocity", 0.50f } },
+          { { "Default", { 0.42f, 0.20f, 0.40f, 0.42f, 0.45f, 0.20f, 0.25f, 0.75f, 0.0f, 1.0f / 3, 0.05f, 0.55f, 0.70f, 0.25f, 0.0f, 0.50f } },
+            { "Deep Sub", { 0.40f, 0.0f, 0.10f, 0.35f, 0.30f, 0.0f, 0.05f, 0.80f, 1.0f, 1.0f / 3, 0.12f, 0.60f, 0.90f, 0.35f, 0.30f, 0.30f } },
+            { "Acid Line", { 0.30f, 0.82f, 0.62f, 0.38f, 0.0f, 0.0f, 0.45f, 0.83f, 0.0f, 1.0f / 3, 0.0f, 0.55f, 0.45f, 0.10f, 0.52f, 0.60f } },
+            { "Reese", { 0.50f, 0.15f, 0.12f, 0.60f, 0.35f, 1.0f, 0.30f, 0.72f, 0.0f, 1.0f / 3, 0.20f, 0.60f, 1.0f, 0.45f, 0.35f, 0.30f } },
+            { "Funk Pluck", { 0.36f, 0.45f, 0.58f, 0.28f, 0.25f, 0.10f, 0.20f, 0.87f, 1.0f / 3, 1.0f / 3, 0.0f, 0.42f, 0.15f, 0.15f, 0.0f, 0.80f } },
+            { "Hollow Square", { 0.48f, 0.25f, 0.25f, 0.45f, 0.55f, 0.0f, 0.15f, 0.75f, 1.0f / 3, 1.0f / 3, 0.05f, 0.50f, 0.75f, 0.25f, 0.0f, 0.45f } },
+            { "Growl", { 0.45f, 0.50f, 0.45f, 0.62f, 0.40f, 0.45f, 0.90f, 0.66f, 0.0f, 1.0f / 3, 0.10f, 0.60f, 0.85f, 0.30f, 0.30f, 0.50f } },
+            { "Soft Triangle", { 0.55f, 0.10f, 0.15f, 0.40f, 0.30f, 0.15f, 0.10f, 0.80f, 2.0f / 3, 1.0f / 3, 0.15f, 0.55f, 0.80f, 0.35f, 0.0f, 0.50f } },
+            { "Long Boom", { 0.45f, 0.0f, 0.35f, 0.15f, 0.0f, 0.0f, 0.35f, 0.80f, 1.0f, 1.0f / 3, 0.0f, 0.85f, 0.0f, 0.50f, 0.25f, 0.30f } },
+            { "Rubber", { 0.33f, 0.62f, 0.50f, 0.50f, 0.40f, 0.10f, 0.20f, 0.75f, 2.0f / 3, 1.0f / 3, 0.10f, 0.50f, 0.60f, 0.25f, 0.40f, 0.65f } } },
+          bass::text, makeCore<bass::Bass>, -1, true },
     };
     return list;
 }
