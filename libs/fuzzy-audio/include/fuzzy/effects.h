@@ -1,5 +1,5 @@
 // fuzzy : effets maison (28/12/2026) : Compressor, Transient, Filter (FX1), Delay, Reverb (FX2), Maximizer
-// (FX3). Seulement les calculs, sans JUCE ni Qt : la meme source pourra servir a un vrai plugin ou a une autre appli de la suite. Licence : GPLv3.
+// (FX3), EQ (FX4). Seulement les calculs, sans JUCE ni Qt : la meme source pourra servir a un vrai plugin ou a une autre appli de la suite. Licence : GPLv3.
 //
 // Un reglage va de 0 a 1 (comme un parametre de plugin) ; `text` dit sa valeur en clair. process() traite left / right sur
 // place, sans allocation ni verrou (moteur audio) ; seul le Maximizer retarde le son (2 ms).
@@ -16,7 +16,7 @@
 
 namespace fzfx
 {
-constexpr int kMaxParams = 12;
+constexpr int kMaxParams = 16;
 constexpr float kPi = 3.14159265358979f;
 
 inline float toDb (float gain) { return 20.0f * std::log10 (std::max (gain, 1.0e-6f)); }
@@ -37,6 +37,15 @@ struct Preset { const char* name; std::vector<float> values; };
 // Le morceau, pour ce qui est cale sur le tempo
 struct SongTime { double bpm = 120, quarter = 0; bool playing = false; };   // quarter : place, en noires
 
+// Le son qui vient de sortir, pour en dessiner le spectre (ecrit par le moteur audio, lu par la fenetre)
+struct Scope
+{
+    static constexpr int kSize = 8192;
+    std::array<std::atomic<float>, kSize> data {};
+    std::atomic<unsigned> at { 0 };
+    std::atomic<float> rate { 48000 };
+};
+
 class Core
 {
 public:
@@ -45,6 +54,7 @@ public:
     virtual void process (float* left, float* right, int n, const float* values, const SongTime& time) = 0;
 
     virtual int latency() const { return 0; }        // echantillons
+    virtual const Scope* scope() const { return nullptr; }   // EQ
     // Maximizer : allume ou eteint en jouant, il passe du son direct au sien en 10 ms (sinon son retard claque)
     bool wanted = true;                              // fil audio
     virtual bool leaving() const { return false; }   // eteint, mais le fondu n'est pas fini : l'appeler encore
@@ -1141,6 +1151,196 @@ private:
 };
 }
 
+// ------------------------------------------------------------------------------------------------ EQ
+namespace eq
+{
+// Les 8 premiers : la 1re page PARAMS de la Maschine
+enum { LowCut, LowGain, Mid1Freq, Mid1Gain, Mid2Freq, Mid2Gain, HighGain, HighCut, LowFreq, Mid1Width, Mid2Width, HighFreq, Output, Count };
+enum Band { CutLow, Low, Mid1, Mid2, High, CutHigh, kBands };
+struct Place { int freq, gain, width; float from, to; };     // reglages d'une bande (-1 : elle ne l'a pas), et ses frequences (Hz)
+constexpr Place kPlaces[kBands] { { LowCut, -1, -1, 20, 1000 }, { LowFreq, LowGain, -1, 30, 600 }, { Mid1Freq, Mid1Gain, Mid1Width, 40, 16000 },
+                                  { Mid2Freq, Mid2Gain, Mid2Width, 40, 16000 }, { HighFreq, HighGain, -1, 1500, 16000 }, { HighCut, -1, -1, 1000, 20000 } };
+constexpr const char* kBandNames[kBands] { "Low Cut", "Low", "Mid 1", "Mid 2", "High", "High Cut" };
+inline float hz (int band, float v) { return kPlaces[band].from * std::pow (kPlaces[band].to / kPlaces[band].from, v); }
+inline float place (int band, float f) { return std::clamp (std::log (f / kPlaces[band].from) / std::log (kPlaces[band].to / kPlaces[band].from), 0.0f, 1.0f); }
+inline float gain (float v) { return 30.0f * (v - 0.5f); }                            // -15 a +15 dB
+inline float lift (float db) { return 0.5f + db / 30.0f; }
+inline float width (float v) { return 0.2f * std::pow (15.0f, v); }                   // 0,2 a 3 octaves
+inline float wide (float octaves) { return std::log (octaves / 0.2f) / std::log (15.0f); }
+inline float output (float v) { return 24.0f * (v - 0.5f); }
+inline bool off (int band, float v) { return band == CutLow ? v < 0.005f : band == CutHigh && v > 0.995f; }
+inline std::string decibels (float db) { return std::abs (db) < 0.05f ? "0 dB" : say ("%+.1f dB", db); }
+inline std::string text (int p, float v)
+{
+    for (int b = 0; b < kBands; ++b)
+    {
+        if (p == kPlaces[b].freq) return off (b, v) ? "Off" : hertz (hz (b, v));
+        if (p == kPlaces[b].gain) return decibels (gain (v));
+        if (p == kPlaces[b].width) return say ("%.1f oct", width (v));
+    }
+    return decibels (output (v));
+}
+
+// Un filtre a deux poles (TPT : reste stable quand on le tourne en jouant) ; la courbe est calculee avec les memes nombres
+struct Shape
+{
+    float g = 0, k = 1, m0 = 1, m1 = 0, m2 = 0, a1 = 1, a2 = 0, a3 = 0;
+    Shape& ready() { a1 = 1.0f / (1.0f + g * (g + k)); a2 = g * a1; a3 = g * a2; return *this; }
+    float response (float frequency, double rate) const
+    {
+        const double w = std::tan (3.14159265358979 * std::min (0.4999, (double) frequency / rate)) / (double) g, re = 1 - w * w, im = (double) k * w;
+        const double up = (double) m0 * re + (double) m2, side = (double) m0 * im + (double) m1 * w;
+        return (float) std::sqrt ((up * up + side * side) / (re * re + im * im));
+    }
+};
+inline Shape shape (int band, int stage, float frequency, float db, float octaves, double rate)
+{
+    Shape s;
+    const float t = std::tan (kPi * (float) std::min (0.46, (double) frequency / rate)), a = std::pow (10.0f, db / 40.0f);
+    s.g = t;
+    if (band == CutLow || band == CutHigh)           // 24 dB par octave : deux filtres
+    {
+        s.k = stage == 0 ? 1.8477591f : 0.7653669f;
+        if (band == CutLow) { s.m1 = -s.k; s.m2 = -1; }
+        else { s.m0 = 0; s.m2 = 1; }
+    }
+    else if (band == Low) { s.g = t / std::sqrt (a); s.k = 1.4142136f; s.m1 = s.k * (a - 1); s.m2 = a * a - 1; }
+    else if (band == High) { s.g = t * std::sqrt (a); s.k = 1.4142136f; s.m0 = a * a; s.m1 = s.k * (1 - a) * a; s.m2 = 1 - a * a; }
+    else { s.k = 2.0f * std::sinh (0.34657359f * octaves) / a; s.m1 = s.k * (a * a - 1); }
+    return s.ready();
+}
+// Ce que l'EQ fait a cette frequence (dB)
+inline float response (float frequency, const float* v, double rate)
+{
+    float db = output (v[Output]);
+    for (int b = 0; b < kBands; ++b)
+    {
+        const auto& p = kPlaces[b];
+        const bool cut = p.gain < 0;
+        if (cut ? off (b, v[p.freq]) : std::abs (gain (v[p.gain])) < 0.001f) continue;
+        for (int stage = 0; stage < (cut ? 2 : 1); ++stage)
+            db += toDb (shape (b, stage, hz (b, v[p.freq]), cut ? 0 : gain (v[p.gain]), p.width < 0 ? 1 : width (v[p.width]), rate).response (frequency, rate));
+    }
+    return db;
+}
+
+class Equalizer final : public Core
+{
+public:
+    void prepare (double sampleRate) override
+    {
+        rate = sampleRate;
+        seen.rate = (float) rate;
+        fresh = true;
+        state = {};
+        part = {};
+        slide = onePole (0.02, rate / kChunk);
+        level.prepare (rate);
+    }
+    const Scope* scope() const override { return &seen; }
+    void process (float* left, float* right, int n, const float* v, const SongTime&) override
+    {
+        if (fresh)
+        {
+            std::copy (v, v + Count, now.begin());
+            for (int b : { (int) CutLow, (int) CutHigh }) part[(size_t) b] = off (b, v[kPlaces[b].freq]) ? 0.0f : 1.0f;
+            fresh = false;
+        }
+        const float out = toGain (output (v[Output])), step = (float) (1.0 / (0.02 * rate));
+        level.begin (out);
+        float in = 0, high = 0;
+        unsigned w = seen.at.load (std::memory_order_relaxed);
+        for (int at = 0; at < n; at += kChunk)
+        {
+            const int len = std::min (kChunk, n - at);
+            for (size_t k = 0; k < Count; ++k)       // tout glisse (20 ms) ; arrive tout pres : exactement la
+                now[k] = std::abs (v[k] - now[k]) < 1.0e-4f ? v[k] : now[k] + (v[k] - now[k]) * slide;
+            std::array<bool, kBands> works {};
+            for (int b = 0; b < kBands; ++b)
+            {
+                const auto& p = kPlaces[b];
+                const bool cut = p.gain < 0;
+                works[(size_t) b] = cut ? part[(size_t) b] > 0 || ! off (b, v[p.freq]) : std::abs (gain (now[(size_t) p.gain])) > 0.0005f;
+                if (! works[(size_t) b]) { state[(size_t) b] = {}; continue; }
+                for (int stage = 0; stage < (cut ? 2 : 1); ++stage)
+                    shapes[(size_t) b][(size_t) stage] = shape (b, stage, hz (b, now[(size_t) p.freq]), cut ? 0 : gain (now[(size_t) p.gain]), p.width < 0 ? 1 : width (now[(size_t) p.width]), rate);
+            }
+            for (int i = at; i < at + len; ++i)
+            {
+                std::array<float, 2> x { left[i], right[i] };
+                in = std::max (in, std::max (std::abs (x[0]), std::abs (x[1])));
+                for (size_t b = 0; b < kBands; ++b)
+                {
+                    if (! works[b]) continue;
+                    const bool cut = b == CutLow || b == CutHigh;
+                    if (cut)                         // allume ou eteint : fondu
+                        part[b] = off ((int) b, v[kPlaces[b].freq]) ? std::max (0.0f, part[b] - step) : std::min (1.0f, part[b] + step);
+                    for (size_t c = 0; c < 2; ++c)
+                    {
+                        float y = x[c];
+                        for (size_t stage = 0; stage < (cut ? 2u : 1u); ++stage)
+                        {
+                            const auto& s = shapes[b][stage];
+                            auto& z = state[b][stage][c];
+                            const float v3 = y - z[1], v1 = s.a1 * z[0] + s.a2 * v3, v2 = z[1] + s.a2 * z[0] + s.a3 * v3;
+                            z[0] = 2 * v1 - z[0];
+                            z[1] = 2 * v2 - z[1];
+                            y = s.m0 * y + s.m1 * v1 + s.m2 * v2;
+                        }
+                        x[c] = cut && part[b] < 1.0f ? x[c] + (y - x[c]) * part[b] : y;
+                    }
+                }
+                const float g = level.next (out);
+                if (std::abs (g - out) < 1.0e-4f) level.now = out;   // arrive : exactement la
+                left[i] = x[0] * g;
+                right[i] = x[1] * g;
+                high = std::max (high, std::max (std::abs (left[i]), std::abs (right[i])));
+                seen.data[w % Scope::kSize].store (0.5f * (left[i] + right[i]), std::memory_order_relaxed);
+                ++w;
+            }
+        }
+        seen.at.store (w, std::memory_order_release);
+        inPeak = in;
+        outPeak = high;
+        ++blocks;
+    }
+
+private:
+    static constexpr int kChunk = 16;
+    double rate = 48000;
+    bool fresh = true;
+    float slide = 1;
+    std::array<float, Count> now {};
+    std::array<float, kBands> part {};
+    std::array<std::array<Shape, 2>, kBands> shapes {};
+    std::array<std::array<std::array<std::array<float, 2>, 2>, 2>, kBands> state {};
+    Glide level;
+    Scope seen;
+};
+
+// Un preset : Low Cut (Hz, 0 : Off), Low, Mid 1, Mid 2, High, High Cut (Hz, 0 : Off), Output
+struct Bell { float hz, db, octaves; };
+struct Shelf { float hz, db; };
+inline std::vector<float> preset (float lowCut, Shelf low, Bell mid1, Bell mid2, Shelf high, float highCut, float out)
+{
+    std::vector<float> v ((size_t) Count);
+    v[LowCut] = lowCut <= 0 ? 0.0f : place (CutLow, lowCut);
+    v[HighCut] = highCut <= 0 ? 1.0f : place (CutHigh, highCut);
+    v[LowFreq] = place (Low, low.hz);
+    v[LowGain] = lift (low.db);
+    v[Mid1Freq] = place (Mid1, mid1.hz);
+    v[Mid1Gain] = lift (mid1.db);
+    v[Mid1Width] = wide (mid1.octaves);
+    v[Mid2Freq] = place (Mid2, mid2.hz);
+    v[Mid2Gain] = lift (mid2.db);
+    v[Mid2Width] = wide (mid2.octaves);
+    v[HighFreq] = place (High, high.hz);
+    v[HighGain] = lift (high.db);
+    v[Output] = 0.5f + out / 24.0f;
+    return v;
+}
+}
+
 // ------------------------------------------------------------------------------------------------ la liste
 template <typename T> std::unique_ptr<Core> makeCore() { return std::make_unique<T>(); }
 
@@ -1210,6 +1410,21 @@ inline const std::vector<Spec>& all()
             { "Very Loud", { 0.42f, 0.97f, 0.60f, 0.40f, 1.0f, 0.0f } },
             { "Safety Only", { 0.0f, 0.975f, 0.0f, 0.55f, 1.0f, 0.0f } } },
           maxi::text, makeCore<maxi::Maximizer> },
+        { "fuzzy.eq", "Fuzzy EQ",
+          { { "lowcut", "Low Cut", 0.0f }, { "lowgain", "Low Gain", 0.5f, 0, true }, { "mid1freq", "Mid 1 Freq", eq::place (eq::Mid1, 400) }, { "mid1gain", "Mid 1 Gain", 0.5f, 0, true },
+            { "mid2freq", "Mid 2 Freq", eq::place (eq::Mid2, 2500) }, { "mid2gain", "Mid 2 Gain", 0.5f, 0, true }, { "highgain", "High Gain", 0.5f, 0, true }, { "highcut", "High Cut", 1.0f },
+            { "lowfreq", "Low Freq", eq::place (eq::Low, 120) }, { "mid1width", "Mid 1 Width", eq::wide (1) }, { "mid2width", "Mid 2 Width", eq::wide (1) },
+            { "highfreq", "High Freq", eq::place (eq::High, 8000) }, { "output", "Output", 0.5f, 0, true } },
+          { { "Default", eq::preset (0, { 120, 0 }, { 400, 0, 1 }, { 2500, 0, 1 }, { 8000, 0 }, 0, 0) },
+            { "Less Mud", eq::preset (35, { 120, 0 }, { 300, -4.5f, 1.2f }, { 3000, 1.5f, 1.5f }, { 9000, 1.5f }, 0, 0) },
+            { "Kick Weight", eq::preset (28, { 120, 0 }, { 60, 4, 0.9f }, { 350, -4, 1.2f }, { 5000, 2 }, 0, -1) },
+            { "Snare Body", eq::preset (90, { 120, 0 }, { 200, 3, 1 }, { 4500, 3, 1.4f }, { 10000, 1 }, 0, -1) },
+            { "Clear Voice", eq::preset (100, { 160, 0 }, { 300, -3, 1.2f }, { 3500, 3, 1.5f }, { 10000, 2 }, 0, 0) },
+            { "Room for the Bass", eq::preset (120, { 220, -3 }, { 400, 0, 1 }, { 2500, 0, 1 }, { 8000, 0 }, 0, 0) },
+            { "Air", eq::preset (0, { 120, 0 }, { 400, 0, 1 }, { 2500, 0, 1 }, { 12000, 4 }, 0, 0) },
+            { "Warm and Soft", eq::preset (0, { 140, 2.5f }, { 400, 0, 1 }, { 3000, -2.5f, 1.8f }, { 7000, -2 }, 14000, 0) },
+            { "Phone", eq::preset (450, { 120, 0 }, { 800, 2, 1 }, { 1800, 6, 1 }, { 8000, 0 }, 3000, -2) } },
+          eq::text, makeCore<eq::Equalizer> },
     };
     return list;
 }

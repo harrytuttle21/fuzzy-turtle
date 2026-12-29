@@ -6,6 +6,7 @@
 
 #include <fuzzy/effects.h>
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <complex>
 
 namespace fuzzyfx
 {
@@ -221,7 +222,7 @@ public:
         const float v = shown = knob.value.load();
         g.setColour (look::kSoft);
         g.setFont (look::font (14.0f));
-        g.drawText (knob.about().name, 0, 0, getWidth(), 18, juce::Justification::centred);
+        g.drawText (label.isNotEmpty() ? label : juce::String (knob.about().name), 0, 0, getWidth(), 18, juce::Justification::centred);
         const float size = (float) std::min (getWidth(), 76);
         const auto ring = juce::Rectangle<float> (((float) getWidth() - size) / 2, 24, size, size).reduced (6);
         constexpr float from = -2.35619f, whole = 4.71239f;   // de -135 a +135 degres
@@ -246,6 +247,7 @@ public:
         g.drawText (instead.isNotEmpty() ? instead : knob.getCurrentValueAsText(), 0, (int) (24 + size + 4), getWidth(), 20, juce::Justification::centred);
     }
     void refresh() { if (std::abs (knob.value.load() - shown) > 1.0e-5f) repaint(); }
+    void name (const juce::String& t) { label = t; }   // EQ : « Gain » au lieu de « Mid 1 Gain »
     void say (const juce::String& t) { if (t != instead) { instead = t; repaint(); } }   // Hold, Freeze : le reglage ne compte plus
 
     void mouseDown (const juce::MouseEvent& e) override
@@ -283,7 +285,7 @@ private:
         }
     }
     Knob& knob;
-    juce::String instead;
+    juce::String instead, label;
     float at = 0, shown = -1;
     juce::Point<float> lastPos;
 };
@@ -318,13 +320,15 @@ private:
     std::function<void()> click;
 };
 
+namespace q = fzfx::eq;
+
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer
 {
 public:
     explicit Editor (Effect& e) : juce::AudioProcessorEditor (e), fx (e)
     {
         const juce::String id = e.spec.id;
-        kind = id.endsWith ("compressor") ? Comp : id.endsWith ("transient") ? Trans : id.endsWith ("filter") ? Filt : id.endsWith ("delay") ? Echo : id.endsWith ("reverb") ? Verb : Maxi;
+        kind = id.endsWith ("compressor") ? Comp : id.endsWith ("transient") ? Trans : id.endsWith ("filter") ? Filt : id.endsWith ("delay") ? Echo : id.endsWith ("reverb") ? Verb : id.endsWith ("eq") ? Equal : Maxi;
         add (previous, "<", [this] { stepPreset (-1); });
         add (preset, "", [this] { presetMenu(); });
         add (next, ">", [this] { stepPreset (1); });
@@ -358,6 +362,18 @@ public:
         if (kind == Maxi)
             for (int i : { (int) fzfx::maxi::Auto, (int) fzfx::maxi::Same })
                 choice ("Off", [this, i] { toggle (i); });
+        if (kind == Equal)
+        {
+            for (int b = 0; b < q::kBands; ++b)
+            {
+                choice (q::kBandNames[b], [this, b] { pickBand (b); });
+                const auto& p = q::kPlaces[b];
+                dials[(size_t) p.freq]->name ("Freq");
+                if (p.gain >= 0) dials[(size_t) p.gain]->name ("Gain");
+                if (p.width >= 0) dials[(size_t) p.width]->name ("Width");
+            }
+            pickBand (q::Mid1);
+        }
         setOpaque (true);
         setSize (720, 420);
         refresh();
@@ -374,6 +390,20 @@ public:
         previous->setBounds (500, 10, 32, 32);
         preset->setBounds (538, 10, 128, 32);
         next->setBounds (672, 10, 32, 32);
+        if (kind == Equal)
+        {
+            view = { 20, 66, 680, 196 };
+            for (int b = 0; b < q::kBands; ++b)
+            {
+                const auto& p = q::kPlaces[b];
+                const int column[] { p.freq, p.gain, p.width };
+                for (int k = 0; k < 3; ++k)
+                    if (column[k] >= 0) dials[(size_t) column[k]]->setBounds (kEqDials + k * kEqWide, 284, kEqWide, 130);
+                choices[(size_t) b]->setBounds (20 + b % 3 * 93, 303 + b / 3 * 50, 85, 42);
+            }
+            dials[q::Output]->setBounds (kEqDials + 3 * kEqWide, 284, kEqWide, 130);
+            return;
+        }
         view = { 20, 70, kind == Comp ? 260 : kind == Trans ? 680 : kind == Maxi ? fzfx::Core::kTrace : 516, 148 };
         const int count = (int) dials.size() + (kind == Trans ? 1 : kind == Maxi ? 2 : 0);
         const int wide = kind == Trans ? 122 : 692 / count, first = (720 - wide * count) / 2;
@@ -401,9 +431,10 @@ public:
         g.setColour (look::kBar);
         g.fillRect (0, 0, getWidth(), 52);
         g.setColour (look::kLower);
-        g.fillRect (0, 232, getWidth(), getHeight() - 232);
+        const int lower = kind == Equal ? 275 : 232;
+        g.fillRect (0, lower, getWidth(), getHeight() - lower);
         g.setColour (look::kLine);
-        g.fillRect (0, 231, getWidth(), 1);
+        g.fillRect (0, lower - 1, getWidth(), 1);
         g.setFont (look::font (20.0f, true));
         g.setColour (look::kText);
         g.drawText ("Fuzzy", 20, 0, 60, 52, juce::Justification::centredLeft);
@@ -431,11 +462,217 @@ public:
         else if (kind == Filt) drawResponse (g);
         else if (kind == Echo) drawEchoes (g);
         else if (kind == Verb) drawTail (g);
-        else drawLevels (g);
+        else if (kind == Maxi) drawLevels (g);
+        else drawEqualizer (g);
+    }
+
+    // EQ : tirer un point = frequence et gain ; molette = largeur ; double-clic = bande a zero
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        grabbed = kind == Equal ? bandAt (e.position) : -1;
+        if (grabbed < 0) return;
+        pickBand (grabbed);
+        lastPos = e.position;
+        gesture (true);
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (grabbed < 0) return;
+        const auto d = (e.position - lastPos) / (e.mods.isShiftDown() ? 5.0f : 1.0f);
+        lastPos = e.position;
+        const auto& p = q::kPlaces[grabbed];
+        const float octaves = std::log10 (p.to / p.from) / 3 * (float) view.getWidth();
+        move (p.freq, d.x / octaves);
+        if (p.gain >= 0) move (p.gain, -d.y / (kEqDb * 30.0f));
+        refresh();
+        repaint();
+    }
+    void mouseUp (const juce::MouseEvent&) override
+    {
+        if (grabbed >= 0) gesture (false);
+        grabbed = -1;
+    }
+    void mouseDoubleClick (const juce::MouseEvent& e) override
+    {
+        const int b = kind == Equal ? bandAt (e.position) : -1;
+        if (b < 0) return;
+        auto* k = fx.knobs[(size_t) (q::kPlaces[b].gain >= 0 ? q::kPlaces[b].gain : q::kPlaces[b].freq)];
+        k->setValueNotifyingHost (k->home);
+        refresh();
+        repaint();
+    }
+    void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
+    {
+        if (kind != Equal || ! view.contains (e.getPosition())) return;
+        const int b = bandAt (e.position), width = q::kPlaces[b >= 0 ? b : band].width;
+        if (width < 0) return;
+        push (fx.knobs[(size_t) width], juce::jlimit (0.0f, 1.0f, at (width) + (w.isReversed ? -1.0f : 1.0f) * w.deltaY * (e.mods.isShiftDown() ? 0.04f : 0.2f)));
+    }
+    void mouseMove (const juce::MouseEvent& e) override
+    {
+        if (kind == Equal) setMouseCursor (bandAt (e.position) >= 0 ? juce::MouseCursor::DraggingHandCursor : juce::MouseCursor::NormalCursor);
     }
 
 private:
-    enum Kind { Comp, Trans, Filt, Echo, Verb, Maxi } kind = Comp;
+    enum Kind { Comp, Trans, Filt, Echo, Verb, Maxi, Equal } kind = Comp;
+
+    // ---- EQ
+    static constexpr int kEqDials = 316, kEqWide = 97;
+    static constexpr float kEqDb = 5.4f;             // points par dB
+    juce::Point<float> eqPoint (int b) const
+    {
+        const auto& p = q::kPlaces[b];
+        const float x = std::log10 (q::hz (b, at (p.freq)) / 20) / 3 * (float) view.getWidth(), y = p.gain < 0 ? 0 : q::gain (at (p.gain)) * kEqDb;
+        return { (float) view.getX() + juce::jlimit (10.0f, (float) view.getWidth() - 10, x), (float) view.getCentreY() - y };
+    }
+    int bandAt (juce::Point<float> at) const         // le point le plus proche ; la bande choisie gagne s'ils se touchent
+    {
+        int best = -1;
+        float least = 15;
+        for (int b = 0; b < q::kBands; ++b)
+            if (const float d = eqPoint (b).getDistanceFrom (at) - (b == band ? 4.0f : 0.0f); d < least) { least = d; best = b; }
+        return best;
+    }
+    void pickBand (int b)
+    {
+        band = b;
+        for (int k = 0; k < q::kBands; ++k)
+        {
+            const auto& p = q::kPlaces[k];
+            for (int i : { p.freq, p.gain, p.width })
+                if (i >= 0) dials[(size_t) i]->setVisible (k == b);
+            choices[(size_t) k]->set (k == b);
+        }
+        repaint();
+    }
+    void move (int i, float d)
+    {
+        auto* k = fx.knobs[(size_t) i];
+        k->setValueNotifyingHost (juce::jlimit (0.0f, 1.0f, k->value.load() + d));
+    }
+    void gesture (bool begin)
+    {
+        for (int i : { q::kPlaces[grabbed].freq, q::kPlaces[grabbed].gain })
+            if (i >= 0) begin ? fx.knobs[(size_t) i]->beginChangeGesture() : fx.knobs[(size_t) i]->endChangeGesture();
+    }
+    // Le spectre du son qui sort : 340 colonnes, en dB ; monte vite, retombe doucement
+    void listen()
+    {
+        const auto* scope = fx.core->scope();
+        if (scope == nullptr) return;
+        const float rate = scope->rate.load();
+        const int size = rate > 60000 ? 8192 : 4096;
+        std::vector<std::complex<float>> a ((size_t) size);
+        const unsigned end = scope->at.load (std::memory_order_acquire);
+        for (int i = 0; i < size; ++i)
+            a[(size_t) i] = running ? scope->data[(end - (unsigned) size + (unsigned) i) % fzfx::Scope::kSize].load (std::memory_order_relaxed) * (0.5f - 0.5f * std::cos (juce::MathConstants<float>::twoPi * (float) i / (float) size)) : 0.0f;
+        fourier (a);
+        const auto power = [&] (int bin) { return std::norm (a[(size_t) juce::jlimit (1, size / 2 - 1, bin)]); };
+        for (size_t c = 0; c < spectrum.size(); ++c)
+        {
+            const float f0 = 20 * std::pow (1000.0f, (float) c / (float) spectrum.size()), f1 = 20 * std::pow (1000.0f, (float) (c + 1) / (float) spectrum.size());
+            const float b0 = f0 * (float) size / rate, b1 = f1 * (float) size / rate;
+            float most = 0;
+            if (b1 - b0 < 1)                         // grave : entre deux raies
+            {
+                const float m = (b0 + b1) / 2, part = m - std::floor (m);
+                most = power ((int) m) * (1 - part) + power ((int) m + 1) * part;
+            }
+            else
+                for (int k = (int) b0; k <= (int) b1; ++k) most = std::max (most, power (k));
+            // un sinus a 0 dB : 0 ; +3 dB par octave au-dessus de 1 kHz : un morceau equilibre parait plat
+            const float db = 10 * std::log10 (std::max (1.0e-12f, most * 16.0f / ((float) size * (float) size))) + 3 * std::log2 (f0 / 1000);
+            spectrum[c] = db > spectrum[c] ? spectrum[c] + (db - spectrum[c]) * 0.6f : std::max (db, spectrum[c] - 1.4f);
+            spectrum[c] = std::max (-120.0f, spectrum[c]);
+        }
+    }
+    static void fourier (std::vector<std::complex<float>>& a)
+    {
+        const size_t n = a.size();
+        for (size_t i = 1, j = 0; i < n; ++i)
+        {
+            size_t bit = n >> 1;
+            for (; j & bit; bit >>= 1) j ^= bit;
+            j ^= bit;
+            if (i < j) std::swap (a[i], a[j]);
+        }
+        for (size_t len = 2; len <= n; len *= 2)
+        {
+            const auto turn = std::polar (1.0, -2.0 * juce::MathConstants<double>::pi / (double) len);
+            std::vector<std::complex<float>> w (len / 2);
+            std::complex<double> now = 1;
+            for (auto& x : w) { x = { (float) now.real(), (float) now.imag() }; now *= turn; }
+            for (size_t i = 0; i < n; i += len)
+                for (size_t k = 0; k < len / 2; ++k)
+                {
+                    const auto x = a[i + k], y = a[i + k + len / 2], t = std::complex<float> (y.real() * w[k].real() - y.imag() * w[k].imag(), y.real() * w[k].imag() + y.imag() * w[k].real());
+                    a[i + k] = x + t;
+                    a[i + k + len / 2] = x - t;
+                }
+        }
+    }
+    void drawEqualizer (juce::Graphics& g)
+    {
+        // un reglage que cette bande n'a pas : son nom, en gris
+        g.setFont (look::font (14.0f));
+        for (int k = 1; k < 3; ++k)
+            if ((k == 1 ? q::kPlaces[band].gain : q::kPlaces[band].width) < 0)
+            {
+                g.setColour (look::kRing);
+                g.drawText (k == 1 ? "Gain" : "Width", kEqDials + k * kEqWide, 284, kEqWide, 18, juce::Justification::centred);
+                g.drawEllipse (juce::Rectangle<float> ((float) (kEqDials + k * kEqWide) + (kEqWide - 64) / 2.0f, 314, 64, 64).reduced (2), 2.0f);
+            }
+        g.reduceClipRegion (view);
+        const auto r = view.toFloat();
+        juce::Path sound;
+        sound.startNewSubPath (r.getX(), r.getBottom());
+        for (size_t c = 0; c < spectrum.size(); ++c)
+            sound.lineTo (r.getX() + (float) c * r.getWidth() / (float) (spectrum.size() - 1), r.getBottom() - juce::jlimit (0.0f, 1.0f, (spectrum[c] + 78) / 72) * (r.getHeight() - 8));
+        sound.lineTo (r.getRight(), r.getBottom());
+        sound.closeSubPath();
+        g.setColour (look::kRing);
+        g.fillPath (sound);
+        g.setFont (look::font (13.0f));
+        for (const auto& [hz, name] : { std::pair { 100.0f, "100 Hz" }, { 1000.0f, "1 kHz" }, { 10000.0f, "10 kHz" } })
+        {
+            const float x = r.getX() + std::log10 (hz / 20) / 3 * r.getWidth();
+            g.setColour (look::kRing.brighter (0.15f));
+            g.fillRect (x, r.getY(), 1.0f, r.getHeight());
+            g.setColour (look::kSoft);
+            g.drawText (name, (int) x + 5, view.getBottom() - 20, 50, 16, juce::Justification::centredLeft);
+        }
+        for (float d : { 12.0f, -12.0f })
+            g.drawText (d > 0 ? "+12 dB" : "-12 dB", view.getRight() - 64, (int) (r.getCentreY() - d * kEqDb) - 8, 56, 16, juce::Justification::centredRight);
+        g.setColour (look::kGrey.withAlpha (0.6f));
+        g.fillRect (r.getX(), r.getCentreY(), r.getWidth(), 1.0f);
+        std::array<float, fzfx::kMaxParams> v {};
+        for (size_t i = 0; i < fx.knobs.size(); ++i) v[i] = fx.knobs[i]->value.load();
+        const double rate = fx.getSampleRate() > 0 ? fx.getSampleRate() : 48000.0;
+        juce::Path p;
+        for (int i = 0; i <= view.getWidth(); i += 2)
+        {
+            const float y = r.getCentreY() - juce::jlimit (-25.0f, 25.0f, q::response (20 * std::pow (1000.0f, (float) i / r.getWidth()), v.data(), rate)) * kEqDb;
+            i == 0 ? p.startNewSubPath (r.getX(), y) : p.lineTo (r.getX() + (float) i, y);
+        }
+        juce::Path under (p);
+        under.lineTo (r.getRight(), r.getCentreY());
+        under.lineTo (r.getX(), r.getCentreY());
+        under.closeSubPath();
+        g.setColour (look::kOrange.withAlpha (0.18f));
+        g.fillPath (under);
+        g.setColour (look::kOrange);
+        g.strokePath (p, juce::PathStrokeType (3.0f, juce::PathStrokeType::curved));
+        for (int k = 0; k <= q::kBands; ++k)         // la bande choisie en dernier : par-dessus
+        {
+            const int b = k == q::kBands ? band : k;
+            if (k == band) continue;
+            const auto spot = juce::Rectangle<float> (b == band ? 18.0f : 14.0f, b == band ? 18.0f : 14.0f).withCentre (eqPoint (b));
+            g.setColour (b == band ? look::kText : look::kBar);
+            g.fillEllipse (spot);
+            g.setColour (look::kOrange);
+            g.drawEllipse (spot, 2.5f);
+        }
+    }
 
     static juce::String level (float db) { return db <= -99.0f ? juce::String ("-") : juce::String (std::abs (db) < 0.05f ? 0.0f : db, 1) + " dB"; }
     void drawCurve (juce::Graphics& g)
@@ -721,7 +958,8 @@ private:
         grDb = std::abs (gr - grDb) < 0.05f ? gr : kind == Maxi ? (gr < grDb ? gr : std::min (gr, grDb + 0.4f)) : grDb + (gr - grDb) * 0.4f;   // (Maximizer : crete, puis retombe)
         loudness = running ? fx.core->loudness.load() : -100.0f;
         refresh();
-        repaint (0, 53, getWidth(), 178);
+        if (kind == Equal) listen();
+        repaint (0, 53, getWidth(), kind == Equal ? 220 : 178);
     }
     void refresh()
     {
@@ -814,6 +1052,9 @@ private:
     float inDb = -100, outDb = -100, grDb = 0, loudness = -100;
     unsigned blocksSeen = 0;
     int still = 100;
+    int band = q::Mid1, grabbed = -1;                // EQ
+    juce::Point<float> lastPos;
+    std::array<float, 340> spectrum = [] { std::array<float, 340> a; a.fill (-120); return a; }();
     bool running = false;
 };
 

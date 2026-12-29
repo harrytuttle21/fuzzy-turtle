@@ -122,6 +122,7 @@ QString MainWindow::howToText() const
         "<li><b>Fuzzy Compressor</b>: evens out the level. Lower <b>Threshold</b> until <b>Reduction</b> moves. <b>Low Cut</b>: the low notes no longer trigger it.</li>"
         "<li><b>Fuzzy Transient</b>: <b>Attack</b> makes the hits sharper or softer, <b>Sustain</b> makes them longer or shorter, at any level.</li>"
         "<li><b>Fuzzy Filter</b>: the LFO follows the tempo; <b>Follow</b> opens the filter with the level of the sound. Turn Sync off to free it from the song.</li>"
+        "<li><b>Fuzzy EQ</b>: drag a point sideways for the frequency, up or down for the level; <b>wheel</b>: wider or narrower (Mid 1, Mid 2); <b>double-click</b>: back to zero. <b>Low Cut</b> and <b>High Cut</b> start at the two edges. Behind the curve: the sound, live.</li>"
         "<li><b>Fuzzy Delay</b>: <b>Time</b> follows the tempo (T: triplet, D: dotted). <b>Ping-Pong</b>: left, right, left. <b>Hold</b>: the echoes go round for ever, and what you play on top stays out.</li>"
         "<li><b>Fuzzy Reverb</b>: <b>Room</b>, <b>Hall</b> or <b>Plate</b>; <b>Decay</b>: how long it lasts. <b>Freeze</b>: the sound stays in the air, <b>Size</b> and the type wait until you turn it off.</li>"
         "<li><b>Duck</b> (both): the effect goes down while the sound plays, and comes back in the gaps. Their presets never change <b>Mix</b>. <b>Shift + MUTE</b> stops the echoes too.</li>"

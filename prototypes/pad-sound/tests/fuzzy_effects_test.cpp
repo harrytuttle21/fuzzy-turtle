@@ -71,7 +71,7 @@ struct Unit
     }
 };
 const char* const kComp = "fuzzy.compressor"; const char* const kTrans = "fuzzy.transient"; const char* const kFilt = "fuzzy.filter";
-const char* const kDelay = "fuzzy.delay"; const char* const kVerb = "fuzzy.reverb"; const char* const kMaxi = "fuzzy.maximizer";
+const char* const kDelay = "fuzzy.delay"; const char* const kVerb = "fuzzy.reverb"; const char* const kMaxi = "fuzzy.maximizer"; const char* const kEq = "fuzzy.eq";
 Buf drum (double seconds = 0.5) { Buf b ((size_t) (seconds * kRate)); for (size_t i = 0; i < b.size(); ++i) { const double t = (double) i / kRate; b[i] = (float) (0.4 * std::exp (-t * 9) * std::sin (2 * 3.14159265 * 200 * t)); } return b; }
 bool finite (const Buf& b) { return std::all_of (b.begin(), b.end(), [] (float v) { return std::isfinite (v); }); }
 }
@@ -80,7 +80,7 @@ int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     std::printf ("fuzzy_effects_tests\n");
-    namespace C = fzfx::comp; namespace T = fzfx::trans; namespace F = fzfx::filt; namespace D = fzfx::delay; namespace V = fzfx::reverb; namespace M = fzfx::maxi;
+    namespace C = fzfx::comp; namespace T = fzfx::trans; namespace F = fzfx::filt; namespace D = fzfx::delay; namespace V = fzfx::reverb; namespace M = fzfx::maxi; namespace Q = fzfx::eq;
 
     std::printf ("\n-- 1. Dans le moteur, comme un plugin\n");
     const juce::File dir = juce::File::createTempFile ("fx1");
@@ -96,7 +96,7 @@ int main (int argc, char** argv)
             const auto error = rack.load (PluginRack::fxSlot (0, (int) i), file (fzfx::all()[i]), kRate, 128, name);
             ok += error.isEmpty() && name == fzfx::all()[i].name && rack.remoteAt (PluginRack::fxSlot (0, (int) i)) == nullptr;
         }
-        check (ok == 6 && PluginRack::kFxPerChain == 4, "les six s'ouvrent, toujours dans le moteur");
+        check (ok == 7 && PluginRack::kFxPerChain == 4, "les sept s'ouvrent, toujours dans le moteur");
         PluginRack::ParamInfo q;
         rack.paramInfo (PluginRack::fxSlot (0, 3), D::Time, q);
         const auto time = q.text;
@@ -617,10 +617,66 @@ int main (int argc, char** argv)
         }
     }
 
+    std::printf ("\n-- 5f. EQ (FX4)\n");
+    {
+        const auto near = [] (double a, double b, double by) { return std::abs (a - b) < by; };
+        const auto heard = [] (Unit& u, double hz, double rate = kRate) { u.fx->prepareToPlay (rate, 128); const auto s = sine (hz, 0.05, 1.2, rate); return db (rms (u.run (s), 0.7, 1.2, rate) / rms (s, 0.7, 1.2, rate)); };
+        const auto set = [] (Unit& u, const std::vector<float>& v) -> Unit& { for (size_t i = 0; i < v.size(); ++i) u.fx->knobs[i]->setValue (v[i]); return u; };
+        {
+            Unit u (kEq);
+            Buf in (48000);
+            std::mt19937 rnd (4);
+            std::normal_distribution<float> white (0, 0.2f);
+            for (auto& x : in) x = white (rnd);
+            check (u.run (in) == in, "au depart, tout est plat : le son d'origine, au bit pres, sans retard");
+            u.set (Q::Mid1Gain, 0.9f).set (Q::LowCut, 0.4f).set (Q::HighGain, 0.2f).set (Q::Output, 0.7f);
+            u.run (in);
+            u.set (Q::Mid1Gain, 0.5f).set (Q::LowCut, 0).set (Q::HighGain, 0.5f).set (Q::Output, 0.5f);
+            u.run (in);
+            check (u.run (in) == in, "regle puis remis a zero : de nouveau le son d'origine, au bit pres");
+        }
+        Unit u (kEq);
+        set (u, Q::preset (100, { 120, 0 }, { 400, 0, 1 }, { 2500, 0, 1 }, { 8000, 0 }, 0, 0));
+        check (near (heard (u, 100), -3, 0.1) && near (heard (u, 50), -24.1, 0.5) && near (heard (u, 1000), 0, 0.05), "Low Cut a 100 Hz : " + num (heard (u, 100)) + " dB a 100, " + num (heard (u, 50)) + " a 50 (24 dB par octave)");
+        set (u, Q::preset (0, { 120, 0 }, { 400, 0, 1 }, { 2500, 0, 1 }, { 8000, 0 }, 5000, 0));
+        check (near (heard (u, 5000), -3, 0.1) && heard (u, 10000) < -23 && near (heard (u, 500), 0, 0.05), "High Cut a 5 kHz : " + num (heard (u, 5000)) + " dB a 5 kHz, " + num (heard (u, 10000)) + " a 10");
+        set (u, Q::preset (0, { 120, 6 }, { 400, 0, 1 }, { 2500, 0, 1 }, { 8000, -9 }, 0, 0));
+        check (near (heard (u, 25), 6, 0.2) && near (heard (u, 120), 3, 0.2) && near (heard (u, 1000), 0, 0.2) && near (heard (u, 8000), -4.5, 0.2) && heard (u, 19000) < -8, "Low +6 et High -9 : tout le grave, tout l'aigu, le milieu ne bouge pas");
+        set (u, Q::preset (0, { 120, 0 }, { 1000, -12, 1 }, { 2500, 0, 1 }, { 8000, 0 }, 0, 0));
+        check (near (heard (u, 1000), -12, 0.1) && near (heard (u, 1000 * std::sqrt (0.5)), -6, 0.2) && near (heard (u, 1000 * std::sqrt (2.0)), -6, 0.2), "Mid : -12 dB au point, -6 a une demi-octave : Width dit vrai");
+        std::mt19937 rnd (8);
+        std::uniform_real_distribution<float> any (0, 1);
+        double worst = 0;
+        for (double rate : { 44100.0, 48000.0, 96000.0 })
+            for (int n = 0; n < 25; ++n)
+            {
+                Unit z (kEq, rate);
+                std::array<float, Q::Count> v {};
+                for (size_t i = 0; i < v.size(); ++i) z.fx->knobs[i]->setValue (v[i] = any (rnd));
+                const double hz = 30 * std::pow (500.0, (double) any (rnd)), want = Q::response ((float) hz, v.data(), rate);
+                if (want > -45) worst = std::max (worst, std::abs (heard (z, hz, rate) - want));
+            }
+        check (worst < 0.1, "75 reglages au hasard, trois frequences de carte : la courbe dessinee est celle du son (ecart au plus " + num (worst) + " dB)");
+        Unit c (kEq);
+        const auto s = sine (150, 0.3, 3);
+        const auto moved = c.run (s, 128, [&] (int at) { const bool a = at / 9600 % 2 == 0; c.set (Q::LowCut, a ? 0.0f : 0.5f).set (Q::HighCut, a ? 1.0f : 0.2f).set (Q::Mid1Freq, a ? 0.1f : 0.6f).set (Q::Mid1Gain, a ? 0.7f : 0.3f).set (Q::LowGain, a ? 0.6f : 0.4f); });
+        double jump = 0;
+        for (size_t i = 1; i < moved.size(); ++i) jump = std::max (jump, (double) std::abs (moved[i] - moved[i - 1]));
+        check (jump < 0.02, "points deplaces d'un coup en jouant : pas de claquement (" + num (jump * 1000) + " / 1000)");
+        bool sane = true;
+        for (const auto& p : u.fx->spec.presets)
+        {
+            float most = -100;
+            for (float f = 25; f < 18000; f *= 1.1f) most = std::max (most, Q::response (f, p.values.data(), 48000));
+            sane &= most < 8 && p.values.size() == Q::Count && std::all_of (p.values.begin(), p.values.end(), [] (float x) { return x >= 0 && x <= 1; });
+        }
+        check (sane, "presets : aucun ne pousse a plus de 8 dB");
+    }
+
     std::printf ("\n-- 6. Sur scene : rien ne casse\n");
     std::mt19937 rnd (1);
     std::uniform_real_distribution<float> any (0, 1), noise (-1, 1);
-    for (const char* id : { kComp, kTrans, kFilt, kDelay, kVerb, kMaxi })
+    for (const char* id : { kComp, kTrans, kFilt, kDelay, kVerb, kMaxi, kEq })
     {
         bool fine = true;
         double most = 0;
@@ -634,7 +690,8 @@ int main (int argc, char** argv)
             fine &= finite (out);
             most = std::max (most, peak (out, 0, 2));
         }
-        check (fine && most < 40, std::string (id) + " : tous les reglages au hasard, quatre frequences : crete " + num (most));
+        check (fine && most < (id == kEq ? 1.0e4 : 40.0),   // (EQ : quatre bandes a +15 dB au hasard, l'une sur l'autre)
+               std::string (id) + " : tous les reglages au hasard, quatre frequences : crete " + num (most));
         Unit u (id);
         Buf bad = sine (300, 0.5, 0.3);
         bad[5000] = std::numeric_limits<float>::quiet_NaN();
@@ -692,7 +749,7 @@ int main (int argc, char** argv)
 
     std::printf ("\n-- 7. Les fenetres\n");
     const juce::File shots = argc > 1 ? juce::File (argv[1]) : juce::File();
-    for (const char* id : { kComp, kTrans, kFilt, kDelay, kVerb, kMaxi })
+    for (const char* id : { kComp, kTrans, kFilt, kDelay, kVerb, kMaxi, kEq })
     {
         Unit u (id);
         u.fx->applyPreset (1);
@@ -769,6 +826,69 @@ int main (int argc, char** argv)
         od->choices[0]->click();
         od->choices[1]->click();
         check (automatic && od->dials[M::Release]->instead.isEmpty() && ! od->choices[0]->on && o.fx->knobs[M::Same]->getCurrentValueAsText() == "On", "Maximizer : boutons Auto Release et Same Level");
+        // EQ : la souris sur la courbe
+        Unit qu (kEq);
+        std::unique_ptr<juce::AudioProcessorEditor> qe (qu.fx->createEditor());
+        auto* qd = dynamic_cast<fuzzyfx::Editor*> (qe.get());
+        const auto shownDials = [&] { std::string t; for (size_t i = 0; i < qd->dials.size(); ++i) if (qd->dials[i]->isVisible()) t += (qd->dials[i]->label.isEmpty() ? juce::String (qu.fx->knobs[i]->about().name) : qd->dials[i]->label).toStdString() + " "; return t; };
+        const auto mid = shownDials();
+        qd->choices[0]->click();
+        const auto cut = shownDials();
+        {
+            std::mt19937 rnd (6);                    // une image avec un vrai spectre, bande Low Cut choisie
+            std::normal_distribution<float> white (0, 0.1f);
+            Buf music (24000);
+            float slow = 0;
+            for (size_t i = 0; i < music.size(); ++i) { slow += (white (rnd) - slow) * 0.06f; music[i] = 1.5f * slow + 0.12f * white (rnd) + 0.15f * (float) std::sin (0.0078 * (double) i); }
+            qu.run (music);
+            qu.fx->applyPreset (4);
+            for (int i = 0; i < 8; ++i) { qu.fx->core->blocks++; qd->timerCallback(); }
+            if (shots != juce::File()) { const auto f = shots.getChildFile ("fuzzy-eq-music.png"); f.deleteFile(); juce::FileOutputStream o2 (f); juce::PNGImageFormat().writeImageToStream (qe->createComponentSnapshot (qe->getLocalBounds(), true, 2.0f), o2); }
+            qu.fx->applyPreset (0);
+        }
+        qd->choices[4]->click();
+        check (mid == "Freq Gain Width Output " && cut == "Freq Output " && shownDials() == "Gain Freq Output " && qd->choices[4]->on, "bande choisie : ses boutons seulement (" + cut + ")");
+        auto mouse = juce::Desktop::getInstance().getMainMouseSource();
+        const auto at = [&] (juce::Point<float> p) { const juce::Time t0; return juce::MouseEvent (mouse, p, juce::ModifierKeys::leftButtonModifier, 0, {}, {}, {}, {}, qd, qd, t0, p, t0, 1, true); };
+        const auto from = qd->eqPoint (Q::Mid2);
+        int gestures = 0;
+        struct Ear : juce::AudioProcessorParameter::Listener { int& n; explicit Ear (int& c) : n (c) {} void parameterValueChanged (int, float) override {} void parameterGestureChanged (int, bool on) override { n += on ? 1 : 100; } } ear (gestures);
+        qu.fx->knobs[Q::Mid2Gain]->addListener (&ear);
+        qd->mouseDown (at (from.translated (5, 4)));
+        qd->mouseDrag (at (from.translated (5 + 68, 4 - 54)));
+        qd->mouseUp (at (from.translated (5 + 68, 4 - 54)));
+        qu.fx->knobs[Q::Mid2Gain]->removeListener (&ear);
+        const float hz = Q::hz (Q::Mid2, qu.fx->knobs[Q::Mid2Freq]->value.load()), up = Q::gain (qu.fx->knobs[Q::Mid2Gain]->value.load());
+        check (qd->band == Q::Mid2 && std::abs (hz / 2500 - 1.995f) < 0.02f && std::abs (up - 10) < 0.05f && gestures == 101, "tirer un point : " + num (hz) + " Hz, +" + num (up) + " dB, un geste (LEARN le voit)");
+        check (qd->eqPoint (Q::Mid2).getDistanceFrom (from.translated (68, -54)) < 0.6f, "le point reste sous la souris");
+        juce::MouseWheelDetails wheel {};
+        wheel.deltaY = 0.5f;
+        const float was = qu.fx->knobs[Q::Mid2Width]->value.load();
+        qd->mouseWheelMove (at (qd->eqPoint (Q::Mid2)), wheel);
+        check (qu.fx->knobs[Q::Mid2Width]->value.load() > was + 0.05f, "molette : plus large");
+        qd->mouseDoubleClick (at (qd->eqPoint (Q::Mid2)));
+        check (qu.fx->knobs[Q::Mid2Gain]->value.load() == 0.5f && qu.fx->knobs[Q::Mid2Freq]->value.load() > 0.7f, "double-clic : la bande est a zero, sa frequence reste");
+        const auto cutPoint = qd->eqPoint (Q::CutLow);
+        qd->mouseDown (at (cutPoint));
+        qd->mouseDrag (at (cutPoint.translated (150, 30)));
+        qd->mouseUp (at (cutPoint));
+        check (qu.fx->knobs[Q::LowCut]->getCurrentValueAsText() == "92 Hz", "Low Cut se tire depuis le bord gauche : " + qu.fx->knobs[Q::LowCut]->getCurrentValueAsText().toStdString());
+        qd->mouseDoubleClick (at (qd->eqPoint (Q::CutLow)));
+        check (qu.fx->knobs[Q::LowCut]->getCurrentValueAsText() == "Off", "double-clic : Off");
+        qd->mouseDown (at ({ 300, 380 }));
+        qd->mouseDrag (at ({ 350, 300 }));
+        qd->mouseUp (at ({ 350, 300 }));
+        for (double f : { 60.0, 1000.0, 9000.0 })    // le spectre : la pointe est au bon endroit, au bon niveau
+        {
+            Unit k (kEq);
+            std::unique_ptr<juce::AudioProcessorEditor> ke (k.fx->createEditor());
+            auto* kd = dynamic_cast<fuzzyfx::Editor*> (ke.get());
+            k.run (sine (f, 0.5, 0.5));
+            for (int i = 0; i < 12; ++i) { k.fx->core->blocks++; kd->timerCallback(); }
+            const auto top = std::max_element (kd->spectrum.begin(), kd->spectrum.end());
+            const double seen = 20 * std::pow (1000.0, ((double) (top - kd->spectrum.begin()) + 0.5) / 340), level = *top - 3 * std::log2 (f / 1000);
+            check (std::abs (seen / f - 1) < 0.08 && std::abs (level + 6) < 1.6, "spectre : un son de " + num (f) + " Hz a -6 dB est vu a " + num (seen) + " Hz, " + num (level) + " dB");
+        }
         Unit t (kTrans);
         std::unique_ptr<juce::AudioProcessorEditor> te (t.fx->createEditor());
         dynamic_cast<fuzzyfx::Editor*> (te.get())->choices[0]->click();
