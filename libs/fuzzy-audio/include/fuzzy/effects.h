@@ -1,5 +1,6 @@
 // fuzzy : effets maison (28/12/2026) : Compressor, Transient, Filter (FX1), Delay, Reverb (FX2), Maximizer
-// (FX3), EQ (FX4) ; synthes : Fuzzy Bass (SY1, bass.h). Seulement les calculs, sans JUCE ni Qt : la meme source pourra servir a un vrai plugin ou a une autre appli de la suite. Licence : GPLv3.
+// (FX3), EQ (FX4) ; synthes : Fuzzy Bass (SY1, bass.h), Fuzzy Synth
+// (SY2, synth.h). Seulement les calculs, sans JUCE ni Qt : la meme source pourra servir a un vrai plugin ou a une autre appli de la suite. Licence : GPLv3.
 //
 // Un reglage va de 0 a 1 (comme un parametre de plugin) ; `text` dit sa valeur en clair. process() traite left / right sur
 // place, sans allocation ni verrou (moteur audio) ; seul le Maximizer retarde le son (2 ms).
@@ -16,7 +17,7 @@
 
 namespace fzfx
 {
-constexpr int kMaxParams = 16;
+constexpr int kMaxParams = 24;
 constexpr float kPi = 3.14159265358979f;
 
 inline float toDb (float gain) { return 20.0f * std::log10 (std::max (gain, 1.0e-6f)); }
@@ -1356,6 +1357,7 @@ inline std::vector<float> preset (float lowCut, Shelf low, Bell mid1, Bell mid2,
 
 }
 #include "bass.h"
+#include "synth.h"
 namespace fzfx
 {
 // ------------------------------------------------------------------------------------------------ la liste
@@ -1458,6 +1460,26 @@ inline const std::vector<Spec>& all()
             { "Long Boom", { 0.45f, 0.0f, 0.35f, 0.15f, 0.0f, 0.0f, 0.35f, 0.80f, 1.0f, 1.0f / 3, 0.0f, 0.85f, 0.0f, 0.50f, 0.25f, 0.30f } },
             { "Rubber", { 0.33f, 0.62f, 0.50f, 0.50f, 0.40f, 0.10f, 0.20f, 0.75f, 2.0f / 3, 1.0f / 3, 0.10f, 0.50f, 0.60f, 0.25f, 0.40f, 0.65f } } },
           bass::text, makeCore<bass::Bass>, -1, true },
+        // SY2 : Cutoff, Resonance, Filter Env, Filter Decay, Unison, Chorus, LFO Depth, Volume | Attack, Decay, Sustain, Release, LFO Rate, LFO To, Width, Drive
+        //       | Wave 1, Wave 2, Mix 2, Tune 2, Octave, Play, Glide, Velocity
+        { "fuzzy.synth", "Fuzzy Synth",
+          { { "cutoff", "Cutoff", 0.48f }, { "resonance", "Resonance", 0.15f }, { "filterenv", "Filter Env", 0.25f }, { "filterdecay", "Filter Decay", 0.55f }, { "unison", "Unison", 0.35f },
+            { "chorus", "Chorus", 0.40f }, { "lfodepth", "LFO Depth", 0.20f }, { "volume", "Volume", 0.70f }, { "attack", "Attack", 0.62f }, { "decay", "Decay", 0.60f }, { "sustain", "Sustain", 0.75f },
+            { "release", "Release", 0.58f }, { "lforate", "LFO Rate", 0.20f, poly::kRates }, { "lfoto", "LFO To", 0.0f, poly::kTargets }, { "width", "Width", 0.70f }, { "drive", "Drive", 0.10f },
+            { "wave1", "Wave 1", 0.0f, bass::kWaves }, { "wave2", "Wave 2", 1.0f / 3, bass::kWaves }, { "mix2", "Mix 2", 0.45f }, { "tune2", "Tune 2", 0.5f, poly::kTunes, true },
+            { "octave", "Octave", 2.0f / 3, bass::kOctaves }, { "play", "Play", 0.0f, 2 }, { "glide", "Glide", 0.0f }, { "velocity", "Velocity", 0.40f } },
+          { { "Default", { 0.48f, 0.15f, 0.25f, 0.55f, 0.35f, 0.4f, 0.2f, 0.7f, 0.62f, 0.6f, 0.75f, 0.58f, 0.2f, 0.0f, 0.7f, 0.1f, 0.0f, 1.0f / 3, 0.45f, 12.0f / 24, 2.0f / 3, 0.0f, 0.0f, 0.4f } },
+            { "Slow Strings", { 0.55f, 0.05f, 0.1f, 0.6f, 0.7f, 0.55f, 0.12f, 0.68f, 0.74f, 0.6f, 0.9f, 0.66f, 0.1f, 0.0f, 0.9f, 0.05f, 0.0f, 0.0f, 0.5f, 12.0f / 24, 2.0f / 3, 0.0f, 0.0f, 0.3f } },
+            { "House Stab", { 0.5f, 0.3f, 0.45f, 0.38f, 0.45f, 0.2f, 0.0f, 0.76f, 0.0f, 0.42f, 0.1f, 0.36f, 0.5f, 0.0f, 0.7f, 0.25f, 0.0f, 0.0f, 0.6f, 19.0f / 24, 2.0f / 3, 0.0f, 0.0f, 0.6f } },
+            { "Bright Lead", { 0.66f, 0.25f, 0.25f, 0.5f, 0.55f, 0.25f, 0.18f, 0.86f, 0.1f, 0.55f, 0.8f, 0.42f, 0.7f, 0.5f, 0.6f, 0.3f, 0.0f, 1.0f / 3, 0.4f, 12.0f / 24, 2.0f / 3, 1.0f, 0.45f, 0.4f } },
+            { "Pluck", { 0.42f, 0.25f, 0.55f, 0.32f, 0.2f, 0.25f, 0.0f, 0.78f, 0.0f, 0.4f, 0.0f, 0.42f, 0.5f, 0.0f, 0.6f, 0.1f, 0.0f, 2.0f / 3, 0.4f, 24.0f / 24, 2.0f / 3, 0.0f, 0.0f, 0.7f } },
+            { "Glass Bell", { 0.75f, 0.0f, 0.15f, 0.5f, 0.1f, 0.5f, 0.08f, 0.62f, 0.0f, 0.62f, 0.0f, 0.66f, 0.3f, 0.5f, 0.8f, 0.0f, 1.0f, 1.0f, 0.45f, 24.0f / 24, 1.0f, 0.0f, 0.0f, 0.6f } },
+            { "Soft Organ", { 0.6f, 0.0f, 0.0f, 0.5f, 0.0f, 0.6f, 0.1f, 0.56f, 0.15f, 0.5f, 1.0f, 0.3f, 0.5f, 1.0f, 0.6f, 0.1f, 1.0f, 1.0f / 3, 0.35f, 24.0f / 24, 2.0f / 3, 0.0f, 0.0f, 0.1f } },
+            { "Hollow Pad", { 0.45f, 0.2f, 0.15f, 0.65f, 0.25f, 0.65f, 0.3f, 0.64f, 0.72f, 0.6f, 0.85f, 0.64f, 0.1f, 0.0f, 1.0f, 0.0f, 1.0f / 3, 2.0f / 3, 0.6f, 0.0f / 24, 2.0f / 3, 0.0f, 0.0f, 0.3f } },
+            { "Trance Gate", { 0.62f, 0.15f, 0.2f, 0.55f, 0.9f, 0.3f, 1.0f, 0.72f, 0.2f, 0.6f, 1.0f, 0.45f, 1.0f, 1.0f, 1.0f, 0.15f, 0.0f, 0.0f, 0.6f, 12.0f / 24, 2.0f / 3, 0.0f, 0.0f, 0.2f } },
+            { "Fat Fifths", { 0.4f, 0.35f, 0.4f, 0.5f, 0.6f, 0.15f, 0.0f, 0.7f, 0.1f, 0.6f, 0.7f, 0.45f, 0.3f, 0.0f, 0.7f, 0.5f, 0.0f, 0.0f, 0.8f, 19.0f / 24, 1.0f / 3, 0.0f, 0.0f, 0.5f } },
+            { "Wobble", { 0.35f, 0.45f, 0.1f, 0.5f, 0.4f, 0.1f, 0.85f, 0.90f, 0.05f, 0.6f, 0.95f, 0.35f, 0.8f, 0.0f, 0.5f, 0.45f, 0.0f, 1.0f / 3, 0.6f, 12.0f / 24, 1.0f / 3, 1.0f, 0.3f, 0.3f } } },
+          poly::text, makeCore<poly::Synth>, -1, true },
     };
     return list;
 }

@@ -28,11 +28,11 @@ FT_TEST_MAIN ("sy1_test", {
     ft::section ("1. Les listes");
     const auto sorted = [] (const QList<plugins::Info>& l) { return std::is_sorted (l.begin(), l.end(), [] (const plugins::Info& a, const plugins::Info& b) { return a.name.compare (b.name, Qt::CaseInsensitive) < 0; }); };
     ft::check (sorted (plugins::builtIn()) && plugins::effects().size() == 7 && sorted (plugins::effects()), "effets maison : par ordre alphabetique");
-    ft::check (plugins::instruments().size() == 1 && plugins::instruments().first().name == "Fuzzy Bass", "sans aucun plugin installe, Fuzzy Bass est la");
+    ft::check (plugins::instruments().size() == 2 && plugins::instruments().first().name == "Fuzzy Bass" && plugins::instruments().last().name == "Fuzzy Synth", "sans aucun plugin installe, Fuzzy Bass et Fuzzy Synth (SY2) sont la");
     ft::check (std::ranges::count (plugins::effects(), QString ("Fuzzy Bass"), &plugins::Info::name) == 0, "et pas dans les effets");
     dialog (3, [&] (QDialog* d, QListWidget* l)
     {
-        ft::check (l->count() == 1 && l->item (0)->text() == "Fuzzy Bass   (built in)" && d->findChild<QPushButton*> ("morePlugins") != nullptr, "la fenetre s'ouvre, avec un bouton vers les reglages des plugins");
+        ft::check (l->count() == 2 && l->item (0)->text() == "Fuzzy Bass   (built in)" && d->findChild<QPushButton*> ("morePlugins") != nullptr, "la fenetre s'ouvre, avec un bouton vers les reglages des plugins");
         d->accept();
     });
     ft::check (soundName (0, 3) == "Fuzzy Bass" && st.playMode[(size_t) S::index (0, 3)] == S::Gate, "pose sur le pad 3, la note tient");
@@ -57,9 +57,9 @@ FT_TEST_MAIN ("sy1_test", {
     list.close();
     dialog (4, [&] (QDialog* d, QListWidget* l)
     {
-        ft::check (l->count() == 2 && l->item (0)->text().startsWith ("Fuzzy Bass") && l->item (1)->text().startsWith ("Analog") && d->findChild<QPushButton*> ("morePlugins") == nullptr, "Fuzzy reste en tete, meme devant Analog");
+        ft::check (l->count() == 3 && l->item (0)->text().startsWith ("Fuzzy Bass") && l->item (1)->text().startsWith ("Fuzzy Synth") && l->item (2)->text().startsWith ("Analog") && d->findChild<QPushButton*> ("morePlugins") == nullptr, "Fuzzy reste en tete, meme devant Analog");
         d->findChild<QLineEdit*>()->setText ("ana");
-        ft::check (l->currentRow() == 1, "Search : OK prend ce qui se voit");
+        ft::check (l->currentRow() == 2, "Search : OK prend ce qui se voit");
         d->grab().save (shotDir + "/sy1_list.png");
         d->accept();
     });
@@ -74,7 +74,7 @@ FT_TEST_MAIN ("sy1_test", {
     ft::press (*w, "plug_in");
     st.sound = 5;
     w->pluginOpenList (MainWindow::PlPlugin);
-    ft::check (w->plItems.size() == 2 && w->plItems.first().name == "Fuzzy Bass", "PLUG-IN : en tete de liste");
+    ft::check (w->plItems.size() == 3 && w->plItems.first().name == "Fuzzy Bass", "PLUG-IN : en tete de liste");
     ft::screens (*w).save (shotDir + "/sy1_maschine.png");
     w->pluginLoad();
     ft::wait (60);

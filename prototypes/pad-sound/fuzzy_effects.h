@@ -272,6 +272,7 @@ public:
         g.setFont (look::font (15.0f, true));
         g.drawText (instead.isNotEmpty() ? instead : knob.getCurrentValueAsText(), 0, (int) (24 + size + 4), getWidth(), 20, juce::Justification::centred);
     }
+    int index() const { return knob.index; }
     void refresh() { if (std::abs (knob.value.load() - shown) > 1.0e-5f) repaint(); }
     void name (const juce::String& t) { label = t; }   // EQ : « Gain » au lieu de « Mid 1 Gain »
     void say (const juce::String& t) { if (t != instead) { instead = t; repaint(); } }   // Hold, Freeze : le reglage ne compte plus
@@ -348,6 +349,7 @@ private:
 
 namespace q = fzfx::eq;
 namespace s1 = fzfx::bass;
+namespace s2 = fzfx::poly;
 
 class Editor final : public juce::AudioProcessorEditor, private juce::Timer
 {
@@ -355,12 +357,13 @@ public:
     explicit Editor (Effect& e) : juce::AudioProcessorEditor (e), fx (e)
     {
         const juce::String id = e.spec.id;
-        kind = id.endsWith ("compressor") ? Comp : id.endsWith ("transient") ? Trans : id.endsWith ("filter") ? Filt : id.endsWith ("delay") ? Echo : id.endsWith ("reverb") ? Verb : id.endsWith ("eq") ? Equal : id.endsWith ("bass") ? Synth : Maxi;
+        kind = id.endsWith ("compressor") ? Comp : id.endsWith ("transient") ? Trans : id.endsWith ("filter") ? Filt : id.endsWith ("delay") ? Echo : id.endsWith ("reverb") ? Verb : id.endsWith ("eq") ? Equal : id.endsWith ("bass") ? Synth : id.endsWith ("synth") ? Poly : Maxi;
         add (previous, "<", [this] { stepPreset (-1); });
         add (preset, "", [this] { presetMenu(); });
         add (next, ">", [this] { stepPreset (1); });
         for (auto* k : fx.knobs)
-            if (! (kind == Trans && k->index == fzfx::trans::SoftClip) && ! (kind == Filt && k->index == fzfx::filt::Type) && ! ((kind == Echo || kind == Verb) && k->index > fzfx::delay::Mix) && ! (kind == Maxi && k->index > fzfx::maxi::Release) && ! (kind == Synth && (k->index == s1::Wave || k->index == s1::Octave)))
+            if (! (kind == Trans && k->index == fzfx::trans::SoftClip) && ! (kind == Filt && k->index == fzfx::filt::Type) && ! ((kind == Echo || kind == Verb) && k->index > fzfx::delay::Mix) && ! (kind == Maxi && k->index > fzfx::maxi::Release) && ! (kind == Synth && (k->index == s1::Wave || k->index == s1::Octave))
+                && ! (kind == Poly && (k->index == s2::Wave1 || k->index == s2::Wave2 || k->index == s2::Octave || k->index == s2::Play || k->index == s2::LfoTo)))
             {
                 dials.push_back (std::make_unique<Dial> (*k));
                 addAndMakeVisible (*dials.back());
@@ -406,8 +409,11 @@ public:
             for (int i = 0; i < s1::kWaves; ++i) choice (s1::kWaveNames[i], [this, i] { push (fx.knobs[s1::Wave], (float) i / (s1::kWaves - 1)); });
             for (int i = 0; i < s1::kOctaves; ++i) choice (s1::kOctaveNames[i], [this, i] { push (fx.knobs[s1::Octave], (float) i / (s1::kOctaves - 1)); });
         }
+        if (kind == Poly)
+            for (const auto& r : kPolyRows)
+                for (int i = 0; i < r.count; ++i) choice (r.names[i], [this, r, i] { push (fx.knobs[(size_t) r.param], (float) i / (float) (r.steps - 1)); });
         setOpaque (true);
-        setSize (720, kind == Synth ? 538 : 420);
+        setSize (720, kind == Synth ? 538 : kind == Poly ? 674 : 420);
         refresh();
         startTimerHz (30);
     }
@@ -430,6 +436,19 @@ public:
                 dialOf (order[k])->setBounds (13 + k % 7 * 99, 240 + k / 7 * 156, 99, 130);
             for (int i = 0; i < 8; ++i)
                 choices[(size_t) i]->setBounds (440 + i % 4 * 66, 94 + i / 4 * 80, 61, 40);
+            return;
+        }
+        if (kind == Poly)
+        {
+            view = { 20, 66, 340, 148 };
+            constexpr int order[] { s2::Mix2, s2::Tune2, s2::Unison, s2::Width, s2::Drive, s2::Chorus, -1, s2::Cutoff, s2::Resonance, s2::FilterEnv, s2::FilterDecay, s2::LfoRate, s2::LfoDepth, -1,
+                                    s2::Attack, s2::Decay, s2::Sustain, s2::Release, s2::Slide, s2::Velocity, s2::Volume };
+            for (int k = 0; k < 21; ++k)
+                if (order[k] >= 0) dialOf (order[k])->setBounds (13 + k % 7 * 99, 234 + k / 7 * 150, 99, 130);
+            size_t c = 0;
+            for (const auto& r : kPolyRows)
+                for (int i = 0; i < r.count; ++i)
+                    choices[c++]->setBounds (r.down ? juce::Rectangle<int> (618, r.y + i * (r.high + 6), 80, r.high) : juce::Rectangle<int> (442 + i * 66, r.y, 60, r.high));
             return;
         }
         if (kind == Equal)
@@ -473,7 +492,7 @@ public:
         g.setColour (look::kBar);
         g.fillRect (0, 0, getWidth(), 52);
         g.setColour (look::kLower);
-        const int lower = kind == Equal ? 275 : kind == Synth ? 227 : 232;
+        const int lower = kind == Equal ? 275 : kind == Synth ? 227 : kind == Poly ? 224 : 232;
         g.fillRect (0, lower, getWidth(), getHeight() - lower);
         g.setColour (look::kLine);
         g.fillRect (0, lower - 1, getWidth(), 1);
@@ -482,6 +501,16 @@ public:
         g.drawText ("Fuzzy", 20, 0, 60, 52, juce::Justification::centredLeft);
         g.setColour (look::kOrange);
         g.drawText (juce::String (fx.spec.name).fromFirstOccurrenceOf (" ", false, false), 20 + (int) std::ceil (juce::GlyphArrangement::getStringWidth (look::font (20.0f, true), "Fuzzy ")), 0, 240, 52, juce::Justification::centredLeft);
+        if (kind == Poly)
+        {
+            g.setColour (look::kLine);
+            g.fillRect (0, 374, getWidth(), 1);
+            g.fillRect (0, 524, getWidth(), 1);
+            g.setColour (look::kSoft);
+            g.setFont (look::font (14.0f));
+            for (const auto& r : kPolyRows)
+                r.down ? g.drawText (r.title, 608, r.y - 27, 100, 18, juce::Justification::centred) : g.drawText (r.title, 378, r.y, 62, r.high, juce::Justification::centredLeft);
+        }
         if (kind == Synth)
         {
             g.setColour (look::kLine);
@@ -515,7 +544,7 @@ public:
         else if (kind == Verb) drawTail (g);
         else if (kind == Maxi) drawLevels (g);
         else if (kind == Equal) drawEqualizer (g);
-        else drawNote (g);
+        else drawNote (g);                           // Fuzzy Bass, Fuzzy Synth
     }
 
     // EQ : tirer un point = frequence et gain ; molette = largeur ; double-clic = bande a zero
@@ -566,10 +595,18 @@ public:
     }
 
 private:
-    enum Kind { Comp, Trans, Filt, Echo, Verb, Maxi, Equal, Synth } kind = Comp;
+    enum Kind { Comp, Trans, Filt, Echo, Verb, Maxi, Equal, Synth, Poly } kind = Comp;
 
     // ---- Fuzzy Bass
-    Dial* dialOf (int param) const { return dials[(size_t) (param < s1::Wave ? param : param - 2)].get(); }   // (Wave et Octave ont des boutons)
+    Dial* dialOf (int param) const                   // (Wave, Octave... ont des boutons)
+    {
+        for (const auto& d : dials) if (d->index() == param) return d.get();
+        return nullptr;
+    }
+    // Fuzzy Synth : les rangees de boutons ; en ligne a droite du dessin, ou l'un sous l'autre dans la 7e colonne
+    struct Row { const char* title; int param; const char* const* names; int count, steps, y, high; bool down; };
+    static constexpr Row kPolyRows[] { { "Wave 1", s2::Wave1, s1::kWaveNames, 4, 4, 66, 40, false }, { "Wave 2", s2::Wave2, s1::kWaveNames, 4, 4, 120, 40, false }, { "Octave", s2::Octave, s1::kOctaveNames, 4, 4, 174, 40, false },
+                                       { "Play", s2::Play, s2::kPlayNames, 2, 2, 261, 42, true }, { "LFO To", s2::LfoTo, s2::kTargetNames, 3, 3, 411, 29, true } };
     // Deux tours d'une note, calculees par le meme synthe que celui qu'on entend ; dessous, son volume et son filtre
     void drawNote (juce::Graphics& g)
     {
@@ -580,13 +617,16 @@ private:
             exampleFor = v;
             const auto core = fx.spec.make();
             constexpr double rate = 48000;
+            auto w = v;
+            if (kind == Poly)                        // une note seule, sans ce qui bouge : le dessin reste lisible
+                for (int p : { s2::Chorus, s2::LfoDepth, s2::Attack, s2::Slide }) w[(size_t) p] = 0;
             core->prepare (rate);
             core->notes[0] = { 0, fzfx::Note::On, 48, 0.8f };
             core->noteCount = 1;
-            const double turn = rate / (440.0 * std::pow (2.0, (48 - 69 + 12 * (s1::step (v[s1::Octave], s1::kOctaves) - 2)) / 12.0));
+            const double turn = rate / (440.0 * std::pow (2.0, (48 - 69 + 12 * (s1::step (v[kind == Poly ? (size_t) s2::Octave : (size_t) s1::Octave], s1::kOctaves) - 2)) / 12.0));
             const int from = (int) std::lround (2 * turn * std::ceil (0.09 * rate / (2 * turn))), length = from + (int) (2 * turn) + 24;
             std::vector<float> l ((size_t) length), r (l);
-            core->process (l.data(), r.data(), length, v.data(), {});
+            core->process (l.data(), r.data(), length, w.data(), {});
             float top = 0.02f;
             for (size_t i = 0; i < wave.size(); ++i)
             {
@@ -605,15 +645,19 @@ private:
         g.setColour (look::kLine);
         g.fillRect (r.getX(), r.getY() + 98, r.getWidth(), 1.0f);
         juce::Path volume, filter, line;
-        constexpr float whole = 1.5f, held = 1.0f;   // une note tenue 1 s, puis lachee
+        const bool big = kind == Poly;
+        const float whole = big ? 4.0f : 1.5f, held = big ? 2.5f : 1.0f;   // une note tenue, puis lachee
+        const int across = view.getWidth();
         volume.startNewSubPath (r.getX(), base);
-        for (int i = 0; i <= 400; ++i)
+        for (int i = 0; i <= across; ++i)
         {
-            const float t = whole * (float) i / 400, x = r.getX() + (float) i;
-            volume.lineTo (x, base - 40 * s1::volumeAt (t, held, v.data()));
+            const float t = whole * (float) i / (float) across, x = r.getX() + (float) i;
+            volume.lineTo (x, base - 40 * (big ? s2::volumeAt (t, held, v.data()) : s1::volumeAt (t, held, v.data())));
             if (t <= held)
             {
-                const float octaves = std::log2 (s1::cutoff (v[s1::Cutoff]) / 30) + s1::kEnvOctaves * v[s1::FilterEnv] * s1::filterAt (t, v.data()), y = base - 40 * std::min (1.0f, octaves / std::log2 (14000.0f / 30));
+                const float octaves = big ? std::log2 (s2::cutoff (v[s2::Cutoff]) / 30) + s2::kEnvOctaves * v[s2::FilterEnv] * s2::filterAt (t, v.data())
+                                          : std::log2 (s1::cutoff (v[s1::Cutoff]) / 30) + s1::kEnvOctaves * v[s1::FilterEnv] * s1::filterAt (t, v.data());
+                const float y = base - 40 * std::min (1.0f, octaves / std::log2 (14000.0f / 30));
                 i == 0 ? filter.startNewSubPath (x, y) : filter.lineTo (x, y);
             }
         }
@@ -1115,6 +1159,12 @@ private:
             choices[0]->set (automatic, automatic ? "On" : "Off");
             choices[1]->set (same, same ? "On" : "Off");
             dials[fzfx::maxi::Release]->say (automatic ? "Auto" : "");
+        }
+        if (kind == Poly)
+        {
+            size_t c = 0;
+            for (const auto& r : kPolyRows)
+                for (int i = 0; i < r.count; ++i) choices[c++]->set (i == s1::step (at (r.param), r.steps));
         }
         if (kind == Synth)
             for (int i = 0; i < 4; ++i)
