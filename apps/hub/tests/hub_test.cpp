@@ -1,6 +1,7 @@
-// Fuzzy Hub — HUB1 : trouver les applis, les ouvrir, projets recents, reglages. Rien n'est vraiment lance. Licence : GPLv3.
+// Fuzzy Hub — HUB1 et HUB2 : trouver les applis, les ouvrir, projets recents, reglages. Rien n'est vraiment lance. Licence : GPLv3.
 #include "hub_window.h"
 #include "settings_dialog.h"
+#include "../../daw-pulses/src/osc.h"
 
 #include <QApplication>
 #include <QComboBox>
@@ -11,7 +12,9 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QTemporaryDir>
+#include <QMenu>
 #include <QTest>
+#include <QUdpSocket>
 #include <cstdio>
 #include <fuzzy/theme.h>
 
@@ -35,6 +38,7 @@ int main (int argc, char** argv)
     QSettings::setDefaultFormat (QSettings::IniFormat);              // sur un Mac aussi : jamais ses vrais reglages
     QSettings::setPath (QSettings::IniFormat, QSettings::UserScope, tmp.path() + "/config");
     qputenv ("FUZZY_HUB_DAW", "Hub test");
+    qputenv ("FUZZY_DAW_PORT", "57397");
     QApplication app (argc, argv);
     QApplication::setOrganizationName ("Fuzzy Turtle Software");
     QApplication::setApplicationName ("Fuzzy Hub");
@@ -52,11 +56,11 @@ int main (int argc, char** argv)
         daw.setValue ("recentProjects", files);
     }
 
-    QStringList launched, revealed, running;
+    QStringList launched, given, revealed, running;
     std::function<void (const QString&)> answer;
     HubWindow w;
     w.programs = [&] { return running; };
-    w.launch = [&] (const QString& p, std::function<void (const QString&)> done) { launched << p; answer = done; };
+    w.launch = [&] (const QString& p, const QStringList& a, std::function<void (const QString&)> done) { launched << p; given = a; answer = done; };
     w.reveal = [&] (const QString& p) { revealed << p; };
     w.QWidget::show();
     wait (100);
@@ -119,8 +123,13 @@ int main (int argc, char** argv)
 
     section ("4. Projets recents");
     check (w.rows.size() == 8 && w.rows[0]->project.name == "Song 1" && w.rows[1]->project.name == "Song 2", "8 projets, dans l'ordre ; le projet efface n'y est pas");
-    press (w.rows[1]);
-    check (revealed == QStringList { files[2] } && w.message->text().contains ("Song 2"), "clic : son dossier");
+    {
+        QMenu menu;
+        w.rows[1]->fillMenu (menu);
+        check (menu.actions().size() == 2, "clic droit : Open, et son dossier");
+        menu.actions()[1]->trigger();
+        check (revealed == QStringList { files[2] } && w.message->text().contains ("Song 2"), "son dossier est montre");
+    }
     const QDateTime now (QDate (2026, 12, 29), QTime (21, 0));
     check (hub::whenText (now.addSecs (-3600), now) == "Today, 20:00" && hub::whenText (now.addDays (-1), now) == "Yesterday, 21:00" && hub::whenText (now.addDays (-7), now) == "22 December" && hub::whenText (now.addDays (-400), now) == "24 November 2025", "dates : Today, Yesterday, 22 December, 24 November 2025");
     {
@@ -132,7 +141,74 @@ int main (int argc, char** argv)
     wait (50);
     check (w.rows.empty() && w.findChild<QLabel*> ("projectHelp") != nullptr, "aucun projet : une phrase");
 
-    section ("5. Settings");
+    section ("5. Ouvrir un projet (HUB2)");
+    const hub::Project song { "Song 3", files[3], QDateTime::currentDateTime() };
+    launched.clear();
+    w.openProject (song);
+    check (launched == QStringList { folder + "/Fuzzy DAW Pulses.app" } && given == QStringList { files[3] } && daw->state == AppCard::Opening, "DAW Pulses fermee : lancee avec le projet");
+    w.openProject (song);
+    check (launched.size() == 1, "encore un clic pendant qu'elle demarre : pas lancee deux fois");
+    answer ({});
+    running = { folder + "/Fuzzy DAW Pulses.app/Contents/MacOS/Fuzzy DAW Pulses" };
+    w.refreshApps();
+    check (daw->state == AppCard::Running, "elle est ouverte");
+    launched.clear();
+    QUdpSocket fake;                                 // DAW Pulses, pour de faux
+    fake.bind (QHostAddress::LocalHost, 57397);
+    QStringList asked, ids;
+    QString say = "ok", why;
+    QObject::connect (&fake, &QUdpSocket::readyRead, &fake, [&]
+    {
+        while (fake.hasPendingDatagrams())
+        {
+            QByteArray data ((int) fake.pendingDatagramSize(), 0);
+            fake.readDatagram (data.data(), data.size());
+            QString address;
+            QVariantList a;
+            if (! fuzzy::osc::parse (data, address, a) || address != "/fuzzy/open") continue;
+            asked << a[0].toString();
+            ids << a[1].toString();
+            if (say == "deaf" && asked.size() < 3) continue;          // les deux premiers messages se perdent
+            if (say != "mute") fake.writeDatagram (fuzzy::osc::message ("/fuzzy/opened", { a[1], say == "deaf" ? "ok" : say, why }), QHostAddress::LocalHost, (quint16) a[2].toInt());
+        }
+    });
+    w.openProject (song);
+    wait (100);
+    check (asked == QStringList { files[3] } && w.message->text().contains ("sent to DAW Pulses") && launched == QStringList { folder + "/Fuzzy DAW Pulses.app" } && given.isEmpty(), "deja ouverte : elle recoit le projet, sa fenetre passe devant");
+    asked.clear(); ids.clear();
+    say = "deaf";
+    w.openProject (song);
+    wait (1100);
+    check (asked.size() == 3 && ids[0] == ids[2] && w.message->text().contains ("sent to DAW Pulses"), "messages perdus : redemande, avec le meme numero");
+    say = "error"; why = "an export is running";
+    w.openProject (song);
+    wait (100);
+    check (w.message->text().contains ("an export is running"), "elle refuse : la raison est affichee");
+    say = "mute";
+    launched.clear();
+    w.openProject (song);
+    w.openProject (song);
+    wait (2200);
+    check (w.message->text().contains ("0.9.34") && launched.isEmpty(), "pas de reponse (vieille version) : c'est dit, rien n'est lance en double");
+    say = "ok"; why.clear();
+    running = { other + "/build/Fuzzy DAW Pulses.app/Contents/MacOS/Fuzzy DAW Pulses" };
+    w.refreshApps();
+    w.openProject (song);
+    wait (100);
+    check (launched == QStringList { other + "/build/Fuzzy DAW Pulses.app" } && w.message->text().contains ("sent to"), "ouverte depuis le dossier de compilation : c'est celle-la qui recoit, pas une deuxieme");
+    running.clear();
+    const auto plist = [&] (const char* v) { QFile f (folder + "/Fuzzy DAW Pulses.app/Contents/Info.plist"); if (f.open (QIODevice::WriteOnly)) f.write (QByteArray ("<dict>\n<key>CFBundleShortVersionString</key>\n\t<string>") + v + "</string></dict>"); };
+    launched.clear();
+    plist ("0.9.33");
+    w.openProject (song);
+    check (launched.isEmpty() && w.message->text().contains ("0.9.33"), "version trop vieille : dit, au lieu d'ouvrir un autre morceau");
+    plist ("0.10.0");
+    w.openProject (song);
+    check (launched.size() == 1, "0.10.0 est plus recente que 0.9.34 : lancee");
+    answer ("no");
+    w.refreshApps();
+
+    section ("6. Settings");
     {
         SettingsDialog d (&w);
         d.QWidget::show();
@@ -157,7 +233,7 @@ int main (int argc, char** argv)
     check (w.isMinimized(), "case cochee : le Hub se range quand l'appli est ouverte");
     w.showNormal();
 
-    section ("6. La machine, les tailles");
+    section ("7. La machine, les tailles");
     using hub::Machine;
     check (hub::profileOf (Machine { "M2", 8, 16, true, true }) == hub::Pro && hub::profileOf (Machine { "Ryzen", 16, 32, false, true }) == hub::Standard && hub::profileOf (Machine { "Pi 5", 4, 8, true, false }) == hub::Light && hub::profileOf (Machine { "Mac", 2, 4, false, true }) == hub::Light && hub::profileOf (Machine { "M1", 8, 8, true, true }) == hub::Pro, "M1 et M2 : Pro ; Ryzen : Standard ; Pi 5 et 4 Go : Light");
     wait (1500);

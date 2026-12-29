@@ -3,6 +3,7 @@
 
 #include "../../daw-pulses/src/system_stats.h"
 #include "apps.h"
+#include "daw_link.h"
 
 #include <QAbstractButton>
 #include <QElapsedTimer>
@@ -36,12 +37,14 @@ private:
     QPixmap icon;
 };
 
-// Un projet recent
+// Un projet recent : clic = l'ouvrir ; clic droit = montrer son dossier
 class ProjectRow : public QAbstractButton
 {
 public:
     ProjectRow (const hub::Project& p, QWidget* parent);
     const hub::Project project;
+    std::function<void()> reveal;
+    void fillMenu (class QMenu& menu);
 
 protected:
     void paintEvent (QPaintEvent*) override;
@@ -77,6 +80,7 @@ public:
     void refreshProjects();
     void refreshMachine();
     void press (AppCard* card);
+    void openProject (const hub::Project& p);        // HUB2 : dans DAW Pulses, ouverte ou non
     void locateApp (const hub::App& a);              // « Locate... » : choisir l'appli a la main
     void openSettings();
     void openAbout();
@@ -85,7 +89,7 @@ public:
 
     // Pour les tests : ce que fait vraiment le systeme
     std::function<QStringList()> programs = hub::runningPrograms;
-    std::function<void (const QString&, std::function<void (const QString&)>)> launch = hub::open;
+    std::function<void (const QString&, const QStringList&, std::function<void (const QString&)>)> launch = hub::open;
     std::function<QString (const hub::App&)> choose;
     std::function<void (const QString&)> reveal = hub::showInFolder;
 
@@ -98,6 +102,7 @@ public:
     QWidget* coming = nullptr;
     Gauge* cpu = nullptr;
     Gauge* ram = nullptr;
+    static constexpr const char* kDawNeeded = "0.9.34";   // la premiere qui sait recevoir un projet
     static constexpr int kPatience = 20000;          // ms : au-dela, l'appli ne s'est pas ouverte
 
 protected:
@@ -110,9 +115,11 @@ private:
     QWidget* buildProjects();
     QWidget* buildBottom();
     void tick();
+    void launchCard (AppCard* card, const QStringList& arguments);
 
     QWidget* projectList = nullptr;
     SystemStats stats;
+    DawLink daw { this };
     QTimer timer, clearMessage;
     int turns = 0;
 };

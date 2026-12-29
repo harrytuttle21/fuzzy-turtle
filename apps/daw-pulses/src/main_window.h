@@ -63,6 +63,7 @@ struct Options
 {
     bool maschine = true;        // --no-maschine : ne pas ouvrir la Maschine
     bool engine = true;          // --no-engine : ne pas demarrer le moteur audio
+    QString project;             // HUB2 : le projet demande au lancement, au lieu du dernier
 };
 
 namespace fzinst { struct Instrument; }
@@ -371,6 +372,11 @@ private:
     void newProject();
     void openProject();
     bool openProjectFile (const QString& path, bool quiet = false);
+    // HUB2 : un projet demande de l'exterieur (le Hub, « Ouvrir avec » du Finder) ; rend la raison s'il est refuse
+    QString askedToOpen (const QString& file);
+    void openAsked (const QString& file);            // les questions (ca joue, pas enregistre), puis l'ouverture
+    void comeToFront();
+    class AppLink* appLink = nullptr;
     bool saveProject();
     bool saveProjectAs (bool withSamples = false);   // choix de l'emplacement ; avec ses samples copies
     bool maybeSave();                                // projet modifie : enregistrer ?

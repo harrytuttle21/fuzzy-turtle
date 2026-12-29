@@ -12,6 +12,7 @@
 #include <QHBoxLayout>
 #include <QHelpEvent>
 #include <QKeyEvent>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPainter>
@@ -23,6 +24,7 @@
 #include <QStorageInfo>
 #include <QToolTip>
 #include <QVBoxLayout>
+#include <QVersionNumber>
 
 #include <algorithm>
 #include <cmath>
@@ -135,15 +137,31 @@ ProjectRow::ProjectRow (const hub::Project& p, QWidget* parent) : QAbstractButto
     setFixedHeight (60);
     setFocusPolicy (Qt::StrongFocus);
     setCursor (Qt::PointingHandCursor);
-    setAccessibleName (tr ("%1, show in the Finder").arg (p.name));
+    setAccessibleName (tr ("%1, open in DAW Pulses").arg (p.name));
 }
 void ProjectRow::keyPressEvent (QKeyEvent* e)
 {
     if (e->key() == Qt::Key_Return || e->key() == Qt::Key_Enter) click();
     else QAbstractButton::keyPressEvent (e);
 }
+void ProjectRow::fillMenu (QMenu& menu)
+{
+    menu.addAction (tr ("Open in DAW Pulses"), this, [this] { click(); });
+#if defined(__APPLE__)
+    menu.addAction (tr ("Show in the Finder"), this, [this] { if (reveal) reveal(); });
+#else
+    menu.addAction (tr ("Show Its Folder"), this, [this] { if (reveal) reveal(); });
+#endif
+}
 bool ProjectRow::event (QEvent* e)
 {
+    if (e->type() == QEvent::ContextMenu)
+    {
+        QMenu menu (this);
+        fillMenu (menu);
+        menu.exec (static_cast<QContextMenuEvent*> (e)->globalPos());
+        return true;
+    }
     if (e->type() == QEvent::ToolTip)
     {
         QToolTip::showText (static_cast<QHelpEvent*> (e)->globalPos(), project.name + "\n" + project.file, this);
@@ -415,16 +433,17 @@ void HubWindow::refreshProjects()
     for (const auto& p : hub::recentProjects())
     {
         auto* row = new ProjectRow (p, projectList);
-        connect (row, &QAbstractButton::clicked, this, [this, row]
+        connect (row, &QAbstractButton::clicked, this, [this, p] { openProject (p); });
+        row->reveal = [this, p]
         {
-            reveal (row->project.file);
-            say (tr ("%1: shown in its folder").arg (row->project.name));
-        });
+            reveal (p.file);
+            say (tr ("%1: shown in its folder").arg (p.name));
+        };
         list->addWidget (row);
         rows.push_back (row);
     }
     list->addStretch (1);
-    auto* help = new QLabel (rows.empty() ? tr ("No project yet. The projects saved with DAW Pulses come here.") : tr ("Click a project to show its folder."));
+    auto* help = new QLabel (rows.empty() ? tr ("No project yet. The projects saved with DAW Pulses come here.") : tr ("Click a project to open it. Right-click: show its folder."));
     help->setObjectName ("projectHelp");
     help->setWordWrap (true);
     help->setStyleSheet (QString ("color: %1; font-size: 12px; padding: 12px 14px;").arg (T::css (T::dim)));
@@ -456,6 +475,10 @@ void HubWindow::press (AppCard* card)
     refreshApps();                                   // elle a pu etre deplacee, ouverte ou quittee depuis
     if (card->state == AppCard::Opening) return;
     if (card->state == AppCard::Missing) { locateApp (card->app); return; }
+    launchCard (card, {});
+}
+void HubWindow::launchCard (AppCard* card, const QStringList& arguments)
+{
     const bool front = card->state == AppCard::Running;
     if (! front)
     {
@@ -463,7 +486,7 @@ void HubWindow::press (AppCard* card)
         say (tr ("Opening %1...").arg (card->app.name));
     }
     QPointer<HubWindow> self (this);
-    launch (card->place, [self, card, front] (const QString& error)
+    launch (card->place, arguments, [self, card, front] (const QString& error)
     {
         if (! self) return;
         if (! error.isEmpty())
@@ -474,6 +497,40 @@ void HubWindow::press (AppCard* card)
         else if (front) self->say (tr ("%1 is already open").arg (card->app.name));
         else if (! card->place.endsWith (".app")) card->show (AppCard::Installed);   // un script : pas moyen de le suivre
     });
+}
+// DAW Pulses ouverte : on lui demande (elle pose ses questions : ca joue, pas enregistre). Fermee : on la lance avec le projet
+void HubWindow::openProject (const hub::Project& p)
+{
+    if (daw.waiting()) return;
+    refreshApps();
+    AppCard* card = cards.front();                   // DAW Pulses
+    const QString open = card->state == AppCard::Running ? card->place : hub::runningPlace (card->app, programs());
+    if (! open.isEmpty())
+    {
+        say (tr ("Opening %1...").arg (p.name));
+        QPointer<HubWindow> self (this);
+        daw.open (p.file, [self, p, open] (DawLink::Answer a, const QString& why)
+        {
+            if (! self) return;
+            if (a == DawLink::Silent)
+            {
+                self->say (tr ("DAW Pulses does not answer. Its version must be %1 or later to open a project from here").arg (kDawNeeded));
+                return;
+            }
+            self->say (a == DawLink::Accepted ? tr ("%1: sent to DAW Pulses").arg (p.name) : tr ("DAW Pulses cannot open %1 now: %2").arg (p.name, why));
+            self->launch (open, {}, [] (const QString&) {});     // sa fenetre devant : elle a peut-etre une question
+        });
+        return;
+    }
+    if (card->state == AppCard::Opening) { say (tr ("DAW Pulses is starting. Try again in a moment")); return; }
+    if (card->state == AppCard::Missing) { say (tr ("DAW Pulses was not found: click Locate... first")); return; }
+    if (const auto v = QVersionNumber::fromString (hub::versionOf (card->place)); ! v.isNull() && v < QVersionNumber::fromString (kDawNeeded))
+    {
+        say (tr ("This DAW Pulses is version %1. Install %2 or later to open a project from here").arg (v.toString(), kDawNeeded));
+        return;
+    }
+    launchCard (card, { p.file });
+    say (tr ("Opening %1 in DAW Pulses...").arg (p.name));
 }
 void HubWindow::locateApp (const hub::App& a)
 {

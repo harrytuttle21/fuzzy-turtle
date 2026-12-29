@@ -4,6 +4,7 @@
 #include <QCoreApplication>
 #include <QDesktopServices>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QLocale>
 #include <QProcess>
@@ -19,7 +20,6 @@
   #include <libproc.h>
   #include <sys/sysctl.h>
 #else
-  #include <QFile>
   #include <unistd.h>
 #endif
 
@@ -98,17 +98,41 @@ bool isRunning (const QString& place, const QStringList& programs)
     return std::any_of (programs.begin(), programs.end(), [&] (const QString& p) { return p == real || p.startsWith (inside); });
 }
 
+QString runningPlace (const App& a, const QStringList& programs)
+{
+    for (const QString& p : programs)
+        for (const QString& name : a.files)
+        {
+            const int app = p.indexOf ("/" + name + ".app/Contents/MacOS/");
+            if (app >= 0) return p.left (app + 1 + name.size() + 4);
+            if (! p.contains (".app/") && p.endsWith ("/" + name)) return p;
+        }
+    return {};
+}
+QString versionOf (const QString& place)
+{
+    QFile f (place + "/Contents/Info.plist");
+    if (! f.open (QIODevice::ReadOnly)) return {};
+    static const QRegularExpression version ("<key>CFBundleShortVersionString</key>\\s*<string>([0-9.]+)</string>");
+    return version.match (QString::fromUtf8 (f.readAll())).captured (1);
+}
+
 // ------------------------------------------------------------------------------------------------ ouvrir
-void open (const QString& place, std::function<void (const QString&)> done)
+void open (const QString& place, const QStringList& given, std::function<void (const QString&)> done)
 {
 #if defined(__APPLE__)
     const QString program = "/usr/bin/open";
-    const QStringList arguments { place };
+    const QStringList arguments = given.isEmpty() ? QStringList { place } : QStringList { place, "--args" } + given;
 #else
     const QFileInfo f (place);
+    if (given.isEmpty() && isRunning (place, runningPrograms()))      // Linux : pas moyen de la mettre devant ; surtout pas une deuxieme
+    {
+        done ({});
+        return;
+    }
     if (! f.isDir())
     {
-        done (QProcess::startDetached (place, {}, f.absolutePath()) ? QString() : QCoreApplication::translate ("hub", "the file cannot be started"));
+        done (QProcess::startDetached (place, given, f.absolutePath()) ? QString() : QCoreApplication::translate ("hub", "the file cannot be started"));
         return;
     }
     const QString program = "xdg-open";

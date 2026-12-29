@@ -17,12 +17,13 @@ set(CMAKE_AUTORCC ON)
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
-find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network)
 
-# Tout sauf main.cpp : partage avec les tests. system_stats vient de DAW Pulses (une seule copie)
+# Tout sauf main.cpp : partage avec les tests. system_stats et osc viennent de DAW Pulses (une seule copie)
 set(HUB_SOURCES
     src/apps.cpp src/apps.h src/hub_window.cpp src/hub_window.h src/settings_dialog.cpp src/settings_dialog.h
-    src/version.cpp src/version.h resources/icons.qrc
+    src/daw_link.cpp src/daw_link.h src/version.cpp src/version.h resources/icons.qrc
+    ../daw-pulses/src/osc.cpp ../daw-pulses/src/osc.h
     ../daw-pulses/src/system_stats.cpp ../daw-pulses/src/system_stats.h)
 set(HUB_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-ui/include)
 
@@ -34,7 +35,7 @@ set_target_properties(fuzzy-hub PROPERTIES
     MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
     MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION})
 target_include_directories(fuzzy-hub PRIVATE ${HUB_INCLUDES})
-target_link_libraries(fuzzy-hub PRIVATE Qt6::Widgets)
+target_link_libraries(fuzzy-hub PRIVATE Qt6::Widgets Qt6::Network)
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     target_compile_options(fuzzy-hub PRIVATE -Wall -Wextra)
 endif()
@@ -49,5 +50,5 @@ if(FUZZY_HUB_TESTS)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     qt_add_executable(hub_test tests/hub_test.cpp ${HUB_SOURCES})
     target_include_directories(hub_test PRIVATE ${HUB_INCLUDES} src)
-    target_link_libraries(hub_test PRIVATE Qt6::Widgets Qt6::Test)
+    target_link_libraries(hub_test PRIVATE Qt6::Widgets Qt6::Network Qt6::Test)
 endif()

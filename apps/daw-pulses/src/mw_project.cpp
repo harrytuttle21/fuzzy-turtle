@@ -798,6 +798,51 @@ void MainWindow::fillRecentMenu (QMenu* menu)
     menu->setToolTipsVisible (true);
 }
 
+// ------------------------------------------------------------------------------- HUB2 : un projet demande de l'exterieur
+void MainWindow::comeToFront()
+{
+    if (isMinimized())
+        showNormal();
+    raise();
+    activateWindow();
+}
+
+QString MainWindow::askedToOpen (const QString& file)
+{
+    if (exportRun.phase > 0)
+        return tr ("an export is running");
+    if (QApplication::activeModalWidget() != nullptr)   // une question attend deja une reponse : pas une deuxieme par-dessus
+    {
+        comeToFront();
+        return tr ("a window waits for an answer");
+    }
+    comeToFront();
+    QTimer::singleShot (0, this, [this, file] { openAsked (file); });   // apres la reponse au Hub : les questions bloquent
+    return {};
+}
+
+void MainWindow::openAsked (const QString& file)
+{
+    if (QFileInfo (project.file).canonicalFilePath() == QFileInfo (file).canonicalFilePath())
+    {
+        toast (tr ("%1 is already open").arg (project.name));
+        return;
+    }
+    if (transport->playing())                        // en scene : jamais couper le son sans le demander
+    {
+        QMessageBox box (QMessageBox::Question, tr ("Open Project"),
+                         tr ("%1 is playing. Stop it and open %2?").arg (project.name, QFileInfo (QFileInfo (file).absolutePath()).completeBaseName()), QMessageBox::NoButton, this);
+        box.setObjectName ("stopAndOpen");
+        auto* go = box.addButton (tr ("Stop and Open"), QMessageBox::AcceptRole);
+        box.setDefaultButton (box.addButton (QMessageBox::Cancel));
+        box.exec();
+        if (box.clickedButton() != go)
+            return;
+    }
+    if (maybeSave())
+        openProjectFile (file);
+}
+
 // R1 : projet au demarrage (le dernier ouvert) et « * » dans le titre
 void MainWindow::openStartProject()
 {
@@ -806,7 +851,8 @@ void MainWindow::openStartProject()
     // --- projet : le dernier ouvert revient au demarrage ; « * » dans le titre si modifie
     // (Settings > General : on peut demander de partir d'un projet vide)
     const QString last = settings.value ("general/reopenLast", true).toBool() ? settings.value ("lastProject").toString() : QString();
-    if (last.isEmpty() || ! openProjectFile (last, true))
+    const bool asked = ! opts.project.isEmpty() && openProjectFile (opts.project, true);   // HUB2 : celui du Hub
+    if (! asked && (last.isEmpty() || ! openProjectFile (last, true)))
     {
         newProjectKeys();                            // V6y4 : projet vide : tonalite actuelle, aucun lien
         project.fromApp (sequencer, state, bpmBox->value());

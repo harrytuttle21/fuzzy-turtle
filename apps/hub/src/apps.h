@@ -28,9 +28,12 @@ QString locate (const App& a);                       // vide : introuvable
 // Les programmes ouverts en ce moment (leur chemin complet)
 QStringList runningPrograms();
 bool isRunning (const QString& place, const QStringList& programs);
+// Une appli ouverte d'ailleurs que de la place connue (le dossier de compilation...) : sa place ; vide : non
+QString runningPlace (const App& a, const QStringList& programs);
+QString versionOf (const QString& place);            // Info.plist d'une appli du Mac ; vide : inconnue
 
 // Ouvre, ou met devant si elle l'est deja. done (vide = parti, sinon la raison)
-void open (const QString& place, std::function<void (const QString& error)> done);
+void open (const QString& place, const QStringList& arguments, std::function<void (const QString& error)> done);
 
 struct Project
 {

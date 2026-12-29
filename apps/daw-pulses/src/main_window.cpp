@@ -1,4 +1,5 @@
 // Fuzzy John DAW Pulses — fenetre principale (squelette Qt). Licence : GPLv3.
+#include "app_link.h"
 #include "plugin_tester.h"
 #include "version.h"
 #include "main_window_local.h"
@@ -108,6 +109,9 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     // lot 5 (09/12) : la barre d'etat existe des le depart ; avant, elle naissait au 1er message
     // (chargement d'un titre, un toast...) et toute la fenetre se tassait d'environ 22 px
     statusBar()->setSizeGripEnabled (false);
+    appLink = new AppLink (this);                    // HUB2 : les demandes du Hub
+    appLink->open = [this] (const QString& file) { return askedToOpen (file); };
+    appLink->focus = [this] { comeToFront(); };
     qApp->installEventFilter (this);                 // clavier de l'ordinateur, ou que soit le focus
     pads->setFocusPolicy (Qt::StrongFocus);
     pads->setFocus();
@@ -2348,6 +2352,12 @@ void MainWindow::refreshEngine()
 
 bool MainWindow::eventFilter (QObject* watched, QEvent* event)
 {
+    if (event->type() == QEvent::FileOpen)           // HUB2 : Mac, « Ouvrir avec > Fuzzy DAW Pulses » sur un project.json
+    {
+        if (const QString file = AppLink::projectFile (static_cast<QFileOpenEvent*> (event)->file()); ! file.isEmpty())
+            askedToOpen (file);
+        return true;
+    }
     if (event->type() == QEvent::Resize && counterLabel && watched == counterLabel->parentWidget())   // Song 2a : sa forme suit la place
         QTimer::singleShot (0, this, [this] { refreshCounter (counterRow); });
     // V6w3 : Ctrl / Cmd + Z (et Redo) dans une case Length : l'annulation de l'appli, pas celle du

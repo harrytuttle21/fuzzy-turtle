@@ -294,6 +294,9 @@ QString MainWindow::howToText() const
         "<h3>Change a volume, the tempo or the swing with the wheel or the touchpad</h3>"
         "<p>Hold <b>%1</b> and scroll over the volume, the BPM or the Swing box. Without %1, scrolling never changes them.</p>"
 
+        "<h3>Open a project from Fuzzy Hub</h3>"
+        "<ul><li>In the Hub, click a project of the list: it opens here. If a song is playing, or is not saved, DAW Pulses asks first.</li></ul>"
+
         "<h3>Open a project from the Maschine</h3>"
         "<ul><li>Press <b>FILE</b>: the left screen lists the recent projects, the Projects folder, the external disks "
         "and your own folders.</li>"
