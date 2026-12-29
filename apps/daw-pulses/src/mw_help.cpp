@@ -250,6 +250,8 @@ QString MainWindow::howToText() const
         "<ul><li>Menu <b>View &gt; Live FX</b> (Cmd+Shift+X). Choose an effect, then press on the strip and slide: the effect follows your finger. Let go: the sound is back to normal.</li>"
         "<li><b>HOLD</b>: the effect stays when you let go. Click HOLD again to stop it.</li>"
         "<li><b>Filter</b>: left keeps the bass, right keeps the highs. <b>Crush</b>: a broken, digital sound. <b>Echo</b> and <b>Reverb</b>: let go, and the end still rings.</li>"
+        "<li><b>Pitch</b>: higher or lower, same tempo. <b>Tape Stop</b>: the song slows down to a stop; let go, and it comes back on the beat (<b>Restart</b>).</li>"
+        "<li><b>Stutter</b>: repeats what just played. <b>Reverse</b>: plays it backwards. Both start on the beat while the song plays (<b>Start</b>).</li>"
         "<li>The four knobs change the chosen effect; they are kept, the same for every song. <b>PANIC</b> stops everything.</li>"
         "<li>Live FX comes after the effects of the master, but before a Fuzzy Maximizer placed last. An export records what you play on the strip.</li></ul>"
 

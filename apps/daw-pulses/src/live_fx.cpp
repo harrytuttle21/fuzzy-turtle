@@ -33,7 +33,7 @@ LiveFx::LiveFx (QWidget* parent) : QWidget (parent)
     const QString kept = s.value ("live/effect", info (fx).id).toString();
     for (int f = 0; f < L::kCount; ++f)
     {
-        if (kept == info (f).id && info (f).ready) fx = f;
+        if (kept == info (f).id) fx = f;
         for (int k = 0; k < L::kKnobs; ++k)
             knobs[(size_t) f][(size_t) k] = std::clamp (s.value (key (f, k), info (f).knobs[(size_t) k].start).toFloat(), 0.0f, 1.0f);
     }
@@ -42,10 +42,10 @@ LiveFx::LiveFx (QWidget* parent) : QWidget (parent)
 // ------------------------------------------------------------------------------------------------ les gestes
 void LiveFx::choose (int f)
 {
-    if (f < 0 || f >= L::kCount || ! info (f).ready || f == fx) return;
+    if (f < 0 || f >= L::kCount || f == fx) return;
     on = sliding = false;
-    send();
     fx = f;
+    send();                                          // le premier est lache ; celui-ci ecoute deja (Stutter, Reverse)
     QSettings().setValue ("live/effect", info (fx).id);
     update();
 }
@@ -102,7 +102,7 @@ void LiveFx::setKnob (int k, float v)
 void LiveFx::sendAll()
 {
     for (int f = 0; f < L::kCount && set; ++f)
-        for (int k = 0; k < L::kKnobs && info (f).ready; ++k) set (f, k, knobs[(size_t) f][(size_t) k]);
+        for (int k = 0; k < L::kKnobs; ++k) set (f, k, knobs[(size_t) f][(size_t) k]);
     send();
 }
 
@@ -195,9 +195,7 @@ bool LiveFx::event (QEvent* e)
     if (e->type() == QEvent::ToolTip)
     {
         auto* h = static_cast<QHelpEvent*> (e);
-        const int f = effectAt (h->pos());
         const QString text = holdRect().contains (h->pos()) ? tr ("Hold: the effect stays when you let go of the strip. Click again: back to normal")
-                             : f >= 0 && ! info (f).ready ? tr ("%1: coming soon").arg (info (f).name)
                              : stripRect().contains (h->pos()) ? QString (info (fx).note)
                              : knobAt (h->pos()) >= 0 ? tr ("Drag, or use the mouse wheel. Shift: finer. Double-click: default") : QString();
         text.isEmpty() ? QToolTip::hideText() : QToolTip::showText (h->globalPos(), text, this);
@@ -212,12 +210,12 @@ void LiveFx::paintEvent (QPaintEvent*)
     QPainter g (this);
     g.setRenderHint (QPainter::Antialiasing, true);
     g.fillRect (rect(), kBack);
-    const auto button = [&] (const QRectF& r, const QString& text, bool lit, bool dim)
+    const auto button = [&] (const QRectF& r, const QString& text, bool lit)
     {
         g.setPen (Qt::NoPen);
-        g.setBrush (lit ? kOrange : dim ? kDark : kButton);
+        g.setBrush (lit ? kOrange : kButton);
         g.drawRoundedRect (r, 6, 6);
-        g.setPen (lit ? QColor (17, 17, 17) : dim ? kGrey : kText);
+        g.setPen (lit ? QColor (17, 17, 17) : kText);
         g.setFont (sized (font(), r.width() < 62 ? 11 : 13, true));
         g.drawText (r.adjusted (2, 0, -2, 0), Qt::AlignCenter, g.fontMetrics().elidedText (text, Qt::ElideRight, (int) r.width() - 4));
     };
@@ -230,14 +228,14 @@ void LiveFx::paintEvent (QPaintEvent*)
             g.setPen (info (f).family == info (fx).family ? kOrange : kSoft);
             g.drawText (QRectF (r.x(), r.y() - 20, 160, 18), Qt::AlignLeft | Qt::AlignVCenter, L::kFamilies[info (f).family]);
         }
-        button (r, info (f).name, f == fx, ! info (f).ready);
+        button (r, info (f).name, f == fx);
     }
-    button (holdRect(), "HOLD", hold, false);
+    button (holdRect(), "HOLD", hold);
 
     const QRectF s = stripRect(), track = s.adjusted (10, 0, -10, 0);
     const QRectF line (s.x(), s.y() - 34, s.width(), 30);
     g.setFont (sized (font(), 20, true));
-    const QString said = on ? QString::fromStdString (L::say (fx, place)) : QStringLiteral ("Normal");
+    const QString said = on ? QString::fromStdString (L::say (fx, place, knobs[(size_t) fx][0])) : QStringLiteral ("Normal");
     g.setPen (on ? kOrange : kGrey);
     g.drawText (line, Qt::AlignLeft | Qt::AlignVCenter, said);
     const double left = g.fontMetrics().horizontalAdvance (said) + 20.0;
@@ -248,23 +246,33 @@ void LiveFx::paintEvent (QPaintEvent*)
     g.setBrush (kDark);
     g.drawRoundedRect (s.adjusted (0.5, 0.5, -0.5, -0.5), 8, 8);
     const bool middle = info (fx).middle;
+    const int cells = L::cells (fx);                 // Stutter, Reverse : une case par longueur
     for (int i = 0; i < kLeds; ++i)                  // comme les 25 lumieres du ruban de la Maschine
     {
         const double c = (i + 0.5) / kLeds, one = track.width() / kLeds;
-        const bool lit = on && (middle ? i == kLeds / 2 || ((c - 0.5) * (place - 0.5) > 0 && std::abs (c - 0.5) <= std::abs (place - 0.5)) : c <= place + 0.02);
+        const bool lit = on && (cells > 0 ? L::cell ((float) c, cells) == L::cell (place, cells) : middle ? i == kLeds / 2 || ((c - 0.5) * (place - 0.5) > 0 && std::abs (c - 0.5) <= std::abs (place - 0.5)) : c <= place + 0.02);
         g.setPen (Qt::NoPen);
         g.setBrush (lit ? kOrange : kButton);
         g.drawRoundedRect (QRectF (track.x() + i * one + 2, s.y() + 9, one - 4, 6), 2, 2);
     }
     g.setFont (sized (font(), 12));
-    for (int m = 0; m < L::kMarks; ++m)
+    for (int c = 0; c < cells; ++c)
+    {
+        const double one = track.width() / cells, x = track.x() + c * one;
+        g.setPen (QPen (kRing, 1));
+        if (c > 0) g.drawLine (QPointF (x, s.y() + 22), QPointF (x, s.bottom() - 6));
+        const bool lit = on && c == L::cell (place, cells);
+        g.setPen (lit ? kOrange : kSoft);
+        g.drawText (QRectF (x, s.bottom() - 22, one, 18), Qt::AlignCenter, L::cellName (fx, c));
+    }
+    for (int m = 0; m < L::kMarks && cells == 0; ++m)
     {
         const double x = track.x() + track.width() * m / (L::kMarks - 1);
         g.setPen (QPen (kRing, 1));
         g.drawLine (QPointF (x, s.y() + 22), QPointF (x, s.bottom() - 24));
         g.setPen (kSoft);
         const QRectF box (m == 0 ? x : m == L::kMarks - 1 ? x - 90 : x - 45, s.bottom() - 22, 90, 18);
-        g.drawText (box, (m == 0 ? Qt::AlignLeft : m == L::kMarks - 1 ? Qt::AlignRight : Qt::AlignHCenter) | Qt::AlignVCenter, info (fx).marks[(size_t) m]);
+        g.drawText (box, (m == 0 ? Qt::AlignLeft : m == L::kMarks - 1 ? Qt::AlignRight : Qt::AlignHCenter) | Qt::AlignVCenter, QString::fromStdString (L::mark (fx, m, knobs[(size_t) fx][0])));
     }
     if (on)
     {

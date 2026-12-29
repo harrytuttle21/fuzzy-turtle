@@ -1,10 +1,11 @@
 // fuzzy : Live FX (PF1, 29/12/2026) : les effets de jeu, a la toute fin du master, tenus au doigt sur un ruban. Un effet choisi, une
 // place sur le ruban (0 a 1), quatre reglages. Doigt leve : le son redevient normal (Return, ou la fin de l'echo et de la reverb).
 // Tant que rien n'est touche, le son n'est pas change du tout. Seulement les calculs et les textes, sans JUCE ni Qt : le moteur
-// et l'appli lisent la meme liste. PF1a : Filter, Crush, Echo, Reverb ; les autres suivent (PF1b). Licence : GPLv3.
+// et l'appli lisent la meme liste. PF1a : Filter, Crush, Echo, Reverb. PF1b : Pitch, Tape Stop, Stutter, Reverse (replay.h).
+// Licence : GPLv3.
 #pragma once
 
-#include "effects.h"
+#include "replay.h"
 
 #include <cstdint>
 #include <utility>
@@ -27,7 +28,6 @@ struct Info
     const char* id;                                  // garde dans les reglages de l'appli : ne jamais le changer
     const char* name;
     int family;
-    bool ready;                                      // faux : bouton gris (PF1b)
     bool middle;                                     // le milieu du ruban : rien ne change
     const char* note;
     std::array<const char*, kMarks> marks;           // sous le ruban, de gauche a droite
@@ -35,6 +35,19 @@ struct Info
 };
 
 // ---- les reglages en clair
+template <size_t N> int choice (float v, const float (&)[N]) { return std::clamp ((int) std::lround (v * (float) (N - 1)), 0, (int) N - 1); }
+constexpr float kRange[] { 2, 5, 7, 12, 24 };        // Pitch, en demi-tons
+constexpr float kRestart[] { 0, 1, 4 }, kStart[] { 0, 0.25f, 0.5f, 1 };              // en noires
+constexpr const char* kRestartNames[] { "Now", "1/4", "1 bar" };
+constexpr const char* kStartNames[] { "Now", "1/16", "1/8", "1/4" };
+inline float range (float v) { return kRange[choice (v, kRange)]; }
+inline float grain (float v) { return 0.02f * std::pow (7.5f, v); }                   // 20 a 150 ms
+inline float tapeCut (float v) { return v < 0.005f ? 0.0f : 20.0f * std::pow (25.0f, v); }                 // Reverse, Low Cut : Off, 20 a 500 Hz
+inline std::string rangeText (float v) { return say ("%.0f st", range (v)); }
+inline std::string grainText (float v) { return say ("%.0f ms", 1000.0 * grain (v)); }
+inline std::string restartText (float v) { return kRestartNames[choice (v, kRestart)]; }
+inline std::string startText (float v) { return kStartNames[choice (v, kStart)]; }
+inline std::string tapeCutText (float v) { return v < 0.005f ? "Off" : hertz (tapeCut (v)); }
 inline float back (float v) { return 0.02f * std::pow (50.0f, v); }                  // Return : 20 ms a 1 s
 inline std::string backText (float v) { return say ("%.0f ms", 1000.0 * back (v)); }
 inline std::string slopeText (float v) { return v >= 0.5f ? "24 dB" : "12 dB"; }
@@ -49,20 +62,24 @@ inline std::string highCutText (float v) { return space::cutText (space::highCut
 
 inline const std::array<Info, kCount>& effects()
 {
-    static const Knob none { "", 0, 0, percent };
+    static const Knob mix { "Mix", 1.0f, 0, percent }, start { "Start", 2.0f / 3, 4, startText };
     static const Knob ret { "Return", 0.30f, 0, backText };
     static const std::array<Info, kCount> list { {
-        { "pitch", "Pitch", 0, false, true, "", { "", "", "", "", "" }, { none, none, none, none } },
-        { "tapestop", "Tape Stop", 0, false, false, "", { "", "", "", "", "" }, { none, none, none, none } },
-        { "filter", "Filter", 1, true, true, "Middle: normal. Left: the bass stays. Right: the highs stay", { "Low pass", "", "Normal", "", "High pass" },
+        { "pitch", "Pitch", 0, true, "Middle: normal. The tempo does not change", { "", "", "", "", "" },
+          { { { "Range", 0.75f, 5, rangeText }, { "Grain", 0.35f, 0, grainText }, mix, ret } } },
+        { "tapestop", "Tape Stop", 0, false, "Slide right: the song slows down, down to a full stop", { "100 %", "75 %", "50 %", "25 %", "Stop" },
+          { { { "Inertia", 0.45f, 0, backText }, { "Noise", 0.0f, 0, percent }, { "Restart", 0.5f, 3, restartText }, ret } } },
+        { "filter", "Filter", 1, true, "Middle: normal. Left: the bass stays. Right: the highs stay", { "Low pass", "", "Normal", "", "High pass" },
           { { { "Resonance", 0.25f, 0, percent }, { "Drive", 0.10f, 0, percent }, { "Slope", 1.0f, 2, slopeText }, ret } } },
-        { "crush", "Crush", 1, true, false, "Slide right: fewer bits, then a lower sample rate", { "Clean", "", "", "", "Broken" },
+        { "crush", "Crush", 1, false, "Slide right: fewer bits, then a lower sample rate", { "Clean", "", "", "", "Broken" },
           { { { "Tone", 1.0f, 0, highCutText }, { "Drive", 0.20f, 0, percent }, { "Mix", 1.0f, 0, percent }, ret } } },
-        { "stutter", "Stutter", 2, false, false, "", { "", "", "", "", "" }, { none, none, none, none } },
-        { "reverse", "Reverse", 2, false, false, "", { "", "", "", "", "" }, { none, none, none, none } },
-        { "echo", "Echo", 2, true, false, "Slide right: more echo. Let go: the echoes die away", { "Dry", "25 %", "50 %", "75 %", "100 %" },
+        { "stutter", "Stutter", 2, false, "Repeats what just played. Slide right: shorter and shorter", { "", "", "", "", "" },
+          { { { "Gate", 0.85f, 0, percent }, { "Fade", 0.0f, 0, percent }, mix, start } } },
+        { "reverse", "Reverse", 2, false, "Plays what just played, backwards", { "", "", "", "", "" },
+          { { { "Fade", 0.15f, 0, percent }, { "Low Cut", 0.0f, 0, tapeCutText }, mix, start } } },
+        { "echo", "Echo", 2, false, "Slide right: more echo. Let go: the echoes die away", { "Dry", "25 %", "50 %", "75 %", "100 %" },
           { { { "Time", 0.5f, kEchoTimes, echoText }, { "Feedback", 0.65f, 0, feedbackText }, { "Low Cut", 0.55f, 0, lowCutText }, { "High Cut", 0.60f, 0, highCutText } } } },
-        { "reverb", "Reverb", 2, true, false, "Slide right: the song moves away. Let go: the tail rings out", { "Dry", "25 %", "50 %", "75 %", "100 %" },
+        { "reverb", "Reverb", 2, false, "Slide right: the song moves away. Let go: the tail rings out", { "Dry", "25 %", "50 %", "75 %", "100 %" },
           { { { "Decay", 0.65f, 0, decayText }, { "Low Cut", 0.60f, 0, lowCutText }, { "High Cut", 0.60f, 0, highCutText }, { "Width", 1.0f, 0, percent } } } } } };
     return list;
 }
@@ -73,10 +90,26 @@ inline float lowHz (float x) { return 60.0f * std::pow (300.0f, std::clamp (2 * 
 inline float highHz (float x) { return 20.0f * std::pow (400.0f, std::clamp (2 * x - 1, 0.0f, 1.0f)); }     // 20 Hz (milieu) a 8 kHz
 inline float bits (float x) { return 16.0f - 13.0f * x; }
 inline float hold (float x) { return 44100.0f * std::pow (0.07f, x); }                                      // 44 a 3 kHz
-inline std::string say (int fx, float x)
+constexpr const char* kStutterNames[kStutters] { "1/4", "1/8", "1/8 T", "1/16", "1/16 T", "1/32", "1/64" };
+constexpr const char* kReverseNames[kReverses] { "1 bar", "1/2", "1/4", "1/8" };
+inline int cells (int fx) { return fx == Stutter ? kStutters : fx == ReverseFx ? kReverses : 0; }            // 0 : un ruban continu
+inline const char* cellName (int fx, int c) { return fx == Stutter ? kStutterNames[c] : kReverseNames[c]; }
+inline float semitones (float x, float rangeKnob) { return std::abs (x - 0.5f) < 0.02f ? 0.0f : (2 * x - 1) * range (rangeKnob); }
+// Sous le ruban : Pitch suit son reglage Range
+inline std::string mark (int fx, int m, float firstKnob)
+{
+    if (fx != Pitch) return effects()[(size_t) fx].marks[(size_t) m];
+    const float s = range (firstKnob) * (float) (m - 2) / 2;
+    return m == 2 ? "Normal" : fzfx::say (s == std::floor (s) ? "%+.0f" : "%+.1f", s);
+}
+inline std::string say (int fx, float x, float firstKnob)
 {
     switch (fx)
     {
+        case Pitch: { const float s = semitones (x, firstKnob); return s == 0 ? "Normal" : fzfx::say ("%+.1f semitones", s); }
+        case TapeStop: return x > 0.985f ? "Stopped" : "Speed " + percent (1 - x);
+        case Stutter: return std::string ("Repeat ") + kStutterNames[cell (x, kStutters)];
+        case ReverseFx: return std::string ("Backwards, by ") + kReverseNames[cell (x, kReverses)];
         case FilterFx: return std::abs (x - 0.5f) < kStill ? "Normal" : x < 0.5f ? "Low pass " + hertz (lowHz (x)) : "High pass " + hertz (highHz (x));
         case Crush: return x < 0.005f ? "Clean" : fzfx::say ("%.0f bits, ", bits (x)) + hertz (hold (x));
         case Echo: return "Echo " + percent (x);
@@ -96,7 +129,7 @@ public:
     {
         if (fx < 0 || fx >= kCount || ! std::isfinite (x)) return;
         const auto at = (std::uint32_t) std::lround (65535.0f * std::clamp (x, 0.0f, 1.0f));
-        finger.store (at | (std::uint32_t) fx << 16 | (on && effects()[(size_t) fx].ready ? 1u << 24 : 0u));
+        finger.store (at | (std::uint32_t) fx << 16 | (on ? 1u << 24 : 0u));
     }
     void set (int fx, int knob, float v)
     {
@@ -105,9 +138,15 @@ public:
     }
 
     // --- fil audio
+    // L'effet choisi rejoue ce qui vient de passer : le moteur appelle process meme sans doigt, pour qu'il l'ecoute
+    bool listening() const { const int f = (int) (finger.load() >> 16 & 0xff); return f == Pitch || f == TapeStop || f == Stutter || f == ReverseFx; }
+    void rest() { if (past.from != past.now) past.skip (0); }   // pas appele ce bloc : ce qui est garde n'est plus « juste avant »
     void panic()                                     // Shift + MUTE : plus de doigt, plus de queue
     {
         finger.store (finger.load() & 0xffffffu);
+        stutter.stop();
+        reverse.stop();
+        tape.stop();
         if (ringing[Echo] > 0) echo.silence.store (true);
         if (ringing[ReverbFx] > 0) room.silence.store (true);
     }
@@ -115,7 +154,12 @@ public:
     {
         rate = sampleRate;
         for (Core* c : { (Core*) &low, (Core*) &high, (Core*) &echo, (Core*) &room }) c->prepare (rate);
-        place = { 0, 0, 0.5f, 0, 0, 0, 0, 0 };
+        place = { 0.5f, 0, 0.5f, 0, 0, 0, 0, 0 };
+        past.prepare (rate);
+        shifter.prepare (rate);
+        tape.prepare (rate);
+        stutter.prepare (rate);
+        reverse.prepare (rate);
         ringing = {};
         tone = {};
         turn = 1;
@@ -123,14 +167,21 @@ public:
     }
     bool busy() const                                // faux : le son n'est pas touche
     {
-        if (finger.load() >> 24) return true;
+        if (finger.load() >> 24 || shifter.busy() || tape.busy() || stutter.busy() || reverse.busy()) return true;
         for (int f = 0; f < kCount; ++f) if (! still (f) || ringing[(size_t) f] > 0) return true;
         return false;
     }
     void process (float* left, float* right, int n, const SongTime& song)
     {
-        if (! busy()) return;
-        for (int at = 0; at < n; at += kPart) part (left + at, right + at, std::min (kPart, n - at), song);
+        if (! busy() && ! listening()) return;
+        Beat beat { 60.0 / song.bpm * rate, song.quarter, song.playing };
+        for (int at = 0; at < n; at += kPart)
+        {
+            if (song.playing) beat.quarter = song.quarter + at / beat.perQuarter;
+            const int count = std::min (kPart, n - at);
+            past.write (left + at, right + at, count);
+            if (busy()) part (left + at, right + at, count, song, beat);
+        }
     }
 
 private:
@@ -150,20 +201,26 @@ private:
             from[(size_t) f] = p;
             return;
         }
-        const float home = neutral (f), time = f == FilterFx || f == Crush ? back (knob (f, 3)) : 0.03f;
+        const float home = neutral (f), time = f == FilterFx || f == Crush || f == Pitch ? back (knob (f, 3)) : 0.03f;
         const float step = std::abs (from[(size_t) f] - home) * (float) n / (float) (time * rate);
         p = p > home ? std::max (home, p - step) : std::min (home, p + step);
         if (std::abs (p - home) < 1.0e-5f) p = home;
     }
 
-    void part (float* left, float* right, int n, const SongTime& song)
+    void part (float* left, float* right, int n, const SongTime& song, const Beat& beat)
     {
         const std::uint32_t now = finger.load();
         const int fx = (int) (now >> 16 & 0xff);
         const bool on = now >> 24;
         const float x = (float) (now & 0xffff) / 65535.0f;
         std::array<float, kCount> before = place;
-        for (int f = 0; f < kCount; ++f) slide (f, on && f == fx, x, n);
+        for (int f = 0; f < kCount; ++f)
+            if (f != TapeStop && f != Stutter && f != ReverseFx) slide (f, on && f == fx, x, n);
+        const float st = semitones (place[Pitch], knob (Pitch, 0));
+        shifter.process (past, left, right, n, st != 0, st, grain (knob (Pitch, 1)), knob (Pitch, 2));
+        tape.process (past, left, right, n, beat, on && fx == TapeStop, x > 0.985f ? 1.0f : x, back (knob (TapeStop, 0)), knob (TapeStop, 1), kRestart[choice (knob (TapeStop, 2), kRestart)], back (knob (TapeStop, 3)));
+        reverse.process (past, left, right, n, beat, on && fx == ReverseFx, x, knob (ReverseFx, 0), tapeCut (knob (ReverseFx, 1)), knob (ReverseFx, 2), kStart[choice (knob (ReverseFx, 3), kStart)]);
+        stutter.process (past, left, right, n, beat, on && fx == Stutter, x, std::max (0.05f, knob (Stutter, 0)), knob (Stutter, 1), knob (Stutter, 2), kStart[choice (knob (Stutter, 3), kStart)]);
         if (! (before[FilterFx] == 0.5f && still (FilterFx))) filter (left, right, n, before[FilterFx], song);
         if (! (before[Crush] == 0 && still (Crush))) crush (left, right, n, before[Crush]);
         if (! (before[Echo] == 0 && still (Echo)) || ringing[Echo] > 0) send (Echo, left, right, n, before[Echo], song);
@@ -264,12 +321,17 @@ private:
     }
 
     std::array<std::array<std::atomic<float>, kKnobs>, kCount> knobs {};
-    std::atomic<std::uint32_t> finger { 0 };
+    std::atomic<std::uint32_t> finger { FilterFx << 16 };
     double rate = 48000, turn = 1;
+    Past past;
+    Shifter shifter;
+    Tape tape;
+    Repeater stutter;
+    Reverse reverse;
     filt::Filter low, high;
     delay::Delay echo;
     reverb::Reverb room;
-    std::array<float, kCount> place { 0, 0, 0.5f, 0, 0, 0, 0, 0 }, from { 0, 0, 0.5f, 0, 0, 0, 0, 0 };
+    std::array<float, kCount> place { 0.5f, 0, 0.5f, 0, 0, 0, 0, 0 }, from { 0.5f, 0, 0.5f, 0, 0, 0, 0, 0 };
     std::array<int, kCount> ringing {};
     std::array<float, 4> tone {};
     float heldL = 0, heldR = 0;

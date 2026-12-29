@@ -1,4 +1,4 @@
-// PF1a (29/12) : la vue Live FX : ruban a la souris, HOLD, reglages gardes, messages au moteur, PANIC, autre projet.
+// PF1 (29/12) : la vue Live FX (les 8 effets) : ruban a la souris, HOLD, reglages gardes, messages au moteur, PANIC, autre projet.
 #include "harness.h"
 #include "live_fx.h"
 #include <QDockWidget>
@@ -92,14 +92,12 @@ FT_TEST_MAIN ("pf1_test", {
     ft::wait (60);
 
     ft::section ("4. Les effets et leurs reglages");
-    press (v->effectRect (L::Stutter).center());
-    ft::check (v->effect() == L::FilterFx, "Stutter : gris, pas encore la");
     v->setHold (true);
     v->touch (0.3f);
     fake.clear();
     press (v->effectRect (L::Echo).center());
     got = strips();
-    ft::check (v->effect() == L::Echo && ! v->touched() && got.size() == 1 && got[0].arg (0) == L::FilterFx && got[0].arg (2) == 0, "autre effet : le premier est lache");
+    ft::check (v->effect() == L::Echo && ! v->touched() && got.size() == 1 && got[0].arg (0) == L::Echo && got[0].arg (2) == 0, "autre effet : le premier est lache, le moteur sait lequel est choisi");
     v->setHold (false);
     fake.clear();
     const QPointF k1 = v->knobRect (1).center();
@@ -120,11 +118,34 @@ FT_TEST_MAIN ("pf1_test", {
     v->grab().save (shotDir + "/pf1_echo.png");
     lift (at (0.6));
 
+    ft::section ("4 bis. Pitch, Tape Stop, Stutter, Reverse");
+    const auto orange = [&] (double x)               // la lumiere du ruban a cet endroit
+    {
+        const QColor c = v->grab().toImage().pixelColor (QPointF (at (x).x() * v->devicePixelRatioF(), (s.y() + 12) * v->devicePixelRatioF()).toPoint());
+        return c.red() > 200 && c.blue() < 60;
+    };
+    for (const auto& [f, name] : { std::pair { L::Pitch, "pitch" }, { L::TapeStop, "tapestop" }, { L::Stutter, "stutter" }, { L::ReverseFx, "reverse" } })
+    {
+        press (v->effectRect (f).center());
+        fake.clear();
+        press (at (0.62));
+        v->grab().save (shotDir + QString ("/pf1_%1.png").arg (name));
+        got = strips();
+        ft::check (v->effect() == f && got.size() == 1 && got[0].arg (0) == f && got[0].arg (2) == 1, QString ("%1 : choisi, joue : %2").arg (name, QString::fromStdString (L::say (f, 0.62f, v->value (f, 0)))));
+        if (f == L::Stutter) ft::check (orange (0.62) && orange (0.66) && ! orange (0.5) && ! orange (0.8), "Stutter : la case de la longueur est allumee, pas le reste");
+        if (f == L::TapeStop) ft::check (orange (0.1) && ! orange (0.8), "Tape Stop : allume jusqu'au doigt");
+        lift (at (0.62));
+    }
+    press (v->effectRect (L::Pitch).center());
+    v->setKnob (0, 0);
+    ft::check (L::mark (L::Pitch, 4, v->value (L::Pitch, 0)) == "+2", "Pitch, Range 2 : le bout du ruban dit +2");
+    press (v->effectRect (L::Echo).center());
+
     ft::section ("5. Moteur relance, lancement suivant, petites tailles");
     fake.clear();
     w->syncFx (true);
     ft::wait (80);
-    ft::check (fake.count ("/fuzzy/proto/live/set") == 16 && fake.count ("/fuzzy/proto/live/strip") == 1, "moteur relance : les 16 reglages, et le ruban lache");
+    ft::check (fake.count ("/fuzzy/proto/live/set") == 32 && fake.count ("/fuzzy/proto/live/strip") == 1, "moteur relance : les 32 reglages, et le ruban lache");
     for (const QSize z : { QSize (300, 260), QSize (420, 260), QSize (1500, 700) })
     {
         w->liveFxDock->resize (z);

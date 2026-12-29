@@ -1490,10 +1490,13 @@ public:
             }
         }
         // Les blocs passent par les bus, comme les effets : le master doit donc exister
+        const bool liveOn = fxReady && (liveFx.busy() || liveFx.listening());   // PF1b : Pitch, Tape Stop, Stutter, Reverse ecoutent d'avance
+        if (! liveOn)
+            liveFx.rest();
         const bool twoPass = anyFx || masterFx || anySoundFx || anyMultiFx || readCount > 0
                              || anyDirect                     // E3
                              || (fxReady && (anyBus || dryTo < 1 || dryFrom < 1))   // BUS1
-                             || (fxReady && liveFx.busy())    // PF1
+                             || liveOn                        // PF1
                              || (ex != nullptr && fxReady);   // V6j : l'export passe par le master
         float* masterL = twoPass ? masterBus.getWritePointer (0) : nullptr;
         float* masterR = twoPass ? masterBus.getWritePointer (1) : nullptr;
@@ -1853,11 +1856,10 @@ public:
                     writeStem (ex, kBusStem + b, bl, br, numSamples);
             }
             // PF1 (choix 3a) : Live FX, a la fin du master, mais avant un Maximizer qui le finit
-            const bool liveNow = liveFx.busy();
-            liveBetween.at = liveNow && masterFx ? rack.limiterPlace() : -1;
+            liveBetween.at = liveOn && masterFx ? rack.limiterPlace() : -1;
             if (masterFx)
                 rack.processChain (PluginRack::kMasterChain, masterL, masterR, numSamples, liveBetween.at >= 0 ? &liveBetween : nullptr);
-            if (liveNow && liveBetween.at < 0)
+            if (liveOn && liveBetween.at < 0)
                 liveBetween.run (masterL, masterR, numSamples);
             float* xl = exportMix.getWritePointer (0);   // V6j
             float* xr = exportMix.getWritePointer (1);
