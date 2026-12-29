@@ -1907,7 +1907,8 @@ public:
             raiseMeter (meters[g], groupPeak[g]);
         raiseMeter (meters[16], masterPeak);
         for (int k = 0; k < pluginCount; ++k)
-            if (const int slot = rack.slotOf (activePlugins[(size_t) k]); slot >= 0 && activePlugins[(size_t) k]->peak > 0)
+            if (const int slot = rack.slotOf (activePlugins[(size_t) k]); slot >= 0 && activePlugins[(size_t) k]->peak > 0
+                && ! (slot < 256 && fxSound[(size_t) slot]))   // SC1a : avec effets, le vumetre vient du bus (il montrait le niveau d'avant)
                 raiseMeter (soundMeters[(size_t) slot], activePlugins[(size_t) k]->peak);
         for (size_t k = 0; k < voices.size(); ++k)       // sons : groupe x 16 + pad - 1
             if (voicePeak[k] > 0 && voices[k].tag >= 0 && voices[k].tag < 16 && voices[k].pad >= 1 && voices[k].pad <= 16)

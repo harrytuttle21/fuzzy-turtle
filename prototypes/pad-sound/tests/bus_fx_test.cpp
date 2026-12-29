@@ -446,6 +446,10 @@ int main()
         p = b.run (100);
         check (is (p[0], 0.5f + 0.1f * down), "A-01 choisi : la basse baisse de moitie, le kick ne change pas (" + text (p) + ")");
         check (std::abs (fx->core->keyPeak.load() - 0.5f) < 1e-4f && std::abs (fx->core->inPeak.load() - 0.1f) < 1e-4f, "vumetres : Trigger 0,5, In 0,1");
+        for (int k : { 0, 16 }) e.soundMeters[(size_t) k] = 0;
+        b.run (4);
+        const float kickShown = e.soundMeters[0].load(), bassShown = e.soundMeters[16].load();
+        check (std::abs (bassShown - 0.1f * down) < 1e-3f && std::abs (kickShown - 0.5f) < 1e-3f, "vumetre d'un pad joue par un synthe : apres ses effets, la basse se voit baisser (SC1a) (" + juce::String (bassShown, 3) + ")");
         b.bank.setMuted (0, 1, true);
         p = b.run (200);
         check (is (p[0], 0.1f), "kick muet : la basse remonte en entier (3a) (" + text (p) + ")");
@@ -473,6 +477,9 @@ int main()
         b.rack.clear (3);
         b.rack.setBypass (PluginRack::fxSlot (bass, 0), true);
         p = b.run (400);
+        e.soundMeters[16] = 0;
+        b.run (4);
+        check (std::abs (e.soundMeters[16].load() - 0.1f) < 1e-3f, "sans effet : son niveau, comme avant");
         check (is (p[0], 0.6f) && b.rack.keyCount == 0, "bypass : comme avant, et plus rien a copier");
         b.rack.clear (PluginRack::fxSlot (bass, 0));
 
