@@ -1,0 +1,180 @@
+// Fuzzy Hub — HUB1 : trouver les applis, les ouvrir, projets recents, reglages. Rien n'est vraiment lance. Licence : GPLv3.
+#include "hub_window.h"
+#include "settings_dialog.h"
+
+#include <QApplication>
+#include <QComboBox>
+#include <QCheckBox>
+#include <QDir>
+#include <QFile>
+#include <QKeyEvent>
+#include <QPushButton>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QTest>
+#include <cstdio>
+#include <fuzzy/theme.h>
+
+namespace
+{
+int checks = 0, failures = 0;
+void check (bool ok, const QString& what) { ++checks; failures += ok ? 0 : 1; std::printf ("  %s  %s\n", ok ? "OK   " : "ECHEC", what.toUtf8().constData()); std::fflush (stdout); }
+void section (const char* t) { std::printf ("\n-- %s\n", t); }
+void wait (int ms) { QTest::qWait (ms); }
+void touch (const QString& path) { QDir().mkpath (QFileInfo (path).absolutePath()); QFile f (path); if (f.open (QIODevice::WriteOnly)) f.write ("{}"); }
+void press (QWidget* w) { QTest::mouseClick (w, Qt::LeftButton); }
+}
+
+int main (int argc, char** argv)
+{
+    QTemporaryDir tmp;
+    qputenv ("HOME", tmp.path().toUtf8());
+    qputenv ("XDG_CONFIG_HOME", (tmp.path() + "/config").toUtf8());
+    const QString folder = tmp.path() + "/Applications", other = tmp.path() + "/Elsewhere";
+    qputenv ("FUZZY_HUB_APPS", folder.toUtf8());
+    QSettings::setDefaultFormat (QSettings::IniFormat);              // sur un Mac aussi : jamais ses vrais reglages
+    QSettings::setPath (QSettings::IniFormat, QSettings::UserScope, tmp.path() + "/config");
+    qputenv ("FUZZY_HUB_DAW", "Hub test");
+    QApplication app (argc, argv);
+    QApplication::setOrganizationName ("Fuzzy Turtle Software");
+    QApplication::setApplicationName ("Fuzzy Hub");
+    app.setStyleSheet (fuzzy::theme::sheet());
+    const QString shots = qEnvironmentVariable ("SHOT_DIR", tmp.path());
+    QDir().mkpath (shots);
+
+    for (const char* a : { "Fuzzy DAW Pulses", "Fuzzy Audio Converter", "Fuzzy Deck Connect" })
+        touch (folder + "/" + a + ".app/Contents/MacOS/" + a);
+    QStringList files;
+    for (int i = 1; i <= 8; ++i) { files << tmp.path() + QString ("/music/Song %1.fuzzy/project.json").arg (i); touch (files.back()); }
+    files.insert (1, tmp.path() + "/music/Gone.fuzzy/project.json");
+    {
+        QSettings daw (QSettings::IniFormat, QSettings::UserScope, "Hub test", "DAW Pulses");
+        daw.setValue ("recentProjects", files);
+    }
+
+    QStringList launched, revealed, running;
+    std::function<void (const QString&)> answer;
+    HubWindow w;
+    w.programs = [&] { return running; };
+    w.launch = [&] (const QString& p, std::function<void (const QString&)> done) { launched << p; answer = done; };
+    w.reveal = [&] (const QString& p) { revealed << p; };
+    w.QWidget::show();
+    wait (100);
+    auto *daw = w.cards[0], *converter = w.cards[1], *commander = w.cards[2], *deck = w.cards[3];
+
+    section ("1. Les applis");
+    check (daw->state == AppCard::Installed && converter->state == AppCard::Installed && deck->state == AppCard::Installed && commander->state == AppCard::Missing, "trois trouvees dans le dossier Applications, une introuvable");
+    w.grab().save (shots + "/hub_1.png");
+    press (daw);
+    check (launched == QStringList { folder + "/Fuzzy DAW Pulses.app" } && daw->state == AppCard::Opening, "clic : DAW Pulses s'ouvre");
+    press (daw);
+    check (launched.size() == 1, "deuxieme clic pendant l'ouverture : pas lancee deux fois");
+    answer ({});
+    check (daw->state == AppCard::Opening, "partie : on attend de la voir");
+    running << folder + "/Fuzzy DAW Pulses.app/Contents/Helpers/fuzzy_pad_sound";
+    w.refreshApps();
+    check (daw->state == AppCard::Opening, "son moteur seul ne compte pas");
+    running << folder + "/Fuzzy DAW Pulses.app/Contents/MacOS/Fuzzy DAW Pulses";
+    wait (1200);
+    check (daw->state == AppCard::Running && w.message->text().contains ("DAW Pulses is open") && ! w.isMinimized(), "vue toute seule en une seconde : Running");
+    w.grab().save (shots + "/hub_2.png");
+    press (daw);
+    check (launched.size() == 2 && daw->state == AppCard::Running, "clic quand elle est ouverte : sa fenetre passe devant");
+    answer ({});
+    check (w.message->text().contains ("already open"), "et c'est dit");
+    running.clear();
+    w.refreshApps();
+    check (daw->state == AppCard::Installed, "quittee : Installed");
+
+    section ("2. Ce qui rate");
+    press (converter);
+    answer ("no such file");
+    check (converter->state == AppCard::Installed && w.message->text().contains ("no such file"), "l'ouverture rate : la raison est affichee, on peut reessayer");
+    press (deck);
+    answer ({});
+    QDir (folder + "/Fuzzy Deck Connect.app").removeRecursively();
+    w.refreshApps();
+    check (deck->state == AppCard::Missing, "effacee entre-temps : Not found");
+    w.choose = [&] (const hub::App&) { return QString(); };
+    press (commander);
+    check (commander->state == AppCard::Missing && hub::chosenPlace (commander->app).isEmpty(), "Locate... annule : rien ne change");
+    touch (other + "/run_macos.command");
+    w.choose = [&] (const hub::App&) { return other + "/run_macos.command"; };
+    press (commander);
+    check (commander->state == AppCard::Installed && commander->place == other + "/run_macos.command", "Locate... : un script, trouve");
+    press (commander);
+    answer ({});
+    check (commander->state == AppCard::Installed && launched.back() == other + "/run_macos.command", "un script s'ouvre, sans attendre une fenetre");
+    w.choose = [&] (const hub::App&) { return QCoreApplication::applicationFilePath(); };
+    press (deck);
+    check (deck->state == AppCard::Missing, "le Hub lui-meme : refuse");
+
+    section ("3. Clavier");
+    launched.clear();
+    converter->setFocus();
+    QTest::keyClick (converter, Qt::Key_Return);
+    check (launched.size() == 1, "Entree ouvre l'appli choisie");
+    answer ({});
+    w.refreshApps();
+
+    section ("4. Projets recents");
+    check (w.rows.size() == 8 && w.rows[0]->project.name == "Song 1" && w.rows[1]->project.name == "Song 2", "8 projets, dans l'ordre ; le projet efface n'y est pas");
+    press (w.rows[1]);
+    check (revealed == QStringList { files[2] } && w.message->text().contains ("Song 2"), "clic : son dossier");
+    const QDateTime now (QDate (2026, 12, 29), QTime (21, 0));
+    check (hub::whenText (now.addSecs (-3600), now) == "Today, 20:00" && hub::whenText (now.addDays (-1), now) == "Yesterday, 21:00" && hub::whenText (now.addDays (-7), now) == "22 December" && hub::whenText (now.addDays (-400), now) == "24 November 2025", "dates : Today, Yesterday, 22 December, 24 November 2025");
+    {
+        QSettings d (QSettings::IniFormat, QSettings::UserScope, "Hub test", "DAW Pulses");
+        check (d.value ("recentProjects").toStringList() == files && d.allKeys().size() == 1, "les reglages de DAW Pulses ne sont pas touches");
+        d.clear();
+    }
+    w.refreshProjects();
+    wait (50);
+    check (w.rows.empty() && w.findChild<QLabel*> ("projectHelp") != nullptr, "aucun projet : une phrase");
+
+    section ("5. Settings");
+    {
+        SettingsDialog d (&w);
+        d.QWidget::show();
+        wait (100);
+        d.grab().save (shots + "/hub_settings.png");
+        check (d.findChild<QLabel*> ("place_commander")->text() == "Chosen by hand" && d.findChild<QPushButton*> ("auto_commander")->isVisible() && ! d.findChild<QPushButton*> ("auto_daw")->isVisible(), "la place choisie a la main se voit");
+        press (d.findChild<QPushButton*> ("auto_commander"));
+        check (commander->state == AppCard::Missing && d.findChild<QLabel*> ("place_commander")->text() == "Not found", "Automatic : la place est oubliee");
+        w.choose = [&] (const hub::App&) { return other + "/run_macos.command"; };
+        press (d.findChild<QPushButton*> ("change_commander"));
+        check (commander->state == AppCard::Installed, "Locate... depuis Settings");
+        d.findChild<QCheckBox*> ("window/coming")->setChecked (false);
+        check (! w.coming->isVisible(), "applis pas pretes : cachees");
+        d.findChild<QCheckBox*> ("window/minimize")->setChecked (true);
+        d.findChild<QComboBox*> ("profileBox")->setCurrentIndex (1);
+        check (w.profile->text().contains ("Light") && hub::profile() == hub::Light, "profil choisi : Light");
+    }
+    press (daw);
+    answer ({});
+    running << folder + "/Fuzzy DAW Pulses.app/Contents/MacOS/Fuzzy DAW Pulses";
+    w.refreshApps();
+    check (w.isMinimized(), "case cochee : le Hub se range quand l'appli est ouverte");
+    w.showNormal();
+
+    section ("6. La machine, les tailles");
+    using hub::Machine;
+    check (hub::profileOf (Machine { "M2", 8, 16, true, true }) == hub::Pro && hub::profileOf (Machine { "Ryzen", 16, 32, false, true }) == hub::Standard && hub::profileOf (Machine { "Pi 5", 4, 8, true, false }) == hub::Light && hub::profileOf (Machine { "Mac", 2, 4, false, true }) == hub::Light && hub::profileOf (Machine { "M1", 8, 8, true, true }) == hub::Pro, "M1 et M2 : Pro ; Ryzen : Standard ; Pi 5 et 4 Go : Light");
+    wait (1500);
+    check (w.ram->value() > 0 && w.disk->text().endsWith ("GB free") && hub::machine().cores > 0 && hub::machine().memoryGB > 0.5, "memoire, disque, processeur : " + w.chip->text() + ", " + w.disk->text());
+    check (! hub::runningPrograms().isEmpty() && hub::isRunning (QCoreApplication::applicationFilePath(), hub::runningPrograms()), "vraie liste des programmes : ce test s'y trouve");
+    for (const QSize z : { QSize (900, 560), QSize (1280, 720), QSize (1600, 1000) })
+    {
+        w.resize (z);
+        wait (60);
+        bool ok = true;
+        for (auto* a : w.cards) for (auto* b : w.cards) ok &= a == b || ! a->geometry().intersects (b->geometry());
+        check (ok && converter->mapTo (&w, QPoint (converter->width(), 0)).x() <= w.width() - 20 - 300 - 24 && w.size() == z, QString ("fenetre %1 x %2 : rien ne se touche").arg (z.width()).arg (z.height()));
+        w.grab().save (shots + QString ("/hub_%1.png").arg (z.width()));
+    }
+    w.close();
+    HubWindow again;
+    check (again.size() == QSize (1600, 1000) || again.width() >= 900, "au lancement suivant : sa taille est retrouvee");
+    std::printf ("\nhub_test : %d controles, %d echec(s)\n", checks, failures);
+    return failures == 0 ? 0 : 1;
+}

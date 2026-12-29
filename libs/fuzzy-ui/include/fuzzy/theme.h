@@ -1,0 +1,47 @@
+// fuzzy-ui : les couleurs communes a toutes les applis Fuzzy (HUB1, 29/12/2026). Une nouvelle appli prend ses couleurs ici,
+// jamais dans son propre code : changer l'orange ici le change partout. Qt 6, sans autre dependance. Licence : GPLv3.
+#pragma once
+
+#include <QColor>
+#include <QString>
+
+namespace fuzzy::theme
+{
+inline const QColor orange (255, 102, 0);            // la marque : ce qui est choisi, ce qui marche, le bouton principal
+inline const QColor orangeText (255, 133, 51);       // le meme, plus clair, pour un texte sur fond sombre
+inline const QColor onOrange (20, 20, 24);           // un texte pose sur l'orange
+inline const QColor red (224, 48, 48);               // attention, trop fort
+inline const QColor bar (20, 20, 24);                // barres du haut et du bas
+inline const QColor back (28, 28, 34);               // le fond d'une fenetre
+inline const QColor panel (36, 36, 44);              // un cadre pose sur le fond
+inline const QColor button (52, 52, 62);
+inline const QColor buttonOver (68, 68, 80);
+inline const QColor line (52, 52, 62);
+inline const QColor text (240, 240, 245);
+inline const QColor soft (180, 180, 192);            // texte secondaire
+inline const QColor dim (160, 160, 172);             // aide, choses pas encore pretes
+
+inline QString css (const QColor& c) { return c.name(); }
+
+// Le style commun des fenetres et des boutons de Qt
+inline QString sheet()
+{
+    return QString ("QWidget { color: %1; font-size: 14px; }"
+                    "QMainWindow, QDialog, QScrollArea, QWidget#page { background: %2; border: none; }"
+                    "QToolTip { color: %1; background: %3; border: 1px solid %4; padding: 4px; }"
+                    "QPushButton { background: %4; border: none; border-radius: 6px; padding: 9px 16px; font-weight: 600; }"
+                    "QPushButton:hover { background: %5; }"
+                    "QPushButton:focus { border: 2px solid %6; padding: 7px 14px; }"
+                    "QPushButton[main=\"true\"] { background: %7; color: %8; font-weight: 700; }"
+                    "QPushButton:disabled { color: %9; }"
+                    "QComboBox { background: %3; border: 1px solid %5; border-radius: 6px; padding: 7px 10px; }"
+                    "QComboBox QAbstractItemView { background: %3; selection-background-color: %7; selection-color: %8; }"
+                    "QCheckBox { spacing: 10px; }"
+                    "QCheckBox::indicator { width: 16px; height: 16px; border: 1px solid %9; border-radius: 4px; background: %3; }"
+                    "QCheckBox::indicator:checked { background: %7; border-color: %7; image: url(:/icons/check.png); }"
+                    "QMenuBar, QMenu { background: %3; } QMenuBar::item:selected, QMenu::item:selected { background: %5; }"
+                    "QScrollBar:vertical { background: transparent; width: 10px; } QScrollBar::handle:vertical { background: %5; border-radius: 4px; min-height: 30px; }"
+                    "QScrollBar::add-line, QScrollBar::sub-line { height: 0; }")
+        .arg (css (text), css (back), css (panel), css (button), css (buttonOver), css (orangeText), css (orange), css (onOrange), css (dim));
+}
+}

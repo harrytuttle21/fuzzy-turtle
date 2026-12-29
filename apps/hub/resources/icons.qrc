@@ -1,0 +1,10 @@
+<RCC>
+    <qresource prefix="/">
+        <file>icons/hub.png</file>
+        <file>icons/daw.png</file>
+        <file>icons/converter.png</file>
+        <file>icons/commander.png</file>
+        <file>icons/deck.png</file>
+        <file>icons/check.png</file>
+    </qresource>
+</RCC>
