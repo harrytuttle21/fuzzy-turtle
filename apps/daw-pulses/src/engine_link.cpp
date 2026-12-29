@@ -572,6 +572,8 @@ void EngineLink::readReplies()
             emit pluginCopied (a[3].toString(), a[4].toInt() != 0);
         else if (address == "/fuzzy/proto/plugin/window" && a.size() >= 4)
             emit pluginWindow (a[0].toInt(), a[1].toInt(), a[2].toInt(), a[3].toInt() != 0);
+        else if (address == "/fuzzy/proto/fx/bypass/ask" && a.size() >= 2)   // BYP1
+            emit fxBypassAsked (a[0].toInt(), a[1].toInt());
         else if (address == "/fuzzy/proto/plugin/windows" && a.size() >= 3)   // W1
             emit keptWindows (a[0].toInt(), a[1].toInt(), a[2].toInt());
         else if (address == "/fuzzy/proto/plugin/crashed" && a.size() >= 4)

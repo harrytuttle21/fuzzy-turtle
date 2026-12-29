@@ -120,6 +120,7 @@ QString MainWindow::howToText() const
         "<h3>The Fuzzy effects (built in, nothing to install)</h3>"
         "<ul><li><b>+ FX</b> in the Mixer, or <b>MIXER &gt; FX &gt; ADD FX</b> on the Maschine: they are at the top of the list.</li>"
         "<li><b>Fuzzy Compressor</b>: evens out the level. Lower <b>Threshold</b> until <b>Reduction</b> moves. <b>Low Cut</b>: the low notes no longer trigger it.</li>"
+        "<li><b>Bypass</b>, at the top of the window of a Fuzzy effect: hear the sound with and without it. It is the same setting as Bypass in the Mixer.</li>"
         "<li><b>Side-chain</b> in Fuzzy Compressor (the kick turns the bass down): put it on the bass, open <b>Side-chain</b> and choose the pad of the kick, or a whole group; "
         "try the preset <b>Kick Ducks Bass</b>. <b>Threshold</b> and <b>Ratio</b>: how much the bass goes down. <b>Release</b>: how long it takes to come back. "
         "The kick is heard after its volume and before its effects. If it is muted, the bass stays up. If you move the kick to another pad, choose it again. A preset keeps your choice.</li>"

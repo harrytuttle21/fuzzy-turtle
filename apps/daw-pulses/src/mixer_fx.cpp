@@ -87,18 +87,17 @@ void MainWindow::connectFx()
             else
                 openFxWindow (chain, slot);
         });
-        connect (view, &MixerView::fxBypassClicked, this, [this] (int chain, int slot)
-        {
-            bool& b = state.fxBypass[(size_t) chain][(size_t) slot];
-            b = ! b;
-            syncFx();
-            updateMixers();
-        });
+        connect (view, &MixerView::fxBypassClicked, this, &MainWindow::toggleFxBypass);
         connect (view, &MixerView::fxMenuRequested, this, &MainWindow::fxMenu);
         connect (view, &MixerView::fxChainToggled, this, &MainWindow::toggleFxChain);
         connect (view, &MixerView::fxMoved, this, [this] (int chain, int from, int to) { moveFx (chain, from, to); });
     }
 
+    connect (engine, &EngineLink::fxBypassAsked, this, [this] (int chain, int slot)   // BYP1 : le meme reglage, depuis la fenetre
+    {
+        if (chain >= 0 && chain < State::kFxChains && slot >= 0 && slot < State::kFxSlots && ! state.fxPath[(size_t) chain][(size_t) slot].isEmpty())
+            toggleFxBypass (chain, slot);
+    });
     connect (engine, &EngineLink::stopped, this, [this]
     {
         for (auto& c : sentFx) for (auto& p : c) p.clear();   // un moteur relance n'a plus d'effet
@@ -203,6 +202,15 @@ void MainWindow::syncFx (bool all)
         }
     }
     syncBuses();                                     // BUS3a : un bus dont les effets sont coupes se ferme
+}
+
+void MainWindow::toggleFxBypass (int chain, int slot)
+{
+    bool& b = state.fxBypass[(size_t) chain][(size_t) slot];
+    b = ! b;
+    syncFx();
+    updateMixers();
+    refreshMaschine();
 }
 
 void MainWindow::toggleFxChain (int chain)

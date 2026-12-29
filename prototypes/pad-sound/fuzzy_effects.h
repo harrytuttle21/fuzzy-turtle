@@ -86,6 +86,11 @@ public:
     std::unique_ptr<fzfx::Core> core;
     std::vector<Knob*> knobs;
     juce::String presetName = "Default";             // fil principal
+    // BYP1, fil principal : coupe ou non (dit par le rack a chaque tour), et le bouton Bypass de la fenetre vient d'etre presse
+    // (c'est l'appli qui coupe : le meme reglage que dans le Mixer, garde dans le projet)
+    bool cut = false, cutAsked = false;
+    // Coupe ou rallume en jouant : un fondu d'un bloc. (Delay, Reverb : leur queue finit ; Maximizer : a son propre fondu)
+    bool fades() const { return ! spec.instrument && spec.mix < 0 && core->latency() == 0; }
     const Knob* keyKnob = nullptr;                   // SC1 : Side-chain
     int key() const { return keyKnob != nullptr ? fzfx::comp::key (keyKnob->value.load (std::memory_order_relaxed)) : 0; }
 
@@ -500,6 +505,8 @@ public:
         add (previous, "<", [this] { stepPreset (-1); });
         add (preset, "", [this] { presetMenu(); });
         add (next, ">", [this] { stepPreset (1); });
+        if (! e.spec.instrument)
+            add (bypass, "Bypass", [this] { fx.cutAsked = true; });
         for (auto* k : fx.knobs)
             if (! (kind == Comp && k->index == fzfx::comp::Key) && ! (kind == Trans && k->index == fzfx::trans::SoftClip) && ! (kind == Filt && k->index == fzfx::filt::Type) && ! ((kind == Echo || kind == Verb) && k->index > fzfx::delay::Mix) && ! (kind == Maxi && k->index > fzfx::maxi::Release) && ! (kind == Synth && (k->index == s1::Wave || k->index == s1::Octave))
                 && ! (kind == Poly && (k->index == s2::Wave1 || k->index == s2::Wave2 || k->index == s2::Octave || k->index == s2::Play || k->index == s2::LfoTo)))
@@ -579,6 +586,8 @@ public:
         previous->setBounds (500, 10, 32, 32);
         preset->setBounds (538, 10, 128, 32);
         next->setBounds (672, 10, 32, 32);
+        if (bypass != nullptr)
+            bypass->setBounds (400, 10, 84, 32);
         if (kind == Comp)
         {
             source->setBounds (384, 72, 316, 34);
@@ -692,6 +701,15 @@ public:
         g.setColour (look::kBar);
         g.fillRoundedRectangle (view.toFloat(), 8.0f);
         if (kind == Comp || kind == Maxi) drawMeters (g);
+        drawView (g);
+        if (fx.cut)                                  // BYP1 : l'effet ne travaille pas : son dessin s'efface a moitie
+        {
+            g.setColour (look::kPanel.withAlpha (0.6f));
+            g.fillRect (0, 53, getWidth(), lower - 54);
+        }
+    }
+    void drawView (juce::Graphics& g)
+    {
         juce::Graphics::ScopedSaveState keep (g);          // les dessins restent dans leur cadre
         if (kind == Comp) fx.key() > 0 ? drawDucking (g) : drawCurve (g);
         else if (kind == Trans) drawTrace (g);
@@ -1323,6 +1341,11 @@ private:
     void refresh()
     {
         for (auto& d : dials) d->refresh();
+        if (bypass != nullptr && bypass->on != fx.cut)
+        {
+            bypass->set (fx.cut);
+            repaint();
+        }
         if (kind == Comp)
         {
             source->set (fx.key() > 0, places().text (fx.key()));
@@ -1420,7 +1443,7 @@ private:
 
     Effect& fx;
     juce::Rectangle<int> view;
-    std::unique_ptr<Button> previous, preset, next;
+    std::unique_ptr<Button> previous, preset, next, bypass;
     std::vector<std::unique_ptr<Dial>> dials;
     std::vector<std::unique_ptr<Button>> choices;
     std::unique_ptr<SourceButton> source;            // SC1 : Compressor

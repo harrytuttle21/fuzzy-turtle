@@ -3298,6 +3298,13 @@ int main (int argc, char* argv[])
             rack.setKeysInOthers (*keysInOthers);
         rack.tickKeys();
         engine.prepareKeys();                             // SC1
+        rack.tickBypass ([&] (int chain, int k)           // BYP1 : le bouton de la fenetre : l'appli coupe ou rallume l'effet
+        {
+            juce::OSCMessage ask ("/fuzzy/proto/fx/bypass/ask");
+            ask.addInt32 (chain);
+            ask.addInt32 (k);
+            sendUi (ask);
+        });
         for (const auto& names : keyNames)
         {
             auto& all = fuzzyfx::places();

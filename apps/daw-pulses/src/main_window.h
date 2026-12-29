@@ -356,6 +356,7 @@ private:
     static int metronomeOut();                       // reglage de l'ordinateur (choix 3a)
     void updateMixers();                             // les deux vues du Mixer (groupes et sons)
     void toggleFxChain (int chain);
+    void toggleFxBypass (int chain, int slot);       // BYP1 : Mixer, et bouton Bypass de la fenetre d'un effet Fuzzy
     void moveFx (int chain, int from, int to, bool rememberIt = true);   // V6x : rememberIt = Ctrl+Z
     void removeFx (int chain, int slot);              // V6x : Remove (annulable)
     void copyFx (int chain, int slot);                // snapshot des reglages du moment

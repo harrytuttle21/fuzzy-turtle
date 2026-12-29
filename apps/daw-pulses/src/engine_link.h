@@ -204,6 +204,7 @@ signals:
     void fxLoaded (int chain, int slot, const QString& name, const QString& error);
     void fxSaved (int chain, int slot, const QString& file, bool ok);
     // V6z : total = nombre de parametres (-1 : pas de plugin ouvert) ; first = index du premier de la liste
+    void fxBypassAsked (int chain, int slot);        // BYP1 : bouton Bypass de la fenetre d'un effet Fuzzy
     void paramsReceived (int kind, int a, int b, int total, int first, const QList<EngineLink::PluginParam>& params);
     void paramChanged (int kind, int a, int b, int index, float value, const QString& text);
     void keyRelayed (int character, bool down);   // FX1a : touche tapee dans la fenetre d'un plugin

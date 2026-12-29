@@ -445,6 +445,17 @@ public:
             return a >= 0 && a < 16 && b >= 1 && b <= 16 ? a * 16 + b - 1 : -1;
         return kind == 1 && validFx (a, b) ? fxSlot (a, b) : -1;
     }
+    // BYP1, fil principal, a chaque tour : dit aux fenetres Fuzzy si leur effet est coupe ; rend les boutons Bypass presses
+    template <typename F> void tickBypass (F&& asked)
+    {
+        for (int slot = kSounds; slot < kSlots; ++slot)
+            if (PluginSlot* s = owned[(size_t) slot].get(); s != nullptr && s->own != nullptr)
+            {
+                s->own->cut = isBypassed (slot);
+                if (std::exchange (s->own->cutAsked, false))
+                    asked ((slot - kSounds) / kFxPerChain, (slot - kSounds) % kFxPerChain);
+            }
+    }
     static void whereIs (int slot, int& kind, int& a, int& b)
     {
         if (slot < kSounds) { kind = 0; a = slot / 16; b = slot % 16 + 1; return; }
@@ -1053,7 +1064,7 @@ public:
                 wasRunning[(size_t) slot] = false;
             }
             if (s == nullptr) continue;
-            const bool running = fxRunning (chain, k);
+            const bool running = fxRunning (chain, k), was = wasRunning[(size_t) slot];
             if (! running && wasRunning[(size_t) slot] && fxTails.load())   // vient d'etre coupe : queue
                 tailLeft[(size_t) slot] = (int) (kTailMaxSeconds * (s->rate > 0 ? s->rate : 48000.0));
             wasRunning[(size_t) slot] = running;
@@ -1070,6 +1081,23 @@ public:
                     runFx (*s, left, right, n);
                 }
                 wasRunning[(size_t) slot] = running || core.leaving();
+                continue;
+            }
+            if (s->own != nullptr && s->own->fades() && running != was)   // BYP1 : coupe ou rallume : fondu sur ce bloc, sans clic
+            {
+                tailLeft[(size_t) slot] = 0;
+                if (tail)
+                    for (int i = 0; i < tn; ++i) { left[i] += tailL[(size_t) i]; right[i] += tailR[(size_t) i]; }
+                tail = false;
+                std::copy (left, left + tn, dryL.begin());
+                std::copy (right, right + tn, dryR.begin());
+                runFx (*s, left, right, n);
+                for (int i = 0; i < tn; ++i)
+                {
+                    const float x = (float) (i + 1) / (float) tn, wet = running ? x : 1.0f - x;
+                    left[i] = dryL[(size_t) i] + (left[i] - dryL[(size_t) i]) * wet;
+                    right[i] = dryR[(size_t) i] + (right[i] - dryR[(size_t) i]) * wet;
+                }
                 continue;
             }
             if (! fxTails.load())
@@ -1189,6 +1217,9 @@ private:
     {
         for (int k = 0; k < kFxPerChain; ++k)
             if (fxTailing (chain, k) && ! (fxRunning (chain, k) && tailLeft[(size_t) fxSlot (chain, k)] <= 0))
+                return false;
+        for (int k = 0; k < kFxPerChain; ++k)            // BYP1 : un effet maison qui s'allume : son fondu est dans processChain
+            if (const PluginSlot* s = get (fxSlot (chain, k)); s != nullptr && s->own != nullptr && s->own->fades() && fxRunning (chain, k) && ! wasRunning[(size_t) fxSlot (chain, k)])
                 return false;
         for (int k = 0; k < kFxPerChain; ++k)
         {
@@ -1358,6 +1389,7 @@ private:
     std::array<int, kSlots> tailLeft {};                 // echantillons de queue qui restent (0 = aucune)
     std::array<int, kSlots> tailQuiet {};                // echantillons de silence d'affilee
     std::vector<float> tailL = std::vector<float> (8192), tailR = std::vector<float> (8192);
+    std::vector<float> dryL = std::vector<float> (8192), dryR = std::vector<float> (8192);   // BYP1 : le son d'avant l'effet, le temps du fondu
     std::vector<std::unique_ptr<PluginSlot>> retired;    // remplaces, pas encore fermes
     std::atomic<unsigned> blockState { 0 };              // P1a : impair = le fil audio est dans un bloc
     bool madeForeground = false;

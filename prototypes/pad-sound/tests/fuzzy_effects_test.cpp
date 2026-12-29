@@ -1200,6 +1200,62 @@ int main (int argc, char** argv)
         ed->timerCallback();
     }
 
+    std::printf ("\n-- 6c. Bouton Bypass, et fondu quand un effet s'eteint ou s'allume (BYP1)\n");
+    {
+        PluginRack rack;
+        juce::String name;
+        const auto step = [&] (int chain, Buf& l, Buf& r, size_t at) { rack.processChain (chain, l.data() + at, r.data() + at, 128); };
+        for (const auto& [id, knob, value] : { std::tuple { kComp, (int) C::Makeup, 0.5f }, { kTrans, (int) T::Output, 1.0f }, { kFilt, (int) F::Cutoff, 0.3f }, { kEq, (int) Q::Output, 1.0f } })
+        {
+            const int slot = PluginRack::fxSlot (0, 0);
+            check (rack.load (slot, file (*fzfx::find (id)), 48000, 512, name).isEmpty(), std::string (id) + " : charge");
+            rack.get (slot)->own->knobs[(size_t) knob]->setValue (value);
+            Buf l = sine (100, 0.2, 1), r = l;
+            const Buf dry = l;
+            double jump = 0;
+            for (size_t at = 0; at + 128 <= l.size(); at += 128)
+            {
+                if (at == 12800) rack.setBypass (slot, true);
+                if (at == 25600) rack.setBypass (slot, false);
+                if (at == 12800 + 1280) check (std::equal (l.begin() + (long) at - 640, l.begin() + (long) at, dry.begin() + (long) at - 640), std::string (id) + " : coupe : le son d'origine, a l'echantillon pres");
+                step (0, l, r, at);
+            }
+            // la pente de la porteuse : 0,8 x 2 pi x 100 / 48000 = 0,0105 ; un saut net ferait jusqu'a 0,6
+            for (size_t i = 6400; i < 40000; ++i) jump = std::max (jump, (double) std::abs (l[i] - l[i - 1]));
+            check (jump < 0.02, std::string (id) + " : coupe puis rallume sans clic : plus grand saut " + num (jump * 1000) + " milliemes");
+            rack.setBypass (slot, false);
+            rack.clear (slot);
+        }
+        int asked = -1;
+        const int slot = PluginRack::fxSlot (3, 2);
+        check (rack.load (slot, file (*fzfx::find (kEq)), 48000, 512, name).isEmpty(), "EQ sur D, 3e place");
+        auto* fx = rack.get (slot)->own;
+        const auto tick = [&] { rack.tickBypass ([&] (int chain, int k) { asked = chain * 10 + k; }); };
+        std::unique_ptr<juce::AudioProcessorEditor> e (fx->createEditor());
+        auto* ed = dynamic_cast<fuzzyfx::Editor*> (e.get());
+        tick();
+        ed->timerCallback();
+        check (asked == -1 && ! ed->bypass->on, "au depart : eteint, rien n'est demande");
+        ed->bypass->click();
+        tick();
+        check (asked == 32 && ! rack.isBypassed (slot), "un clic : l'appli est prevenue (D, 3e place) ; c'est elle qui coupe");
+        asked = -1;
+        rack.setBypass (slot, true);                 // (sa reponse)
+        tick();
+        ed->timerCallback();
+        check (asked == -1 && ed->bypass->on, "coupe, d'ici ou du Mixer : le bouton s'allume, une seule demande par clic");
+        const juce::File shots = argc > 1 ? juce::File (argv[1]) : juce::File();
+        if (shots != juce::File()) { const auto f = shots.getChildFile ("fuzzy-eq-bypass.png"); f.deleteFile(); juce::FileOutputStream o (f); juce::PNGImageFormat().writeImageToStream (e->createComponentSnapshot (e->getLocalBounds(), true, 2.0f), o); }
+        for (const auto& s : fzfx::all())
+        {
+            fuzzyfx::Effect one (s);
+            std::unique_ptr<juce::AudioProcessorEditor> w (one.createEditor());
+            const bool has = dynamic_cast<fuzzyfx::Editor*> (w.get())->bypass != nullptr;
+            check (has == ! s.instrument, std::string (s.name) + (has ? " : un bouton Bypass" : " : pas de bouton Bypass (un synthe)"));
+        }
+        e.reset();
+    }
+
     std::printf ("\n-- 7. Les fenetres\n");
     const juce::File shots = argc > 1 ? juce::File (argv[1]) : juce::File();
     for (const char* id : { kComp, kTrans, kFilt, kDelay, kVerb, kMaxi, kEq })
