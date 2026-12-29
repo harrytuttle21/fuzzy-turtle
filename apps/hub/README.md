@@ -13,6 +13,10 @@ The dashboard of the suite: opens the Fuzzy apps and the recent DAW Pulses proje
 
 Needs Qt 6 (`qtbase`), like DAW Pulses. / *Il faut Qt 6 (`qtbase`), comme pour DAW Pulses.*
 
+Ready-made app for Apple Silicon, nothing to install: GitHub > Actions > **Mac app (Apple Silicon)** > Run workflow (it makes DAW Pulses and the Hub).
+
+*Appli prête à l'emploi pour Apple Silicon, rien à installer : GitHub > Actions > **Mac app (Apple Silicon)** > Run workflow (DAW Pulses et le Hub).*
+
 ## Tests
 
     apps/hub/tests/run.sh

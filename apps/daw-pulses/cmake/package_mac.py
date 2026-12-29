@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RC3c : range dans « Fuzzy DAW Pulses.app » tout ce dont elle a besoin (Qt, libusb, hidapi...), pour l'utiliser
+"""RC3c : range dans une appli Fuzzy (DAW Pulses, Hub) tout ce dont elle a besoin (Qt, libusb, hidapi...), pour l'utiliser
 sur un Mac ou rien n'est installe. Lance par .github/workflows/mac-app.yml, apres la compilation.
 
     package_mac.py APP --plugins DOSSIER_PLUGINS_QT [--lib DOSSIER]...
@@ -162,7 +162,8 @@ class Packer:
         (contents / 'Resources' / 'qt.conf').write_text('[Paths]\nPlugins = PlugIns\n')
         plist = contents / 'Info.plist'
         info = plistlib.loads(plist.read_bytes())
-        info.setdefault('NSMicrophoneUsageDescription', 'Fuzzy DAW Pulses records the audio input you choose in Settings > Audio.')
+        if (contents / 'Helpers').is_dir():                      # DAW Pulses et son moteur ; le Hub n'ecoute rien
+            info.setdefault('NSMicrophoneUsageDescription', 'Fuzzy DAW Pulses records the audio input you choose in Settings > Audio.')
         if os.environ.get('MACOSX_DEPLOYMENT_TARGET'):
             info['LSMinimumSystemVersion'] = os.environ['MACOSX_DEPLOYMENT_TARGET']
         info['NSHighResolutionCapable'] = True
