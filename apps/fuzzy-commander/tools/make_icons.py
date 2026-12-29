@@ -28,10 +28,30 @@ else:
 png = os.path.join(assets, "icon.png")
 pm.save(png)
 
+# Jusqu'à 64 px : le dessin sans texte (icon_source_small.png), s'il existe
+small_src = os.path.join(assets, "icon_source_small.png")
+small = QPixmap(small_src) if os.path.exists(src) and os.path.exists(small_src) else pm
+
+
+def sized(n):
+    return (small if n <= 64 else pm).scaled(n, n, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+
+
 # .ico multi-résolution (Pillow)
 try:
+    from io import BytesIO
     from PIL import Image
-    Image.open(png).save(os.path.join(assets, "icon.ico"), sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
+    from PySide6.QtCore import QBuffer
+
+    def image(n):
+        buf = QBuffer()
+        buf.open(QBuffer.ReadWrite)
+        sized(n).save(buf, "PNG")
+        return Image.open(BytesIO(bytes(buf.data()))).convert("RGBA")
+
+    sizes = (16, 24, 32, 48, 64, 128, 256)
+    pictures = [image(n) for n in sizes]
+    pictures[-1].save(os.path.join(assets, "icon.ico"), sizes=[(s, s) for s in sizes], append_images=pictures[:-1])
     print("icon.ico OK")
 except Exception as e:
     print("icon.ico ignoré (Pillow absent) :", e)
@@ -44,7 +64,7 @@ if sys.platform == "darwin" and shutil.which("iconutil"):
         for scale in (1, 2):
             n = s * scale
             name = f"icon_{s}x{s}{'@2x' if scale == 2 else ''}.png"
-            pm.scaled(n, n, Qt.KeepAspectRatio, Qt.SmoothTransformation).save(os.path.join(iconset, name))
+            sized(n).save(os.path.join(iconset, name))
     subprocess.run(["iconutil", "-c", "icns", iconset, "-o", os.path.join(assets, "icon.icns")], check=True)
     shutil.rmtree(iconset)
     print("icon.icns OK")

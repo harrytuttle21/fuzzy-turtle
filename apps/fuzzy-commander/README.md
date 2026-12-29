@@ -1,4 +1,4 @@
-# Fuzzy Commander — v1.0.3
+# Fuzzy Commander — v1.0.4
 
 **Éditeur : Fuzzy Turtle Software**
 
@@ -34,7 +34,7 @@ bash run_linux.sh
 
 | OS | Commande | Résultat |
 |---|---|---|
-| macOS | `bash build_macos.sh` | `dist/Fuzzy Commander.app` + `dist/FuzzyCommander-1.0.3-macOS.dmg` |
+| macOS | `bash build_macos.sh` | `dist/Fuzzy Commander.app` + `dist/FuzzyCommander-1.0.4-macOS.dmg` |
 | Windows | `build_windows.bat` | `dist\Fuzzy Commander\Fuzzy Commander.exe` |
 | Linux | `bash build_linux.sh` | `dist/Fuzzy Commander/` + archive `.tar.gz` |
 
@@ -43,10 +43,10 @@ compilation croisée). Sur macOS, l'app est signée « ad hoc » : au premier la
 clic droit > Ouvrir si Gatekeeper affiche un avertissement.
 
 ### Icône
-Déposez l'icône officielle Fuzzy Turtle Software (PNG carré, idéalement 1024 × 1024) sous
-`fuzzycommander/assets/icon_source.png`, puis lancez `python tools/make_icons.py`
+L'icône de la famille Fuzzy (la tortue, en vert) est dans `fuzzycommander/assets/icon_source.png` ; sans texte pour les
+petites tailles : `icon_source_small.png`. Pour la changer, remplacez ces fichiers, puis lancez `python tools/make_icons.py`
 (c'est fait automatiquement par les scripts de build). Le script génère `icon.png`, `icon.ico`
-et, sur macOS, `icon.icns`. En attendant, une icône de remplacement « FUZZY » est utilisée.
+et, sur macOS, `icon.icns`. Les icônes de toutes les applis sont dessinées par `assets/icons/make_icons.py` (racine du dépôt).
 
 ---
 
@@ -193,6 +193,7 @@ python tests/test_ui.py        # interface complète en mode hors écran + captu
 - Le changement de langue s'applique au redémarrage.
 
 ## Historique
+- **1.0.4** : nouvelle icône, de la même famille que les autres applis Fuzzy.
 - **1.0.3** : les fenêtres de transfert, conflit, erreur, extraction, recherche et synchronisation ne s'élargissent plus avec les chemins longs (texte raccourci avec « … », chemin complet en info-bulle).
 - **1.0.2** : compression et décompression vers le panneau opposé par défaut, réglable dans les Préférences.
 - **1.0.1** : indicateur de transferts à largeur fixe dans la barre d'état ; copier / couper / coller avec le Finder (clic droit, raccourcis, Maj = déplacer, coller dans un dossier).

@@ -1,7 +1,7 @@
 # Fuzzy Audio Converter
 
 Convertisseur audio par **Fuzzy Turtle Software** — Tauri 2 (Rust + interface HTML) et FFmpeg.
-Version actuelle : 0.1.1 (macOS d'abord ; Windows et Linux : même code). Licence : GPL v3, comme le reste du dépôt.
+Version actuelle : 0.1.2 (macOS d'abord ; Windows et Linux : même code). Licence : GPL v3, comme le reste du dépôt.
 
 > Le binaire FFmpeg (~75 Mo) n'est pas versionné : `npm run ffmpeg` le télécharge dans `src-tauri/binaries/`
 > avant la compilation.
@@ -47,8 +47,9 @@ La première compilation Rust prend plusieurs minutes.
 
 ## Icône et logo
 
-- `app-icon.png` : icône de l'appli (carré arrondi « FAC », 1024×1024, coins transparents). Pour la changer,
-  remplacez ce fichier puis lancez `npm run icons` (régénère `src-tauri/icons/` : icns, ico, png).
+- `app-icon.png` : icône de l'appli (la tortue Fuzzy, en jaune, 1024×1024, coins transparents). Elle est dessinée et
+  rangée ici par `assets/icons/make_icons.py` (racine du dépôt), avec une version sans texte pour les petites tailles.
+  `npm run icons` refait tout `src-tauri/icons/` à partir de ce seul fichier, donc avec le texte partout.
 - `src/assets/publisher-logo.png` : logo Fuzzy Turtle Software (fond transparent), affiché dans « À propos »
   et au-dessus de la zone de dépôt.
 - L'icône n'apparaît dans le **Dock** et le **Finder** que pour l'appli compilée (`npm run build`, résultat dans

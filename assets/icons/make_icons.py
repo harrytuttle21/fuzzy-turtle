@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Les icones de toutes les applis Fuzzy : la tortue de DAW Pulses, un signe et une couleur par appli (choix 2c, 29/12/2026).
 
-    python3 assets/icons/make_icons.py DOSSIER
+    python3 assets/icons/make_icons.py DOSSIER          (les dessins seulement)
+    python3 assets/icons/make_icons.py DOSSIER --apps   (et les range dans chaque appli ; il faut Pillow)
 
 Ecrit pour chaque appli NOM.svg / NOM.png (1024 points, avec le texte) et NOM_small (sans texte : 64 points et moins).
 Il faut Google Chrome et la police Inter. Le logo valide de DAW Pulses (apps/daw-pulses/resources) n'est pas refait ici.
@@ -54,6 +55,40 @@ def svg(app, small=False, size=1024):
     s += f'<g {g} stroke="{line}" stroke-width="{w}">{ds}</g>'
     if app == 'hub': s += ''.join(f'<circle cx="{x}" cy="{y}" r="{r}" fill="{line}"/>' for x, y, r in ((512, 512, 40), (512, 392, 26), (616, 572, 26), (408, 572, 26)))
     return s + '</g></svg>'
+def put_in_apps(out):
+    import base64, io, re
+    from PIL import Image
+    root = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'apps')
+    def icon(app, n, small=None):                    # une marge autour, comme les autres icones du Dock ; sans texte jusqu'a 64
+        small = n <= 64 if small is None else small
+        k, o = round(n * 0.86), Image.new('RGBA', (n, n))
+        o.paste(Image.open(f'{out}/{app}{"_small" if small else ""}.png').convert('RGBA').resize((k, k), Image.LANCZOS), ((n - k) // 2, (n - k) // 2))
+        return o
+    def save(app, where, *sizes):
+        file = os.path.join(root, where)
+        ims = [icon(app, n) for n in sizes]
+        ims[-1].save(file, append_images=ims[:-1], **({'sizes': [(n, n) for n in sizes]} if file.endswith('.ico') else {}), **({'optimize': True} if file.endswith('.png') else {}))
+    mac, win = (16, 32, 64, 128, 256, 512, 1024), (16, 24, 32, 48, 64, 128, 256)
+    save('hub', 'hub/resources/hub.icns', *mac)
+    a = 'fuzzy-commander/fuzzycommander/assets/'
+    icon('commander', 1024).save(os.path.join(root, a + 'icon_source.png'), optimize=True)
+    icon('commander', 1024, True).resize((256, 256), Image.LANCZOS).save(os.path.join(root, a + 'icon_source_small.png'), optimize=True)
+    save('commander', a + 'icon.png', 1024)
+    save('commander', a + 'icon.ico', *win)
+    a = 'fuzzy-audio-converter/'
+    save('converter', a + 'app-icon.png', 1024)
+    for name, n in (('32x32', 32), ('64x64', 64), ('128x128', 128), ('128x128@2x', 256), ('icon', 512)):
+        save('converter', a + f'src-tauri/icons/{name}.png', n)
+    save('converter', a + 'src-tauri/icons/icon.icns', *mac)
+    save('converter', a + 'src-tauri/icons/icon.ico', *win)
+    a = 'fuzzy-deck-connect/'
+    save('deck', a + 'Resources/AppIcon.png', 1024)
+    icon('deck', 1024, True).resize((256, 256), Image.LANCZOS).save(os.path.join(root, a + 'Resources/AppIconSmall.png'), optimize=True)
+    save('deck', a + 'Resources/AppIcon.icns', *mac)
+    file, data = os.path.join(root, a + 'Sources/ConnectDeck/AppIconData.swift'), io.BytesIO()
+    icon('deck', 256).save(data, 'PNG', optimize=True)
+    text = open(file).read()
+    open(file, 'w').write(re.sub('base64 = "[^"]*"', 'base64 = "' + base64.b64encode(data.getvalue()).decode() + '"', text, count=1))
 if __name__ == '__main__':
     out = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else 'icons')
     os.makedirs(out, exist_ok=True)
@@ -66,3 +101,4 @@ if __name__ == '__main__':
             subprocess.run([chrome, '--headless', '--no-sandbox', '--disable-gpu', '--hide-scrollbars', '--default-background-color=00000000',
                             '--window-size=1024,1024', f'--screenshot={file}.png', f'file://{file}.html'], stderr=subprocess.DEVNULL, check=True)
             os.remove(file + '.html')
+    if '--apps' in sys.argv: put_in_apps(out)

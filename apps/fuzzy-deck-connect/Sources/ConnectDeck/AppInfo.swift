@@ -3,12 +3,12 @@ import AppKit
 enum AppInfo {
     static let publisher = "Fuzzy Turtle Software"
     static let copyright = "© 2026 Fuzzy Turtle Software"
-    static let fallbackVersion = "1.7"
+    static let fallbackVersion = "1.7.1"
     static var version: String {
         Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? fallbackVersion
     }
     static var build: String {
-        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "7"
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "8"
     }
 
     @MainActor static func showAbout() {

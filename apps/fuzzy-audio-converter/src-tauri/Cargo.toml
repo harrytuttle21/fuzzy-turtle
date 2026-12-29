@@ -1,6 +1,6 @@
 [package]
 name = "fuzzy-audio-converter"
-version = "0.1.1"
+version = "0.1.2"
 description = "Fuzzy Audio Converter"
 authors = ["Fuzzy Turtle Software"]
 edition = "2021"

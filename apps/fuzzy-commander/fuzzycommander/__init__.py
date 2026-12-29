@@ -5,7 +5,7 @@
 
 APP_NAME = "Fuzzy Commander"
 PUBLISHER = "Fuzzy Turtle Software"
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 BUILD = "2026.12.21"
 LICENSE = "GPL v3 — © 2026 Fuzzy Turtle Software"
 ORG_DOMAIN = "fuzzyturtle.software"

@@ -53,6 +53,9 @@ Champ « Dossier distant par défaut » (SSH, SFTP, FTP). Si le dossier n'existe
 - Éditeur « Fuzzy Turtle Software » (À propos, copyright, identifiant de bundle com.fuzzyturtle.connectdeck).
 - Icône : `build_app.sh` génère AppIcon.icns (sips/iconutil, sinon Resources/AppIcon.icns) et rafraîchit le cache du Finder.
 
+### Version 1.7.1
+- Nouvelle icône, de la même famille que les autres applis Fuzzy (la tortue, en bleu).
+
 ### Version 1.7
 - Application renommée **Fuzzy Deck Connect** (nom affiché, À propos, textes, bundle « Fuzzy Deck Connect.app »). Identifiant technique et fichier du coffre inchangés (`com.fuzzyturtle.connectdeck`, `ConnectDeck.vault`) : vos données et réglages sont conservés.
 - Roue crantée (barre d'outils et barre d'onglets) : ouvre les Réglages (⌘,).
