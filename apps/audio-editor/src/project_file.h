@@ -14,7 +14,7 @@ namespace projectfile
 QJsonObject soundToJson (const edit::Sound&, std::vector<edit::SourcePtr>& sources);
 bool soundFromJson (const QJsonObject&, const std::vector<edit::SourcePtr>& sources, edit::Sound&);
 
-struct Media { QString path, sha256; qint64 size = 0; edit::Frames frames = 0; double rate = 0; };
+struct Media { QString path, sha256; qint64 size = 0; edit::Frames frames = 0; double rate = 0, converted = 0; };   // converted : la frequence du montage, si ce n'est pas la sienne
 struct Loaded
 {
     QJsonObject data;                                 // tout le fichier, pour rendre ce qu'on ne connait pas

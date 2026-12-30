@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
+#include <QDragMoveEvent>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
@@ -20,6 +21,7 @@
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
+#include <QSlider>
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTimer>
@@ -172,9 +174,9 @@ void EditorWindow::loadProject (const QString& folder)
         {
             std::shared_ptr<edit::Source> one;
             const std::string file = p->media[i].path.toStdString();
-            if (const auto e = audio::open (file, work[i], one, [&] (double x) { return goOn (((double) i + x) / (double) p->media.size()); }); ! e.empty())
+            if (const auto e = audio::open (file, work[i], one, [&] (double x) { return goOn (((double) i + x) / (double) p->media.size()); }, p->media[i].converted); ! e.empty())
                 return e == audio::kStopped ? e : "“" + p->media[i].path.section ('/', -1).toStdString() + "”: " + e;
-            if (p->media[i].rate > 0 && std::abs (one->rate - p->media[i].rate) > 0.5) return "“" + one->name + "” is not at the same sample rate as before";
+            if (p->media[i].rate > 0 && std::abs (one->nativeRate - p->media[i].rate) > 0.5) return "“" + one->name + "” is not at the same sample rate as before";
             (*sources)[i] = one;
         }
         return {};
@@ -261,11 +263,117 @@ void EditorWindow::closeEvent (QCloseEvent* e)
     leave ([this] { closing = true; QTimer::singleShot (0, this, &QWidget::close); });
 }
 void EditorWindow::dragEnterEvent (QDragEnterEvent* e) { if (e->mimeData()->hasUrls() && e->mimeData()->urls().front().isLocalFile()) e->acceptProposedAction(); }
+// AE2b, 5a : un son ouvert, un fichier son au-dessus de l'onde : un trait montre ou il va entrer
+static QStringList soundsIn (const QMimeData* m)
+{
+    QStringList list;
+    for (const QUrl& u : m->urls()) if (u.isLocalFile()) list << u.toLocalFile();
+    return list;
+}
+static bool isAnyProject (const QString& f) { return projectfile::isProject (f) || f.endsWith (".fuzzy", Qt::CaseInsensitive); }
+void EditorWindow::dragMoveEvent (QDragMoveEvent* e)
+{
+    const QStringList files = soundsIn (e->mimeData());
+    if (files.isEmpty()) return;
+    e->acceptProposedAction();
+    if (pages->currentIndex() != 1 || isAnyProject (files.front())) return;
+    const QPoint p = wave->mapFrom (this, e->position().toPoint());
+    const bool above = wave->rect().contains (p);
+    wave->setDrop (above ? wave->at (p.x()) : wave->cursorAt(),
+                   files.size() == 1 ? tr ("Insert “%1” here").arg (QFileInfo (files.front()).fileName()) : tr ("Insert %1 sounds here").arg (files.size()));
+}
+void EditorWindow::dragLeaveEvent (QDragLeaveEvent*) { wave->setDrop (-1, {}); }
 void EditorWindow::dropEvent (QDropEvent* e)
 {
-    const QString file = e->mimeData()->urls().front().toLocalFile();
+    const QStringList files = soundsIn (e->mimeData());
+    const Frames at = wave->dropAt() >= 0 ? wave->dropAt() : wave->cursorAt();
+    wave->setDrop (-1, {});
+    if (files.isEmpty()) return;
     e->acceptProposedAction();
-    QTimer::singleShot (0, this, [this, file] { openFile (file); });
+    QTimer::singleShot (0, this, [=, this] { pages->currentIndex() == 1 && ! isAnyProject (files.front()) ? insertFiles (files, at) : openFile (files.front()); });
+}
+void EditorWindow::insertFiles (const QStringList& files, Frames at)
+{
+    if (! hasSound() || job.running()) return;
+    closePanel();
+    stopPlaying();
+    insertNext (std::make_shared<QStringList> (files), at, 0);
+}
+void EditorWindow::insertNext (std::shared_ptr<QStringList> files, Frames at, size_t done)
+{
+    if (files->isEmpty()) return;
+    const QString file = QFileInfo (files->takeFirst()).absoluteFilePath(), shownName = QFileInfo (file).fileName();
+    auto result = std::make_shared<std::shared_ptr<edit::Source>>();
+    const std::string from = file.toStdString(), work = rescue.workFile().toStdString();
+    const double rate = sound().rate;
+    busyText->setText (tr ("Inserting “%1”").arg (shownName));
+    pages->setCurrentIndex (2);
+    job.start ([=] (const Job::GoOn& goOn) { return audio::open (from, work, *result, goOn, rate); }, [=, this] (QString error)
+    {
+        pages->setCurrentIndex (1);
+        if (! error.isEmpty()) return say (tr ("“%1” cannot be inserted: %2").arg (shownName, error), 15000);
+        edit::Pieces what = edit::fromSource (*result).pieces;
+        const Frames n = edit::lengthOf (what);
+        edit::Sound s = sound();
+        edit::join (s, what, (*result)->channels);
+        edit::insertPart (s, at, std::move (what), QFileInfo (file).completeBaseName().toStdString());
+        originals.insert (QFileInfo (file).canonicalFilePath());
+        commit (tr ("Insert"), std::move (s), at, at + n, at);
+        wave->reveal (at, at + n);
+        if (std::abs ((*result)->nativeRate - rate) > 0.5)
+            say (tr ("“%1” was converted from %2 to %3 kHz").arg (shownName).arg ((*result)->nativeRate / 1000).arg (rate / 1000), 10000);
+        insertNext (files, at + n, done + 1);
+    });
+}
+void EditorWindow::paste()
+{
+    closePanel();
+    if (clipboard.empty() || ! hasSound() || job.running()) return;
+    if (std::abs (clipboardRate - sound().rate) < 0.5) return pasteNow (clipboard);
+    stopPlaying();                                    // une autre frequence : les sons copies sont convertis d'abord
+    auto pairs = std::make_shared<std::vector<std::pair<edit::SourcePtr, edit::SourcePtr>>>();
+    std::vector<std::string> work;
+    for (const edit::Piece& p : clipboard)
+        if (p.source != nullptr && std::none_of (pairs->begin(), pairs->end(), [&] (const auto& x) { return x.first == p.source; }))
+        {
+            pairs->push_back ({ p.source, nullptr });
+            work.push_back (rescue.workFile().toStdString());
+        }
+    const double rate = sound().rate, was = clipboardRate;
+    busyText->setText (tr ("Converting from %1 to %2 kHz").arg (was / 1000).arg (rate / 1000));
+    pages->setCurrentIndex (2);
+    job.start ([=] (const Job::GoOn& goOn) -> std::string
+    {
+        for (size_t i = 0; i < pairs->size(); ++i)
+        {
+            std::shared_ptr<edit::Source> one;
+            if (const auto e = audio::convert (*(*pairs)[i].first, rate, work[i], one, [&] (double p) { return goOn (((double) i + p) / (double) pairs->size()); }); ! e.empty()) return e;
+            (*pairs)[i].second = one;
+        }
+        return {};
+    }, [=, this] (QString error)
+    {
+        pages->setCurrentIndex (1);
+        if (! error.isEmpty()) return say (tr ("Not pasted: %1").arg (error), 15000);
+        clipboard = edit::rescaled (clipboard, *pairs);                               // la prochaine fois, c'est deja fait
+        clipboardRate = rate;
+        pasteNow (clipboard);
+    });
+}
+void EditorWindow::pasteNow (const edit::Pieces& copied)
+{
+    edit::Sound s = sound();
+    edit::Pieces what = copied;
+    edit::join (s, what, clipboardChannels);
+    const Frames at = wave->hasSelection() ? wave->selectionStart() : on ? player.position() : wave->cursorAt();
+    if (wave->hasSelection()) edit::remove (s, at, wave->selectionEnd());
+    edit::insert (s, at, what);                       // 7a de l'AE1 : pousse la suite
+    commit (tr ("Paste"), std::move (s), 0, 0, at + edit::lengthOf (what));
+}
+bool EditorWindow::eventFilter (QObject* o, QEvent* e)
+{
+    if (o == pan && e->type() == QEvent::MouseButtonDblClick) { pan->setValue (0); return true; }
+    return QMainWindow::eventFilter (o, e);
 }
 void EditorWindow::remember (const QString& file, double length)
 {
@@ -332,9 +440,16 @@ void EditorWindow::openPanel (Panel p)
     if (shown != none) closePanel();
     shown = p;
     preview = sound();
-    stripName->setText (p == fadeIn ? tr ("Fade In") : p == fadeOut ? tr ("Fade Out") : tr ("Normalize"));
-    fadeBox->setVisible (p != normalize);
+    stripName->setText (p == fadeIn ? tr ("Fade In") : p == fadeOut ? tr ("Fade Out") : p == volume ? tr ("Volume") : tr ("Normalize"));
+    fadeBox->setVisible (p == fadeIn || p == fadeOut);
     normalBox->setVisible (p == normalize);
+    volumeBox->setVisible (p == volume);
+    if (p == volume)
+    {
+        const QSignalBlocker q1 (gain), q2 (pan);     // on repart de zero : ce reglage s'ajoute au precedent
+        gain->setValue (0);
+        pan->setValue (0);
+    }
     strip->show();
     selectionChanged();
 }
@@ -355,7 +470,7 @@ void EditorWindow::closePanel()
 void EditorWindow::selectionChanged()
 {
     if (! hasSound()) return;
-    if (shown == normalize) measure();
+    if (measures()) measure();
     else if (shown != none)
     {
         const auto [a, b] = range();
@@ -375,36 +490,61 @@ void EditorWindow::selectionChanged()
 }
 void EditorWindow::measure()
 {
-    measured = -1;
+    known = false;
     updatePanel();
-    auto result = std::make_shared<float> (0.0f);
+    auto result = std::make_shared<audio::Level>();
     const auto [a, b] = range();
-    job.start ([s = sound(), a = a, b = b, result] (const Job::GoOn& goOn) { return audio::peak (s, a, b, *result, goOn); }, [this, result] (QString error)
+    job.start ([s = sound(), a = a, b = b, result] (const Job::GoOn& goOn) { return audio::measure (s, a, b, *result, goOn); }, [this, result] (QString error)
     {
-        if (shown != normalize) return;
+        if (! measures()) return;
         if (! error.isEmpty()) { closePanel(); return say (tr ("This sound cannot be measured: %1").arg (error)); }
-        measured = *result;
+        level = *result;
+        known = true;
         updatePanel();
     });
 }
+static double decibelsOf (double x) { return 20 * std::log10 (std::max (1e-10, x)); }
+static QString signedText (double v) { return (v >= 0 ? "+" : "") + QString::number (v, 'f', 1); }
 void EditorWindow::updatePanel()
 {
     if (shown == none) return;
     preview = sound();
     const auto [a, b] = range();
+    const auto bold = [] (const QString& t) { return QString ("<b style='color:%1'>%2</b>").arg (T::css (T::text), t); };
+    const auto warn = [] (const QString& t) { return QString ("<span style='color:%1'>%2</span>").arg (T::css (T::orangeText), t); };
     bool ready = true;
     if (shown == normalize)
     {
+        const bool loud = ways->checkedId() == 1;
+        decibels->setVisible (! loud);
+        lufs->setVisible (loud);
         const QString part = wave->hasSelection() ? tr ("Selection") : tr ("Whole sound");
-        ready = measured > 1e-5f;
-        if (measured < 0) measureText->setText (tr ("Measuring…"));
-        else if (! ready) measureText->setText (tr ("Only silence here: nothing to normalize"));
+        ready = known && level.peak() > 1e-5f && (! loud || level.lufs > -100);
+        QString text;
+        if (! known) text = tr ("Measuring…");
+        else if (! ready) text = tr ("Only silence here: nothing to normalize");
         else
         {
-            const double have = 20 * std::log10 ((double) measured), by = decibels->value() - have;
-            measureText->setText (tr ("Now %1 dB  ·  Gain %2%3 dB  ·  %4").arg (have, 0, 'f', 1).arg (by >= 0 ? "+" : "").arg (by, 0, 'f', 1).arg (part));
+            const double peak = decibelsOf (level.peak()), most = -1 - peak;            // les cretes ne depassent pas -1 dB (3a : pas de limiteur)
+            double by = loud ? lufs->value() - level.lufs : decibels->value() - peak;
+            const bool held = loud && by > most + 0.05;
+            if (held) by = most;
+            text = tr ("Now %1 · Gain %2").arg (bold (loud ? tr ("%1 LUFS").arg (level.lufs, 0, 'f', 1) : tr ("%1 dB").arg (peak, 0, 'f', 1)), bold (signedText (by) + " dB")) + " · "
+                 + (held ? warn (tr ("Stops at %1 LUFS, so peaks stay under -1 dB").arg (level.lufs + by, 0, 'f', 1)) : part);
             edit::gain (preview, a, b, std::pow (10.0, by / 20));
         }
+        measureText->setText (text);
+    }
+    else if (shown == volume)
+    {
+        const double by = std::pow (10.0, gain->value() / 20), side = pan->value() / 100.0;
+        ready = std::abs (gain->value()) > 0.04 || pan->value() != 0;
+        panText->setText (pan->value() == 0 ? tr ("Center") : QString ("%1 %2").arg (std::abs (pan->value())).arg (pan->value() < 0 ? "L" : "R"));
+        if (ready) edit::volume (preview, a, b, by, side);
+        const edit::Mix m = edit::panOf (side);
+        const double after = decibelsOf (by * std::max (level.left * m.ll, level.right * m.rr));
+        afterText->setText (! known ? tr ("Measuring…") : level.peak() < 1e-5f ? tr ("Only silence here")
+                            : after > 0.04 ? warn (tr ("Peak after %1 dB: too loud, it will clip").arg (signedText (after))) : tr ("Peak after %1").arg (bold (QString::number (after, 'f', 1) + " dB")));
     }
     else
     {
@@ -435,7 +575,7 @@ void EditorWindow::applyPanel()
 // ------------------------------------------------------------------------------------------------ la lecture
 void EditorWindow::playFrom (Frames at)
 {
-    if (! hasSound() || (job.running() && shown != normalize)) return;
+    if (! hasSound() || (job.running() && ! measures())) return;
     const edit::Sound& s = heard();
     const auto [a, b] = range();
     if (b <= a) return;
@@ -660,6 +800,9 @@ void EditorWindow::exportWith (int part, std::function<void()> then)
     const auto all = edit::parts (sound());
     for (size_t k = 0; k < all.size(); ++k) cut.push_back ({ partName (all[k], k), all[k].a, all[k].b });
     ExportDialog d (baseName(), folder, sound().rate, sound().channels, sound().length(), wave->selectionEnd() - wave->selectionStart(), cut, this);
+    d.setSelection (wave->selectionStart(), wave->selectionEnd());
+    d.artist->setText (settings.value ("tagArtist").toString());
+    d.album->setText (settings.value ("tagAlbum").toString());
     if (part >= 0) d.pickPart (part);
     d.isOriginal = [this] (const QString& f) { return originals.count (QFileInfo (f).canonicalFilePath()) > 0; };
     d.mayReplace = [this] (const QStringList& f)
@@ -669,10 +812,11 @@ void EditorWindow::exportWith (int part, std::function<void()> then)
     };
     if (! runExport (d)) return;
     settings.setValue ("exportFolder", d.folder());
+    if (d.tagged()) { settings.setValue ("tagArtist", d.artist->text().trimmed()); settings.setValue ("tagAlbum", d.album->text().trimmed()); }
     std::vector<Out> files;
-    if (d.chosen() == ExportDialog::eachPart) for (const auto& t : d.targets()) files.push_back ({ t.file, t.a, t.b });
-    else if (d.chosen() == ExportDialog::selectionOnly) files.push_back ({ d.file(), wave->selectionStart(), wave->selectionEnd() });
-    else files.push_back ({ d.file(), 0, sound().length() });
+    if (d.chosen() == ExportDialog::eachPart) for (const auto& t : d.targets()) files.push_back ({ t.file, t.a, t.b, t.title, t.track });
+    else if (d.chosen() == ExportDialog::selectionOnly) files.push_back ({ d.file(), wave->selectionStart(), wave->selectionEnd(), {}, 0 });
+    else files.push_back ({ d.file(), 0, sound().length(), {}, 0 });
     startExport (std::move (files), d.format(), d.chosen() == ExportDialog::wholeSound, std::move (then));
 }
 void EditorWindow::startExport (std::vector<Out> files, audio::Format format, bool everything, std::function<void()> then)
@@ -705,7 +849,9 @@ void EditorWindow::startExport (std::vector<Out> files, audio::Format format, bo
         {
             float peak = 0;
             const double n = (double) (f.b - f.a);
-            if (const auto e = audio::save (s, f.a, f.b, f.file.toStdString(), format, peak, [&] (double p) { return goOn ((before + p * n) / total); }); ! e.empty()) return e;
+            audio::Format one = format;
+            if (f.track > 0) { one.tags.title = f.title.toStdString(); one.tags.track = f.track; }                 // 8a
+            if (const auto e = audio::save (s, f.a, f.b, f.file.toStdString(), one, peak, [&] (double p) { return goOn ((before + p * n) / total); }); ! e.empty()) return e;
             *loudest = std::max (*loudest, peak);
             before += n;
             ++*done;
@@ -727,8 +873,8 @@ void EditorWindow::startExport (std::vector<Out> files, audio::Format format, bo
             if (! unsaved()) { rescueTimer->stop(); rescue.clear(); }
         }
         const QString what = count == 1 ? tr ("“%1” is exported").arg (first) : tr ("%1 files are exported").arg (count);
-        if (*loudest > 1.0f && format.bits != 32)
-            say (tr ("%1, but the loudest peaks (+%2 dB) were clipped. Normalize first, or choose 32-bit float.").arg (what).arg (20 * std::log10 ((double) *loudest), 0, 'f', 1), 20000);
+        if (*loudest > 1.0f && ! format.whole())
+            say (tr ("%1, but the loudest peaks (+%2 dB) were clipped. Normalize first, or choose WAV 32-bit float.").arg (what).arg (20 * std::log10 ((double) *loudest), 0, 'f', 1), 20000);
         else say (what, 10000);
         refresh();
         if (then) then();

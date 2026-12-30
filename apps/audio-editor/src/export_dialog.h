@@ -6,6 +6,7 @@
 
 #include <functional>
 
+
 class QButtonGroup;
 class QCheckBox;
 class QLabel;
@@ -26,7 +27,9 @@ public:
                   const std::vector<Part>& parts, QWidget* parent);
     QString file() const;
     void pickPart (int);                              // « Export This Part… » : elle seule cochee
-    struct Target { QString file; edit::Frames a = 0, b = 0; };
+    struct Target { QString file; edit::Frames a = 0, b = 0; QString title; int track = 0; };
+    void setSelection (edit::Frames a, edit::Frames b);                  // si c'est une partie, son nom est propose
+    bool tagged() const;                              // FLAC, MP3, OGG
     std::vector<Target> targets() const;              // les parties cochees
     What chosen() const;
     QString folder() const { return place; }
@@ -38,8 +41,10 @@ public:
     void accept() override;
 
     QLineEdit* name = nullptr;
-    QButtonGroup *kinds = nullptr, *qualities = nullptr, *what = nullptr;
+    QLineEdit *title = nullptr, *artist = nullptr, *album = nullptr;     // jamais obligatoires
+    QButtonGroup *kinds = nullptr, *qualities = nullptr, *mp3 = nullptr, *ogg = nullptr, *what = nullptr;
     QLabel *where = nullptr, *size = nullptr, *problem = nullptr;
+    QWidget* tagBox = nullptr;
     std::vector<QCheckBox*> boxes;
     QPushButton* ok = nullptr;
 
@@ -48,7 +53,11 @@ private:
     QString partFile (size_t) const;
     QString base;
     std::vector<Part> parts;
-    QWidget *nameLabel = nullptr, *list = nullptr;
+    QWidget *nameLabel = nullptr, *list = nullptr, *titleLabel = nullptr;
+    QWidget *depthRow = nullptr, *mp3Row = nullptr, *oggRow = nullptr;
+    QLabel *speed = nullptr, *partNote = nullptr;
+    QString selectionName;
+    void propose();                                   // nom et titre, tant qu'il n'y a rien ecrit
     QString place;
     double rate;
     int channels;

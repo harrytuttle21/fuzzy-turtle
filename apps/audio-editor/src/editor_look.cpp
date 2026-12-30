@@ -19,6 +19,7 @@
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
+#include <QSlider>
 #include <QStackedWidget>
 #include <QTimer>
 #include <fuzzy/theme.h>
@@ -113,6 +114,7 @@ void EditorWindow::buildActions()
         if (! wave->hasSelection()) return;
         clipboard = edit::copy (sound(), wave->selectionStart(), wave->selectionEnd());
         clipboardRate = sound().rate;
+        clipboardChannels = sound().channels;
         refresh();
     };
     act.open = make (tr ("Open…"), QKeySequence::Open, tr ("Open a sound or a project"), [this]
@@ -131,18 +133,7 @@ void EditorWindow::buildActions()
     act.redo = make (tr ("Redo"), QKeySequence ("Ctrl+Shift+Z"), tr ("Redo"), [this] { closePanel(); if (now + 1 < history.size()) go (now + 1); });
     act.cut = make (tr ("Cut"), QKeySequence::Cut, tr ("Remove the selection and keep it for Paste"), [=] { keep(); cutOut (tr ("Cut")); });
     act.copy = make (tr ("Copy"), QKeySequence::Copy, tr ("Keep the selection for Paste"), keep);
-    act.paste = make (tr ("Paste"), QKeySequence::Paste, tr ("Insert at the cursor, or replace the selection"), [this]
-    {
-        closePanel();
-        if (clipboard.empty()) return;
-        if (std::abs (clipboardRate - sound().rate) > 0.5)
-            return say (tr ("Not pasted: the copied sound is at %1 kHz, this one at %2 kHz").arg (clipboardRate / 1000).arg (sound().rate / 1000));
-        edit::Sound s = sound();
-        const Frames at = wave->hasSelection() ? wave->selectionStart() : on ? player.position() : wave->cursorAt();
-        if (wave->hasSelection()) edit::remove (s, at, wave->selectionEnd());
-        edit::insert (s, at, clipboard);              // 7a : pousse la suite
-        commit (tr ("Paste"), std::move (s), 0, 0, at + edit::lengthOf (clipboard));
-    });
+    act.paste = make (tr ("Paste"), QKeySequence::Paste, tr ("Insert at the cursor, or replace the selection"), [this] { paste(); });
     act.del = make (tr ("Delete"), QKeySequence(), tr ("Remove the selection"), [=] { cutOut (tr ("Delete")); });
     act.del->setShortcuts ({ QKeySequence (Qt::Key_Backspace), QKeySequence (Qt::Key_Delete) });
     act.trim = make (tr ("Trim"), QKeySequence ("Ctrl+T"), tr ("Keep only the selection"), [this]
@@ -191,7 +182,19 @@ void EditorWindow::buildActions()
     act.fadeIn = make (tr ("Fade In"), QKeySequence(), tr ("Start softly"), [this] { openPanel (fadeIn); });
     act.fadeOut = make (tr ("Fade Out"), QKeySequence(), tr ("End softly"), [this] { openPanel (fadeOut); });
     act.normalize = make (tr ("Normalize"), QKeySequence(), tr ("Bring the loudest peak to a chosen level"), [this] { openPanel (normalize); });
-    for (auto* a : { act.fadeIn, act.fadeOut, act.normalize }) a->setCheckable (true);
+    act.volume = make (tr ("Volume"), QKeySequence(), tr ("Louder, softer, left or right"), [this] { openPanel (volume); });
+    for (auto* a : { act.fadeIn, act.fadeOut, act.volume, act.normalize }) a->setCheckable (true);
+    // Mono, stereo : toujours tout le son
+    act.mono = make (tr ("Mix to Mono"), QKeySequence(), {}, [this] { change (tr ("Mix to Mono"), [] (edit::Sound& s) { edit::toMono (s, edit::kMono); }); });
+    act.left = make (tr ("Keep Left Only"), QKeySequence(), {}, [this] { change (tr ("Keep Left Only"), [] (edit::Sound& s) { edit::toMono (s, edit::kLeft); }); });
+    act.right = make (tr ("Keep Right Only"), QKeySequence(), {}, [this] { change (tr ("Keep Right Only"), [] (edit::Sound& s) { edit::toMono (s, edit::kRight); }); });
+    act.swap = make (tr ("Swap Left and Right"), QKeySequence(), {}, [this] { change (tr ("Swap Left and Right"), [] (edit::Sound& s) { edit::mixAll (s.pieces, edit::kSwap); }); });
+    act.stereo = make (tr ("Mono to Stereo"), QKeySequence(), {}, [this] { change (tr ("Mono to Stereo"), [] (edit::Sound& s) { edit::toStereo (s); }); });
+    auto* sides = new QMenu (tr ("Channels"), this);
+    sides->addSection (tr ("Whole sound"));
+    sides->addActions ({ act.mono, act.left, act.right, act.swap, act.stereo });
+    act.channels = sides->menuAction();
+    act.channels->setToolTip (tr ("Mono, stereo, left and right: for the whole sound"));
     act.play = make (tr ("Play / Stop"), QKeySequence (Qt::Key_Space), tr ("Play or stop"), [this] { togglePlay(); });
     act.start = make (tr ("Go to Start"), QKeySequence (Qt::Key_Home), tr ("Go to the start"), [this]
     {
@@ -240,9 +243,9 @@ void EditorWindow::buildActions()
     m->addSeparator();
     m->addActions ({ act.all, act.none });
     m = menuBar()->addMenu (tr ("Sound"));
-    m->addActions ({ act.silence, act.reverse });
+    m->addActions ({ act.silence, act.reverse, act.channels });
     m->addSeparator();
-    m->addActions ({ act.fadeIn, act.fadeOut, act.normalize });
+    m->addActions ({ act.fadeIn, act.fadeOut, act.volume, act.normalize });
     m = menuBar()->addMenu (tr ("Play"));
     m->addActions ({ act.play, act.start, act.loop });
     m = menuBar()->addMenu (tr ("View"));
@@ -251,7 +254,7 @@ void EditorWindow::buildActions()
     auto* about = make (tr ("About Fuzzy Quick Audio Editor"), {}, {}, [this]
     {
         ask (tr ("About"), tr ("<b>Fuzzy Quick Audio Editor %1</b> (%2, %3)<br><br>Fuzzy Turtle Software<br>fuzzyturtlesoftware@gmail.com<br><br>"
-                               "Free software, GPLv3. Made with Qt and JUCE.").arg (editorVersion(), editorVersionName(), editorVersionDate()), { tr ("OK") });
+                               "Free software, GPLv3. Made with Qt, JUCE and LAME.").arg (editorVersion(), editorVersionName(), editorVersionDate()), { tr ("OK") });
     });
     about->setMenuRole (QAction::AboutRole);
     m->addAction (about);
@@ -328,11 +331,17 @@ QWidget* EditorWindow::buildTools()
     auto* w = band (56, "tools");
     auto* row = rowIn (w);
     const std::vector<std::vector<QAction*>> groups { { act.cut, act.copy, act.paste, act.del }, { act.trim, act.split, act.marker, act.duplicate },
-                                                      { act.silence, act.reverse }, { act.fadeIn, act.fadeOut, act.normalize } };
+                                                      { act.silence, act.reverse, act.channels }, { act.fadeIn, act.fadeOut, act.volume, act.normalize } };
     for (size_t i = 0; i < groups.size(); ++i)
     {
         if (i > 0) row->addStretch();
-        for (QAction* a : groups[i]) row->addWidget (button (a));
+        for (QAction* a : groups[i])
+        {
+            auto* b = button (a);
+            b->setProperty ("tool", true);
+            if (a->menu() != nullptr) connect (b, &QPushButton::clicked, a, [a, b] { a->menu()->popup (b->mapToGlobal (QPoint (0, b->height() + 4))); });
+            row->addWidget (b);
+        }
     }
     return w;
 }
@@ -368,13 +377,57 @@ QWidget* EditorWindow::buildStrip()
     decibels->setValue (-1);                          // comme DAW Pulses
     decibels->setSuffix (" dB");
     decibels->setMinimumWidth (100);
+    lufs = new QDoubleSpinBox;
+    lufs->setRange (-40, -5);
+    lufs->setDecimals (1);
+    lufs->setSingleStep (0.5);
+    lufs->setValue (-14);                             // le niveau courant du streaming
+    lufs->setSuffix (" LUFS");
+    lufs->setMinimumWidth (118);
     measureText = label ({}, T::soft);
-    n->addWidget (label (tr ("Loudest peak at"), T::soft));
+    measureText->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+    volumeBox = new QWidget;
+    auto* v = new QHBoxLayout (volumeBox);
+    v->setContentsMargins (0, 0, 0, 0);
+    v->setSpacing (8);
+    gain = new QDoubleSpinBox;
+    gain->setRange (-60, 24);
+    gain->setDecimals (1);
+    gain->setSingleStep (0.5);
+    gain->setSuffix (" dB");
+    gain->setMinimumWidth (100);
+    pan = new QSlider (Qt::Horizontal);
+    pan->setRange (-100, 100);
+    pan->setFixedWidth (180);
+    pan->setFocusPolicy (Qt::NoFocus);
+    pan->setToolTip (tr ("Double-click: center"));
+    pan->installEventFilter (this);
+    panText = label (tr ("Center"), T::text, 14, true);
+    panText->setMinimumWidth (58);
+    afterText = label ({}, T::soft);
+    v->addWidget (label (tr ("Gain"), T::soft));
+    v->addWidget (gain);
+    v->addSpacing (12);
+    v->addWidget (label (tr ("Pan   L"), T::soft));
+    v->addWidget (pan);
+    v->addWidget (label ("R", T::soft));
+    v->addWidget (panText);
+    v->addSpacing (12);
+    v->addWidget (afterText);
+    n->addWidget (segments ({ tr ("Peak"), tr ("Loudness") }, ways, normalBox));
+    for (auto* b : ways->buttons()) b->setFocusPolicy (Qt::NoFocus);
+    ways->button (0)->setToolTip (tr ("The loudest instant reaches this level"));
+    ways->button (1)->setToolTip (tr ("As loud to the ear as this level (-14 LUFS: usual for streaming)"));
+    ways->button (std::clamp (QSettings().value ("normalizeWay").toInt(), 0, 1))->setChecked (true);
+    n->addSpacing (4);
+    n->addWidget (label (tr ("Target"), T::soft));
     n->addWidget (decibels);
+    n->addWidget (lufs);
     n->addSpacing (12);
-    n->addWidget (measureText);
+    n->addWidget (measureText, 1);
     row->addWidget (fadeBox);
-    row->addWidget (normalBox);
+    row->addWidget (normalBox, 1);
+    row->addWidget (volumeBox);
     row->addStretch();
     const auto push = [] (const QString& t) { auto* b = new QPushButton (t); b->setFocusPolicy (Qt::NoFocus); b->setFixedHeight (36); return b; };
     listen = push (tr ("Listen"));
@@ -389,7 +442,9 @@ QWidget* EditorWindow::buildStrip()
     connect (cancel, &QPushButton::clicked, this, &EditorWindow::closePanel);
     connect (applyButton, &QPushButton::clicked, this, &EditorWindow::applyPanel);
     connect (seconds, &QDoubleSpinBox::valueChanged, this, &EditorWindow::updatePanel);
-    connect (decibels, &QDoubleSpinBox::valueChanged, this, &EditorWindow::updatePanel);
+    for (auto* b : { decibels, lufs, gain }) connect (b, &QDoubleSpinBox::valueChanged, this, &EditorWindow::updatePanel);
+    connect (pan, &QSlider::valueChanged, this, &EditorWindow::updatePanel);
+    connect (ways, &QButtonGroup::idToggled, this, [this] (int id, bool set) { if (set) { QSettings().setValue ("normalizeWay", id); updatePanel(); } });
     connect (curves, &QButtonGroup::idToggled, this, [this] (int, bool set) { if (set) updatePanel(); });
     strip->hide();
     return strip;
@@ -574,7 +629,7 @@ void EditorWindow::build()
 {
     setWindowTitle ("Fuzzy Quick Audio Editor");
     setAcceptDrops (true);
-    setMinimumSize (1060, 560);
+    setMinimumSize (1200, 560);
     resize (1280, 720);
     buildActions();
     auto* page = new QWidget;
@@ -612,11 +667,11 @@ void EditorWindow::build()
 void EditorWindow::refresh()
 {
     if (pages == nullptr || pages->count() < 3) return;
-    const bool busy = job.running() && shown != normalize, open = hasSound() && ! busy && pages->currentIndex() == 1;
+    const bool busy = job.running() && ! measures(), open = hasSound() && ! busy && pages->currentIndex() == 1;
     const bool any = open && sound().length() > 0, chosen = any && wave->hasSelection();
     act.open->setEnabled (! busy);
     for (auto* a : { act.cut, act.copy, act.del, act.trim, act.duplicate, act.silence, act.zoomSelection }) a->setEnabled (chosen);
-    for (auto* a : { act.save, act.saveAs, act.marker, act.exportIt, act.split, act.reverse, act.fadeIn, act.fadeOut, act.normalize, act.play, act.start, act.loop, act.all, act.none, act.zoomIn, act.zoomOut, act.showAll })
+    for (auto* a : { act.save, act.saveAs, act.marker, act.exportIt, act.split, act.reverse, act.fadeIn, act.fadeOut, act.volume, act.channels, act.normalize, act.play, act.start, act.loop, act.all, act.none, act.zoomIn, act.zoomOut, act.showAll })
         a->setEnabled (any);
     act.paste->setEnabled (open && ! clipboard.empty());
     act.undo->setEnabled (open && (now > 0 || shown != none));
@@ -626,6 +681,10 @@ void EditorWindow::refresh()
     act.fadeIn->setChecked (shown == fadeIn);
     act.fadeOut->setChecked (shown == fadeOut);
     act.normalize->setChecked (shown == normalize);
+    act.volume->setChecked (shown == volume);
+    const bool two = any && sound().channels > 1;     // ce qui ne sert a rien est grise
+    for (auto* a : { act.mono, act.left, act.right, act.swap }) a->setEnabled (two);
+    act.stereo->setEnabled (any && ! two);
     if (shown == none) act.apply->setEnabled (false);
     if (act.play->property ("on").toBool() != on) { act.play->setProperty ("on", on); emit act.play->changed(); }
     listen->setText (on ? tr ("Stop") : tr ("Listen"));

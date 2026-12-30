@@ -109,16 +109,47 @@ ExportDialog::ExportDialog (const QString& baseName, const QString& folder, doub
         if (const QString f = QFileDialog::getExistingDirectory (this, tr ("Export to"), place); ! f.isEmpty()) setFolder (f);
     });
     line (tr ("Folder"), where, choose);
-    line (tr ("Format"), segments ({ "WAV", "AIFF" }, kinds, this));
-    auto* speed = new QLabel (QString ("%1 kHz").arg (rate / 1000, 0, 'g', 5), this);
+    line (tr ("Format"), segments ({ "WAV", "AIFF", "FLAC", "MP3", "OGG" }, kinds, this));
+    speed = new QLabel (this);
     speed->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
-    auto* q = segments ({ tr ("24-bit"), tr ("16-bit"), tr ("32-bit float") }, qualities, this);
-    auto* both = new QWidget (this);
-    auto* h = new QHBoxLayout (both);
+    auto* q = new QWidget (this);
+    auto* h = new QHBoxLayout (q);
     h->setContentsMargins (0, 0, 0, 0);
-    h->addWidget (q);
+    h->addWidget (depthRow = segments ({ tr ("24-bit"), tr ("16-bit"), tr ("32-bit float") }, qualities, this));
+    h->addWidget (mp3Row = segments ({ "320", "256", "192", "128" }, mp3, this));
+    h->addWidget (oggRow = segments ({ "320", "192", "128" }, ogg, this));
     h->addWidget (speed);
-    line (tr ("Quality"), both);
+    line (tr ("Quality"), q);
+
+    tagBox = new QWidget (this);
+    tagBox->setObjectName ("tags");
+    tagBox->setAttribute (Qt::WA_StyledBackground);
+    auto* t = new QGridLayout (tagBox);
+    t->setContentsMargins (16, 12, 16, 14);
+    t->setHorizontalSpacing (20);
+    t->setVerticalSpacing (8);
+    auto* head = new QLabel (tr ("Tags"), tagBox);
+    head->setStyleSheet ("font-weight: 600;");
+    auto* free = new QLabel (tr ("Optional"), tagBox);
+    free->setStyleSheet (QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)));
+    t->addWidget (head, 0, 0);
+    t->addWidget (free, 0, 1, Qt::AlignRight);
+    const auto field = [&] (int r, const QString& words, QLineEdit*& e)
+    {
+        auto* l = new QLabel (words, tagBox);
+        l->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
+        e = new QLineEdit (tagBox);
+        t->addWidget (l, r, 0);
+        t->addWidget (e, r, 1);
+        return l;
+    };
+    titleLabel = field (1, tr ("Title"), title);
+    partNote = new QLabel (tr ("The name of each part, with its track number"), tagBox);
+    t->addWidget (partNote, 1, 1);
+    field (2, tr ("Artist"), artist);
+    field (3, tr ("Album"), album);
+    t->setColumnStretch (1, 1);
+    grid->addWidget (tagBox, row++, 0, 1, 2);
 
     problem = new QLabel (this);
     problem->setWordWrap (true);
@@ -142,14 +173,29 @@ ExportDialog::ExportDialog (const QString& baseName, const QString& folder, doub
     end->addWidget (ok);
     grid->addLayout (end, row, 0, 1, 2);
 
-    for (auto* g : { kinds, qualities, what }) connect (g, &QButtonGroup::idToggled, this, [this] { refresh(); });
+    for (auto* g : { kinds, qualities, mp3, ogg, what }) connect (g, &QButtonGroup::idToggled, this, [this] { propose(); refresh(); });
     connect (name, &QLineEdit::textChanged, problem, &QWidget::hide);
-    QString proposed = baseName + tr (" - edited");   // jamais le nom de l'original
-    refresh();
     setFolder (place);
-    name->setText (proposed);
-    for (int i = 2; QFileInfo::exists (file()); ++i) name->setText (proposed + QString (" %1").arg (i));
+    propose();
+    refresh();
     name->selectAll();
+}
+void ExportDialog::setSelection (edit::Frames a, edit::Frames b)
+{
+    selectionName.clear();
+    if (parts.size() > 1) for (const Part& p : parts) if (p.a == a && p.b == b) selectionName = p.name;
+    propose();
+}
+void ExportDialog::propose()
+{
+    const bool some = chosen() == selectionOnly && ! selectionName.isEmpty();
+    if (! name->isModified())
+    {
+        const QString n = some ? base + " - " + selectionName : base + tr (" - edited");                // jamais le nom de l'original
+        name->setText (n);
+        for (int i = 2; QFileInfo::exists (file()); ++i) name->setText (n + QString (" %1").arg (i));
+    }
+    if (! title->isModified()) title->setText (some ? selectionName : base);
 }
 void ExportDialog::setFolder (const QString& f)
 {
@@ -160,9 +206,16 @@ void ExportDialog::setFolder (const QString& f)
 }
 audio::Format ExportDialog::format() const
 {
-    const int q = qualities->checkedId();
-    return { kinds->checkedId() == 1, q == 2 ? 32 : q == 1 ? 16 : 24 };
+    audio::Format f;
+    f.kind = (audio::Kind) kinds->checkedId();
+    f.bits = qualities->checkedId() == 2 ? 32 : qualities->checkedId() == 1 ? 16 : 24;
+    static const int rates[] = { 320, 256, 192, 128 }, vorbis[] = { 320, 192, 128 };
+    f.kbps = f.kind == audio::ogg ? vorbis[ogg->checkedId()] : rates[mp3->checkedId()];
+    if (tagged())
+        f.tags = { chosen() == eachPart ? std::string() : title->text().trimmed().toStdString(), artist->text().trimmed().toStdString(), album->text().trimmed().toStdString(), 0 };
+    return f;
 }
+bool ExportDialog::tagged() const { return kinds->checkedId() >= audio::flac; }
 ExportDialog::What ExportDialog::chosen() const { return (What) what->checkedId(); }
 void ExportDialog::pickPart (int n)
 {
@@ -172,27 +225,34 @@ void ExportDialog::pickPart (int n)
 QString ExportDialog::partFile (size_t i) const
 {
     QString n = QString ("%1 - %2 %3").arg (base).arg (i + 1, 2, 10, QChar ('0')).arg (parts[i].name.trimmed());
-    return n.replace ('/', '-').replace (':', '-') + (kinds->checkedId() == 1 ? ".aiff" : ".wav");
+    return n.replace ('/', '-').replace (':', '-') + audio::extensionOf ((audio::Kind) kinds->checkedId());
 }
 std::vector<ExportDialog::Target> ExportDialog::targets() const
 {
     std::vector<Target> t;
-    for (size_t i = 0; i < parts.size(); ++i) if (boxes[i]->isChecked()) t.push_back ({ place + "/" + partFile (i), parts[i].a, parts[i].b });
+    for (size_t i = 0; i < parts.size(); ++i) if (boxes[i]->isChecked()) t.push_back ({ place + "/" + partFile (i), parts[i].a, parts[i].b, parts[i].name, (int) i + 1 });
     return t;
 }
 QString ExportDialog::file() const
 {
     QString n = name->text().trimmed();
     n.replace ('/', '-').replace (':', '-');
-    for (const char* e : { ".wav", ".aiff", ".aif" }) if (n.endsWith (e, Qt::CaseInsensitive)) { n.chop ((int) strlen (e)); break; }
-    return n.isEmpty() ? QString() : place + "/" + n + (kinds->checkedId() == 1 ? ".aiff" : ".wav");
+    for (const char* e : { ".wav", ".aiff", ".aif", ".flac", ".mp3", ".ogg" }) if (n.endsWith (e, Qt::CaseInsensitive)) { n.chop ((int) strlen (e)); break; }
+    return n.isEmpty() ? QString() : place + "/" + n + audio::extensionOf ((audio::Kind) kinds->checkedId());
 }
 void ExportDialog::refresh()
 {
-    const bool aiff = kinds->checkedId() == 1;        // l'AIFF s'arrete a 24 bits
-    if (aiff && qualities->checkedId() == 2) qualities->button (0)->setChecked (true);
-    qualities->button (2)->setEnabled (! aiff);
-    qualities->button (2)->setToolTip (aiff ? tr ("WAV only") : QString());
+    const auto kind = (audio::Kind) kinds->checkedId();
+    if (kind != audio::wav && qualities->checkedId() == 2) qualities->button (0)->setChecked (true);        // AIFF et FLAC s'arretent a 24 bits
+    qualities->button (2)->setEnabled (kind == audio::wav);
+    qualities->button (2)->setToolTip (kind == audio::wav ? QString() : tr ("WAV only"));
+    depthRow->setVisible (kind <= audio::flac);
+    mp3Row->setVisible (kind == audio::mp3);
+    oggRow->setVisible (kind == audio::ogg);
+    speed->setText (kind <= audio::flac ? QString ("%1 kHz").arg (rate / 1000, 0, 'g', 5) : tr ("kbit/s"));
+    tagBox->setVisible (tagged());
+    title->setVisible (chosen() != eachPart);
+    partNote->setVisible (chosen() == eachPart);
     const bool each = chosen() == eachPart;
     const auto files = targets();
     for (QWidget* w : { (QWidget*) name, nameLabel }) w->setVisible (! each);
@@ -202,9 +262,10 @@ void ExportDialog::refresh()
     ok->setEnabled (! each || ! files.empty());
     edit::Frames n = chosen() == selectionOnly ? selection : whole;
     if (each) { n = 0; for (const auto& t : files) n += t.b - t.a; }
-    const double mb = (double) n * channels * format().bits / 8 / 1e6;
+    const double mb = kind >= audio::mp3 ? (double) n / rate * format().kbps / 8000 : (double) n * channels * format().bits / 8 / 1e6 * (kind == audio::flac ? 0.6 : 1);
     size->setText (tr ("%1 · about %2 MB").arg (! each ? clockText (n, rate) : files.size() == 1 ? tr ("1 file") : tr ("%1 files").arg (files.size())).arg (mb, 0, 'f', mb < 10 ? 1 : 0));
     problem->hide();
+    adjustSize();
 }
 void ExportDialog::accept()
 {

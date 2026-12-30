@@ -36,6 +36,7 @@ QJsonObject soundToJson (const edit::Sound& s, std::vector<edit::SourcePtr>& sou
         QJsonObject o { { "source", source }, { "from", (double) p.from }, { "length", (double) p.length }, { "gain", p.gain } };
         if (p.reversed) o["reversed"] = true;
         if (p.split) o["split"] = true;
+        if (! p.mix.plain()) o["mix"] = QJsonArray { p.mix.ll, p.mix.lr, p.mix.rl, p.mix.rr };
         if (! p.label.empty()) o["name"] = QString::fromStdString (p.label);
         QJsonArray ramps;
         for (const edit::Ramp& r : p.ramps) ramps.append (QJsonArray { r.at, r.step, r.total, r.curve });
@@ -60,6 +61,8 @@ bool soundFromJson (const QJsonObject& o, const std::vector<edit::SourcePtr>& so
         p.gain = v["gain"].toDouble (1);
         p.reversed = v["reversed"].toBool();
         p.split = v["split"].toBool();
+        if (const QJsonArray m = v["mix"].toArray(); m.size() == 4)
+            p.mix = { (float) m[0].toDouble(), (float) m[1].toDouble(), (float) m[2].toDouble(), (float) m[3].toDouble() };
         p.label = v["name"].toString().toStdString();
         if (p.length <= 0 || p.from < 0) return false;
         for (const QJsonValue r : v["ramps"].toArray())
@@ -110,7 +113,7 @@ QString load (const QString& folder, Loaded& l)
         if (it == all.end()) return say ("it is damaged");
         const QJsonObject& m = it->second;
         l.media.push_back ({ QDir::cleanPath (QDir (folder).absoluteFilePath (m["path"].toString())), m["sha256"].toString(),
-                             (qint64) m["size"].toDouble(), (edit::Frames) used["frames"].toDouble(), m["sampleRate"].toDouble() });
+                             (qint64) m["size"].toDouble(), (edit::Frames) used["frames"].toDouble(), m["sampleRate"].toDouble(), used["rate"].toDouble() });
     }
     return {};
 }
@@ -139,8 +142,10 @@ QString save (const QString& folder, QJsonObject& data, const edit::Sound& s, co
         const bool ours = ! inside.startsWith ("..") && ! QDir::isAbsolutePath (inside);
         media.append (QJsonObject { { "id", id }, { "kind", "audio" }, { "path", ours ? inside : path }, { "embedded", ours }, { "sha256", hash (path) },
                                     { "size", (double) QFileInfo (path).size() }, { "duration", (double) one->frames / one->rate },
-                                    { "sampleRate", one->rate }, { "channels", one->channels } });
-        sources.append (QJsonObject { { "media", id }, { "frames", (double) one->frames } });
+                                    { "sampleRate", one->nativeRate > 0 ? one->nativeRate : one->rate }, { "channels", one->channels } });
+        QJsonObject used_ { { "media", id }, { "frames", (double) one->frames } };
+        if (one->nativeRate > 0 && std::abs (one->nativeRate - one->rate) > 0.5) used_["rate"] = one->rate;           // converti pour ce montage
+        sources.append (used_);
     }
     montage["sources"] = sources;
     apps["audioEditor"] = montage;

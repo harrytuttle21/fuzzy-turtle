@@ -44,7 +44,7 @@ bool Rescue::write (const edit::Sound& s, const QString& name, int edits, const 
     QJsonArray sources;
     for (const auto& one : used)
         sources.append (QJsonObject { { "original", QString::fromStdString (one->original) }, { "path", QString::fromStdString (one->path) },
-                                      { "name", QString::fromStdString (one->name) }, { "frames", (double) one->frames } });
+                                      { "name", QString::fromStdString (one->name) }, { "frames", (double) one->frames }, { "nativeRate", one->nativeRate } });
     const QDateTime now = QDateTime::currentDateTime();
     QSaveFile f (own + "/rescue.json");
     if (! f.open (QIODevice::WriteOnly)) return false;
@@ -96,6 +96,7 @@ bool Rescue::load (const QString& folder, edit::Sound& s, std::vector<std::share
         one->path = v["path"].toString().toStdString();
         one->name = v["name"].toString().toStdString();
         one->frames = (edit::Frames) v["frames"].toDouble();
+        one->nativeRate = v["nativeRate"].toDouble();
         sources.push_back (one);
     }
     name = o["name"].toString();

@@ -23,7 +23,8 @@ struct Source                                         // un fichier ouvert
     std::string original, path;                       // celui de l'utilisateur ; celui qu'on lit (WAV de travail pour un MP3...)
     std::string name;
     Frames frames = 0;
-    double rate = 44100;
+    double rate = 44100;                              // celle qu'on lit
+    double nativeRate = 0;                            // AE2b : celle du fichier de l'utilisateur (0 : la meme), s'il a fallu la convertir
     int channels = 2;
     bool cutShort = false;                            // le fichier s'arrete avant la fin annoncee (abime ?)
     Peaks peaks;
@@ -44,6 +45,18 @@ struct Ramp                                           // un fondu, vu d'un morce
     double value (double place) const { return shape ((at + step * place) / total, curve); }
 };
 
+struct Mix                                            // AE2b : ce que chaque cote recoit de la gauche et de la droite (pan, mono, echange)
+{
+    float ll = 1, lr = 0, rl = 0, rr = 1;
+    bool operator== (const Mix& o) const { return std::max ({ std::abs (ll - o.ll), std::abs (lr - o.lr), std::abs (rl - o.rl), std::abs (rr - o.rr) }) < 1e-6f; }
+    bool plain() const { return *this == Mix {}; }
+};
+inline Mix after (const Mix& m, const Mix& was)       // m, applique a ce qui sort de `was`
+{
+    return { m.ll * was.ll + m.lr * was.rl, m.ll * was.lr + m.lr * was.rr, m.rl * was.ll + m.rr * was.rl, m.rl * was.lr + m.rr * was.rr };
+}
+constexpr Mix kMono { 0.5f, 0.5f, 0.5f, 0.5f }, kLeft { 1, 0, 1, 0 }, kRight { 0, 1, 0, 1 }, kSwap { 0, 1, 1, 0 };
+
 struct Piece
 {
     SourcePtr source;                                 // vide : silence
@@ -52,6 +65,7 @@ struct Piece
     bool split = false;                               // l'utilisateur a separe ici (touche S), au debut du morceau
     std::string label;                                // AE2a : nom de la partie qui commence ici (separation, ou tout debut du son)
     double gain = 1;
+    Mix mix;
     std::vector<Ramp> ramps;
 
     double level (double place) const { double g = gain; for (const Ramp& r : ramps) g *= r.value (place); return g; }
@@ -263,6 +277,76 @@ inline void gain (Sound& s, Frames a, Frames b, double by)
     const size_t first = boundary (s.pieces, a), last = boundary (s.pieces, b);
     for (size_t i = first; i < last; ++i) s.pieces[i].gain *= by;
 }
+// AE2b : volume et pan ; au centre, rien ne change ; a droite, la gauche baisse
+inline Mix panOf (double pan)
+{
+    const double half = 1.57079632679489661923;
+    return { pan > 0 ? (float) std::cos (std::min (1.0, pan) * half) : 1.0f, 0, 0, pan < 0 ? (float) std::cos (std::min (1.0, -pan) * half) : 1.0f };
+}
+inline void mixAll (Pieces& list, const Mix& m) { for (Piece& p : list) p.mix = after (m, p.mix); }
+inline void toStereo (Sound& s)                       // le son mono s'entend comme avant, des deux cotes
+{
+    if (s.channels > 1) return;
+    mixAll (s.pieces, kMono);
+    s.channels = 2;
+}
+inline void toMono (Sound& s, const Mix& how) { if (how != kMono) mixAll (s.pieces, how); s.channels = 1; }          // Reader fait la moyenne
+inline void volume (Sound& s, Frames a, Frames b, double by, double pan)
+{
+    if (std::abs (pan) > 1e-6) toStereo (s);
+    const size_t first = boundary (s.pieces, a), last = boundary (s.pieces, b);
+    for (size_t i = first; i < last; ++i)
+    {
+        s.pieces[i].gain *= by;
+        if (std::abs (pan) > 1e-6) s.pieces[i].mix = after (panOf (pan), s.pieces[i].mix);
+    }
+}
+// Des morceaux venus d'un autre montage : 7a, le montage devient stereo s'ils le sont ; d'un montage mono, ils restent mono
+inline void join (Sound& s, Pieces& what, int channels)
+{
+    if (channels > 1) toStereo (s);
+    else if (s.channels > 1) mixAll (what, kMono);
+}
+// 6a : un son depose devient une partie a son nom ; ce qu'il coupe reprend apres lui, « Red dust 2 »
+inline void insertPart (Sound& s, Frames at, Pieces what, const std::string& name)
+{
+    if (what.empty()) return;
+    const Frames n = lengthOf (what);
+    std::string rest;
+    bool cuts = at > 0 && at < s.length();
+    for (const Part& p : parts (s)) if (p.a == at) cuts = false;
+    if (cuts)
+        if (const std::string was = nameAt (s, at); ! was.empty())
+        {
+            std::string base = was;
+            size_t end = base.find_last_not_of ("0123456789");
+            if (end != std::string::npos && end + 1 < base.size() && base[end] == ' ' && end > 0) base.resize (end);
+            const auto used = [&] (const std::string& x) { for (const Part& p : parts (s)) if (p.name == x) return true; return x == name; };
+            for (int k = 2; rest.empty(); ++k) if (const std::string x = base + " " + std::to_string (k); ! used (x)) rest = x;
+        }
+    what.front().split = true;
+    what.front().label = name;
+    insert (s, at, std::move (what));
+    if (cuts)
+    {
+        Piece& next = s.pieces[boundary (s.pieces, at + n)];
+        next.split = true;
+        next.label = rest;
+    }
+}
+inline Pieces rescaled (Pieces list, const std::vector<std::pair<SourcePtr, SourcePtr>>& to)         // les memes morceaux, sons convertis
+{
+    for (Piece& p : list)
+    {
+        double by = to.empty() ? 1 : to.front().second->rate / to.front().first->rate;                // un silence aussi
+        for (const auto& [was, now] : to) if (p.source == was) { by = now->rate / was->rate; p.source = now; break; }
+        const Frames a = std::llround ((double) p.from * by), b = std::llround ((double) (p.from + p.length) * by);
+        p.from = p.source == nullptr ? 0 : a;
+        p.length = std::max<Frames> (1, b - a);
+        for (Ramp& r : p.ramps) { r.at *= by; r.total *= by; }
+    }
+    return list;
+}
 inline void fade (Sound& s, Frames a, Frames b, bool out, int curve)
 {
     if (b <= a) return;
@@ -301,7 +385,7 @@ inline bool follows (const Piece& a, const Piece& b)  // b continue a : rien a f
 {
     if (a.source == nullptr && b.source == nullptr) return true;
     return a.source == b.source && a.reversed == b.reversed
-        && (a.reversed ? b.from + b.length == a.from : a.from + a.length == b.from)
+        && a.mix == b.mix && (a.reversed ? b.from + b.length == a.from : a.from + a.length == b.from)
         && (std::abs (a.level ((double) a.length) - b.level (0)) < 1e-3
             || std::abs (a.level ((double) a.length - 1) - b.level (-1)) < 1e-3);                         // un fondu qui commence ou finit ici
 }

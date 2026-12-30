@@ -25,6 +25,10 @@ public:
     edit::Frames selectionEnd() const { return selB; }
     edit::Frames cursorAt() const { return cursor; }
 
+    void setDrop (edit::Frames at, const QString& words) { dropPlace = at; dropWords = words; update(); }       // -1 : rien au-dessus
+    edit::Frames dropAt() const { return dropPlace; }
+    void reveal (edit::Frames a, edit::Frames b);     // montre cette zone, si elle est cachee
+
     double viewFrom() const { return from; }
     double framesPerPixel() const { return per; }
     void setView (double from, double per);
@@ -78,6 +82,8 @@ private:
     bool fitted = true;                               // tout est affiche : le reste si la fenetre grandit
     edit::Frames selA = 0, selB = 0, cursor = 0, anchor = 0;
     FadeLine fadeLine;
+    edit::Frames dropPlace = -1;
+    QString dropWords;
     double pressedX = 0;
     bool pressed = false, moved = false;
 };

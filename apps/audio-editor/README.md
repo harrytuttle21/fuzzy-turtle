@@ -4,10 +4,11 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 
 *Ouvrir un son, le couper, l'exporter, en quelques gestes. Le fichier d'origine n'est jamais modifié : le montage est une liste de morceaux, et on annule sans limite.*
 
-**Status / État:** 0.2.0, AE2a (C++ / Qt 6 / JUCE, macOS and Linux).
+**Status / État:** 0.3.0, AE2b (C++ / Qt 6 / JUCE, macOS and Linux).
 
-- Open WAV, AIFF, MP3, FLAC, OGG; export WAV and AIFF. / *Ouvre WAV, AIFF, MP3, FLAC, OGG ; exporte en WAV et AIFF.*
-- Cut, Copy, Paste, Delete, Trim, Split, Duplicate, Silence, Reverse, Fade In, Fade Out, Normalize.
+- Open and export WAV, AIFF, FLAC, MP3, OGG; optional title, artist and album. / *Ouvre et exporte WAV, AIFF, FLAC, MP3, OGG ; titre, artiste et album facultatifs.*
+- Cut, Copy, Paste, Delete, Trim, Split, Duplicate, Silence, Reverse, Fade In, Fade Out, Volume and pan, Normalize (peak or LUFS), mono / stereo.
+- Drop a sound on the wave: it goes in there, as a named part. / *Déposer un son sur l'onde : il entre là, comme une partie à son nom.*
 - Named parts (Split, `S`), one file per part on export; named markers (`M`). / *Parties nommées (Split, `S`), un fichier par partie à l'export ; repères nommés (`M`).*
 - `.fuzzy` project: the edits and the path of the sound, not a copy of it. / *Projet `.fuzzy` : le montage et le chemin du son, pas une copie.*
 - A few milliseconds of crossfade at every cut, so no click. / *Quelques millisecondes de fondu à chaque coupe : pas de clic.*
@@ -18,7 +19,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
     cmake -S apps/audio-editor -B apps/audio-editor/build -DCMAKE_PREFIX_PATH="$(brew --prefix)"
     cmake --build apps/audio-editor/build -j8 && open "apps/audio-editor/build/Fuzzy Quick Audio Editor.app"
 
-Needs Qt 6 (`qtbase`); JUCE is downloaded the first time. / *Il faut Qt 6 (`qtbase`) ; JUCE est téléchargé la première fois.*
+Needs Qt 6 (`qtbase`); JUCE is downloaded the first time; LAME (MP3) is in `libs/third-party/lame`. / *Il faut Qt 6 (`qtbase`) ; JUCE est téléchargé la première fois ; LAME (MP3) est dans `libs/third-party/lame`.*
 
 Ready-made app for Apple Silicon: GitHub > Actions > **Mac app (Apple Silicon)** > Run workflow. / *Appli prête à l'emploi pour Apple Silicon : même endroit.*
 

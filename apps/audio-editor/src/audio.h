@@ -31,13 +31,27 @@ private:
 };
 
 // Ouvre un fichier ; un MP3, FLAC, OGG... est d'abord ecrit en WAV dans `workFile`. Rend l'erreur, "" = ok
-std::string open (const std::string& file, const std::string& workFile, std::shared_ptr<edit::Source>& result, const GoOn&);
+// `rate` : la frequence du montage (0 : celle du fichier) ; une autre est convertie, dans `workFile` aussi
+std::string open (const std::string& file, const std::string& workFile, std::shared_ptr<edit::Source>& result, const GoOn&, double rate = 0);
+std::string convert (const edit::Source&, double rate, const std::string& workFile, std::shared_ptr<edit::Source>& result, const GoOn&);
 // Relit un fichier deja prepare (copie de secours)
 std::string reopen (edit::Source&, const GoOn&);
 
+struct Level { float left = 0, right = 0; double lufs = -200; float peak() const { return left > right ? left : right; } };
+std::string measure (const edit::Sound&, edit::Frames a, edit::Frames b, Level&, const GoOn&);
 std::string peak (const edit::Sound&, edit::Frames a, edit::Frames b, float& result, const GoOn&);
 
-struct Format { bool aiff = false; int bits = 24; };  // 32 : flottant, WAV seulement
+enum Kind { wav, aiff, flac, mp3, ogg };
+struct Tags { std::string title, artist, album; int track = 0; };       // un champ vide n'est pas ecrit
+struct Format
+{
+    Kind kind = wav;
+    int bits = 24;                                    // WAV, AIFF, FLAC ; 32 : flottant, WAV seulement
+    int kbps = 320;                                   // MP3, OGG
+    Tags tags;                                        // FLAC, MP3, OGG
+    bool whole() const { return kind == wav && bits == 32; }           // rien n'est coupe au-dessus de 0 dB
+};
+const char* extensionOf (Kind);
 // Ecrit a cote (« .part »), renomme a la fin ; peak : le plus fort ecrit (plus de 1 : coupe en 16 et 24 bits)
 std::string save (const edit::Sound&, edit::Frames a, edit::Frames b, const std::string& file, Format, float& peak, const GoOn&);
 

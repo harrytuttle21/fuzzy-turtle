@@ -25,12 +25,19 @@ FetchContent_Declare(JUCE
     GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(JUCE)
 
+# LAME, pour exporter en MP3
+file(GLOB lameSources ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/third-party/lame/*.c)
+add_library(editor_lame STATIC ${lameSources})
+target_include_directories(editor_lame PUBLIC ../../libs/third-party/lame)
+target_compile_definitions(editor_lame PRIVATE HAVE_CONFIG_H=1)
+target_compile_options(editor_lame PRIVATE -w)
+
 # Le son : une bibliotheque a part, sans Qt (audio.h ne montre rien de JUCE)
-add_library(editor_audio STATIC src/audio.cpp src/audio.h src/edit.h)
+add_library(editor_audio STATIC src/audio.cpp src/audio.h src/edit.h src/loudness.h src/resample.h src/tagging.h)
 target_compile_definitions(editor_audio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_STANDALONE_APPLICATION=0)
 target_link_libraries(editor_audio
-    PRIVATE juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats juce::juce_events
+    PRIVATE editor_lame juce::juce_audio_basics juce::juce_audio_devices juce::juce_audio_formats juce::juce_events
             juce::juce_recommended_config_flags juce::juce_recommended_warning_flags)
 
 # Tout sauf main.cpp : partage avec les tests. system_stats vient de DAW Pulses (une seule copie)

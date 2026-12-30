@@ -21,6 +21,7 @@ class QHBoxLayout;
 class QLabel;
 class QProgressBar;
 class QPushButton;
+class QSlider;
 class QStackedWidget;
 class QTimer;
 
@@ -40,8 +41,10 @@ public:
     void saveProject (std::function<void()> then = {});                 // Cmd + S ; demande ou, la premiere fois
     void saveProjectAs (std::function<void()> then = {});
     void addMarker();
+    void insertFiles (const QStringList&, edit::Frames at);              // AE2b : chacun devient une partie a son nom
+    void paste();
 
-    enum Panel { none, fadeIn, fadeOut, normalize };
+    enum Panel { none, fadeIn, fadeOut, normalize, volume };
     void openPanel (Panel);
     void closePanel();
     void applyPanel();
@@ -49,7 +52,7 @@ public:
 
     void exportSound (std::function<void()> then = {});
     void exportWith (int part, std::function<void()> then);             // part : elle seule cochee ; -1 : tout le son
-    struct Out { QString file; edit::Frames a = 0, b = 0; };
+    struct Out { QString file; edit::Frames a = 0, b = 0; QString title; int track = 0; };        // titre et piste : une partie
     void startExport (std::vector<Out>, audio::Format, bool everything, std::function<void()> then = {});
     void restore (const QString& folder);
     void togglePlay();
@@ -65,16 +68,18 @@ public:
 
     struct Actions
     {
-        QAction *open, *save, *saveAs, *marker, *exportIt, *undo, *redo, *cut, *copy, *paste, *del, *trim, *split, *duplicate, *silence, *reverse, *fadeIn, *fadeOut, *normalize,
+        QAction *open, *save, *saveAs, *marker, *exportIt, *undo, *redo, *cut, *copy, *paste, *del, *trim, *split, *duplicate, *silence, *reverse, *fadeIn, *fadeOut, *normalize, *volume, *channels, *mono, *left, *right, *swap, *stereo,
                 *play, *start, *loop, *all, *none, *zoomIn, *zoomOut, *zoomSelection, *showAll, *apply;
     } act {};
     WaveView* wave = nullptr;
     OverviewBar* overview = nullptr;
     QStackedWidget* pages = nullptr;
     QWidget *strip = nullptr, *banner = nullptr;
-    QDoubleSpinBox *seconds = nullptr, *decibels = nullptr;
+    QDoubleSpinBox *seconds = nullptr, *decibels = nullptr, *lufs = nullptr, *gain = nullptr;
+    QSlider* pan = nullptr;
+    QButtonGroup* ways = nullptr;                     // Normalize : 0 Peak, 1 Loudness
     QButtonGroup* curves = nullptr;
-    QLabel *title = nullptr, *details = nullptr, *clock = nullptr, *stripName = nullptr, *measureText = nullptr, *selectionText = nullptr, *status = nullptr, *load = nullptr;
+    QLabel *title = nullptr, *details = nullptr, *clock = nullptr, *stripName = nullptr, *measureText = nullptr, *panText = nullptr, *afterText = nullptr, *selectionText = nullptr, *status = nullptr, *load = nullptr;
     QPushButton *listen = nullptr, *applyButton = nullptr, *outputButton = nullptr;
     QProgressBar* bar = nullptr;
     audio::Player player;
@@ -84,7 +89,10 @@ public:
 protected:
     void closeEvent (QCloseEvent*) override;
     void dragEnterEvent (QDragEnterEvent*) override;
+    void dragMoveEvent (QDragMoveEvent*) override;
+    void dragLeaveEvent (QDragLeaveEvent*) override;
     void dropEvent (QDropEvent*) override;
+    bool eventFilter (QObject*, QEvent*) override;    // double-clic sur Pan : au centre
 
 private:
     struct State { edit::Sound sound; edit::Frames a = 0, b = 0, cursor = 0; QString label; int id = 0; };
@@ -119,6 +127,9 @@ private:
     void selectionChanged();
     void updatePanel();
     void measure();
+    bool measures() const { return shown == normalize || shown == volume; }
+    void pasteNow (const edit::Pieces&);
+    void insertNext (std::shared_ptr<QStringList> files, edit::Frames at, size_t steps);
     void tick();
     void playFrom (edit::Frames at);
     void saveRescue();
@@ -133,6 +144,7 @@ private:
     QString name;
     edit::Pieces clipboard;
     double clipboardRate = 0;
+    int clipboardChannels = 2;
     QString projectFolder;
     QJsonObject projectData;                          // le fichier tel que lu : les blocs des autres applis y restent
     std::map<QString, QString> hashes;                // empreinte des sons, calculee une fois
@@ -140,7 +152,8 @@ private:
 
     Panel shown = none;
     edit::Sound preview;
-    float measured = -1;                              // crete de la zone ; -1 : pas encore
+    bool known = false;                               // la zone est mesuree
+    audio::Level level;
 
     bool on = false;                                  // la lecture tourne
     edit::Frames startedAt = 0, playEnd = 0;
@@ -154,6 +167,6 @@ private:
     QLabel* bannerText = nullptr;
     QLabel* bannerDetails = nullptr;
     QString bannerFolder;
-    QWidget *fadeBox = nullptr, *normalBox = nullptr, *recentBox = nullptr;
+    QWidget *fadeBox = nullptr, *normalBox = nullptr, *volumeBox = nullptr, *recentBox = nullptr;
     QLabel* busyText = nullptr;
 };

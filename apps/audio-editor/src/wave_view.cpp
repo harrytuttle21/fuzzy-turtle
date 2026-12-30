@@ -85,6 +85,12 @@ void WaveView::setCursor (edit::Frames c, bool follow)
     update();
 }
 
+void WaveView::reveal (edit::Frames a, edit::Frames b)
+{
+    if (xOf (a) >= 0 && xOf (b) <= width()) return;
+    const double p = std::max (per, (double) (b - a) / (width() * 0.8));
+    setView ((double) a - 0.1 * width() * p, p);
+}
 void WaveView::resizeEvent (QResizeEvent*) { setView (from, fitted ? widest() : per); }
 
 void WaveView::paintEvent (QPaintEvent*)
@@ -192,6 +198,20 @@ void WaveView::paintEvent (QPaintEvent*)
         g.drawText (f.adjusted (7, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, g.fontMetrics().elidedText (QString::fromStdString (sound.markers[i].name), Qt::ElideRight, (int) f.width() - 10));
     }
     g.fillRect (QRectF (xOf (cursor) - 1, 0, 2, h), T::text);
+    if (dropPlace >= 0)
+    {
+        const double x = xOf (dropPlace);
+        g.fillRect (QRectF (x - 2, 0, 4, h), T::orange);
+        g.setRenderHint (QPainter::Antialiasing);
+        const QString time = clockText (dropPlace, sound.rate, false);
+        const double wide = std::max (g.fontMetrics().horizontalAdvance (dropWords), 80) + 28, left = x + 14 + wide > w ? x - 14 - wide : x + 14;
+        g.setPen (Qt::NoPen);
+        g.setBrush (T::orange);
+        g.drawRoundedRect (QRectF (left, h * 0.34, wide, 50), 6, 6);
+        g.setPen (T::onOrange);
+        g.drawText (QPointF (left + 14, h * 0.34 + 21), dropWords);
+        g.drawText (QPointF (left + 14, h * 0.34 + 39), QObject::tr ("at %1").arg (time));
+    }
 }
 
 int WaveView::top() const { return parts.size() > 1 || (! parts.empty() && ! parts.front().name.empty()) ? kRuler + kBand : kRuler; }

@@ -1,5 +1,10 @@
 // Fuzzy Quick Audio Editor — fichiers et carte son, avec JUCE (voir audio.h). Licence : GPLv3.
 #include "audio.h"
+#include "loudness.h"
+#include "resample.h"
+#include "tagging.h"
+
+#include <lame.h>
 
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <juce_audio_devices/juce_audio_devices.h>
@@ -9,6 +14,7 @@
 #include <atomic>
 #include <chrono>
 #include <limits>
+#include <unordered_map>
 
 namespace audio
 {
@@ -51,6 +57,13 @@ void Reader::readPiece (const Piece& p, Frames place, int count, float* l, float
     juce::AudioBuffer<float> out (both, 2, count);
     if (! file->read (&out, 0, count, p.reversed ? p.sourceAt (place + count - 1) : p.sourceAt (place), true, true)) ok = false;
     if (p.reversed) { std::reverse (l, l + count); std::reverse (r, r + count); }
+    if (! p.mix.plain())
+        for (int i = 0; i < count; ++i)
+        {
+            const float a = l[i], b = r[i];
+            l[i] = p.mix.ll * a + p.mix.lr * b;
+            r[i] = p.mix.rl * a + p.mix.rr * b;
+        }
     if (p.ramps.empty())
     {
         if (std::abs (p.gain - 1) > 1e-9) out.applyGain ((float) p.gain);
@@ -148,6 +161,7 @@ static std::string scan (juce::AudioFormatReader& file, edit::Source& s, const G
 {
     s.frames = file.lengthInSamples;
     s.rate = file.sampleRate;
+    if (s.nativeRate <= 0) s.nativeRate = s.rate;
     s.channels = (int) std::min (2u, file.numChannels);
     s.peaks = {};
     constexpr int kBlock = 256 * edit::Peaks::kBin;
@@ -177,7 +191,65 @@ std::string reopen (edit::Source& s, const GoOn& goOn)
     if (file == nullptr || file->lengthInSamples <= 0) return "cannot read this file";
     return scan (*file, s, goOn);
 }
-std::string open (const std::string& name, const std::string& workFile, std::shared_ptr<edit::Source>& result, const GoOn& goOn)
+std::string convert (const edit::Source& from, double rate, const std::string& workFile, std::shared_ptr<edit::Source>& result, const GoOn& goOn)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> file (formats.createReaderFor (fileOf (from.path)));
+    if (file == nullptr || file->lengthInSamples <= 0) return "cannot read this file";
+    const juce::File to = fileOf (workFile);
+    to.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream (to.createOutputStream().release());
+    if (stream == nullptr) return "cannot write the work file";
+    const int channels = from.channels;
+    juce::WavAudioFormat wav;
+    auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions {}.withSampleRate (rate).withNumChannels (channels).withBitsPerSample (32)
+                                                   .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+    if (writer == nullptr) return "cannot write the work file";
+    const Resampler change (from.rate, rate);
+    const Frames length = std::max<Frames> (1, std::llround ((double) from.frames * rate / from.rate));
+    constexpr int kBlock = 16384;
+    juce::AudioBuffer<float> out (channels, kBlock), in;
+    std::string error;
+    for (Frames at = 0; error.empty() && at < length; at += kBlock)
+    {
+        const int n = (int) std::min<Frames> (kBlock, length - at);
+        const Frames first = (Frames) std::floor (change.placeOf (at)) - change.margin(), last = (Frames) std::floor (change.placeOf (at + n)) + change.margin();
+        in.setSize (channels, (int) (last - first + 1), false, false, true);
+        if (! goOn (0.8 * (double) at / (double) length)) error = kStopped;
+        else if (! file->read (&in, 0, in.getNumSamples(), first, true, channels > 1)) error = "cannot read this file";        // hors du fichier : silence
+        else
+        {
+            for (int c = 0; c < channels; ++c)
+                for (int i = 0; i < n; ++i) out.setSample (c, i, change.at (in.getReadPointer (c), first, change.placeOf (at + i)));
+            if (! writer->writeFromAudioSampleBuffer (out, 0, n)) error = "cannot write the work file: is the disk full?";
+        }
+    }
+    if (error.empty() && ! writer->flush()) error = "cannot write the work file: is the disk full?";
+    writer.reset();
+    auto s = std::make_shared<edit::Source>();
+    s->original = from.original;
+    s->name = from.name;
+    s->nativeRate = from.nativeRate > 0 ? from.nativeRate : from.rate;
+    s->cutShort = from.cutShort;
+    s->path = workFile;
+    if (error.empty()) error = reopen (*s, [&] (double p) { return goOn (0.8 + 0.2 * p); });
+    if (error.empty()) result = s;
+    else to.deleteFile();
+    return error;
+}
+static std::string openNative (const std::string& name, const std::string& workFile, std::shared_ptr<edit::Source>& result, const GoOn& goOn);
+std::string open (const std::string& name, const std::string& workFile, std::shared_ptr<edit::Source>& result, const GoOn& goOn, double rate)
+{
+    if (rate <= 0) return openNative (name, workFile, result, goOn);
+    std::shared_ptr<edit::Source> own;
+    if (const auto e = openNative (name, workFile, own, [&] (double p) { return goOn (0.5 * p); }); ! e.empty()) return e;
+    if (std::abs (own->rate - rate) < 0.5) { result = own; return {}; }
+    const std::string error = convert (*own, rate, workFile + ".rate.wav", result, [&] (double p) { return goOn (0.5 + 0.5 * p); });
+    if (own->path != own->original) fileOf (own->path).deleteFile();
+    return error;
+}
+static std::string openNative (const std::string& name, const std::string& workFile, std::shared_ptr<edit::Source>& result, const GoOn& goOn)
 {
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
@@ -206,25 +278,93 @@ std::string open (const std::string& name, const std::string& workFile, std::sha
 }
 
 // ------------------------------------------------------------------------------------------------ mesurer, exporter
-std::string peak (const edit::Sound& sound, Frames a, Frames b, float& result, const GoOn& goOn)
+std::string measure (const edit::Sound& sound, Frames a, Frames b, Level& result, const GoOn& goOn)
 {
     Reader reader (sound);
+    Loudness loud (sound.rate);
     constexpr int kBlock = 32768;
     std::vector<float> l (kBlock), r (kBlock);
-    result = 0;
+    result = {};
     for (Frames at = a; at < b; at += kBlock)
     {
         const int n = (int) std::min<Frames> (kBlock, b - at);
         if (! goOn ((double) (at - a) / (double) (b - a))) return kStopped;
         if (! reader.read (l.data(), r.data(), at, n)) return "cannot read the sound file";
-        for (auto* v : { l.data(), r.data() })
-        {
-            const auto range = juce::FloatVectorOperations::findMinAndMax (v, n);
-            result = std::max ({ result, -range.getStart(), range.getEnd() });
-        }
+        const auto left = juce::FloatVectorOperations::findMinAndMax (l.data(), n), right = juce::FloatVectorOperations::findMinAndMax (r.data(), n);
+        result.left = std::max ({ result.left, -left.getStart(), left.getEnd() });
+        result.right = std::max ({ result.right, -right.getStart(), right.getEnd() });
+        loud.add (l.data(), r.data(), n);
     }
+    result.lufs = loud.lufs();
     return {};
 }
+std::string peak (const edit::Sound& sound, Frames a, Frames b, float& result, const GoOn& goOn)
+{
+    Level level;
+    const auto error = measure (sound, a, b, level, goOn);
+    result = level.peak();
+    return error;
+}
+
+const char* extensionOf (Kind k) { return k == aiff ? ".aiff" : k == flac ? ".flac" : k == mp3 ? ".mp3" : k == ogg ? ".ogg" : ".wav"; }
+
+// Ce qui ecrit un fichier, bloc par bloc : JUCE, ou LAME pour le MP3
+struct Output
+{
+    virtual ~Output() = default;
+    virtual bool write (juce::AudioBuffer<float>&, int count) = 0;
+    virtual bool finish() = 0;
+};
+struct JuceOutput : Output
+{
+    std::unique_ptr<juce::AudioFormatWriter> writer;
+    bool write (juce::AudioBuffer<float>& b, int n) override { return writer->writeFromAudioSampleBuffer (b, 0, n); }
+    bool finish() override { writer.reset(); return true; }
+};
+struct LameOutput : Output
+{
+    std::unique_ptr<juce::OutputStream> stream;
+    lame_t lame = lame_init();
+    std::vector<unsigned char> bytes;
+    juce::int64 begin = 0;
+    ~LameOutput() override { if (lame != nullptr) lame_close (lame); }
+    bool prepare (double rate, int channels, const Format& f)
+    {
+        if (lame == nullptr) return false;
+        const int in = juce::roundToInt (rate);
+        lame_set_in_samplerate (lame, in);            // un MP3 ne va pas au-dela de 48 kHz ; en dessous de 32, le debit serait limite
+        lame_set_out_samplerate (lame, in == 32000 || in == 44100 || in == 48000 ? in : in % 11025 == 0 ? 44100 : 48000);
+        lame_set_num_channels (lame, channels);
+        lame_set_mode (lame, channels == 1 ? MONO : JOINT_STEREO);
+        lame_set_VBR (lame, vbr_off);
+        lame_set_brate (lame, f.kbps);
+        lame_set_quality (lame, 2);
+        lame_set_bWriteVbrTag (lame, 1);              // la duree exacte
+        if (lame_init_params (lame) < 0) return false;
+        const auto id3 = tagging::id3 (f.tags);
+        if (! id3.empty() && ! stream->write (id3.data(), id3.size())) return false;
+        begin = stream->getPosition();
+        return true;
+    }
+    bool put (int n) { return n >= 0 && (n == 0 || stream->write (bytes.data(), (size_t) n)); }
+    bool write (juce::AudioBuffer<float>& b, int n) override
+    {
+        bytes.resize ((size_t) (n * 2 + 8192));
+        const float* l = b.getReadPointer (0);
+        const float* r = b.getReadPointer (b.getNumChannels() > 1 ? 1 : 0);
+        return put (lame_encode_buffer_ieee_float (lame, l, r, n, bytes.data(), (int) bytes.size()));
+    }
+    bool finish() override
+    {
+        bytes.resize (16384);
+        if (! put (lame_encode_flush (lame, bytes.data(), (int) bytes.size()))) return false;
+        const size_t n = lame_get_lametag_frame (lame, bytes.data(), bytes.size());
+        if (n > 0 && n <= bytes.size() && (! stream->setPosition (begin) || ! stream->write (bytes.data(), n))) return false;
+        stream->flush();
+        auto* file = dynamic_cast<juce::FileOutputStream*> (stream.get());
+        return file == nullptr || file->getStatus().wasOk();
+    }
+};
 std::string save (const edit::Sound& whole, Frames a, Frames b, const std::string& name, Format format, float& loudest, const GoOn& goOn)
 {
     edit::Sound sound = whole;
@@ -236,13 +376,44 @@ std::string save (const edit::Sound& whole, Frames a, Frames b, const std::strin
     part.deleteFile();
     std::unique_ptr<juce::OutputStream> stream (part.createOutputStream().release());
     if (stream == nullptr) return "cannot write in the folder";
-    juce::WavAudioFormat wav;
-    juce::AiffAudioFormat aiff;
-    juce::AudioFormat& kind = format.aiff ? (juce::AudioFormat&) aiff : (juce::AudioFormat&) wav;
+    std::unique_ptr<juce::AudioFormat> kind;
     using Options = juce::AudioFormatWriterOptions;
-    auto writer = kind.createWriterFor (stream, Options {}.withSampleRate (sound.rate).withNumChannels (sound.channels).withBitsPerSample (format.bits)
-                                                    .withSampleFormat (format.bits == 32 ? Options::SampleFormat::floatingPoint : Options::SampleFormat::integral));
-    std::string error = writer == nullptr ? "cannot write this format" : "";
+    auto options = Options {}.withSampleRate (sound.rate).withNumChannels (sound.channels).withBitsPerSample (format.bits);
+    if (format.kind == wav)
+    {
+        kind = std::make_unique<juce::WavAudioFormat>();
+        options = options.withSampleFormat (format.bits == 32 ? Options::SampleFormat::floatingPoint : Options::SampleFormat::integral);
+    }
+    else if (format.kind == aiff) kind = std::make_unique<juce::AiffAudioFormat>();
+    else if (format.kind == flac) { kind = std::make_unique<juce::FlacAudioFormat>(); options = options.withQualityOptionIndex (5); }
+    else if (format.kind == ogg)
+    {
+        kind = std::make_unique<juce::OggVorbisAudioFormat>();
+        options = options.withBitsPerSample (32).withQualityOptionIndex (format.kbps >= 320 ? 9 : format.kbps >= 192 ? 6 : 4);
+        std::unordered_map<juce::String, juce::String> words;
+        const auto word = [&] (const char* id, const std::string& t) { if (! t.empty()) words[id] = juce::String::fromUTF8 (t.c_str()); };
+        word (juce::OggVorbisAudioFormat::id3title, format.tags.title);
+        word (juce::OggVorbisAudioFormat::id3artist, format.tags.artist);
+        word (juce::OggVorbisAudioFormat::id3album, format.tags.album);
+        if (format.tags.track > 0) word (juce::OggVorbisAudioFormat::id3trackNumber, std::to_string (format.tags.track));
+        options = options.withMetadataValues (words);
+    }
+    std::unique_ptr<Output> writer;
+    std::string error;
+    if (format.kind == mp3)
+    {
+        auto o = std::make_unique<LameOutput>();
+        o->stream = std::move (stream);
+        if (! o->prepare (sound.rate, sound.channels, format)) error = "cannot write this format";
+        writer = std::move (o);
+    }
+    else
+    {
+        auto o = std::make_unique<JuceOutput>();
+        o->writer = kind->createWriterFor (stream, options);
+        if (o->writer == nullptr) error = "cannot write this format";
+        writer = std::move (o);
+    }
     loudest = 0;
     if (error.empty())
     {
@@ -258,15 +429,17 @@ std::string save (const edit::Sound& whole, Frames a, Frames b, const std::strin
             {
                 loudest = std::max (loudest, block.getMagnitude (0, n));
                 juce::AudioBuffer<float> out (block.getArrayOfWritePointers(), sound.channels, n);
-                if (! writer->writeFromAudioSampleBuffer (out, 0, n)) error = "cannot write: is the disk full?";
+                if (! writer->write (out, n)) error = "cannot write: is the disk full?";
             }
         }
+        if (error.empty() && ! writer->finish()) error = "cannot write: is the disk full?";
     }
     writer.reset();
     stream.reset();
-    if (error.empty())                                // relu : la bonne duree, sinon il n'est pas entier (l'ecriture d'un AIFF ne dit pas tout)
+    if (error.empty() && format.kind == flac && ! tagging::flac (part, format.tags)) error = "cannot write: is the disk full?";
+    if (error.empty() && kind != nullptr)             // relu : la bonne duree, sinon il n'est pas entier (l'ecriture d'un AIFF ne dit pas tout)
     {
-        std::unique_ptr<juce::AudioFormatReader> check (kind.createReaderFor (part.createInputStream().release(), true));
+        std::unique_ptr<juce::AudioFormatReader> check (kind->createReaderFor (part.createInputStream().release(), true));
         if (check == nullptr || check->lengthInSamples != length) error = "the file could not be written completely: is the disk full?";
     }
     if (error.empty() && ! part.moveFileTo (to)) error = "cannot write in the folder";
@@ -321,6 +494,7 @@ std::vector<Column> columns (const edit::Sound& s, double from, double per, int 
             const float g = (float) p.level (0.5 * (double) (pa + pb));
             const Frames s1 = p.sourceAt (pa), s2 = p.sourceAt (pb - 1);
             const size_t bin1 = (size_t) (std::min (s1, s2) / edit::Peaks::kBin), bin2 = (size_t) (std::max (s1, s2) / edit::Peaks::kBin);
+            float in[2][2];                           // [cote][bas, haut] du fichier
             for (int side = 0; side < 2; ++side)
             {
                 const auto& low = p.source->peaks.low[p.source->channels > 1 ? side : 0];
@@ -328,8 +502,16 @@ std::vector<Column> columns (const edit::Sound& s, double from, double per, int 
                 float lo = 1e9f, hi = -1e9f;
                 for (size_t bin = bin1; bin <= bin2 && bin < low.size(); ++bin) { lo = std::min (lo, low[bin]); hi = std::max (hi, high[bin]); }
                 if (hi < lo) lo = hi = 0;
-                c.low[side] = first ? lo * g : std::min (c.low[side], lo * g);
-                c.high[side] = first ? hi * g : std::max (c.high[side], hi * g);
+                in[side][0] = lo * g;
+                in[side][1] = hi * g;
+            }
+            const edit::Mix m = s.channels == 1 ? edit::after (edit::kMono, p.mix) : p.mix;
+            for (int side = 0; side < 2; ++side)
+            {
+                const float a1 = side == 0 ? m.ll : m.rl, a2 = side == 0 ? m.lr : m.rr;
+                float lo = a1 * in[0][0] + a2 * in[1][0], hi = a1 * in[0][1] + a2 * in[1][1];                // les melanges ne sont jamais negatifs
+                c.low[side] = first ? lo : std::min (c.low[side], lo);
+                c.high[side] = first ? hi : std::max (c.high[side], hi);
             }
             first = false;
         }

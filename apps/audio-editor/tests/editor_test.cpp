@@ -16,6 +16,8 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMimeData>
+#include <QSlider>
 #include <QPushButton>
 #include <QSettings>
 #include <QStackedWidget>
@@ -280,9 +282,9 @@ int main (int argc, char** argv)
         check (! audio::open (bad.fileName().toStdString(), "", none, all).empty() && none == nullptr, "un faux fichier est refuse");
         edit::Sound s = whole;
         edit::remove (s, 4000, 6000);
-        for (const audio::Format f : { audio::Format { false, 24 }, { false, 16 }, { false, 32 }, { true, 24 }, { true, 16 } })
+        for (const audio::Format f : { audio::Format { audio::wav, 24 }, { audio::wav, 16 }, { audio::wav, 32 }, { audio::aiff, 24 }, { audio::aiff, 16 } })
         {
-            const QString out = tmp.path() + QString ("/out%1%2").arg (f.bits).arg (f.aiff ? ".aiff" : ".wav");
+            const QString out = tmp.path() + QString ("/out%1%2").arg (f.bits).arg (audio::extensionOf (f.kind));
             float p = 0;
             const auto e = audio::save (s, 0, s.length(), out.toStdString(), f, p, all);
             if (! e.empty()) std::printf ("       %s\n", e.c_str());
@@ -294,13 +296,155 @@ int main (int argc, char** argv)
                 most = 0;
                 for (size_t i = 0; i < a.size(); ++i) most = std::max (most, (double) std::abs (a[i] - b[i]));
             }
-            check (most < 1e-4, QString ("export %1 %2 bits, relu identique").arg (f.aiff ? "AIFF" : "WAV").arg (f.bits));
+            check (most < 1e-4, QString ("export %1 %2 bits, relu identique").arg (audio::extensionOf (f.kind)).arg (f.bits));
         }
         float p = 0;
         const QString stop = tmp.path() + "/stop.wav";
         check (audio::save (s, 0, s.length(), stop.toStdString(), {}, p, [] (double) { return false; }) == audio::kStopped
                    && ! QFile::exists (stop) && ! QFile::exists (stop + ".part"), "export arrete : rien ne reste");
         check (! audio::save (s, 0, s.length(), "/proc/nothing/x.wav", {}, p, all).empty(), "dossier interdit : une erreur, pas un silence");
+    }
+
+    section ("AE2b : volume, pan, canaux");
+    {
+        const auto st = source (writeWav (tmp.path() + "/sides.wav", 10000, 2, 10000, [] (Frames, int c) { return c == 0 ? 0.4f : 0.2f; }));
+        const edit::Sound base = edit::fromSource (st);
+        const auto both = [] (const edit::Sound& s, size_t i) { return std::pair { samples (s)[i], samples (s, 1)[i] }; };
+        edit::Sound s = base;
+        edit::volume (s, 2000, 4000, 2, 0);
+        check (near (both (s, 3000).first, 0.8) && near (both (s, 1000).first, 0.4) && near (both (s, 3000).second, 0.4), "Gain : seulement la selection");
+        s = base;
+        edit::volume (s, 0, 10000, 1, -1);
+        check (near (both (s, 3000).first, 0.4) && near (both (s, 3000).second, 0), "Pan tout a gauche : la gauche intacte, la droite muette");
+        s = base;
+        edit::volume (s, 0, 10000, 1, 0.5);
+        check (near (both (s, 3000).first, 0.4 * std::cos (3.14159265 / 4), 1e-3) && near (both (s, 3000).second, 0.2), "Pan a moitie a droite");
+        const auto col = audio::columns (s, 0, 1000, 5, nullptr);
+        check (near (col[3].high[0], 0.4 * std::cos (3.14159265 / 4), 1e-3) && near (col[3].high[1], 0.2), "la forme d'onde le montre");
+        s = base;
+        edit::toMono (s, edit::kMono);
+        check (s.channels == 1 && near (both (s, 3000).first, 0.3) && near (audio::columns (s, 0, 1000, 5, nullptr)[3].high[0], 0.3), "Mix to Mono");
+        edit::toStereo (s);
+        check (s.channels == 2 && near (both (s, 3000).first, 0.3) && near (both (s, 3000).second, 0.3), "Mono to Stereo : le son reste le meme");
+        s = base;
+        edit::toMono (s, edit::kRight);
+        check (near (both (s, 3000).first, 0.2) && near (both (s, 3000).second, 0.2), "Keep Right Only");
+        s = base;
+        edit::mixAll (s.pieces, edit::kSwap);
+        check (near (both (s, 3000).first, 0.2) && near (both (s, 3000).second, 0.4), "Swap");
+        edit::volume (s, 0, 10000, 1, -1);
+        check (near (both (s, 3000).first, 0.2) && near (both (s, 3000).second, 0), "Pan apres Swap : dans le bon ordre");
+        std::vector<edit::SourcePtr> used;
+        edit::Sound back;
+        check (projectfile::soundFromJson (projectfile::soundToJson (s, used), used, back) && samples (back) == samples (s) && samples (back, 1) == samples (s, 1), "garde dans le projet");
+    }
+
+    section ("AE2b : LUFS et changement de frequence");
+    {
+        // Norme : un sinus de 997 Hz a -23 dBFS des deux cotes fait -23 LUFS
+        const auto sine = [&] (int rate, int channels, double db, double seconds) { return source (writeWav (tmp.path() + QString ("/sine%1_%2_%3.wav").arg (rate).arg (channels).arg (-db), (Frames) (rate * seconds), channels, rate,
+            [=] (Frames i, int) { return (float) (std::pow (10, db / 20) * std::sin (2 * 3.14159265358979 * 997 * (double) i / rate)); })); };
+        audio::Level v;
+        for (int rate : { 44100, 48000, 96000 })
+        {
+            const auto t = sine (rate, 2, -23, 5);
+            audio::measure (edit::fromSource (t), 0, t->frames, v, all);
+            check (near (v.lufs, -23, 0.05), QString ("-23 dBFS a %1 Hz : %2 LUFS").arg (rate).arg (v.lufs, 0, 'f', 2));
+        }
+        const auto mono = sine (44100, 1, -23, 5);
+        audio::measure (edit::fromSource (mono), 0, mono->frames, v, all);
+        check (near (v.lufs, -23, 0.05), "mono : compte comme joue des deux cotes");
+        edit::Sound gap = edit::fromSource (sine (44100, 2, -23, 5));
+        edit::Piece quiet;
+        quiet.length = 44100 * 20;
+        edit::insert (gap, gap.length(), { quiet });
+        audio::measure (gap, 0, gap.length(), v, all);
+        check (near (v.lufs, -23, 0.3), "un long silence ne fausse pas la mesure");
+        audio::measure (edit::fromSource (mono), 0, 4410, v, all);
+        check (v.lufs > -30 && v.lufs < -15, "un dixieme de seconde : mesure quand meme");
+
+        for (const auto& [from, to] : { std::pair { 48000, 44100 }, { 44100, 48000 }, { 96000, 44100 } })
+        {
+            const auto t = sine (from, 2, -6, 2);
+            std::shared_ptr<edit::Source> c;
+            const auto e = audio::open (t->original, (tmp.path() + "/conv.wav").toStdString(), c, all, to);
+            double worst = 1;
+            if (e.empty() && c != nullptr)
+            {
+                const auto l = samples (edit::fromSource (c));
+                worst = 0;
+                for (size_t i = 2000; i + 2000 < l.size(); ++i) worst = std::max (worst, std::abs (l[i] - std::pow (10, -0.3) * std::sin (2 * 3.14159265358979 * 997 * (double) i / to)));
+            }
+            check (c != nullptr && c->frames == to * 2 && near (c->nativeRate, from) && worst < 2e-4, QString ("%1 vers %2 Hz : exact a %3 pres").arg (from).arg (to).arg (worst));
+        }
+        // Au-dessus de la limite : doit disparaitre, pas se replier
+        const auto high = source (writeWav (tmp.path() + "/high.wav", 96000, 1, 96000, [] (Frames i, int) { return (float) (0.5 * std::sin (2 * 3.14159265358979 * 30000 * (double) i / 96000)); }));
+        std::shared_ptr<edit::Source> c;
+        audio::convert (*high, 44100, (tmp.path() + "/high.work.wav").toStdString(), c, all);
+        float p = 1;
+        if (c != nullptr) audio::peak (edit::fromSource (c), 2000, 42000, p, all);
+        check (p < 1e-3, "30 kHz vers 44,1 kHz : pas de sifflement ajoute");
+    }
+
+    section ("AE2b : MP3, FLAC, OGG et tags");
+    {
+        const auto song = source (writeWav (tmp.path() + "/song.wav", 44100 * 3, 2, 44100, [] (Frames i, int c) { return (float) (0.5 * std::sin (2 * 3.14159265358979 * (c == 0 ? 440 : 660) * (double) i / 44100)); }));
+        const edit::Sound s = edit::fromSource (song);
+        const auto bytes = [] (const QString& f) { QFile x (f); return x.open (QIODevice::ReadOnly) ? x.readAll() : QByteArray(); };
+        for (const audio::Kind k : { audio::flac, audio::mp3, audio::ogg })
+            for (bool words : { true, false })
+            {
+                audio::Format f;
+                f.kind = k;
+                if (words) f.tags = { "Été électrique", "Mundi", "", 2 };
+                const QString out = shots + QString ("/tag_%1").arg (words) + audio::extensionOf (k);
+                float p = 0;
+                const auto e = audio::save (s, 0, s.length(), out.toStdString(), f, p, all);
+                const auto back = e.empty() ? source (out) : nullptr;
+                float level = 0;
+                if (back != nullptr) audio::peak (edit::fromSource (back), 20000, 100000, level, all);
+                check (back != nullptr && near (level, 0.5, 0.03) && near ((double) back->frames, 44100 * 3, 3000), QString ("%1%2 : ecrit et relu").arg (audio::extensionOf (k), words ? " avec tags" : " sans tag") + (e.empty() ? QString() : " " + QString::fromStdString (e)));
+                const QByteArray b = bytes (out).left (4000) + bytes (out).right (4000);
+                if (words) check (k == audio::mp3 ? b.startsWith ("ID3") && b.contains ("TIT2") && b.contains ("TPE1") && b.contains ("TRCK") && ! b.contains ("TALB")
+                                                  : b.toUpper().contains ("TITLE=") && b.contains ("Été électrique") && b.toUpper().contains ("TRACKNUMBER=2") && ! b.toUpper().contains ("ALBUM="), "les champs remplis, pas les vides");
+                else check (! b.contains ("ID3") && ! b.toUpper().contains ("TITLE="), "rien de rempli : rien d'ecrit");
+            }
+        for (int rate : { 96000, 22050 })
+        {
+            const auto odd = source (writeWav (tmp.path() + "/odd.wav", rate, 1, rate, [=] (Frames i, int) { return (float) (0.5 * std::sin (2 * 3.14159265358979 * 440 * (double) i / rate)); }));
+            float p = 0;
+            const QString out = tmp.path() + "/odd.mp3";
+            const auto e = audio::save (edit::fromSource (odd), 0, odd->frames, out.toStdString(), { audio::mp3, 24, 320, {} }, p, all);
+            const auto back = e.empty() ? source (out) : nullptr;
+            check (back != nullptr && near ((double) back->frames / back->rate, 1, 0.12), QString ("MP3 depuis %1 Hz, mono").arg (rate));
+        }
+        float p = 0;
+        const QString stop = tmp.path() + "/stop.mp3";
+        check (audio::save (s, 0, s.length(), stop.toStdString(), { audio::mp3, 24, 320, {} }, p, [] (double x) { return x < 0.3; }) == audio::kStopped && ! QFile::exists (stop) && ! QFile::exists (stop + ".part"), "MP3 arrete : rien ne reste");
+    }
+
+    section ("AE2b : inserer un son");
+    {
+        const auto names = [] (const edit::Sound& s) { QStringList t; for (const auto& p : edit::parts (s)) t << QString::fromStdString (p.name) + ":" + QString::number (p.b - p.a); return t.join (' '); };
+        edit::Sound s = whole;
+        edit::split (s, 4000);
+        edit::rename (s, 0, "Intro");
+        edit::rename (s, 4000, "Red dust");
+        const edit::Sound base = s;
+        const edit::Pieces voice = edit::part (whole.pieces, 0, 500);
+        edit::insertPart (s, 6000, voice, "Voice");
+        check (names (s) == "Intro:4000 Red dust:2000 Voice:500 Red dust 2:4000", "au milieu : la suite devient « Red dust 2 » (6a)");
+        edit::insertPart (s, 7500, voice, "Voice");
+        check (names (s) == "Intro:4000 Red dust:2000 Voice:500 Red dust 2:1000 Voice:500 Red dust 3:3000", "encore : « Red dust 3 »");
+        s = base;
+        edit::insertPart (s, 4000, voice, "Voice");
+        check (names (s) == "Intro:4000 Voice:500 Red dust:6000", "sur une separation : rien n'est coupe");
+        s = base;
+        edit::insertPart (s, 0, voice, "Voice");
+        check (names (s) == "Voice:500 Intro:4000 Red dust:6000", "au debut");
+        s = base;
+        edit::insertPart (s, 10000, voice, "Voice");
+        check (names (s) == "Intro:4000 Red dust:6000 Voice:500", "a la fin");
     }
 
     section ("La fenetre : le critere du cahier des charges");
@@ -405,7 +549,7 @@ int main (int argc, char** argv)
         QTest::mouseDClick (w.wave, Qt::LeftButton, {}, x (50));
         check (w.wave->selectionStart() == 40 * second && w.wave->selectionEnd() == 71 * second, "double-clic : le morceau");
         w.act.normalize->trigger();
-        check (until ([&] { return w.applyButton->isEnabled(); }) && w.measureText->text().contains ("Gain +"), "Normalize : mesure, puis propose un gain");
+        check (until ([&] { return w.applyButton->isEnabled(); }) && w.measureText->text().contains (">+"), "Normalize : mesure, puis propose un gain");
         QTest::qWait (50);
         w.grab().save (shots + "/normalize.png");
         const size_t pieces = w.sound().pieces.size();
@@ -486,7 +630,8 @@ int main (int argc, char** argv)
         w.openFile (other);
         until ([&] { return w.sound().length() == 48000; });
         w.act.paste->trigger();
-        check (w.sound().length() == 48000, "coller un son d'une autre frequence : refuse, et dit");
+        check (until ([&] { return ! w.job.running() && w.sound().length() == 48000 + 1088; }) && w.sound().channels == 2, "coller un son d'une autre frequence : converti ; stereo dans un mono : le montage devient stereo (7a)");
+        w.act.undo->trigger();
         w.openFile (tmp.path() + "/bad.wav");
         until ([&] { return ! w.job.running(); });
         check (w.sound().length() == 48000 && w.pages->currentIndex() == 1, "un mauvais fichier : le son ouvert reste");
@@ -689,6 +834,123 @@ int main (int argc, char** argv)
         back.ask = near_.ask;
         back.close();
         QFile::rename (home + "/Sounds/Rehearsal take 3.wav", take);
+    }
+    section ("AE2b dans la fenetre");
+    {
+        EditorWindow w;
+        w.ask = [] (const QString&, const QString&, const QStringList& b) { return std::max (0, (int) b.indexOf ("Discard Edits")); };
+        w.resize (1280, 720);
+        w.show();
+        w.openFile (take);
+        until ([&] { return w.hasSound(); });
+        const Frames second = 44100;
+        pick (w, 10 * second, 25 * second);
+        w.act.volume->trigger();
+        check (until ([&] { return ! w.job.running(); }) && ! w.applyButton->isEnabled() && w.afterText->text().contains ("Peak after"), "Volume : rien a appliquer tant que rien n'est change");
+        w.gain->setValue (3);
+        w.pan->setValue (-20);
+        QTest::qWait (50);
+        check (w.applyButton->isEnabled() && w.panText->text() == "20 L" && w.afterText->text().contains ("-"), "Gain et Pan : crete annoncee");
+        w.grab().save (shots + "/volume.png");
+        w.gain->setValue (20);
+        check (w.afterText->text().contains ("too loud"), "trop fort : prevenu avant Apply");
+        QTest::mouseDClick (w.pan, Qt::LeftButton);
+        check (w.pan->value() == 0, "double-clic sur Pan : au centre");
+        w.gain->setValue (3);
+        w.applyPanel();
+        check (w.panel() == EditorWindow::none && near (w.sound().pieces[1].gain, std::pow (10, 0.15), 1e-6), "Apply");
+        check (w.act.mono->isEnabled() && ! w.act.stereo->isEnabled(), "Channels : « Mono to Stereo » grise sur un son stereo");
+        w.act.mono->trigger();
+        check (w.sound().channels == 1 && ! w.act.mono->isEnabled() && w.act.stereo->isEnabled() && w.details->text().contains ("Mono"), "Mix to Mono");
+        w.act.undo->trigger();
+        check (w.sound().channels == 2, "Undo : de nouveau stereo");
+        w.act.none->trigger();
+        w.act.normalize->trigger();
+        w.ways->button (1)->click();
+        check (until ([&] { return w.applyButton->isEnabled(); }) && w.lufs->isVisibleTo (&w) && ! w.decibels->isVisibleTo (&w), "Normalize : Loudness");
+        w.lufs->setValue (-6);
+        QTest::qWait (50);
+        w.grab().save (shots + "/loudness.png");
+        check (w.measureText->text().contains ("Stops at"), "les cretes arretent le gain, et c'est dit (3a)");
+        w.applyPanel();
+        audio::Level v;
+        audio::measure (w.sound(), 0, w.sound().length(), v, all);
+        check (near (v.peak(), 0.8912509, 2e-3), "crete a -1 dB, pas plus");
+        w.act.normalize->trigger();
+        until ([&] { return w.applyButton->isEnabled(); });
+        w.lufs->setValue (-20);
+        w.applyPanel();
+        audio::measure (w.sound(), 0, w.sound().length(), v, all);
+        check (near (v.lufs, -20, 0.1), "Loudness a -20 LUFS : atteint");
+        check (QSettings().value ("normalizeWay").toInt() == 1, "le dernier choix est retenu");
+
+        // Deposer un fichier a 48 kHz, mono, sur l'onde
+        const QString voice = writeWav (tmp.path() + "/Voice intro.wav", 96000, 1, 48000, [] (Frames, int) { return 0.1f; });
+        QMimeData mime;
+        mime.setUrls ({ QUrl::fromLocalFile (voice) });
+        const QPoint where = w.wave->mapTo (&w, QPoint ((int) w.wave->xOf (30 * second), 200));
+        QDragEnterEvent enter (where, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent (&w, &enter);
+        QDragMoveEvent move (where, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent (&w, &move);
+        w.grab().save (shots + "/drop.png");
+        check (std::abs (w.wave->dropAt() - 30 * second) < 2 * w.wave->framesPerPixel(), "au-dessus de l'onde : le trait suit la souris");
+        QDropEvent drop (where, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent (&w, &drop);
+        const Frames was = w.sound().length();
+        check (until ([&] { return ! w.job.running() && w.sound().length() == was + 2 * second; }) && edit::parts (w.sound()).size() == 3 && edit::parts (w.sound())[1].name == "Voice intro" && w.wave->dropAt() < 0, "depose : converti, insere, une partie a son nom");
+        const QString p = home + "/Mixed.fuzzy";
+        w.askProject = [&] (const QString&) { return p; };
+        w.saveProject();
+        until ([&] { return ! w.unsaved(); });
+        const auto l = samples (w.sound());
+        EditorWindow again;
+        again.show();
+        again.openFile (p);
+        check (until ([&] { return again.hasSound(); }) && samples (again.sound()) == l && again.sound().channels == 2, "projet rouvert : le son converti est refait a l'identique");
+        again.close();
+
+        // Tags
+        QString mp3;
+        w.act.none->trigger();
+        const QString out = tmp.path() + "/tags";
+        QDir().mkpath (out);
+        w.runExport = [&] (ExportDialog& d)
+        {
+            d.show();
+            d.setFolder (out);
+            check (! d.tagBox->isVisibleTo (&d) && d.format().kind == audio::wav, "WAV : pas de tags");
+            d.kinds->button (audio::mp3)->click();
+            check (d.tagBox->isVisibleTo (&d) && d.file().endsWith (".mp3") && d.format().kbps == 320 && d.title->text() == "Mixed" && d.artist->text().isEmpty(), "MP3 : 320, titre propose");
+            QTest::qWait (30);
+            d.grab().save (shots + "/export_mp3.png");
+            d.title->clear();
+            d.accept();
+            check (d.result() == QDialog::Accepted, "tous les tags vides : l'export part quand meme");
+            mp3 = d.file();
+            return true;
+        };
+        w.exportSound();
+        check (until ([&] { return ! w.job.running() && QFile::exists (mp3); }), "MP3 exporte");
+        w.runExport = [&] (ExportDialog& d)
+        {
+            d.show();
+            d.kinds->button (audio::flac)->click();
+            d.what->button (ExportDialog::eachPart)->click();
+            d.artist->setText ("Mundi Ruptor");
+            check (d.targets().size() == 3 && d.targets()[1].track == 2 && d.targets()[1].title == "Voice intro" && ! d.title->isVisibleTo (&d), "Each part : titre et numero de piste de chaque partie (8a)");
+            QTest::qWait (30);
+            d.grab().save (shots + "/export_parts_tags.png");
+            d.accept();
+            return true;
+        };
+        w.exportSound();
+        const QString flac = out + "/Mixed - 02 Voice intro.flac";
+        check (until ([&] { return ! w.job.running() && QDir (out).entryList ({ "*.flac" }).size() == 3; }), "trois FLAC");
+        QFile x (flac);
+        const QByteArray b = x.open (QIODevice::ReadOnly) ? x.read (3000) : QByteArray();
+        check (b.contains ("TITLE=Voice intro") && b.contains ("ARTIST=Mundi Ruptor") && b.contains ("TRACKNUMBER=2") && QSettings().value ("tagArtist").toString() == "Mundi Ruptor", "les bons tags ; l'artiste est retenu");
+        w.close();
     }
     check (QDir (Rescue::root()).entryList (QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(), "a la fin, le dossier de secours est vide");
     check (hashOf (take) == before, "apres tout cela, l'original est intact");
