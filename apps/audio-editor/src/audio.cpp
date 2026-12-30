@@ -561,6 +561,126 @@ private:
 double nowSeconds() { return std::chrono::duration<double> (std::chrono::steady_clock::now().time_since_epoch()).count(); }
 }
 
+// Ce que la carte joue en plus du montage : l'entree (Monitor) et le bip d'essai
+namespace
+{
+class ExtraSource : public juce::AudioSource
+{
+public:
+    void prepareToPlay (int, double r) override { rate = r; }
+    void releaseResources() override {}
+    // Depuis l'entree. Trop plein (deux horloges differentes) : le surplus est oublie
+    void push (const float* l, const float* r, int n, double from)
+    {
+        if (! monitor) return;
+        inRate = from;
+        inBlock = n;
+        int s1, n1, s2, n2;
+        fifo.prepareToWrite (n, s1, n1, s2, n2);
+        for (int i = 0; i < n1; ++i) { ring[0][(size_t) (s1 + i)] = l[i]; ring[1][(size_t) (s1 + i)] = r[i]; }
+        for (int i = 0; i < n2; ++i) { ring[0][(size_t) (s2 + i)] = l[n1 + i]; ring[1][(size_t) (s2 + i)] = r[n1 + i]; }
+        fifo.finishedWrite (n1 + n2);
+    }
+    void getNextAudioBlock (const juce::AudioSourceChannelInfo& info) override
+    {
+        info.clearActiveBufferRegion();
+        float* out[2] = { info.buffer->getWritePointer (0, info.startSample), info.buffer->getWritePointer (info.buffer->getNumChannels() > 1 ? 1 : 0, info.startSample) };
+        if (monitor)
+        {
+            const double step = rate > 0 ? inRate.load() / rate : 1;
+            const int need = (int) std::ceil (info.numSamples * step) + 2, lead = need + std::max (need, inBlock.load());      // un peu d'avance, sinon des trous
+            if (! flowing && fifo.getNumReady() >= lead) flowing = true;
+            if (flowing && fifo.getNumReady() < need) flowing = false;
+            if (flowing)
+            {
+                if (fifo.getNumReady() > lead * 3) skip (fifo.getNumReady() - lead);                    // le retard ne s'accumule pas
+                for (int i = 0; i < info.numSamples; ++i)
+                {
+                    for (; place >= 1; place -= 1) skip (1);
+                    int s1, n1, s2, n2;
+                    fifo.prepareToRead (2, s1, n1, s2, n2);
+                    const size_t a = (size_t) s1, b = (size_t) (n1 > 1 ? s1 + 1 : s2);
+                    for (int c = 0; c < 2; ++c) out[c][i] += (float) (ring[c][a] * (1 - place) + ring[c][b] * place);
+                    place += step;
+                }
+            }
+        }
+        for (int i = 0; i < info.numSamples && beep > 0; ++i)
+        {
+            const double total = rate * 0.5, t = total - beep;
+            const float g = (float) (0.2 * std::min ({ 1.0, t / 400, beep / 400 }) * std::sin (2 * juce::MathConstants<double>::pi * 440 * t / rate));
+            out[0][i] += g;
+            if (out[1] != out[0]) out[1][i] += g;
+            beep = beep - 1;
+        }
+    }
+    void ring440() { beep = rate * 0.5; }
+    std::atomic<bool> monitor { false };
+
+private:
+    void skip (int n) { fifo.finishedRead (std::min (n, fifo.getNumReady())); }
+    static constexpr int kRing = 1 << 15;
+    juce::AbstractFifo fifo { kRing };
+    std::vector<float> ring[2] { std::vector<float> (kRing), std::vector<float> (kRing) };
+    std::atomic<double> rate { 44100 }, inRate { 44100 }, beep { 0 };
+    std::atomic<int> inBlock { 0 };
+    double place = 0;
+    bool flowing = false;
+};
+
+// L'entree : niveau, cretes pour le dessin, et le fichier (ecrit par une autre tache, jamais par celle de la carte)
+class InputCallback : public juce::AudioIODeviceCallback
+{
+public:
+    explicit InputCallback (ExtraSource& e) : extra (e) {}
+    void audioDeviceIOCallbackWithContext (const float* const* in, int channels, float* const* out, int outs, int n, const juce::AudioIODeviceCallbackContext&) override
+    {
+        for (int c = 0; c < outs; ++c) if (out[c] != nullptr) juce::FloatVectorOperations::clear (out[c], n);
+        if (channels < 1 || in[0] == nullptr) return;
+        const float* sides[2] = { in[0], channels > 1 && in[1] != nullptr ? in[1] : in[0] };
+        float loud = 0;
+        for (int c = 0; c < std::min (2, channels); ++c)
+        {
+            const auto r = juce::FloatVectorOperations::findMinAndMax (sides[c], n);
+            loud = std::max ({ loud, -r.getStart(), r.getEnd() });
+        }
+        for (float was = peak; loud > was && ! peak.compare_exchange_weak (was, loud);) {}
+        extra.push (sides[0], sides[1], n, rate);
+        const juce::SpinLock::ScopedTryLockType mine (lock);                          // pris seulement au debut et a la fin d'une prise
+        if (! mine.isLocked() || writer == nullptr) return;
+        if (! writer->write (sides, n)) lost += n;
+        for (int i = 0; i < n; ++i)
+        {
+            low = std::min ({ low, sides[0][i], sides[1][i] });
+            high = std::max ({ high, sides[0][i], sides[1][i] });
+            if (++inBin == edit::Peaks::kBin)
+            {
+                int s1, n1, s2, n2;
+                bins.prepareToWrite (1, s1, n1, s2, n2);
+                if (n1 > 0) { lows[(size_t) s1] = low; highs[(size_t) s1] = high; bins.finishedWrite (1); }
+                low = high = 0;
+                inBin = 0;
+            }
+        }
+        frames += n;
+    }
+    void audioDeviceAboutToStart (juce::AudioIODevice* d) override { rate = d->getCurrentSampleRate(); }
+    void audioDeviceStopped() override {}
+
+    ExtraSource& extra;
+    std::atomic<float> peak { 0 };
+    std::atomic<double> rate { 44100 };
+    juce::SpinLock lock;
+    std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
+    std::atomic<juce::int64> frames { 0 }, lost { 0 };
+    static constexpr int kBins = 1 << 14;             // plus d'une minute sans etre lu
+    juce::AbstractFifo bins { kBins };
+    std::vector<float> lows = std::vector<float> (kBins), highs = std::vector<float> (kBins);
+    float low = 0, high = 0;
+    int inBin = 0;
+};
+}
+
 struct Player::Inside
 {
     juce::ScopedJuceInitialiser_GUI juce;             // apres QApplication : JUCE se glisse dans la boucle de Qt, sans la remplacer
@@ -569,6 +689,17 @@ struct Player::Inside
     juce::TimeSliceThread disk { "Sound reader" };
     juce::AudioSourcePlayer card;
     juce::AudioTransportSource transport;
+    juce::MixerAudioSource both;                      // le montage, et ce qui s'y ajoute
+    ExtraSource extra;
+    juce::TimeSliceThread writing { "Take writer" };
+    InputCallback ear { extra };
+    std::unique_ptr<juce::AudioIODevice> mic;
+    Player::Input chosen;
+    std::string micOpened, takeFile;
+    int firstOut = 0;
+    bool taking = false;
+    double tookAt = 0;                                // sans carte (tests)
+    edit::Frames peaksGiven = 0;
     std::unique_ptr<SoundSource> source;
     std::unique_ptr<juce::BufferingAudioSource> ahead;
     std::string wanted, opened;
@@ -578,17 +709,73 @@ struct Player::Inside
     Frames beganAt = 0, end = 0;
     bool on = false, loop = false;
 
+    void findKinds()
+    {
+        if (! kinds.isEmpty()) return;
+        juce::AudioDeviceManager all;
+        all.createAudioDeviceTypes (kinds);
+    }
+    double speedOf (juce::AudioIODevice& d) const     // la sienne, jamais une autre
+    {
+        const double speed = d.getCurrentSampleRate();
+        const auto speeds = d.getAvailableSampleRates();
+        return speed > 0 ? speed : speeds.contains (rate) ? rate : speeds.contains (48000.0) ? 48000.0 : speeds.isEmpty() ? 44100.0 : speeds.getLast();
+    }
+    // Les canaux d'une carte, sans l'ouvrir
+    int channelsOf (const std::string& name, bool wantIn)
+    {
+        findKinds();
+        for (auto* kind : kinds)
+        {
+            const auto names = kind->getDeviceNames (wantIn);
+            if (names.isEmpty()) continue;
+            const juce::String asked = juce::String::fromUTF8 (name.c_str()), found = asked.isEmpty() ? names[juce::jlimit (0, names.size() - 1, kind->getDefaultDeviceIndex (wantIn))] : asked;
+            if (! names.contains (found)) continue;
+            if (std::unique_ptr<juce::AudioIODevice> d { wantIn ? kind->createDevice ({}, found) : kind->createDevice (found, {}) }; d != nullptr)
+                return (wantIn ? d->getInputChannelNames() : d->getOutputChannelNames()).size();
+        }
+        return 0;
+    }
+    std::string openMic()
+    {
+        if (mic != nullptr && mic->isOpen() && mic->isPlaying()) return {};
+        closeMic();
+        findKinds();
+        for (auto* kind : kinds)
+        {
+            kind->scanForDevices();
+            const auto names = kind->getDeviceNames (true);
+            if (names.isEmpty()) continue;
+            const juce::String asked = juce::String::fromUTF8 (chosen.device.c_str());
+            if (asked.isNotEmpty() && ! names.contains (asked)) continue;              // jamais une autre entree que celle choisie
+            const juce::String name = asked.isNotEmpty() ? asked : names[juce::jlimit (0, names.size() - 1, kind->getDefaultDeviceIndex (true))];
+            std::unique_ptr<juce::AudioIODevice> d (kind->createDevice ({}, name));
+            if (d == nullptr) continue;
+            const int have = d->getInputChannelNames().size();
+            if (have < 1) continue;
+            const int wide = std::min (chosen.channels, have), first = juce::jlimit (0, have - wide, chosen.first);
+            juce::BigInteger ins;
+            ins.setRange (first, wide, true);
+            if (d->open (ins, {}, speedOf (*d), d->getDefaultBufferSize()).isNotEmpty()) continue;
+            mic = std::move (d);
+            micOpened = text (name);
+            ear.peak = 0;
+            mic->start (&ear);
+            return {};
+        }
+        return chosen.device.empty() ? "no sound input could be opened" : "“" + chosen.device + "” is not connected, or cannot be opened";
+    }
+    void closeMic()
+    {
+        if (mic != nullptr) { mic->stop(); mic->close(); mic.reset(); }
+        micOpened.clear();
+    }
+
     std::string openCard()
     {
         if (device != nullptr && device->isOpen() && device->isPlaying()) return {};
         close();
-        if (kinds.isEmpty())
-        {
-            juce::AudioDeviceManager all;
-            juce::OwnedArray<juce::AudioIODeviceType> found;
-            all.createAudioDeviceTypes (found);
-            kinds.swapWith (found);
-        }
+        findKinds();
         for (const bool any : { false, true })        // celle choisie est partie : celle du systeme
             for (auto* kind : kinds)
             {
@@ -600,11 +787,10 @@ struct Player::Inside
                 const juce::String name = ! any && asked.isNotEmpty() ? asked : names[juce::jlimit (0, names.size() - 1, kind->getDefaultDeviceIndex (false))];
                 std::unique_ptr<juce::AudioIODevice> d (kind->createDevice (name, {}));
                 if (d == nullptr) continue;
-                double speed = d->getCurrentSampleRate();             // la sienne, jamais une autre
-                const auto speeds = d->getAvailableSampleRates();
-                if (speed <= 0) speed = speeds.contains (rate) ? rate : speeds.contains (48000.0) ? 48000.0 : speeds.isEmpty() ? 44100.0 : speeds.getLast();
+                const double speed = speedOf (*d);
                 juce::BigInteger outs;
-                outs.setRange (0, std::max (1, std::min (2, d->getOutputChannelNames().size())), true);
+                const int have = std::max (1, d->getOutputChannelNames().size()), wide = std::min (2, have);
+                outs.setRange (any || firstOut + wide > have ? 0 : firstOut, wide, true);             // 1-2 si la paire choisie n'existe pas
                 if (d->open ({}, outs, speed, d->getDefaultBufferSize()).isNotEmpty()) continue;
                 device = std::move (d);
                 opened = text (name);
@@ -630,35 +816,171 @@ struct Player::Inside
 Player::Player() : in (std::make_unique<Inside>())
 {
     in->disk.startThread (juce::Thread::Priority::high);
-    in->card.setSource (&in->transport);
+    in->writing.startThread();
+    in->both.addInputSource (&in->transport, false);
+    in->both.addInputSource (&in->extra, false);
+    in->card.setSource (&in->both);
 }
 Player::~Player()
 {
+    if (in->taking) stopRecording();
+    in->closeMic();
     in->clear();
     in->close();
     in->card.setSource (nullptr);
+    in->both.removeAllInputs();
+    in->writing.stopThread (4000);
     in->disk.stopThread (4000);
 }
-std::vector<std::string> Player::outputs()
+static std::vector<std::string> namesOf (juce::OwnedArray<juce::AudioIODeviceType>& kinds, bool in)
 {
     std::vector<std::string> list;
-    if (silentForTests) return { "Test output" };
-    if (in->kinds.isEmpty()) { juce::AudioDeviceManager all; all.createAudioDeviceTypes (in->kinds); }
-    for (auto* kind : in->kinds)
+    for (auto* kind : kinds)
     {
         kind->scanForDevices();
-        for (const auto& name : kind->getDeviceNames (false)) list.push_back (text (name));
+        for (const auto& name : kind->getDeviceNames (in)) list.push_back (text (name));
     }
     return list;
 }
+std::vector<std::string> Player::outputs()
+{
+    if (silentForTests) return { "Test output" };
+    in->findKinds();
+    return namesOf (in->kinds, false);
+}
 std::string Player::output() const { return in->wanted; }
+int Player::outputFirst() const { return in->firstOut; }
+int Player::outputChannels (const std::string& name) { return silentForTests ? 4 : in->channelsOf (name, false); }
 std::string Player::outputInUse() const { return in->opened; }
-void Player::setOutput (const std::string& name)
+void Player::setOutput (const std::string& name, int first)
 {
     stop();
     in->wanted = name;
+    in->firstOut = std::max (0, first);
     in->close();
 }
+std::string Player::testSound()
+{
+    if (silentForTests) return {};
+    if (const auto error = in->openCard(); ! error.empty()) return error;
+    in->extra.ring440();
+    return {};
+}
+
+// ------------------------------------------------------------------------------------------------ l'entree (AE4a)
+std::vector<std::string> Player::inputs()
+{
+    if (silentForTests) return { "Test input" };
+    in->findKinds();
+    return namesOf (in->kinds, true);
+}
+int Player::inputChannels (const std::string& name) { return silentForTests ? 4 : in->channelsOf (name, true); }
+void Player::setInput (const Input& i)
+{
+    const bool open = listening() && ! in->taking;
+    if (in->taking) return;
+    in->closeMic();
+    in->chosen = i;
+    in->chosen.channels = std::clamp (i.channels, 1, 2);
+    in->chosen.first = std::max (0, i.first);
+    if (open) listen();
+}
+const Player::Input& Player::input() const { return in->chosen; }
+std::string Player::inputInUse() const { return in->micOpened; }
+double Player::inputRate() const { return silentForTests ? 48000 : in->mic != nullptr ? in->mic->getCurrentSampleRate() : 0; }
+std::string Player::listen()
+{
+    if (silentForTests) { in->micOpened = "Test input"; return {}; }
+    return in->openMic();
+}
+void Player::unlisten() { if (! in->taking) in->closeMic(); }
+bool Player::listening() const { return silentForTests ? ! in->micOpened.empty() : in->mic != nullptr && in->mic->isPlaying(); }
+float Player::inputPeak() { return silentForTests ? (listening() ? 0.25f : 0.0f) : in->ear.peak.exchange (0); }
+bool Player::recording() const { return in->taking; }
+Frames Player::recorded() const { return ! in->taking ? 0 : silentForTests ? (Frames) ((nowSeconds() - in->tookAt) * 48000) : (Frames) in->ear.frames.load(); }
+
+static std::unique_ptr<juce::AudioFormatWriter> takeWriter (const std::string& file, double rate, int channels)
+{
+    const juce::File to = fileOf (file);
+    if (! to.getParentDirectory().createDirectory() || to.exists()) return nullptr;   // jamais par-dessus une autre prise
+    std::unique_ptr<juce::OutputStream> stream (to.createOutputStream().release());
+    if (stream == nullptr) return nullptr;
+    return juce::WavAudioFormat().createWriterFor (stream, juce::AudioFormatWriterOptions {}.withSampleRate (rate).withNumChannels (channels).withBitsPerSample (24));
+}
+std::string Player::record (const std::string& file)
+{
+    if (in->taking) return "already recording";
+    stop();
+    if (const auto error = listen(); ! error.empty()) return error;
+    const int channels = silentForTests ? in->chosen.channels : in->mic->getActiveInputChannels().countNumberOfSetBits();
+    auto writer = takeWriter (file, inputRate(), channels);
+    if (writer == nullptr) { in->closeMic(); return "cannot write in the folder of the takes"; }
+    in->takeFile = file;
+    in->peaksGiven = 0;
+    in->ear.frames = in->ear.lost = 0;
+    in->ear.bins.reset();
+    in->ear.low = in->ear.high = 0;
+    in->ear.inBin = 0;
+    if (silentForTests) { writer.reset(); fileOf (file).deleteFile(); in->tookAt = nowSeconds(); }
+    else
+    {
+        auto threaded = std::make_unique<juce::AudioFormatWriter::ThreadedWriter> (writer.release(), in->writing, (int) (inputRate() * 8));
+        threaded->setFlushInterval ((int) inputRate());                               // l'en-tete du fichier est a jour chaque seconde
+        const juce::SpinLock::ScopedLockType mine (in->ear.lock);
+        in->ear.writer = std::move (threaded);
+    }
+    in->taking = true;
+    return {};
+}
+Player::Take Player::stopRecording()
+{
+    Take t;
+    if (! in->taking) return t;
+    t.rate = inputRate();
+    t.frames = recorded();
+    if (silentForTests)
+    {
+        const int channels = in->chosen.channels;
+        auto writer = takeWriter (in->takeFile, 48000, channels);
+        juce::AudioBuffer<float> b (channels, (int) t.frames);
+        for (int c = 0; c < channels; ++c) for (int i = 0; i < b.getNumSamples(); ++i) b.setSample (c, i, 0.25f * std::sin (0.0576f * (float) i));
+        if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (b, 0, b.getNumSamples())) t.error = "cannot write the take";
+    }
+    else
+    {
+        std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> last;
+        {
+            const juce::SpinLock::ScopedLockType mine (in->ear.lock);
+            last = std::move (in->ear.writer);
+        }
+        last.reset();                                 // attend que tout soit sur le disque
+        t.frames = in->ear.frames;
+        t.lost = in->ear.lost;
+        if (t.rate <= 0) t.rate = in->ear.rate;
+    }
+    in->taking = false;
+    in->closeMic();                                   // le micro n'est pas garde ouvert
+    return t;
+}
+void Player::takePeaks (std::vector<float>& low, std::vector<float>& high)
+{
+    if (silentForTests)
+    {
+        for (const Frames n = recorded() / edit::Peaks::kBin; in->peaksGiven < n; ++in->peaksGiven) { low.push_back (-0.25f); high.push_back (0.25f); }
+        return;
+    }
+    int s1, n1, s2, n2;
+    in->ear.bins.prepareToRead (in->ear.bins.getNumReady(), s1, n1, s2, n2);
+    for (int i = 0; i < n1; ++i) { low.push_back (in->ear.lows[(size_t) (s1 + i)]); high.push_back (in->ear.highs[(size_t) (s1 + i)]); }
+    for (int i = 0; i < n2; ++i) { low.push_back (in->ear.lows[(size_t) (s2 + i)]); high.push_back (in->ear.highs[(size_t) (s2 + i)]); }
+    in->ear.bins.finishedRead (n1 + n2);
+}
+void Player::setMonitor (bool yes)
+{
+    if (yes && ! silentForTests) in->openCard();
+    in->extra.monitor = yes;
+}
+bool Player::monitor() const { return in->extra.monitor; }
 std::string Player::play (const edit::Sound& sound, Frames at, Frames a, Frames b, bool loop)
 {
     in->clear();

@@ -48,12 +48,12 @@ void WaveView::setSound (const edit::Sound& s)
     if (fitted) per = widest();
     setView (from, per);
 }
-double WaveView::widest() const { return std::max (1.0, (double) length / std::max (1, width())); }
+double WaveView::widest() const { return std::max (1.0, (double) total() / std::max (1, width())); }
 void WaveView::setView (double f, double p)
 {
-    per = std::clamp (p, std::min (1.0, widest()), widest());
-    fitted = per >= widest() * 0.9999;
-    from = std::clamp (f, 0.0, std::max (0.0, (double) length - per * width()));
+    per = std::clamp (p, std::min (1.0, widest()), std::max (widest(), takeFrames >= 0 ? sound.rate * 30 / std::max (1, width()) : 0.0));
+    if (takeFrames < 0) fitted = per >= widest() * 0.9999;
+    from = std::clamp (f, 0.0, std::max (0.0, (double) total() - per * width()));
     stale = true;
     update();
     emit viewChanged();
@@ -85,6 +85,23 @@ void WaveView::setCursor (edit::Frames c, bool follow)
     update();
 }
 
+void WaveView::setTake (edit::Frames at, edit::Frames frames, double rate, const std::vector<float>* low, const std::vector<float>* high)
+{
+    const bool fresh = takeFrames < 0;
+    takeAt = at;
+    takeFrames = frames;
+    takeRate = std::max (1.0, rate);
+    takeLow = low;
+    takeHigh = high;
+    takeLong = frames <= 0 ? 0 : std::llround ((double) frames * sound.rate / takeRate);
+    pressed = false;
+    if (frames < 0) { if (fitted) per = widest(); setView (from, per); return; }
+    if (fresh && length <= 0) setView (0, sound.rate * 30 / std::max (1, width()));
+    const double tip = xOf (takeAt + takeLong);       // le bout de la prise reste visible
+    if (tip > width() * 0.95 || tip < 0) setView ((double) (takeAt + takeLong) - 0.6 * width() * per, per);
+    else if (fresh) setView (from, per);
+    else update();
+}
 void WaveView::reveal (edit::Frames a, edit::Frames b)
 {
     if (xOf (a) >= 0 && xOf (b) <= width()) return;
@@ -101,7 +118,7 @@ void WaveView::paintEvent (QPaintEvent*)
     QFont f = font();
     f.setPixelSize (12);
     g.setFont (f);
-    if (length > 0)
+    if (total() > 0)
     {
         static const double steps[] = { 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600 };
         double step = 3600;
@@ -109,7 +126,7 @@ void WaveView::paintEvent (QPaintEvent*)
         for (qint64 i = (qint64) std::floor (from / sound.rate / step); ; ++i)
         {
             const double x = (i * step * sound.rate - from) / per;
-            if (x > w || i * step * sound.rate > (double) length) break;
+            if (x > w || (i * step * sound.rate > (double) total() && takeFrames < 0)) break;
             if (x < -90) continue;
             g.setPen (QColor (90, 90, 104));
             g.drawLine (QPointF (x, 4), QPointF (x, kRuler - 2));
@@ -139,7 +156,26 @@ void WaveView::paintEvent (QPaintEvent*)
     frame.addRoundedRect (QRectF (0, 0, w, h), 6, 6);
     g.fillPath (frame, T::bar);
     g.setClipPath (frame);
-    if (length <= 0) return;
+    const auto drawTake = [&]
+    {
+        if (takeFrames < 0 || takeLow == nullptr) return;
+        const double x1 = xOf (takeAt), x2 = std::max (x1 + 2, xOf (takeAt + takeLong)), mid = 0.5 * h;
+        g.setRenderHint (QPainter::Antialiasing, false);
+        g.fillRect (QRectF (x1, 0, x2 - x1, h), QColor (58, 24, 30));
+        g.setPen (QColor (255, 122, 122));
+        const double bins = per * takeRate / sound.rate / edit::Peaks::kBin;          // cretes par point d'ecran
+        const size_t have = std::min (takeLow->size(), takeHigh->size());
+        for (int x = std::max (0, (int) x1); x < std::min ((double) w, x2); ++x)
+        {
+            const double p = (x - x1) * bins;
+            float lo = 0, hi = 0;
+            for (size_t k = (size_t) std::max (0.0, p), end = std::max (k + 1, (size_t) std::max (0.0, p + bins)); k < end && k < have; ++k) { lo = std::min (lo, (*takeLow)[k]); hi = std::max (hi, (*takeHigh)[k]); }
+            g.drawLine (QPointF (x, mid - std::min (1.0f, hi) * 0.47 * h), QPointF (x, mid - std::max (-1.0f, lo) * 0.47 * h + 1));
+        }
+        g.fillRect (QRectF (x1 - 1, 0, 2, h), QColor (229, 56, 59));
+        g.fillRect (QRectF (x2 - 1, 0, 2, h), T::text);
+    };
+    if (length <= 0) return drawTake();
 
     const double a = xOf (selA), b = xOf (selB);
     if (hasSelection()) g.fillRect (QRectF (a, 0, b - a, h), QColor (255, 102, 0, 41));
@@ -198,6 +234,7 @@ void WaveView::paintEvent (QPaintEvent*)
         g.drawText (f.adjusted (7, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, g.fontMetrics().elidedText (QString::fromStdString (sound.markers[i].name), Qt::ElideRight, (int) f.width() - 10));
     }
     g.fillRect (QRectF (xOf (cursor) - 1, 0, 2, h), T::text);
+    drawTake();
     if (dropPlace >= 0)
     {
         const double x = xOf (dropPlace);
@@ -245,7 +282,7 @@ int WaveView::markerAt (QPointF p) const
 }
 void WaveView::contextMenuEvent (QContextMenuEvent* e)
 {
-    if (length <= 0 || pressed) return;
+    if (length <= 0 || pressed || takeFrames >= 0) return;
     if (const int m = markerAt (e->pos()); m >= 0) { emit markerMenu (m, e->globalPos()); return; }
     if (const int s = splitAt (e->pos().x()); s > 0) emit partMenu (s, parts[(size_t) s].a, e->globalPos());
     else { const int p = partAt (e->pos().x()); emit partMenu (p, parts[(size_t) p].a, e->globalPos()); }
@@ -259,7 +296,7 @@ int WaveView::edgeAt (double x) const
 }
 void WaveView::mousePressEvent (QMouseEvent* e)
 {
-    if (e->button() != Qt::LeftButton || length <= 0) return;
+    if (e->button() != Qt::LeftButton || length <= 0 || takeFrames >= 0) return;
     pressedX = e->position().x();
     pressed = true;
     moved = false;
@@ -327,7 +364,7 @@ void WaveView::mouseReleaseEvent (QMouseEvent* e)
 }
 void WaveView::mouseDoubleClickEvent (QMouseEvent* e)
 {
-    if (e->button() != Qt::LeftButton || length <= 0) return;
+    if (e->button() != Qt::LeftButton || length <= 0 || takeFrames >= 0) return;
     if (const int m = markerAt (e->position()); m >= 0) { emit renameMarker (m); return; }
     if (top() > kRuler && e->position().y() >= kRuler && e->position().y() < top()) { emit renamePart (partAt (e->position().x())); return; }
     const auto [a, b] = edit::pieceAround (sound, at (e->position().x()));

@@ -7,6 +7,7 @@
 #include <QString>
 
 #include <functional>
+#include <map>
 
 namespace projectfile
 {
@@ -27,7 +28,8 @@ QString folderOf (const QString& path);
 QString kindOf (const QString& folder);               // "" (pas de projet), "fuzzy-project", "fuzzy-proto" (DAW Pulses)...
 QString load (const QString& folder, Loaded&);        // l'erreur, "" = ok
 // `data` : ce qui etait deja dans le fichier ; remis a jour. L'ancien fichier devient project.bak.json
-QString save (const QString& folder, QJsonObject& data, const edit::Sound&, const std::function<QString (const QString&)>& sha256);
+QString save (const QString& folder, QJsonObject& data, const edit::Sound&, const std::function<QString (const QString&)>& sha256,
+              const std::map<QString, QString>& moved = {});          // moved : un son copie dans le projet, et sa nouvelle place
 // Un son qui a bouge : meme nom et meme taille, dans `folder`, a cote, ou dans les dossiers voisins
 QString findNear (const Media&, const QString& folder);
 std::string sha256 (const std::string& file, std::string& result, const std::function<bool (double)>& goOn);

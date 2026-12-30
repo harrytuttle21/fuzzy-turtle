@@ -1,10 +1,10 @@
 // Fuzzy Quick Audio Editor — l'habillage de la fenetre (maquette du 29/12/2026) : menus, boutons, pages. Licence : GPLv3.
 #include "editor_window.h"
+#include "audio_dialog.h"
 #include "export_dialog.h"
 #include "version.h"
 
 #include <QAction>
-#include <QActionGroup>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QDate>
@@ -48,7 +48,7 @@ static QWidget* band (int height, const char* name)
     w->setFixedHeight (height);
     return w;
 }
-enum Sign { playSign, stopSign, startSign };
+enum Sign { playSign, stopSign, startSign, recordSign };
 static QIcon sign (Sign s, const QColor& c)
 {
     QPixmap p (48, 48);
@@ -58,6 +58,7 @@ static QIcon sign (Sign s, const QColor& c)
     g.setPen (Qt::NoPen);
     g.setBrush (c);
     if (s == playSign) g.drawPolygon (QPolygonF ({ { 11, 5 }, { 43, 24 }, { 11, 43 } }));
+    else if (s == recordSign) g.drawEllipse (QRectF (8, 8, 32, 32));
     else if (s == stopSign) g.drawRoundedRect (QRectF (9, 9, 30, 30), 3, 3);
     else { g.drawRect (QRectF (7, 7, 6, 34)); g.drawPolygon (QPolygonF ({ { 41, 7 }, { 17, 24 }, { 41, 41 } })); }
     QIcon icon (p);
@@ -196,6 +197,9 @@ void EditorWindow::buildActions()
     act.channels = sides->menuAction();
     act.channels->setToolTip (tr ("Mono, stereo, left and right: for the whole sound"));
     act.play = make (tr ("Play / Stop"), QKeySequence (Qt::Key_Space), tr ("Play or stop"), [this] { togglePlay(); });
+    act.record = make (tr ("Record"), QKeySequence (Qt::Key_R), tr ("Record from the input, at the cursor"), [this] { toggleRecord(); });
+    act.monitor = make (tr ("Monitor"), QKeySequence(), tr ("Hear yourself through the output. Beware of feedback with a microphone near the speakers."), [this] { player.setMonitor (act.monitor->isChecked()); });
+    act.monitor->setCheckable (true);
     act.start = make (tr ("Go to Start"), QKeySequence (Qt::Key_Home), tr ("Go to the start"), [this]
     {
         const bool playing = on;
@@ -247,7 +251,11 @@ void EditorWindow::buildActions()
     m->addSeparator();
     m->addActions ({ act.fadeIn, act.fadeOut, act.volume, act.normalize });
     m = menuBar()->addMenu (tr ("Play"));
-    m->addActions ({ act.play, act.start, act.loop });
+    m->addActions ({ act.play, act.record, act.start, act.loop });
+    m->addSeparator();
+    auto* settings = make (tr ("Audio Settings…"), QKeySequence ("Ctrl+,"), {}, [this] { audioSettings(); });
+    settings->setMenuRole (QAction::PreferencesRole);
+    m->addAction (settings);
     m = menuBar()->addMenu (tr ("View"));
     m->addActions ({ act.zoomIn, act.zoomOut, act.zoomSelection, act.showAll });
     m = menuBar()->addMenu (tr ("Help"));
@@ -301,6 +309,19 @@ QWidget* EditorWindow::buildTop()
     clock = label ("0:00.000", T::text, 24, true);
     clock->setMinimumWidth (140);
     middle->addWidget (start);
+    auto* rec = button (act.record, " ");
+    rec->setText ({});
+    rec->setFixedWidth (44);
+    rec->setObjectName ("record");
+    rec->setIcon (sign (recordSign, QColor (255, 107, 107)));
+    rec->setAccessibleName (tr ("Record"));
+    connect (act.record, &QAction::changed, rec, [this, rec]
+    {
+        const bool live = act.record->property ("on").toBool();
+        rec->setIcon (sign (recordSign, live ? QColor (Qt::white) : QColor (255, 107, 107)));
+        rec->setStyleSheet (live ? "background: #e5383b;" : "");
+    });
+    middle->addWidget (rec);
     middle->addWidget (play);
     middle->addWidget (button (act.loop));
     middle->addSpacing (8);
@@ -449,6 +470,30 @@ QWidget* EditorWindow::buildStrip()
     strip->hide();
     return strip;
 }
+QWidget* EditorWindow::buildTake()
+{
+    takeStrip = band (56, "take");
+    auto* row = rowIn (takeStrip, 16);
+    takeTitle = label ({}, QColor (255, 138, 138), 14, true);
+    takeTime = label ("0:00.000", T::text, 14, true);
+    takeTime->setMinimumWidth (76);
+    takeFrom = label ({}, T::soft);
+    takeLevel = levelBar (takeStrip);
+    takeLevel->setFixedWidth (220);
+    takeDb = label ({}, T::text, 14, true);
+    takeDb->setMinimumWidth (74);
+    for (QWidget* w : { (QWidget*) takeTitle, (QWidget*) takeTime, (QWidget*) takeFrom, (QWidget*) takeLevel, (QWidget*) takeDb }) row->addWidget (w);
+    row->addStretch();
+    row->addWidget (button (act.monitor));
+    auto* stop = new QPushButton (tr ("Stop"));
+    stop->setFocusPolicy (Qt::NoFocus);
+    stop->setFixedHeight (36);
+    stop->setStyleSheet ("background: #e5383b; color: white;");
+    connect (stop, &QPushButton::clicked, this, [this] { finishRecording(); });
+    row->addWidget (stop);
+    takeStrip->hide();
+    return takeStrip;
+}
 QWidget* EditorWindow::buildEmpty()
 {
     auto* w = new QWidget;
@@ -493,6 +538,7 @@ QWidget* EditorWindow::buildEmpty()
     open->setProperty ("main", true);
     open->setFixedSize (120, 44);
     z->addWidget (open, 0, Qt::AlignCenter);
+    z->addWidget (label (tr ("or press R to record"), T::soft), 0, Qt::AlignCenter);
     z->addStretch();
     col->addWidget (zone, 1);
     recentBox = new QWidget;
@@ -591,30 +637,8 @@ QWidget* EditorWindow::buildStatus()
     outputButton = new QPushButton;
     outputButton->setObjectName ("flat");
     outputButton->setFocusPolicy (Qt::NoFocus);
-    outputButton->setToolTip (tr ("Choose the sound output"));
-    connect (outputButton, &QPushButton::clicked, this, [this]
-    {
-        QMenu m (this);
-        QActionGroup one (&m);
-        const auto add = [&] (const QString& text, const std::string& id)
-        {
-            QAction* a = m.addAction (text);
-            a->setCheckable (true);
-            a->setChecked (player.output() == id);
-            one.addAction (a);
-            connect (a, &QAction::triggered, this, [this, id]
-            {
-                stopPlaying();
-                player.setOutput (id);
-                QSettings().setValue ("output", QString::fromStdString (id));
-                refresh();
-            });
-        };
-        add (tr ("System output"), {});
-        m.addSeparator();
-        for (const std::string& n : player.outputs()) add (QString::fromStdString (n), n);
-        m.exec (outputButton->mapToGlobal (QPoint (0, -m.sizeHint().height())));
-    });
+    outputButton->setToolTip (tr ("Audio settings: output, input, channels"));
+    connect (outputButton, &QPushButton::clicked, this, &EditorWindow::audioSettings);
     status = label ({}, T::soft, 12);
     status->setAlignment (Qt::AlignCenter);
     load = label ({}, T::soft, 12);
@@ -640,6 +664,7 @@ void EditorWindow::build()
     col->addWidget (buildTop());
     col->addWidget (buildTools());
     col->addWidget (buildStrip());
+    col->addWidget (buildTake());
     pages = new QStackedWidget;
     pages->addWidget (buildEmpty());
     pages->addWidget (buildSound());
@@ -667,7 +692,7 @@ void EditorWindow::build()
 void EditorWindow::refresh()
 {
     if (pages == nullptr || pages->count() < 3) return;
-    const bool busy = job.running() && ! measures(), open = hasSound() && ! busy && pages->currentIndex() == 1;
+    const bool live = recording(), busy = live || (job.running() && ! measures()), open = hasSound() && ! busy && pages->currentIndex() == 1;
     const bool any = open && sound().length() > 0, chosen = any && wave->hasSelection();
     act.open->setEnabled (! busy);
     for (auto* a : { act.cut, act.copy, act.del, act.trim, act.duplicate, act.silence, act.zoomSelection }) a->setEnabled (chosen);
@@ -686,11 +711,15 @@ void EditorWindow::refresh()
     for (auto* a : { act.mono, act.left, act.right, act.swap }) a->setEnabled (two);
     act.stereo->setEnabled (any && ! two);
     if (shown == none) act.apply->setEnabled (false);
-    if (act.play->property ("on").toBool() != on) { act.play->setProperty ("on", on); emit act.play->changed(); }
+    if (act.play->property ("on").toBool() != (on || live)) { act.play->setProperty ("on", on || live); emit act.play->changed(); }
     listen->setText (on ? tr ("Stop") : tr ("Listen"));
 
-    const QString used = QString::fromStdString (player.outputInUse().empty() ? player.output() : player.outputInUse());
-    outputButton->setText (tr ("Output: %1").arg (used.isEmpty() ? tr ("System output") : fontMetrics().elidedText (used, Qt::ElideRight, 200)));
+    if (live) act.play->setEnabled (true);            // Espace finit la prise
+    act.record->setEnabled (live || ! busy);
+    act.record->setToolTip (live ? tr ("Stop recording") : tr ("Record from the input, at the cursor"));
+    if (act.record->property ("on").toBool() != live) { act.record->setProperty ("on", live); emit act.record->changed(); }
+    outputButton->setText (AudioDialog::summary (player));
+    outputButton->setEnabled (! busy);
     if (! hasSound()) return;
     const edit::Sound& s = heard();
     title->setStyleSheet (QString ("color: %1; font-size: 14px; font-weight: 600;").arg (T::css (T::text)));
@@ -704,6 +733,7 @@ void EditorWindow::refresh()
     if (const auto all = edit::parts (s); all.size() > 1)
         for (size_t i = 0; i < all.size(); ++i)
             if (all[i].a == wave->selectionStart() && all[i].b == wave->selectionEnd()) chosenName = fontMetrics().elidedText (partName (all[i], i), Qt::ElideRight, 220);
+    if (live) return;                                 // tickTake ecrit cette ligne
     if (wave->hasSelection())
         selectionText->setText (QString ("<b style='color:%1'>%2</b>").arg (T::css (T::orangeText), chosenName.toHtmlEscaped()) + tr ("&nbsp;&nbsp;&nbsp; Start %1&nbsp;&nbsp;&nbsp; End %2&nbsp;&nbsp;&nbsp; Length %3")
                                     .arg (bold (wave->selectionStart()), bold (wave->selectionEnd()), bold (wave->selectionEnd() - wave->selectionStart())));

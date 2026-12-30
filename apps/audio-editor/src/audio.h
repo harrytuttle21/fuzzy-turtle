@@ -67,15 +67,40 @@ public:
     ~Player();
     std::vector<std::string> outputs();
     std::string output() const;                       // celle choisie ("" : celle du systeme)
-    void setOutput (const std::string&);
+    void setOutput (const std::string&, int first = 0);                 // AE4a : first = 0 pour 1-2, 2 pour 3-4...
+    int outputFirst() const;
+    int outputChannels (const std::string&);          // combien la carte en a
     std::string outputInUse() const;                  // celle ouverte
+    std::string testSound();                          // un « bip » d'une demi-seconde
 
     // Joue de `at` a `b` ; en boucle : puis de `a` a `b` sans fin. Rend l'erreur, "" = ok
     std::string play (const edit::Sound&, edit::Frames at, edit::Frames a, edit::Frames b, bool loop);
     void stop();
     bool playing() const;                             // faux aussi si la carte a disparu
     edit::Frames position() const;
-    static bool silentForTests;                       // sans carte son : le temps avance quand meme
+    static bool silentForTests;                       // sans carte son : le temps avance quand meme, l'entree donne un sinus
+
+    // AE4a : l'entree. Ouverte seulement pour enregistrer ou pour voir son niveau, a la frequence qu'elle a deja
+    std::vector<std::string> inputs();
+    int inputChannels (const std::string&);
+    struct Input { std::string device; int first = 0, channels = 1; };  // device "" : celle du systeme
+    void setInput (const Input&);
+    const Input& input() const;
+    std::string inputInUse() const;
+    double inputRate() const;                         // 0 : fermee
+    std::string listen();                             // ouvre l'entree, sans rien ecrire
+    void unlisten();
+    bool listening() const;                           // faux aussi si la carte a disparu
+    float inputPeak();                                // le plus fort depuis le dernier appel
+    std::string record (const std::string& wavFile);  // 24 bits, ecrit au fur et a mesure : un plantage n'emporte pas la prise
+    struct Take { edit::Frames frames = 0, lost = 0; double rate = 0; std::string error; };
+    Take stopRecording();
+    bool recording() const;
+    edit::Frames recorded() const;
+    // Les cretes arrivees depuis le dernier appel, une paire tous les Peaks::kBin echantillons
+    void takePeaks (std::vector<float>& low, std::vector<float>& high);
+    void setMonitor (bool);                           // s'entendre par la sortie (4a : eteint au depart)
+    bool monitor() const;
 
 private:
     struct Inside;

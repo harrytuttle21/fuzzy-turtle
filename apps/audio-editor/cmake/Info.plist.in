@@ -12,6 +12,7 @@
     <key>CFBundleShortVersionString</key><string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
     <key>CFBundleVersion</key><string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key><string>Fuzzy Quick Audio Editor records the audio input you choose, when you press Record.</string>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

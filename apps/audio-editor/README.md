@@ -4,7 +4,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 
 *Ouvrir un son, le couper, l'exporter, en quelques gestes. Le fichier d'origine n'est jamais modifié : le montage est une liste de morceaux, et on annule sans limite.*
 
-**Status / État:** 0.3.0, AE2b (C++ / Qt 6 / JUCE, macOS and Linux).
+**Status / État:** 0.4.0, AE4a (C++ / Qt 6 / JUCE, macOS and Linux).
 
 - Open and export WAV, AIFF, FLAC, MP3, OGG; optional title, artist and album. / *Ouvre et exporte WAV, AIFF, FLAC, MP3, OGG ; titre, artiste et album facultatifs.*
 - Cut, Copy, Paste, Delete, Trim, Split, Duplicate, Silence, Reverse, Fade In, Fade Out, Volume and pan, Normalize (peak or LUFS), mono / stereo.
@@ -12,6 +12,8 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 - Named parts (Split, `S`), one file per part on export; named markers (`M`). / *Parties nommées (Split, `S`), un fichier par partie à l'export ; repères nommés (`M`).*
 - `.fuzzy` project: the edits and the path of the sound, not a copy of it. / *Projet `.fuzzy` : le montage et le chemin du son, pas une copie.*
 - A few milliseconds of crossfade at every cut, so no click. / *Quelques millisecondes de fondu à chaque coupe : pas de clic.*
+- Record (`R`) from any input, at the cursor: “Take 1”, “Take 2”… written to disk as they come, in the project or in Music/Fuzzy Recordings. / *Enregistrer (`R`) depuis une entrée au choix, au curseur : « Take 1 », « Take 2 »… écrites au fur et à mesure, dans le projet ou dans Musique/Fuzzy Recordings.*
+- Audio Settings: output and input devices, and their channels; the rate of a card is never changed. / *Réglages audio : sortie, entrée et leurs canaux ; la fréquence d'une carte n'est jamais changée.*
 - A rescue copy is offered after a crash. / *Une copie de secours est proposée après un plantage.*
 
 ## Build / Compiler
@@ -31,4 +33,4 @@ No sound card needed, the real settings are not touched. / *Sans carte son, les 
 
 ## Shortcuts / Raccourcis
 
-Space play or stop · S split · M marker · Cmd+S save project · Cmd+X / C / V · Backspace delete · Cmd+T trim · Cmd+D duplicate · Cmd+R reverse · L loop · Home start · Cmd+Z / Shift+Cmd+Z · Cmd+E export · Cmd+0 show all · Cmd+2 zoom to selection · Esc cancel · Return apply
+Space play or stop · R record · Cmd+, audio settings · S split · M marker · Cmd+S save project · Cmd+X / C / V · Backspace delete · Cmd+T trim · Cmd+D duplicate · Cmd+R reverse · L loop · Home start · Cmd+Z / Shift+Cmd+Z · Cmd+E export · Cmd+0 show all · Cmd+2 zoom to selection · Esc cancel · Return apply

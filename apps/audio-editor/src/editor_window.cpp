@@ -1,5 +1,6 @@
 // Fuzzy Quick Audio Editor — la fenetre : gestes, reglages, lecture, export (l'habillage est dans editor_look.cpp). Licence : GPLv3.
 #include "editor_window.h"
+#include "audio_dialog.h"
 #include "export_dialog.h"
 
 #include <QAction>
@@ -24,6 +25,7 @@
 #include <QSlider>
 #include <QStackedWidget>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QTimer>
 #include <fuzzy/theme.h>
 
@@ -64,7 +66,12 @@ EditorWindow::EditorWindow()
     {
         return QFileDialog::getOpenFileName (this, tr ("Where is “%1”?").arg (QFileInfo (lost).fileName()), QFileInfo (lost).absolutePath(), tr ("All files (*)"));
     };
-    player.setOutput (QSettings().value ("output").toString().toStdString());
+    AudioDialog::load (player);
+    if (const QString f = QSettings().value ("takeRunning").toString(); ! f.isEmpty())
+    {
+        QSettings().remove ("takeRunning");
+        if (QFileInfo (f).size() > 1000) QTimer::singleShot (0, this, [this, f] { say (tr ("The app stopped during a recording. The take is kept: %1").arg (QDir::toNativeSeparators (f)), 60000); });
+    }
     build();
     timer = new QTimer (this);
     connect (timer, &QTimer::timeout, this, &EditorWindow::tick);
@@ -105,7 +112,7 @@ void EditorWindow::leave (std::function<void()> then)
 }
 void EditorWindow::openFile (const QString& file)
 {
-    if (job.running()) return;
+    if (job.running() || recording()) return;
     closePanel();
     leave ([this, file] { projectfile::isProject (file) || file.endsWith (".fuzzy") ? loadProject (projectfile::folderOf (file)) : load_ (file); });
 }
@@ -257,12 +264,13 @@ void EditorWindow::restore (const QString& folder)
 }
 void EditorWindow::closeEvent (QCloseEvent* e)
 {
+    if (recording()) { e->ignore(); return finishRecording (tr ("The take is finished and kept. Close again to leave.")); }
     if (closing || ! unsaved()) { stopPlaying(); job.stop(); e->accept(); return; }
     e->ignore();
     closePanel();
     leave ([this] { closing = true; QTimer::singleShot (0, this, &QWidget::close); });
 }
-void EditorWindow::dragEnterEvent (QDragEnterEvent* e) { if (e->mimeData()->hasUrls() && e->mimeData()->urls().front().isLocalFile()) e->acceptProposedAction(); }
+void EditorWindow::dragEnterEvent (QDragEnterEvent* e) { if (! recording() && e->mimeData()->hasUrls() && e->mimeData()->urls().front().isLocalFile()) e->acceptProposedAction(); }
 // AE2b, 5a : un son ouvert, un fichier son au-dessus de l'onde : un trait montre ou il va entrer
 static QStringList soundsIn (const QMimeData* m)
 {
@@ -294,7 +302,7 @@ void EditorWindow::dropEvent (QDropEvent* e)
 }
 void EditorWindow::insertFiles (const QStringList& files, Frames at)
 {
-    if (! hasSound() || job.running()) return;
+    if (! hasSound() || job.running() || recording()) return;
     closePanel();
     stopPlaying();
     insertNext (std::make_shared<QStringList> (files), at, 0);
@@ -589,6 +597,7 @@ void EditorWindow::playFrom (Frames at)
 }
 void EditorWindow::togglePlay()
 {
+    if (recording()) return finishRecording();        // Espace finit la prise
     if (on) return stopPlaying();
     playFrom (wave->cursorAt());
 }
@@ -609,6 +618,7 @@ void EditorWindow::stopPlaying()
 }
 void EditorWindow::tick()
 {
+    if (recording()) tickTake();
     if (on)
     {
         const Frames at = player.position();
@@ -622,7 +632,7 @@ void EditorWindow::tick()
             refresh();
         }
     }
-    if (hasSound()) clock->setText (clockText (wave->cursorAt(), sound().rate));
+    if (hasSound() && ! recording()) clock->setText (clockText (wave->cursorAt(), sound().rate));
     if (pages->currentIndex() == 2) bar->setValue ((int) (1000 * job.progress()));
 
     if (! statsAge.isValid() || statsAge.elapsed() > 2000)
@@ -653,6 +663,139 @@ void EditorWindow::tick()
     status->setText (status->fontMetrics().elidedText (text, Qt::ElideRight, std::max (200, width() - 560)));
     status->setToolTip (text == message ? message : QString());
 }
+// ------------------------------------------------------------------------------------------------ enregistrer (AE4a)
+void EditorWindow::audioSettings()
+{
+    if (recording() || job.running()) return;
+    stopPlaying();
+    AudioDialog d (player, this);
+    d.exec();
+    refresh();
+}
+// Une prise n'est jamais dans un dossier provisoire : dans le projet, ou dans Musique
+QString EditorWindow::takesFolder() const
+{
+    return ! projectFolder.isEmpty() ? projectFolder + "/media/audio" : QStandardPaths::writableLocation (QStandardPaths::MusicLocation) + "/Fuzzy Recordings";
+}
+void EditorWindow::toggleRecord() { recording() ? finishRecording() : startRecording(); }
+void EditorWindow::startRecording()
+{
+    if (job.running() || recording()) return;
+    closePanel();
+    stopPlaying();
+    const QString folder = takesFolder();
+    const auto used = hasSound() ? edit::parts (sound()) : std::vector<edit::Part>();
+    for (int i = 1; ; ++i)
+    {
+        takeName = tr ("Take %1").arg (i);
+        const std::string n = takeName.toStdString();
+        if (std::none_of (used.begin(), used.end(), [&] (const edit::Part& p) { return p.name == n; })) break;
+    }
+    const QString stem = folder + "/" + (hasSound() ? baseName() + " - " : QString()) + takeName + QDateTime::currentDateTime().toString (" yyyy-MM-dd HH.mm.ss");
+    takeFile = stem + ".wav";
+    for (int i = 2; QFileInfo::exists (takeFile); ++i) takeFile = stem + QString (" (%1).wav").arg (i);
+    if (! QDir().mkpath (folder)) return say (tr ("Not recording: the folder of the takes cannot be written (%1)").arg (folder), 15000);
+    if (QStorageInfo (folder).bytesAvailable() < 200'000'000) return say (tr ("Not recording: the disk is almost full"), 15000);
+    if (const std::string e = player.record (takeFile.toStdString()); ! e.empty()) return say (tr ("Not recording: %1").arg (QString::fromStdString (e)), 15000);
+    player.setMonitor (act.monitor->isChecked());      // la sortie a pu etre fermee depuis
+    QSettings().setValue ("takeRunning", takeFile);   // efface a la fin : s'il reste, l'appli a plante pendant une prise
+    takeAt = hasSound() ? wave->cursorAt() : 0;
+    takeLow.clear();
+    takeHigh.clear();
+    takeHeld = 0;
+    takeSilent = 0;
+    spaceAge.invalidate();
+    message.clear();
+    takeTitle->setText (tr ("Recording %1").arg (takeName));
+    const auto& in = player.input();
+    takeFrom->setText (QString::fromStdString (player.inputInUse()) + " · " + (in.channels > 1 ? QString ("%1-%2").arg (in.first + 1).arg (in.first + 2) : QString::number (in.first + 1)));
+    takeStrip->show();
+    if (! hasSound()) wave->setSound ({ {}, player.inputRate(), 1, {} });
+    pages->setCurrentIndex (1);
+    wave->select (0, 0);
+    wave->setTake (takeAt, 0, player.inputRate(), &takeLow, &takeHigh);
+    refresh();
+}
+void EditorWindow::tickTake()
+{
+    player.takePeaks (takeLow, takeHigh);
+    const Frames n = player.recorded();
+    const double rate = player.inputRate(), peak = player.inputPeak();
+    if (rate > 0)
+    {
+        wave->setTake (takeAt, n, rate, &takeLow, &takeHigh);
+        takeTime->setText (clockText (n, rate));
+        clock->setText (clockText (takeAt + (hasSound() ? std::llround ((double) n * sound().rate / rate) : n), hasSound() ? sound().rate : rate));
+    }
+    takeHeld = std::max (peak, takeHeld * 0.88);
+    showLevel (takeLevel, takeDb, takeHeld);
+    takeSilent = peak > 0 ? 0 : takeSilent + 1;
+    if (takeSilent == 100) say (tr ("Only silence from the input. On a Mac, allow the microphone in System Settings > Privacy & Security."), 12000);
+    if (! spaceAge.isValid() || spaceAge.elapsed() > 5000)
+    {
+        spaceAge.start();
+        const qint64 left = QStorageInfo (QFileInfo (takeFile).absolutePath()).bytesAvailable();
+        const double hours = left / (std::max (8000.0, rate) * 3 * player.input().channels * 3600);
+        selectionText->setText (tr ("Space or Stop ends the take. %1 GB free, about %2.").arg (left / 1e9, 0, 'f', 0).arg (hours < 2 ? tr ("%1 min").arg (hours * 60, 0, 'f', 0) : tr ("%1 hours").arg (hours, 0, 'f', 0)));
+        if (left < 100'000'000) return finishRecording (tr ("The disk is almost full: the recording was stopped, the take is kept"));
+        if ((double) n / std::max (1.0, rate) > 6 * 3600) return finishRecording (tr ("Six hours: the recording was stopped, the take is kept"));       // un WAV a une taille limite
+    }
+    if (! player.listening()) finishRecording (tr ("The input stopped: the take is kept up to here. Is the audio interface still connected?"));
+}
+void EditorWindow::finishRecording (const QString& why)
+{
+    if (! recording()) return;
+    const audio::Player::Take t = player.stopRecording();
+    QSettings().remove ("takeRunning");
+    takeStrip->hide();
+    wave->setTake (0, -1, 0, nullptr, nullptr);
+    if (! hasSound()) pages->setCurrentIndex (0);
+    refresh();
+    if (! t.error.empty()) return say (tr ("The take could not be written: %1").arg (QString::fromStdString (t.error)), 20000);
+    if (t.frames < (Frames) (t.rate * 0.05))          // un appui par erreur
+    {
+        QFile::remove (takeFile);
+        return say (why.isEmpty() ? tr ("Nothing was recorded") : why, 12000);
+    }
+    const QString lost = t.lost > 0 ? tr ("The disk was too slow: %1 s are missing in the take").arg ((double) t.lost / t.rate, 0, 'f', 2) : QString();
+    addTake (takeFile, takeName, t.rate, ! lost.isEmpty() ? lost : why);
+}
+void EditorWindow::addTake (const QString& file, const QString& part, double, const QString& note)
+{
+    auto result = std::make_shared<std::shared_ptr<edit::Source>>();
+    const std::string from = file.toStdString(), work = rescue.workFile().toStdString();
+    const double rate = hasSound() ? sound().rate : 0;
+    const int before = hasSound() ? 1 : 0;
+    busyText->setText (tr ("Adding “%1”").arg (part));
+    pages->setCurrentIndex (2);
+    job.start ([=] (const Job::GoOn& goOn) { return audio::open (from, work, *result, goOn, rate); }, [=, this] (QString error)
+    {
+        pages->setCurrentIndex (before);
+        if (! error.isEmpty()) return say (tr ("The take is kept in “%1”, but cannot be added: %2").arg (file, error), 30000);
+        edit::Pieces what = edit::fromSource (*result).pieces;
+        const Frames n = edit::lengthOf (what);
+        if (! hasSound())                             // rien d'ouvert : la prise est le son
+        {
+            edit::Sound s = edit::fromSource (*result);
+            s.pieces.front().label = part.toStdString();
+            begin (s, part, 1);
+            wave->setCursor (n);
+            rescueTimer->start();
+        }
+        else
+        {
+            edit::Sound s = sound();
+            edit::join (s, what, (*result)->channels);
+            edit::insertPart (s, takeAt, std::move (what), part.toStdString());
+            originals.insert (QFileInfo (file).canonicalFilePath());
+            commit (tr ("Record"), std::move (s), 0, 0, takeAt + n);                    // le curseur a la fin : R de nouveau enchaine
+            wave->reveal (takeAt, takeAt + n);
+        }
+        say (! note.isEmpty() ? note : tr ("“%1” is recorded. Its file: %2").arg (part, QDir::toNativeSeparators (file)), note.isEmpty() ? 10000 : 20000);
+        refresh();
+    });
+}
+
 void EditorWindow::say (const QString& t, int ms) { message = t; messageTime = ms; messageAge.start(); }
 
 // ------------------------------------------------------------------------------------------------ les parties et les reperes
@@ -744,6 +887,13 @@ void EditorWindow::saveProjectAs (std::function<void()> then)
 }
 void EditorWindow::writeProject (const QString& folder, bool fresh, std::function<void()> then)
 {
+    // AE4a : les prises gardees dans un autre projet (Save As) ou dans Musique sont copiees dans celui-ci
+    auto copies = std::make_shared<std::map<QString, QString>>();
+    const QString inside = QDir::cleanPath (folder) + "/", loose = QStandardPaths::writableLocation (QStandardPaths::MusicLocation) + "/Fuzzy Recordings/";
+    for (const edit::Piece& p : sound().pieces)
+        if (p.source != nullptr)
+            if (const QString f = QString::fromStdString (p.source->original); ! f.startsWith (inside) && (f.contains (".fuzzy/media/") || f.startsWith (loose)))
+                (*copies)[f] = folder + "/media/audio/" + QFileInfo (f).fileName();
     auto missing = std::make_shared<std::map<QString, std::string>>();
     for (const edit::Piece& p : sound().pieces)
         if (p.source != nullptr)
@@ -752,7 +902,7 @@ void EditorWindow::writeProject (const QString& folder, bool fresh, std::functio
     {
         QJsonObject data = projectData;
         if (fresh) data.remove ("meta");              // un autre projet : son propre numero
-        const QString error = projectfile::save (folder, data, sound(), [this] (const QString& f) { return hashes[f]; });
+        const QString error = projectfile::save (folder, data, sound(), [this] (const QString& f) { return hashes[f]; }, *copies);
         if (! error.isEmpty()) return say (tr ("Not saved: %1").arg (error), 20000);
         projectData = data;
         projectFolder = folder;
@@ -765,10 +915,15 @@ void EditorWindow::writeProject (const QString& folder, bool fresh, std::functio
         refresh();
         if (then) then();
     };
-    if (missing->empty()) return finish();
+    if (missing->empty() && copies->empty()) return finish();
     say (tr ("Saving…"), 600000);                     // la premiere fois : l'empreinte du son, pour le retrouver s'il bouge
-    job.start ([missing] (const Job::GoOn& goOn) -> std::string
+    job.start ([missing, copies] (const Job::GoOn& goOn) -> std::string
     {
+        for (const auto& [from, to] : *copies)
+        {
+            if (QFileInfo (to).isFile() && QFileInfo (to).size() == QFileInfo (from).size()) continue;                       // deja fait
+            if (! QDir().mkpath (QFileInfo (to).absolutePath()) || QFileInfo::exists (to) || ! QFile::copy (from, to)) return "cannot copy the take " + from.toStdString();
+        }
         for (auto& [file, hash] : *missing)
             if (const auto e = projectfile::sha256 (file.toStdString(), hash, goOn); ! e.empty()) return e;
         return {};

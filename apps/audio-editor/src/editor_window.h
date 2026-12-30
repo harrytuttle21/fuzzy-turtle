@@ -56,6 +56,13 @@ public:
     void startExport (std::vector<Out>, audio::Format, bool everything, std::function<void()> then = {});
     void restore (const QString& folder);
     void togglePlay();
+    // AE4a : une prise, ecrite au curseur, qui devient la partie « Take N »
+    void toggleRecord();
+    void startRecording();
+    void finishRecording (const QString& why = {});
+    bool recording() const { return player.recording(); }
+    const QString& messageNow() const { return message; }
+    void audioSettings();
     void hearPanel();                                 // Listen : le fondu de fin, 2 s avant qu'il commence
     void stopPlaying();
 
@@ -69,7 +76,7 @@ public:
     struct Actions
     {
         QAction *open, *save, *saveAs, *marker, *exportIt, *undo, *redo, *cut, *copy, *paste, *del, *trim, *split, *duplicate, *silence, *reverse, *fadeIn, *fadeOut, *normalize, *volume, *channels, *mono, *left, *right, *swap, *stereo,
-                *play, *start, *loop, *all, *none, *zoomIn, *zoomOut, *zoomSelection, *showAll, *apply;
+                *play, *record, *monitor, *start, *loop, *all, *none, *zoomIn, *zoomOut, *zoomSelection, *showAll, *apply;
     } act {};
     WaveView* wave = nullptr;
     OverviewBar* overview = nullptr;
@@ -131,6 +138,9 @@ private:
     void pasteNow (const edit::Pieces&);
     void insertNext (std::shared_ptr<QStringList> files, edit::Frames at, size_t steps);
     void tick();
+    void tickTake();
+    void addTake (const QString& file, const QString& takeName, double rate, const QString& note);
+    QString takesFolder() const;
     void playFrom (edit::Frames at);
     void saveRescue();
     void say (const QString&, int ms = 8000);
@@ -163,6 +173,16 @@ private:
     int messageTime = 0;
     SystemStats stats;
     bool closing = false;
+    QString takeFile, takeName;                       // la prise en cours
+    std::vector<float> takeLow, takeHigh;
+    edit::Frames takeAt = 0;
+    double takeHeld = 0;
+    int takeSilent = 0;
+    QElapsedTimer spaceAge;
+    QWidget* takeStrip = nullptr;
+    QLabel *takeTitle = nullptr, *takeTime = nullptr, *takeFrom = nullptr, *takeDb = nullptr;
+    QProgressBar* takeLevel = nullptr;
+    QWidget* buildTake();
     QHBoxLayout* recentRow = nullptr;
     QLabel* bannerText = nullptr;
     QLabel* bannerDetails = nullptr;

@@ -29,6 +29,9 @@ public:
     edit::Frames dropAt() const { return dropPlace; }
     void reveal (edit::Frames a, edit::Frames b);     // montre cette zone, si elle est cachee
 
+    // AE4a : la prise en cours, dessinee par-dessus a partir de `at` ; frames < 0 : plus de prise. Les listes restent a l'appelant
+    void setTake (edit::Frames at, edit::Frames frames, double rate, const std::vector<float>* low, const std::vector<float>* high);
+
     double viewFrom() const { return from; }
     double framesPerPixel() const { return per; }
     void setView (double from, double per);
@@ -82,6 +85,10 @@ private:
     bool fitted = true;                               // tout est affiche : le reste si la fenetre grandit
     edit::Frames selA = 0, selB = 0, cursor = 0, anchor = 0;
     FadeLine fadeLine;
+    edit::Frames total() const { return takeFrames < 0 ? length : std::max (length, takeAt + takeLong + (edit::Frames) (sound.rate * 2)); }
+    edit::Frames takeAt = 0, takeFrames = -1, takeLong = 0;           // takeLong : a la frequence du montage
+    double takeRate = 44100;
+    const std::vector<float> *takeLow = nullptr, *takeHigh = nullptr;
     edit::Frames dropPlace = -1;
     QString dropWords;
     double pressedX = 0;

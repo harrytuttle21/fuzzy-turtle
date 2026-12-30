@@ -118,7 +118,7 @@ QString load (const QString& folder, Loaded& l)
     return {};
 }
 
-QString save (const QString& folder, QJsonObject& data, const edit::Sound& s, const std::function<QString (const QString&)>& hash)
+QString save (const QString& folder, QJsonObject& data, const edit::Sound& s, const std::function<QString (const QString&)>& hash, const std::map<QString, QString>& moved)
 {
     if (! QDir().mkpath (folder)) return say ("cannot create the folder");
     const QString now = QDateTime::currentDateTimeUtc().toString (Qt::ISODate), me = "fuzzy-audio-editor/" + editorVersion();
@@ -138,9 +138,9 @@ QString save (const QString& folder, QJsonObject& data, const edit::Sound& s, co
     }
     for (const auto& one : used)
     {
-        const QString path = QString::fromStdString (one->original), inside = QDir (folder).relativeFilePath (path), id = "ae" + QString::number (++number);
+        const QString first = QString::fromStdString (one->original), path = moved.count (first) > 0 ? moved.at (first) : first, inside = QDir (folder).relativeFilePath (path), id = "ae" + QString::number (++number);
         const bool ours = ! inside.startsWith ("..") && ! QDir::isAbsolutePath (inside);
-        media.append (QJsonObject { { "id", id }, { "kind", "audio" }, { "path", ours ? inside : path }, { "embedded", ours }, { "sha256", hash (path) },
+        media.append (QJsonObject { { "id", id }, { "kind", "audio" }, { "path", ours ? inside : path }, { "embedded", ours }, { "sha256", hash (first) },
                                     { "size", (double) QFileInfo (path).size() }, { "duration", (double) one->frames / one->rate },
                                     { "sampleRate", one->nativeRate > 0 ? one->nativeRate : one->rate }, { "channels", one->channels } });
         QJsonObject used_ { { "media", id }, { "frames", (double) one->frames } };

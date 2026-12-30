@@ -1,5 +1,6 @@
 // Fuzzy Quick Audio Editor — AE1 : le montage echantillon par echantillon, les fichiers, la fenetre, la copie de secours.
 // Sans carte son, sans toucher aux vrais reglages. Licence : GPLv3.
+#include "audio_dialog.h"
 #include "editor_window.h"
 #include "export_dialog.h"
 #include "style.h"
@@ -17,6 +18,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMimeData>
+#include <QComboBox>
+#include <QProgressBar>
 #include <QSlider>
 #include <QPushButton>
 #include <QSettings>
@@ -951,6 +954,123 @@ int main (int argc, char** argv)
         const QByteArray b = x.open (QIODevice::ReadOnly) ? x.read (3000) : QByteArray();
         check (b.contains ("TITLE=Voice intro") && b.contains ("ARTIST=Mundi Ruptor") && b.contains ("TRACKNUMBER=2") && QSettings().value ("tagArtist").toString() == "Mundi Ruptor", "les bons tags ; l'artiste est retenu");
         w.close();
+    }
+    section ("Enregistrer (AE4a)");
+    {
+        const QString music = QStandardPaths::writableLocation (QStandardPaths::MusicLocation) + "/Fuzzy Recordings";
+        check (music.startsWith (tmp.path()), "les prises du test vont dans un dossier de test");
+        {
+            audio::Player p;
+            AudioDialog d (p, nullptr);
+            d.show();
+            check (d.output->count() == 2 && d.pair->count() == 2 && d.input->count() == 2 && d.channel->count() == 4, "reglages : appareils, paires 1-2 et 3-4, entrees 1 a 4");
+            check (! p.listening() && ! d.check->isChecked(), "l'entree reste fermee tant qu'on ne demande rien");
+            d.pair->setCurrentIndex (1);
+            emit d.pair->activated (1);
+            check (p.outputFirst() == 2, "sortie 3-4");
+            d.channel->setCurrentIndex (2);
+            emit d.channel->activated (2);
+            check (p.input().first == 2 && p.input().channels == 1, "entree 3, mono");
+            d.wide->button (1)->click();
+            check (d.channel->count() == 2 && p.input().channels == 2 && p.input().first == 2, "Stereo : la paire 3-4");
+            d.check->click();
+            QTest::qWait (200);
+            check (p.listening() && d.level->value() > 400, "Check Input : le niveau bouge");
+            d.grab().save (shots + "/audio_settings.png");
+            audio::Player q;
+            AudioDialog::load (q);
+            check (q.outputFirst() == 2 && q.input().first == 2 && q.input().channels == 2, "les choix sont retenus");
+            d.wide->button (0)->click();
+            d.channel->setCurrentIndex (0);
+            emit d.channel->activated (0);
+            d.pair->setCurrentIndex (0);
+            emit d.pair->activated (0);
+            d.close();
+        }
+        EditorWindow w;
+        w.show();
+        w.activateWindow();
+        QTest::qWait (80);
+        w.grab().save (shots + "/record_empty.png");
+        QTest::keyClick (&w, Qt::Key_R);
+        check (w.recording(), "R : l'enregistrement part, sans rien d'ouvert");
+        QTest::qWait (700);
+        w.grab().save (shots + "/record_first.png");
+        check (! w.act.save->isEnabled() && ! w.act.undo->isEnabled() && w.act.play->isEnabled(), "pendant la prise : le reste est grise, Play l'arrete");
+        QTest::keyClick (&w, Qt::Key_Space);
+        check (! w.recording() && until ([&] { return w.hasSound() && ! w.job.running(); }), "Espace : la prise s'ouvre");
+        check (w.hasSound() && edit::parts (w.sound()).front().name == "Take 1" && near (w.sound().length() / 48000.0, 0.75, 0.3) && w.sound().channels == 1, "elle s'appelle Take 1, mono, bonne duree");
+        check (w.unsaved(), "elle compte comme non enregistree");
+        check (QDir (music).entryList ({ "Take 1*.wav" }).size() == 1, "son fichier est dans Musique/Fuzzy Recordings");
+        const Frames one = w.sound().length();
+
+        // au milieu
+        w.wave->setCursor (one / 2);
+        w.toggleRecord();
+        QTest::qWait (400);
+        w.grab().save (shots + "/record_middle.png");
+        w.toggleRecord();
+        check (until ([&] { return ! w.job.running() && w.sound().length() > one; }), "deuxieme prise");
+        const auto got = edit::parts (w.sound());
+        check (got.size() == 3 && got[1].name == "Take 2" && got[1].a == one / 2 && w.wave->cursorAt() == got[1].b, "Take 2 est au curseur, la suite est poussee, le curseur est a la fin");
+        w.act.undo->trigger();
+        check (w.sound().length() == one, "Undo retire la prise");
+        check (QDir (music).entryList ({ "*.wav" }).size() == 2, "mais son fichier reste");
+        w.act.redo->trigger();
+
+        // un appui par erreur
+        const int files = (int) QDir (music).entryList ({ "*.wav" }).size();
+        const Frames now = w.sound().length();
+        w.toggleRecord();
+        w.toggleRecord();
+        QTest::qWait (50);
+        check (w.sound().length() == now && QDir (music).entryList ({ "*.wav" }).size() == files, "une prise vide ne laisse rien");
+
+        // projet : les prises sont copiees dedans
+        const QString p = tmp.path() + "/Takes.fuzzy";
+        w.askProject = [&] (const QString&) { return p; };
+        const auto l = samples (w.sound());
+        w.saveProject();
+        check (until ([&] { return ! w.unsaved() && ! w.job.running(); }) && QDir (p + "/media/audio").entryList ({ "*.wav" }).size() == 2, "projet : les deux prises sont dedans");
+        w.wave->setCursor (0);
+        w.toggleRecord();
+        QTest::qWait (300);
+        w.close();
+        check (w.isVisible() && ! w.recording() && until ([&] { return ! w.job.running() && w.unsaved(); }), "fermer pendant une prise : elle est finie et gardee, la fenetre reste");
+        check (QDir (p + "/media/audio").entryList ({ "*.wav" }).size() == 3, "avec un projet, la prise va dans le projet");
+        w.act.undo->trigger();
+        QDir (music).removeRecursively();
+        {
+            EditorWindow again;
+            again.show();
+            again.openFile (p);
+            check (until ([&] { return again.hasSound(); }) && samples (again.sound()) == l, "projet rouvert sans le dossier Musique : le son est la");
+            again.close();
+        }
+        // un son a une autre frequence : la prise est convertie
+        EditorWindow v;
+        v.show();
+        v.openFile (writeWav (tmp.path() + "/low.wav", 44100, 2, 44100, [] (Frames, int) { return 0.1f; }));
+        until ([&] { return v.hasSound(); });
+        v.wave->setCursor (44100);
+        v.toggleRecord();
+        QTest::qWait (500);
+        v.toggleRecord();
+        until ([&] { return ! v.job.running() && v.sound().length() > 44100; });
+        QDir d (music);
+        const double seconds = (d.entryInfoList ({ "low - Take 1*.wav" }).value (0).size() - 80) / 3.0 / 48000;
+        check (near ((v.sound().length() - 44100) / 44100.0, seconds, 0.01) && near (v.sound().rate, 44100), QString ("montage a 44,1 kHz, carte a 48 : meme duree (%1 s)").arg (seconds));
+        w.act.redo->trigger();
+        w.ask = v.ask = [] (const QString&, const QString&, const QStringList& b) { return (int) b.indexOf ("Discard Edits"); };
+        v.close();
+        w.close();
+
+        QSettings().setValue ("takeRunning", p + "/project.json");
+        EditorWindow after;
+        after.show();
+        QTest::qWait (120);
+        check (after.messageNow().contains ("The take is kept"), "apres un plantage pendant une prise : l'appli dit ou elle est");
+        after.close();
     }
     check (QDir (Rescue::root()).entryList (QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(), "a la fin, le dossier de secours est vide");
     check (hashOf (take) == before, "apres tout cela, l'original est intact");
