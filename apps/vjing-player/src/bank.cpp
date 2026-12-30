@@ -3,7 +3,8 @@
 
 #include <QFileInfo>
 #include <QPainter>
-#include <QSettings>
+#include <QDir>
+#include <QJsonObject>
 #include <algorithm>
 #include <tuple>
 
@@ -14,6 +15,7 @@ static const QStringList& endings()
     static const QStringList l { "mov", "mp4", "m4v", "mkv", "webm", "avi", "mpg", "mpeg", "ts", "mts", "m2ts", "gif", "png", "jpg", "jpeg" };
     return l;
 }
+bool Bank::isPicture (const QString& path) { return QStringList { "png", "jpg", "jpeg" }.contains (QFileInfo (path).suffix().toLower()); }
 bool Bank::isVideo (const QString& path) { return endings().contains (QFileInfo (path).suffix().toLower()); }
 QString Bank::filter() { return "*." + endings().join (" *."); }
 
@@ -54,35 +56,100 @@ static QImage pictureOf (const Frame& f)
     return out;
 }
 
-Bank::Bank (QObject* parent) : QObject (parent) { pool.setMaxThreadCount (2); }
+Bank::Bank (QObject* parent) : QObject (parent)
+{
+    pool.setMaxThreadCount (2);
+    sheets.push_back ({ tr ("Bank 1"), {}, ++stamps });
+}
 Bank::~Bank()
 {
-    closing = true;
     pool.clear();
+    for (Sheet& s : sheets) for (Slot& p : s.slots_) if (p.stop) *p.stop = true;
     pool.waitForDone();
 }
 
-void Bank::load (int i)
+// ------------------------------------------------------------------------------------------------ les banques
+void Bank::show (int b)
 {
-    Slot& s = places[(size_t) i];
+    if (b < 0 || b >= count() || b == now) return;
+    now = b;
+    sheets[(size_t) b].seen = ++stamps;
+    for (int i = 0; i < kSlots; ++i)
+        if (const auto s = at (i).state; s == Slot::Resting || s == Slot::Loading) load (b, i);   // passe devant les autres
+    emit banksChanged();
+    for (int i = 0; i < kSlots; ++i) emit changed (i);
+    trim();
+}
+int Bank::addBank (const QString& name)
+{
+    if (count() >= kMost) return -1;
+    QString n = name;
+    for (int k = count() + 1; n.isEmpty(); ++k)
+    {
+        n = tr ("Bank %1").arg (k);
+        for (const Sheet& s : sheets) if (s.name == n) { n.clear(); break; }
+    }
+    sheets.push_back ({ n, {}, 0 });
+    emit banksChanged();
+    emit touched();
+    return count() - 1;
+}
+void Bank::rename (int b, const QString& name)
+{
+    if (b < 0 || b >= count() || name.trimmed().isEmpty()) return;
+    sheets[(size_t) b].name = name.trimmed().left (40);
+    emit banksChanged();
+    emit touched();
+}
+void Bank::removeBank (int b)
+{
+    if (b < 0 || b >= count() || count() == 1) return;
+    for (Slot& p : sheets[(size_t) b].slots_) if (p.stop) *p.stop = true;
+    const int next = b < now ? now - 1 : std::min (now, count() - 2);
+    const bool same = b != now;
+    sheets.erase (sheets.begin() + b);
+    now = same ? next : -1;
+    if (same)
+        emit banksChanged();
+    else
+        show (next);
+    emit touched();
+}
+bool Bank::isEmpty (int b) const { for (const Slot& s : sheets[(size_t) b].slots_) if (s.state != Slot::Empty) return false; return true; }
+bool Bank::isEmpty() const { for (int b = 0; b < count(); ++b) if (! isEmpty (b)) return false; return true; }
+int Bank::find (int id) const { for (int i = 0; id > 0 && i < kSlots; ++i) if (at (i).id == id) return i; return -1; }
+
+// ------------------------------------------------------------------------------------------------ lire
+void Bank::load (int b, int i)
+{
+    Slot& s = place (b, i);
+    if (s.stop) *s.stop = true;
+    s.stop = std::make_shared<std::atomic<bool>> (false);
     s.ticket = ++tickets;
     s.state = Slot::Loading;
-    emit changed (i);
-    pool.start ([this, i, ticket = s.ticket, path = s.path, size = largest, wantPicture = s.picture.isNull()]
+    if (b == now) emit changed (i);
+    pool.start ([this, ticket = s.ticket, stop = s.stop, path = s.path, known = s.size, size = largest, folders = search, wantPicture = s.picture.isNull()]
     {
-        QString error;
-        const bool there = QFileInfo (path).isFile();
-        const video::ClipPtr clip = there ? video::prepare (path, size, error, &closing) : nullptr;
+        if (*stop) return;
+        QString error, real = path;
+        bool there = QFileInfo (path).isFile();
+        for (const QString& f : folders)              // il a bouge : meme nom, meme taille
+        {
+            if (there) break;
+            const QFileInfo other (f + "/" + QFileInfo (path).fileName());
+            if (other.isFile() && (known == 0 || other.size() == known)) { real = other.absoluteFilePath(); there = true; }
+        }
+        const video::ClipPtr clip = there ? video::prepare (real, size, error, stop.get()) : nullptr;
         QImage picture;
-        if (clip && wantPicture && ! closing)
+        if (clip && wantPicture && ! *stop)
         {
             video::FramePtr f = clip->first.back();
             // Au tiers du clip : la premiere image est souvent noire
-            if (video::Decoder d; ! clip->complete && clip->info.length > 0.5 && d.open (path, { 640, 360 }, error, &closing, false) && d.seek (clip->info.length / 3))
+            if (video::Decoder d; ! clip->complete && clip->info.length > 0.5 && d.open (real, { 640, 360 }, error, stop.get(), false) && d.seek (clip->info.length / 3))
             {
                 // Depuis l'image cle qui precede, jusqu'au bon moment (90 images au plus)
                 const double wanted = clip->info.length / 3;
-                for (int k = 0; k < 90 && ! closing; ++k)
+                for (int k = 0; k < 90 && ! *stop; ++k)
                 {
                     const auto better = d.next();
                     if (better == nullptr) break;
@@ -92,33 +159,108 @@ void Bank::load (int i)
             }
             picture = pictureOf (*f);
         }
-        QMetaObject::invokeMethod (this, [this, i, ticket, there, clip, picture, error]
+        const qint64 bytes = there ? QFileInfo (real).size() : 0;
+        QMetaObject::invokeMethod (this, [this, ticket, there, clip, picture, error, real, bytes]
         {
-            Slot& now = places[(size_t) i];
-            if (now.ticket != ticket) return;
-            now.state = clip ? Slot::Ready : there ? Slot::Bad : Slot::Missing;
-            now.clip = clip;
-            now.error = clip ? QString() : there ? error : tr ("The file is not there");
-            if (! picture.isNull()) now.picture = picture;
-            emit changed (i);
+            for (int bank = 0; bank < count(); ++bank)
+                for (int n = 0; n < kSlots; ++n)
+                {
+                    Slot& p = place (bank, n);
+                    if (p.ticket != ticket) continue;
+                    const bool moved = there && real != p.path;
+                    p.state = clip ? Slot::Ready : there ? Slot::Bad : Slot::Missing;
+                    p.clip = clip;
+                    p.error = clip ? QString() : there ? error : tr ("The file is not there");
+                    p.path = real;
+                    if (there) p.size = bytes;
+                    if (clip) p.length = clip->info.length;
+                    if (! picture.isNull()) p.picture = picture;
+                    const int id = p.id;
+                    if (bank == now) emit changed (n);
+                    if (moved) { emit foundAgain (id); emit touched(); }
+                    emit loaded (id);
+                    trim();
+                    return;
+                }
         });
-    });
+    }, b == now ? 10 : 0);
+}
+static double weight (const Slot& s)
+{
+    qsizetype n = 0;
+    if (s.clip) for (const auto& f : s.clip->first) n += f->bytes();
+    return double (n) / 1e6;
+}
+double Bank::megabytes() const { double n = 0; for (const Sheet& s : sheets) for (const Slot& p : s.slots_) n += weight (p); return n; }
+void Bank::trim()                                     // la banque vue il y a le plus longtemps laisse sa place ; jamais celle qu'on voit
+{
+    double total = megabytes();
+    while (total > budget)
+    {
+        int oldest = -1;
+        for (int b = 0; b < count(); ++b)
+        {
+            const Sheet& s = sheets[(size_t) b];
+            if (b == now || (oldest >= 0 && s.seen >= sheets[(size_t) oldest].seen)) continue;
+            if (std::any_of (s.slots_.begin(), s.slots_.end(), [] (const Slot& p) { return p.clip != nullptr; })) oldest = b;
+        }
+        if (oldest < 0) return;
+        for (Slot& p : sheets[(size_t) oldest].slots_)
+            if (p.clip) { total -= weight (p); p.clip = nullptr; if (p.state == Slot::Ready) p.state = Slot::Resting; }
+    }
 }
 void Bank::setLargest (QSize s)
 {
     if (s == largest) return;
     largest = s;
-    for (int i = 0; i < kSlots; ++i) if (at (i).state != Slot::Empty) load (i);
+    for (int step : { 0, 1 })                         // la banque affichee d'abord
+        for (int b = 0; b < count(); ++b)
+            for (int i = 0; i < kSlots; ++i)
+                if ((b == now) == (step == 0) && at (b, i).state != Slot::Empty) load (b, i);
 }
-void Bank::put (int i, const QString& path, bool loop, int speed)
+void Bank::retryMissing()
 {
-    Slot& s = places[(size_t) i];
+    for (int b = 0; b < count(); ++b)
+        for (int i = 0; i < kSlots; ++i)
+            if (at (b, i).state == Slot::Missing && QFileInfo (at (b, i).path).isFile()) load (b, i);
+}
+int Bank::lookIn (const QString& folder)
+{
+    int n = 0;
+    for (int b = 0; b < count(); ++b)
+        for (int i = 0; i < kSlots; ++i)
+        {
+            Slot& s = place (b, i);
+            const QFileInfo f (folder + "/" + QFileInfo (s.path).fileName());
+            if (s.state != Slot::Missing || ! f.isFile()) continue;
+            s.path = f.absoluteFilePath();
+            load (b, i);
+            ++n;
+        }
+    if (n > 0) emit touched();
+    return n;
+}
+int Bank::missing() const { int n = 0; for (const Sheet& s : sheets) for (const Slot& p : s.slots_) n += p.state == Slot::Missing; return n; }
+void Bank::changePaths (const QHash<QString, QString>& to)
+{
+    for (int b = 0; b < count(); ++b)
+        for (int i = 0; i < kSlots; ++i)
+            if (const auto it = to.find (at (b, i).path); at (b, i).state != Slot::Empty && it != to.end()) { place (b, i).path = *it; load (b, i); }
+}
+
+// ------------------------------------------------------------------------------------------------ ranger
+void Bank::put (int b, int i, const QString& path, bool loop, int speed)
+{
+    Slot& s = place (b, i);
+    if (s.stop) *s.stop = true;
     s = {};
+    s.id = ++ids;
     s.path = QFileInfo (path).absoluteFilePath();
     s.name = QFileInfo (path).completeBaseName();
     s.loop = loop;
     s.speed = std::clamp (speed, 25, 200);
-    load (i);
+    load (b, i);
+    emit touched();
 }
 int Bank::add (const QStringList& files, int from)
 {
@@ -134,39 +276,75 @@ int Bank::add (const QStringList& files, int from)
     }
     return n;
 }
-void Bank::clear (int i) { places[(size_t) i] = {}; emit changed (i); }
+void Bank::clear (int i)
+{
+    if (Slot& s = place (now, i); s.stop) *s.stop = true;
+    place (now, i) = {};
+    emit changed (i);
+    emit touched();
+}
 void Bank::swap (int a, int b)
 {
-    std::swap (places[(size_t) a], places[(size_t) b]);
-    for (int i : { a, b })
-        if (at (i).state == Slot::Loading) load (i);  // sa reponse irait a l'ancienne place
-        else emit changed (i);
+    std::swap (place (now, a), place (now, b));
+    emit changed (a);
+    emit changed (b);
+    emit touched();
 }
-void Bank::setLoop (int i, bool on) { places[(size_t) i].loop = on; emit changed (i); }
-void Bank::setSpeed (int i, int percent) { places[(size_t) i].speed = std::clamp (percent, 25, 200); emit changed (i); }
-void Bank::retryMissing() { for (int i = 0; i < kSlots; ++i) if (at (i).state == Slot::Missing && QFileInfo (at (i).path).isFile()) load (i); }
+bool Bank::copyTo (int i, int b)
+{
+    const Slot& s = at (i);
+    if (s.state == Slot::Empty || b < 0 || b >= count()) return false;
+    for (int n = 0; n < kSlots; ++n)
+        if (at (b, n).state == Slot::Empty) { put (b, n, s.path, s.loop, s.speed); return true; }
+    return false;
+}
+void Bank::setLoop (int i, bool on) { place (now, i).loop = on; emit changed (i); emit touched(); }
+void Bank::setSpeed (int i, int percent) { place (now, i).speed = std::clamp (percent, 25, 200); emit changed (i); emit touched(); }
 
-void Bank::save() const
+QJsonArray Bank::toJson() const
 {
-    QSettings q;
-    q.beginWriteArray ("bank", kSlots);
-    for (int i = 0; i < kSlots; ++i)
+    QJsonArray all;
+    for (const Sheet& s : sheets)
     {
-        q.setArrayIndex (i);
-        q.setValue ("path", at (i).path);
-        q.setValue ("loop", at (i).loop);
-        q.setValue ("speed", at (i).speed);
+        QJsonArray list;
+        for (int i = 0; i < kSlots; ++i)
+            if (const Slot& p = s.slots_[(size_t) i]; p.state != Slot::Empty)
+                list.append (QJsonObject { { "slot", i + 1 }, { "path", p.path }, { "size", (double) p.size }, { "loop", p.loop }, { "speed", p.speed } });
+        all.append (QJsonObject { { "name", s.name }, { "slots", list } });
     }
-    q.endArray();
+    return all;
 }
-void Bank::restore()
+void Bank::fromJson (const QJsonArray& all, int which)
 {
-    QSettings q;
-    const int n = std::min (kSlots, q.beginReadArray ("bank"));
-    for (int i = 0; i < n; ++i)
+    pool.clear();
+    for (Sheet& s : sheets) for (Slot& p : s.slots_) if (p.stop) *p.stop = true;
+    sheets.clear();
+    for (const QJsonValue b : all)
     {
-        q.setArrayIndex (i);
-        if (const QString path = q.value ("path").toString(); ! path.isEmpty()) put (i, path, q.value ("loop", true).toBool(), q.value ("speed", 100).toInt());
+        if (count() >= kMost) break;
+        const QString n = b["name"].toString();
+        Sheet s { n.isEmpty() ? tr ("Bank %1").arg (count() + 1) : n.left (40), {}, 0 };
+        for (const QJsonValue v : b["slots"].toArray())
+        {
+            const int i = v["slot"].toInt() - 1;
+            const QString path = v["path"].toString();
+            if (i < 0 || i >= kSlots || path.isEmpty()) continue;
+            Slot& p = s.slots_[(size_t) i];
+            p.state = Slot::Loading;
+            p.id = ++ids;
+            p.path = QDir::cleanPath (path);
+            p.name = QFileInfo (path).completeBaseName();
+            p.size = (qint64) v["size"].toDouble();
+            p.loop = v["loop"].toBool (true);
+            p.speed = std::clamp (v["speed"].toInt (100), 25, 200);
+        }
+        sheets.push_back (std::move (s));
     }
-    q.endArray();
+    if (sheets.empty()) sheets.push_back ({ tr ("Bank 1"), {}, 0 });
+    now = std::clamp (which, 0, count() - 1);
+    sheets[(size_t) now].seen = ++stamps;
+    emit banksChanged();
+    for (int i = 0; i < kSlots; ++i) if (at (i).state != Slot::Empty) load (now, i); else emit changed (i);
+    for (int b = 0; b < count(); ++b)
+        for (int i = 0; i < kSlots && b != now; ++i) if (at (b, i).state != Slot::Empty) load (b, i);
 }

@@ -5,6 +5,7 @@
 #include "engine.h"
 #include "output.h"
 
+#include <QJsonObject>
 #include <QMainWindow>
 #include <functional>
 
@@ -17,6 +18,8 @@ class QDoubleSpinBox;
 class QLabel;
 class QPushButton;
 class QSlider;
+class QTabBar;
+class QTimer;
 
 class VjWindow : public QMainWindow
 {
@@ -35,6 +38,21 @@ public:
     void moveSlot (int from, int to);
     void select (int slot);
     void outputSettings();
+    void showBank (int b);
+    void renameBank (int b);
+    void removeBank (int b);
+
+    // Le projet. Tout est garde dans la session a chaque geste : quitter ou planter ne perd rien, meme sans enregistrer
+    QJsonObject state() const;
+    void newProject();
+    void openProject (const QString& folder);         // demande lequel si vide
+    bool saveProject();
+    bool saveProjectAs();
+    void saveWithVideos();                            // copie aussi les videos, a part
+    bool isUnsaved() const;
+    bool isCopying() const { return copying != nullptr; }
+    const QString& projectFolder() const { return folder; }
+    void writeSession();
     void chooseVideo (int slot);                      // un fichier pour cette place, meme prise
     void tapTempo();
     void setStrobe (bool on);
@@ -45,6 +63,10 @@ public:
 
     std::function<bool (const QString&, const QString&)> ask;     // question oui / non (remplacee par les tests)
     std::function<QStringList (bool)> chooseFiles;                 // choisir un ou plusieurs fichiers
+    std::function<int (const QString&, const QStringList&)> choose;          // le numero du bouton ; le dernier annule
+    std::function<QString (const QString&, const QString&)> askName;         // titre, nom actuel
+    std::function<QString()> askOpen;
+    std::function<QString (const QString&)> askSave;                         // dossier propose
     Bank bank;
     Engine engine;
     Output output;
@@ -54,6 +76,7 @@ public:
     QPushButton *panic = nullptr, *outButton = nullptr, *loop = nullptr, *once = nullptr, *tap = nullptr, *strobe = nullptr, *allOff = nullptr, *cutA = nullptr, *cutB = nullptr;
     QButtonGroup *targets = nullptr, *fxLayer = nullptr;
     QDoubleSpinBox* tempo = nullptr;
+    QTabBar* tabs = nullptr;
     QComboBox *blend = nullptr, *strobeEvery = nullptr;
     struct EffectRow { QPushButton* on = nullptr; QSlider* amount = nullptr; QPushButton* beat = nullptr; };
     EffectRow rows[Engine::kEffects];
@@ -75,11 +98,29 @@ private:
     void showClip();
     void showOutput();
     void showNames();
+    void showTabs();
+    void showTitle();
+    void showPlaying();                               // les reperes A et B, dans la banque affichee
+    void launch (int slot, int layer);
+    void apply (const QJsonObject& state);
+    void touch();
+    bool leave();                                     // faux : on reste sur ce projet
+    bool write (const QString& to);
+    QString placeToSave (const QString& proposed);    // verifie ce qui s'y trouve deja
+    void remember (const QString& f);
+    void fillRecent (QMenu* m);
     void showStrobe();
     void sendEffect (int e);
     void slotMenu (int slot, QPoint at);
     int selected = -1, lastShown = 0, silent = 0;
     QString shownName[2];
+    int playingId[2] { 0, 0 }, pendingId = 0, pendingLayer = 0, found = 0;
+    QString folder;
+    QJsonObject saved;                                // l'etat au dernier enregistrement
+    QTimer* sessionTimer = nullptr;
+    bool applying = false;
+    struct Copying;
+    std::shared_ptr<Copying> copying;
     Engine::EffectState effects[2][Engine::kEffects];
     bool warnedStrobe = false, litBeat = false;
     SystemStats stats;

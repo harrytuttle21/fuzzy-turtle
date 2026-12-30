@@ -1,51 +1,93 @@
-// Fuzzy VJing Player — les 16 emplacements : fichiers, vignettes, reglages. Les fichiers se lisent a part, jamais dans le fil de l'interface. Licence : GPLv3.
+// Fuzzy VJing Player — les banques de 16 emplacements : fichiers, vignettes, reglages. Licence : GPLv3.
+// Les fichiers se lisent a part, jamais dans le fil de l'interface. La banque affichee passe d'abord ; les autres sont preparees ensuite,
+// tant que la memoire le permet : leurs vignettes restent, leurs premieres images sont relues quand on y revient.
 #pragma once
 #include "player.h"
 
 #include <QImage>
+#include <QJsonArray>
 #include <QObject>
 #include <QThreadPool>
 #include <array>
 
 struct Slot
 {
-    enum State { Empty, Loading, Ready, Missing, Bad };
+    enum State { Empty, Loading, Ready, Missing, Bad, Resting };      // Resting : bon, mais ses images ne sont plus en memoire
     State state = Empty;
     QString path, name, error;
     bool loop = true;
     int speed = 100;                                  // en pour cent
     video::ClipPtr clip;
     QImage picture;
-    int ticket = 0;                                   // une reponse d'un ancien fichier est ignoree
+    int id = 0;                                       // le meme partout ou va ce clip ; un autre fichier, un autre numero
+    int ticket = 0;                                   // une reponse d'une ancienne lecture est ignoree
+    qint64 size = 0;                                  // du fichier, pour le reconnaitre s'il a bouge
+    double length = 0;
+    std::shared_ptr<std::atomic<bool>> stop;          // arrete la lecture en cours
 };
 
 class Bank : public QObject
 {
     Q_OBJECT
 public:
-    static constexpr int kSlots = 16;
+    static constexpr int kSlots = 16, kMost = 16;     // places par banque, banques
     explicit Bank (QObject* parent = nullptr);
     ~Bank() override;
-    const Slot& at (int i) const { return places[(size_t) i]; }
-    void setLargest (QSize s);                        // relit les clips si la taille change
-    void put (int i, const QString& path, bool loop = true, int speed = 100);
+
+    // Les banques
+    int count() const { return (int) sheets.size(); }
+    int current() const { return now; }
+    const QString& nameOf (int b) const { return sheets[(size_t) b].name; }
+    void show (int b);
+    int addBank (const QString& name = {});           // -1 s'il y en a deja 16
+    void rename (int b, const QString& name);
+    void removeBank (int b);                          // jamais la derniere
+    bool isEmpty (int b) const;
+    bool isEmpty() const;
+
+    // La banque affichee
+    const Slot& at (int i) const { return at (now, i); }
+    const Slot& at (int b, int i) const { return sheets[(size_t) b].slots_[(size_t) i]; }
+    int find (int id) const;                          // sa place dans la banque affichee, ou -1
+    void put (int i, const QString& path, bool loop = true, int speed = 100) { put (now, i, path, loop, speed); }
+    void put (int b, int i, const QString& path, bool loop, int speed);
     int add (const QStringList& files, int from = 0); // dans les places vides, a partir de « from » ; rend le nombre ranges
     void clear (int i);
     void swap (int a, int b);
+    bool copyTo (int i, int b);                       // dans la premiere place vide de l'autre banque
     void setLoop (int i, bool on);
     void setSpeed (int i, int percent);
+
+    void setLargest (QSize s);                        // relit les clips si la taille change
+    void setSearch (const QStringList& folders) { search = folders; }     // ou chercher un fichier qui a bouge
     void retryMissing();                              // le disque est revenu ?
-    void save() const;
-    void restore();
+    int lookIn (const QString& folder);               // les absents qui s'y trouvent ; rend leur nombre
+    int missing() const;
+    void changePaths (const QHash<QString, QString>& to);
+    double megabytes() const;                         // images gardees en memoire
+    void setBudget (double mb) { budget = mb; trim(); }
+
+    QJsonArray toJson() const;                        // avec les chemins complets
+    void fromJson (const QJsonArray&, int show);      // remplace tout
     static bool isVideo (const QString& path);
+    static bool isPicture (const QString& path);
     static QString filter();
 signals:
-    void changed (int i);
+    void changed (int i);                             // une place de la banque affichee
+    void banksChanged();                              // leur nombre, leurs noms, celle qu'on voit
+    void touched();                                   // quelque chose a enregistrer
+    void loaded (int id);
+    void foundAgain (int id);                         // il avait bouge
 private:
-    void load (int i);
-    std::array<Slot, kSlots> places;
+    struct Sheet { QString name; std::array<Slot, kSlots> slots_; quint64 seen = 0; };
+    Slot& place (int b, int i) { return sheets[(size_t) b].slots_[(size_t) i]; }
+    void load (int b, int i);
+    void trim();
+    std::vector<Sheet> sheets;
+    int now = 0, tickets = 0, ids = 0;
+    quint64 stamps = 0;
+    double budget = 500;
     QThreadPool pool;
-    std::atomic<bool> closing { false };
     QSize largest { 1280, 720 };
-    int tickets = 0;
+    QStringList search;
 };

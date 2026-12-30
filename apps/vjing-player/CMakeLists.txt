@@ -47,7 +47,7 @@ endforeach()
 
 # Lire les videos et dessiner : sans fenetre ni bouton
 set(VJ_SOURCES
-    src/decoder.cpp src/decoder.h src/player.cpp src/player.h src/beat.h src/engine.cpp src/engine.h src/bank.cpp src/bank.h
+    src/decoder.cpp src/decoder.h src/player.cpp src/player.h src/beat.h src/engine.cpp src/engine.h src/bank.cpp src/bank.h src/project.cpp src/project.h
     src/output.cpp src/output.h src/output_dialog.cpp src/output_dialog.h src/views.cpp src/views.h src/vj_window.cpp src/vj_window.h
     src/style.h src/version.cpp src/version.h resources/vjing.qrc
     ../daw-pulses/src/system_stats.cpp ../daw-pulses/src/system_stats.h)

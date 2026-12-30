@@ -1,5 +1,5 @@
 // Fuzzy VJing Player — melanger des videos en direct. Licence : GPLv3.
-//   [FICHIERS]             range ces videos dans les places vides
+//   [FICHIERS]             range ces videos dans les places vides, ou ouvre ce projet .fuzzy
 //   --screenshot FICHIER   enregistre une image de la fenetre puis quitte
 #include "style.h"
 #include "version.h"
@@ -39,7 +39,7 @@ int main (int argc, char** argv)
     QCommandLineParser parser;
     parser.addHelpOption();
     parser.addVersionOption();
-    parser.addPositionalArgument ("files", "Videos to add.", "[files...]");
+    parser.addPositionalArgument ("files", "Videos to add, or a .fuzzy project to open.", "[files...]");
     parser.addOption ({ "screenshot", "Save a picture of the window, then quit.", "file" });
     parser.process (app);
 

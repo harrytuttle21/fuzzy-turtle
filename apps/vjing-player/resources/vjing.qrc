@@ -3,6 +3,7 @@
         <file>icons/vjing.png</file>
         <file>icons/vjing_small.png</file>
         <file>icons/check.png</file>
+        <file>icons/down.png</file>
         <file alias="shaders/quad.vert.qsb">../shaders/quad.vert.qsb</file>
         <file alias="shaders/layer.frag.qsb">../shaders/layer.frag.qsb</file>
         <file alias="shaders/effects.frag.qsb">../shaders/effects.frag.qsb</file>

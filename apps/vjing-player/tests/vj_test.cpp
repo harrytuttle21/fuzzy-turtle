@@ -1,5 +1,6 @@
 // Fuzzy VJing Player — VJ1 : les videos image par image, la vraie image de sortie, la fenetre. Sans toucher aux vrais reglages. Licence : GPLv3.
 #include "output_dialog.h"
+#include "project.h"
 #include "style.h"
 #include "views.h"
 #include "vj_window.h"
@@ -13,6 +14,9 @@
 #include <QKeyEvent>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QMimeData>
 #include <QPainter>
@@ -22,6 +26,7 @@
 #include <QSettings>
 #include <QSlider>
 #include <QStandardPaths>
+#include <QTabBar>
 #include <QTemporaryDir>
 #include <QTest>
 #include <cstdio>
@@ -44,6 +49,12 @@ int numberOf (const video::FramePtr& f)
 }
 bool near (QColor c, int r, int g, int b, int e = 14) { return std::abs (c.red() - r) <= e && std::abs (c.green() - g) <= e && std::abs (c.blue() - b) <= e; }
 QColor at (const QImage& i, double x, double y) { return i.isNull() ? QColor() : i.pixelColor (int (x * (i.width() - 1)), int (y * (i.height() - 1))); }
+QJsonValue json (const QJsonObject& o, const QString& path)      // « a/b/0/c »
+{
+    QJsonValue v = o;
+    for (const QString& k : path.split ('/')) { bool n = false; const int i = k.toInt (&n); v = n && v.isArray() ? v.toArray().at (i) : v.toObject().value (k); }
+    return v;
+}
 QString text (QColor c) { return QString ("%1 %2 %3").arg (c.red()).arg (c.green()).arg (c.blue()); }
 }
 
@@ -181,6 +192,23 @@ int main (int argc, char** argv)
         d.setBpm (140, 7.3);
         check (std::abs (d.beats (7.3) - p) < 1e-9, "changer de tempo ne saute pas dans la mesure");
     }
+
+    QFile::remove (project::sessionFile());
+    {
+        // La 0.2 gardait sa banque dans les reglages
+        QSettings q;
+        q.beginWriteArray ("bank", 16);
+        q.setArrayIndex (4);
+        q.setValue ("path", clip ("still.png"));
+        q.setValue ("loop", false);
+        q.setValue ("speed", 80);
+        q.endArray();
+        q.sync();
+        VjWindow old;
+        check (old.bank.at (4).name == "still" && ! old.bank.at (4).loop && old.bank.at (4).speed == 80 && old.isUnsaved(), "3 bis : la banque de la 0.2 est reprise");
+        q.clear();
+    }
+    QFile::remove (project::sessionFile());
 
     section ("3. La fenetre et la vraie image");
     QElapsedTimer t;
@@ -649,6 +677,197 @@ int main (int argc, char** argv)
         w.grab().save (shots + QString ("/vj_size_%1.png").arg (z.width()));
         check (w.size() == z && w.pads->mapTo (&w, QPoint (w.pads->width(), 0)).x() < w.selName->mapTo (&w, QPoint()).x(), QString ("fenetre %1 x %2").arg (z.width()).arg (z.height()));
     }
+
+    section ("8. Les banques");
+    const auto calm = [&] { return until ([&] { for (int b = 0; b < w.bank.count(); ++b) for (int i = 0; i < 16; ++i) if (w.bank.at (b, i).state == Slot::Loading) return false; return true; }, 20000); };
+    w.setFade (0);
+    w.targets->button (VjWindow::ToA)->click();
+    w.press (0);
+    const QString firstName = w.bank.at (0).name;
+    w.showBank (w.bank.addBank());
+    check (w.bank.count() == 2 && w.bank.current() == 1 && w.tabs->count() == 2 && w.tabs->currentIndex() == 1 && w.bank.at (0).state == Slot::Empty && w.pads->playing[0] == -1, "une banque de plus, vide ; le clip en cours n'y a pas de repere");
+    settle();
+    check (near (out (0.5, 0.5), 0, 255, 0), "   et il joue toujours");
+    w.openFiles ({ clip ("corner.mp4"), clip ("ramp_h264.mp4") });
+    w.press (0);
+    check (w.pads->playing[0] == -1, "clip pas encore pret : rien d'ouvert, rien de casse");
+    check (until ([&] { return w.pads->playing[0] == 0; }), "   il part tout seul des qu'il est pret");
+    key (Qt::Key_Up, 0);
+    check (w.bank.current() == 0 && w.bank.at (0).name == firstName && w.pads->playing[0] == -1, "fleche haut : la banque d'avant");
+    key (Qt::Key_Down, 0);
+    key (Qt::Key_Down, 0);
+    check (w.bank.current() == 1 && w.pads->playing[0] == 0, "fleche bas : la suivante, le repere revient ; a la fin, ne tourne pas en rond");
+    w.askName = [] (const QString&, const QString&) { return QString ("Drop & bass"); };
+    w.renameBank (1);
+    check (w.bank.nameOf (1) == "Drop & bass" && w.tabs->tabText (1) == "Drop && bass", "banque renommee");
+    for (int i = 0; i < 16; ++i) if (w.bank.at (0, i).state == Slot::Empty) w.bank.put (0, i, clip ("still.png"), true, 100);
+    check (w.bank.copyTo (1, 0) == false, "copier vers une banque pleine : refuse");
+    const int third = w.bank.addBank();
+    check (third == 2 && w.bank.nameOf (2) == "Bank 3" && w.bank.copyTo (1, 2) && w.bank.at (2, 0).name == "ramp_h264", "copier un clip vers une autre banque");
+    calm();
+    w.bank.setBudget (0.1);
+    check (w.bank.at (2, 0).state == Slot::Resting && ! w.bank.at (2, 0).picture.isNull() && w.bank.at (0).state == Slot::Ready, QString ("memoire pleine : les autres banques rendent la leur, pas celle qu'on voit (%1 Mo)").arg (w.bank.megabytes(), 0, 'f', 1));
+    w.showBank (2);
+    w.press (0);
+    check (until ([&] { return w.pads->playing[0] == 0; }, 3000), "   un clip au repos part quand meme, une fois relu");
+    w.bank.setBudget (500);
+    answer = false;
+    w.removeBank (2);
+    check (w.bank.count() == 3, "enlever une banque pleine : demande d'abord");
+    answer = true;
+    w.removeBank (2);
+    check (w.bank.count() == 2 && w.bank.current() == 1 && w.tabs->count() == 2, "   puis l'enleve");
+    settle();
+    check (! at (w.viewA->image, 0.5, 0.5).isValid() || w.engine.hasClip (0), "   le clip en cours continue");
+
+    {
+        const QSize was = w.size();
+        while (w.bank.addBank() >= 0) {}
+        w.showBank (15);
+        w.resize (1080, 720);
+        wait (150);
+        w.grab().save (shots + "/vj3a_16.png");
+        const QRect t (w.tabs->mapTo (&w, QPoint()), w.tabs->size());
+        check (w.bank.count() == 16 && t.right() < w.targets->button (0)->mapTo (&w, QPoint()).x() - 60 && w.width() == 1080, "16 banques au plus, meme sur la petite fenetre");
+        while (w.bank.count() > 2) w.bank.removeBank (w.bank.count() - 1);
+        w.showBank (1);
+        w.resize (was);
+        calm();
+    }
+
+    section ("9. Le projet");
+    const QString shows = tmp.path() + "/shows", one = shows + "/One.fuzzy";
+    QDir().mkpath (shows);
+    QString proposed;
+    w.askSave = [&] (const QString& n) { proposed = n; return shows + "/One"; };
+    calm();
+    w.tempo->setValue (133.5);
+    w.blend->setCurrentIndex (2);
+    w.fxLayer->button (1)->click();
+    w.rows[Engine::Vhs].amount->setValue (77);
+    w.rows[Engine::Vhs].beat->click();
+    w.rows[Engine::Vhs].on->click();
+    check (w.isUnsaved() && w.windowTitle().startsWith ("Untitled") && w.isWindowModified(), "pas enregistre : le titre le dit");
+    check (w.saveProject() && proposed == "My show.fuzzy" && w.projectFolder() == one && QFile::exists (one + "/project.json") && ! w.isUnsaved() && w.windowTitle().startsWith ("One"), "Save : demande ou, la premiere fois : " + w.message->text());
+    const auto read = [] (const QString& f) { QFile x (f + "/project.json"); return x.open (QIODevice::ReadOnly) ? QJsonDocument::fromJson (x.readAll()).object() : QJsonObject(); };
+    const auto put = [] (const QString& f, const QJsonObject& o) { QDir().mkpath (f); QFile x (f + "/project.json"); if (x.open (QIODevice::WriteOnly)) x.write (QJsonDocument (o).toJson()); };
+    QJsonObject data = read (one);
+    check (data["format"] == "fuzzy-project" && json (data, "timing/tempo").toDouble() == 133.5 && json (data, "apps/vjing/banks").toArray().size() == 2 && json (data, "meta/createdBy").toString().startsWith ("fuzzy-vjing-player/")
+           && ! data["media"].toArray().isEmpty() && ! json (data, "media/0/embedded").toBool() && ! QFile::exists (one + "/media"), "format commun de la suite ; les videos restent a leur place");
+    w.showBank (0);
+    check (! w.isUnsaved(), "changer de banque n'est pas une modification");
+    // Un bloc d'une autre appli, ajoute entre-temps, reste
+    { QJsonObject apps = data["apps"].toObject(); apps["audioEditor"] = QJsonObject { { "keep", 7 } }; data["apps"] = apps; QJsonArray m = data["media"].toArray(); m.append (QJsonObject { { "id", "ae1" }, { "path", "x.wav" } }); data["media"] = m; put (one, data); }
+    const QString number = json (data, "meta/id").toString();
+    w.bank.rename (0, "Intro");
+    check (w.isUnsaved() && w.saveProject(), "Save encore : sans rien demander");
+    data = read (one);
+    bool kept = false;
+    for (const QJsonValue m : data["media"].toArray()) kept |= m["id"] == "ae1";
+    check (kept && json (data, "apps/audioEditor/keep").toInt() == 7 && json (data, "meta/id") == number && QFile::exists (one + "/project.bak.json"), "les donnees des autres applis restent ; l'ancienne version est gardee a cote");
+
+    int chosenButton = 2, questions = 0;
+    w.choose = [&] (const QString&, const QStringList&) { ++questions; return chosenButton; };
+    w.newProject();
+    check (questions == 0 && w.projectFolder().isEmpty() && w.bank.count() == 1 && w.bank.isEmpty() && w.engine.hasClip (0), "New : rien a enregistrer, pas de question ; l'image continue");
+    w.openProject (one);
+    calm();
+    check (w.bank.count() == 2 && w.bank.nameOf (0) == "Intro" && w.bank.nameOf (1) == "Drop & bass" && w.bank.at (1, 1).name == "ramp_h264" && w.bank.at (10).speed == 150 && ! w.bank.at (10).loop, "Open : banques, noms, clips et vitesses");
+    w.fxLayer->button (1)->click();
+    check (w.tempo->value() == 133.5 && w.blend->currentIndex() == 2 && w.rows[Engine::Vhs].amount->value() == 77 && w.rows[Engine::Vhs].beat->isChecked() && ! w.rows[Engine::Vhs].on->isChecked() && ! w.isUnsaved(), "   tempo, fusion, force des effets ; aucun n'est allume");
+    w.grab().save (shots + "/vj3a.png");
+    w.bank.rename (1, "Changed");
+    w.newProject();
+    check (questions == 1 && w.projectFolder() == one, "modifie : New demande ; Cancel garde tout");
+    chosenButton = 1;
+    w.newProject();
+    w.openProject (one);
+    check (w.bank.nameOf (1) == "Drop & bass", "Don't save : le projet du disque n'a pas change");
+
+    // Refus
+    put (shows + "/Song.fuzzy", { { "format", "fuzzy-proto" } });
+    w.openProject (shows + "/Song.fuzzy");
+    check (w.message->text().contains ("DAW Pulses") && w.projectFolder() == one, "projet DAW Pulses : refuse a l'ouverture");
+    w.askSave = [&] (const QString&) { return shows + "/Song.fuzzy"; };
+    check (! w.saveProjectAs() && read (shows + "/Song.fuzzy")["format"] == "fuzzy-proto", "   et jamais ecrase");
+    put (shows + "/Later.fuzzy", { { "format", "fuzzy-project" }, { "version", 1 }, { "apps", QJsonObject { { "vjing", QJsonObject { { "version", 9 } } } } } });
+    w.openProject (shows + "/Later.fuzzy");
+    check (w.message->text().contains ("newer"), "projet d'une version future : refuse");
+    { QDir().mkpath (shows + "/Broken.fuzzy"); QFile x (shows + "/Broken.fuzzy/project.json"); if (x.open (QIODevice::WriteOnly)) x.write ("{ oops"); }
+    w.openProject (shows + "/Broken.fuzzy");
+    check (w.message->text().contains ("damaged") && w.projectFolder() == one, "projet abime : refuse, l'ancien reste ouvert");
+
+    section ("10. Avec les videos, et les videos perdues");
+    w.newProject();
+    const QString disk = tmp.path() + "/disk", other = tmp.path() + "/other";
+    QDir().mkpath (disk);
+    QDir().mkpath (other);
+    QFile::copy (clip ("ramp_h264.mp4"), disk + "/a.mp4");
+    QFile::copy (clip ("corner.mp4"), other + "/a.mp4");
+    QFile::copy (clip ("still.png"), disk + "/s.png");
+    w.openFiles ({ disk + "/a.mp4", other + "/a.mp4", disk + "/s.png" });
+    w.bank.put (5, disk + "/a.mp4");
+    calm();
+    w.askSave = [&] (const QString&) { return shows + "/Tour.fuzzy"; };
+    w.toggleOutput();
+    w.saveWithVideos();
+    check (! w.isCopying() && w.message->text().contains ("output off"), "sortie allumee : la copie attend");
+    w.toggleOutput();
+    w.saveWithVideos();
+    check (until ([&] { return ! w.isCopying(); }) && w.projectFolder() == shows + "/Tour.fuzzy", "copie finie : " + w.message->text());
+    const QStringList copied = QDir (shows + "/Tour.fuzzy/media/video").entryList (QDir::Files);
+    check (copied == QStringList { "a 2.mp4", "a.mp4" } && QFile::exists (shows + "/Tour.fuzzy/media/images/s.png"), "deux videos du meme nom : toutes les deux, une seule fois chacune : " + copied.join (", "));
+    data = read (shows + "/Tour.fuzzy");
+    check (data["media"].toArray().size() == 3 && json (data, "media/0/embedded").toBool() && json (data, "media/0/path").toString().startsWith ("media/"), "chemins relatifs au projet");
+    calm();
+    check (w.bank.at (0).path.startsWith (shows) && w.bank.at (0).state == Slot::Ready && w.bank.at (1).clip->info.length < 0.6, "l'appli joue maintenant les copies, les bonnes");
+    w.saveWithVideos();
+    until ([&] { return ! w.isCopying(); });
+    check (QDir (shows + "/Tour.fuzzy/media/video").entryList (QDir::Files).size() == 2, "recommencer ne copie pas en double");
+    // Le dossier part sur un autre Mac
+    w.newProject();
+    QDir (disk).removeRecursively();
+    QDir (other).removeRecursively();
+    QDir().mkpath (tmp.path() + "/usb");
+    QDir().rename (shows + "/Tour.fuzzy", tmp.path() + "/usb/Tour.fuzzy");
+    w.openProject (tmp.path() + "/usb/Tour.fuzzy");
+    calm();
+    check (w.bank.missing() == 0 && w.bank.at (0).state == Slot::Ready && ! w.isUnsaved(), "projet deplace, originaux effaces : tout est la");
+    // Des videos simplement rangees ailleurs
+    w.newProject();
+    QDir().mkpath (disk);
+    QFile::copy (clip ("ramp_h264.mp4"), disk + "/b.mp4");
+    QFile::copy (clip ("corner.mp4"), disk + "/c.mp4");
+    w.openFiles ({ disk + "/b.mp4", disk + "/c.mp4" });
+    calm();
+    w.askSave = [&] (const QString&) { return shows + "/Moved.fuzzy"; };
+    w.saveProject();
+    w.newProject();
+    QDir().rename (disk, shows + "/clips");
+    w.openProject (shows + "/Moved.fuzzy");
+    calm();
+    check (w.bank.missing() == 0 && w.bank.at (0).path == shows + "/clips/b.mp4" && w.isUnsaved(), "rangees a cote du projet : retrouvees seules, et a enregistrer");
+    w.saveProject();
+    w.newProject();
+    QDir().mkpath (tmp.path() + "/far/away");
+    QDir().rename (shows + "/clips", tmp.path() + "/far/away/clips");
+    w.openProject (shows + "/Moved.fuzzy");
+    calm();
+    check (w.bank.missing() == 2, "rangees tres loin : dites absentes");
+    chosen = { tmp.path() + "/far/away/clips/b.mp4" };
+    w.chooseVideo (0);
+    calm();
+    check (w.bank.missing() == 0 && w.bank.at (1).path == tmp.path() + "/far/away/clips/c.mp4", "Find… sur l'une : l'autre suit");
+    w.saveProject();
+
+    section ("11. Quitter, planter, revenir");
+    w.bank.rename (0, "Not saved");
+    check (until ([&] { QJsonObject s; QString f; bool u = false; return project::readSession (s, f, u) && u && s["banks"][0]["name"] == "Not saved" && f == shows + "/Moved.fuzzy"; }, 3000), "chaque geste est garde en une seconde, meme si l'appli plante juste apres");
+    w.openProject (one);                                        // et on revient sur le premier, abandonne la modification
+    w.showBank (0);
+    calm();
+    w.targets->button (VjWindow::ToA)->click();
+    w.bank.rename (0, "Tonight");
     answer = true;
     w.rows[0].on->click();
     w.setStrobe (true);
@@ -660,9 +879,10 @@ int main (int argc, char** argv)
     {
         VjWindow again;
         check (again.bank.at (10).name == "ramp_h264" && again.bank.at (10).speed == 150 && ! again.bank.at (10).loop && again.bank.at (6).name == "where", "relancee : les 16 places sont retrouvees, meme le fichier absent");
-        bool quiet = ! again.strobe->isChecked() && again.blend->currentIndex() == 0;
+        bool quiet = ! again.strobe->isChecked() && again.blend->currentIndex() == 2;
         for (const auto& e : again.rows) quiet = quiet && ! e.on->isChecked();
         check (quiet && again.tempo->value() == lastTempo, "   effets et strobe eteints, tempo garde");
+        check (again.projectFolder() == one && again.isUnsaved() && again.bank.nameOf (0) == "Tonight" && json (read (one), "apps/vjing/banks/0/name") == "Intro", "   le projet se rouvre, avec ce qui n'etait pas enregistre ; le fichier n'a pas bouge");
         wait (30);                                              // fermee pendant le chargement
     }
     std::printf ("\n%s (%d controles)\n", failures ? QString ("%1 ECHEC(S)").arg (failures).toUtf8().constData() : "Tous les tests OK", checks);

@@ -1,6 +1,7 @@
 // Fuzzy VJing Player — voir vj_window.h. Licence : GPLv3.
 #include "vj_window.h"
 #include "output_dialog.h"
+#include "project.h"
 #include "style.h"
 #include "version.h"
 #include "views.h"
@@ -13,17 +14,23 @@
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QDir>
 #include <QIcon>
+#include <QInputDialog>
+#include <QJsonArray>
 #include <QKeyEvent>
 #include <QAbstractItemView>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSlider>
+#include <QStandardPaths>
+#include <QTabBar>
 #include <QTimer>
 #include <QVBoxLayout>
 
@@ -59,6 +66,17 @@ static QString clock (double s)
     return QString ("%1:%2").arg (t / 60).arg (t % 60, 2, 10, QChar ('0'));
 }
 
+// Une copie de videos en cours
+struct VjWindow::Copying
+{
+    project::Copy work;
+    std::thread thread;
+    std::atomic<bool> finished { false };
+    ~Copying() { work.stop = true; if (thread.joinable()) thread.join(); }
+};
+static const char* const kEffectNames[Engine::kEffects] { "color", "negative", "blackAndWhite", "grain", "vhs", "kaleidoscope" };
+static const char* const kBlendNames[Engine::kBlends] { "mix", "add", "screen", "multiply", "difference" };
+
 VjWindow::VjWindow() : output (engine, this)
 {
     setWindowTitle ("Fuzzy VJing Player");
@@ -78,6 +96,33 @@ VjWindow::VjWindow() : output (engine, this)
         else if (const QString f = QFileDialog::getOpenFileName (this, tr ("Choose a video"), last, filter); ! f.isEmpty()) l << f;
         if (! l.isEmpty()) QSettings().setValue ("lastFolder", QFileInfo (l.front()).absolutePath());
         return l;
+    };
+
+    choose = [this] (const QString& text, const QStringList& names)
+    {
+        QMessageBox m (QMessageBox::Question, windowTitle(), text, QMessageBox::NoButton, this);
+        QList<QPushButton*> l;
+        for (int i = 0; i < names.size(); ++i) l << m.addButton (names[i], i == 0 ? QMessageBox::AcceptRole : i + 1 == names.size() ? QMessageBox::RejectRole : QMessageBox::DestructiveRole);
+        m.setDefaultButton (l.front());
+        m.setEscapeButton (l.back());
+        m.exec();
+        return (int) l.indexOf (static_cast<QPushButton*> (m.clickedButton()));
+    };
+    askName = [this] (const QString& title, const QString& was)
+    {
+        bool ok = false;
+        const QString n = QInputDialog::getText (this, title, tr ("Name"), QLineEdit::Normal, was, &ok);
+        return ok ? n.trimmed() : QString();
+    };
+    const auto place = []
+    {
+        const QString last = QSettings().value ("projectPlace").toString();
+        return QFileInfo (last).isDir() ? last : QStandardPaths::writableLocation (QStandardPaths::MoviesLocation);
+    };
+    askOpen = [this, place] { return QFileDialog::getExistingDirectory (this, tr ("Open a project (a folder NAME.fuzzy)"), place()); };
+    askSave = [this, place] (const QString& name)
+    {
+        return QFileDialog::getSaveFileName (this, tr ("Save the project"), place() + "/" + name, tr ("Fuzzy project (*.fuzzy)"), nullptr, QFileDialog::DontConfirmOverwrite);
     };
 
     auto* page = new QWidget;
@@ -140,6 +185,20 @@ VjWindow::VjWindow() : output (engine, this)
     });
     connect (&engine, &Engine::failed, this, [this] (const QString& why) { say (why, true); messageTimer->stop(); fps->setText ("0 fps"); });
     connect (&bank, &Bank::changed, this, [this] (int i) { if (i == selected) showClip(); });
+    connect (&bank, &Bank::banksChanged, this, [this] { showTabs(); showPlaying(); showClip(); });
+    connect (&bank, &Bank::touched, this, &VjWindow::touch);
+    connect (&bank, &Bank::loaded, this, [this] (int id)
+    {
+        if (id != pendingId) return;                  // touche appuyee pendant son chargement : il part des qu'il est pret
+        pendingId = 0;
+        const int i = bank.find (id);
+        if (i >= 0 && bank.at (i).state == Slot::Ready) launch (i, pendingLayer);
+    });
+    connect (&bank, &Bank::foundAgain, this, [this] { say (tr ("%n video(s) had moved: found again").replace ("%n", QString::number (++found))); });
+    sessionTimer = new QTimer (this);
+    sessionTimer->setSingleShot (true);
+    sessionTimer->setInterval (1000);
+    connect (sessionTimer, &QTimer::timeout, this, &VjWindow::writeSession);
     connect (&output, &Output::changed, this, &VjWindow::showOutput);
     connect (&output, &Output::lost, this, [this] { say (tr ("The output screen was unplugged. The video goes on here."), true); });
     connect (&output, &Output::back, this, [this] { say (tr ("The output screen is back")); });
@@ -149,13 +208,43 @@ VjWindow::VjWindow() : output (engine, this)
     connect (pads, &Pads::moved, this, &VjWindow::moveSlot);
     connect (pads, &Pads::dropped, this, [this] (int i, const QStringList& files)
     {
-        if (files.size() == 1) { bank.put (i, files.front()); bank.save(); select (i); }   // un seul : ici, meme si la place est prise
+        if (files.size() == 1) { bank.put (i, files.front()); select (i); }   // un seul : ici, meme si la place est prise
         else openFiles (files, i);
     });
 
     const auto power = (Engine::Power) std::clamp (QSettings().value ("output/power", 0).toInt(), 0, 2);
     bank.setLargest (Engine::sizeOf (power));
-    bank.restore();
+    bank.setBudget (power == Engine::Share ? 500 : 1000);
+    // La ou on en etait, enregistre ou non. La 0.2 gardait une seule banque dans les reglages : reprise la premiere fois
+    {
+        QJsonObject was;
+        QString from;
+        bool unsaved = false;
+        saved = state();
+        if (project::readSession (was, from, unsaved))
+        {
+            QJsonObject onDisk;
+            const bool there = ! from.isEmpty() && project::load (from, onDisk).isEmpty();
+            folder = from;
+            if (there) { bank.setSearch (project::nearby (folder)); apply (onDisk); saved = state(); }
+            if (! there || unsaved) apply (was);
+            if (! there && ! folder.isEmpty()) { if (unsaved) saved = {}; else saved = state(); }
+        }
+        else
+        {
+            QSettings q;
+            QJsonArray list;
+            const int n = std::min (Bank::kSlots, q.beginReadArray ("bank"));
+            for (int i = 0; i < n; ++i)
+            {
+                q.setArrayIndex (i);
+                if (const QString path = q.value ("path").toString(); ! path.isEmpty())
+                    list.append (QJsonObject { { "slot", i + 1 }, { "path", path }, { "loop", q.value ("loop", true).toBool() }, { "speed", q.value ("speed", 100).toInt() } });
+            }
+            q.endArray();
+            if (! list.isEmpty()) bank.fromJson ({ QJsonObject { { "name", tr ("Bank 1") }, { "slots", list } } }, 0);
+        }
+    }
     if (const QString f = QSettings().value ("output/panicPicture").toString(); ! f.isEmpty()) engine.setPanicPicture (QImage (f));
     engine.start (power);
     auto* second = new QTimer (this);
@@ -173,9 +262,13 @@ VjWindow::VjWindow() : output (engine, this)
     select (0);
     showNames();
     showOutput();
+    showTabs();
+    showTitle();
 }
 VjWindow::~VjWindow()
 {
+    copying.reset();
+    bank.disconnect (this);
     output.disconnect (this);
     engine.disconnect();
     output.close();
@@ -208,7 +301,7 @@ QWidget* VjWindow::buildTop()
     tempo->setValue (std::clamp (QSettings().value ("tempo", 120.0).toDouble(), beat::kSlowest, beat::kFastest));
     tempo->installEventFilter (this);
     engine.setTempo (tempo->value());
-    connect (tempo, &QDoubleSpinBox::valueChanged, this, [this] (double v) { engine.setTempo (v); QSettings().setValue ("tempo", v); showStrobe(); });
+    connect (tempo, &QDoubleSpinBox::valueChanged, this, [this] (double v) { engine.setTempo (v); QSettings().setValue ("tempo", v); showStrobe(); touch(); });
     row->addWidget (tempo);
     row->addWidget (label (soft(), "BPM"));
     tap = button (tr ("Tap"));
@@ -306,14 +399,14 @@ QWidget* VjWindow::buildFader()
     row->addWidget (label (soft(), tr ("Blend")));
     blend = list ({ tr ("Mix"), tr ("Add"), tr ("Screen"), tr ("Multiply"), tr ("Difference") }, tr ("Blend"));
     blend->setToolTip (tr ("How A and B combine: strongest with the crossfader in the middle"));
-    connect (blend, &QComboBox::currentIndexChanged, this, [this] (int i) { engine.setBlend ((Engine::Blend) i); });
+    connect (blend, &QComboBox::currentIndexChanged, this, [this] (int i) { engine.setBlend ((Engine::Blend) i); touch(); });
     row->addWidget (blend);
     strobe = button (tr ("Strobe"), true);
     strobe->setToolTip (tr ("White flashes over the whole output, on the beat, never more than 3 per second.\nWarn the audience: flashes can trigger seizures in photosensitive people."));
     connect (strobe, &QPushButton::clicked, this, &VjWindow::setStrobe);
     row->addWidget (strobe);
     strobeEvery = list ({ tr ("Every beat"), tr ("Every 2 beats"), tr ("Every bar") }, tr ("Strobe rate"));
-    connect (strobeEvery, &QComboBox::currentIndexChanged, this, [this] { showStrobe(); });
+    connect (strobeEvery, &QComboBox::currentIndexChanged, this, [this] { showStrobe(); touch(); });
     row->addWidget (strobeEvery);
     strobeInfo = label (soft (12));
     strobeInfo->setFixedWidth (92);
@@ -329,10 +422,36 @@ QWidget* VjWindow::buildClips()
     col->setSpacing (8);
     auto* row = new QHBoxLayout;
     row->setSpacing (8);
-    row->addWidget (label ("font-size: 16px; font-weight: 700;", tr ("Clips")));
-    auto* add = button (tr ("Add videos…"));
-    connect (add, &QPushButton::clicked, this, [this] { openFiles (chooseFiles (true)); });
-    row->addWidget (add);
+    tabs = new QTabBar;
+    tabs->setObjectName ("banks");
+    tabs->setFocusPolicy (Qt::NoFocus);
+    tabs->setDrawBase (false);
+    tabs->setExpanding (false);
+    tabs->setUsesScrollButtons (true);
+    tabs->setElideMode (Qt::ElideNone);          // jamais « Ba... » : des fleches s'il y en a trop
+    tabs->setSizePolicy (QSizePolicy::Maximum, QSizePolicy::Fixed);
+    tabs->setToolTip (tr ("Up and down arrows: previous and next bank. Double-click: rename. Right-click: more."));
+    tabs->setContextMenuPolicy (Qt::CustomContextMenu);
+    connect (tabs, &QTabBar::currentChanged, this, &VjWindow::showBank);
+    connect (tabs, &QTabBar::tabBarDoubleClicked, this, [this] (int b) { if (b >= 0) renameBank (b); });
+    connect (tabs, &QTabBar::customContextMenuRequested, this, [this] (QPoint at)
+    {
+        const int b = tabs->tabAt (at);
+        if (b < 0) return;
+        QMenu m (this);
+        connect (m.addAction (tr ("Rename…")), &QAction::triggered, this, [this, b] { renameBank (b); });
+        auto* gone = m.addAction (tr ("Remove this bank"));
+        gone->setEnabled (bank.count() > 1);
+        connect (gone, &QAction::triggered, this, [this, b] { removeBank (b); });
+        m.exec (tabs->mapToGlobal (at));
+    });
+    row->addWidget (tabs, 100);
+    auto* more = button ("+");
+    more->setObjectName ("more");
+    more->setToolTip (tr ("Add a bank"));
+    more->setAccessibleName (tr ("Add a bank"));
+    connect (more, &QPushButton::clicked, this, [this] { if (const int b = bank.addBank(); b >= 0) showBank (b); else say (tr ("16 banks at most"), true); });
+    row->addWidget (more);
     row->addStretch (1);
     row->addWidget (label (soft(), tr ("A clip goes to")));
     auto* band = box ("segments");
@@ -389,8 +508,7 @@ QWidget* VjWindow::buildClip()
     const auto apply = [this]
     {
         const Slot& s = bank.at (selected);
-        for (int l = 0; l < 2; ++l) if (pads->playing[l] == selected) { engine.setClipOptions (s.path, s.loop, s.speed / 100.0); break; }
-        bank.save();
+        for (int l = 0; l < 2; ++l) if (pads->playing[l] == selected) { engine.setClipOptions (s.clip ? s.clip->path : s.path, s.loop, s.speed / 100.0); break; }
     };
     connect (loop, &QPushButton::clicked, this, [this, apply] { bank.setLoop (selected, true); apply(); });
     connect (once, &QPushButton::clicked, this, [this, apply] { bank.setLoop (selected, false); apply(); });
@@ -476,15 +594,24 @@ void VjWindow::buildMenus()
         return a;
     };
     auto* file = menuBar()->addMenu (tr ("File"));
-    add (file, tr ("Add videos…"), QKeySequence::Open, [this] { openFiles (chooseFiles (true)); });
+    add (file, tr ("New project"), QKeySequence::New, [this] { newProject(); });
+    add (file, tr ("Open project…"), QKeySequence::Open, [this] { openProject ({}); });
+    auto* recent = file->addMenu (tr ("Open recent"));
+    connect (recent, &QMenu::aboutToShow, this, [this, recent] { fillRecent (recent); });
+    fillRecent (recent);
+    file->addSeparator();
+    add (file, tr ("Save"), QKeySequence::Save, [this] { saveProject(); });
+    add (file, tr ("Save as…"), QKeySequence ("Ctrl+Shift+S"), [this] { saveProjectAs(); });
+    add (file, tr ("Save with videos…"), {}, [this] { saveWithVideos(); });
+    file->addSeparator();
+    add (file, tr ("Add videos…"), QKeySequence ("Ctrl+Shift+A"), [this] { openFiles (chooseFiles (true)); });
     add (file, tr ("Look for missing videos"), {}, [this] { bank.retryMissing(); });
     file->addSeparator();
-    add (file, tr ("Remove all the clips…"), {}, [this]
+    add (file, tr ("Empty this bank…"), {}, [this]
     {
-        if (! ask (tr ("Remove all the clips from the 16 places? The files stay on the disk."), tr ("Remove"))) return;
-        for (int i = 0; i < Bank::kSlots; ++i) bank.clear (i);
-        pads->setPlaying (-1, -1);
-        bank.save();
+        if (! ask (tr ("Remove all the clips of “%1”? The files stay on the disk.").arg (bank.nameOf (bank.current())), tr ("Remove"))) return;
+        for (int i = 0; i < Bank::kSlots; ++i) if (bank.at (i).state != Slot::Empty) bank.clear (i);
+        showPlaying();
     });
     add (file, tr ("Quit"), QKeySequence::Quit, [this] { close(); })->setMenuRole (QAction::QuitRole);
     auto* out = menuBar()->addMenu (tr ("Output"));
@@ -504,7 +631,7 @@ void VjWindow::buildMenus()
     auto* help = menuBar()->addMenu (tr ("Help"));
     add (help, tr ("Keys"), {}, [this]
     {
-        auto* m = new QMessageBox (QMessageBox::NoIcon, tr ("Keys"), tr ("<b>Four rows of four keys</b>: play a clip<br><b>← →</b>: crossfader<br><b>T</b>: tap the tempo<br><b>Esc</b>: panic, and back<br><b>Cmd + Return</b>: output on or off"), QMessageBox::Ok, this);
+        auto* m = new QMessageBox (QMessageBox::NoIcon, tr ("Keys"), tr ("<b>Four rows of four keys</b>: play a clip<br><b>← →</b>: crossfader<br><b>↑ ↓</b>: previous and next bank<br><b>T</b>: tap the tempo<br><b>Esc</b>: panic, and back<br><b>Cmd + Return</b>: output on or off"), QMessageBox::Ok, this);
         m->setAttribute (Qt::WA_DeleteOnClose);
         m->setModal (false);
         m->show();
@@ -530,19 +657,33 @@ void VjWindow::press (int i)
     tempo->clearFocus();
     select (i);
     const Slot& s = bank.at (i);
+    const int l = layerFor ((Target) targets->checkedId());
+    pendingId = 0;
+    if (s.state == Slot::Loading || s.state == Slot::Resting) { pendingId = s.id; pendingLayer = l; return; }     // il partira des qu'il est pret
     if (s.state != Slot::Ready)
     {
         // Jamais de fenetre qui s'ouvre toute seule pendant le jeu : on le dit seulement
-        say (s.state == Slot::Empty ? tr ("This place is empty: drop a video on it, or right-click it") : s.state == Slot::Loading ? tr ("%1 is still loading").arg (s.name) : tr ("%1: %2").arg (s.name, s.error), s.state != Slot::Empty);
+        say (s.state == Slot::Empty ? tr ("This place is empty: drop a video on it, or right-click it") : tr ("%1: %2").arg (s.name, s.error), s.state != Slot::Empty);
         return;
     }
-    const int l = layerFor ((Target) targets->checkedId());
+    launch (i, l);
+}
+void VjWindow::launch (int i, int l)
+{
+    const Slot& s = bank.at (i);
     engine.play (l, s.clip, s.loop, s.speed / 100.0);
-    int now[2] { pads->playing[0], pads->playing[1] };
-    now[l] = i;
+    playingId[l] = s.id;
     shownName[l] = s.name;
-    pads->setPlaying (now[0], now[1]);
+    showPlaying();
     showNames();
+}
+void VjWindow::showPlaying() { pads->setPlaying (bank.find (playingId[0]), bank.find (playingId[1])); }
+void VjWindow::showBank (int b)
+{
+    if (applying || b < 0 || b >= bank.count() || b == bank.current()) return;
+    tempo->clearFocus();
+    bank.show (b);
+    touch();
 }
 void VjWindow::setFade (int percent) { fader->setValue (std::clamp (percent, 0, 100)); }
 void VjWindow::setPanic (bool on)
@@ -566,6 +707,7 @@ void VjWindow::tapTempo()
         tempo->setValue (*bpm);
         QSettings().setValue ("tempo", *bpm);
         showStrobe();
+        touch();
     }
 }
 void VjWindow::setStrobe (bool on)
@@ -600,6 +742,7 @@ void VjWindow::sendEffect (int e)
     const int l = fxLayer->checkedId();
     effects[l][e] = { rows[e].on->isChecked(), rows[e].amount->value() / 100.0, rows[e].beat->isChecked() };
     engine.setEffect (l, (Engine::Effect) e, effects[l][e]);
+    touch();
 }
 void VjWindow::effectsOff (int l)
 {
@@ -651,6 +794,7 @@ void VjWindow::keyPressEvent (QKeyEvent* e)
     if (plain && e->key() == Qt::Key_Left) return setFade (fader->value() - 5);
     if (plain && e->key() == Qt::Key_Right) return setFade (fader->value() + 5);
     if (plain && e->key() == Qt::Key_T) { if (! e->isAutoRepeat()) tapTempo(); return; }
+    if (plain && (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down)) return showBank (bank.current() + (e->key() == Qt::Key_Up ? -1 : 1));
     if (const int i = slotOfKey (e); i >= 0) { if (! e->isAutoRepeat()) press (i); return; }
     QMainWindow::keyPressEvent (e);
 }
@@ -659,10 +803,10 @@ void VjWindow::keyPressEvent (QKeyEvent* e)
 void VjWindow::openFiles (const QStringList& files, int from)
 {
     if (files.isEmpty()) return;
+    for (const QString& f : files) if (project::isProject (f) || f.endsWith (".fuzzy", Qt::CaseInsensitive)) return openProject (project::folderOf (f));
     int wanted = 0;
     for (const QString& f : files) wanted += Bank::isVideo (f) ? 1 : 0;
     const int n = bank.add (files, from);
-    bank.save();
     if (wanted == 0) say (tr ("No video there"), true);
     else if (n < wanted) say (tr ("%1 added. The 16 places are full.").arg (n), true);
     else say (n == 1 ? tr ("1 video added") : tr ("%1 videos added").arg (n));
@@ -671,22 +815,21 @@ void VjWindow::chooseVideo (int i)
 {
     const auto l = chooseFiles (false);
     if (l.isEmpty()) return;
+    const bool lost = bank.at (i).state == Slot::Missing;
     bank.put (i, l.front(), bank.at (i).loop, bank.at (i).speed);
-    bank.save();
+    if (! lost) return;
+    if (const int n = bank.lookIn (QFileInfo (l.front()).absolutePath()); n > 0) say (n == 1 ? tr ("1 more missing video was there too") : tr ("%1 more missing videos were there too").arg (n));
 }
 void VjWindow::removeSlot (int i)
 {
     bank.clear (i);                                   // s'il joue, la couche continue jusqu'au prochain clip
-    pads->setPlaying (pads->playing[0] == i ? -1 : pads->playing[0], pads->playing[1] == i ? -1 : pads->playing[1]);
-    bank.save();
+    showPlaying();
 }
 void VjWindow::moveSlot (int a, int b)
 {
     if (a == b || a < 0 || b < 0 || a >= Bank::kSlots || b >= Bank::kSlots) return;
     bank.swap (a, b);
-    const auto to = [a, b] (int i) { return i == a ? b : i == b ? a : i; };
-    pads->setPlaying (to (pads->playing[0]), to (pads->playing[1]));
-    bank.save();
+    showPlaying();
     select (b);
 }
 void VjWindow::select (int i) { selected = i; pads->setSelected (i); showClip(); }
@@ -694,7 +837,18 @@ void VjWindow::slotMenu (int i, QPoint at)
 {
     select (i);
     QMenu m (this);
-    connect (m.addAction (bank.at (i).state == Slot::Empty ? tr ("Choose a video…") : tr ("Replace…")), &QAction::triggered, this, [this, i] { chooseVideo (i); });
+    connect (m.addAction (bank.at (i).state == Slot::Empty ? tr ("Choose a video…") : bank.at (i).state == Slot::Missing ? tr ("Find…") : tr ("Replace…")), &QAction::triggered, this, [this, i] { chooseVideo (i); });
+    if (bank.count() > 1 && bank.at (i).state != Slot::Empty)
+    {
+        auto* copy = m.addMenu (tr ("Copy to"));
+        for (int b = 0; b < bank.count(); ++b)
+            if (b != bank.current())
+                connect (copy->addAction (bank.nameOf (b)), &QAction::triggered, this, [this, i, b]
+                {
+                    if (bank.copyTo (i, b)) say (tr ("Copied to “%1”").arg (bank.nameOf (b)));
+                    else say (tr ("“%1” is full").arg (bank.nameOf (b)), true);
+                });
+    }
     auto* r = m.addAction (tr ("Remove"));
     r->setEnabled (bank.at (i).state != Slot::Empty);
     connect (r, &QAction::triggered, this, [this, i] { removeSlot (i); });
@@ -705,11 +859,236 @@ void VjWindow::outputSettings()
     if (dialog == nullptr)
     {
         dialog = new OutputDialog (output, engine, this);
-        connect (dialog, &OutputDialog::powerChosen, this, [this] (int p) { engine.setPower ((Engine::Power) p); bank.setLargest (Engine::sizeOf ((Engine::Power) p)); });
+        connect (dialog, &OutputDialog::powerChosen, this, [this] (int p) { engine.setPower ((Engine::Power) p); bank.setLargest (Engine::sizeOf ((Engine::Power) p)); bank.setBudget (p == Engine::Share ? 500 : 1000); });
     }
     dialog->show();                                   // pas modale : on peut continuer a jouer
     dialog->raise();
     dialog->activateWindow();
+}
+
+// ------------------------------------------------------------------------------------------------ banques
+void VjWindow::showTabs()
+{
+    if (tabs == nullptr) return;
+    const QSignalBlocker quiet (tabs);
+    while (tabs->count() > bank.count()) tabs->removeTab (tabs->count() - 1);
+    while (tabs->count() < bank.count()) tabs->addTab ({});
+    for (int b = 0; b < bank.count(); ++b)
+    {
+        QString n = bank.nameOf (b);
+        tabs->setTabToolTip (b, n + "\n" + tabs->toolTip());
+        if (n.size() > 16) n = n.left (15) + "…";
+        tabs->setTabText (b, n.replace ("&", "&&"));
+    }
+    tabs->setCurrentIndex (bank.current());
+}
+void VjWindow::renameBank (int b) { if (const QString n = askName (tr ("Rename the bank"), bank.nameOf (b)); ! n.isEmpty()) bank.rename (b, n); }
+void VjWindow::removeBank (int b)
+{
+    if (bank.count() < 2) return;
+    if (! bank.isEmpty (b) && ! ask (tr ("Remove “%1” and its clips? The files stay on the disk.").arg (bank.nameOf (b)), tr ("Remove"))) return;
+    bank.removeBank (b);
+}
+
+// ------------------------------------------------------------------------------------------------ le projet
+QJsonObject VjWindow::state() const
+{
+    QJsonObject fx;
+    for (int l = 0; l < 2; ++l)
+    {
+        QJsonObject one;
+        for (int e = 0; e < Engine::kEffects; ++e) one[kEffectNames[e]] = QJsonObject { { "amount", qRound (effects[l][e].amount * 100) }, { "beat", effects[l][e].beat } };
+        fx[l == 0 ? "A" : "B"] = one;
+    }
+    return { { "banks", bank.toJson() }, { "current", bank.current() }, { "tempo", tempo->value() }, { "blend", kBlendNames[std::max (0, blend->currentIndex())] },
+             { "strobeEvery", 1 << std::max (0, strobeEvery->currentIndex()) }, { "effects", fx } };
+}
+void VjWindow::apply (const QJsonObject& s)           // effets et strobe toujours eteints ; les couches en cours continuent
+{
+    applying = true;
+    pendingId = found = 0;
+    setStrobe (false);
+    for (int l = 0; l < 2; ++l)
+        for (int e = 0; e < Engine::kEffects; ++e)
+        {
+            const QJsonObject o = s["effects"].toObject()[l == 0 ? "A" : "B"].toObject()[kEffectNames[e]].toObject();
+            effects[l][e] = { false, std::clamp (o["amount"].toInt (e == Engine::Negative || e == Engine::Mono ? 100 : 50), 0, 100) / 100.0, o["beat"].toBool() };
+            engine.setEffect (l, (Engine::Effect) e, effects[l][e]);
+        }
+    showEffectsOf (fxLayer->checkedId());
+    int mode = 0;
+    for (int b = 0; b < Engine::kBlends; ++b) if (s["blend"].toString() == kBlendNames[b]) mode = b;
+    blend->setCurrentIndex (mode);
+    const int every = s["strobeEvery"].toInt (1);
+    strobeEvery->setCurrentIndex (every >= 4 ? 2 : every >= 2 ? 1 : 0);
+    if (s.contains ("tempo")) tempo->setValue (s["tempo"].toDouble (120));
+    bank.fromJson (s["banks"].toArray(), s["current"].toInt());
+    applying = false;
+    showPlaying();
+    touch();
+}
+bool VjWindow::isUnsaved() const
+{
+    const auto plain = [] (QJsonObject o)             // changer de banque n'est pas une modification
+    {
+        o.remove ("current");
+        QJsonArray banks;
+        for (const QJsonValue b : o["banks"].toArray())
+        {
+            QJsonObject one = b.toObject();
+            QJsonArray list;
+            for (const QJsonValue v : one["slots"].toArray()) { QJsonObject c = v.toObject(); c.remove ("size"); list.append (c); }      // connue plus tard
+            one["slots"] = list;
+            banks.append (one);
+        }
+        o["banks"] = banks;
+        return o;
+    };
+    return plain (state()) != plain (saved);
+}
+void VjWindow::touch()
+{
+    if (applying || sessionTimer == nullptr || tabs == nullptr) return;
+    showTitle();
+    sessionTimer->start();
+}
+void VjWindow::writeSession()
+{
+    sessionTimer->stop();
+    if (! project::writeSession (state(), folder, isUnsaved())) say (tr ("The session cannot be kept: is the disk full?"), true);
+}
+void VjWindow::showTitle()
+{
+    setWindowTitle ((folder.isEmpty() ? tr ("Untitled") : QFileInfo (folder).completeBaseName()) + "[*] - Fuzzy VJing Player");
+    setWindowModified (isUnsaved());
+}
+bool VjWindow::leave()
+{
+    if (copying != nullptr) { say (tr ("Videos are being copied: wait, or cancel the copy"), true); return false; }
+    if (! isUnsaved() || (folder.isEmpty() && bank.isEmpty())) return true;
+    const int n = choose (tr ("Save “%1” first?").arg (folder.isEmpty() ? tr ("Untitled") : QFileInfo (folder).completeBaseName()), { tr ("Save"), tr ("Don't save"), tr ("Cancel") });
+    return n == 0 ? saveProject() : n == 1;
+}
+void VjWindow::newProject()
+{
+    if (! leave()) return;
+    folder.clear();
+    bank.setSearch ({});
+    apply ({ { "tempo", tempo->value() } });
+    saved = state();
+    showTitle();
+    say (tr ("New project"));
+}
+void VjWindow::openProject (const QString& which)
+{
+    QString f = which.isEmpty() ? askOpen() : which;
+    if (f.isEmpty()) return;
+    f = project::folderOf (f);
+    QJsonObject s;
+    if (const QString error = project::load (f, s); ! error.isEmpty()) return say (tr ("“%1” cannot be opened: %2").arg (QFileInfo (f).fileName(), error), true);
+    if (! leave()) return;
+    folder = f;
+    bank.setSearch (project::nearby (f));
+    apply (s);
+    saved = state();
+    remember (f);
+    showTitle();
+    say (tr ("“%1” is open").arg (QFileInfo (f).completeBaseName()));
+}
+QString VjWindow::placeToSave (const QString& proposed)
+{
+    QString f = askSave (proposed);
+    if (f.isEmpty()) return {};
+    if (! f.endsWith (".fuzzy", Qt::CaseInsensitive)) f += ".fuzzy";
+    f = QDir::cleanPath (f);
+    const QString n = QFileInfo (f).fileName();
+    if (f != folder && QFileInfo::exists (f))
+    {
+        const QString kind = project::kindOf (f);
+        if (kind == "fuzzy-proto") { say (tr ("Not saved: “%1” is a DAW Pulses project. Choose another name.").arg (n), true); return {}; }
+        if (kind != "fuzzy-project" && (QFileInfo (f).isFile() || ! QDir (f).isEmpty())) { say (tr ("Not saved: “%1” already exists and is not a project. Choose another name.").arg (n), true); return {}; }
+        if (kind == "fuzzy-project" && ! ask (tr ("The project “%1” already exists. Replace its videos and banks?").arg (n), tr ("Replace"))) return {};
+    }
+    QSettings().setValue ("projectPlace", QFileInfo (f).absolutePath());
+    return f;
+}
+bool VjWindow::write (const QString& to)
+{
+    const QJsonObject s = state();
+    if (const QString error = project::save (to, s, to != folder); ! error.isEmpty()) { say (tr ("Not saved: %1").arg (error), true); return false; }
+    folder = to;
+    saved = s;
+    bank.setSearch (project::nearby (to));
+    remember (to);
+    showTitle();
+    writeSession();
+    say (tr ("“%1” is saved").arg (QFileInfo (to).completeBaseName()));
+    return true;
+}
+bool VjWindow::saveProject() { return folder.isEmpty() ? saveProjectAs() : copying == nullptr && write (folder); }
+bool VjWindow::saveProjectAs()
+{
+    if (copying != nullptr) return false;
+    const QString f = placeToSave ((folder.isEmpty() ? tr ("My show") : QFileInfo (folder).completeBaseName()) + ".fuzzy");
+    return ! f.isEmpty() && write (f);
+}
+void VjWindow::saveWithVideos()
+{
+    if (copying != nullptr) return;
+    if (output.isOpen()) return say (tr ("Turn the output off first: copying videos slows the computer down"), true);
+    if (bank.isEmpty()) return say (tr ("There is no video to save"), true);
+    const QString f = placeToSave ((folder.isEmpty() ? tr ("My show") : QFileInfo (folder).completeBaseName()) + ".fuzzy");
+    if (f.isEmpty()) return;
+    auto c = std::make_shared<Copying>();
+    copying = c;
+    c->work.from = project::filesOf (state());
+    c->work.folder = f;
+    auto* wait = new QProgressDialog (tr ("Copying the videos into “%1”…").arg (QFileInfo (f).fileName()), tr ("Cancel"), 0, 1000, this);
+    wait->setWindowModality (Qt::WindowModal);
+    wait->setMinimumDuration (400);
+    wait->setAutoReset (false);
+    wait->setAutoClose (false);
+    auto* tick = new QTimer (wait);
+    connect (tick, &QTimer::timeout, this, [this, c, wait, tick, f]
+    {
+        if (wait->wasCanceled()) c->work.stop = true;
+        if (const qint64 all = c->work.total; all > 0 && ! c->finished && ! wait->wasCanceled()) wait->setValue ((int) std::min<qint64> (999, 1000 * c->work.done / all));
+        if (! c->finished) return;
+        tick->stop();
+        wait->hide();
+        wait->deleteLater();
+        const auto moved = c->work.moved;
+        const QString error = c->work.error;
+        copying.reset();
+        if (error == "stopped") return say (tr ("Stopped. The project was not saved, nothing was left behind."));
+        if (! error.isEmpty()) return say (tr ("Not saved: %1").arg (error), true);
+        bank.changePaths (moved);
+        if (! write (f)) return;
+        const int lost = bank.missing();
+        if (lost > 0) say (tr ("Saved, but %1 missing video(s) could not be copied").arg (lost), true);
+        else say (tr ("“%1” is saved with its videos").arg (QFileInfo (f).completeBaseName()));
+    });
+    c->thread = std::thread ([raw = c.get()] { raw->work.run(); raw->finished = true; });
+    tick->start (50);
+}
+void VjWindow::remember (const QString& f)
+{
+    QStringList l = QSettings().value ("recent").toStringList();
+    l.removeAll (f);
+    l.prepend (f);
+    QSettings().setValue ("recent", QStringList (l.mid (0, 10)));
+}
+void VjWindow::fillRecent (QMenu* m)
+{
+    m->clear();
+    for (const QString& f : QSettings().value ("recent").toStringList())
+    {
+        auto* a = m->addAction (QFileInfo (f).completeBaseName());
+        a->setToolTip (f);
+        a->setEnabled (QFile::exists (f + "/project.json"));
+        connect (a, &QAction::triggered, this, [this, f] { openProject (f); });
+    }
+    if (m->isEmpty()) m->addAction (tr ("None yet"))->setEnabled (false);
 }
 
 // ------------------------------------------------------------------------------------------------ dire
@@ -727,7 +1106,7 @@ void VjWindow::showClip()
         info = tr ("%1 × %2").arg (i.width).arg (i.height) + (still ? tr (", picture") : tr (", %1 fps, %2").arg (qRound (i.fps * 100) / 100.0).arg (clock (i.length)))
              + "\n" + i.codec + (i.hardware ? tr (", by the chip") : QString());
     }
-    else if (there) info = s.state == Slot::Loading ? tr ("Loading…") : s.error;
+    else if (there) info = s.state == Slot::Loading || s.state == Slot::Resting ? tr ("Loading…") : s.error;
     else info = tr ("Drop a video on it, or right-click it");
     selInfo->setText (info);
     for (QWidget* w : std::initializer_list<QWidget*> { loop, once, speed }) w->setEnabled (there);
@@ -770,7 +1149,8 @@ void VjWindow::closeEvent (QCloseEvent* e)
 {
     if (output.isOpen() && ! ask (tr ("The output is on: the screen will go dark. Quit?"), tr ("Quit"))) { e->ignore(); return; }
     QSettings().setValue ("window", saveGeometry());
-    bank.save();
+    if (copying != nullptr) { copying->work.stop = true; copying.reset(); }
+    writeSession();                                   // rien n'est perdu : pas de question
     output.close();
     if (dialog != nullptr) dialog->close();
     e->accept();

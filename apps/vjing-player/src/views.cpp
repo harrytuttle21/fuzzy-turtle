@@ -86,7 +86,7 @@ void Pads::paintEvent (QPaintEvent* e)
         p.setPen (s.state == Slot::Empty ? T::dim : T::text);
         const QString text = s.state == Slot::Empty ? tr ("Drop a video") : s.name;
         p.drawText (strip.adjusted (9, 0, -9, -1), Qt::AlignVCenter | Qt::AlignLeft, p.fontMetrics().elidedText (text, Qt::ElideRight, strip.width() - 18));
-        if (wrong || s.state == Slot::Loading)
+        if (wrong || (s.state == Slot::Loading && s.picture.isNull()))
         {
             p.setFont (bold);
             p.setPen (wrong ? vj::panicLine : T::soft);
