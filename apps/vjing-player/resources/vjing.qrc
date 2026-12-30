@@ -1,0 +1,11 @@
+<RCC>
+    <qresource prefix="/">
+        <file>icons/vjing.png</file>
+        <file>icons/vjing_small.png</file>
+        <file>icons/check.png</file>
+        <file alias="shaders/quad.vert.qsb">../shaders/quad.vert.qsb</file>
+        <file alias="shaders/layer.frag.qsb">../shaders/layer.frag.qsb</file>
+        <file alias="shaders/mix.frag.qsb">../shaders/mix.frag.qsb</file>
+        <file alias="shaders/copy.frag.qsb">../shaders/copy.frag.qsb</file>
+    </qresource>
+</RCC>

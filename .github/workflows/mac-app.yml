@@ -1,5 +1,5 @@
-# RC3c : fabrique « Fuzzy DAW Pulses », « Fuzzy Hub » et « Fuzzy Quick Audio Editor » pour les Mac a puce Apple (M1, M2...), prets a l'emploi : rien a installer.
-# GitHub > onglet Actions > « Mac app (Apple Silicon) » > Run workflow ; les trois fichiers sont en bas de la page du resultat.
+# RC3c : fabrique « Fuzzy DAW Pulses », « Fuzzy Hub », « Fuzzy Quick Audio Editor » et « Fuzzy VJing Player » pour les Mac a puce Apple (M1, M2...), prets a l'emploi : rien a installer.
+# GitHub > onglet Actions > « Mac app (Apple Silicon) » > Run workflow ; les quatre fichiers sont en bas de la page du resultat.
 name: Mac app (Apple Silicon)
 on: workflow_dispatch
 permissions:
@@ -137,6 +137,52 @@ jobs:
         with:
           name: window-editor
           path: /tmp/try/editor.png
+          if-no-files-found: ignore
+      - name: The app
+        uses: actions/upload-artifact@v7
+        with:
+          path: out/*.zip
+          archive: false
+  vjing:
+    name: VJing Player
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "26.0"
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Qt
+        run: brew install qtbase cmake
+      - name: Build (a small FFmpeg first)
+        run: |
+          cmake -S apps/vjing-player -B apps/vjing-player/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+          cmake --build apps/vjing-player/build -j3
+      - name: Pack everything into the app
+        run: |
+          APP="apps/vjing-player/build/Fuzzy VJing Player.app"
+          mkdir -p "$APP/Contents/Resources"
+          cp LICENSE "$APP/Contents/Resources/LICENSE"
+          PLUGINS="$("$(brew --prefix qtbase)/bin/qtpaths" --query QT_INSTALL_PLUGINS || true)"
+          [ -d "$PLUGINS/platforms" ] || PLUGINS="$(brew --prefix qtbase)/share/qt/plugins"
+          /usr/bin/python3 apps/daw-pulses/cmake/package_mac.py "$APP" --plugins "$PLUGINS" --lib "$(brew --prefix)/lib"
+          file "$APP"/Contents/MacOS/*
+      - name: Zip
+        run: |
+          mkdir -p out
+          ditto -c -k --keepParent "apps/vjing-player/build/Fuzzy VJing Player.app" "out/Fuzzy-VJing-Player-AppleSilicon-${GITHUB_SHA::7}.zip"
+      - name: Try it without Homebrew (like a Mac with nothing installed)
+        run: |
+          mkdir -p /tmp/try && ditto -x -k out/*.zip /tmp/try
+          sudo mv /opt/homebrew /opt/homebrew_hidden
+          /usr/bin/python3 apps/daw-pulses/cmake/try_mac_app.py "/tmp/try/Fuzzy VJing Player.app" /tmp/try/vjing.png && ok=0 || ok=1
+          sudo mv /opt/homebrew_hidden /opt/homebrew
+          exit $ok
+      - name: Picture of the window
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: window-vjing
+          path: /tmp/try/vjing.png
           if-no-files-found: ignore
       - name: The app
         uses: actions/upload-artifact@v7

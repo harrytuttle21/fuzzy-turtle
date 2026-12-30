@@ -1,0 +1,30 @@
+// Fuzzy VJing Player — le style commun des applis Fuzzy, plus ce que la maquette ajoute. Licence : GPLv3.
+#pragma once
+#include <fuzzy/theme.h>
+
+namespace vj
+{
+inline const QColor colorA (92, 176, 255), colorB (255, 140, 196), panicOn (194, 38, 38), panicOff (92, 26, 32), panicLine (255, 112, 112);
+inline QString style()
+{
+    namespace T = fuzzy::theme;
+    return T::sheet()
+        + QString ("QWidget#bar { background: %1; } QWidget#card { background: %2; border-radius: 8px; } QWidget#segments { background: %1; border-radius: 6px; }"
+                   "QPushButton { font-size: 13px; padding: 0 14px; min-height: 40px; }"
+                   "QPushButton:focus { border: none; padding: 0 14px; }"
+                   "QDialog QPushButton:focus { border: 2px solid %7; padding: 0 12px; min-height: 36px; }"
+                   "QPushButton:checked { background: %3; color: %1; }"
+                   "QPushButton:disabled { background: %2; color: %4; }"
+                   "QPushButton[segment=\"true\"] { background: transparent; } QPushButton[segment=\"true\"]:checked { background: %3; }"
+                   "QPushButton#cutA { background: %5; color: %1; font-weight: 700; } QPushButton#cutB { background: %6; color: %1; font-weight: 700; }"
+                   "QPushButton#panic { background: %8; border: 2px solid %9; color: white; font-weight: 700; min-width: 116px; min-height: 36px; }")
+              .arg (T::css (T::bar), T::css (T::panel), T::css (T::orange), T::css (T::dim), T::css (colorA), T::css (colorB), T::css (T::orangeText), T::css (panicOff), T::css (panicLine))
+        + QString ("QPushButton#panic:checked { background: %1; color: white; }"
+                   "QPushButton#screen { text-align: left; background: %2; border: 2px solid %3; border-radius: 8px; padding: 10px 12px; min-height: 40px; }"
+                   "QPushButton#screen:checked { color: %4; border-color: %5; }"
+                   "QSlider::groove:horizontal { height: 4px; background: #5a5a68; border-radius: 2px; }"
+                   "QSlider::handle:horizontal { width: 18px; height: 18px; margin: -7px 0; border-radius: 9px; background: %5; }"
+                   "QSlider#fader::groove:horizontal { height: 8px; border-radius: 4px; } QSlider#fader::handle:horizontal { width: 22px; height: 32px; margin: -12px 0; border-radius: 5px; }")
+              .arg (T::css (panicOn), T::css (T::panel), T::css (T::button), T::css (T::text), T::css (T::orange));
+}
+}

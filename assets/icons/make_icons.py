@@ -74,6 +74,9 @@ def put_in_apps(out):
     save('audio', 'audio-editor/resources/icons/editor.png', 256)
     icon('audio', 128, True).save(os.path.join(root, 'audio-editor/resources/icons/editor_small.png'), optimize=True)
     Image.open(f'{out}/audio_small.png').convert('RGBA').resize((256, 256), Image.LANCZOS).save(os.path.join(root, 'hub/resources/icons/audio.png'), optimize=True)
+    save('vjing', 'vjing-player/resources/vjing.icns', *mac)
+    save('vjing', 'vjing-player/resources/icons/vjing.png', 256)
+    icon('vjing', 128, True).save(os.path.join(root, 'vjing-player/resources/icons/vjing_small.png'), optimize=True)
     a = 'fuzzy-commander/fuzzycommander/assets/'
     icon('commander', 1024).save(os.path.join(root, a + 'icon_source.png'), optimize=True)
     icon('commander', 1024, True).resize((256, 256), Image.LANCZOS).save(os.path.join(root, a + 'icon_source_small.png'), optimize=True)

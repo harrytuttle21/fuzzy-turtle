@@ -1,0 +1,70 @@
+// Fuzzy VJing Player — le moteur de l'image : deux couches, le crossfader, la sortie. Il a son propre fil et sa propre horloge :
+// un menu ouvert ou une fenetre lente ne fige pas la sortie. Il ne connait aucun bouton (Qt Gui seulement, pas Widgets). Licence : GPLv3.
+#pragma once
+#include "player.h"
+
+#include <QImage>
+#include <QObject>
+#include <functional>
+
+class QOffscreenSurface;
+class QWindow;
+
+class Engine : public QObject
+{
+    Q_OBJECT
+public:
+    enum Power { Share = 0, Standard = 1, Full = 2 };             // 720p a 30, 1080p a 30, 1080p a 60
+    static QSize sizeOf (Power p) { return p == Share ? QSize (1280, 720) : QSize (1920, 1080); }
+    static int rateOf (Power p) { return p == Full ? 60 : 30; }
+
+    explicit Engine (QObject* parent = nullptr);
+    ~Engine() override;
+    void start (Power p);
+    void stop();
+
+    void play (int layer, const video::ClipPtr& clip, bool loop, double speed);   // 0 = A, 1 = B ; part tout de suite
+    void setClipOptions (const QString& path, bool loop, double speed);          // pour les couches qui le jouent
+    bool hasClip (int layer) const;
+    void setFade (double x) { fade = x; }                          // 0 = A, 1 = B
+    void setPanic (bool on) { panic = on; }
+    void setPanicPicture (const QImage& image);                    // vide = noir
+    void setPattern (bool on) { pattern = on; }                    // la mire
+    void setPower (Power p) { power = p; }
+
+    // La fenetre de sortie. Les trois attendent que le fil de l'image ait fini : la fenetre peut ensuite etre changee ou detruite
+    bool attach (QWindow* window);
+    void resized();
+    void detach();
+    bool attached() const { return onScreen; }
+    // Faux quand le systeme cache toute la fenetre : on n'y dessine plus (un Mac ne donne plus de surface), le reste continue
+    void setVisible (bool on) { visible = on; }
+    int refused() const { return refusals; }                       // images que le systeme n'a pas voulu montrer
+    std::atomic<bool> refuseForTest { false };                     // tests : comme un Mac sans surface libre
+
+    QString backend() const { return backendName; }
+signals:
+    void previews (const QImage& a, const QImage& b, const QImage& out);
+    void measured (double fps, bool lateA, bool lateB, bool failedA, bool failedB);
+    void failed (const QString& why);                              // la carte graphique ne repond pas
+    void outputNeedsResize();
+private:
+    struct Gpu;
+    void run();
+    void post (std::function<void()> f);                           // au fil de l'image, et attend
+    std::shared_ptr<video::Player> layer[2];
+    std::vector<std::shared_ptr<video::Player>> old;               // remplaces : ranges quand leur fil a fini
+    mutable std::mutex lock;
+    std::condition_variable wake;
+    std::vector<std::function<void()>> jobs;
+    std::atomic<double> fade { 0 };
+    std::atomic<bool> panic { false }, pattern { false }, quit { false }, onScreen { false }, running { false }, visible { false };
+    std::atomic<int> refusals { 0 };
+    std::atomic<Power> power { Share };
+    QImage picture;
+    int pictureNumber = 0;
+    std::unique_ptr<QOffscreenSurface> fallback;
+    std::unique_ptr<Gpu> gpu;
+    QString backendName;
+    std::thread thread;
+};
