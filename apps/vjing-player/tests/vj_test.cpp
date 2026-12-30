@@ -4,14 +4,18 @@
 #include "views.h"
 #include "vj_window.h"
 
+#include <QAbstractItemView>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QKeyEvent>
+#include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QLabel>
 #include <QMimeData>
+#include <QPainter>
 #include <QProcess>
 #include <QScreen>
 #include <QPushButton>
@@ -21,6 +25,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <cstdio>
+#include <random>
 
 namespace
 {
@@ -124,6 +129,59 @@ int main (int argc, char** argv)
         check (gone.failed() && numberOf (gone.advance (1)) == 7, "fichier disparu : la derniere image connue reste");
     }
 
+    section ("2 bis. Le tempo et la limite des flashs");
+    {
+        beat::Clock c;
+        c.setBpm (120, 0);
+        int starts = 0;
+        double before = -10;
+        for (int f = 0; f < 600; ++f) { const double t = f / 60.0; c.step (t, 1); if (c.started() != before) { before = c.started(); ++starts; } }
+        check (starts == 20, QString ("120 BPM : 20 temps en 10 s (%1)").arg (starts));
+        check (beat::heldBeats (120, 1) == 1 && beat::heldBeats (180, 1) == 2 && beat::heldBeats (240, 1) == 2 && beat::heldBeats (240, 4) == 4, "au-dela de 3 par seconde : un temps sur deux");
+        // Le pire public possible : 400 parties, tempo et Tap au hasard, 30 ou 60 images par seconde
+        std::mt19937 dice (7);
+        const auto pick = [&dice] (double a, double b) { return std::uniform_real_distribution<double> (a, b) (dice); };
+        int worst = 0, flashes = 0;
+        for (int game = 0; game < 400; ++game)
+        {
+            beat::Clock k;
+            k.setBpm (pick (40, 240), 0);
+            const double step = game % 2 ? 1 / 30.0 : 1 / 60.0;
+            const int every = 1 << (game % 3);
+            std::vector<double> at;
+            bool lit = false;
+            double pulse = -10;
+            for (double t = 0; t < 20; t += step)
+            {
+                if (pick (0, 1) < 0.05) k.align (t);
+                if (pick (0, 1) < 0.02) k.setBpm (pick (40, 240), t);
+                k.step (t, every);
+                const bool now = k.flash (t) > 0.5, beatNow = k.started() != pulse;
+                flashes += now && ! lit;
+                if ((now && ! lit) || beatNow) { if (at.empty() || at.back() != t) at.push_back (t); }     // strobe et effets « Beat » ensemble
+                lit = now;
+                pulse = k.started();
+            }
+            for (size_t i = 0; i < at.size(); ++i)
+            {
+                int n = 0;
+                for (size_t j = i; j < at.size() && at[j] < at[i] + 1; ++j) ++n;
+                worst = std::max (worst, n);
+            }
+        }
+        check (worst <= 3 && flashes > 1000, QString ("400 parties au hasard, Tap compris : jamais plus de %1 flashs dans une seconde").arg (worst));
+        beat::Tap tap;
+        std::optional<double> b;
+        for (int i = 0; i < 6; ++i) b = tap.hit (10 + i * 0.5 + (i % 2 ? 0.01 : 0));
+        check (b && std::abs (*b - 120) < 1, "Tap : 120 BPM, meme un peu a cote");
+        check (! tap.hit (30) && ! tap.hit (30.4) && std::abs (*tap.hit (30.8) - 150) < 0.2, "apres une pause : un nouveau tempo");
+        beat::Clock d;
+        d.setBpm (100, 0);
+        const double p = d.beats (7.3);
+        d.setBpm (140, 7.3);
+        check (std::abs (d.beats (7.3) - p) < 1e-9, "changer de tempo ne saute pas dans la mesure");
+    }
+
     section ("3. La fenetre et la vraie image");
     QElapsedTimer t;
     t.start();
@@ -181,6 +239,150 @@ int main (int argc, char** argv)
     w.press (6);
     w.press (9);
     check (w.pads->playing[0] == 3 && w.message->text().contains ("empty") && QApplication::activeModalWidget() == nullptr, "clip illisible, absent ou place vide : dit, rien ne s'ouvre, l'image continue");
+
+    section ("3 bis. Effets et fusion");
+    {
+        const auto color = [&] (const char* name, QColor c) { QImage i (320, 180, QImage::Format_RGB32); i.fill (c); const QString f = tmp.path() + "/" + name; i.save (f); return f; };
+        w.bank.put (13, color ("one.png", QColor (200, 100, 40)));
+        w.bank.put (14, color ("two.png", QColor (60, 120, 180)));
+        until ([&] { return w.bank.at (13).state == Slot::Ready && w.bank.at (14).state == Slot::Ready; });
+        w.targets->button (VjWindow::ToA)->click();
+        w.press (13);
+        w.targets->button (VjWindow::ToB)->click();
+        w.press (14);
+        w.setFade (50);
+        const QColor want[] { QColor (130, 110, 110), QColor (255, 220, 220), QColor (213, 173, 192), QColor (47, 47, 28), QColor (140, 20, 140) };
+        for (int m = 0; m < Engine::kBlends; ++m)
+        {
+            w.blend->setCurrentIndex (m);
+            settle();
+            const QColor c = out (0.5, 0.5);
+            bool ends = true;
+            for (int side : { 0, 100 }) { w.setFade (side); settle(); const QColor z = out (0.5, 0.5); ends = ends && (side ? near (z, 60, 120, 180, 6) : near (z, 200, 100, 40, 6)); }
+            w.setFade (50);
+            check (near (c, want[m].red(), want[m].green(), want[m].blue(), 6) && ends, QString ("fusion %1 : %2 au milieu, chaque couche seule aux deux bouts").arg (w.blend->currentText(), text (c)));
+        }
+        w.blend->setCurrentIndex (0);
+        w.setFade (0);
+        const auto on = [&] (int e, bool yes) { if (w.rows[e].on->isChecked() != yes) w.rows[e].on->click(); };
+        on (Engine::Negative, true);
+        settle();
+        check (near (out (0.5, 0.5), 55, 155, 215, 6) && near (at (w.viewB->image, 0.5, 0.5), 60, 120, 180, 6), "Negative sur A : " + text (out (0.5, 0.5)) + ", B intacte");
+        on (Engine::Negative, false);
+        on (Engine::Mono, true);
+        settle();
+        const QColor grey = out (0.5, 0.5);
+        check (std::abs (grey.red() - 117) < 6 && std::abs (grey.red() - grey.blue()) < 3, "Black and white : " + text (grey));
+        on (Engine::Mono, false);
+        on (Engine::Color, true);
+        settle();
+        const QColor turned = out (0.5, 0.5);
+        check (! near (turned, 200, 100, 40, 30) && std::abs (turned.red() + turned.green() + turned.blue() - 340) < 40, "Color : les teintes tournent, la lumiere reste : " + text (turned));
+        w.rows[Engine::Color].amount->setValue (0);
+        settle();
+        check (near (out (0.5, 0.5), 200, 100, 40, 4), "a 0 : rien ne change");
+        on (Engine::Color, false);
+        on (Engine::Grain, true);
+        settle();
+        const auto spread = [] (const QImage& i) { double a = 0, b = 0; int n = 0; for (int y = 40; y < 140; y += 3) for (int x = 40; x < 400; x += 3) { const double v = i.pixelColor (x, y).green(); a += v; b += v * v; ++n; } a /= n; return std::sqrt (std::max (0.0, b / n - a * a)); };
+        const QImage g1 = w.viewOut->image;
+        settle();
+        check (spread (g1) > 5 && g1 != w.viewOut->image, QString ("Grain : bouge (ecart %1)").arg (spread (g1), 0, 'f', 1));
+        on (Engine::Grain, false);
+        w.targets->button (VjWindow::ToA)->click();
+        w.press (1);
+        settle();
+        const QImage plain = w.viewA->image;
+        w.grab().save (shots + "/vj2_plain.png");
+        on (Engine::Vhs, true);
+        settle();
+        check (w.viewA->image != plain && ! near (at (w.viewA->image, 0.3, 0.2), 0, 0, 0, 20), "VHS : l'image change");
+        w.viewA->image.save (shots + "/vj2_vhs.png");
+        on (Engine::Vhs, false);
+        QImage rich (640, 360, QImage::Format_RGB32);               // une image variee, sinon la symetrie ne prouve rien
+        rich.fill (QColor (20, 20, 60));
+        {
+            QPainter q (&rich);
+            std::mt19937 dice (3);
+            for (int i = 0; i < 70; ++i) { q.setBrush (QColor::fromHsv (int (dice() % 360), 220, 240)); q.setPen (Qt::NoPen); q.drawEllipse (QPoint (int (dice() % 640), int (dice() % 360)), 35, 35); }
+        }
+        rich.save (tmp.path() + "/rich.png");
+        w.bank.put (15, tmp.path() + "/rich.png");
+        until ([&] { return w.bank.at (15).state == Slot::Ready; });
+        w.press (15);
+        settle();
+        check (spread (w.viewA->image) > 30, "image d'essai variee");
+        on (Engine::Kaleidoscope, true);
+        settle();
+        w.viewA->image.save (shots + "/vj2_kaleido.png");
+        int same = 0, all = 0;                                     // six secteurs : l'image tournee de 120 degres est la meme
+        const QImage k = w.viewA->image;
+        for (int i = 0; i < 360; i += 7)
+            for (int rad = 30; rad < 160; rad += 20)
+            {
+                const auto px = [&] (double deg) { const double a = deg * M_PI / 180; return k.pixelColor (320 + int (std::lround (rad * std::cos (a))), 180 + int (std::lround (rad * std::sin (a)))); };
+                const QColor c1 = px (i), c2 = px (i + 120);
+                same += near (c1, c2.red(), c2.green(), c2.blue(), 40);
+                ++all;
+            }
+        check (same > all * 0.8 && spread (k) > 20, QString ("Kaleidoscope : symetrique (%1 points sur %2)").arg (same).arg (all));
+        w.press (13);
+        settle();
+        check (w.rows[Engine::Kaleidoscope].on->isChecked() && w.viewA->image != plain, "un autre clip : l'effet reste sur la couche");
+        w.fxLayer->button (1)->click();
+        check (! w.rows[Engine::Kaleidoscope].on->isChecked(), "les reglages de B sont a part");
+        on (Engine::Negative, true);
+        w.allOff->click();
+        check (! w.rows[Engine::Negative].on->isChecked(), "All off eteint B");
+        w.fxLayer->button (0)->click();
+        check (w.rows[Engine::Kaleidoscope].on->isChecked(), "   pas A");
+        w.grab().save (shots + "/vj2.png");
+        w.allOff->click();
+
+        // Beat : l'effet va et vient au tempo
+        w.tempo->setValue (60);
+        on (Engine::Negative, true);
+        w.rows[Engine::Negative].beat->click();
+        int low = 255, high = 0;
+        for (int i = 0; i < 60; ++i) { wait (40); const int r = out (0.5, 0.5).red(); low = std::min (low, r); high = std::max (high, r); }
+        check (low < 110 && high > 185, QString ("Beat : le negatif bat (rouge de %1 a %2)").arg (low).arg (high));
+        w.allOff->click();
+
+        // Strobe : de vrais eclairs, comptes sur l'image de sortie
+        w.press (0);
+        settle();                                                  // l'image d'avant, claire, compterait pour un eclair
+        const auto count = [&] (int ms)
+        {
+            const auto n = std::make_shared<int> (0);
+            const auto lit = std::make_shared<bool> (false);
+            const auto c = QObject::connect (&w.engine, &Engine::previews, &w, [n, lit] (const QImage&, const QImage&, const QImage& o) { const bool now = at (o, 0.5, 0.5).red() > 120; *n += now && ! *lit; *lit = now; });
+            wait (ms);
+            QObject::disconnect (c);
+            return *n;
+        };
+        check (count (1500) == 0, "strobe eteint : aucun eclair");
+        w.tempo->setValue (120);
+        w.strobe->click();
+        check (w.message->text().contains ("photosensitive") && w.strobeInfo->text() == "2.0 per second", "allume : l'avertissement et la vitesse s'affichent");
+        const int slow = count (4000);
+        check (slow >= 6 && slow <= 9, QString ("120 BPM : %1 eclairs en 4 s").arg (slow));
+        w.tempo->setValue (240);
+        const int fast = count (4000);
+        check (fast >= 6 && fast <= 9 && w.strobeInfo->text().contains ("every 2"), QString ("240 BPM : retenu a %1 en 4 s, et dit").arg (fast));
+        w.setPanic (true);
+        settle();
+        check (count (1500) == 0, "Panic cache aussi le strobe");
+        w.setPanic (false);
+        w.strobe->click();
+        check (count (1500) == 0, "eteint : fini");
+        w.targets->button (VjWindow::Auto)->click();
+        w.removeSlot (13);
+        w.removeSlot (14);
+        w.removeSlot (15);
+        w.targets->button (VjWindow::ToB)->click();
+        w.press (1);
+        w.targets->button (VjWindow::ToA)->click();
+    }
 
     section ("4. Panic");
     w.press (0);
@@ -245,6 +447,38 @@ int main (int argc, char** argv)
     key (Qt::Key_X, first);
     check (w.panic->isChecked() && w.pads->playing[0] == 0, "un clip lance pendant Panic ne coupe pas Panic");
     w.panic->click();
+
+    {
+        // La case du tempo ne prend jamais les touches du jeu
+        w.activateWindow();
+        w.tempo->setFocus();
+        const auto type = [&] (int k, const QString& t, quint32 scan)
+        {
+#if defined(__APPLE__)
+            QKeyEvent e (QEvent::KeyPress, k, {}, 0, scan, 0, t);
+#else
+            QKeyEvent e (QEvent::KeyPress, k, {}, scan, 0, 0, t);
+#endif
+            QApplication::sendEvent (w.tempo, &e);
+        };
+        w.tempo->selectAll();
+        for (const QChar c : QString ("98")) type (Qt::Key_0 + c.digitValue(), c, 200);
+        type (Qt::Key_X, "x", first + 1);
+        check (w.tempo->value() == 98 && w.pads->selected == 1 && ! w.tempo->hasFocus(), "tempo tape au clavier ; une lettre lance son clip et rend la main");
+        w.tempo->setFocus();
+        type (Qt::Key_Escape, {}, 0);
+        check (w.panic->isChecked(), "Echap dans la case : Panic tout de suite");
+        w.setPanic (false);
+        for (int i = 0; i < 5; ++i) { key (Qt::Key_T, 28); wait (400); }
+        check (std::abs (w.tempo->value() - 150) < 12, QString ("touche T : %1 BPM").arg (w.tempo->value()));
+        w.blend->showPopup();
+        wait (200);
+        QKeyEvent e (QEvent::KeyPress, Qt::Key_Escape, {});
+        QApplication::sendEvent (w.blend->view(), &e);
+        check (w.panic->isChecked() && ! w.blend->view()->isVisible(), "Echap avec une liste ouverte : Panic, et la liste se ferme");
+        w.setPanic (false);
+        w.press (0);
+    }
 
     section ("6. La sortie");
     check (w.output.choices().size() == 1 && w.output.chosen() == Output::kWindow, "un seul ecran : « In a window »");
@@ -392,8 +626,8 @@ int main (int argc, char** argv)
     check (w.bank.at (10).name == "ramp_h264" && w.bank.at (3).state == Slot::Empty && w.pads->playing[0] == 10, "clip deplace pendant qu'il joue : son repere suit");
     chosen = { clip ("still.png") };
     w.select (3);
-    w.replace->click();
-    check (until ([&] { return w.bank.at (3).state == Slot::Ready; }) && w.bank.at (3).name == "still", "Choose… remplit la place choisie");
+    w.chooseVideo (3);
+    check (until ([&] { return w.bank.at (3).state == Slot::Ready; }) && w.bank.at (3).name == "still", "choisir un fichier remplit la place voulue");
     QStringList many;
     for (int i = 0; i < 20; ++i) many << clip ("still.png");
     w.openFiles (many);
@@ -408,7 +642,7 @@ int main (int argc, char** argv)
     for (int i = 0; i < 200; ++i) { w.press (i % 5); if (i % 20 == 0) wait (5); }
     settle();
     check (w.engine.hasClip (0), "200 clips lances a toute vitesse");
-    for (const QSize z : { QSize (980, 680), QSize (1440, 836), QSize (1900, 1000) })
+    for (const QSize z : { QSize (1080, 720), QSize (1440, 836), QSize (1900, 1000) })
     {
         w.resize (z);
         wait (120);
@@ -416,6 +650,9 @@ int main (int argc, char** argv)
         check (w.size() == z && w.pads->mapTo (&w, QPoint (w.pads->width(), 0)).x() < w.selName->mapTo (&w, QPoint()).x(), QString ("fenetre %1 x %2").arg (z.width()).arg (z.height()));
     }
     answer = true;
+    w.rows[0].on->click();
+    w.setStrobe (true);
+    const double lastTempo = w.tempo->value();
     w.close();
     t.restart();
     window.reset();
@@ -423,6 +660,9 @@ int main (int argc, char** argv)
     {
         VjWindow again;
         check (again.bank.at (10).name == "ramp_h264" && again.bank.at (10).speed == 150 && ! again.bank.at (10).loop && again.bank.at (6).name == "where", "relancee : les 16 places sont retrouvees, meme le fichier absent");
+        bool quiet = ! again.strobe->isChecked() && again.blend->currentIndex() == 0;
+        for (const auto& e : again.rows) quiet = quiet && ! e.on->isChecked();
+        check (quiet && again.tempo->value() == lastTempo, "   effets et strobe eteints, tempo garde");
         wait (30);                                              // fermee pendant le chargement
     }
     std::printf ("\n%s (%d controles)\n", failures ? QString ("%1 ECHEC(S)").arg (failures).toUtf8().constData() : "Tous les tests OK", checks);

@@ -4,16 +4,19 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 
 *Mélanger des vidéos en direct : 16 clips, deux couches, un crossfader, une sortie plein écran sur un second écran.*
 
-**Status / État:** 0.1.2, VJ1b, first version, to be tried on stage hardware (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Première version, à essayer sur de vraies machines.*
+**Status / État:** 0.2.0, VJ2: effects and tempo, to be tried on stage hardware (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Effets et tempo, à essayer sur de vraies machines.*
 
 - Reads H.264, HEVC, ProRes, HAP, DXV, MJPEG, VP8, VP9, MPEG-2, MPEG-4, GIF, PNG, JPEG. Sound is not played. / *Le son n'est pas joué.*
 - The first pictures of every clip wait in memory: a clip starts at once. / *Les premières images de chaque clip attendent en mémoire : le départ est immédiat.*
 - The output has its own thread: an open menu does not freeze it. / *La sortie a son propre fil : un menu ouvert ne la fige pas.*
+- Six effects per layer: color, negative, black and white, grain, VHS, kaleidoscope; each can jump on the beat. All off at launch. / *Six effets par couche, chacun peut suivre le tempo. Tous éteints au lancement.*
+- Five blend modes: mix, add, screen, multiply, difference. Tempo typed or tapped. / *Cinq modes de fusion. Tempo tapé au clavier ou au Tap.*
+- Strobe on the beat, over the whole output. **Flashes can trigger seizures in photosensitive people: warn the audience.** The strobe and the "Beat" effects start at most 3 times per second, together; a clip that flashes by itself is not limited. / *Strobe en mesure sur toute la sortie. **Les flashs peuvent déclencher des crises chez les personnes photosensibles : prévenir le public.** Le strobe et les effets « Beat » partent ensemble, 3 fois par seconde au plus ; un clip qui clignote tout seul n'est pas limité.*
 - Panic (`Esc`): black, or a picture of yours. / *Panic (`Échap`) : noir, ou une image à toi.*
 - Projector unplugged: the app goes on, and the output comes back with the cable. / *Projecteur débranché : l'appli continue, et la sortie revient avec le câble.*
 - Power: 720p at 30 fps next to DAW Pulses, 1080p at 30, or 1080p at 60.
 
-Coming / *À venir* : effects, blend modes, tempo and strobe (VJ2); projects, banks, HAP conversion, MIDI (VJ3); Maschine (VJ4); webcam, Ableton Link (VJ5).
+Coming / *À venir* : projects, banks, HAP conversion, MIDI (VJ3); Maschine (VJ4); webcam, Ableton Link (VJ5).
 
 ## Build / Compiler
 
@@ -32,7 +35,7 @@ Ready-made app for Apple Silicon: GitHub > Actions > **Mac app (Apple Silicon)**
 
 ## Keys / Touches
 
-`1234 / AZER / QSDF / WXCV` play the 16 clips (QWERTY: Keyboard menu) · `←` `→` crossfader · `Esc` panic, and back · Cmd+Return output on or off · Shift+Cmd+O output settings · Cmd+O add videos
+`1234 / AZER / QSDF / WXCV` play the 16 clips (QWERTY: Keyboard menu) · `←` `→` crossfader · `T` tap the tempo · `Esc` panic, and back · Cmd+Return output on or off · Shift+Cmd+O output settings · Cmd+O add videos
 
 ## Licences
 

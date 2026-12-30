@@ -29,7 +29,7 @@ Instead of one huge, complex application, Fuzzy Turtle is a family of small apps
 | **Fuzzy Deck Connect** | SSH / SFTP / FTP / VNC / RDP connection manager with encrypted vault — [`apps/fuzzy-deck-connect`](apps/fuzzy-deck-connect) | v1.7.1 (Swift / SwiftUI, macOS) |
 | **Fuzzy Hub** | Dashboard: launches the apps, opens the recent projects — [`apps/hub`](apps/hub) | v0.2.2 (C++ / Qt 6, macOS and Linux) |
 | **Fuzzy Quick Audio Editor** | Open, cut, fade, normalize and export a sound in a few gestures; effects, plugins and stems later — [`apps/audio-editor`](apps/audio-editor) | v0.3.0 (C++ / Qt 6 / JUCE, macOS and Linux) |
-| **Fuzzy VJing Player** | Live video mixing, cameras, BPM-synced effects, MIDI & Maschine control, DMX | In development (0.1.2) |
+| **Fuzzy VJing Player** | Live video mixing, cameras, BPM-synced effects, MIDI & Maschine control, DMX | In development (0.2.0) |
 | **Fuzzy Quick Video Editor** | Multitrack video editing, light GPU effects, transitions, LUTs, subtitles | Specified |
 
 ## Platforms

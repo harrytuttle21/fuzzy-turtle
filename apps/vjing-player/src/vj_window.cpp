@@ -9,10 +9,13 @@
 #include <QActionGroup>
 #include <QButtonGroup>
 #include <QCloseEvent>
+#include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QIcon>
 #include <QKeyEvent>
+#include <QAbstractItemView>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
@@ -59,7 +62,7 @@ static QString clock (double s)
 VjWindow::VjWindow() : output (engine, this)
 {
     setWindowTitle ("Fuzzy VJing Player");
-    setMinimumSize (980, 680);
+    setMinimumSize (1080, 720);
     ask = [this] (const QString& text, const QString& yes)
     {
         QMessageBox m (QMessageBox::Question, windowTitle(), text, QMessageBox::Cancel, this);
@@ -103,7 +106,17 @@ VjWindow::VjWindow() : output (engine, this)
     messageTimer->setSingleShot (true);
     connect (messageTimer, &QTimer::timeout, message, &QLabel::clear);
 
-    connect (&engine, &Engine::previews, this, [this] (const QImage& a, const QImage& b, const QImage& o) { viewA->show (a); viewB->show (b); viewOut->show (o); });
+    connect (&engine, &Engine::previews, this, [this] (const QImage& a, const QImage& b, const QImage& o) 
+    {
+        viewA->show (a);
+        viewB->show (b);
+        viewOut->show (o);
+        if (const bool lit = engine.pulse() > 0.35; lit != litBeat || beatLight->styleSheet().isEmpty())
+        {
+            litBeat = lit;
+            beatLight->setStyleSheet (QString ("background: %1; border-radius: 7px;").arg (T::css (lit ? T::orange : T::button)));
+        }
+    });
     connect (&engine, &Engine::measured, this, [this] (double f, bool lateA, bool lateB, bool failedA, bool failedB)
     {
         fps->setText (tr ("%1 fps").arg (qRound (f)));
@@ -180,9 +193,28 @@ QWidget* VjWindow::buildTop()
     auto* logo = new QLabel;
     logo->setPixmap (QIcon (":/icons/vjing_small.png").pixmap (36, 36));
     row->addWidget (logo);
-    auto* add = button (tr ("Add videos…"));
-    connect (add, &QPushButton::clicked, this, [this] { openFiles (chooseFiles (true)); });
-    row->addWidget (add);
+    // Le tempo : le point s'allume sur le temps
+    beatLight = new QLabel;
+    beatLight->setFixedSize (14, 14);
+    row->addWidget (beatLight);
+    tempo = new QDoubleSpinBox;
+    tempo->setRange (beat::kSlowest, beat::kFastest);
+    tempo->setDecimals (1);
+    tempo->setLocale (QLocale::c());
+    tempo->setButtonSymbols (QAbstractSpinBox::NoButtons);
+    tempo->setFixedSize (84, 40);
+    tempo->setFocusPolicy (Qt::ClickFocus);
+    tempo->setAccessibleName (tr ("Tempo"));
+    tempo->setValue (std::clamp (QSettings().value ("tempo", 120.0).toDouble(), beat::kSlowest, beat::kFastest));
+    tempo->installEventFilter (this);
+    engine.setTempo (tempo->value());
+    connect (tempo, &QDoubleSpinBox::valueChanged, this, [this] (double v) { engine.setTempo (v); QSettings().setValue ("tempo", v); showStrobe(); });
+    row->addWidget (tempo);
+    row->addWidget (label (soft(), "BPM"));
+    tap = button (tr ("Tap"));
+    tap->setToolTip (tr ("Tap on the beat, three times or more (key T). One tap puts the beat back in place."));
+    connect (tap, &QPushButton::pressed, this, &VjWindow::tapTempo);
+    row->addWidget (tap);
     row->addStretch (1);
     for (QLabel** l : { &fps, &cpu, &ram }) { *l = label (soft()); row->addWidget (*l); }
     fps->setText ("0 fps");
@@ -259,6 +291,34 @@ QWidget* VjWindow::buildFader()
     row->addWidget (cutA);
     row->addWidget (fader, 1);
     row->addWidget (cutB);
+
+    const auto list = [this] (std::initializer_list<QString> items, const QString& name)
+    {
+        auto* c = new QComboBox;
+        for (const QString& i : items) c->addItem (i);
+        c->setFocusPolicy (Qt::NoFocus);
+        c->setMinimumHeight (40);
+        c->setSizeAdjustPolicy (QComboBox::AdjustToContents);
+        c->setAccessibleName (name);
+        c->view()->installEventFilter (this);         // Echap = Panic, meme liste ouverte
+        return c;
+    };
+    row->addWidget (label (soft(), tr ("Blend")));
+    blend = list ({ tr ("Mix"), tr ("Add"), tr ("Screen"), tr ("Multiply"), tr ("Difference") }, tr ("Blend"));
+    blend->setToolTip (tr ("How A and B combine: strongest with the crossfader in the middle"));
+    connect (blend, &QComboBox::currentIndexChanged, this, [this] (int i) { engine.setBlend ((Engine::Blend) i); });
+    row->addWidget (blend);
+    strobe = button (tr ("Strobe"), true);
+    strobe->setToolTip (tr ("White flashes over the whole output, on the beat, never more than 3 per second.\nWarn the audience: flashes can trigger seizures in photosensitive people."));
+    connect (strobe, &QPushButton::clicked, this, &VjWindow::setStrobe);
+    row->addWidget (strobe);
+    strobeEvery = list ({ tr ("Every beat"), tr ("Every 2 beats"), tr ("Every bar") }, tr ("Strobe rate"));
+    connect (strobeEvery, &QComboBox::currentIndexChanged, this, [this] { showStrobe(); });
+    row->addWidget (strobeEvery);
+    strobeInfo = label (soft (12));
+    strobeInfo->setFixedWidth (92);
+    row->addWidget (strobeInfo);
+    showStrobe();
     return w;
 }
 QWidget* VjWindow::buildClips()
@@ -270,6 +330,9 @@ QWidget* VjWindow::buildClips()
     auto* row = new QHBoxLayout;
     row->setSpacing (8);
     row->addWidget (label ("font-size: 16px; font-weight: 700;", tr ("Clips")));
+    auto* add = button (tr ("Add videos…"));
+    connect (add, &QPushButton::clicked, this, [this] { openFiles (chooseFiles (true)); });
+    row->addWidget (add);
     row->addStretch (1);
     row->addWidget (label (soft(), tr ("A clip goes to")));
     auto* band = box ("segments");
@@ -298,32 +361,31 @@ QWidget* VjWindow::buildClips()
 QWidget* VjWindow::buildClip()
 {
     auto* w = box ("card");
-    w->setFixedWidth (310);
+    w->setFixedWidth (400);
     auto* col = new QVBoxLayout (w);
-    col->setContentsMargins (16, 12, 16, 12);
-    col->setSpacing (8);
+    col->setContentsMargins (16, 10, 16, 10);
+    col->setSpacing (6);
     selName = label ("font-size: 16px; font-weight: 700;");
     selInfo = label (soft());
     selInfo->setWordWrap (true);
-    selInfo->setMinimumHeight (36);
+    selInfo->setMinimumHeight (34);
     selInfo->setAlignment (Qt::AlignTop);
-    col->addWidget (selName);
-    col->addWidget (selInfo);
-    const auto two = [col] (QPushButton* a, QPushButton* b)
-    {
-        auto* r = new QHBoxLayout;
-        r->setSpacing (8);
-        r->addWidget (a, 1);
-        r->addWidget (b, 1);
-        col->addLayout (r);
-    };
+    auto* head = new QHBoxLayout;
+    head->setSpacing (8);
+    auto* words = new QVBoxLayout;
+    words->setSpacing (2);
+    words->addWidget (selName);
+    words->addWidget (selInfo);
+    head->addLayout (words, 1);
+    col->addLayout (head);
     loop = button (tr ("Loop"), true);
     once = button (tr ("Once"), true);
     once->setToolTip (tr ("Plays once, then keeps its last picture"));
     auto* mode = new QButtonGroup (this);
     mode->addButton (loop);
     mode->addButton (once);
-    two (loop, once);
+    head->addWidget (loop);
+    head->addWidget (once);
     const auto apply = [this]
     {
         const Slot& s = bank.at (selected);
@@ -352,19 +414,56 @@ QWidget* VjWindow::buildClip()
         bank.setSpeed (selected, v);
         apply();
     });
-    replace = button (tr ("Choose…"));
-    removeButton = button (tr ("Remove"));
-    two (replace, removeButton);
-    connect (replace, &QPushButton::clicked, this, [this]
+    auto* rule = new QWidget;
+    rule->setFixedHeight (1);
+    rule->setStyleSheet (QString ("background: %1;").arg (T::css (T::buttonOver)));
+    col->addWidget (rule);
+    auto* line = new QHBoxLayout;
+    line->setSpacing (8);
+    line->addWidget (label ("font-size: 15px; font-weight: 700;", tr ("Effects on layer")), 1);
+    fxLayer = new QButtonGroup (this);
+    for (const char* n : { "A", "B" })
     {
-        const int i = selected;
-        if (const auto l = chooseFiles (false); ! l.isEmpty()) { bank.put (i, l.front(), bank.at (i).loop, bank.at (i).speed); bank.save(); }
-    });
-    connect (removeButton, &QPushButton::clicked, this, [this] { removeSlot (selected); });
+        auto* b = button (n, true);
+        b->setObjectName (QString ("fx") + n);
+        fxLayer->addButton (b, n[0] - 'A');
+        line->addWidget (b);
+    }
+    allOff = button (tr ("All off"));
+    allOff->setObjectName ("small");
+    line->addWidget (allOff);
+    col->addLayout (line);
+    connect (fxLayer, &QButtonGroup::idClicked, this, &VjWindow::showEffectsOf);
+    connect (allOff, &QPushButton::clicked, this, [this] { effectsOff (fxLayer->checkedId()); });
+    const QString names[Engine::kEffects] { tr ("Color"), tr ("Negative"), tr ("Black and white"), tr ("Grain"), tr ("VHS"), tr ("Kaleidoscope") };
+    for (int e = 0; e < Engine::kEffects; ++e)
+    {
+        for (auto& l : effects) l[e].amount = e == Engine::Negative || e == Engine::Mono ? 1 : 0.5;     // ces deux-la n'ont de sens qu'entiers
+        EffectRow& one = rows[e];
+        auto* across = new QHBoxLayout;
+        across->setSpacing (10);
+        one.on = button (names[e], true);
+        one.on->setObjectName ("effect");
+        one.amount = new QSlider (Qt::Horizontal);
+        one.amount->setRange (0, 100);
+        one.amount->setMinimumHeight (24);
+        one.amount->setFocusPolicy (Qt::NoFocus);
+        one.amount->setAccessibleName (names[e]);
+        one.beat = button (tr ("Beat"), true);
+        one.beat->setObjectName ("beat");
+        one.beat->setToolTip (tr ("The effect jumps on the beat, then fades"));
+        one.beat->setAccessibleName (tr ("%1 on the beat").arg (names[e]));
+        across->addWidget (one.on);
+        across->addWidget (one.amount, 1);
+        across->addWidget (one.beat);
+        col->addLayout (across);
+        connect (one.on, &QPushButton::clicked, this, [this, e] { sendEffect (e); });
+        connect (one.amount, &QSlider::valueChanged, this, [this, e] { sendEffect (e); });
+        connect (one.beat, &QPushButton::clicked, this, [this, e] { sendEffect (e); });
+    }
     col->addStretch (1);
-    auto* keys = label (soft());
-    keys->setText (tr ("<b>Letters</b> play a clip<br><b>← →</b> move the crossfader<br><b>Esc</b> panic, and back"));
-    col->addWidget (keys);
+    fxLayer->button (0)->setChecked (true);
+    showEffectsOf (0);
     return w;
 }
 void VjWindow::buildMenus()
@@ -403,6 +502,13 @@ void VjWindow::buildMenus()
         a->setChecked (qwerty == (QSettings().value ("keys").toString() == "QWERTY"));
     }
     auto* help = menuBar()->addMenu (tr ("Help"));
+    add (help, tr ("Keys"), {}, [this]
+    {
+        auto* m = new QMessageBox (QMessageBox::NoIcon, tr ("Keys"), tr ("<b>Four rows of four keys</b>: play a clip<br><b>← →</b>: crossfader<br><b>T</b>: tap the tempo<br><b>Esc</b>: panic, and back<br><b>Cmd + Return</b>: output on or off"), QMessageBox::Ok, this);
+        m->setAttribute (Qt::WA_DeleteOnClose);
+        m->setModal (false);
+        m->show();
+    });
     add (help, tr ("About Fuzzy VJing Player"), {}, [this]
     {
         QMessageBox m (QMessageBox::NoIcon, tr ("About"), tr ("<b>Fuzzy VJing Player %1</b> (%2, %3)<br><br>Fuzzy Turtle Software<br>fuzzyturtlesoftware@gmail.com<br><br>"
@@ -421,12 +527,13 @@ int VjWindow::layerFor (Target t) const
 void VjWindow::press (int i)
 {
     if (i < 0 || i >= Bank::kSlots) return;
+    tempo->clearFocus();
     select (i);
     const Slot& s = bank.at (i);
     if (s.state != Slot::Ready)
     {
         // Jamais de fenetre qui s'ouvre toute seule pendant le jeu : on le dit seulement
-        say (s.state == Slot::Empty ? tr ("This place is empty: drop a video on it, or use Choose…") : s.state == Slot::Loading ? tr ("%1 is still loading").arg (s.name) : tr ("%1: %2").arg (s.name, s.error), s.state != Slot::Empty);
+        say (s.state == Slot::Empty ? tr ("This place is empty: drop a video on it, or right-click it") : s.state == Slot::Loading ? tr ("%1 is still loading").arg (s.name) : tr ("%1: %2").arg (s.name, s.error), s.state != Slot::Empty);
         return;
     }
     const int l = layerFor ((Target) targets->checkedId());
@@ -451,6 +558,77 @@ void VjWindow::toggleOutput()
     else if (QString error; ! output.open (error)) say (error, true);
     showOutput();
 }
+void VjWindow::tapTempo()
+{
+    if (const auto bpm = engine.tap())
+    {
+        const QSignalBlocker quiet (tempo);           // le moteur a deja ce tempo, et son temps bien place
+        tempo->setValue (*bpm);
+        QSettings().setValue ("tempo", *bpm);
+        showStrobe();
+    }
+}
+void VjWindow::setStrobe (bool on)
+{
+    strobe->setChecked (on);
+    showStrobe();
+    if (on && ! warnedStrobe) say (tr ("Strobe: warn the audience, flashes can trigger seizures in photosensitive people"), true);
+    warnedStrobe |= on;
+}
+void VjWindow::showStrobe()
+{
+    if (strobeEvery == nullptr) return;
+    const int every = 1 << std::max (0, strobeEvery->currentIndex()), held = beat::heldBeats (tempo->value(), every);
+    engine.setStrobe (strobe->isChecked(), every);
+    const QString rate = QString::number (tempo->value() / 60 / held, 'f', 1);
+    strobeInfo->setText (held != every ? tr ("Too fast: every %1 beats, %2 / s").arg (held).arg (rate) : tr ("%1 per second").arg (rate));
+    strobeInfo->setWordWrap (true);
+}
+void VjWindow::showEffectsOf (int l)
+{
+    fxLayer->button (l)->setChecked (true);
+    for (int e = 0; e < Engine::kEffects; ++e)
+    {
+        const QSignalBlocker quiet (rows[e].amount);
+        rows[e].on->setChecked (effects[l][e].on);
+        rows[e].amount->setValue (qRound (effects[l][e].amount * 100));
+        rows[e].beat->setChecked (effects[l][e].beat);
+    }
+}
+void VjWindow::sendEffect (int e)
+{
+    const int l = fxLayer->checkedId();
+    effects[l][e] = { rows[e].on->isChecked(), rows[e].amount->value() / 100.0, rows[e].beat->isChecked() };
+    engine.setEffect (l, (Engine::Effect) e, effects[l][e]);
+}
+void VjWindow::effectsOff (int l)
+{
+    for (int e = 0; e < Engine::kEffects; ++e) { effects[l][e].on = false; engine.setEffect (l, (Engine::Effect) e, effects[l][e]); }
+    showEffectsOf (fxLayer->checkedId());
+}
+bool VjWindow::eventFilter (QObject* o, QEvent* e)
+{
+    if (e->type() == QEvent::KeyPress)
+    {
+        auto* k = static_cast<QKeyEvent*> (e);
+        if (o == tempo)
+        {
+            // Seuls les chiffres restent dans la case : une lettre lance son clip, Echap reste Panic
+            const QString t = k->text();
+            const bool digit = ! t.isEmpty() && (t[0].isDigit() || t[0] == '.' || t[0] == ',');
+            const bool edit = QList<int> { Qt::Key_Backspace, Qt::Key_Delete, Qt::Key_Left, Qt::Key_Right, Qt::Key_Up, Qt::Key_Down, Qt::Key_Home, Qt::Key_End, Qt::Key_Shift }.contains (k->key());
+            const bool command = k->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier);
+            if (digit || edit || command) return false;
+            tempo->interpretText();
+            tempo->clearFocus();
+            if (k->key() != Qt::Key_Return && k->key() != Qt::Key_Enter && k->key() != Qt::Key_Tab) keyPressEvent (k);
+            return true;
+        }
+        for (QComboBox* c : { blend, strobeEvery })
+            if (c != nullptr && o == c->view() && k->key() == Qt::Key_Escape) { c->hidePopup(); keyPressEvent (k); return true; }
+    }
+    return QMainWindow::eventFilter (o, e);
+}
 int VjWindow::slotOfKey (const QKeyEvent* e)
 {
     // D'apres la place de la touche, pas la lettre : bon en AZERTY comme en QWERTY, avec ou sans verrouillage des majuscules
@@ -472,6 +650,7 @@ void VjWindow::keyPressEvent (QKeyEvent* e)
     const bool plain = ! (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
     if (plain && e->key() == Qt::Key_Left) return setFade (fader->value() - 5);
     if (plain && e->key() == Qt::Key_Right) return setFade (fader->value() + 5);
+    if (plain && e->key() == Qt::Key_T) { if (! e->isAutoRepeat()) tapTempo(); return; }
     if (const int i = slotOfKey (e); i >= 0) { if (! e->isAutoRepeat()) press (i); return; }
     QMainWindow::keyPressEvent (e);
 }
@@ -487,6 +666,13 @@ void VjWindow::openFiles (const QStringList& files, int from)
     if (wanted == 0) say (tr ("No video there"), true);
     else if (n < wanted) say (tr ("%1 added. The 16 places are full.").arg (n), true);
     else say (n == 1 ? tr ("1 video added") : tr ("%1 videos added").arg (n));
+}
+void VjWindow::chooseVideo (int i)
+{
+    const auto l = chooseFiles (false);
+    if (l.isEmpty()) return;
+    bank.put (i, l.front(), bank.at (i).loop, bank.at (i).speed);
+    bank.save();
 }
 void VjWindow::removeSlot (int i)
 {
@@ -508,7 +694,7 @@ void VjWindow::slotMenu (int i, QPoint at)
 {
     select (i);
     QMenu m (this);
-    connect (m.addAction (bank.at (i).state == Slot::Empty ? tr ("Choose a video…") : tr ("Replace…")), &QAction::triggered, replace, &QPushButton::click);
+    connect (m.addAction (bank.at (i).state == Slot::Empty ? tr ("Choose a video…") : tr ("Replace…")), &QAction::triggered, this, [this, i] { chooseVideo (i); });
     auto* r = m.addAction (tr ("Remove"));
     r->setEnabled (bank.at (i).state != Slot::Empty);
     connect (r, &QAction::triggered, this, [this, i] { removeSlot (i); });
@@ -532,20 +718,19 @@ void VjWindow::showClip()
     if (selected < 0) return;
     const Slot& s = bank.at (selected);
     const bool there = s.state != Slot::Empty;
-    selName->setText (there ? selName->fontMetrics().elidedText (s.name, Qt::ElideRight, 270) : tr ("Empty place"));
+    selName->setText (there ? selName->fontMetrics().elidedText (s.name, Qt::ElideRight, 215) : tr ("Empty place"));
     QString info;
     if (s.clip)
     {
         const auto& i = s.clip->info;
         const bool still = s.clip->complete && s.clip->first.size() == 1;
         info = tr ("%1 × %2").arg (i.width).arg (i.height) + (still ? tr (", picture") : tr (", %1 fps, %2").arg (qRound (i.fps * 100) / 100.0).arg (clock (i.length)))
-             + "\n" + i.codec + (i.hardware ? tr (", decoded by the chip") : QString());
+             + "\n" + i.codec + (i.hardware ? tr (", by the chip") : QString());
     }
     else if (there) info = s.state == Slot::Loading ? tr ("Loading…") : s.error;
-    else info = tr ("Drop a video here");
+    else info = tr ("Drop a video on it, or right-click it");
     selInfo->setText (info);
-    for (QWidget* w : std::initializer_list<QWidget*> { loop, once, speed, removeButton }) w->setEnabled (there);
-    replace->setText (there ? tr ("Replace…") : tr ("Choose…"));
+    for (QWidget* w : std::initializer_list<QWidget*> { loop, once, speed }) w->setEnabled (there);
     (s.loop ? loop : once)->setChecked (true);
     const QSignalBlocker quiet (speed);
     speed->setValue (s.speed);

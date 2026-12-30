@@ -1,6 +1,7 @@
 // Fuzzy VJing Player — le moteur de l'image : deux couches, le crossfader, la sortie. Il a son propre fil et sa propre horloge :
 // un menu ouvert ou une fenetre lente ne fige pas la sortie. Il ne connait aucun bouton (Qt Gui seulement, pas Widgets). Licence : GPLv3.
 #pragma once
+#include "beat.h"
 #include "player.h"
 
 #include <QImage>
@@ -18,6 +19,10 @@ public:
     static QSize sizeOf (Power p) { return p == Share ? QSize (1280, 720) : QSize (1920, 1080); }
     static int rateOf (Power p) { return p == Full ? 60 : 30; }
 
+    enum Effect { Color, Negative, Mono, Grain, Vhs, Kaleidoscope, kEffects };
+    enum Blend { Mix, Add, Screen, Multiply, Difference, kBlends };
+    struct EffectState { bool on = false; double amount = 0.5; bool beat = false; };
+
     explicit Engine (QObject* parent = nullptr);
     ~Engine() override;
     void start (Power p);
@@ -28,6 +33,12 @@ public:
     bool hasClip (int layer) const;
     void setFade (double x) { fade = x; }                          // 0 = A, 1 = B
     void setPanic (bool on) { panic = on; }
+    void setEffect (int layer, Effect e, EffectState s);           // reste sur la couche quand le clip change
+    void setBlend (Blend b) { blend = b; }
+    void setTempo (double bpm);
+    std::optional<double> tap();                                   // un temps tombe maintenant ; rend le tempo des le troisieme coup
+    void setStrobe (bool on, int every) { strobeEvery = every; strobe = on; }      // un flash tous les « every » temps, sur toute la sortie
+    double pulse() const { return pulseNow; }                      // 1 sur le temps, puis redescend
     void setPanicPicture (const QImage& image);                    // vide = noir
     void setPattern (bool on) { pattern = on; }                    // la mire
     void setPower (Power p) { power = p; }
@@ -65,6 +76,13 @@ private:
     std::atomic<bool> panic { false }, pattern { false }, quit { false }, onScreen { false }, running { false }, visible { false };
     std::atomic<int> refusals { 0 }, onScreenFrames { 0 }, screenWidth { 0 }, screenHeight { 0 };
     std::atomic<Power> power { Share };
+    std::atomic<Blend> blend { Mix };
+    std::atomic<bool> strobe { false };
+    std::atomic<int> strobeEvery { 1 };
+    std::atomic<double> pulseNow { 0 };
+    EffectState effects[2][kEffects];
+    beat::Clock clock;
+    beat::Tap taps;
     QImage picture;
     int pictureNumber = 0;
     std::unique_ptr<QOffscreenSurface> fallback;

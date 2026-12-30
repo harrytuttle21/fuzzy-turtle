@@ -20,11 +20,16 @@ inline QString style()
                    "QPushButton#panic { background: %8; border: 2px solid %9; color: white; font-weight: 700; min-width: 116px; min-height: 36px; }")
               .arg (T::css (T::bar), T::css (T::panel), T::css (T::orange), T::css (T::dim), T::css (colorA), T::css (colorB), T::css (T::orangeText), T::css (panicOff), T::css (panicLine))
         + QString ("QPushButton#panic:checked { background: %1; color: white; }"
+                   "QPushButton#fxA, QPushButton#fxB { min-height: 32px; min-width: 20px; font-weight: 700; } QPushButton#fxA:checked { background: %6; } QPushButton#fxB:checked { background: %7; }"
+                   "QPushButton#small { min-height: 32px; } QPushButton#effect { min-height: 30px; min-width: 126px; max-width: 126px; padding: 0; } QPushButton#beat { min-height: 30px; min-width: 56px; max-width: 56px; padding: 0; font-size: 12px; }"
+                   "QPushButton#beat:checked { background: %4; }"
+                   "QComboBox::drop-down { border: none; width: 24px; }"
+                   "QDoubleSpinBox { background: %2; border: 1px solid #5a5a68; border-radius: 6px; padding: 0 8px; font-size: 18px; font-weight: 700; } QDoubleSpinBox:focus { border: 2px solid %5; padding: 0 7px; }"
                    "QPushButton#screen { text-align: left; background: %2; border: 2px solid %3; border-radius: 8px; padding: 10px 12px; min-height: 40px; }"
                    "QPushButton#screen:checked { color: %4; border-color: %5; }"
                    "QSlider::groove:horizontal { height: 4px; background: #5a5a68; border-radius: 2px; }"
                    "QSlider::handle:horizontal { width: 18px; height: 18px; margin: -7px 0; border-radius: 9px; background: %5; }"
                    "QSlider#fader::groove:horizontal { height: 8px; border-radius: 4px; } QSlider#fader::handle:horizontal { width: 22px; height: 32px; margin: -12px 0; border-radius: 5px; }")
-              .arg (T::css (panicOn), T::css (T::panel), T::css (T::button), T::css (T::text), T::css (T::orange));
+              .arg (T::css (panicOn), T::css (T::panel), T::css (T::button), T::css (T::text), T::css (T::orange), T::css (colorA), T::css (colorB));
 }
 }
