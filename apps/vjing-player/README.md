@@ -4,7 +4,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 
 *Mélanger des vidéos en direct : 16 clips, deux couches, un crossfader, une sortie plein écran sur un second écran.*
 
-**Status / État:** 0.1.1, VJ1a, first version, to be tried on stage hardware (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Première version, à essayer sur de vraies machines.*
+**Status / État:** 0.1.2, VJ1b, first version, to be tried on stage hardware (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Première version, à essayer sur de vraies machines.*
 
 - Reads H.264, HEVC, ProRes, HAP, DXV, MJPEG, VP8, VP9, MPEG-2, MPEG-4, GIF, PNG, JPEG. Sound is not played. / *Le son n'est pas joué.*
 - The first pictures of every clip wait in memory: a clip starts at once. / *Les premières images de chaque clip attendent en mémoire : le départ est immédiat.*

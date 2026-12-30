@@ -117,7 +117,12 @@ VjWindow::VjWindow() : output (engine, this)
             layerLate[i] = late[i];
             layerFailed[i] = broken[i];
         }
-        if (newBroken) say (tr ("A video can no longer be read: its last picture stays"), true);
+        // La sortie devrait se voir, mais rien n'y arrive : le dire, avec de quoi comprendre
+        const int now = engine.shown();
+        silent = output.isOpen() && engine.isVisible() && now == lastShown ? silent + 1 : 0;
+        lastShown = now;
+        if (silent >= 3) say (tr ("The output receives no picture (size %1 × %2, refused %3, %4)").arg (engine.screenSize().width()).arg (engine.screenSize().height()).arg (engine.refused()).arg (engine.backend()), true);
+        else if (newBroken) say (tr ("A video can no longer be read: its last picture stays"), true);
         else if (newLate) say (tr ("A video is too heavy to play at full speed"), true);
     });
     connect (&engine, &Engine::failed, this, [this] (const QString& why) { say (why, true); messageTimer->stop(); fps->setText ("0 fps"); });

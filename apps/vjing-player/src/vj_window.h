@@ -63,7 +63,7 @@ private:
     void showOutput();
     void showNames();
     void slotMenu (int slot, QPoint at);
-    int selected = -1;
+    int selected = -1, lastShown = 0, silent = 0;
     QString shownName[2];
     SystemStats stats;
     QTimer* messageTimer = nullptr;

@@ -40,6 +40,10 @@ public:
     // Faux quand le systeme cache toute la fenetre : on n'y dessine plus (un Mac ne donne plus de surface), le reste continue
     void setVisible (bool on) { visible = on; }
     int refused() const { return refusals; }                       // images que le systeme n'a pas voulu montrer
+    int shown() const { return onScreenFrames; }                   // images vraiment envoyees a l'ecran
+    QSize screenSize() const { return { screenWidth, screenHeight }; }
+    bool isVisible() const { return visible; }
+    std::atomic<bool> lateSizeForTest { false };                   // tests : comme un Mac, la fenetre n'a pas encore sa taille
     std::atomic<bool> refuseForTest { false };                     // tests : comme un Mac sans surface libre
 
     QString backend() const { return backendName; }
@@ -59,7 +63,7 @@ private:
     std::vector<std::function<void()>> jobs;
     std::atomic<double> fade { 0 };
     std::atomic<bool> panic { false }, pattern { false }, quit { false }, onScreen { false }, running { false }, visible { false };
-    std::atomic<int> refusals { 0 };
+    std::atomic<int> refusals { 0 }, onScreenFrames { 0 }, screenWidth { 0 }, screenHeight { 0 };
     std::atomic<Power> power { Share };
     QImage picture;
     int pictureNumber = 0;

@@ -1,8 +1,8 @@
 // Fuzzy VJing Player — le numero de version : a changer a chaque livraison (CMakeLists.txt le lit ici). Licence : GPLv3.
 #include "version.h"
 
-static const char kVersion[] = "0.1.1";
-static const char kName[] = "VJ1a";
+static const char kVersion[] = "0.1.2";
+static const char kName[] = "VJ1b";
 static const char kDate[] = "30 December 2026";
 
 QString vjVersion() { return QString (kVersion); }

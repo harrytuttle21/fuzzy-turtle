@@ -39,7 +39,11 @@ bool OutputWindow::event (QEvent* e)
     return QWindow::event (e);
 }
 void OutputWindow::resizeEvent (QResizeEvent*) { engine.resized(); }
-void OutputWindow::exposeEvent (QExposeEvent*) { engine.setVisible (isExposed()); }
+void OutputWindow::exposeEvent (QExposeEvent*) 
+{
+    if (isExposed()) engine.resized();                // d'abord la vraie taille, ensuite on dessine
+    engine.setVisible (isExposed());
+}
 
 Output::Output (Engine& e, QWidget* m) : engine (e), main (m)
 {

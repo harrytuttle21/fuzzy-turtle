@@ -263,6 +263,15 @@ struct Engine::Gpu
         if (ready) ready (images[0], images[1], images[2]);
     }
 
+    // Sur Mac, une fenetre tout juste ouverte mesure 0 x 0 : sa taille n'est vraie qu'une fois affichee (« expose »). Sans elle, aucune surface
+    // (0.1.0 plantait, 0.1.1 restait noire). On la relit donc a chaque « expose », et tant qu'elle manque
+    bool fitScreen()
+    {
+        const QSize real = chain->surfacePixelSize();
+        if (chain->currentPixelSize() != real || real.isEmpty()) return ! real.isEmpty() && chain->createOrResize() && ! chain->currentPixelSize().isEmpty();
+        return true;
+    }
+    bool sized = false;
     bool openScreen (QWindow* w)
     {
         chain.reset (rhi->newSwapChain());
@@ -272,6 +281,7 @@ struct Engine::Gpu
         if (! chain->createOrResize()) { closeScreen(); return false; }
         screenPipe = pipeline ("copy.frag", source[0].draw, screenPass.get());
         if (screenPipe == nullptr) { closeScreen(); return false; }
+        sized = ! chain->currentPixelSize().isEmpty();
         return true;
     }
     void closeScreen()
@@ -357,13 +367,19 @@ void Engine::post (std::function<void()> f)
 bool Engine::attach (QWindow* window)
 {
     bool ok = false;
-    post ([&] { ok = gpu != nullptr && gpu->openScreen (window); });
+    post ([&] { ok = gpu != nullptr && gpu->openScreen (window); if (ok && lateSizeForTest) gpu->sized = false; });
     onScreen = ok;
     return ok;
 }
 void Engine::resized()
 {
-    if (onScreen) post ([this] { if (gpu != nullptr && gpu->chain != nullptr) gpu->chain->createOrResize(); });
+    if (onScreen) post ([this]
+    {
+        if (gpu == nullptr || gpu->chain == nullptr) return;
+        gpu->sized = gpu->fitScreen();
+        screenWidth = gpu->chain->currentPixelSize().width();
+        screenHeight = gpu->chain->currentPixelSize().height();
+    });
 }
 void Engine::detach()
 {
@@ -438,7 +454,13 @@ void Engine::run()
         if (changed) still = frameOf (newPicture);
 
         const Power p = power;
-        const bool toScreen = gpu->chain != nullptr && visible && t >= retry;
+        bool toScreen = gpu->chain != nullptr && visible && t >= retry;
+        if (toScreen && ! gpu->sized)                               // pas encore de taille : l'interface la relit (outputNeedsResize)
+        {
+            toScreen = false;
+            retry = t + std::chrono::milliseconds (100);
+            emit outputNeedsResize();
+        }
         // Un peu plus tot que la cadence : l'ecran (synchro verticale) donne l'heure exacte
         const auto interval = std::chrono::duration<double> (1.0 / rateOf (p));
         due = t + std::chrono::duration_cast<Clock::duration> (interval * (toScreen ? 0.9 : 1.0));
@@ -467,7 +489,9 @@ void Engine::run()
                 {
                     ++refusals;                                    // une demande refusee peut bloquer une seconde : ne pas insister
                     retry = Clock::now() + std::chrono::milliseconds (500);
+                    emit outputNeedsResize();                      // la taille a peut-etre change
                 }
+                else ++onScreenFrames;
                 r = rhi->endFrame (gpu->chain.get());
             }
             if (r == QRhi::FrameOpSwapChainOutOfDate) { emit outputNeedsResize(); r = QRhi::FrameOpSuccess; o.previews = false; }

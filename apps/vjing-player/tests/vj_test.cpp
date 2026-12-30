@@ -299,6 +299,23 @@ int main (int argc, char** argv)
         wait (600);
         if (shot) check (near (seen (0.8, 0.6), 255, 0, 0, 25), "revenue : la video aussi");
     }
+    // VJ1b : sortie noire du 30/12 sur le M2, la fenetre n'a sa taille qu'apres etre affichee
+    {
+        const auto window = [] () -> QWindow* { for (QWindow* x : QGuiApplication::topLevelWindows()) if (qobject_cast<OutputWindow*> (x) && x->isVisible()) return x; return nullptr; };
+        w.toggleOutput();
+        w.engine.lateSizeForTest = true;
+        const int before = w.engine.shown();
+        w.toggleOutput();
+        w.engine.lateSizeForTest = false;
+        wait (800);
+        screen = window();
+        check (screen && w.engine.shown() > before + 5 && w.engine.screenSize() == screen->size() * screen->devicePixelRatio(), QString ("taille connue en retard : relue, puis %1 images a l'ecran").arg (w.engine.shown() - before));
+        if (shot && screen) check (near (seen (0.2, 0.2), 0, 0, 255, 25) && near (seen (0.8, 0.8), 255, 0, 0, 25), "et la video se voit");
+        w.engine.refuseForTest = true;
+        check (until ([&] { return w.message->text().contains ("receives no picture"); }), "si rien n'arrive a l'ecran, l'appli le dit : " + w.message->text());
+        w.engine.refuseForTest = false;
+        wait (700);
+    }
     // L'interface bloquee une seconde (menu, disque lent...) : la sortie avance quand meme
     {
         const auto n = std::make_shared<std::atomic<int>> (0);
