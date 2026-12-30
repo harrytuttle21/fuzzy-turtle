@@ -422,7 +422,11 @@ QWidget* VjWindow::buildClips()
     col->setSpacing (8);
     auto* row = new QHBoxLayout;
     row->setSpacing (8);
-    tabs = new QTabBar;
+    struct Banks : QTabBar                       // Qt garde 107 points au moins, meme pour un seul onglet : un trou avant le « + »
+    {
+        QSize minimumSizeHint() const override { const QSize s = QTabBar::minimumSizeHint(); return { std::min (s.width(), sizeHint().width()), s.height() }; }
+    };
+    tabs = new Banks;
     tabs->setObjectName ("banks");
     tabs->setFocusPolicy (Qt::NoFocus);
     tabs->setDrawBase (false);

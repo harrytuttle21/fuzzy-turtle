@@ -1,5 +1,6 @@
 // Fuzzy VJing Player — voir engine.h. Licence : GPLv3.
 #include "engine.h"
+#include "pace.h"
 
 #include <QFile>
 #include <QFont>
@@ -19,8 +20,12 @@
 extern "C" void* objc_autoreleasePoolPush (void);
 extern "C" void objc_autoreleasePoolPop (void*);
 struct Pool { void* p = objc_autoreleasePoolPush(); ~Pool() { objc_autoreleasePoolPop (p); } };
+// Le systeme reveille ce fil a l'heure, au lieu de grouper les reveils pour economiser. Le son garde la main : ses fils passent avant
+#include <pthread/qos.h>
+static void wakeOnTime (bool on) { pthread_set_qos_class_self_np (on ? QOS_CLASS_USER_INTERACTIVE : QOS_CLASS_DEFAULT, 0); }
 #else
 struct Pool { ~Pool() {} };
+static void wakeOnTime (bool) {}
 #endif
 
 using Clock = std::chrono::steady_clock;
@@ -462,6 +467,9 @@ void Engine::run()
     FramePtr still, mire;
     int stillNumber = 0, frames = 0, errors = 0;
     auto last = Clock::now(), counted = last, shown = last - std::chrono::seconds (1), due = last, retry = last;
+    const auto began = last;
+    Pace pace;                                                      // compte en secondes depuis « began »
+    bool prompt = false;
     while (! quit)
     {
         const Pool pool;
@@ -475,6 +483,7 @@ void Engine::run()
         }
         for (auto& f : now) f();
         if (quit) break;
+        if (const int ms = wakeLateForTest; ms > 0 && Clock::now() >= due) std::this_thread::sleep_for (std::chrono::milliseconds (ms));
         const auto t = Clock::now();
         if (t < due) continue;                                      // reveille par une demande, pas par l'heure
         QImage newPicture;
@@ -504,9 +513,11 @@ void Engine::run()
             retry = t + std::chrono::milliseconds (100);
             emit outputNeedsResize();
         }
-        // Un peu plus tot que la cadence : l'ecran (synchro verticale) donne l'heure exacte
-        const auto interval = std::chrono::duration<double> (1.0 / rateOf (p));
-        due = t + std::chrono::duration_cast<Clock::duration> (interval * (toScreen ? 0.9 : 1.0));
+        // Vers un ecran a 60 : un rien plus vite que lui, c'est sa synchro verticale qui donne l'heure exacte
+        pace.next (std::chrono::duration<double> (t - began).count(), (toScreen && p == Full ? 0.995 : 1.0) / rateOf (p));
+        due = began + std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> (pace.due));
+        // Pas en « Share with sound » : a cote de DAW Pulses, la video reste au second rang
+        if (const bool want = toScreen && p != Share; want != prompt) { prompt = want; wakeOnTime (want); }
         const double passed = std::min (0.25, std::chrono::duration<double> (t - last).count());
         last = t;
 
@@ -516,7 +527,7 @@ void Engine::run()
         o.panic = panic;                                            // Panic et la mire cachent aussi le strobe
         if (o.panic) o.still = still;
         else if (pattern) { if (! mire) mire = frameOf (testPattern()); o.still = mire; }
-        o.previews = t - shown >= std::chrono::milliseconds (30);
+        o.previews = t - shown >= std::chrono::milliseconds (25);         // 30 par seconde, meme si un reveil a un peu de retard
         if (! gpu->setSize (sizeOf (p))) return giveUp ("The graphics card has no memory left");
 
         QRhi* rhi = gpu->rhi.get();

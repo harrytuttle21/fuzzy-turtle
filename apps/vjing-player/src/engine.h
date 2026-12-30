@@ -55,6 +55,7 @@ public:
     QSize screenSize() const { return { screenWidth, screenHeight }; }
     bool isVisible() const { return visible; }
     std::atomic<bool> lateSizeForTest { false };                   // tests : comme un Mac, la fenetre n'a pas encore sa taille
+    std::atomic<int> wakeLateForTest { 0 };                       // tests : comme un Mac qui economise, chaque reveil a ce retard (ms)
     std::atomic<bool> refuseForTest { false };                     // tests : comme un Mac sans surface libre
 
     QString backend() const { return backendName; }

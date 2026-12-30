@@ -1,5 +1,6 @@
 // Fuzzy VJing Player — VJ1 : les videos image par image, la vraie image de sortie, la fenetre. Sans toucher aux vrais reglages. Licence : GPLv3.
 #include "output_dialog.h"
+#include "pace.h"
 #include "project.h"
 #include "style.h"
 #include "views.h"
@@ -21,6 +22,7 @@
 #include <QMimeData>
 #include <QPainter>
 #include <QProcess>
+#include <QProxyStyle>
 #include <QScreen>
 #include <QPushButton>
 #include <QSettings>
@@ -55,6 +57,11 @@ QJsonValue json (const QJsonObject& o, const QString& path)      // « a/b/0/c �
     for (const QString& k : path.split ('/')) { bool n = false; const int i = k.toInt (&n); v = n && v.isArray() ? v.toArray().at (i) : v.toObject().value (k); }
     return v;
 }
+// Comme sur un Mac : les onglets au milieu de leur barre, sauf si on dit le contraire
+struct Centered : QProxyStyle
+{
+    int styleHint (StyleHint h, const QStyleOption* o, const QWidget* w, QStyleHintReturn* r) const override { return h == SH_TabBar_Alignment ? int (Qt::AlignCenter) : QProxyStyle::styleHint (h, o, w, r); }
+};
 QString text (QColor c) { return QString ("%1 %2 %3").arg (c.red()).arg (c.green()).arg (c.blue()); }
 }
 
@@ -64,6 +71,7 @@ int main (int argc, char** argv)
     QApplication app (argc, argv);
     QApplication::setOrganizationName ("Fuzzy test");
     QApplication::setApplicationName ("VJing test");
+    app.setStyle (new Centered);
     app.setStyleSheet (vj::style());
     QTemporaryDir tmp;
     QSettings::setDefaultFormat (QSettings::IniFormat);
@@ -209,6 +217,44 @@ int main (int argc, char** argv)
         q.clear();
     }
     QFile::remove (project::sessionFile());
+
+    section ("2 ter. La cadence");
+    for (const int rate : { 30, 60 })
+        for (const double late : { 0.0, 3.0, 8.0 })                  // ms de retard au reveil, plus ou moins la moitie ; 5 ms de dessin
+        {
+            std::mt19937 dice (7);
+            std::uniform_real_distribution<double> r (late * 0.0005, late * 0.0015);
+            Pace pace;
+            double t = 0;
+            int n = 0;
+            while (t < 60) { t = std::max (t, pace.due) + r (dice); pace.next (t, 1.0 / rate); t += 0.005; ++n; }
+            check (std::abs (n / 60.0 - rate) < 0.1, QString ("%1 images par seconde, reveils en retard de %2 ms : %3").arg (rate).arg (late).arg (n / 60.0, 0, 'f', 1));
+        }
+    {
+        Pace pace;
+        pace.next (0, 0.02);
+        pace.next (3, 0.02);                                        // l'ordinateur a dormi 3 secondes
+        check (pace.due == 3, "apres un long arret : une image tout de suite, puis la cadence, pas 150 images d'un coup");
+    }
+
+    section ("2 quater. Le vrai moteur, avec des reveils en retard");
+    {
+        Engine e;                                                   // vide : ici le dessin est fait par le processeur, il ne doit pas compter
+        double fps = 0;
+        QObject::connect (&e, &Engine::measured, &app, [&fps] (double f) { fps = f; });
+        const auto measure = [&]
+        {
+            double best = 0;                                        // une machine de test occupee peut rater une seconde
+            for (int i = 0; i < 4; ++i) { fps = 0; until ([&] { return fps > 0; }); if (i > 0) best = std::max (best, fps); }
+            return best;
+        };
+        e.start (Engine::Share);
+        const double calmRate = measure();
+        e.wakeLateForTest = 8;
+        const double lateRate = measure();
+        e.stop();
+        check (std::abs (calmRate - 30) < 1.2 && std::abs (lateRate - 30) < 1.2, QString ("30 images par seconde : %1, et avec 8 ms de retard a chaque reveil : %2").arg (calmRate, 0, 'f', 1).arg (lateRate, 0, 'f', 1));
+    }
 
     section ("3. La fenetre et la vraie image");
     QElapsedTimer t;
@@ -684,6 +730,11 @@ int main (int argc, char** argv)
     w.targets->button (VjWindow::ToA)->click();
     w.press (0);
     const QString firstName = w.bank.at (0).name;
+    {
+        const int left = w.tabs->mapTo (&w, w.tabs->tabRect (0).topLeft()).x(), pads = w.pads->mapTo (&w, QPoint()).x();
+        const int end = w.tabs->mapTo (&w, w.tabs->tabRect (0).topRight()).x(), more = w.findChild<QPushButton*> ("more")->mapTo (&w, QPoint()).x();
+        check (std::abs (left - pads) <= 3 && more - end <= 12, QString ("sur Mac aussi, la banque part du bord des pads (%1, %2) et le « + » la touche (%3, %4)").arg (left).arg (pads).arg (end).arg (more));
+    }
     w.showBank (w.bank.addBank());
     check (w.bank.count() == 2 && w.bank.current() == 1 && w.tabs->count() == 2 && w.tabs->currentIndex() == 1 && w.bank.at (0).state == Slot::Empty && w.pads->playing[0] == -1, "une banque de plus, vide ; le clip en cours n'y a pas de repere");
     settle();
