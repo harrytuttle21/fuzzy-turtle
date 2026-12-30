@@ -151,6 +151,11 @@ ExportDialog::ExportDialog (const QString& baseName, const QString& folder, doub
     t->setColumnStretch (1, 1);
     grid->addWidget (tagBox, row++, 0, 1, 2);
 
+    soloNote = new QLabel (this);
+    soloNote->setWordWrap (true);
+    soloNote->setStyleSheet (QString ("color: %1;").arg (T::css (T::orangeText)));
+    grid->addWidget (soloNote, row++, 0, 1, 2);
+    soloNote->hide();
     problem = new QLabel (this);
     problem->setWordWrap (true);
     problem->setStyleSheet (QString ("color: %1;").arg (T::css (T::orangeText)));
@@ -216,6 +221,19 @@ audio::Format ExportDialog::format() const
     return f;
 }
 bool ExportDialog::tagged() const { return kinds->checkedId() >= audio::flac; }
+void ExportDialog::setTracks (const std::vector<bool>& ready, const QString& note)
+{
+    tracks = true;
+    what->button (wholeSound)->setText (tr ("Mix"));
+    what->button (eachPart)->setText (tr ("Each track"));
+    what->button (eachPart)->setEnabled (true);
+    what->button (eachPart)->setToolTip (tr ("One file per track, all the same length, with its volume and pan"));
+    partNote->setText (tr ("The name of each track, with its number"));
+    for (size_t i = 0; i < boxes.size() && i < ready.size(); ++i) boxes[i]->setChecked (ready[i]);
+    soloNote->setText (note);
+    refresh();
+}
+QString ExportDialog::soloText() const { return soloNote->text(); }
 ExportDialog::What ExportDialog::chosen() const { return (What) what->checkedId(); }
 void ExportDialog::pickPart (int n)
 {
@@ -255,6 +273,7 @@ void ExportDialog::refresh()
     partNote->setVisible (chosen() == eachPart);
     const bool each = chosen() == eachPart;
     const auto files = targets();
+    soloNote->setVisible (tracks && ! each && ! soloNote->text().isEmpty());
     for (QWidget* w : { (QWidget*) name, nameLabel }) w->setVisible (! each);
     list->setVisible (each);
     for (size_t i = 0; i < parts.size(); ++i) boxes[i]->setText (partFile (i).replace ('&', "&&"));

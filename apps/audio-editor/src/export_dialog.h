@@ -26,6 +26,8 @@ public:
     ExportDialog (const QString& baseName, const QString& folder, double rate, int channels, edit::Frames whole, edit::Frames selection,
                   const std::vector<Part>& parts, QWidget* parent);
     QString file() const;
+    void setTracks (const std::vector<bool>& ready, const QString& note);               // AE4b1 : les « parts » sont les pistes ; note : Mute ou Solo
+    QString soloText() const;
     void pickPart (int);                              // « Export This Part… » : elle seule cochee
     struct Target { QString file; edit::Frames a = 0, b = 0; QString title; int track = 0; };
     void setSelection (edit::Frames a, edit::Frames b);                  // si c'est une partie, son nom est propose
@@ -55,7 +57,8 @@ private:
     std::vector<Part> parts;
     QWidget *nameLabel = nullptr, *list = nullptr, *titleLabel = nullptr;
     QWidget *depthRow = nullptr, *mp3Row = nullptr, *oggRow = nullptr;
-    QLabel *speed = nullptr, *partNote = nullptr;
+    QLabel *speed = nullptr, *partNote = nullptr, *soloNote = nullptr;
+    bool tracks = false;
     QString selectionName;
     void propose();                                   // nom et titre, tant qu'il n'y a rien ecrit
     QString place;

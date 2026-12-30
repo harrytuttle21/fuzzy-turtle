@@ -22,6 +22,7 @@
 #include <QProgressBar>
 #include <QSlider>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSettings>
 #include <QStackedWidget>
 #include <QStandardPaths>
@@ -32,6 +33,18 @@
 #include <cstring>
 
 using edit::Frames;
+// Une seule piste, comme avant les pistes
+namespace projectfile
+{
+QJsonObject soundToJson (const edit::Sound& s, std::vector<edit::SourcePtr>& used) { return songToJson (edit::single (s), used); }
+bool soundFromJson (const QJsonObject& o, const std::vector<edit::SourcePtr>& used, edit::Sound& s)
+{
+    edit::Song g;
+    if (! songFromJson (o, used, g) || g.mixing) return false;
+    s = g.tracks.front().sound;
+    return true;
+}
+}
 
 namespace
 {
@@ -1071,6 +1084,275 @@ int main (int argc, char** argv)
         QTest::qWait (120);
         check (after.messageNow().contains ("The take is kept"), "apres un plantage pendant une prise : l'appli dit ou elle est");
         after.close();
+    }
+    section ("Les pistes, calculs (AE4b1)");
+    {
+        const auto level = [&] (const QString& n, float v, Frames frames, int channels = 1) { return source (writeWav (tmp.path() + "/" + n + ".wav", frames, channels, 1000, [v] (Frames, int) { return v; })); };
+        const auto a = level ("a", 0.5f, 10000), b = level ("b", 0.25f, 4000);
+        edit::Song s = edit::single (edit::fromSource (a));
+        edit::mark (s.tracks[0].sound, 7000, "M");
+        const int two = edit::addTrack (s, "Guitar", "Voice");
+        check (two == 1 && s.mixing && s.tracks[0].name == "Voice" && s.markers().size() == 1 && s.tracks[0].sound.markers.empty() && s.tracks[0].color != s.tracks[1].color, "+ Track : la premiere prend le nom du son, les reperes sont communs");
+        edit::Pieces take = edit::fromSource (b).pieces;
+        take.front().label = "Take 1";
+        edit::cover (s.tracks[1].sound, 3000, take);
+        const auto shape = [] (const edit::Sound& x) { QString t; for (const auto& c : edit::clips (x)) t += QString ("%1%2-%3 ").arg (c.empty ? "_" : QString::fromStdString (c.part.name) + ":").arg (c.part.a).arg (c.part.b); return t.trimmed(); };
+        check (shape (s.tracks[1].sound) == "_0-3000 Take 1:3000-7000", "un son pose a 3 s : un vide avant lui (" + shape (s.tracks[1].sound) + ")");
+        edit::remove (s, 1, false, 4000, 5000);
+        check (shape (s.tracks[1].sound) == "_0-3000 Take 1:3000-4000 _4000-5000 Take 1:5000-7000", "Delete laisse un vide, rien ne bouge (6a) : " + shape (s.tracks[1].sound));
+        check (s.markers()[0].at == 7000 && s.length() == 10000, "ni les reperes, ni la duree");
+        {
+            const auto l = samples (s.tracks[1].sound);
+            check (near (l[3500], 0.25) && near (l[4500], 0) && near (l[5500], 0.25) && near (l[2999], 0), "le son est a sa place");
+        }
+        edit::Song every = s;
+        edit::remove (every, 0, true, 3500, 4500);
+        check (shape (every.tracks[1].sound) == "_0-3000 Take 1:3000-3500 _3500-4000 Take 1:4000-6000" && every.length() == 9000 && every.markers()[0].at == 6000, "All Tracks : tout se rapproche, reperes compris : " + shape (every.tracks[1].sound));
+        edit::Song mid = s;
+        edit::remove (mid, 0, true, 5500, 6000);
+        check (edit::parts (mid.tracks[0].sound).size() == 1 && mid.tracks[0].sound.length() == 9500, "All Tracks : couper au milieu d'un son ne le separe pas");
+        edit::Song c = s;
+        edit::cover (c.tracks[1].sound, 3500, take);
+        check (shape (c.tracks[1].sound) == "Take 1" || shape (c.tracks[1].sound) == "_0-3000 Take 1:3000-3500 Take 1:3500-7500", "poser recouvre ce qui est dessous (7a) : " + shape (c.tracks[1].sound));
+        edit::Song d = s;
+        edit::remove (d, 1, false, 0, 20000);
+        check (d.tracks[1].sound.pieces.empty() && d.length() == 10000, "tout effacer : piste vide, le morceau garde sa duree");
+        edit::Song t = s;
+        edit::trim (t, 1, false, 3200, 3800);
+        check (shape (t.tracks[1].sound) == "_0-3200 Take 1:3200-3800" && t.length() == 10000, "Trim d'une piste : reste a sa place");
+        t = s;
+        edit::trim (t, 1, true, 2500, 6000);
+        check (t.length() == 3500 && shape (t.tracks[1].sound) == "_0-500 Take 1:500-1500 _1500-2500 Take 1:2500-3500", "Trim sur All Tracks : " + shape (t.tracks[1].sound));
+        t = s;
+        check (! edit::split (t, 1, false, 1000) && edit::split (t, 1, false, 3500) && edit::parts (t.tracks[1].sound)[2].name == "Take 1" && t.tracks[0].sound.pieces.size() == 1, "Split : rien dans un vide, une seule piste separee");
+        t = s;
+        const auto copied = edit::copy (t, 1, false, 3500, 4500);
+        edit::paste (t, 1, false, 8000, copied);
+        check (shape (t.tracks[1].sound).endsWith ("_7000-8000 Take 1:8000-8500"), "Copy et Paste sur une piste : " + shape (t.tracks[1].sound));
+        t = s;
+        edit::paste (t, 0, true, 2000, edit::copy (t, 0, true, 3000, 4000));
+        check (t.length() == 11000 && near (samples (t.tracks[1].sound)[2500], 0.25) && t.markers()[0].at == 8000, "All Tracks : Paste insere partout");
+        t = s;
+        edit::reverse (t, 1, false, 3000, 7000);
+        check (shape (t.tracks[1].sound) == "_0-3000 Take 1:3000-5000 _5000-6000 Take 1:6000-7000", "Reverse : les sons et le vide se retournent : " + shape (t.tracks[1].sound));
+
+        // le mixage
+        const auto mix = [] (const edit::Song& x, Frames p) { audio::SongReader r (x); std::vector<float> l (200), rr (200); r.read (l.data(), rr.data(), p, 200); return std::pair (l[100], rr[100]); };
+        check (near (mix (s, 3400).first, 0.75) && near (mix (s, 1000).first, 0.5), "les deux pistes ensemble");
+        s.tracks[1].volume = -6.0206;
+        s.tracks[1].pan = 1;
+        check (near (mix (s, 3400).first, 0.5) && near (mix (s, 3400).second, 0.625), "volume et pan : la gauche ne l'entend plus");
+        s.tracks[0].mute = true;
+        check (near (mix (s, 3400).second, 0.125) && near (mix (s, 1000).second, 0), "Mute");
+        s.tracks[0].mute = false;
+        s.tracks[0].solo = true;
+        check (near (mix (s, 3400).second, 0.5), "Solo");
+        s.tracks[0].solo = false;
+        s.master = -6.0206;
+        check (near (mix (s, 3400).second, 0.3125), "Master");
+        s.master = -60;
+        check (near (mix (s, 3400).second, 0), "tout en bas : silence");
+        s.master = 0;
+        {
+            const edit::Song one = edit::single (edit::fromSource (src));
+            audio::SongReader r (one);
+            std::vector<float> l (10000), rr (10000);
+            r.read (l.data(), rr.data(), 0, 10000);
+            check (l == samples (edit::fromSource (src)) && rr == samples (edit::fromSource (src), 1), "une seule piste : au bit pres comme avant");
+        }
+        // garder, relire
+        std::vector<edit::SourcePtr> used;
+        s.tracks[1].mute = true;
+        const QJsonObject o = projectfile::songToJson (s, used);
+        edit::Song back;
+        check (projectfile::songFromJson (o, used, back) && back.mixing && back.tracks.size() == 2 && back.tracks[1].name == "Guitar" && back.tracks[1].mute && near (back.tracks[1].volume, -6.0206) && near (back.tracks[1].pan, 1) && shape (back.tracks[1].sound) == shape (s.tracks[1].sound) && back.markers()[0].at == 7000 && used.size() == 2, "ecrit puis relu : identique");
+        check (o["pieces"].toArray().isEmpty(), "une version d'avant refuse ce projet, elle ne l'abime pas");
+        // exporter : le fichier est ce qu'on entend
+        float loud = 0;
+        const std::string out = (tmp.path() + "/mix.wav").toStdString();
+        s.tracks[1].mute = false;
+        const auto e = audio::save (s, 0, s.length(), out, { audio::wav, 32, 320, {} }, loud, all);
+        const auto file = source (QString::fromStdString (out));
+        check (e.empty() && file != nullptr && file->frames == 10000 && file->channels == 2 && near (samples (edit::fromSource (file), 1)[3400], 0.625), "export du mix : stereo, bonne duree, bon niveau");
+    }
+    section ("Les pistes, la fenetre (AE4b1)");
+    {
+        QStringList asked;
+        EditorWindow w;
+        w.ask = [&] (const QString& t, const QString&, const QStringList& b) { asked << t; return (int) std::max<qsizetype> (0, b.indexOf ("Discard Edits")); };
+        w.show();
+        w.openFile (writeWav (tmp.path() + "/Song/Voice.wav", 96000, 1, 48000, [] (Frames i, int) { return 0.4f * std::sin (0.05f * (float) i); }));
+        check (until ([&] { return w.hasSound(); }) && ! w.heads->isVisible() && ! w.master->isVisible() && w.overview->isVisible() && w.newTrack->isVisible(), "une piste : la fenetre est comme avant, avec + Track");
+        w.act.addTrack->trigger();
+        check (w.song().tracks.size() == 2 && w.track() == 1 && w.heads->isVisible() && w.master->isVisible() && ! w.overview->isVisible(), "+ Track : le mixage apparait, la piste neuve est choisie");
+        check (w.unsaved(), "a enregistrer");
+        w.act.undo->trigger();
+        check (! w.song().mixing && ! w.heads->isVisible() && w.track() == 0, "Undo : une piste, comme avant");
+        w.act.redo->trigger();
+        const QString guitar = writeWav (tmp.path() + "/Song/Guitar.wav", 48000, 2, 48000, [] (Frames i, int c) { return (c == 0 ? 0.3f : 0.2f) * std::sin (0.02f * (float) i); });
+        w.insertFiles ({ guitar }, 24000, 1);
+        check (until ([&] { return ! w.job.running() && w.song().tracks[1].sound.length() == 72000; }), "un son depose sur une piste, la ou il est lache");
+        w.insertFiles ({ guitar, guitar }, 0, 99);
+        check (until ([&] { return ! w.job.running() && w.song().tracks.size() == 3 && w.song().tracks[2].sound.length() == 96000; }) && w.song().tracks[2].name == "Guitar", "sous la derniere : une piste a son nom, les fichiers l'un apres l'autre");
+        QTest::qWait (30);
+        const auto press = [&] (double x, int lane) { return QPoint ((int) x, (int) (w.wave->laneTop (lane) + w.wave->laneHeight() - 20)); };
+        QTest::mouseClick (w.wave, Qt::LeftButton, {}, press (w.wave->xOf (12000), 0));
+        check (w.track() == 0 && std::abs (w.wave->cursorAt() - 12000) < 400, "un clic dans une piste la choisit et place le curseur");
+        QTest::mouseClick (w.wave, Qt::LeftButton, {}, QPoint ((int) w.wave->xOf (24000) + 14, (int) w.wave->laneTop (1) + 16));
+        check (w.track() == 1 && w.wave->selectionStart() == 24000 && w.wave->selectionEnd() == 72000, "un clic sur le nom choisit tout le son");
+        w.grab().save (shots + "/tracks.png");
+        pick (w, 30000, 40000);
+        w.act.del->trigger();
+        check (w.song().tracks[1].sound.length() == 72000 && w.song().tracks[0].sound.length() == 96000 && edit::clips (w.sound()).size() == 4, "Delete : un vide, le reste ne bouge pas");
+        w.act.undo->trigger();
+        w.act.allTracks->trigger();
+        pick (w, 30000, 40000);
+        check (! w.act.volume->isEnabled() && w.act.fadeIn->isEnabled(), "All Tracks : Volume et Normalize attendent");
+        QTest::qWait (20);
+        w.grab().save (shots + "/tracks_all.png");
+        w.act.del->trigger();
+        check (w.song().tracks[0].sound.length() == 86000 && w.song().tracks[1].sound.length() == 62000 && w.song().tracks[2].sound.length() == 86000, "All Tracks : les trois se raccourcissent ensemble");
+        w.act.undo->trigger();
+        w.act.none->trigger();
+        w.openPanel (EditorWindow::fadeOut);
+        w.seconds->setValue (0.5);
+        w.applyPanel();
+        check (! w.song().tracks[0].sound.pieces.back().ramps.empty() && ! w.song().tracks[2].sound.pieces.back().ramps.empty(), "Fade Out de tout le morceau");
+        w.act.undo->trigger();
+        w.act.allTracks->trigger();
+        // le mixage pendant la lecture
+        w.act.loop->trigger();
+        w.togglePlay();
+        QTest::qWait (300);
+        const Frames before_ = w.player.position();
+        w.heads->heads[0]->mute->click();
+        check (w.song().tracks[0].mute && w.player.playing() && w.player.position() >= before_, "Mute pendant la lecture : elle ne s'arrete pas");
+        w.heads->heads[1]->volume->setValue (-60);
+        check (near (w.song().tracks[1].volume, -6) && w.player.playing(), "volume : -6 dB");
+        QTest::qWait (100);
+        w.grab().save (shots + "/tracks_play.png");
+        w.act.undo->trigger();
+        w.act.undo->trigger();
+        check (! w.song().tracks[0].mute && near (w.song().tracks[1].volume, 0) && w.player.playing(), "Undo d'un reglage : la lecture continue");
+        w.stopPlaying();
+        w.act.loop->trigger();
+        // une prise sur la piste choisie
+        w.chooseTrack (0);
+        w.act.none->trigger();
+        w.wave->setCursor (20000);
+        w.toggleRecord();
+        QTest::qWait (300);
+        w.grab().save (shots + "/tracks_record.png");
+        w.toggleRecord();
+        check (until ([&] { return ! w.job.running() && edit::clips (w.song().tracks[0].sound).size() == 3; }) && w.song().tracks[0].sound.length() == 96000, "une prise recouvre ce qui est dessous, sur la piste choisie (3a)");
+        // enregistrer, rouvrir
+        w.setMix ("x", [] (edit::Song& s) { s.tracks[2].pan = -0.5; s.master = -3; s.tracks[2].solo = true; });
+        const QString p = tmp.path() + "/Three.fuzzy";
+        w.askProject = [&] (const QString&) { return p; };
+        w.saveProject();
+        check (until ([&] { return ! w.unsaved() && ! w.job.running(); }), "projet enregistre");
+        {
+            EditorWindow v;
+            v.show();
+            v.openFile (p);
+            check (until ([&] { return v.hasSound(); }) && v.song().tracks.size() == 3 && near (v.song().master, -3) && near (v.song().tracks[2].pan, -0.5) && samples (v.song().tracks[0].sound) == samples (w.song().tracks[0].sound) && v.heads->isVisible(), "rouvert : pistes, sons et mixage");
+            v.close();
+        }
+        // exporter
+        const QString out = tmp.path() + "/three";
+        QDir().mkpath (out);
+        QString mixFile;
+        w.runExport = [&] (ExportDialog& d)
+        {
+            d.show();
+            d.setFolder (out);
+            QTest::qWait (20);
+            d.grab().save (shots + "/export_mix.png");
+            check (d.soloText().contains ("Solo") && d.soloText().contains ("Guitar"), "l'export previent : Solo (3a)");
+            mixFile = d.file();
+            d.accept();
+            return true;
+        };
+        w.exportSound();
+        check (until ([&] { return ! w.job.running() && QFile::exists (mixFile); }), "mix exporte");
+        const auto m1 = source (mixFile);
+        check (m1 != nullptr && m1->frames == 96000 && m1->channels == 2 && near (samples (edit::fromSource (m1), 1)[1000], 0.2 * std::sin (20.0) * std::cos (0.5 * 1.5707963) * std::pow (10.0, -0.15), 2e-4), "il contient ce qu'on entend : la piste en Solo, son pan, le Master");
+        w.setMix ("x", [] (edit::Song& s) { s.tracks[2].solo = false; s.tracks[1].mute = true; });
+        w.runExport = [&] (ExportDialog& d)
+        {
+            d.show();
+            check (d.soloText().contains ("is muted"), "l'export previent : Mute (3a)");
+            d.what->button (ExportDialog::eachPart)->click();
+            check (d.targets().size() == 2 && d.targets()[1].track == 3, "un fichier par piste ; la piste muette n'est pas cochee");
+            d.boxes[1]->setChecked (true);
+            QTest::qWait (20);
+            d.grab().save (shots + "/export_tracks.png");
+            d.accept();
+            return true;
+        };
+        w.exportSound();
+        check (until ([&] { return ! w.job.running() && QDir (out).entryList ({ "Three - 0*.wav" }).size() == 3; }), "trois fichiers");
+        const auto m2 = source (out + "/Three - 02 Track 2.wav");
+        check (m2 != nullptr && m2->frames == 96000 && near (samples (edit::fromSource (m2))[23000], 0) && samples (edit::fromSource (m2))[24100] != 0, "chaque fichier a la duree du morceau : ils se recalent tout seuls");
+        // pistes : dupliquer, deplacer, effacer
+        w.chooseTrack (1);
+        w.act.copyTrack->trigger();
+        check (w.song().tracks.size() == 4 && w.song().tracks[2].name == "Track 2 2" && w.song().tracks[2].mute, "Duplicate Track");
+        w.act.trackUp->trigger();
+        check (w.track() == 0 && w.song().tracks[1].name == "Voice", "Move Track Up");
+        w.act.removeTrack->trigger();
+        check (w.song().tracks.size() == 3 && w.song().tracks[0].name == "Voice", "Delete Track");
+        w.act.undo->trigger();
+        check (w.song().tracks.size() == 4 && w.track() == 0, "Undo la ramene");
+        while (w.act.addTrack->isEnabled()) w.act.addTrack->trigger();
+        check (w.song().tracks.size() == 16 && w.wave->scrollMost() > 0 && w.down->isVisible(), "16 pistes au plus, avec un ascenseur");
+        QTest::qWait (30);
+        w.grab().save (shots + "/tracks16.png");
+        w.resize (1200, 560);
+        QTest::qWait (30);
+        w.grab().save (shots + "/tracks_small.png");
+        w.close();
+    }
+    section ("Gestes au hasard sur les pistes");
+    {
+        std::srand (7);
+        const auto r = [] (Frames n) { return n <= 0 ? 0 : (Frames) std::rand() % n; };
+        const auto a = source (writeWav (tmp.path() + "/r.wav", 5000, 1, 1000, [] (Frames i, int) { return 0.1f + (float) i * 1e-5f; }));
+        bool good = true;
+        for (int run = 0; run < 60 && good; ++run)
+        {
+            edit::Song s = edit::single (edit::fromSource (a));
+            edit::addTrack (s, "B", "A");
+            edit::addTrack (s, "C", "");
+            for (int k = 0; k < 30 && good; ++k)
+            {
+                const size_t t = (size_t) r (3);
+                const bool all_2 = r (3) == 0;
+                const Frames x = r (s.length() + 500), y = x + 1 + r (1500), was = s.length();
+                const auto others = s;
+                switch (r (8))
+                {
+                    case 0: edit::remove (s, t, all_2, x, y); if (! all_2) good &= s.length() <= was; break;
+                    case 1: edit::cover (s.tracks[t].sound, x, edit::part (edit::fromSource (a).pieces, 100, 100 + y - x)); break;
+                    case 2: edit::split (s, t, all_2, x); break;
+                    case 3: edit::reverse (s, t, all_2, x, y); break;
+                    case 4: edit::paste (s, t, all_2, r (s.length() + 1), edit::copy (s, t, all_2, x, y)); break;
+                    case 5: edit::duplicate (s, t, all_2, x, y); break;
+                    case 6: edit::silence (s, t, all_2, x, y); break;
+                    default: if (r (6) == 0) edit::trim (s, t, all_2, x, y); break;
+                }
+                for (size_t i = 0; i < 3; ++i)
+                {
+                    const auto& z = s.tracks[i].sound;
+                    if (! all_2 && i != t) good &= samples (z) == samples (others.tracks[i].sound);
+                    bool before_ = false;
+                    for (const auto& c : edit::clips (z)) { good &= c.part.b > c.part.a && ! (c.empty && before_); before_ = c.empty; }
+                    good &= ! before_;                // jamais deux vides de suite, ni un vide a la fin
+                }
+                if (s.length() > 20000) break;
+            }
+        }
+        check (good, "1800 gestes : les autres pistes ne bougent jamais, les vides restent propres");
     }
     check (QDir (Rescue::root()).entryList (QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(), "a la fin, le dossier de secours est vide");
     check (hashOf (take) == before, "apres tout cela, l'original est intact");

@@ -306,6 +306,30 @@ std::string peak (const edit::Sound& sound, Frames a, Frames b, float& result, c
     return error;
 }
 
+static bool isOne (float x) { return ! (x < 1) && ! (x > 1); }
+SongReader::SongReader (const edit::Song& s)
+{
+    for (size_t i = 0; i < s.tracks.size(); ++i)
+        if (const edit::Sides g = edit::heardLevel (s, i); g.l > 0 || g.r > 0) list.push_back ({ std::make_unique<Reader> (s.tracks[i].sound), g });
+    if (s.mixing) master = (float) edit::gainOf (s.master);
+}
+bool SongReader::read (float* left, float* right, Frames start, int count)
+{
+    if (list.size() == 1 && isOne (master) && isOne (list[0].level.l) && isOne (list[0].level.r)) return list[0].reader->read (left, right, start, count);           // au bit pres
+    std::fill (left, left + count, 0.0f);
+    std::fill (right, right + count, 0.0f);
+    l.resize ((size_t) count);
+    r.resize ((size_t) count);
+    bool ok = true;
+    for (One& one : list)
+    {
+        ok &= one.reader->read (l.data(), r.data(), start, count);
+        juce::FloatVectorOperations::addWithMultiply (left, l.data(), one.level.l * master, count);
+        juce::FloatVectorOperations::addWithMultiply (right, r.data(), one.level.r * master, count);
+    }
+    return ok;
+}
+
 const char* extensionOf (Kind k) { return k == aiff ? ".aiff" : k == flac ? ".flac" : k == mp3 ? ".mp3" : k == ogg ? ".ogg" : ".wav"; }
 
 // Ce qui ecrit un fichier, bloc par bloc : JUCE, ou LAME pour le MP3
@@ -365,11 +389,13 @@ struct LameOutput : Output
         return file == nullptr || file->getStatus().wasOk();
     }
 };
-std::string save (const edit::Sound& whole, Frames a, Frames b, const std::string& name, Format format, float& loudest, const GoOn& goOn)
+std::string save (const edit::Song& whole, Frames a, Frames b, const std::string& name, Format format, float& loudest, const GoOn& goOn)
 {
-    edit::Sound sound = whole;
-    if (a > 0 || b < whole.length()) edit::trim (sound, a, b);    // une partie : ses bords sont adoucis aussi
-    const Frames length = sound.length();
+    edit::Song song = whole;
+    b = std::min (b, whole.length());
+    if (a > 0 || b < whole.length()) for (edit::Track& t : song.tracks) edit::trim (t.sound, a, std::max (a, b));                    // une partie : ses bords sont adoucis aussi
+    const Frames length = b - a;
+    struct { double rate; int channels; } const sound { song.rate(), song.channels() };
     if (length <= 0) return "nothing to export";
     const juce::File to = fileOf (name), part = to.getSiblingFile (to.getFileName() + ".part");
     if (! to.getParentDirectory().createDirectory()) return "cannot write in the folder";
@@ -417,7 +443,7 @@ std::string save (const edit::Sound& whole, Frames a, Frames b, const std::strin
     loudest = 0;
     if (error.empty())
     {
-        Reader reader (sound);
+        SongReader reader (song);
         constexpr int kBlock = 32768;
         juce::AudioBuffer<float> block (2, kBlock);
         for (Frames at = 0; error.empty() && at < length; at += kBlock)
@@ -557,6 +583,91 @@ private:
     const Frames a, b;
     const bool loop;
     std::atomic<juce::int64> next { 0 };
+};
+// Les pistes ensemble. Chacune est lue d'avance ; volumes et pan sont appliques au dernier moment : un reglage s'entend tout de suite
+class MixSource : public juce::PositionableAudioSource
+{
+public:
+    MixSource (const edit::Song& s, Frames from, Frames to, bool l, juce::TimeSliceThread& disk) : b (to), loop (l && to > from), strips (s.tracks.size())
+    {
+        for (size_t i = 0; i < strips.size(); ++i)
+        {
+            strips[i].sound = std::make_unique<SoundSource> (s.tracks[i].sound, from, to, l);
+            strips[i].ahead = std::make_unique<juce::BufferingAudioSource> (strips[i].sound.get(), disk, false, (int) (s.rate() * 1.5), 2);
+        }
+        set (s);
+        for (Strip& x : strips) { x.nowL = x.l; x.nowR = x.r; }
+        nowMaster = master;
+        for (auto& x : tap) x.resize (kTap);
+    }
+    void set (const edit::Song& s)
+    {
+        for (size_t i = 0; i < std::min (strips.size(), s.tracks.size()); ++i) { const edit::Sides g = edit::heardLevel (s, i); strips[i].l = g.l; strips[i].r = g.r; }
+        master = s.mixing ? (float) edit::gainOf (s.master) : 1.0f;
+    }
+    Frames placeOf (Frames p) const { return strips.front().sound->placeOf (p); }
+    void prepareToPlay (int n, double rate) override { block.setSize (2, std::max (4096, n * 2)); for (Strip& x : strips) x.ahead->prepareToPlay (n, rate); }
+    void releaseResources() override { for (Strip& x : strips) x.ahead->releaseResources(); }
+    void setNextReadPosition (juce::int64 p) override { next = p; for (Strip& x : strips) x.ahead->setNextReadPosition (p); }
+    juce::int64 getNextReadPosition() const override { return next; }
+    juce::int64 getTotalLength() const override { return loop ? std::numeric_limits<juce::int64>::max() / 4 : b; }
+    bool isLooping() const override { return loop; }
+    void waitReady()
+    {
+        juce::AudioBuffer<float> first (2, 4096);
+        for (Strip& x : strips) x.ahead->waitForNextAudioBlockReady (juce::AudioSourceChannelInfo (first), 500);
+    }
+    void getNextAudioBlock (const juce::AudioSourceChannelInfo& info) override
+    {
+        info.clearActiveBufferRegion();
+        const int sides = std::min (2, info.buffer->getNumChannels());
+        for (int done = 0; done < info.numSamples;)
+        {
+            const int n = std::min (info.numSamples - done, block.getNumSamples()), at = info.startSample + done;
+            for (Strip& x : strips)
+            {
+                x.ahead->getNextAudioBlock ({ &block, 0, n });                       // lue aussi quand elle est muette : elle reste en place
+                const float to[2] = { x.l, x.r };
+                float* was[2] = { &x.nowL, &x.nowR };
+                for (int c = 0; c < sides; ++c) { info.buffer->addFromWithRamp (c, at, block.getReadPointer (c), n, *was[c], to[c]); *was[c] = to[c]; }
+            }
+            const float m = master;
+            if (! isOne (m) || ! isOne (nowMaster)) for (int c = 0; c < sides; ++c) info.buffer->applyGainRamp (c, at, n, nowMaster, m);
+            nowMaster = m;
+            const float *l = info.buffer->getReadPointer (0, at), *r = info.buffer->getReadPointer (sides - 1, at);
+            for (int c = 0; c < 2; ++c) { const float loud = info.buffer->getMagnitude (std::min (c, sides - 1), at, n); for (float before = peak[c]; loud > before && ! peak[c].compare_exchange_weak (before, loud);) {} }
+            int s1, n1, s2, n2;
+            fifo.prepareToWrite (n, s1, n1, s2, n2);
+            std::copy (l, l + n1, tap[0].begin() + s1); std::copy (r, r + n1, tap[1].begin() + s1);
+            std::copy (l + n1, l + n1 + n2, tap[0].begin() + s2); std::copy (r + n1, r + n1 + n2, tap[1].begin() + s2);
+            fifo.finishedWrite (n1 + n2);
+            done += n;
+        }
+        next += info.numSamples;
+    }
+    // Lu par la fenetre : le niveau percu, depuis Play
+    void drain (Loudness& loud)
+    {
+        int s1, n1, s2, n2;
+        fifo.prepareToRead (fifo.getNumReady(), s1, n1, s2, n2);
+        loud.add (tap[0].data() + s1, tap[1].data() + s1, n1);
+        loud.add (tap[0].data() + s2, tap[1].data() + s2, n2);
+        fifo.finishedRead (n1 + n2);
+    }
+    std::atomic<float> peak[2] { 0.0f, 0.0f };
+
+private:
+    struct Strip { std::unique_ptr<SoundSource> sound; std::unique_ptr<juce::BufferingAudioSource> ahead; std::atomic<float> l { 1 }, r { 1 }; float nowL = 1, nowR = 1; };
+    const Frames b;
+    const bool loop;
+    std::vector<Strip> strips;
+    std::atomic<float> master { 1 };
+    float nowMaster = 1;
+    juce::AudioBuffer<float> block { 2, 4096 };
+    std::atomic<juce::int64> next { 0 };
+    static constexpr int kTap = 1 << 16;
+    juce::AbstractFifo fifo { kTap };
+    std::vector<float> tap[2];
 };
 double nowSeconds() { return std::chrono::duration<double> (std::chrono::steady_clock::now().time_since_epoch()).count(); }
 }
@@ -700,8 +811,10 @@ struct Player::Inside
     bool taking = false;
     double tookAt = 0;                                // sans carte (tests)
     edit::Frames peaksGiven = 0;
-    std::unique_ptr<SoundSource> source;
-    std::unique_ptr<juce::BufferingAudioSource> ahead;
+    std::unique_ptr<MixSource> source;
+    std::unique_ptr<Loudness> loud;                   // depuis Play
+    float testLevel = 0;
+    double lufs = -200, measured = 0;
     std::string wanted, opened;
     double rate = 44100;
     // sans carte (tests)
@@ -808,7 +921,6 @@ struct Player::Inside
     {
         transport.stop();
         transport.setSource (nullptr);
-        ahead.reset();
         source.reset();
     }
 };
@@ -981,11 +1093,13 @@ void Player::setMonitor (bool yes)
     in->extra.monitor = yes;
 }
 bool Player::monitor() const { return in->extra.monitor; }
-std::string Player::play (const edit::Sound& sound, Frames at, Frames a, Frames b, bool loop)
+std::string Player::play (const edit::Song& song, Frames at, Frames a, Frames b, bool loop)
 {
     in->clear();
-    in->rate = sound.rate;
-    in->source = std::make_unique<SoundSource> (sound, a, b, loop);
+    in->rate = song.rate();
+    in->source = std::make_unique<MixSource> (song, a, b, loop, in->disk);
+    in->loud = std::make_unique<Loudness> (song.rate());
+    in->lufs = -200;
     in->beganAt = at;
     in->end = b;
     in->loop = loop;
@@ -993,18 +1107,31 @@ std::string Player::play (const edit::Sound& sound, Frames at, Frames a, Frames 
     {
         in->began = nowSeconds();
         in->on = true;
+        setMix (song);
         return {};
     }
     if (const auto error = in->openCard(); ! error.empty()) { in->clear(); return error; }
-    in->ahead = std::make_unique<juce::BufferingAudioSource> (in->source.get(), in->disk, false, (int) (sound.rate * 1.5), 2);
     in->source->setNextReadPosition (at);
-    in->transport.setSource (in->ahead.get(), 0, nullptr, sound.rate, 2);
-    in->transport.setPosition ((double) at / sound.rate);
-    juce::AudioBuffer<float> first (2, 4096);         // le debut est pret avant de partir : l'attaque n'est pas mangee
-    in->ahead->waitForNextAudioBlockReady (juce::AudioSourceChannelInfo (first), 500);
+    in->transport.setSource (in->source.get(), 0, nullptr, song.rate(), 2);
+    in->transport.setPosition ((double) at / song.rate());
+    in->source->waitReady();                          // le debut est pret avant de partir : l'attaque n'est pas mangee
     in->transport.start();
     in->on = true;
     return {};
+}
+void Player::setMix (const edit::Song& s)
+{
+    if (in->source != nullptr) in->source->set (s);
+    in->testLevel = 0;
+    for (size_t i = 0; i < s.tracks.size(); ++i) in->testLevel = std::max (in->testLevel, 0.25f * edit::heardLevel (s, i).l * (float) edit::gainOf (s.master));
+}
+Player::Meter Player::meter()
+{
+    if (! in->on || in->source == nullptr) return {};
+    if (silentForTests) return { in->testLevel, in->testLevel, -20 };
+    in->source->drain (*in->loud);
+    if (nowSeconds() - in->measured > 0.4) { in->measured = nowSeconds(); in->lufs = in->loud->lufs(); }
+    return { in->source->peak[0].exchange (0), in->source->peak[1].exchange (0), in->lufs };
 }
 void Player::stop()
 {

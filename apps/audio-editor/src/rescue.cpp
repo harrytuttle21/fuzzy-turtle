@@ -37,10 +37,10 @@ void Rescue::clear()
     last = {};
 }
 
-bool Rescue::write (const edit::Sound& s, const QString& name, int edits, const QString& project)
+bool Rescue::write (const edit::Song& s, const QString& name, int edits, const QString& project)
 {
     std::vector<edit::SourcePtr> used;
-    QJsonObject o = projectfile::soundToJson (s, used);
+    QJsonObject o = projectfile::songToJson (s, used);
     QJsonArray sources;
     for (const auto& one : used)
         sources.append (QJsonObject { { "original", QString::fromStdString (one->original) }, { "path", QString::fromStdString (one->path) },
@@ -78,13 +78,13 @@ std::vector<Rescue::Found> Rescue::found() const
         if (! other.tryLock (0)) continue;            // une autre fenetre de l'appli, encore ouverte
         other.unlock();
         const QJsonObject o = readFile (folder);
-        if (o["pieces"].toArray().isEmpty()) { discard (folder); continue; }                  // rien a sauver
+        if (projectfile::empty (o)) { discard (folder); continue; }                  // rien a sauver
         list.push_back ({ folder, o["name"].toString(), QDateTime::fromString (o["when"].toString(), Qt::ISODate), o["edits"].toInt() });
     }
     std::sort (list.begin(), list.end(), [] (const Found& a, const Found& b) { return a.when > b.when; });
     return list;
 }
-bool Rescue::load (const QString& folder, edit::Sound& s, std::vector<std::shared_ptr<edit::Source>>& sources, QString& name, int& edits, QString& project)
+bool Rescue::load (const QString& folder, edit::Song& s, std::vector<std::shared_ptr<edit::Source>>& sources, QString& name, int& edits, QString& project)
 {
     const QJsonObject o = readFile (folder);
     sources.clear();
@@ -102,5 +102,5 @@ bool Rescue::load (const QString& folder, edit::Sound& s, std::vector<std::share
     name = o["name"].toString();
     edits = o["edits"].toInt();
     project = o["project"].toString();
-    return projectfile::soundFromJson (o, { sources.begin(), sources.end() }, s);
+    return projectfile::songFromJson (o, { sources.begin(), sources.end() }, s);
 }

@@ -1,0 +1,92 @@
+// Fuzzy Quick Audio Editor — AE4b1 : la tete des pistes (nom, Mute, Solo, volume, pan) et la ligne du Master. Licence : GPLv3.
+#pragma once
+#include "wave_view.h"
+
+#include <QWidget>
+
+class QLabel;
+class QPushButton;
+class QSlider;
+
+QString decibelText (double db);                      // « -3.5 dB », « Silent »
+QString panName (double pan);                         // « Center », « 30 L »
+
+class TrackHead : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit TrackHead (QWidget* parent);
+    void show_ (const edit::Track&, bool active, bool one);            // one : la seule piste
+    QPushButton *mute = nullptr, *solo = nullptr;
+    QSlider *volume = nullptr, *pan = nullptr;
+    QString name;
+
+signals:
+    void chosen();
+    void rename();
+    void menu (QPoint);
+    void muted (bool);
+    void soloed (bool);
+    void moving (double db, double pan);              // pendant le geste : s'entend, sans etre dans l'historique
+    void moved (double db, double pan);               // le geste est fini
+
+protected:
+    void paintEvent (QPaintEvent*) override;
+    void mousePressEvent (QMouseEvent*) override;
+    void mouseDoubleClickEvent (QMouseEvent*) override;
+    void contextMenuEvent (QContextMenuEvent*) override;
+    bool eventFilter (QObject*, QEvent*) override;
+
+private:
+    void changed (QSlider*);
+    QColor color;
+    bool active = false;
+};
+
+// Les tetes, a la meme hauteur que les pistes de l'onde
+class TrackHeads : public QWidget
+{
+    Q_OBJECT
+public:
+    TrackHeads (WaveView&, QWidget* top, QWidget* parent = nullptr);   // top : « + Track » et « All Tracks », a hauteur de la regle
+    void setSong (const edit::Song&, int active);
+    std::vector<TrackHead*> heads;
+
+signals:
+    void made (TrackHead*, int index);                // une tete neuve, a relier
+
+protected:
+    void resizeEvent (QResizeEvent*) override { place(); }
+    void wheelEvent (QWheelEvent*) override;
+
+public slots:
+    void place();
+
+private:
+    WaveView& wave;
+    QWidget *top, *area;
+};
+
+class MasterStrip : public QWidget
+{
+    Q_OBJECT
+public:
+    explicit MasterStrip (QWidget* parent = nullptr);
+    void setLevel (double db);
+    void showMeter (float left, float right, double lufs, bool playing);
+    void restart();                                   // Play : crete et niveau repartent de zero
+    QSlider* volume = nullptr;
+    QLabel *value = nullptr, *peak = nullptr, *loudness = nullptr;
+
+signals:
+    void moving (double db);
+    void moved (double db);
+
+protected:
+    void paintEvent (QPaintEvent*) override;
+    bool eventFilter (QObject*, QEvent*) override;
+
+private:
+    QWidget* meter = nullptr;
+    double held[2] { 0, 0 }, top = 0;
+};

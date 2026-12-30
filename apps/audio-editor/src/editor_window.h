@@ -4,6 +4,7 @@
 #include "job.h"
 #include "project_file.h"
 #include "rescue.h"
+#include "tracks_panel.h"
 #include "wave_view.h"
 #include "../../daw-pulses/src/system_stats.h"
 
@@ -22,6 +23,7 @@ class QLabel;
 class QProgressBar;
 class QPushButton;
 class QSlider;
+class QScrollBar;
 class QStackedWidget;
 class QTimer;
 
@@ -34,14 +36,25 @@ public:
 
     void openFile (const QString&);                   // un son ou un projet ; demande d'abord, si des modifications ne sont pas a l'abri
     bool hasSound() const { return ! history.empty(); }
-    const edit::Sound& sound() const { return history[now].sound; }
+    const edit::Song& song() const { return history[now].song; }
+    const edit::Sound& sound() const { return song().tracks[(size_t) active].sound; }                  // celui de la piste choisie
+    // AE4b1 : les pistes
+    int track() const { return active; }
+    void chooseTrack (int);
+    void addTrack();
+    void removeTrack();
+    void renameTrack();
+    void copyTrack();
+    void moveTrack (int by);
+    bool everywhere() const;                          // « All Tracks »
+    void setMix (const QString& label, const std::function<void (edit::Song&)>&);       // volume, pan, Mute, Solo : sans couper la lecture
     bool unsaved() const { return hasSound() && history[now].id != savedId; }     // ni dans le projet, ni (sans projet) exporte
     const QString& project() const { return projectFolder; }           // "" : pas encore de projet
 
     void saveProject (std::function<void()> then = {});                 // Cmd + S ; demande ou, la premiere fois
     void saveProjectAs (std::function<void()> then = {});
     void addMarker();
-    void insertFiles (const QStringList&, edit::Frames at);              // AE2b : chacun devient une partie a son nom
+    void insertFiles (const QStringList&, edit::Frames at, int track = -1);              // AE2b : chacun devient une partie a son nom
     void paste();
 
     enum Panel { none, fadeIn, fadeOut, normalize, volume };
@@ -52,7 +65,7 @@ public:
 
     void exportSound (std::function<void()> then = {});
     void exportWith (int part, std::function<void()> then);             // part : elle seule cochee ; -1 : tout le son
-    struct Out { QString file; edit::Frames a = 0, b = 0; QString title; int track = 0; };        // titre et piste : une partie
+    struct Out { QString file; edit::Frames a = 0, b = 0; QString title; int track = 0; int only = -1; };        // titre et piste : une partie
     void startExport (std::vector<Out>, audio::Format, bool everything, std::function<void()> then = {});
     void restore (const QString& folder);
     void togglePlay();
@@ -76,18 +89,22 @@ public:
     struct Actions
     {
         QAction *open, *save, *saveAs, *marker, *exportIt, *undo, *redo, *cut, *copy, *paste, *del, *trim, *split, *duplicate, *silence, *reverse, *fadeIn, *fadeOut, *normalize, *volume, *channels, *mono, *left, *right, *swap, *stereo,
-                *play, *record, *monitor, *start, *loop, *all, *none, *zoomIn, *zoomOut, *zoomSelection, *showAll, *apply;
+                *play, *record, *monitor, *start, *loop, *all, *none, *zoomIn, *zoomOut, *zoomSelection, *showAll, *apply,
+                *addTrack, *importTrack, *removeTrack, *renameTrack, *copyTrack, *trackUp, *trackDown, *allTracks;
     } act {};
     WaveView* wave = nullptr;
     OverviewBar* overview = nullptr;
     QStackedWidget* pages = nullptr;
+    TrackHeads* heads = nullptr;
+    MasterStrip* master = nullptr;
+    QScrollBar* down = nullptr;                       // trop de pistes pour la fenetre
     QWidget *strip = nullptr, *banner = nullptr;
     QDoubleSpinBox *seconds = nullptr, *decibels = nullptr, *lufs = nullptr, *gain = nullptr;
     QSlider* pan = nullptr;
     QButtonGroup* ways = nullptr;                     // Normalize : 0 Peak, 1 Loudness
     QButtonGroup* curves = nullptr;
     QLabel *title = nullptr, *details = nullptr, *clock = nullptr, *stripName = nullptr, *measureText = nullptr, *panText = nullptr, *afterText = nullptr, *selectionText = nullptr, *status = nullptr, *load = nullptr;
-    QPushButton *listen = nullptr, *applyButton = nullptr, *outputButton = nullptr;
+    QPushButton *listen = nullptr, *applyButton = nullptr, *outputButton = nullptr, *newTrack = nullptr;
     QProgressBar* bar = nullptr;
     audio::Player player;
     Job job;
@@ -102,7 +119,8 @@ protected:
     bool eventFilter (QObject*, QEvent*) override;    // double-clic sur Pan : au centre
 
 private:
-    struct State { edit::Sound sound; edit::Frames a = 0, b = 0, cursor = 0; QString label; int id = 0; };
+    struct State { edit::Song song; int track = 0, cut = 0;             // cut : change avec les sons, pas avec les volumes
+                   edit::Frames a = 0, b = 0, cursor = 0; QString label; int id = 0; };
     void build();
     void buildActions();
     QWidget* buildTop();
@@ -118,7 +136,8 @@ private:
     void load_ (const QString&);
     void loadProject (const QString& folder);
     void writeProject (const QString& folder, bool fresh, std::function<void()> then);
-    void begin (const edit::Sound&, const QString& name, int edits, const QString& project = {});
+    void begin (const edit::Song&, const QString& name, int edits, const QString& project = {});
+    void changeSong (const QString& label, const std::function<void (edit::Song&)>&);
     void change (const QString& label, const std::function<void (edit::Sound&)>&);       // sans toucher a la selection ni au curseur
     void partMenu (int part, edit::Frames split, QPoint);
     void markerMenu (int marker, QPoint);
@@ -127,7 +146,10 @@ private:
     void exportPart (int);
 
     QString baseName() const;
-    void commit (const QString& label, edit::Sound, edit::Frames a, edit::Frames b, edit::Frames cursor);
+    void commit (const QString& label, edit::Song, edit::Frames a, edit::Frames b, edit::Frames cursor);
+    void commit (const QString& label, edit::Sound, edit::Frames a, edit::Frames b, edit::Frames cursor);       // la piste choisie
+    void trackMenu (QPoint);
+    void linkHead (TrackHead*, int);
     void go (size_t);                                 // Undo, Redo
     void refresh();                                   // boutons et textes
     void showSound();
@@ -135,8 +157,8 @@ private:
     void updatePanel();
     void measure();
     bool measures() const { return shown == normalize || shown == volume; }
-    void pasteNow (const edit::Pieces&);
-    void insertNext (std::shared_ptr<QStringList> files, edit::Frames at, size_t steps);
+    void pasteNow();
+    void insertNext (std::shared_ptr<QStringList> files, edit::Frames at, int track);
     void tick();
     void tickTake();
     void addTake (const QString& file, const QString& takeName, double rate, const QString& note);
@@ -145,23 +167,25 @@ private:
     void saveRescue();
     void say (const QString&, int ms = 8000);
     void remember (const QString& file, double seconds);
-    const edit::Sound& heard() const { return shown == none ? sound() : preview; }
-    std::pair<edit::Frames, edit::Frames> range() const;       // la selection, sinon tout
+    const edit::Song& heard() const { return shown == none ? song() : preview; }
+    std::pair<edit::Frames, edit::Frames> range() const;       // pour les outils : la selection, sinon toute la piste
+    std::pair<edit::Frames, edit::Frames> playRange() const;   // la selection, sinon tout
+    int active = 0;
+    int nextCut = 1;
 
     std::vector<State> history;
     size_t now = 0;
     int nextId = 1, savedId = 0, editsBefore = 0;
     QString name;
-    edit::Pieces clipboard;
+    std::vector<edit::Copied> clipboard;
     double clipboardRate = 0;
-    int clipboardChannels = 2;
     QString projectFolder;
     QJsonObject projectData;                          // le fichier tel que lu : les blocs des autres applis y restent
     std::map<QString, QString> hashes;                // empreinte des sons, calculee une fois
     std::set<QString> originals;                      // tous les sons ouverts : jamais ecrases
 
     Panel shown = none;
-    edit::Sound preview;
+    edit::Song preview;
     bool known = false;                               // la zone est mesuree
     audio::Level level;
 
@@ -179,7 +203,7 @@ private:
     double takeHeld = 0;
     int takeSilent = 0;
     QElapsedTimer spaceAge;
-    QWidget* takeStrip = nullptr;
+    QWidget *takeStrip = nullptr, *foot = nullptr;
     QLabel *takeTitle = nullptr, *takeTime = nullptr, *takeFrom = nullptr, *takeDb = nullptr;
     QProgressBar* takeLevel = nullptr;
     QWidget* buildTake();

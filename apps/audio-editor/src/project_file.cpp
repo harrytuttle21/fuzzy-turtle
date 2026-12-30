@@ -19,11 +19,16 @@ namespace projectfile
 {
 static QString say (const char* t) { return QCoreApplication::translate ("Project", t); }
 
-QJsonObject soundToJson (const edit::Sound& s, std::vector<edit::SourcePtr>& sources)
+using Numbers = std::map<const edit::Source*, int>;
+static QJsonArray markersToJson (const std::vector<edit::Marker>& list)
 {
-    std::map<const edit::Source*, int> numbers;
-    QJsonArray pieces, markers;
-    sources.clear();
+    QJsonArray markers;
+    for (const edit::Marker& m : list) markers.append (QJsonObject { { "at", (double) m.at }, { "name", QString::fromStdString (m.name) } });
+    return markers;
+}
+static QJsonObject soundToJson (const edit::Sound& s, std::vector<edit::SourcePtr>& sources, Numbers& numbers)
+{
+    QJsonArray pieces;
     for (const edit::Piece& p : s.pieces)
     {
         int source = -1;
@@ -43,11 +48,32 @@ QJsonObject soundToJson (const edit::Sound& s, std::vector<edit::SourcePtr>& sou
         if (! ramps.isEmpty()) o["ramps"] = ramps;
         pieces.append (o);
     }
-    for (const edit::Marker& m : s.markers) markers.append (QJsonObject { { "at", (double) m.at }, { "name", QString::fromStdString (m.name) } });
-    return { { "rate", s.rate }, { "channels", s.channels }, { "pieces", pieces }, { "markers", markers } };
+    return { { "rate", s.rate }, { "channels", s.channels }, { "pieces", pieces }, { "markers", markersToJson (s.markers) } };
 }
+QJsonObject songToJson (const edit::Song& s, std::vector<edit::SourcePtr>& sources)
+{
+    Numbers numbers;
+    sources.clear();
+    if (! s.mixing) return soundToJson (s.tracks.front().sound, sources, numbers);
+    QJsonArray tracks;
+    for (const edit::Track& t : s.tracks)
+    {
+        QJsonObject o = soundToJson (t.sound, sources, numbers);
+        o.remove ("markers");
+        o.remove ("rate");
+        o["name"] = QString::fromStdString (t.name);
+        o["color"] = t.color;
+        o["volume"] = t.volume;
+        o["pan"] = t.pan;
+        if (t.mute) o["mute"] = true;
+        if (t.solo) o["solo"] = true;
+        tracks.append (o);
+    }
+    return { { "rate", s.rate() }, { "tracks", tracks }, { "master", QJsonObject { { "volume", s.master } } }, { "markers", markersToJson (s.loose) } };
+}
+bool empty (const QJsonObject& m) { return m["pieces"].toArray().isEmpty() && m["tracks"].toArray().isEmpty(); }
 
-bool soundFromJson (const QJsonObject& o, const std::vector<edit::SourcePtr>& sources, edit::Sound& s)
+static bool soundFromJson (const QJsonObject& o, const std::vector<edit::SourcePtr>& sources, edit::Sound& s)
 {
     s = {};
     for (const QJsonValue v : o["pieces"].toArray())
@@ -73,7 +99,40 @@ bool soundFromJson (const QJsonObject& o, const std::vector<edit::SourcePtr>& so
     s.channels = o["channels"].toInt (2) > 1 ? 2 : 1;
     for (const QJsonValue v : o["markers"].toArray())
         edit::mark (s, std::clamp<edit::Frames> ((edit::Frames) v["at"].toDouble(), 0, s.length()), v["name"].toString().toStdString());
-    return ! s.pieces.empty() && s.rate > 0;
+    return s.rate > 0;
+}
+bool songFromJson (const QJsonObject& o, const std::vector<edit::SourcePtr>& sources, edit::Song& s)
+{
+    s = {};
+    if (! o["tracks"].isArray())
+    {
+        edit::Sound one;
+        if (! soundFromJson (o, sources, one) || one.pieces.empty()) return false;
+        s = edit::single (one);
+        return true;
+    }
+    s.mixing = true;
+    int id = 0;
+    for (const QJsonValue v : o["tracks"].toArray())
+    {
+        QJsonObject t = v.toObject();
+        t["rate"] = o["rate"];
+        edit::Track one;
+        if (! soundFromJson (t, sources, one.sound)) return false;
+        one.id = ++id;
+        one.name = t["name"].toString().toStdString();
+        one.color = std::max (0, t["color"].toInt());
+        one.volume = std::clamp (t["volume"].toDouble(), edit::kQuiet, edit::kLoudest);
+        one.pan = std::clamp (t["pan"].toDouble(), -1.0, 1.0);
+        one.mute = t["mute"].toBool();
+        one.solo = t["solo"].toBool();
+        s.tracks.push_back (std::move (one));
+    }
+    s.master = std::clamp (o["master"]["volume"].toDouble(), edit::kQuiet, edit::kLoudest);
+    edit::Sound marks;
+    for (const QJsonValue v : o["markers"].toArray()) edit::mark (marks, std::max<edit::Frames> (0, (edit::Frames) v["at"].toDouble()), v["name"].toString().toStdString());
+    s.loose = marks.markers;
+    return ! s.tracks.empty() && (int) s.tracks.size() <= edit::kTracks;
 }
 
 QString folderOf (const QString& path)
@@ -104,7 +163,7 @@ QString load (const QString& folder, Loaded& l)
     if (kind != "fuzzy-project") return say ("this is not a Fuzzy project, or it is damaged");
     if (l.data["version"].toInt (1) > 1) return say ("it was made with a newer version of the app");
     l.montage = l.data["apps"].toObject()["audioEditor"].toObject();
-    if (l.montage["pieces"].toArray().isEmpty()) return say ("it holds nothing for the Quick Audio Editor");
+    if (empty (l.montage)) return say ("it holds nothing for the Quick Audio Editor");
     std::map<QString, QJsonObject> all;
     for (const QJsonValue m : l.data["media"].toArray()) all[m["id"].toString()] = m.toObject();
     for (const QJsonValue used : l.montage["sources"].toArray())
@@ -118,12 +177,12 @@ QString load (const QString& folder, Loaded& l)
     return {};
 }
 
-QString save (const QString& folder, QJsonObject& data, const edit::Sound& s, const std::function<QString (const QString&)>& hash, const std::map<QString, QString>& moved)
+QString save (const QString& folder, QJsonObject& data, const edit::Song& s, const std::function<QString (const QString&)>& hash, const std::map<QString, QString>& moved)
 {
     if (! QDir().mkpath (folder)) return say ("cannot create the folder");
     const QString now = QDateTime::currentDateTimeUtc().toString (Qt::ISODate), me = "fuzzy-audio-editor/" + editorVersion();
     std::vector<edit::SourcePtr> used;
-    QJsonObject montage = soundToJson (s, used), apps = data["apps"].toObject(), meta = data["meta"].toObject(), timing = data["timing"].toObject();
+    QJsonObject montage = songToJson (s, used), apps = data["apps"].toObject(), meta = data["meta"].toObject(), timing = data["timing"].toObject();
     // Nos sons d'avant laissent leur place ; ceux des autres applis restent
     std::vector<QString> before;
     for (const QJsonValue o : apps["audioEditor"].toObject()["sources"].toArray()) before.push_back (o["media"].toString());
@@ -153,7 +212,7 @@ QString save (const QString& folder, QJsonObject& data, const edit::Sound& s, co
     meta["title"] = QFileInfo (folder).completeBaseName();
     meta["modified"] = now;
     meta["modifiedBy"] = me;
-    if (! timing.contains ("sampleRate")) timing["sampleRate"] = s.rate;
+    if (! timing.contains ("sampleRate")) timing["sampleRate"] = s.rate();
     QJsonObject d = data;
     d["format"] = "fuzzy-project";
     d["version"] = 1;

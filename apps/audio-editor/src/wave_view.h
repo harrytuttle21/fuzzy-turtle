@@ -7,6 +7,7 @@
 
 QString clockText (edit::Frames at, double rate, bool thousandths = true);
 
+QColor trackColor (int);
 QString partName (const edit::Part&, size_t number);   // « Part 3 » sans nom
 
 struct FadeLine { edit::Frames a = 0, b = 0; bool out = false; int curve = 0; };     // la courbe dessinee pendant un reglage
@@ -16,7 +17,16 @@ class WaveView : public QWidget
     Q_OBJECT
 public:
     explicit WaveView (QWidget* parent = nullptr);
-    void setSound (const edit::Sound&);               // garde la vue et la selection, ramenees dans le son
+    // Garde la vue et la selection. active : la piste choisie ; all : « All Tracks » (AE4b1)
+    void setSong (const edit::Song&, int active = 0, bool all = false);
+    int laneCount() const { return (int) lanes.size(); }
+    double laneTop (int i) const { return kHead + i * laneHeight() - scroll; }
+    double laneHeight() const;                        // les pistes se partagent la hauteur, entre 72 et 98 points
+    int laneAt (double y) const;                      // laneCount() : sous la derniere ; -1 : au-dessus
+    void setScroll (int y);                           // vers le bas, s'il y a trop de pistes
+    int scrollNow() const { return scroll; }
+    int scrollMost() const;
+    static constexpr int kHead = 40;                  // la regle, avec plusieurs pistes
     void setFade (const FadeLine& f) { fadeLine = f; update(); }
     void select (edit::Frames a, edit::Frames b);     // a == b : plus de selection
     void setCursor (edit::Frames at, bool follow = false);
@@ -25,8 +35,9 @@ public:
     edit::Frames selectionEnd() const { return selB; }
     edit::Frames cursorAt() const { return cursor; }
 
-    void setDrop (edit::Frames at, const QString& words) { dropPlace = at; dropWords = words; update(); }       // -1 : rien au-dessus
+    void setDrop (edit::Frames at, const QString& words, int lane = 0) { dropPlace = at; dropWords = words; dropTo = lane; update(); }       // -1 : rien au-dessus
     edit::Frames dropAt() const { return dropPlace; }
+    int dropLane() const { return dropTo; }
     void reveal (edit::Frames a, edit::Frames b);     // montre cette zone, si elle est cachee
 
     // AE4a : la prise en cours, dessinee par-dessus a partir de `at` ; frames < 0 : plus de prise. Les listes restent a l'appelant
@@ -46,6 +57,8 @@ signals:
     void selecting();                                 // pendant le geste
     void cursorMoved();
     void viewChanged();
+    void laneChosen (int);                            // un clic sur une autre piste
+    void laneScroll (int by);
     // AE2a : les parties (bande au-dessus de l'onde) et les reperes
     void splitMoved (edit::Frames from, edit::Frames to);
     void markerMoved (int index, edit::Frames to);
@@ -73,19 +86,39 @@ private:
     int splitAt (double x) const;                     // numero de la partie qui commence a ce trait, 0 = aucun
     QRectF flag (size_t marker) const;
     int markerAt (QPointF) const;
-    edit::Sound sound;
-    std::vector<edit::Part> parts;
+    struct Lane
+    {
+        edit::Sound sound;
+        std::vector<edit::Part> parts;
+        std::vector<edit::Clip> clips;
+        std::unique_ptr<audio::Reader> reader;
+        std::vector<audio::Column> cache;
+        bool stale = true, quiet = false;
+        QString name;
+        int color = 0;
+    };
+    std::vector<Lane> lanes = std::vector<Lane> (1);
+    int active = 0, scroll = 0, dropTo = 0;
+    bool mixing = false, all = false;
+    const edit::Sound& sound() const { return lanes[(size_t) active].sound; }
+    const std::vector<edit::Part>& parts() const { return lanes[(size_t) active].parts; }
+    std::vector<edit::Marker> markers;
+    double rate = 44100;
+    int ruler() const { return mixing ? kHead : 28; }
+    edit::Frames limit() const { return mixing ? total() : length; }  // plusieurs pistes : on peut poser un son apres la fin
+    void refreshLanes() { for (Lane& l : lanes) l.stale = true; }
+    void drawTake (QPainter&, double h);
+    void drawFade (QPainter&, double h);
+    void drawLanes (QPainter&);
+    int tagAt (QPointF) const;                        // le nom d'un son, dans la piste choisie : numero de la partie, ou -1
     int dragSplit = 0, dragMarker = -1;               // ce qu'on tient
     double dragX = 0;
     edit::Frames length = 0;
-    std::unique_ptr<audio::Reader> reader;
-    std::vector<audio::Column> cache;
-    bool stale = true;
     double from = 0, per = 1;
     bool fitted = true;                               // tout est affiche : le reste si la fenetre grandit
     edit::Frames selA = 0, selB = 0, cursor = 0, anchor = 0;
     FadeLine fadeLine;
-    edit::Frames total() const { return takeFrames < 0 ? length : std::max (length, takeAt + takeLong + (edit::Frames) (sound.rate * 2)); }
+    edit::Frames total() const { const edit::Frames most = mixing ? length + std::max (length / 20, (edit::Frames) (rate * 5)) : length; return takeFrames < 0 ? most : std::max (most, takeAt + takeLong + (edit::Frames) (rate * 2)); }
     edit::Frames takeAt = 0, takeFrames = -1, takeLong = 0;           // takeLong : a la frequence du montage
     double takeRate = 44100;
     const std::vector<float> *takeLow = nullptr, *takeHigh = nullptr;

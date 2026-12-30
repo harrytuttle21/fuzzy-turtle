@@ -14,6 +14,7 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
+#include <QLayout>
 #include <QLabel>
 #include <QMenu>
 #include <QMessageBox>
@@ -21,6 +22,7 @@
 #include <QProgressBar>
 #include <QProgressDialog>
 #include <QPushButton>
+#include <QScrollBar>
 #include <QSettings>
 #include <QSlider>
 #include <QStackedWidget>
@@ -128,7 +130,7 @@ void EditorWindow::load_ (const QString& file)
     {
         pages->setCurrentIndex (before);
         if (! error.isEmpty()) return say (tr ("“%1” cannot be opened: %2").arg (QFileInfo (file).fileName(), error), 15000);
-        begin (edit::fromSource (*result), QFileInfo (file).fileName(), 0);
+        begin (edit::single (edit::fromSource (*result)), QFileInfo (file).fileName(), 0);
         remember (QString::fromStdString (from), (double) (*result)->frames / (*result)->rate);
         if ((*result)->cutShort) say (tr ("“%1” stops before its announced end: the file may be damaged").arg (name), 20000);
     });
@@ -190,12 +192,12 @@ void EditorWindow::loadProject (const QString& folder)
     }, [=, this] (QString error)
     {
         pages->setCurrentIndex (before);
-        edit::Sound s;
-        if (error.isEmpty() && ! projectfile::soundFromJson (p->montage, *sources, s)) error = tr ("it is damaged");
+        edit::Song s;
+        if (error.isEmpty() && ! projectfile::songFromJson (p->montage, *sources, s)) error = tr ("it is damaged");
         if (! error.isEmpty()) return say (tr ("“%1” cannot be opened: %2").arg (shownName, error), 15000);
         projectData = p->data;
         begin (s, shownName, 0, folder);
-        remember (folder, (double) s.length() / s.rate);
+        remember (folder, (double) s.length() / s.rate());
         bool different = false;
         for (size_t i = 0; i < sources->size(); ++i)
         {
@@ -207,17 +209,19 @@ void EditorWindow::loadProject (const QString& folder)
         else if (different) say (tr ("The original sound has changed since this project was saved: check the edits"), 20000);
     });
 }
-void EditorWindow::begin (const edit::Sound& s, const QString& n, int edits, const QString& project_)
+void EditorWindow::begin (const edit::Song& s, const QString& n, int edits, const QString& project_)
 {
     name = n;
     projectFolder = project_;
     if (projectFolder.isEmpty()) projectData = {};
     history.clear();
-    history.push_back ({ s, 0, 0, 0, {}, nextId++ });
+    active = 0;
+    history.push_back ({ s, 0, ++nextCut, 0, 0, 0, {}, nextId++ });
+    act.allTracks->setChecked (false);
     now = 0;
     editsBefore = edits;
     savedId = edits > 0 ? 0 : history[0].id;          // restaure : pas encore exporte
-    for (const edit::Piece& p : s.pieces)
+    for (const edit::Track& t : s.tracks) for (const edit::Piece& p : t.sound.pieces)
         if (p.source != nullptr) originals.insert (QFileInfo (QString::fromStdString (p.source->original)).canonicalFilePath());
     wave->select (0, 0);
     wave->setCursor (0);
@@ -230,7 +234,7 @@ void EditorWindow::begin (const edit::Sound& s, const QString& n, int edits, con
 void EditorWindow::restore (const QString& folder)
 {
     if (job.running()) return;
-    auto s = std::make_shared<edit::Sound>();
+    auto s = std::make_shared<edit::Song>();
     auto sources = std::make_shared<std::vector<std::shared_ptr<edit::Source>>>();
     QString n, project_;
     int edits = 0;
@@ -287,33 +291,42 @@ void EditorWindow::dragMoveEvent (QDragMoveEvent* e)
     if (pages->currentIndex() != 1 || isAnyProject (files.front())) return;
     const QPoint p = wave->mapFrom (this, e->position().toPoint());
     const bool above = wave->rect().contains (p);
+    int lane = active;
+    if (above && song().mixing)
+    {
+        lane = std::max (0, wave->laneAt (p.y()));
+        if (lane >= edit::kTracks) lane = edit::kTracks - 1;
+    }
     wave->setDrop (above ? wave->at (p.x()) : wave->cursorAt(),
-                   files.size() == 1 ? tr ("Insert “%1” here").arg (QFileInfo (files.front()).fileName()) : tr ("Insert %1 sounds here").arg (files.size()));
+                   files.size() == 1 ? (lane >= wave->laneCount() ? tr ("New track with “%1”") : song().mixing ? tr ("Put “%1” here") : tr ("Insert “%1” here")).arg (QFileInfo (files.front()).fileName())
+                                        : (song().mixing ? tr ("Put %1 sounds here") : tr ("Insert %1 sounds here")).arg (files.size()), lane);
 }
 void EditorWindow::dragLeaveEvent (QDragLeaveEvent*) { wave->setDrop (-1, {}); }
 void EditorWindow::dropEvent (QDropEvent* e)
 {
     const QStringList files = soundsIn (e->mimeData());
     const Frames at = wave->dropAt() >= 0 ? wave->dropAt() : wave->cursorAt();
+    const int lane = wave->dropAt() >= 0 ? wave->dropLane() : active;
     wave->setDrop (-1, {});
     if (files.isEmpty()) return;
     e->acceptProposedAction();
-    QTimer::singleShot (0, this, [=, this] { pages->currentIndex() == 1 && ! isAnyProject (files.front()) ? insertFiles (files, at) : openFile (files.front()); });
+    QTimer::singleShot (0, this, [=, this] { pages->currentIndex() == 1 && ! isAnyProject (files.front()) ? insertFiles (files, at, lane) : openFile (files.front()); });
 }
-void EditorWindow::insertFiles (const QStringList& files, Frames at)
+// track : -1, celle choisie ; apres la derniere : une piste neuve
+void EditorWindow::insertFiles (const QStringList& files, Frames at, int track_)
 {
     if (! hasSound() || job.running() || recording()) return;
     closePanel();
     stopPlaying();
-    insertNext (std::make_shared<QStringList> (files), at, 0);
+    insertNext (std::make_shared<QStringList> (files), at, track_ < 0 ? active : std::min (track_, (int) song().tracks.size()));
 }
-void EditorWindow::insertNext (std::shared_ptr<QStringList> files, Frames at, size_t done)
+void EditorWindow::insertNext (std::shared_ptr<QStringList> files, Frames at, int to)
 {
     if (files->isEmpty()) return;
     const QString file = QFileInfo (files->takeFirst()).absoluteFilePath(), shownName = QFileInfo (file).fileName();
     auto result = std::make_shared<std::shared_ptr<edit::Source>>();
     const std::string from = file.toStdString(), work = rescue.workFile().toStdString();
-    const double rate = sound().rate;
+    const double rate = song().rate();
     busyText->setText (tr ("Inserting “%1”").arg (shownName));
     pages->setCurrentIndex (2);
     job.start ([=] (const Job::GoOn& goOn) { return audio::open (from, work, *result, goOn, rate); }, [=, this] (QString error)
@@ -322,32 +335,43 @@ void EditorWindow::insertNext (std::shared_ptr<QStringList> files, Frames at, si
         if (! error.isEmpty()) return say (tr ("“%1” cannot be inserted: %2").arg (shownName, error), 15000);
         edit::Pieces what = edit::fromSource (*result).pieces;
         const Frames n = edit::lengthOf (what);
-        edit::Sound s = sound();
-        edit::join (s, what, (*result)->channels);
-        edit::insertPart (s, at, std::move (what), QFileInfo (file).completeBaseName().toStdString());
+        const std::string label = QFileInfo (file).completeBaseName().toStdString();
+        edit::Song s = song();
+        int lane = to;
+        if (lane >= (int) s.tracks.size())
+        {
+            if ((int) s.tracks.size() >= edit::kTracks) return say (tr ("%1 tracks at most").arg (edit::kTracks));
+            lane = edit::addTrack (s, label, baseName().toStdString());
+        }
+        edit::Sound& t = s.tracks[(size_t) lane].sound;
+        edit::join (t, what, (*result)->channels);
+        if (s.mixing) { what.front().split = true; what.front().label = label; edit::cover (t, at, what); }                  // 7a : recouvre
+        else edit::insertPart (t, at, std::move (what), label);
         originals.insert (QFileInfo (file).canonicalFilePath());
-        commit (tr ("Insert"), std::move (s), at, at + n, at);
-        wave->reveal (at, at + n);
+        const Frames next = at + n;
+        active = lane;
+        commit (tr ("Insert"), std::move (s), at, next, at);
+        wave->reveal (at, next);
         if (std::abs ((*result)->nativeRate - rate) > 0.5)
             say (tr ("“%1” was converted from %2 to %3 kHz").arg (shownName).arg ((*result)->nativeRate / 1000).arg (rate / 1000), 10000);
-        insertNext (files, at + n, done + 1);
+        insertNext (files, next, lane);
     });
 }
 void EditorWindow::paste()
 {
     closePanel();
     if (clipboard.empty() || ! hasSound() || job.running()) return;
-    if (std::abs (clipboardRate - sound().rate) < 0.5) return pasteNow (clipboard);
+    if (std::abs (clipboardRate - song().rate()) < 0.5) return pasteNow();
     stopPlaying();                                    // une autre frequence : les sons copies sont convertis d'abord
     auto pairs = std::make_shared<std::vector<std::pair<edit::SourcePtr, edit::SourcePtr>>>();
     std::vector<std::string> work;
-    for (const edit::Piece& p : clipboard)
+    for (const edit::Copied& c : clipboard) for (const edit::Piece& p : c.pieces)
         if (p.source != nullptr && std::none_of (pairs->begin(), pairs->end(), [&] (const auto& x) { return x.first == p.source; }))
         {
             pairs->push_back ({ p.source, nullptr });
             work.push_back (rescue.workFile().toStdString());
         }
-    const double rate = sound().rate, was = clipboardRate;
+    const double rate = song().rate(), was = clipboardRate;
     busyText->setText (tr ("Converting from %1 to %2 kHz").arg (was / 1000).arg (rate / 1000));
     pages->setCurrentIndex (2);
     job.start ([=] (const Job::GoOn& goOn) -> std::string
@@ -363,20 +387,20 @@ void EditorWindow::paste()
     {
         pages->setCurrentIndex (1);
         if (! error.isEmpty()) return say (tr ("Not pasted: %1").arg (error), 15000);
-        clipboard = edit::rescaled (clipboard, *pairs);                               // la prochaine fois, c'est deja fait
+        for (edit::Copied& c : clipboard) c.pieces = edit::rescaled (c.pieces, *pairs);                       // la prochaine fois, c'est deja fait
         clipboardRate = rate;
-        pasteNow (clipboard);
+        pasteNow();
     });
 }
-void EditorWindow::pasteNow (const edit::Pieces& copied)
+void EditorWindow::pasteNow()
 {
-    edit::Sound s = sound();
-    edit::Pieces what = copied;
-    edit::join (s, what, clipboardChannels);
+    edit::Song s = song();
     const Frames at = wave->hasSelection() ? wave->selectionStart() : on ? player.position() : wave->cursorAt();
-    if (wave->hasSelection()) edit::remove (s, at, wave->selectionEnd());
-    edit::insert (s, at, what);                       // 7a de l'AE1 : pousse la suite
-    commit (tr ("Paste"), std::move (s), 0, 0, at + edit::lengthOf (what));
+    if (wave->hasSelection()) edit::remove (s, (size_t) active, everywhere(), at, wave->selectionEnd());
+    edit::paste (s, (size_t) active, everywhere(), at, clipboard);                    // une piste : pousse la suite ; plusieurs : recouvre
+    Frames n = 0;
+    for (const edit::Copied& c : clipboard) n = std::max (n, edit::lengthOf (c.pieces));
+    commit (tr ("Paste"), std::move (s), 0, 0, at + n);
 }
 bool EditorWindow::eventFilter (QObject* o, QEvent* e)
 {
@@ -392,35 +416,86 @@ void EditorWindow::remember (const QString& file, double length)
 }
 
 // ------------------------------------------------------------------------------------------------ l'historique
+bool EditorWindow::everywhere() const { return hasSound() && song().mixing && act.allTracks->isChecked(); }
+std::pair<Frames, Frames> EditorWindow::playRange() const
+{
+    return wave->hasSelection() ? std::pair { wave->selectionStart(), wave->selectionEnd() } : std::pair { Frames (0), song().length() };
+}
 std::pair<Frames, Frames> EditorWindow::range() const
 {
-    return wave->hasSelection() ? std::pair { wave->selectionStart(), wave->selectionEnd() } : std::pair { Frames (0), sound().length() };
+    return wave->hasSelection() || ! song().mixing || everywhere() ? playRange() : edit::content (sound());
 }
-void EditorWindow::commit (const QString& label, edit::Sound s, Frames a, Frames b, Frames cursor)
+void EditorWindow::commit (const QString& label, edit::Song s, Frames a, Frames b, Frames cursor)
 {
     State& before = history[now];
     before.a = wave->selectionStart();
     before.b = wave->selectionEnd();
     before.cursor = wave->cursorAt();
+    if (before.song.tracks.size() == s.tracks.size()) before.track = active;
     history.resize (now + 1);
-    history.push_back ({ std::move (s), a, b, cursor, label, nextId++ });
+    history.push_back ({ std::move (s), active, ++nextCut, a, b, cursor, label, nextId++ });
+    go (now + 1);
+}
+void EditorWindow::commit (const QString& label, edit::Sound one, Frames a, Frames b, Frames cursor)
+{
+    edit::Song s = song();
+    if (s.mixing) edit::settle (one);
+    s.tracks[(size_t) active].sound = std::move (one);
+    commit (label, std::move (s), a, b, cursor);
+}
+// Un reglage du mixage : dans l'historique, mais la lecture continue
+void EditorWindow::setMix (const QString& label, const std::function<void (edit::Song&)>& how)
+{
+    if (! hasSound() || (job.running() && ! measures())) return;
+    edit::Song s = song();
+    how (s);
+    bool same = std::abs (s.master - song().master) < 1e-9;
+    for (size_t i = 0; i < s.tracks.size(); ++i)
+    {
+        const edit::Track &x = s.tracks[i], &y = song().tracks[i];
+        same = same && std::abs (x.volume - y.volume) < 1e-9 && std::abs (x.pan - y.pan) < 1e-9 && x.mute == y.mute && x.solo == y.solo;
+    }
+    if (same) return player.setMix (s);
+    closePanel();
+    State next = history[now];
+    next.song = std::move (s);
+    next.track = active;
+    next.a = wave->selectionStart();
+    next.b = wave->selectionEnd();
+    next.cursor = wave->cursorAt();
+    next.label = label;
+    next.id = nextId++;
+    history.resize (now + 1);
+    history.push_back (std::move (next));
     go (now + 1);
 }
 void EditorWindow::go (size_t to)
 {
-    const bool playing = on;
+    const bool same = history[to].cut == history[now].cut, playing = on && ! same;                   // seul le mixage change : rien ne s'arrete
     if (playing) { player.stop(); on = false; }
     now = to;
     const State& s = history[now];
+    active = std::clamp (s.track, 0, (int) s.song.tracks.size() - 1);
     shown = none;
     strip->hide();
     wave->setFade ({});
     showSound();
-    wave->select (s.a, s.b);
-    wave->setCursor (s.cursor, true);
+    if (same) player.setMix (song());
+    else
+    {
+        wave->select (s.a, s.b);
+        wave->setCursor (s.cursor, true);
+    }
     unsaved() ? rescueTimer->start() : rescue.clear();
-    if (playing && sound().length() > 0) playFrom (s.cursor);
+    if (playing && song().length() > 0) playFrom (s.cursor);
     refresh();
+}
+void EditorWindow::changeSong (const QString& what, const std::function<void (edit::Song&)>& how)
+{
+    closePanel();
+    edit::Song s = song();
+    how (s);
+    commit (what, std::move (s), wave->selectionStart(), wave->selectionEnd(), on ? player.position() : wave->cursorAt());
 }
 void EditorWindow::change (const QString& what, const std::function<void (edit::Sound&)>& how)
 {
@@ -431,13 +506,118 @@ void EditorWindow::change (const QString& what, const std::function<void (edit::
 }
 void EditorWindow::showSound()
 {
-    wave->setSound (heard());
-    overview->setSound (heard());
+    const edit::Song& s = heard();
+    wave->setSong (s, active, everywhere());
+    overview->setSound (s.tracks.front().sound);
+    overview->setVisible (! s.mixing);
+    pages->widget (1)->layout()->setContentsMargins (s.mixing ? 0 : 24, s.mixing ? 0 : 12, s.mixing ? 0 : 24, 0);       // les pistes prennent toute la largeur
+    foot->layout()->setContentsMargins (s.mixing ? 24 : 0, 0, s.mixing ? 24 : 0, 0);
+    heads->setVisible (s.mixing);
+    master->setVisible (s.mixing);
+    if (s.mixing) { heads->setSong (s, active); master->setLevel (s.master); }
+    down->setVisible (s.mixing && wave->scrollMost() > 0);
+}
+
+// ------------------------------------------------------------------------------------------------ les pistes (AE4b1)
+void EditorWindow::chooseTrack (int n)
+{
+    if (! hasSound() || recording() || n == active || n < 0 || n >= (int) song().tracks.size()) return;
+    if (shown != none && ! everywhere()) closePanel();
+    active = n;
+    showSound();
+    refresh();
+}
+void EditorWindow::addTrack()
+{
+    if (! hasSound() || job.running() || recording()) return;
+    if ((int) song().tracks.size() >= edit::kTracks) return say (tr ("%1 tracks at most").arg (edit::kTracks));
+    closePanel();
+    edit::Song s = song();
+    const auto used = [&] (const std::string& n) { return std::any_of (s.tracks.begin(), s.tracks.end(), [&] (const edit::Track& t) { return t.name == n; }); };
+    std::string n;
+    for (size_t i = s.tracks.size() + 1; n.empty() || used (n); ++i) n = tr ("Track %1").arg (i).toStdString();
+    const int was = active, fresh = edit::addTrack (s, n, baseName().toStdString());
+    active = fresh;
+    commit (tr ("Add Track"), std::move (s), wave->selectionStart(), wave->selectionEnd(), on ? player.position() : wave->cursorAt());
+    history[now - 1].track = was;
+    down->setValue (down->maximum());
+    if (song().tracks.size() == 2) wave->showAll();
+}
+void EditorWindow::removeTrack()
+{
+    if (! hasSound() || ! song().mixing || song().tracks.size() < 2 || job.running()) return;
+    const int was = active;
+    edit::Song s = song();
+    s.tracks.erase (s.tracks.begin() + active);
+    active = std::min (active, (int) s.tracks.size() - 1);
+    const QString n = QString::fromStdString (song().tracks[(size_t) was].name);
+    closePanel();
+    commit (tr ("Delete Track"), std::move (s), wave->selectionStart(), wave->selectionEnd(), on ? player.position() : wave->cursorAt());
+    history[now - 1].track = was;
+    say (tr ("“%1” is deleted. Undo brings it back.").arg (n));
+}
+void EditorWindow::renameTrack()
+{
+    if (! hasSound() || ! song().mixing || job.running()) return;
+    const QString was = QString::fromStdString (song().tracks[(size_t) active].name), now_ = askName (tr ("Rename Track"), was);
+    if (now_.isEmpty() || now_ == was) return;
+    changeSong (tr ("Rename Track"), [&] (edit::Song& s) { s.tracks[(size_t) active].name = now_.toStdString(); });
+}
+void EditorWindow::copyTrack()
+{
+    if (! hasSound() || ! song().mixing || job.running()) return;
+    if ((int) song().tracks.size() >= edit::kTracks) return say (tr ("%1 tracks at most").arg (edit::kTracks));
+    changeSong (tr ("Duplicate Track"), [this] (edit::Song& s)
+    {
+        const size_t from = (size_t) active;
+        const int n = edit::addTrack (s, s.tracks[from].name + " 2", {});
+        edit::Track t = s.tracks[from];
+        t.id = s.tracks[(size_t) n].id;
+        t.name = s.tracks[(size_t) n].name;
+        t.color = s.tracks[(size_t) n].color;
+        s.tracks.pop_back();
+        s.tracks.insert (s.tracks.begin() + active + 1, t);
+    });
+}
+void EditorWindow::moveTrack (int by)
+{
+    if (! hasSound() || ! song().mixing || job.running()) return;
+    const int to = active + by, was = active;
+    if (to < 0 || to >= (int) song().tracks.size()) return;
+    closePanel();
+    edit::Song s = song();
+    std::swap (s.tracks[(size_t) active], s.tracks[(size_t) to]);
+    active = to;
+    commit (tr ("Move Track"), std::move (s), wave->selectionStart(), wave->selectionEnd(), on ? player.position() : wave->cursorAt());
+    history[now - 1].track = was;
+}
+void EditorWindow::trackMenu (QPoint where)
+{
+    QMenu m (this);
+    m.addActions ({ act.renameTrack, act.copyTrack, act.trackUp, act.trackDown });
+    m.addSeparator();
+    m.addAction (act.removeTrack);
+    m.exec (where);
+}
+void EditorWindow::linkHead (TrackHead* h, int n)
+{
+    const size_t i = (size_t) n;
+    connect (h, &TrackHead::chosen, this, [=, this] { chooseTrack (n); });
+    connect (h, &TrackHead::rename, this, [this] { renameTrack(); });
+    connect (h, &TrackHead::menu, this, [this] (QPoint p) { if (! recording()) trackMenu (p); });
+    connect (h, &TrackHead::muted, this, [=, this] (bool yes) { setMix (yes ? tr ("Mute") : tr ("Mute Off"), [=] (edit::Song& s) { s.tracks[i].mute = yes; }); });
+    connect (h, &TrackHead::soloed, this, [=, this] (bool yes) { setMix (yes ? tr ("Solo") : tr ("Solo Off"), [=] (edit::Song& s) { s.tracks[i].solo = yes; }); });
+    connect (h, &TrackHead::moving, this, [=, this] (double db, double pan_) { edit::Song s = song(); s.tracks[i].volume = db; s.tracks[i].pan = pan_; player.setMix (s); });
+    connect (h, &TrackHead::moved, this, [=, this] (double db, double pan_)
+    {
+        const bool volume_ = std::abs (song().tracks[i].volume - db) > 1e-9;
+        setMix (volume_ ? tr ("Track Volume") : tr ("Track Pan"), [=] (edit::Song& s) { s.tracks[i].volume = db; s.tracks[i].pan = pan_; });
+    });
 }
 void EditorWindow::saveRescue()
 {
     if (! unsaved()) return;
-    if (! rescue.write (sound(), name, editsBefore + (int) now, projectFolder)) say (tr ("The rescue copy cannot be written: is the disk full?"), 15000);
+    if (! rescue.write (song(), name, editsBefore + (int) now, projectFolder)) say (tr ("The rescue copy cannot be written: is the disk full?"), 15000);
 }
 
 // ------------------------------------------------------------------------------------------------ les reglages : fondus, normaliser
@@ -447,7 +627,7 @@ void EditorWindow::openPanel (Panel p)
     if (shown == p) return closePanel();
     if (shown != none) closePanel();
     shown = p;
-    preview = sound();
+    preview = song();
     stripName->setText (p == fadeIn ? tr ("Fade In") : p == fadeOut ? tr ("Fade Out") : p == volume ? tr ("Volume") : tr ("Normalize"));
     fadeBox->setVisible (p == fadeIn || p == fadeOut);
     normalBox->setVisible (p == normalize);
@@ -516,8 +696,9 @@ static QString signedText (double v) { return (v >= 0 ? "+" : "") + QString::num
 void EditorWindow::updatePanel()
 {
     if (shown == none) return;
-    preview = sound();
+    preview = song();
     const auto [a, b] = range();
+    const auto each = [this] (const std::function<void (edit::Sound&)>& what) { for (size_t i : edit::scope (preview, (size_t) active, everywhere())) what (preview.tracks[i].sound); };
     const auto bold = [] (const QString& t) { return QString ("<b style='color:%1'>%2</b>").arg (T::css (T::text), t); };
     const auto warn = [] (const QString& t) { return QString ("<span style='color:%1'>%2</span>").arg (T::css (T::orangeText), t); };
     bool ready = true;
@@ -526,7 +707,7 @@ void EditorWindow::updatePanel()
         const bool loud = ways->checkedId() == 1;
         decibels->setVisible (! loud);
         lufs->setVisible (loud);
-        const QString part = wave->hasSelection() ? tr ("Selection") : tr ("Whole sound");
+        const QString part = wave->hasSelection() ? tr ("Selection") : song().mixing ? tr ("Whole track") : tr ("Whole sound");
         ready = known && level.peak() > 1e-5f && (! loud || level.lufs > -100);
         QString text;
         if (! known) text = tr ("Measuring…");
@@ -539,7 +720,7 @@ void EditorWindow::updatePanel()
             if (held) by = most;
             text = tr ("Now %1 · Gain %2").arg (bold (loud ? tr ("%1 LUFS").arg (level.lufs, 0, 'f', 1) : tr ("%1 dB").arg (peak, 0, 'f', 1)), bold (signedText (by) + " dB")) + " · "
                  + (held ? warn (tr ("Stops at %1 LUFS, so peaks stay under -1 dB").arg (level.lufs + by, 0, 'f', 1)) : part);
-            edit::gain (preview, a, b, std::pow (10.0, by / 20));
+            each ([&, a = a, b = b] (edit::Sound& s) { edit::gain (s, a, b, std::pow (10.0, by / 20)); });
         }
         measureText->setText (text);
     }
@@ -548,7 +729,7 @@ void EditorWindow::updatePanel()
         const double by = std::pow (10.0, gain->value() / 20), side = pan->value() / 100.0;
         ready = std::abs (gain->value()) > 0.04 || pan->value() != 0;
         panText->setText (pan->value() == 0 ? tr ("Center") : QString ("%1 %2").arg (std::abs (pan->value())).arg (pan->value() < 0 ? "L" : "R"));
-        if (ready) edit::volume (preview, a, b, by, side);
+        if (ready) each ([&, a = a, b = b] (edit::Sound& s) { edit::volume (s, a, b, by, side); });
         const edit::Mix m = edit::panOf (side);
         const double after = decibelsOf (by * std::max (level.left * m.ll, level.right * m.rr));
         afterText->setText (! known ? tr ("Measuring…") : level.peak() < 1e-5f ? tr ("Only silence here")
@@ -558,7 +739,7 @@ void EditorWindow::updatePanel()
     {
         const Frames n = std::clamp<Frames> (std::llround (seconds->value() * sound().rate), 1, b - a);
         const Frames from = shown == fadeIn ? a : b - n, to = from + n;
-        edit::fade (preview, from, to, shown == fadeOut, curves->checkedId());
+        each ([&] (edit::Sound& s) { edit::fade (s, from, to, shown == fadeOut, curves->checkedId()); });
         wave->setFade ({ from, to, shown == fadeOut, curves->checkedId() });
     }
     applyButton->setEnabled (ready);
@@ -584,13 +765,14 @@ void EditorWindow::applyPanel()
 void EditorWindow::playFrom (Frames at)
 {
     if (! hasSound() || (job.running() && ! measures())) return;
-    const edit::Sound& s = heard();
-    const auto [a, b] = range();
+    const edit::Song& s = heard();
+    const auto [a, b] = playRange();
     if (b <= a) return;
     if (at < a || at >= b) at = a;
     const std::string error = player.play (s, at, a, b, act.loop->isChecked());
     if (! error.empty()) return say (tr ("Nothing to hear: %1").arg (QString::fromStdString (error)));
     on = true;
+    master->restart();
     startedAt = at;
     playEnd = b;
     refresh();
@@ -619,6 +801,7 @@ void EditorWindow::stopPlaying()
 void EditorWindow::tick()
 {
     if (recording()) tickTake();
+    if (master->isVisible()) { const auto m = player.meter(); master->showMeter (m.left, m.right, m.lufs, on); }
     if (on)
     {
         const Frames at = player.position();
@@ -684,7 +867,8 @@ void EditorWindow::startRecording()
     closePanel();
     stopPlaying();
     const QString folder = takesFolder();
-    const auto used = hasSound() ? edit::parts (sound()) : std::vector<edit::Part>();
+    std::vector<edit::Part> used;
+    if (hasSound()) for (const edit::Track& t : song().tracks) for (const edit::Part& p : edit::parts (t.sound)) used.push_back (p);
     for (int i = 1; ; ++i)
     {
         takeName = tr ("Take %1").arg (i);
@@ -710,7 +894,7 @@ void EditorWindow::startRecording()
     const auto& in = player.input();
     takeFrom->setText (QString::fromStdString (player.inputInUse()) + " · " + (in.channels > 1 ? QString ("%1-%2").arg (in.first + 1).arg (in.first + 2) : QString::number (in.first + 1)));
     takeStrip->show();
-    if (! hasSound()) wave->setSound ({ {}, player.inputRate(), 1, {} });
+    if (! hasSound()) wave->setSong (edit::single ({ {}, player.inputRate(), 1, {} }));
     pages->setCurrentIndex (1);
     wave->select (0, 0);
     wave->setTake (takeAt, 0, player.inputRate(), &takeLow, &takeHigh);
@@ -778,7 +962,7 @@ void EditorWindow::addTake (const QString& file, const QString& part, double, co
         {
             edit::Sound s = edit::fromSource (*result);
             s.pieces.front().label = part.toStdString();
-            begin (s, part, 1);
+            begin (edit::single (s), part, 1);
             wave->setCursor (n);
             rescueTimer->start();
         }
@@ -786,7 +970,13 @@ void EditorWindow::addTake (const QString& file, const QString& part, double, co
         {
             edit::Sound s = sound();
             edit::join (s, what, (*result)->channels);
-            edit::insertPart (s, takeAt, std::move (what), part.toStdString());
+            if (song().mixing)                        // sur la piste choisie ; ce qui est dessous est recouvert (3a)
+            {
+                what.front().split = true;
+                what.front().label = part.toStdString();
+                edit::cover (s, takeAt, what);
+            }
+            else edit::insertPart (s, takeAt, std::move (what), part.toStdString());
             originals.insert (QFileInfo (file).canonicalFilePath());
             commit (tr ("Record"), std::move (s), 0, 0, takeAt + n);                    // le curseur a la fin : R de nouveau enchaine
             wave->reveal (takeAt, takeAt + n);
@@ -801,32 +991,33 @@ void EditorWindow::say (const QString& t, int ms) { message = t; messageTime = m
 // ------------------------------------------------------------------------------------------------ les parties et les reperes
 void EditorWindow::addMarker()
 {
-    if (! hasSound() || job.running() || sound().length() == 0) return;
+    if (! hasSound() || job.running() || song().length() == 0) return;
     const Frames at = on ? player.position() : wave->cursorAt();
     QString n;
     for (int i = 1; n.isEmpty(); ++i)                 // le premier numero libre
     {
         const std::string one = tr ("Marker %1").arg (i).toStdString();
-        if (std::none_of (sound().markers.begin(), sound().markers.end(), [&] (const edit::Marker& m) { return m.name == one; })) n = QString::fromStdString (one);
+        if (std::none_of (song().markers().begin(), song().markers().end(), [&] (const edit::Marker& m) { return m.name == one; })) n = QString::fromStdString (one);
     }
-    edit::Sound s = sound();
-    if (! edit::mark (s, at, n.toStdString())) return say (tr ("There is already a marker here"));
-    change (tr ("Marker"), [&] (edit::Sound& x) { x = s; });
+    edit::Sound held;
+    held.markers = song().markers();
+    if (! edit::mark (held, at, n.toStdString())) return say (tr ("There is already a marker here"));
+    changeSong (tr ("Marker"), [&] (edit::Song& s) { s.markers() = held.markers; });
 }
 void EditorWindow::renamePart (int n)
 {
     const auto all = edit::parts (sound());
     if (n < 0 || n >= (int) all.size()) return;
-    const QString was = partName (all[(size_t) n], (size_t) n), now_ = askName (tr ("Rename Part"), was);
+    const QString was = song().mixing && all[(size_t) n].name.empty() ? QString::fromStdString (song().tracks[(size_t) active].name) : partName (all[(size_t) n], (size_t) n), now_ = askName (tr ("Rename Part"), was);
     if (now_.isEmpty() || now_ == was) return;
     change (tr ("Rename Part"), [&] (edit::Sound& s) { edit::rename (s, all[(size_t) n].a, now_.toStdString()); });
 }
 void EditorWindow::renameMarker (int n)
 {
-    if (n < 0 || n >= (int) sound().markers.size()) return;
-    const QString was = QString::fromStdString (sound().markers[(size_t) n].name), now_ = askName (tr ("Rename Marker"), was);
+    if (n < 0 || n >= (int) song().markers().size()) return;
+    const QString was = QString::fromStdString (song().markers()[(size_t) n].name), now_ = askName (tr ("Rename Marker"), was);
     if (now_.isEmpty() || now_ == was) return;
-    change (tr ("Rename Marker"), [&] (edit::Sound& s) { s.markers[(size_t) n].name = now_.toStdString(); });
+    changeSong (tr ("Rename Marker"), [&] (edit::Song& s) { s.markers()[(size_t) n].name = now_.toStdString(); });
 }
 void EditorWindow::partMenu (int part, Frames split, QPoint where)
 {
@@ -834,15 +1025,18 @@ void EditorWindow::partMenu (int part, Frames split, QPoint where)
     QMenu m (this);
     const auto all = edit::parts (sound());
     if (part >= (int) all.size()) return;
-    QAction* title_ = m.addAction (partName (all[(size_t) part], (size_t) part));
+    QAction* title_ = m.addAction (song().mixing && all[(size_t) part].name.empty() ? QString::fromStdString (song().tracks[(size_t) active].name) : partName (all[(size_t) part], (size_t) part));
     title_->setEnabled (false);
     m.addSeparator();
     m.addAction (tr ("Rename Part…"), this, [=, this] { renamePart (part); });
     QAction* off = m.addAction (tr ("Remove Split"), this, [=, this] { change (tr ("Remove Split"), [&] (edit::Sound& s) { edit::unsplit (s, split); }); });
-    off->setEnabled (split > 0);
+    off->setEnabled (split > 0 && ! (song().mixing && edit::inHole (sound(), split - 1)));
     off->setToolTip (tr ("Joins this part to the one on its left, which keeps its name"));
+    if (! song().mixing)
+    {
     QAction* out = m.addAction (tr ("Export This Part…"), this, [=, this] { exportPart (part); });
     out->setEnabled (all.size() > 1);
+    }
     m.exec (where);
 }
 void EditorWindow::markerMenu (int marker, QPoint where)
@@ -850,7 +1044,7 @@ void EditorWindow::markerMenu (int marker, QPoint where)
     if (job.running()) return;
     QMenu m (this);
     m.addAction (tr ("Rename Marker…"), this, [=, this] { renameMarker (marker); });
-    m.addAction (tr ("Delete Marker"), this, [=, this] { change (tr ("Delete Marker"), [&] (edit::Sound& s) { s.markers.erase (s.markers.begin() + marker); }); });
+    m.addAction (tr ("Delete Marker"), this, [=, this] { changeSong (tr ("Delete Marker"), [&] (edit::Song& s) { s.markers().erase (s.markers().begin() + marker); }); });
     m.exec (where);
 }
 
@@ -866,7 +1060,7 @@ void EditorWindow::saveProject (std::function<void()> then)
 }
 void EditorWindow::saveProjectAs (std::function<void()> then)
 {
-    if (! hasSound() || job.running() || sound().length() == 0) return;
+    if (! hasSound() || job.running() || song().length() == 0) return;
     closePanel();
     QSettings settings;
     QString place = projectFolder.isEmpty() ? settings.value ("projectPlace").toString() : QFileInfo (projectFolder).absolutePath();
@@ -890,19 +1084,19 @@ void EditorWindow::writeProject (const QString& folder, bool fresh, std::functio
     // AE4a : les prises gardees dans un autre projet (Save As) ou dans Musique sont copiees dans celui-ci
     auto copies = std::make_shared<std::map<QString, QString>>();
     const QString inside = QDir::cleanPath (folder) + "/", loose = QStandardPaths::writableLocation (QStandardPaths::MusicLocation) + "/Fuzzy Recordings/";
-    for (const edit::Piece& p : sound().pieces)
+    for (const edit::Track& t : song().tracks) for (const edit::Piece& p : t.sound.pieces)
         if (p.source != nullptr)
             if (const QString f = QString::fromStdString (p.source->original); ! f.startsWith (inside) && (f.contains (".fuzzy/media/") || f.startsWith (loose)))
                 (*copies)[f] = folder + "/media/audio/" + QFileInfo (f).fileName();
     auto missing = std::make_shared<std::map<QString, std::string>>();
-    for (const edit::Piece& p : sound().pieces)
+    for (const edit::Track& t : song().tracks) for (const edit::Piece& p : t.sound.pieces)
         if (p.source != nullptr)
             if (const QString f = QString::fromStdString (p.source->original); ! hashes.contains (f)) (*missing)[f] = {};
     const auto finish = [=, this]
     {
         QJsonObject data = projectData;
         if (fresh) data.remove ("meta");              // un autre projet : son propre numero
-        const QString error = projectfile::save (folder, data, sound(), [this] (const QString& f) { return hashes[f]; }, *copies);
+        const QString error = projectfile::save (folder, data, song(), [this] (const QString& f) { return hashes[f]; }, *copies);
         if (! error.isEmpty()) return say (tr ("Not saved: %1").arg (error), 20000);
         projectData = data;
         projectFolder = folder;
@@ -910,7 +1104,7 @@ void EditorWindow::writeProject (const QString& folder, bool fresh, std::functio
         savedId = history[now].id;
         rescueTimer->stop();
         rescue.clear();
-        remember (folder, (double) sound().length() / sound().rate);
+        remember (folder, (double) song().length() / song().rate());
         say (tr ("“%1” is saved").arg (name), 6000);
         refresh();
         if (then) then();
@@ -940,21 +1134,37 @@ void EditorWindow::exportSound (std::function<void()> then) { exportWith (-1, st
 void EditorWindow::exportPart (int n) { exportWith (n, {}); }
 void EditorWindow::exportWith (int part, std::function<void()> then)
 {
-    if (! hasSound() || job.running() || sound().length() == 0) return;
+    if (! hasSound() || job.running() || song().length() == 0) return;
     closePanel();
     stopPlaying();
     QSettings settings;
     QString folder = settings.value ("exportFolder").toString();
     if (folder.isEmpty() || ! QFileInfo (folder).isDir())
     {
-        for (const edit::Piece& p : sound().pieces)
+        for (const edit::Track& t : song().tracks) for (const edit::Piece& p : t.sound.pieces)
             if (p.source != nullptr) { folder = QFileInfo (QString::fromStdString (p.source->original)).absolutePath(); break; }
         if (! QFileInfo (folder).isWritable()) folder = QStandardPaths::writableLocation (QStandardPaths::MusicLocation);
     }
     std::vector<ExportDialog::Part> cut;
+    const bool mixing = song().mixing;
     const auto all = edit::parts (sound());
-    for (size_t k = 0; k < all.size(); ++k) cut.push_back ({ partName (all[k], k), all[k].a, all[k].b });
-    ExportDialog d (baseName(), folder, sound().rate, sound().channels, sound().length(), wave->selectionEnd() - wave->selectionStart(), cut, this);
+    if (mixing) for (const edit::Track& t : song().tracks) cut.push_back ({ QString::fromStdString (t.name), 0, song().length() });
+    else for (size_t k = 0; k < all.size(); ++k) cut.push_back ({ partName (all[k], k), all[k].a, all[k].b });
+    ExportDialog d (baseName(), folder, song().rate(), song().channels(), song().length(), wave->selectionEnd() - wave->selectionStart(), cut, this);
+    if (mixing)
+    {
+        QStringList off, only;
+        std::vector<bool> ready;
+        for (const edit::Track& t : song().tracks)
+        {
+            const QString n = tr ("“%1”").arg (QString::fromStdString (t.name));
+            if (t.solo && ! t.mute) only << n;
+            else if (t.mute) off << n;
+            ready.push_back (! t.mute && t.sound.length() > 0);
+        }
+        d.setTracks (ready, ! only.isEmpty() ? tr ("Solo is on: the file will hold only %1.").arg (only.join (", ")) : edit::anySolo (song()) ? tr ("Solo is on, on muted tracks: the file will be silent.")
+                            : off.isEmpty() ? QString() : off.size() == 1 ? tr ("%1 is muted: it will not be in the file.").arg (off.front()) : tr ("%1 are muted: they will not be in the file.").arg (off.join (", ")));
+    }
     d.setSelection (wave->selectionStart(), wave->selectionEnd());
     d.artist->setText (settings.value ("tagArtist").toString());
     d.album->setText (settings.value ("tagAlbum").toString());
@@ -969,9 +1179,9 @@ void EditorWindow::exportWith (int part, std::function<void()> then)
     settings.setValue ("exportFolder", d.folder());
     if (d.tagged()) { settings.setValue ("tagArtist", d.artist->text().trimmed()); settings.setValue ("tagAlbum", d.album->text().trimmed()); }
     std::vector<Out> files;
-    if (d.chosen() == ExportDialog::eachPart) for (const auto& t : d.targets()) files.push_back ({ t.file, t.a, t.b, t.title, t.track });
+    if (d.chosen() == ExportDialog::eachPart) for (const auto& t : d.targets()) files.push_back ({ t.file, t.a, t.b, t.title, t.track, mixing ? t.track - 1 : -1 });
     else if (d.chosen() == ExportDialog::selectionOnly) files.push_back ({ d.file(), wave->selectionStart(), wave->selectionEnd(), {}, 0 });
-    else files.push_back ({ d.file(), 0, sound().length(), {}, 0 });
+    else files.push_back ({ d.file(), 0, song().length(), {}, 0 });
     startExport (std::move (files), d.format(), d.chosen() == ExportDialog::wholeSound, std::move (then));
 }
 void EditorWindow::startExport (std::vector<Out> files, audio::Format format, bool everything, std::function<void()> then)
@@ -997,7 +1207,7 @@ void EditorWindow::startExport (std::vector<Out> files, audio::Format format, bo
     });
     double total = 0;
     for (const Out& f : files) total += (double) (f.b - f.a);
-    job.start ([s = sound(), files, format, loudest, done, total] (const Job::GoOn& goOn) -> std::string
+    job.start ([s = song(), files, format, loudest, done, total] (const Job::GoOn& goOn) -> std::string
     {
         double before = 0;
         for (const Out& f : files)
@@ -1006,7 +1216,13 @@ void EditorWindow::startExport (std::vector<Out> files, audio::Format format, bo
             const double n = (double) (f.b - f.a);
             audio::Format one = format;
             if (f.track > 0) { one.tags.title = f.title.toStdString(); one.tags.track = f.track; }                 // 8a
-            if (const auto e = audio::save (s, f.a, f.b, f.file.toStdString(), one, peak, [&] (double p) { return goOn ((before + p * n) / total); }); ! e.empty()) return e;
+            edit::Song out = s;
+            if (f.only >= 0)                          // une piste : son volume et son pan, sans Mute, Solo ni Master (8a)
+            {
+                for (size_t i = 0; i < out.tracks.size(); ++i) { out.tracks[i].solo = false; out.tracks[i].mute = (int) i != f.only; }
+                out.master = 0;
+            }
+            if (const auto e = audio::save (out, f.a, f.b, f.file.toStdString(), one, peak, [&] (double p) { return goOn ((before + p * n) / total); }); ! e.empty()) return e;
             *loudest = std::max (*loudest, peak);
             before += n;
             ++*done;

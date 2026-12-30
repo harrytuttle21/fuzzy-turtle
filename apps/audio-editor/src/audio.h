@@ -1,6 +1,6 @@
 // Fuzzy Quick Audio Editor — tout ce qui touche aux fichiers et a la carte son (JUCE, cache dans audio.cpp). Licence : GPLv3.
 #pragma once
-#include "edit.h"
+#include "song.h"
 
 #include <functional>
 #include <map>
@@ -30,6 +30,20 @@ private:
     bool ok = true;
 };
 
+// Toutes les pistes ensemble, avec leur volume, leur pan et le Master (AE4b1)
+class SongReader
+{
+public:
+    explicit SongReader (const edit::Song&);
+    bool read (float* left, float* right, edit::Frames start, int count);
+
+private:
+    struct One { std::unique_ptr<Reader> reader; edit::Sides level; };
+    std::vector<One> list;
+    float master = 1;
+    std::vector<float> l, r;
+};
+
 // Ouvre un fichier ; un MP3, FLAC, OGG... est d'abord ecrit en WAV dans `workFile`. Rend l'erreur, "" = ok
 // `rate` : la frequence du montage (0 : celle du fichier) ; une autre est convertie, dans `workFile` aussi
 std::string open (const std::string& file, const std::string& workFile, std::shared_ptr<edit::Source>& result, const GoOn&, double rate = 0);
@@ -53,7 +67,8 @@ struct Format
 };
 const char* extensionOf (Kind);
 // Ecrit a cote (« .part »), renomme a la fin ; peak : le plus fort ecrit (plus de 1 : coupe en 16 et 24 bits)
-std::string save (const edit::Sound&, edit::Frames a, edit::Frames b, const std::string& file, Format, float& peak, const GoOn&);
+std::string save (const edit::Song&, edit::Frames a, edit::Frames b, const std::string& file, Format, float& peak, const GoOn&);
+inline std::string save (const edit::Sound& s, edit::Frames a, edit::Frames b, const std::string& file, Format f, float& peak, const GoOn& g) { return save (edit::single (s), a, b, file, f, peak, g); }
 
 struct Column { float low[2] { 0, 0 }, high[2] { 0, 0 }; bool any = false; };
 // La forme d'onde : `count` colonnes de `per` echantillons a partir de `from`. De pres, lit le fichier avec `reader`
@@ -74,7 +89,11 @@ public:
     std::string testSound();                          // un « bip » d'une demi-seconde
 
     // Joue de `at` a `b` ; en boucle : puis de `a` a `b` sans fin. Rend l'erreur, "" = ok
-    std::string play (const edit::Sound&, edit::Frames at, edit::Frames a, edit::Frames b, bool loop);
+    std::string play (const edit::Song&, edit::Frames at, edit::Frames a, edit::Frames b, bool loop);
+    std::string play (const edit::Sound& s, edit::Frames at, edit::Frames a, edit::Frames b, bool loop) { return play (edit::single (s), at, a, b, loop); }
+    void setMix (const edit::Song&);                  // volumes, pan, Mute, Solo, Master : tout de suite, sans couper le son
+    struct Meter { float left = 0, right = 0; double lufs = -200; };    // cretes depuis le dernier appel ; LUFS depuis Play
+    Meter meter();
     void stop();
     bool playing() const;                             // faux aussi si la carte a disparu
     edit::Frames position() const;
