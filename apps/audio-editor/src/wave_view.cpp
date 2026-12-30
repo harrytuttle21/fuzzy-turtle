@@ -1,0 +1,280 @@
+// Fuzzy Quick Audio Editor — la forme d'onde (voir wave_view.h). Licence : GPLv3.
+#include "wave_view.h"
+
+#include <QMouseEvent>
+#include <QNativeGestureEvent>
+#include <QPainter>
+#include <QPainterPath>
+#include <QWheelEvent>
+#include <fuzzy/theme.h>
+
+namespace T = fuzzy::theme;
+static const QColor violet (165, 107, 255), violetSoft (125, 85, 189);               // la couleur de l'appli (son icone)
+static constexpr int kRuler = 28;
+
+QString clockText (edit::Frames at, double rate, bool thousandths)
+{
+    const qint64 ms = std::llround ((double) at * 1000 / rate), s = ms / 1000;
+    QString t = s >= 3600 ? QString ("%1:%2:%3").arg (s / 3600).arg (s / 60 % 60, 2, 10, QChar ('0')).arg (s % 60, 2, 10, QChar ('0'))
+                          : QString ("%1:%2").arg (s / 60).arg (s % 60, 2, 10, QChar ('0'));
+    return thousandths ? t + QString (".%1").arg (ms % 1000, 3, 10, QChar ('0')) : t;
+}
+
+WaveView::WaveView (QWidget* parent) : QWidget (parent)
+{
+    setMouseTracking (true);
+    setMinimumHeight (160);
+    setFocusPolicy (Qt::ClickFocus);
+    setAccessibleName (tr ("Waveform"));
+}
+void WaveView::setSound (const edit::Sound& s)
+{
+    sound = s;
+    length = s.length();
+    reader = std::make_unique<audio::Reader> (s);
+    stale = true;
+    selA = std::min (selA, length);
+    selB = std::min (selB, length);
+    cursor = std::min (cursor, length);
+    if (fitted) per = widest();
+    setView (from, per);
+}
+double WaveView::widest() const { return std::max (1.0, (double) length / std::max (1, width())); }
+void WaveView::setView (double f, double p)
+{
+    per = std::clamp (p, std::min (1.0, widest()), widest());
+    fitted = per >= widest() * 0.9999;
+    from = std::clamp (f, 0.0, std::max (0.0, (double) length - per * width()));
+    stale = true;
+    update();
+    emit viewChanged();
+}
+void WaveView::showAll() { setView (0, widest()); }
+void WaveView::zoomToSelection()
+{
+    if (! hasSelection()) return;
+    const double p = std::max (1.0, (double) (selB - selA) / (width() * 0.8));
+    setView (0.5 * (double) (selA + selB) - 0.5 * width() * p, p);
+}
+void WaveView::zoom (double by, double x)
+{
+    if (x < 0) x = xOf (cursor) >= 0 && xOf (cursor) <= width() ? xOf (cursor) : 0.5 * width();
+    const double fixed = from + x * per, p = std::clamp (per * by, std::min (1.0, widest()), widest());
+    setView (fixed - x * p, p);
+}
+edit::Frames WaveView::at (double x) const { return std::clamp<edit::Frames> (std::llround (from + x * per), 0, length); }
+void WaveView::select (edit::Frames a, edit::Frames b)
+{
+    selA = std::clamp<edit::Frames> (std::min (a, b), 0, length);
+    selB = std::clamp<edit::Frames> (std::max (a, b), 0, length);
+    update();
+}
+void WaveView::setCursor (edit::Frames c, bool follow)
+{
+    cursor = std::clamp<edit::Frames> (c, 0, length);
+    if (follow && ! pressed && (xOf (cursor) < 0 || xOf (cursor) > width() * 0.97)) setView ((double) cursor - 0.05 * width() * per, per);
+    update();
+}
+
+void WaveView::resizeEvent (QResizeEvent*) { setView (from, fitted ? widest() : per); }
+
+void WaveView::paintEvent (QPaintEvent*)
+{
+    QPainter g (this);
+    const int w = width(), h = height() - kRuler;
+    // la regle
+    QFont f = font();
+    f.setPixelSize (12);
+    g.setFont (f);
+    if (length > 0)
+    {
+        static const double steps[] = { 0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600 };
+        double step = 3600;
+        for (double s : steps) if (s * sound.rate / per >= 90) { step = s; break; }
+        for (qint64 i = (qint64) std::floor (from / sound.rate / step); ; ++i)
+        {
+            const double x = (i * step * sound.rate - from) / per;
+            if (x > w || i * step * sound.rate > (double) length) break;
+            if (x < -90) continue;
+            g.setPen (QColor (90, 90, 104));
+            g.drawLine (QPointF (x, 4), QPointF (x, kRuler - 2));
+            g.setPen (T::soft);
+            g.drawText (QPointF (x + 5, 17), clockText (std::llround (i * step * sound.rate), sound.rate, step < 1));
+        }
+    }
+    g.translate (0, kRuler);
+    g.setRenderHint (QPainter::Antialiasing);
+    QPainterPath frame;
+    frame.addRoundedRect (QRectF (0, 0, w, h), 6, 6);
+    g.fillPath (frame, T::bar);
+    g.setClipPath (frame);
+    if (length <= 0) return;
+
+    const double a = xOf (selA), b = xOf (selB);
+    if (hasSelection()) g.fillRect (QRectF (a, 0, b - a, h), QColor (255, 102, 0, 41));
+    const int sides = sound.channels > 1 ? 2 : 1;
+    const double lane = (double) h / sides;
+    if (stale) { cache = audio::columns (sound, from, per, w, reader.get()); stale = false; }
+    g.setRenderHint (QPainter::Antialiasing, false);
+    QVector<QLineF> plain, chosen;
+    for (int c = 0; c < sides; ++c)
+    {
+        const double mid = (c + 0.5) * lane, half = 0.47 * lane;
+        for (int x = 0; x < (int) cache.size() && x < w; ++x)
+            if (const auto& k = cache[(size_t) x]; k.any)
+            {
+                const double top = mid - std::clamp (k.high[c], -1.0f, 1.0f) * half, low = mid - std::clamp (k.low[c], -1.0f, 1.0f) * half;
+                (hasSelection() && x >= a && x < b ? chosen : plain) << QLineF (x, top, x, std::max (low, top + 1));
+            }
+    }
+    g.setPen (violet);
+    g.drawLines (plain);
+    g.setPen (T::orangeText);
+    g.drawLines (chosen);
+    if (sides == 2) { g.setPen (T::line); g.drawLine (QPointF (0, lane), QPointF (w, lane)); }
+    g.setPen (T::soft);
+    if (sides == 2) { g.drawText (QPointF (10, 18), "L"); g.drawText (QPointF (10, lane + 18), "R"); }
+
+    g.setPen (QPen (T::text, 2, Qt::DashLine));
+    for (edit::Frames s : edit::splits (sound))
+        if (const double x = xOf (s); x >= 0 && x <= w) g.drawLine (QPointF (x, 0), QPointF (x, h));
+    if (hasSelection())
+    {
+        g.setPen (QPen (T::orange, 2));
+        for (double x : { a, b }) g.drawLine (QPointF (x, 0), QPointF (x, h));
+    }
+    if (fadeLine.b > fadeLine.a)
+    {
+        g.setRenderHint (QPainter::Antialiasing);
+        const double x1 = xOf (fadeLine.a), x2 = xOf (fadeLine.b);
+        QPainterPath line;
+        for (int i = 0; i <= 60; ++i)
+        {
+            const double t = i / 60.0, y = h - 4 - (h - 8) * edit::shape (fadeLine.out ? 1 - t : t, fadeLine.curve);
+            i == 0 ? line.moveTo (x1, y) : line.lineTo (x1 + t * (x2 - x1), y);
+        }
+        g.setPen (QPen (T::text, 2));
+        g.drawPath (line);
+        g.setRenderHint (QPainter::Antialiasing, false);
+    }
+    g.fillRect (QRectF (xOf (cursor) - 1, 0, 2, h), T::text);
+}
+
+int WaveView::edgeAt (double x) const
+{
+    if (! hasSelection()) return 0;
+    const double a = std::abs (x - xOf (selA)), b = std::abs (x - xOf (selB));
+    return std::min (a, b) > 6 ? 0 : a < b ? 1 : 2;
+}
+void WaveView::mousePressEvent (QMouseEvent* e)
+{
+    if (e->button() != Qt::LeftButton || length <= 0) return;
+    pressedX = e->position().x();
+    pressed = true;
+    moved = false;
+    const int edge = edgeAt (pressedX);
+    if (e->modifiers() & Qt::ShiftModifier)           // etendre : depuis le bord le plus loin, ou le curseur
+    {
+        const edit::Frames p = at (pressedX);
+        anchor = ! hasSelection() ? cursor : p < (selA + selB) / 2 ? selB : selA;
+        select (anchor, p);
+        moved = true;
+        emit selecting();
+    }
+    else if (edge != 0) { anchor = edge == 1 ? selB : selA; moved = true; }
+    else anchor = at (pressedX);
+}
+void WaveView::mouseMoveEvent (QMouseEvent* e)
+{
+    const double x = e->position().x();
+    if (! pressed) { QWidget::setCursor (edgeAt (x) != 0 ? Qt::SizeHorCursor : Qt::ArrowCursor); return; }
+    if (! moved && std::abs (x - pressedX) < 4) return;                               // une main qui tremble ne selectionne pas
+    moved = true;
+    if (x < 0 || x > width()) setView (from + (x < 0 ? x : x - width()) * per * 0.2, per);
+    select (anchor, at (x));
+    emit selecting();
+}
+void WaveView::mouseReleaseEvent (QMouseEvent* e)
+{
+    if (! pressed || e->button() != Qt::LeftButton) return;
+    pressed = false;
+    if (! moved) { select (0, 0); setCursor (anchor); }
+    else if (hasSelection()) setCursor (selA);
+    emit cursorMoved();
+    emit selected();
+}
+void WaveView::mouseDoubleClickEvent (QMouseEvent* e)
+{
+    if (e->button() != Qt::LeftButton || length <= 0) return;
+    const auto [a, b] = edit::pieceAround (sound, at (e->position().x()));
+    select (a, b);
+    setCursor (a);
+    emit cursorMoved();
+    emit selected();
+}
+void WaveView::wheelEvent (QWheelEvent* e)
+{
+    if (length <= 0) return;
+    const QPoint px = e->pixelDelta(), step = e->angleDelta();
+    const bool side = std::abs (step.x()) > std::abs (step.y()) || (e->modifiers() & Qt::ShiftModifier);
+    if (side)
+    {
+        const double d = ! px.isNull() ? (px.x() != 0 ? px.x() : px.y()) : 0.5 * (step.x() != 0 ? step.x() : step.y());
+        setView (from - d * per, per);
+    }
+    else zoom (std::pow (2.0, -step.y() / 240.0), e->position().x());
+    e->accept();
+}
+bool WaveView::event (QEvent* e)
+{
+    if (e->type() == QEvent::NativeGesture)           // pincer sur un trackpad de Mac
+        if (auto* g = static_cast<QNativeGestureEvent*> (e); g->gestureType() == Qt::ZoomNativeGesture)
+        {
+            zoom (1 / std::max (0.2, 1 + g->value()), g->position().x());
+            return true;
+        }
+    return QWidget::event (e);
+}
+
+// ------------------------------------------------------------------------------------------------ le son entier
+OverviewBar::OverviewBar (WaveView& w, QWidget* parent) : QWidget (parent), wave (w)
+{
+    setFixedHeight (44);
+    setToolTip (tr ("The whole sound. Drag the frame to move around."));
+    setAccessibleName (tr ("Whole sound"));
+    connect (&w, &WaveView::viewChanged, this, QOverload<>::of (&QWidget::update));
+}
+void OverviewBar::paintEvent (QPaintEvent*)
+{
+    QPainter g (this);
+    g.setRenderHint (QPainter::Antialiasing);
+    QPainterPath frame;
+    frame.addRoundedRect (rect(), 6, 6);
+    g.fillPath (frame, T::bar);
+    const double length = (double) sound.length();
+    if (length <= 0) return;
+    if ((int) cache.size() != width()) cache = audio::columns (sound, 0, length / width(), width(), nullptr);
+    g.setRenderHint (QPainter::Antialiasing, false);
+    g.setPen (violetSoft);
+    for (int x = 0; x < width(); ++x)
+        if (const auto& k = cache[(size_t) x]; k.any)
+        {
+            const float top = std::clamp (std::max (k.high[0], k.high[1]), 0.0f, 1.0f), low = std::clamp (std::min (k.low[0], k.low[1]), -1.0f, 0.0f);
+            g.drawLine (QPointF (x, 22 - 20 * top), QPointF (x, 22 - 20 * low + 1));
+        }
+    g.setRenderHint (QPainter::Antialiasing);
+    const double x = wave.viewFrom() / length * width(), w = std::max (8.0, wave.width() * wave.framesPerPixel() / length * width());
+    g.setPen (QPen (T::text, 2));
+    g.setBrush (QColor (240, 240, 245, 31));
+    g.drawRoundedRect (QRectF (std::min (x, width() - w) + 1, 1, std::min (w, (double) width()) - 2, 42), 4, 4);
+}
+void OverviewBar::mousePressEvent (QMouseEvent* e)
+{
+    const double length = (double) sound.length(), wide = wave.width() * wave.framesPerPixel(), at = e->position().x() / width() * length;
+    grab = at >= wave.viewFrom() && at <= wave.viewFrom() + wide ? at - wave.viewFrom() : wide / 2;
+    mouseMoveEvent (e);
+}
+void OverviewBar::mouseMoveEvent (QMouseEvent* e)
+{
+    if (e->buttons() & Qt::LeftButton) wave.setView (e->position().x() / width() * (double) sound.length() - grab, wave.framesPerPixel());
+}

@@ -64,7 +64,9 @@ int main (int argc, char** argv)
     w.reveal = [&] (const QString& p) { revealed << p; };
     w.QWidget::show();
     wait (100);
-    auto *daw = w.cards[0], *converter = w.cards[1], *commander = w.cards[2], *deck = w.cards[3];
+    const auto card = [&] (const char* id) { for (auto* c : w.cards) if (QString (c->app.id) == id) return c; return w.cards[0]; };
+    auto *daw = card ("daw"), *converter = card ("converter"), *commander = card ("commander"), *deck = card ("deck"), *editor = card ("audio");
+    check (w.cards.size() == 5 && editor->state == AppCard::Missing && ! hub::comingApps().contains ("Quick Audio Editor"), "AE1 : le Quick Audio Editor a sa carte, plus dans « Not ready yet »");
 
     section ("1. Les applis");
     check (daw->state == AppCard::Installed && converter->state == AppCard::Installed && deck->state == AppCard::Installed && commander->state == AppCard::Missing, "trois trouvees dans le dossier Applications, une introuvable");
@@ -245,7 +247,7 @@ int main (int argc, char** argv)
         wait (60);
         bool ok = true;
         for (auto* a : w.cards) for (auto* b : w.cards) ok &= a == b || ! a->geometry().intersects (b->geometry());
-        check (ok && converter->mapTo (&w, QPoint (converter->width(), 0)).x() <= w.width() - 20 - 300 - 24 && w.size() == z, QString ("fenetre %1 x %2 : rien ne se touche").arg (z.width()).arg (z.height()));
+        check (ok && editor->mapTo (&w, QPoint (editor->width(), 0)).x() <= w.width() - 20 - 300 - 24 && w.size() == z, QString ("fenetre %1 x %2 : rien ne se touche").arg (z.width()).arg (z.height()));
         w.grab().save (shots + QString ("/hub_%1.png").arg (z.width()));
     }
     w.close();

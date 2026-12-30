@@ -70,6 +70,10 @@ def put_in_apps(out):
         ims[-1].save(file, append_images=ims[:-1], **({'sizes': [(n, n) for n in sizes]} if file.endswith('.ico') else {}), **({'optimize': True} if file.endswith('.png') else {}))
     mac, win = (16, 32, 64, 128, 256, 512, 1024), (16, 24, 32, 48, 64, 128, 256)
     save('hub', 'hub/resources/hub.icns', *mac)
+    save('audio', 'audio-editor/resources/editor.icns', *mac)
+    save('audio', 'audio-editor/resources/icons/editor.png', 256)
+    icon('audio', 128, True).save(os.path.join(root, 'audio-editor/resources/icons/editor_small.png'), optimize=True)
+    Image.open(f'{out}/audio_small.png').convert('RGBA').resize((256, 256), Image.LANCZOS).save(os.path.join(root, 'hub/resources/icons/audio.png'), optimize=True)
     a = 'fuzzy-commander/fuzzycommander/assets/'
     icon('commander', 1024).save(os.path.join(root, a + 'icon_source.png'), optimize=True)
     icon('commander', 1024, True).resize((256, 256), Image.LANCZOS).save(os.path.join(root, a + 'icon_source_small.png'), optimize=True)

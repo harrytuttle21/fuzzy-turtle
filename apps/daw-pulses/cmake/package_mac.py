@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""RC3c : range dans une appli Fuzzy (DAW Pulses, Hub) tout ce dont elle a besoin (Qt, libusb, hidapi...), pour l'utiliser
+"""RC3c : range dans une appli Fuzzy (DAW Pulses, Hub, Quick Audio Editor) tout ce dont elle a besoin (Qt, libusb, hidapi...), pour l'utiliser
 sur un Mac ou rien n'est installe. Lance par .github/workflows/mac-app.yml, apres la compilation.
 
     package_mac.py APP --plugins DOSSIER_PLUGINS_QT [--lib DOSSIER]...

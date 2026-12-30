@@ -2,6 +2,7 @@
     <qresource prefix="/">
         <file>icons/hub.png</file>
         <file>icons/daw.png</file>
+        <file>icons/audio.png</file>
         <file>icons/converter.png</file>
         <file>icons/commander.png</file>
         <file>icons/deck.png</file>

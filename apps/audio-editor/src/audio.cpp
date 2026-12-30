@@ -1,0 +1,523 @@
+// Fuzzy Quick Audio Editor — fichiers et carte son, avec JUCE (voir audio.h). Licence : GPLv3.
+#include "audio.h"
+
+#include <juce_audio_basics/juce_audio_basics.h>
+#include <juce_audio_devices/juce_audio_devices.h>
+#include <juce_audio_formats/juce_audio_formats.h>
+#include <juce_events/juce_events.h>
+
+#include <atomic>
+#include <chrono>
+#include <limits>
+
+namespace audio
+{
+using edit::Frames;
+using edit::Piece;
+
+static juce::File fileOf (const std::string& path) { return juce::File (juce::String::fromUTF8 (path.c_str())); }
+static std::string text (const juce::String& words) { return words.toStdString(); }
+
+// ------------------------------------------------------------------------------------------------ lire le montage
+struct Reader::Files
+{
+    juce::AudioFormatManager formats;
+    std::map<const edit::Source*, std::unique_ptr<juce::AudioFormatReader>> open;
+    juce::AudioFormatReader* get (const edit::SourcePtr& source)
+    {
+        auto [it, fresh] = open.try_emplace (source.get());
+        if (fresh) it->second.reset (formats.createReaderFor (fileOf (source->path)));
+        return it->second.get();
+    }
+};
+
+Reader::Reader (edit::Sound sound) : files (std::make_unique<Files>()), s (std::move (sound))
+{
+    files->formats.registerBasicFormats();
+    Frames at = 0;
+    for (const Piece& p : s.pieces) { starts.push_back (at); at += p.length; }
+}
+Reader::~Reader() = default;
+
+// `place` peut depasser la fin du morceau : la suite du fichier, pour les raccords
+void Reader::readPiece (const Piece& p, Frames place, int count, float* l, float* r)
+{
+    std::fill (l, l + count, 0.0f);
+    std::fill (r, r + count, 0.0f);
+    if (p.source == nullptr) return;
+    auto* file = files->get (p.source);
+    if (file == nullptr) { ok = false; return; }
+    float* both[2] = { l, r };
+    juce::AudioBuffer<float> out (both, 2, count);
+    if (! file->read (&out, 0, count, p.reversed ? p.sourceAt (place + count - 1) : p.sourceAt (place), true, true)) ok = false;
+    if (p.reversed) { std::reverse (l, l + count); std::reverse (r, r + count); }
+    if (p.ramps.empty())
+    {
+        if (std::abs (p.gain - 1) > 1e-9) out.applyGain ((float) p.gain);
+        return;
+    }
+    for (int i = 0; i < count; ++i)
+    {
+        const float g = (float) p.level ((double) (place + i));
+        l[i] *= g;
+        r[i] *= g;
+    }
+}
+
+bool Reader::read (float* left, float* right, Frames start, int count)
+{
+    ok = true;
+    std::fill (left, left + count, 0.0f);
+    std::fill (right, right + count, 0.0f);
+    const Frames stop = start + count, join = std::max<Frames> (1, std::llround (edit::kJoin * s.rate)), soft = std::max<Frames> (1, std::llround (edit::kStart * s.rate));
+    size_t i = (size_t) std::max<std::ptrdiff_t> (0, std::upper_bound (starts.begin(), starts.end(), start) - starts.begin() - 1);
+    for (; i < s.pieces.size() && starts[i] < stop; ++i)
+    {
+        const Piece& p = s.pieces[i];
+        const Frames a = std::max (start, starts[i]), b = std::min (stop, starts[i] + p.length);
+        if (b <= a) continue;
+        float *l = left + (a - start), *r = right + (a - start);
+        readPiece (p, a - starts[i], (int) (b - a), l, r);
+        if (i == 0)
+        {
+            if (! edit::atSourceStart (p))
+                for (Frames k = a; k < std::min (b, soft); ++k) { const float w = (float) k / (float) soft; l[k - a] *= w; r[k - a] *= w; }
+        }
+        else if (const Piece& before = s.pieces[i - 1]; ! edit::follows (before, p))
+        {
+            const Frames n = std::min (join, p.length), end = std::min (b, starts[i] + n);
+            if (a < end)
+            {
+                const int m = (int) (end - a);
+                for (auto& e : extra) e.resize ((size_t) m);
+                readPiece (before, before.length + a - starts[i], m, extra[0].data(), extra[1].data());
+                for (int k = 0; k < m; ++k)
+                {
+                    const float w = ((float) (a - starts[i] + k) + 0.5f) / (float) n;
+                    l[k] = l[k] * w + extra[0][(size_t) k] * (1 - w);
+                    r[k] = r[k] * w + extra[1][(size_t) k] * (1 - w);
+                }
+            }
+        }
+        if (i + 1 == s.pieces.size() && ! edit::atSourceEnd (p))
+        {
+            const Frames end = starts[i] + p.length, n = std::min (join, p.length);
+            for (Frames k = std::max (a, end - n); k < b; ++k) { const float w = (float) (end - 1 - k) / (float) n; l[k - a] *= w; r[k - a] *= w; }
+        }
+    }
+    if (s.channels == 1)                              // un son stereo colle dans un son mono
+        for (int k = 0; k < count; ++k) left[k] = right[k] = 0.5f * (left[k] + right[k]);
+    return ok;
+}
+
+// ------------------------------------------------------------------------------------------------ ouvrir
+// Un fichier compresse, en WAV de travail (32 bits flottants : un MP3 peut depasser 0 dB). La duree annoncee d'un MP3 est parfois un
+// peu trop longue : on garde alors ce qui se lit (wav_convert.h, de DAW Pulses, refuserait le fichier)
+static std::string decode (juce::AudioFormatReader& file, const juce::File& to, bool& cutShort, const GoOn& goOn)
+{
+    if (! to.getParentDirectory().createDirectory()) return "cannot write the work file";
+    to.deleteFile();
+    const int channels = (int) std::min (2u, file.numChannels);
+    std::unique_ptr<juce::OutputStream> stream (to.createOutputStream().release());
+    if (stream == nullptr) return "cannot write the work file";
+    juce::WavAudioFormat wav;
+    auto writer = wav.createWriterFor (stream, juce::AudioFormatWriterOptions {}.withSampleRate (file.sampleRate).withNumChannels (channels).withBitsPerSample (32)
+                                                   .withSampleFormat (juce::AudioFormatWriterOptions::SampleFormat::floatingPoint));
+    if (writer == nullptr) return "cannot write the work file";
+    constexpr int kBlock = 65536;
+    juce::AudioBuffer<float> block (channels, kBlock);
+    const Frames length = file.lengthInSamples;
+    Frames got = 0;
+    for (Frames at = 0; at < length; at += kBlock)
+    {
+        int n = (int) std::min<Frames> (kBlock, length - at);
+        if (! goOn ((double) at / (double) length)) return kStopped;
+        block.clear();
+        const bool whole = file.read (&block, 0, n, at, true, channels > 1);
+        if (! whole)                                  // ce qui manque est a zero
+            while (n > 0 && block.getMagnitude (n - 1, 1) <= 0) --n;
+        if (n > 0 && ! writer->writeFromAudioSampleBuffer (block, 0, n)) return "cannot write the work file: is the disk full?";
+        got += n;
+        if (! whole) break;
+    }
+    if (got == 0) return "cannot read this file";
+    cutShort = (double) (length - got) > file.sampleRate;
+    return writer->flush() ? "" : "cannot write the work file: is the disk full?";
+}
+static std::string scan (juce::AudioFormatReader& file, edit::Source& s, const GoOn& goOn)
+{
+    s.frames = file.lengthInSamples;
+    s.rate = file.sampleRate;
+    s.channels = (int) std::min (2u, file.numChannels);
+    s.peaks = {};
+    constexpr int kBlock = 256 * edit::Peaks::kBin;
+    juce::AudioBuffer<float> block (s.channels, kBlock);
+    for (int c = 0; c < s.channels; ++c)
+        for (auto* v : { &s.peaks.low[c], &s.peaks.high[c] }) v->reserve ((size_t) (s.frames / edit::Peaks::kBin + 1));
+    for (Frames at = 0; at < s.frames; at += kBlock)
+    {
+        const int n = (int) std::min<Frames> (kBlock, s.frames - at);
+        if (! goOn ((double) at / (double) s.frames)) return kStopped;
+        if (! file.read (&block, 0, n, at, true, s.channels > 1)) return "cannot read this file to the end";
+        for (int c = 0; c < s.channels; ++c)
+            for (int i = 0; i < n; i += edit::Peaks::kBin)
+            {
+                const auto range = juce::FloatVectorOperations::findMinAndMax (block.getReadPointer (c, i), std::min (edit::Peaks::kBin, n - i));
+                s.peaks.low[c].push_back (range.getStart());
+                s.peaks.high[c].push_back (range.getEnd());
+            }
+    }
+    return {};
+}
+std::string reopen (edit::Source& s, const GoOn& goOn)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> file (formats.createReaderFor (fileOf (s.path)));
+    if (file == nullptr || file->lengthInSamples <= 0) return "cannot read this file";
+    return scan (*file, s, goOn);
+}
+std::string open (const std::string& name, const std::string& workFile, std::shared_ptr<edit::Source>& result, const GoOn& goOn)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    const juce::File from = fileOf (name);
+    auto s = std::make_shared<edit::Source>();
+    s->original = s->path = name;
+    s->name = text (from.getFileName());
+    std::unique_ptr<juce::AudioFormatReader> file (formats.createReaderFor (from));
+    if (file == nullptr || file->lengthInSamples <= 0) return "cannot read this file";
+    const auto kind = file->getFormatName();
+    const bool direct = kind.startsWithIgnoreCase ("WAV") || kind.startsWithIgnoreCase ("AIFF");
+    if (! direct)                                     // compresse : on ne peut pas aller vite a un endroit precis
+    {
+        if (const auto error = decode (*file, fileOf (workFile), s->cutShort, [&] (double p) { return goOn (0.7 * p); }); ! error.empty())
+        {
+            fileOf (workFile).deleteFile();
+            return error;
+        }
+        if (kind.startsWithIgnoreCase ("MP3")) s->cutShort = false;                    // sa duree annoncee n'est qu'une estimation
+        s->path = workFile;
+    }
+    const std::string error = reopen (*s, [&] (double p) { return goOn (direct ? p : 0.7 + 0.3 * p); });
+    if (error.empty()) result = s;
+    else if (! direct) fileOf (workFile).deleteFile();
+    return error;
+}
+
+// ------------------------------------------------------------------------------------------------ mesurer, exporter
+std::string peak (const edit::Sound& sound, Frames a, Frames b, float& result, const GoOn& goOn)
+{
+    Reader reader (sound);
+    constexpr int kBlock = 32768;
+    std::vector<float> l (kBlock), r (kBlock);
+    result = 0;
+    for (Frames at = a; at < b; at += kBlock)
+    {
+        const int n = (int) std::min<Frames> (kBlock, b - at);
+        if (! goOn ((double) (at - a) / (double) (b - a))) return kStopped;
+        if (! reader.read (l.data(), r.data(), at, n)) return "cannot read the sound file";
+        for (auto* v : { l.data(), r.data() })
+        {
+            const auto range = juce::FloatVectorOperations::findMinAndMax (v, n);
+            result = std::max ({ result, -range.getStart(), range.getEnd() });
+        }
+    }
+    return {};
+}
+std::string save (const edit::Sound& whole, Frames a, Frames b, const std::string& name, Format format, float& loudest, const GoOn& goOn)
+{
+    edit::Sound sound = whole;
+    if (a > 0 || b < whole.length()) edit::trim (sound, a, b);    // une partie : ses bords sont adoucis aussi
+    const Frames length = sound.length();
+    if (length <= 0) return "nothing to export";
+    const juce::File to = fileOf (name), part = to.getSiblingFile (to.getFileName() + ".part");
+    if (! to.getParentDirectory().createDirectory()) return "cannot write in the folder";
+    part.deleteFile();
+    std::unique_ptr<juce::OutputStream> stream (part.createOutputStream().release());
+    if (stream == nullptr) return "cannot write in the folder";
+    juce::WavAudioFormat wav;
+    juce::AiffAudioFormat aiff;
+    juce::AudioFormat& kind = format.aiff ? (juce::AudioFormat&) aiff : (juce::AudioFormat&) wav;
+    using Options = juce::AudioFormatWriterOptions;
+    auto writer = kind.createWriterFor (stream, Options {}.withSampleRate (sound.rate).withNumChannels (sound.channels).withBitsPerSample (format.bits)
+                                                    .withSampleFormat (format.bits == 32 ? Options::SampleFormat::floatingPoint : Options::SampleFormat::integral));
+    std::string error = writer == nullptr ? "cannot write this format" : "";
+    loudest = 0;
+    if (error.empty())
+    {
+        Reader reader (sound);
+        constexpr int kBlock = 32768;
+        juce::AudioBuffer<float> block (2, kBlock);
+        for (Frames at = 0; error.empty() && at < length; at += kBlock)
+        {
+            const int n = (int) std::min<Frames> (kBlock, length - at);
+            if (! goOn ((double) at / (double) length)) error = kStopped;
+            else if (! reader.read (block.getWritePointer (0), block.getWritePointer (1), at, n)) error = "cannot read the sound file";
+            else
+            {
+                loudest = std::max (loudest, block.getMagnitude (0, n));
+                juce::AudioBuffer<float> out (block.getArrayOfWritePointers(), sound.channels, n);
+                if (! writer->writeFromAudioSampleBuffer (out, 0, n)) error = "cannot write: is the disk full?";
+            }
+        }
+    }
+    writer.reset();
+    stream.reset();
+    if (error.empty())                                // relu : la bonne duree, sinon il n'est pas entier (l'ecriture d'un AIFF ne dit pas tout)
+    {
+        std::unique_ptr<juce::AudioFormatReader> check (kind.createReaderFor (part.createInputStream().release(), true));
+        if (check == nullptr || check->lengthInSamples != length) error = "the file could not be written completely: is the disk full?";
+    }
+    if (error.empty() && ! part.moveFileTo (to)) error = "cannot write in the folder";
+    if (! error.empty()) part.deleteFile();
+    return error;
+}
+
+// ------------------------------------------------------------------------------------------------ la forme d'onde
+std::vector<Column> columns (const edit::Sound& s, double from, double per, int count, Reader* reader)
+{
+    std::vector<Column> list ((size_t) std::max (0, count));
+    const Frames length = s.length();
+    if (per < edit::Peaks::kBin && reader != nullptr)
+    {
+        const Frames start = (Frames) std::floor (from);
+        const int n = (int) std::ceil (count * per) + 2;
+        std::vector<float> l ((size_t) n), r ((size_t) n);
+        if (! reader->read (l.data(), r.data(), start, n)) return list;
+        for (int x = 0; x < count; ++x)
+        {
+            const Frames a = (Frames) std::floor (from + x * per), b = std::max (a + 1, (Frames) std::floor (from + (x + 1) * per));
+            if (a >= length || b <= 0) continue;
+            Column& c = list[(size_t) x];
+            c.any = true;
+            const std::vector<float>* sides[2] = { &l, &r };
+            for (int side = 0; side < 2; ++side)
+            {
+                const auto first = sides[side]->begin() + (a - start), last = sides[side]->begin() + std::min<Frames> (n, b + 1 - start);
+                const auto [low, high] = std::minmax_element (first, last);          // + 1 : les colonnes se touchent
+                c.low[side] = *low;
+                c.high[side] = *high;
+            }
+        }
+        return list;
+    }
+    size_t i = 0;
+    Frames start = 0;
+    for (int x = 0; x < count; ++x)
+    {
+        const Frames a = std::max<Frames> (0, (Frames) (from + x * per)), b = std::min (length, std::max (a + 1, (Frames) (from + (x + 1) * per)));
+        if (a >= b) continue;
+        while (i < s.pieces.size() && start + s.pieces[i].length <= a) start += s.pieces[i++].length;
+        Column& c = list[(size_t) x];
+        c.any = true;
+        bool first = true;
+        Frames at = start;
+        for (size_t k = i; k < s.pieces.size() && at < b; at += s.pieces[k++].length)
+        {
+            const Piece& p = s.pieces[k];
+            const Frames pa = std::max (a, at) - at, pb = std::min (b, at + p.length) - at;
+            if (p.source == nullptr || pb <= pa) { if (first) first = false; else for (int side = 0; side < 2; ++side) { c.low[side] = std::min (c.low[side], 0.0f); c.high[side] = std::max (c.high[side], 0.0f); } continue; }
+            const float g = (float) p.level (0.5 * (double) (pa + pb));
+            const Frames s1 = p.sourceAt (pa), s2 = p.sourceAt (pb - 1);
+            const size_t bin1 = (size_t) (std::min (s1, s2) / edit::Peaks::kBin), bin2 = (size_t) (std::max (s1, s2) / edit::Peaks::kBin);
+            for (int side = 0; side < 2; ++side)
+            {
+                const auto& low = p.source->peaks.low[p.source->channels > 1 ? side : 0];
+                const auto& high = p.source->peaks.high[p.source->channels > 1 ? side : 0];
+                float lo = 1e9f, hi = -1e9f;
+                for (size_t bin = bin1; bin <= bin2 && bin < low.size(); ++bin) { lo = std::min (lo, low[bin]); hi = std::max (hi, high[bin]); }
+                if (hi < lo) lo = hi = 0;
+                c.low[side] = first ? lo * g : std::min (c.low[side], lo * g);
+                c.high[side] = first ? hi * g : std::max (c.high[side], hi * g);
+            }
+            first = false;
+        }
+    }
+    return list;
+}
+
+// ------------------------------------------------------------------------------------------------ la lecture
+bool Player::silentForTests = false;
+
+namespace
+{
+// Le montage pour la carte son : apres `b`, en boucle, on revient a `a`
+class SoundSource : public juce::PositionableAudioSource
+{
+public:
+    SoundSource (const edit::Sound& s, Frames from, Frames to, bool l) : reader (s), a (from), b (to), loop (l && to > from) {}
+    Frames placeOf (Frames p) const { return loop && p >= b ? a + (p - b) % (b - a) : std::min (p, b); }
+    void prepareToPlay (int, double) override {}
+    void releaseResources() override {}
+    void setNextReadPosition (juce::int64 p) override { next = p; }
+    juce::int64 getNextReadPosition() const override { return next; }
+    juce::int64 getTotalLength() const override { return loop ? std::numeric_limits<juce::int64>::max() / 4 : b; }
+    bool isLooping() const override { return loop; }
+    void getNextAudioBlock (const juce::AudioSourceChannelInfo& info) override
+    {
+        info.clearActiveBufferRegion();
+        float* l = info.buffer->getWritePointer (0, info.startSample);
+        float* r = info.buffer->getWritePointer (1, info.startSample);
+        for (int done = 0; done < info.numSamples;)
+        {
+            const Frames p = next + done, at = placeOf (p);
+            if (at >= b) break;                       // la fin : silence
+            const int n = (int) std::min<Frames> (info.numSamples - done, b - at);
+            reader.read (l + done, r + done, at, n);
+            done += n;
+        }
+        next += info.numSamples;
+    }
+
+private:
+    Reader reader;
+    const Frames a, b;
+    const bool loop;
+    std::atomic<juce::int64> next { 0 };
+};
+double nowSeconds() { return std::chrono::duration<double> (std::chrono::steady_clock::now().time_since_epoch()).count(); }
+}
+
+struct Player::Inside
+{
+    juce::ScopedJuceInitialiser_GUI juce;             // apres QApplication : JUCE se glisse dans la boucle de Qt, sans la remplacer
+    juce::OwnedArray<juce::AudioIODeviceType> kinds;
+    std::unique_ptr<juce::AudioIODevice> device;
+    juce::TimeSliceThread disk { "Sound reader" };
+    juce::AudioSourcePlayer card;
+    juce::AudioTransportSource transport;
+    std::unique_ptr<SoundSource> source;
+    std::unique_ptr<juce::BufferingAudioSource> ahead;
+    std::string wanted, opened;
+    double rate = 44100;
+    // sans carte (tests)
+    double began = 0;
+    Frames beganAt = 0, end = 0;
+    bool on = false, loop = false;
+
+    std::string openCard()
+    {
+        if (device != nullptr && device->isOpen() && device->isPlaying()) return {};
+        close();
+        if (kinds.isEmpty())
+        {
+            juce::AudioDeviceManager all;
+            juce::OwnedArray<juce::AudioIODeviceType> found;
+            all.createAudioDeviceTypes (found);
+            kinds.swapWith (found);
+        }
+        for (const bool any : { false, true })        // celle choisie est partie : celle du systeme
+            for (auto* kind : kinds)
+            {
+                kind->scanForDevices();
+                const auto names = kind->getDeviceNames (false);
+                if (names.isEmpty()) continue;
+                const juce::String asked = juce::String::fromUTF8 (wanted.c_str());
+                if (! any && asked.isNotEmpty() && ! names.contains (asked)) continue;
+                const juce::String name = ! any && asked.isNotEmpty() ? asked : names[juce::jlimit (0, names.size() - 1, kind->getDefaultDeviceIndex (false))];
+                std::unique_ptr<juce::AudioIODevice> d (kind->createDevice (name, {}));
+                if (d == nullptr) continue;
+                double speed = d->getCurrentSampleRate();             // la sienne, jamais une autre
+                const auto speeds = d->getAvailableSampleRates();
+                if (speed <= 0) speed = speeds.contains (rate) ? rate : speeds.contains (48000.0) ? 48000.0 : speeds.isEmpty() ? 44100.0 : speeds.getLast();
+                juce::BigInteger outs;
+                outs.setRange (0, std::max (1, std::min (2, d->getOutputChannelNames().size())), true);
+                if (d->open ({}, outs, speed, d->getDefaultBufferSize()).isNotEmpty()) continue;
+                device = std::move (d);
+                opened = text (name);
+                device->start (&card);
+                return {};
+            }
+        return "no sound output could be opened";
+    }
+    void close()
+    {
+        if (device != nullptr) { device->stop(); device->close(); device.reset(); }
+        opened.clear();
+    }
+    void clear()
+    {
+        transport.stop();
+        transport.setSource (nullptr);
+        ahead.reset();
+        source.reset();
+    }
+};
+
+Player::Player() : in (std::make_unique<Inside>())
+{
+    in->disk.startThread (juce::Thread::Priority::high);
+    in->card.setSource (&in->transport);
+}
+Player::~Player()
+{
+    in->clear();
+    in->close();
+    in->card.setSource (nullptr);
+    in->disk.stopThread (4000);
+}
+std::vector<std::string> Player::outputs()
+{
+    std::vector<std::string> list;
+    if (silentForTests) return { "Test output" };
+    if (in->kinds.isEmpty()) { juce::AudioDeviceManager all; all.createAudioDeviceTypes (in->kinds); }
+    for (auto* kind : in->kinds)
+    {
+        kind->scanForDevices();
+        for (const auto& name : kind->getDeviceNames (false)) list.push_back (text (name));
+    }
+    return list;
+}
+std::string Player::output() const { return in->wanted; }
+std::string Player::outputInUse() const { return in->opened; }
+void Player::setOutput (const std::string& name)
+{
+    stop();
+    in->wanted = name;
+    in->close();
+}
+std::string Player::play (const edit::Sound& sound, Frames at, Frames a, Frames b, bool loop)
+{
+    in->clear();
+    in->rate = sound.rate;
+    in->source = std::make_unique<SoundSource> (sound, a, b, loop);
+    in->beganAt = at;
+    in->end = b;
+    in->loop = loop;
+    if (silentForTests)
+    {
+        in->began = nowSeconds();
+        in->on = true;
+        return {};
+    }
+    if (const auto error = in->openCard(); ! error.empty()) { in->clear(); return error; }
+    in->ahead = std::make_unique<juce::BufferingAudioSource> (in->source.get(), in->disk, false, (int) (sound.rate * 1.5), 2);
+    in->source->setNextReadPosition (at);
+    in->transport.setSource (in->ahead.get(), 0, nullptr, sound.rate, 2);
+    in->transport.setPosition ((double) at / sound.rate);
+    juce::AudioBuffer<float> first (2, 4096);         // le debut est pret avant de partir : l'attaque n'est pas mangee
+    in->ahead->waitForNextAudioBlockReady (juce::AudioSourceChannelInfo (first), 500);
+    in->transport.start();
+    in->on = true;
+    return {};
+}
+void Player::stop()
+{
+    in->on = false;
+    in->clear();
+}
+bool Player::playing() const
+{
+    if (! in->on) return false;
+    if (silentForTests) return in->loop || position() < in->end;
+    return in->device != nullptr && in->device->isPlaying() && in->transport.isPlaying();
+}
+Frames Player::position() const
+{
+    if (in->source == nullptr) return in->beganAt;
+    const Frames raw = silentForTests ? in->beganAt + (Frames) ((nowSeconds() - in->began) * in->rate)
+                                      : (Frames) (in->transport.getCurrentPosition() * in->rate);
+    return in->source->placeOf (std::max<Frames> (0, raw));
+}
+}

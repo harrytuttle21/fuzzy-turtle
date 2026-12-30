@@ -1,5 +1,31 @@
 # Fuzzy Quick Audio Editor
 
-> **Planned, not started.** / *Prévu, pas commencé.*
+Open a sound, cut it, export it, in a few gestures. The original file is never changed: every edit is a list of pieces, and Undo has no limit.
 
-Quick audio editing, effects, plugins, stems, light multitrack. / *Éditeur audio rapide.*
+*Ouvrir un son, le couper, l'exporter, en quelques gestes. Le fichier d'origine n'est jamais modifié : le montage est une liste de morceaux, et on annule sans limite.*
+
+**Status / État:** 0.1.0, AE1 (C++ / Qt 6 / JUCE, macOS and Linux).
+
+- Open WAV, AIFF, MP3, FLAC, OGG; export WAV and AIFF. / *Ouvre WAV, AIFF, MP3, FLAC, OGG ; exporte en WAV et AIFF.*
+- Cut, Copy, Paste, Delete, Trim, Split, Duplicate, Silence, Reverse, Fade In, Fade Out, Normalize.
+- A few milliseconds of crossfade at every cut, so no click. / *Quelques millisecondes de fondu à chaque coupe : pas de clic.*
+- A rescue copy is offered after a crash. / *Une copie de secours est proposée après un plantage.*
+
+## Build / Compiler
+
+    cmake -S apps/audio-editor -B apps/audio-editor/build -DCMAKE_PREFIX_PATH="$(brew --prefix)"
+    cmake --build apps/audio-editor/build -j8 && open "apps/audio-editor/build/Fuzzy Quick Audio Editor.app"
+
+Needs Qt 6 (`qtbase`); JUCE is downloaded the first time. / *Il faut Qt 6 (`qtbase`) ; JUCE est téléchargé la première fois.*
+
+Ready-made app for Apple Silicon: GitHub > Actions > **Mac app (Apple Silicon)** > Run workflow. / *Appli prête à l'emploi pour Apple Silicon : même endroit.*
+
+## Tests
+
+    apps/audio-editor/tests/run.sh
+
+No sound card needed, the real settings are not touched. / *Sans carte son, les vrais réglages ne sont pas touchés.*
+
+## Shortcuts / Raccourcis
+
+Space play or stop · S split · Cmd+X / C / V · Backspace delete · Cmd+T trim · Cmd+D duplicate · Cmd+R reverse · L loop · Home start · Cmd+Z / Shift+Cmd+Z · Cmd+E export · Cmd+0 show all · Cmd+2 zoom to selection · Esc cancel · Return apply
