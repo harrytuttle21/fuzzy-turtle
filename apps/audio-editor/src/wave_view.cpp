@@ -1,6 +1,7 @@
 // Fuzzy Quick Audio Editor — la forme d'onde (voir wave_view.h). Licence : GPLv3.
 #include "wave_view.h"
 
+#include <QContextMenuEvent>
 #include <QMouseEvent>
 #include <QNativeGestureEvent>
 #include <QPainter>
@@ -8,9 +9,12 @@
 #include <QWheelEvent>
 #include <fuzzy/theme.h>
 
+#include <utility>
+
 namespace T = fuzzy::theme;
 static const QColor violet (165, 107, 255), violetSoft (125, 85, 189);               // la couleur de l'appli (son icone)
-static constexpr int kRuler = 28;
+static const QColor markerBlue (92, 200, 255);
+static constexpr int kRuler = 28, kBand = 36;
 
 QString clockText (edit::Frames at, double rate, bool thousandths)
 {
@@ -19,6 +23,8 @@ QString clockText (edit::Frames at, double rate, bool thousandths)
                           : QString ("%1:%2").arg (s / 60).arg (s % 60, 2, 10, QChar ('0'));
     return thousandths ? t + QString (".%1").arg (ms % 1000, 3, 10, QChar ('0')) : t;
 }
+
+QString partName (const edit::Part& p, size_t number) { return p.name.empty() ? QObject::tr ("Part %1").arg (number + 1) : QString::fromStdString (p.name); }
 
 WaveView::WaveView (QWidget* parent) : QWidget (parent)
 {
@@ -31,6 +37,9 @@ void WaveView::setSound (const edit::Sound& s)
 {
     sound = s;
     length = s.length();
+    parts = edit::parts (s);
+    dragSplit = 0;
+    dragMarker = -1;
     reader = std::make_unique<audio::Reader> (s);
     stale = true;
     selA = std::min (selA, length);
@@ -81,7 +90,7 @@ void WaveView::resizeEvent (QResizeEvent*) { setView (from, fitted ? widest() : 
 void WaveView::paintEvent (QPaintEvent*)
 {
     QPainter g (this);
-    const int w = width(), h = height() - kRuler;
+    const int w = width(), h = height() - top();
     // la regle
     QFont f = font();
     f.setPixelSize (12);
@@ -102,8 +111,24 @@ void WaveView::paintEvent (QPaintEvent*)
             g.drawText (QPointF (x + 5, 17), clockText (std::llround (i * step * sound.rate), sound.rate, step < 1));
         }
     }
-    g.translate (0, kRuler);
     g.setRenderHint (QPainter::Antialiasing);
+    QFont strong = f;
+    strong.setWeight (QFont::DemiBold);
+    g.setFont (strong);
+    if (top() > kRuler)
+        for (size_t i = 0; i < parts.size(); ++i)
+        {
+            const double x1 = std::max (0.0, xOf (parts[i].a) + (parts[i].a > 0 ? 1 : 0)), x2 = std::min ((double) w, xOf (parts[i].b) - 1);
+            if (x2 <= x1) continue;
+            const bool chosen = selA == parts[i].a && selB == parts[i].b;
+            g.setPen (Qt::NoPen);
+            g.setBrush (chosen ? T::orange : T::button);
+            g.drawRoundedRect (QRectF (x1, kRuler, x2 - x1, kBand - 4), 5, 5);
+            g.setPen (chosen ? T::onOrange : T::text);
+            if (x2 - x1 > 24) g.drawText (QRectF (x1 + 9, kRuler, x2 - x1 - 14, kBand - 4), Qt::AlignVCenter | Qt::AlignLeft,
+                                          g.fontMetrics().elidedText (partName (parts[i], i), Qt::ElideRight, (int) (x2 - x1 - 14)));
+        }
+    g.translate (0, top());
     QPainterPath frame;
     frame.addRoundedRect (QRectF (0, 0, w, h), 6, 6);
     g.fillPath (frame, T::bar);
@@ -133,11 +158,12 @@ void WaveView::paintEvent (QPaintEvent*)
     g.drawLines (chosen);
     if (sides == 2) { g.setPen (T::line); g.drawLine (QPointF (0, lane), QPointF (w, lane)); }
     g.setPen (T::soft);
+    g.setFont (strong);
     if (sides == 2) { g.drawText (QPointF (10, 18), "L"); g.drawText (QPointF (10, lane + 18), "R"); }
 
     g.setPen (QPen (T::text, 2, Qt::DashLine));
-    for (edit::Frames s : edit::splits (sound))
-        if (const double x = xOf (s); x >= 0 && x <= w) g.drawLine (QPointF (x, 0), QPointF (x, h));
+    for (size_t i = 1; i < parts.size(); ++i)
+        if (const double x = (int) i == dragSplit && moved ? dragX : xOf (parts[i].a); x >= 0 && x <= w) g.drawLine (QPointF (x, 0), QPointF (x, h));
     if (hasSelection())
     {
         g.setPen (QPen (T::orange, 2));
@@ -157,7 +183,52 @@ void WaveView::paintEvent (QPaintEvent*)
         g.drawPath (line);
         g.setRenderHint (QPainter::Antialiasing, false);
     }
+    for (size_t i = 0; i < sound.markers.size(); ++i)
+    {
+        const QRectF f = flag (i).translated (0, -top());
+        g.fillRect (QRectF (f.left(), 0, 2, h), markerBlue);
+        g.fillRect (f, markerBlue);
+        g.setPen (T::bar);
+        g.drawText (f.adjusted (7, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, g.fontMetrics().elidedText (QString::fromStdString (sound.markers[i].name), Qt::ElideRight, (int) f.width() - 10));
+    }
     g.fillRect (QRectF (xOf (cursor) - 1, 0, 2, h), T::text);
+}
+
+int WaveView::top() const { return parts.size() > 1 || (! parts.empty() && ! parts.front().name.empty()) ? kRuler + kBand : kRuler; }
+int WaveView::partAt (double x) const
+{
+    const edit::Frames p = at (x);
+    int found = 0;
+    for (size_t i = 0; i < parts.size(); ++i) if (parts[i].a <= p) found = (int) i;
+    return found;
+}
+int WaveView::splitAt (double x) const
+{
+    int found = 0;
+    double best = 6;
+    for (size_t i = 1; i < parts.size(); ++i) if (const double d = std::abs (xOf (parts[i].a) - x); d < best) { best = d; found = (int) i; }
+    return found;
+}
+QRectF WaveView::flag (size_t i) const
+{
+    QFont f = font();
+    f.setPixelSize (12);
+    f.setWeight (QFont::DemiBold);
+    const double x = (int) i == dragMarker && moved ? dragX : xOf (sound.markers[i].at);
+    const double w = std::min (160, QFontMetrics (f).horizontalAdvance (QString::fromStdString (sound.markers[i].name)) + 16);
+    return { x - 1, (double) height() - 32, w, 22 };
+}
+int WaveView::markerAt (QPointF p) const
+{
+    for (int i = (int) sound.markers.size() - 1; i >= 0; --i) if (flag ((size_t) i).contains (p)) return i;
+    return -1;
+}
+void WaveView::contextMenuEvent (QContextMenuEvent* e)
+{
+    if (length <= 0 || pressed) return;
+    if (const int m = markerAt (e->pos()); m >= 0) { emit markerMenu (m, e->globalPos()); return; }
+    if (const int s = splitAt (e->pos().x()); s > 0) emit partMenu (s, parts[(size_t) s].a, e->globalPos());
+    else { const int p = partAt (e->pos().x()); emit partMenu (p, parts[(size_t) p].a, e->globalPos()); }
 }
 
 int WaveView::edgeAt (double x) const
@@ -172,7 +243,23 @@ void WaveView::mousePressEvent (QMouseEvent* e)
     pressedX = e->position().x();
     pressed = true;
     moved = false;
-    const int edge = edgeAt (pressedX);
+    dragX = pressedX;
+    dragMarker = markerAt (e->position());
+    if (dragMarker >= 0) return;
+    const bool inBand = e->position().y() < top() && top() > kRuler && e->position().y() >= kRuler;
+    const int edge = inBand ? 0 : edgeAt (pressedX);
+    dragSplit = edge == 0 && ! (e->modifiers() & Qt::ShiftModifier) ? splitAt (pressedX) : 0;
+    if (dragSplit > 0) { anchor = at (pressedX); return; }
+    if (inBand)                                       // un clic sur le nom : toute la partie
+    {
+        const auto& p = parts[(size_t) partAt (pressedX)];
+        pressed = false;
+        select (p.a, p.b);
+        setCursor (p.a);
+        emit cursorMoved();
+        emit selected();
+        return;
+    }
     if (e->modifiers() & Qt::ShiftModifier)           // etendre : depuis le bord le plus loin, ou le curseur
     {
         const edit::Frames p = at (pressedX);
@@ -187,9 +274,15 @@ void WaveView::mousePressEvent (QMouseEvent* e)
 void WaveView::mouseMoveEvent (QMouseEvent* e)
 {
     const double x = e->position().x();
-    if (! pressed) { QWidget::setCursor (edgeAt (x) != 0 ? Qt::SizeHorCursor : Qt::ArrowCursor); return; }
+    if (! pressed)
+    {
+        QWidget::setCursor (markerAt (e->position()) >= 0 ? Qt::PointingHandCursor : e->position().y() >= top() && edgeAt (x) != 0 ? Qt::SizeHorCursor
+                            : e->position().y() >= kRuler && splitAt (x) > 0 ? Qt::SplitHCursor : Qt::ArrowCursor);
+        return;
+    }
     if (! moved && std::abs (x - pressedX) < 4) return;                               // une main qui tremble ne selectionne pas
     moved = true;
+    if (dragMarker >= 0 || dragSplit > 0) { dragX = std::clamp (x, 0.0, (double) width()); update(); return; }
     if (x < 0 || x > width()) setView (from + (x < 0 ? x : x - width()) * per * 0.2, per);
     select (anchor, at (x));
     emit selecting();
@@ -198,6 +291,15 @@ void WaveView::mouseReleaseEvent (QMouseEvent* e)
 {
     if (! pressed || e->button() != Qt::LeftButton) return;
     pressed = false;
+    if (dragMarker >= 0 || dragSplit > 0)
+    {
+        const int m = std::exchange (dragMarker, -1), s = std::exchange (dragSplit, 0);
+        const bool drop = std::exchange (moved, false);
+        update();
+        if (drop && m >= 0) { emit markerMoved (m, at (dragX)); return; }
+        if (drop) { emit splitMoved (parts[(size_t) s].a, at (dragX)); return; }
+        if (m >= 0) anchor = sound.markers[(size_t) m].at;                            // un simple clic : le curseur y va
+    }
     if (! moved) { select (0, 0); setCursor (anchor); }
     else if (hasSelection()) setCursor (selA);
     emit cursorMoved();
@@ -206,6 +308,8 @@ void WaveView::mouseReleaseEvent (QMouseEvent* e)
 void WaveView::mouseDoubleClickEvent (QMouseEvent* e)
 {
     if (e->button() != Qt::LeftButton || length <= 0) return;
+    if (const int m = markerAt (e->position()); m >= 0) { emit renameMarker (m); return; }
+    if (top() > kRuler && e->position().y() >= kRuler && e->position().y() < top()) { emit renamePart (partAt (e->position().x())); return; }
     const auto [a, b] = edit::pieceAround (sound, at (e->position().x()));
     select (a, b);
     setCursor (a);

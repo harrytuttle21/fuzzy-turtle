@@ -2,6 +2,7 @@
 #pragma once
 #include "audio.h"
 #include "job.h"
+#include "project_file.h"
 #include "rescue.h"
 #include "wave_view.h"
 #include "../../daw-pulses/src/system_stats.h"
@@ -9,6 +10,7 @@
 #include <QElapsedTimer>
 #include <QMainWindow>
 
+#include <map>
 #include <set>
 
 class ExportDialog;
@@ -29,10 +31,15 @@ public:
     EditorWindow();
     ~EditorWindow() override;
 
-    void openFile (const QString&);                   // demande d'abord, si des modifications ne sont pas exportees
+    void openFile (const QString&);                   // un son ou un projet ; demande d'abord, si des modifications ne sont pas a l'abri
     bool hasSound() const { return ! history.empty(); }
     const edit::Sound& sound() const { return history[now].sound; }
-    bool unsaved() const { return hasSound() && history[now].id != savedId; }
+    bool unsaved() const { return hasSound() && history[now].id != savedId; }     // ni dans le projet, ni (sans projet) exporte
+    const QString& project() const { return projectFolder; }           // "" : pas encore de projet
+
+    void saveProject (std::function<void()> then = {});                 // Cmd + S ; demande ou, la premiere fois
+    void saveProjectAs (std::function<void()> then = {});
+    void addMarker();
 
     enum Panel { none, fadeIn, fadeOut, normalize };
     void openPanel (Panel);
@@ -41,7 +48,9 @@ public:
     Panel panel() const { return shown; }
 
     void exportSound (std::function<void()> then = {});
-    void startExport (const QString& file, audio::Format, bool selectionOnly, std::function<void()> then = {});
+    void exportWith (int part, std::function<void()> then);             // part : elle seule cochee ; -1 : tout le son
+    struct Out { QString file; edit::Frames a = 0, b = 0; };
+    void startExport (std::vector<Out>, audio::Format, bool everything, std::function<void()> then = {});
     void restore (const QString& folder);
     void togglePlay();
     void hearPanel();                                 // Listen : le fondu de fin, 2 s avant qu'il commence
@@ -50,10 +59,13 @@ public:
     // Les questions, remplacees par les tests : rend le numero du bouton (-1 : ferme)
     std::function<int (const QString& title, const QString& text, const QStringList& buttons)> ask;
     std::function<bool (ExportDialog&)> runExport;
+    std::function<QString (const QString& title, const QString& now)> askName;          // nul : annule
+    std::function<QString (const QString& proposed)> askProject;       // ou enregistrer
+    std::function<QString (const QString& lost)> askSound;              // retrouver un son
 
     struct Actions
     {
-        QAction *open, *exportIt, *undo, *redo, *cut, *copy, *paste, *del, *trim, *split, *duplicate, *silence, *reverse, *fadeIn, *fadeOut, *normalize,
+        QAction *open, *save, *saveAs, *marker, *exportIt, *undo, *redo, *cut, *copy, *paste, *del, *trim, *split, *duplicate, *silence, *reverse, *fadeIn, *fadeOut, *normalize,
                 *play, *start, *loop, *all, *none, *zoomIn, *zoomOut, *zoomSelection, *showAll, *apply;
     } act {};
     WaveView* wave = nullptr;
@@ -87,9 +99,19 @@ private:
     QPushButton* button (QAction*, const QString& text = {});
     void fillEmpty();
 
-    void leave (std::function<void()> then);          // des modifications pas exportees ? exporter, abandonner, ou rester
+    void leave (std::function<void()> then);          // des modifications pas a l'abri ? enregistrer, exporter, abandonner, ou rester
     void load_ (const QString&);
-    void begin (const edit::Sound&, const QString& name, int edits);
+    void loadProject (const QString& folder);
+    void writeProject (const QString& folder, bool fresh, std::function<void()> then);
+    void begin (const edit::Sound&, const QString& name, int edits, const QString& project = {});
+    void change (const QString& label, const std::function<void (edit::Sound&)>&);       // sans toucher a la selection ni au curseur
+    void partMenu (int part, edit::Frames split, QPoint);
+    void markerMenu (int marker, QPoint);
+    void renamePart (int);
+    void renameMarker (int);
+    void exportPart (int);
+
+    QString baseName() const;
     void commit (const QString& label, edit::Sound, edit::Frames a, edit::Frames b, edit::Frames cursor);
     void go (size_t);                                 // Undo, Redo
     void refresh();                                   // boutons et textes
@@ -111,6 +133,9 @@ private:
     QString name;
     edit::Pieces clipboard;
     double clipboardRate = 0;
+    QString projectFolder;
+    QJsonObject projectData;                          // le fichier tel que lu : les blocs des autres applis y restent
+    std::map<QString, QString> hashes;                // empreinte des sons, calculee une fois
     std::set<QString> originals;                      // tous les sons ouverts : jamais ecrases
 
     Panel shown = none;

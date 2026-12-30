@@ -9,8 +9,11 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QDragEnterEvent>
+#include <QFileDialog>
 #include <QFileInfo>
+#include <QInputDialog>
 #include <QLabel>
+#include <QMenu>
 #include <QMessageBox>
 #include <QMimeData>
 #include <QProgressBar>
@@ -34,13 +37,31 @@ EditorWindow::EditorWindow()
         box.setText (text);
         QList<QPushButton*> list;
         for (int i = 0; i < names.size(); ++i)
-            list << box.addButton (names[i], i == 0 ? QMessageBox::AcceptRole : i == names.size() - 1 ? QMessageBox::RejectRole : QMessageBox::DestructiveRole);
+            list << box.addButton (names[i], i == 0 ? QMessageBox::AcceptRole : i == names.size() - 1 ? QMessageBox::RejectRole
+                                             : names[i].startsWith (tr ("Discard")) ? QMessageBox::DestructiveRole : QMessageBox::ActionRole);
         box.setDefaultButton (list.front());
         box.setEscapeButton (list.back());
         box.exec();
         return (int) list.indexOf (static_cast<QPushButton*> (box.clickedButton()));
     };
     runExport = [] (ExportDialog& d) { return d.exec() == QDialog::Accepted; };
+    askName = [this] (const QString& t, const QString& was) -> QString
+    {
+        QInputDialog d (this);
+        d.setWindowTitle (t);
+        d.setLabelText (tr ("Name"));
+        d.setTextValue (was);
+        d.resize (380, d.sizeHint().height());
+        return d.exec() == QDialog::Accepted ? d.textValue().trimmed() : QString();
+    };
+    askProject = [this] (const QString& proposed)
+    {
+        return QFileDialog::getSaveFileName (this, tr ("Save Project"), proposed, tr ("Fuzzy project (*.fuzzy)"), nullptr, QFileDialog::DontConfirmOverwrite);
+    };
+    askSound = [this] (const QString& lost)
+    {
+        return QFileDialog::getOpenFileName (this, tr ("Where is “%1”?").arg (QFileInfo (lost).fileName()), QFileInfo (lost).absolutePath(), tr ("All files (*)"));
+    };
     player.setOutput (QSettings().value ("output").toString().toStdString());
     build();
     timer = new QTimer (this);
@@ -65,16 +86,26 @@ EditorWindow::~EditorWindow()
 void EditorWindow::leave (std::function<void()> then)
 {
     if (! unsaved()) return then();
-    const int answer = ask (tr ("Not exported yet"), tr ("The edits of “%1” are not exported. Leaving loses them.").arg (name),
-                            { tr ("Export…"), tr ("Discard Edits"), tr ("Cancel") });
-    if (answer == 0) exportSound (then);
-    else if (answer == 1) { savedId = history[now].id; rescueTimer->stop(); rescue.clear(); then(); }
+    const auto drop = [&] { savedId = history[now].id; rescueTimer->stop(); rescue.clear(); then(); };
+    if (! projectFolder.isEmpty())
+    {
+        const int answer = ask (tr ("Save the project?"), tr ("“%1” has edits that are not saved. Leaving loses them.").arg (name),
+                                { tr ("Save"), tr ("Discard Edits"), tr ("Cancel") });
+        if (answer == 0) saveProject (then);
+        else if (answer == 1) drop();
+        return;
+    }
+    const int answer = ask (tr ("Not saved yet"), tr ("The edits of “%1” are not in a project and not exported. Leaving loses them.").arg (name),
+                            { tr ("Save Project…"), tr ("Export…"), tr ("Discard Edits"), tr ("Cancel") });
+    if (answer == 0) saveProject (then);
+    else if (answer == 1) exportSound (then);
+    else if (answer == 2) drop();
 }
 void EditorWindow::openFile (const QString& file)
 {
     if (job.running()) return;
     closePanel();
-    leave ([this, file] { load_ (file); });
+    leave ([this, file] { projectfile::isProject (file) || file.endsWith (".fuzzy") ? loadProject (projectfile::folderOf (file)) : load_ (file); });
 }
 void EditorWindow::load_ (const QString& file)
 {
@@ -93,9 +124,85 @@ void EditorWindow::load_ (const QString& file)
         if ((*result)->cutShort) say (tr ("“%1” stops before its announced end: the file may be damaged").arg (name), 20000);
     });
 }
-void EditorWindow::begin (const edit::Sound& s, const QString& n, int edits)
+// AE2a : un projet. Un son qui a bouge est cherche a cote, puis demande ; rien n'est ferme avant que tout soit trouve
+void EditorWindow::loadProject (const QString& folder)
+{
+    stopPlaying();
+    const QString shownName = QFileInfo (folder).fileName();
+    auto p = std::make_shared<projectfile::Loaded>();
+    if (const QString error = projectfile::load (folder, *p); ! error.isEmpty()) return say (tr ("“%1” cannot be opened: %2").arg (shownName, error), 15000);
+    bool moved = false;
+    QString lastPlace;
+    for (projectfile::Media& m : p->media)
+    {
+        const QString wanted = m.path, file = QFileInfo (wanted).fileName();
+        while (! QFileInfo (m.path).isFile())
+        {
+            m.path = wanted;
+            QString found = projectfile::findNear (m, folder);
+            if (const QFileInfo same (lastPlace + "/" + file); found.isEmpty() && ! lastPlace.isEmpty() && same.isFile() && same.size() == m.size) found = same.absoluteFilePath();
+            if (found.isEmpty())
+            {
+                const int answer = ask (tr ("Where is the original sound?"),
+                                        tr ("“%1” uses a sound that has moved, or its disk is not connected.\n\n%2\nLast seen in %3  ·  %4")
+                                            .arg (shownName, file, QDir::toNativeSeparators (QFileInfo (wanted).absolutePath()), clockText (m.frames, m.rate > 0 ? m.rate : 44100, false)),
+                                        { tr ("Locate…"), tr ("Try Again"), tr ("Cancel") });
+                if (answer == 1) continue;
+                if (answer != 0) return;
+                found = askSound (wanted);
+                if (found.isEmpty()) continue;
+                if (QFileInfo (found).size() != m.size
+                    && ask (tr ("Another sound?"), tr ("“%1” is not the same file as the one in the project. The edits may not fall in the right place.").arg (QFileInfo (found).fileName()),
+                            { tr ("Choose Another"), tr ("Use It Anyway"), tr ("Cancel") }) != 1) continue;
+                lastPlace = QFileInfo (found).absolutePath();
+            }
+            m.path = found;
+            moved = true;
+        }
+    }
+    auto sources = std::make_shared<std::vector<edit::SourcePtr>> (p->media.size());
+    std::vector<std::string> work;
+    for (size_t i = 0; i < p->media.size(); ++i) work.push_back (rescue.workFile().toStdString());
+    const int before = hasSound() ? 1 : 0;
+    busyText->setText (tr ("Opening “%1”").arg (shownName));
+    pages->setCurrentIndex (2);
+    job.start ([=] (const Job::GoOn& goOn) -> std::string
+    {
+        for (size_t i = 0; i < p->media.size(); ++i)
+        {
+            std::shared_ptr<edit::Source> one;
+            const std::string file = p->media[i].path.toStdString();
+            if (const auto e = audio::open (file, work[i], one, [&] (double x) { return goOn (((double) i + x) / (double) p->media.size()); }); ! e.empty())
+                return e == audio::kStopped ? e : "“" + p->media[i].path.section ('/', -1).toStdString() + "”: " + e;
+            if (p->media[i].rate > 0 && std::abs (one->rate - p->media[i].rate) > 0.5) return "“" + one->name + "” is not at the same sample rate as before";
+            (*sources)[i] = one;
+        }
+        return {};
+    }, [=, this] (QString error)
+    {
+        pages->setCurrentIndex (before);
+        edit::Sound s;
+        if (error.isEmpty() && ! projectfile::soundFromJson (p->montage, *sources, s)) error = tr ("it is damaged");
+        if (! error.isEmpty()) return say (tr ("“%1” cannot be opened: %2").arg (shownName, error), 15000);
+        projectData = p->data;
+        begin (s, shownName, 0, folder);
+        remember (folder, (double) s.length() / s.rate);
+        bool different = false;
+        for (size_t i = 0; i < sources->size(); ++i)
+        {
+            const bool same = QFileInfo (p->media[i].path).size() == p->media[i].size;
+            different |= ! same;
+            if (same) hashes[p->media[i].path] = p->media[i].sha256;
+        }
+        if (moved) writeProject (folder, false, {});  // la prochaine fois, il sera trouve tout de suite
+        else if (different) say (tr ("The original sound has changed since this project was saved: check the edits"), 20000);
+    });
+}
+void EditorWindow::begin (const edit::Sound& s, const QString& n, int edits, const QString& project_)
 {
     name = n;
+    projectFolder = project_;
+    if (projectFolder.isEmpty()) projectData = {};
     history.clear();
     history.push_back ({ s, 0, 0, 0, {}, nextId++ });
     now = 0;
@@ -116,9 +223,9 @@ void EditorWindow::restore (const QString& folder)
     if (job.running()) return;
     auto s = std::make_shared<edit::Sound>();
     auto sources = std::make_shared<std::vector<std::shared_ptr<edit::Source>>>();
-    QString n;
+    QString n, project_;
     int edits = 0;
-    if (! Rescue::load (folder, *s, *sources, n, edits)) return say (tr ("This rescue copy cannot be read."), 15000);
+    if (! Rescue::load (folder, *s, *sources, n, edits, project_)) return say (tr ("This rescue copy cannot be read."), 15000);
     busyText->setText (tr ("Restoring “%1”").arg (n));
     pages->setCurrentIndex (2);
     job.start ([=] (const Job::GoOn& goOn) -> std::string
@@ -140,7 +247,9 @@ void EditorWindow::restore (const QString& folder)
             return say (tr ("Not restored: %1").arg (error), 20000);
         }
         rescue.adopt (folder);
-        begin (*s, n, std::max (1, edits));
+        projectfile::Loaded was;                      // les blocs des autres applis, s'il etait dans un projet
+        projectData = ! project_.isEmpty() && projectfile::load (project_, was).isEmpty() ? was.data : QJsonObject();
+        begin (*s, n, std::max (1, edits), project_);
         rescueTimer->start();
     });
 }
@@ -197,6 +306,13 @@ void EditorWindow::go (size_t to)
     if (playing && sound().length() > 0) playFrom (s.cursor);
     refresh();
 }
+void EditorWindow::change (const QString& what, const std::function<void (edit::Sound&)>& how)
+{
+    closePanel();
+    edit::Sound s = sound();
+    how (s);
+    commit (what, std::move (s), wave->selectionStart(), wave->selectionEnd(), on ? player.position() : wave->cursorAt());
+}
 void EditorWindow::showSound()
 {
     wave->setSound (heard());
@@ -205,7 +321,7 @@ void EditorWindow::showSound()
 void EditorWindow::saveRescue()
 {
     if (! unsaved()) return;
-    if (! rescue.write (sound(), name, editsBefore + (int) now)) say (tr ("The rescue copy cannot be written: is the disk full?"), 15000);
+    if (! rescue.write (sound(), name, editsBefore + (int) now, projectFolder)) say (tr ("The rescue copy cannot be written: is the disk full?"), 15000);
 }
 
 // ------------------------------------------------------------------------------------------------ les reglages : fondus, normaliser
@@ -387,6 +503,7 @@ void EditorWindow::tick()
     else
     {
         text = tr ("Original file untouched");
+        if (! projectFolder.isEmpty() && ! unsaved()) text += " · " + tr ("Project saved");
         if (const QDateTime t = rescue.written(); t.isValid() && unsaved())
         {
             const qint64 s = t.secsTo (QDateTime::currentDateTime());
@@ -398,8 +515,135 @@ void EditorWindow::tick()
 }
 void EditorWindow::say (const QString& t, int ms) { message = t; messageTime = ms; messageAge.start(); }
 
+// ------------------------------------------------------------------------------------------------ les parties et les reperes
+void EditorWindow::addMarker()
+{
+    if (! hasSound() || job.running() || sound().length() == 0) return;
+    const Frames at = on ? player.position() : wave->cursorAt();
+    QString n;
+    for (int i = 1; n.isEmpty(); ++i)                 // le premier numero libre
+    {
+        const std::string one = tr ("Marker %1").arg (i).toStdString();
+        if (std::none_of (sound().markers.begin(), sound().markers.end(), [&] (const edit::Marker& m) { return m.name == one; })) n = QString::fromStdString (one);
+    }
+    edit::Sound s = sound();
+    if (! edit::mark (s, at, n.toStdString())) return say (tr ("There is already a marker here"));
+    change (tr ("Marker"), [&] (edit::Sound& x) { x = s; });
+}
+void EditorWindow::renamePart (int n)
+{
+    const auto all = edit::parts (sound());
+    if (n < 0 || n >= (int) all.size()) return;
+    const QString was = partName (all[(size_t) n], (size_t) n), now_ = askName (tr ("Rename Part"), was);
+    if (now_.isEmpty() || now_ == was) return;
+    change (tr ("Rename Part"), [&] (edit::Sound& s) { edit::rename (s, all[(size_t) n].a, now_.toStdString()); });
+}
+void EditorWindow::renameMarker (int n)
+{
+    if (n < 0 || n >= (int) sound().markers.size()) return;
+    const QString was = QString::fromStdString (sound().markers[(size_t) n].name), now_ = askName (tr ("Rename Marker"), was);
+    if (now_.isEmpty() || now_ == was) return;
+    change (tr ("Rename Marker"), [&] (edit::Sound& s) { s.markers[(size_t) n].name = now_.toStdString(); });
+}
+void EditorWindow::partMenu (int part, Frames split, QPoint where)
+{
+    if (job.running()) return;
+    QMenu m (this);
+    const auto all = edit::parts (sound());
+    if (part >= (int) all.size()) return;
+    QAction* title_ = m.addAction (partName (all[(size_t) part], (size_t) part));
+    title_->setEnabled (false);
+    m.addSeparator();
+    m.addAction (tr ("Rename Part…"), this, [=, this] { renamePart (part); });
+    QAction* off = m.addAction (tr ("Remove Split"), this, [=, this] { change (tr ("Remove Split"), [&] (edit::Sound& s) { edit::unsplit (s, split); }); });
+    off->setEnabled (split > 0);
+    off->setToolTip (tr ("Joins this part to the one on its left, which keeps its name"));
+    QAction* out = m.addAction (tr ("Export This Part…"), this, [=, this] { exportPart (part); });
+    out->setEnabled (all.size() > 1);
+    m.exec (where);
+}
+void EditorWindow::markerMenu (int marker, QPoint where)
+{
+    if (job.running()) return;
+    QMenu m (this);
+    m.addAction (tr ("Rename Marker…"), this, [=, this] { renameMarker (marker); });
+    m.addAction (tr ("Delete Marker"), this, [=, this] { change (tr ("Delete Marker"), [&] (edit::Sound& s) { s.markers.erase (s.markers.begin() + marker); }); });
+    m.exec (where);
+}
+
+// ------------------------------------------------------------------------------------------------ le projet
+QString EditorWindow::baseName() const { return QFileInfo (name).completeBaseName(); }
+
+void EditorWindow::saveProject (std::function<void()> then)
+{
+    if (! hasSound() || job.running()) return;
+    if (projectFolder.isEmpty()) return saveProjectAs (std::move (then));
+    closePanel();
+    writeProject (projectFolder, false, std::move (then));
+}
+void EditorWindow::saveProjectAs (std::function<void()> then)
+{
+    if (! hasSound() || job.running() || sound().length() == 0) return;
+    closePanel();
+    QSettings settings;
+    QString place = projectFolder.isEmpty() ? settings.value ("projectPlace").toString() : QFileInfo (projectFolder).absolutePath();
+    if (place.isEmpty() || ! QFileInfo (place).isDir()) place = QStandardPaths::writableLocation (QStandardPaths::MusicLocation);
+    QString folder = askProject (place + "/" + baseName() + ".fuzzy");
+    if (folder.isEmpty()) return;
+    if (! folder.endsWith (".fuzzy", Qt::CaseInsensitive)) folder += ".fuzzy";
+    folder = QDir::cleanPath (folder);
+    if (folder != projectFolder && QFileInfo::exists (folder))
+    {
+        const QString kind = projectfile::kindOf (folder), n = QFileInfo (folder).fileName();
+        if (kind == "fuzzy-proto") return say (tr ("Not saved: “%1” is a DAW Pulses project. Choose another name.").arg (n), 15000);
+        if (kind != "fuzzy-project" && (QFileInfo (folder).isFile() || ! QDir (folder).isEmpty())) return say (tr ("Not saved: “%1” already exists and is not a project. Choose another name.").arg (n), 15000);
+        if (kind == "fuzzy-project" && ask (tr ("Replace?"), tr ("The project “%1” already exists.").arg (n), { tr ("Replace"), tr ("Cancel") }) != 0) return;
+    }
+    settings.setValue ("projectPlace", QFileInfo (folder).absolutePath());
+    writeProject (folder, folder != projectFolder, std::move (then));
+}
+void EditorWindow::writeProject (const QString& folder, bool fresh, std::function<void()> then)
+{
+    auto missing = std::make_shared<std::map<QString, std::string>>();
+    for (const edit::Piece& p : sound().pieces)
+        if (p.source != nullptr)
+            if (const QString f = QString::fromStdString (p.source->original); ! hashes.contains (f)) (*missing)[f] = {};
+    const auto finish = [=, this]
+    {
+        QJsonObject data = projectData;
+        if (fresh) data.remove ("meta");              // un autre projet : son propre numero
+        const QString error = projectfile::save (folder, data, sound(), [this] (const QString& f) { return hashes[f]; });
+        if (! error.isEmpty()) return say (tr ("Not saved: %1").arg (error), 20000);
+        projectData = data;
+        projectFolder = folder;
+        name = QFileInfo (folder).fileName();
+        savedId = history[now].id;
+        rescueTimer->stop();
+        rescue.clear();
+        remember (folder, (double) sound().length() / sound().rate);
+        say (tr ("“%1” is saved").arg (name), 6000);
+        refresh();
+        if (then) then();
+    };
+    if (missing->empty()) return finish();
+    say (tr ("Saving…"), 600000);                     // la premiere fois : l'empreinte du son, pour le retrouver s'il bouge
+    job.start ([missing] (const Job::GoOn& goOn) -> std::string
+    {
+        for (auto& [file, hash] : *missing)
+            if (const auto e = projectfile::sha256 (file.toStdString(), hash, goOn); ! e.empty()) return e;
+        return {};
+    }, [=, this] (QString error)
+    {
+        if (! error.isEmpty()) return say (tr ("Not saved: %1").arg (error), 20000);
+        for (const auto& [file, hash] : *missing) hashes[file] = QString::fromStdString (hash);
+        finish();
+    });
+}
+
 // ------------------------------------------------------------------------------------------------ exporter
-void EditorWindow::exportSound (std::function<void()> then)
+void EditorWindow::exportSound (std::function<void()> then) { exportWith (-1, std::move (then)); }
+void EditorWindow::exportPart (int n) { exportWith (n, {}); }
+void EditorWindow::exportWith (int part, std::function<void()> then)
 {
     if (! hasSound() || job.running() || sound().length() == 0) return;
     closePanel();
@@ -412,17 +656,30 @@ void EditorWindow::exportSound (std::function<void()> then)
             if (p.source != nullptr) { folder = QFileInfo (QString::fromStdString (p.source->original)).absolutePath(); break; }
         if (! QFileInfo (folder).isWritable()) folder = QStandardPaths::writableLocation (QStandardPaths::MusicLocation);
     }
-    ExportDialog d (QFileInfo (name).completeBaseName(), folder, sound().rate, sound().channels, sound().length(), wave->selectionEnd() - wave->selectionStart(), this);
+    std::vector<ExportDialog::Part> cut;
+    const auto all = edit::parts (sound());
+    for (size_t k = 0; k < all.size(); ++k) cut.push_back ({ partName (all[k], k), all[k].a, all[k].b });
+    ExportDialog d (baseName(), folder, sound().rate, sound().channels, sound().length(), wave->selectionEnd() - wave->selectionStart(), cut, this);
+    if (part >= 0) d.pickPart (part);
     d.isOriginal = [this] (const QString& f) { return originals.count (QFileInfo (f).canonicalFilePath()) > 0; };
-    d.mayReplace = [this] (const QString& f) { return ask (tr ("Replace?"), tr ("“%1” already exists.").arg (QFileInfo (f).fileName()), { tr ("Replace"), tr ("Cancel") }) == 0; };
+    d.mayReplace = [this] (const QStringList& f)
+    {
+        return ask (tr ("Replace?"), f.size() == 1 ? tr ("“%1” already exists.").arg (QFileInfo (f.front()).fileName()) : tr ("%1 of these files already exist.").arg (f.size()),
+                    { tr ("Replace"), tr ("Cancel") }) == 0;
+    };
     if (! runExport (d)) return;
     settings.setValue ("exportFolder", d.folder());
-    startExport (d.file(), d.format(), d.selectionOnly(), std::move (then));
+    std::vector<Out> files;
+    if (d.chosen() == ExportDialog::eachPart) for (const auto& t : d.targets()) files.push_back ({ t.file, t.a, t.b });
+    else if (d.chosen() == ExportDialog::selectionOnly) files.push_back ({ d.file(), wave->selectionStart(), wave->selectionEnd() });
+    else files.push_back ({ d.file(), 0, sound().length() });
+    startExport (std::move (files), d.format(), d.chosen() == ExportDialog::wholeSound, std::move (then));
 }
-void EditorWindow::startExport (const QString& file, audio::Format format, bool selectionOnly, std::function<void()> then)
+void EditorWindow::startExport (std::vector<Out> files, audio::Format format, bool everything, std::function<void()> then)
 {
-    const auto [a, b] = selectionOnly ? range() : std::pair { Frames (0), sound().length() };
-    auto* progress = new QProgressDialog (tr ("Exporting “%1”").arg (QFileInfo (file).fileName()), tr ("Cancel"), 0, 1000, this);
+    const QString first = QFileInfo (files.front().file).fileName();
+    const int count = (int) files.size();
+    auto* progress = new QProgressDialog (count == 1 ? tr ("Exporting “%1”").arg (first) : tr ("Exporting %1 files").arg (count), tr ("Cancel"), 0, 1000, this);
     progress->setWindowModality (Qt::WindowModal);
     progress->setMinimumDuration (400);
     progress->setAutoClose (false);
@@ -431,28 +688,48 @@ void EditorWindow::startExport (const QString& file, audio::Format format, bool 
     connect (watch, &QTimer::timeout, progress, [this, progress] { progress->setValue ((int) (999 * job.progress())); });
     watch->start (60);
     auto loudest = std::make_shared<float> (0.0f);
+    auto done = std::make_shared<std::atomic<int>> (0);
     const int id = history[now].id;
-    connect (progress, &QProgressDialog::canceled, this, [this, progress] { job.stop(); progress->deleteLater(); say (tr ("Export cancelled: nothing was written")); });
-    job.start ([s = sound(), a = a, b = b, format, path = file.toStdString(), loudest] (const Job::GoOn& goOn) { return audio::save (s, a, b, path, format, *loudest, goOn); },
-               [=, this] (QString error)
+    connect (progress, &QProgressDialog::canceled, this, [=, this]
+    {
+        job.stop();
+        progress->deleteLater();
+        say (*done == 0 ? tr ("Export cancelled: nothing was written") : tr ("Export cancelled: %1 of %2 files were written").arg (done->load()).arg (count), 15000);
+    });
+    double total = 0;
+    for (const Out& f : files) total += (double) (f.b - f.a);
+    job.start ([s = sound(), files, format, loudest, done, total] (const Job::GoOn& goOn) -> std::string
+    {
+        double before = 0;
+        for (const Out& f : files)
+        {
+            float peak = 0;
+            const double n = (double) (f.b - f.a);
+            if (const auto e = audio::save (s, f.a, f.b, f.file.toStdString(), format, peak, [&] (double p) { return goOn ((before + p * n) / total); }); ! e.empty()) return e;
+            *loudest = std::max (*loudest, peak);
+            before += n;
+            ++*done;
+        }
+        return {};
+    }, [=, this] (QString error)
     {
         progress->disconnect (this);
         progress->hide();
         progress->deleteLater();
         if (! error.isEmpty())
         {
-            say (tr ("Not exported: %1").arg (error), 20000);
+            say (count == 1 ? tr ("Not exported: %1").arg (error) : tr ("%1 of %2 files exported, then: %3").arg (done->load()).arg (count).arg (error), 20000);
             return;
         }
-        if (! selectionOnly)                          // une partie seulement : le reste n'est pas a l'abri
+        if (everything && projectFolder.isEmpty())    // des parties seulement : le reste n'est pas a l'abri. Un projet : c'est lui qui compte
         {
             savedId = id;
             if (! unsaved()) { rescueTimer->stop(); rescue.clear(); }
         }
-        const QString file_ = QFileInfo (file).fileName();
+        const QString what = count == 1 ? tr ("“%1” is exported").arg (first) : tr ("%1 files are exported").arg (count);
         if (*loudest > 1.0f && format.bits != 32)
-            say (tr ("“%1” is exported, but its loudest peaks (+%2 dB) were clipped. Normalize first, or choose 32-bit float.").arg (file_).arg (20 * std::log10 ((double) *loudest), 0, 'f', 1), 20000);
-        else say (tr ("“%1” is exported").arg (file_), 10000);
+            say (tr ("%1, but the loudest peaks (+%2 dB) were clipped. Normalize first, or choose 32-bit float.").arg (what).arg (20 * std::log10 ((double) *loudest), 0, 'f', 1), 20000);
+        else say (what, 10000);
         refresh();
         if (then) then();
     });

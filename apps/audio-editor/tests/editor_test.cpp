@@ -11,6 +11,9 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QFile>
+#include <QCheckBox>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -178,6 +181,70 @@ int main (int argc, char** argv)
         check (near (samples (mixed)[7000], 0), "un son stereo colle dans un mono : les deux cotes reunis");
     }
 
+    section ("AE2a : les parties et les reperes");
+    {
+        const auto names = [] (const edit::Sound& s) { QString t; for (const auto& p : edit::parts (s)) t += QString ("%1-%2:%3 ").arg (p.a).arg (p.b).arg (QString::fromStdString (p.name)); return t.trimmed(); };
+        edit::Sound s = whole;
+        edit::split (s, 2000);
+        edit::split (s, 5000);
+        edit::rename (s, 0, "A");
+        edit::rename (s, 2000, "B");
+        edit::rename (s, 5000, "C");
+        check (names (s) == "0-2000:A 2000-5000:B 5000-10000:C" && samples (s) == samples (whole), "trois parties nommees, le son ne change pas");
+        edit::mark (s, 1000, "m1");
+        edit::mark (s, 6000, "m3");
+        edit::mark (s, 3000, "m2");
+        check (s.markers.size() == 3 && s.markers[1].name == "m2" && ! edit::mark (s, 3000, "x"), "reperes ranges dans l'ordre, jamais deux au meme endroit");
+        const edit::Sound base = s;
+        edit::moveSplit (s, 2000, 2500);
+        check (names (s) == "0-2500:A 2500-5000:B 5000-10000:C" && samples (s) == samples (whole), "deplacer un trait : les noms suivent");
+        edit::moveSplit (s, 2500, 9000);
+        check (names (s) == "0-4999:A 4999-5000:B 5000-10000:C", "un trait ne passe pas par-dessus son voisin");
+        s = base;
+        edit::unsplit (s, 2000);
+        check (names (s) == "0-5000:A 5000-10000:C", "retirer un trait : la partie de gauche garde son nom (5a)");
+        s = base;
+        edit::remove (s, 2000, 5000);
+        check (names (s) == "0-2000:A 2000-7000:C" && s.markers.size() == 2 && s.markers[1].at == 3000, "effacer une partie : ses voisines gardent leur nom, son repere part avec elle (6a)");
+        s = base;
+        edit::remove (s, 1500, 6500);
+        check (names (s) == "0-5000:A", "effacer a cheval : la partie de gauche reste");
+        s = base;
+        edit::remove (s, 2000, 6500);
+        check (names (s) == "0-2000:A 2000-5500:C", "effacer depuis un trait jusque dans C : le reste s'appelle C");
+        s = base;
+        edit::remove (s, 0, 2500);
+        check (names (s) == "0-2500:B 2500-7500:C", "effacer le debut : B devient la premiere, avec son nom");
+        s = base;
+        edit::trim (s, 2500, 6000);
+        check (names (s) == "0-2500:B 2500-3500:C" && s.markers.size() == 1 && s.markers[0].at == 500, "Trim : noms et reperes gardes");
+        s = base;
+        edit::duplicate (s, 2000, 5000);
+        check (names (s) == "0-2000:A 2000-5000:B 5000-8000:B 8000-13000:C" && s.markers.back().at == 9000, "dupliquer une partie : une vraie partie de plus");
+        s = base;
+        edit::duplicate (s, 0, 2000);
+        check (names (s) == "0-2000:A 2000-4000:A 4000-7000:B 7000-12000:C", "la premiere aussi");
+        s = base;
+        edit::insert (s, 0, edit::copy (base, 5000, 10000));
+        check (names (s) == "0-5000:C 5000-7000:A 7000-10000:B 10000-15000:C", "coller une partie tout au debut");
+        s = base;
+        edit::insert (s, 0, edit::copy (base, 3000, 3500));
+        check (names (s) == "0-2500:A 2500-5500:B 5500-10500:C" && s.markers[0].at == 1500, "coller un bout au debut : il entre dans la premiere partie");
+        s = base;
+        edit::reverse (s, 0, 10000);
+        check (names (s) == "0-5000:C 5000-8000:B 8000-10000:A" && s.markers[0].name == "m3" && s.markers[0].at == 3999, "Reverse : l'ordre, les noms et les reperes se retournent");
+        s = base;
+        edit::silence (s, 0, 10000);
+        check (names (s) == names (base) && s.markers.size() == 3, "Silence : tout reste");
+        edit::Sound plain = whole;
+        edit::duplicate (plain, 0, 1000);
+        check (edit::parts (plain).size() == 1, "sans separation, Duplicate n'en cree pas");
+        std::vector<edit::SourcePtr> used;
+        const QJsonObject o = projectfile::soundToJson (base, used);
+        edit::Sound back;
+        check (projectfile::soundFromJson (o, used, back) && names (back) == names (base) && back.markers.size() == 3 && samples (back) == samples (base), "ecrit puis relu : identique");
+    }
+
     section ("La forme d'onde");
     {
         const auto big = source (writeWav (tmp.path() + "/wave.wav", 100000, 2, 44100, [] (Frames i, int c) { return c == 0 ? (i / 50000 == 0 ? 0.2f : 0.8f) : 0.1f; }));
@@ -285,7 +352,7 @@ int main (int argc, char** argv)
         {
             d.show();
             d.grab().save (shots + "/export.png");
-            check (d.file() == out && ! d.selectionOnly() && d.format().bits == 24, "Export : nom propose, 24 bits, tout le son");
+            check (d.file() == out && d.chosen() == ExportDialog::wholeSound && d.format().bits == 24, "Export : nom propose, 24 bits, tout le son");
             d.kinds->button (1)->click();
             check (! d.qualities->button (2)->isEnabled() && d.file().endsWith (".aiff"), "AIFF : 32 bits grise");
             d.kinds->button (0)->click();
@@ -387,7 +454,7 @@ int main (int argc, char** argv)
         QTest::qWait (1200);
         crashed = w.rescue.folder();
         check (QFile::exists (crashed + "/rescue.json"), "la copie de secours est ecrite");
-        answer = 2;
+        answer = 3;
         asked.clear();
         w.close();
         check (w.isVisible() && asked.size() == 1, "fermer sans exporter : une question, Cancel garde tout");
@@ -396,14 +463,14 @@ int main (int argc, char** argv)
         // Un plantage : ce que l'appli laisse derriere elle
         QDir().mkpath (Rescue::root() + "/crash");
         QFile::copy (crashed + "/rescue.json", Rescue::root() + "/crash/rescue.json");
-        answer = 1;
+        answer = 2;
         w.close();
         check (until ([&] { return ! w.isVisible(); }), "Discard Edits : la fenetre se ferme");
     }
     check (! QDir (crashed).exists(), "fin normale : rien ne reste");
     {
         EditorWindow w;
-        w.ask = [] (const QString&, const QString&, const QStringList&) { return 1; };
+        w.ask = [] (const QString&, const QString&, const QStringList& b) { return (int) b.indexOf ("Discard Edits"); };
         w.resize (1280, 720);
         w.show();
         check (w.banner->isVisibleTo (&w), "apres un plantage : le bandeau propose la copie");
@@ -424,6 +491,204 @@ int main (int argc, char** argv)
         until ([&] { return ! w.job.running(); });
         check (w.sound().length() == 48000 && w.pages->currentIndex() == 1, "un mauvais fichier : le son ouvert reste");
         w.close();
+    }
+
+    section ("AE2a dans la fenetre");
+    const QString home = tmp.path() + "/projects";
+    QDir().mkpath (home);
+    const QString folder = home + "/Rehearsal June.fuzzy";
+    {
+        EditorWindow w;
+        QStringList asked;
+        w.ask = [&] (const QString& t, const QString&, const QStringList&) { asked << t; return 0; };
+        QString typed;
+        w.askName = [&] (const QString&, const QString&) { return typed; };
+        w.askProject = [&] (const QString&) { return home + "/Rehearsal June"; };
+        w.resize (1280, 720);
+        w.show();
+        w.openFile (take);
+        until ([&] { return w.hasSound(); });
+        w.activateWindow();
+        const Frames second = 44100;
+        for (int at : { 10, 25, 40 }) { w.wave->setCursor (at * second); QTest::keyClick (&w, Qt::Key_S); }
+        check (edit::parts (w.sound()).size() == 4, "S trois fois : quatre parties");
+        w.wave->setCursor (30 * second);
+        QTest::keyClick (&w, Qt::Key_M);
+        check (w.sound().markers.size() == 1 && w.sound().markers[0].name == "Marker 1" && w.sound().markers[0].at == 30 * second, "touche M : un repere au curseur");
+        const auto x = [&] (double s) { return (int) std::lround (w.wave->xOf ((Frames) (s * 44100))); };
+        const int band = 28 + 14, inWave = 200;
+        QTest::mouseClick (w.wave, Qt::LeftButton, {}, { x (15), band });
+        check (w.wave->selectionStart() == 10 * second && w.wave->selectionEnd() == 25 * second, "clic sur le nom : la partie est selectionnee");
+        typed = "Night drive";
+        QTest::mouseDClick (w.wave, Qt::LeftButton, {}, { x (15), band });
+        check (edit::parts (w.sound())[1].name == "Night drive", "double-clic sur le nom : renommee");
+        typed = QString();
+        QTest::mouseDClick (w.wave, Qt::LeftButton, {}, { x (30), band });
+        check (edit::parts (w.sound())[2].name.empty(), "nom annule : rien ne change");
+        typed = "Good solo";
+        QTest::mouseDClick (w.wave, Qt::LeftButton, {}, { x (30) + 12, w.wave->height() - 20 });
+        check (w.sound().markers[0].name == "Good solo", "double-clic sur un repere : renomme");
+        const auto drag = [&] (QPoint from, QPoint to)
+        {
+            QTest::mousePress (w.wave, Qt::LeftButton, {}, from);
+            QTest::mouseMove (w.wave, (from + to) / 2);
+            QTest::mouseMove (w.wave, to);
+            QTest::mouseRelease (w.wave, Qt::LeftButton, {}, to);
+        };
+        drag ({ x (40), inWave }, { x (45), inWave });
+        check (std::abs (edit::parts (w.sound())[3].a - 45 * second) < 2 * w.wave->framesPerPixel(), "glisser un trait");
+        drag ({ x (30) + 10, w.wave->height() - 20 }, { x (35), w.wave->height() - 20 });
+        check (std::abs (w.sound().markers[0].at - 35 * second) < 2 * w.wave->framesPerPixel(), "glisser un repere");
+        QTest::mouseClick (w.wave, Qt::LeftButton, {}, { x (45), inWave });
+        check (std::abs (w.wave->cursorAt() - 45 * second) < 2 * w.wave->framesPerPixel() && edit::parts (w.sound()).size() == 4, "simple clic sur un trait : le curseur seulement");
+        QTest::mouseClick (w.wave, Qt::LeftButton, {}, { x (15), band });
+        QTest::qWait (80);
+        w.grab().save (shots + "/parts.png");
+
+        // Un fichier par partie
+        const QString out = tmp.path() + "/parts";
+        QDir().mkpath (out);
+        w.runExport = [&] (ExportDialog& d)
+        {
+            d.show();
+            d.setFolder (out);
+            d.what->button (ExportDialog::eachPart)->click();
+            d.boxes[0]->setChecked (false);
+            QTest::qWait (30);
+            d.grab().save (shots + "/export_parts.png");
+            check (d.targets().size() == 3 && d.targets()[0].file == out + "/Rehearsal take 3 - 02 Night drive.wav" && d.ok->text() == "Export 3 Files", "Each part : noms et numeros");
+            d.accept();
+            return d.result() == QDialog::Accepted;
+        };
+        w.exportSound();
+        check (until ([&] { return ! w.job.running() && QDir (out).entryList (QDir::Files).size() == 3; }), "trois fichiers ecrits");
+        const auto one = source (out + "/Rehearsal take 3 - 02 Night drive.wav");
+        check (one != nullptr && one->frames == 15 * second && w.unsaved(), "la bonne duree ; le montage n'est pas compte comme a l'abri");
+        asked.clear();
+        w.runExport = [&] (ExportDialog& d) { d.setFolder (out); check (d.targets().size() == 1 && d.chosen() == ExportDialog::eachPart, "Export This Part : elle seule cochee"); d.accept(); return false; };
+        w.exportWith (1, {});
+        check (asked == QStringList { "Replace?" }, "un fichier deja la : question");
+
+        // Le projet
+        w.activateWindow();
+        QTest::qWait (50);
+        QTest::keyClick (&w, Qt::Key_S, Qt::ControlModifier);
+        check (until ([&] { return ! w.unsaved(); }) && QFile::exists (folder + "/project.json") && w.project() == folder, "Cmd+S : projet enregistre");
+        QFile f (folder + "/project.json");
+        if (f.open (QIODevice::ReadOnly))
+        {
+            const QJsonObject o = QJsonDocument::fromJson (f.readAll()).object(), m = o["media"].toArray()[0].toObject();
+            check (o["format"].toString() == "fuzzy-project" && m["path"].toString() == take && m["embedded"].toBool (true) == false
+                       && m["sha256"].toString().toLatin1() == before.toHex() && (qint64) m["size"].toDouble() == QFileInfo (take).size(), "format commun, chemin et empreinte du son ; le son n'est pas copie");
+        }
+        check (QDir (folder).entryList (QDir::Files).size() == 1, "le projet est tout petit : un seul fichier");
+        asked.clear();
+        w.close();
+        check (asked.isEmpty() && ! w.isVisible(), "ferme sans question : le projet est a l'abri (7a)");
+    }
+    {
+        // Une autre appli a ajoute son bloc
+        QFile f (folder + "/project.json");
+        QJsonObject o;
+        if (f.open (QIODevice::ReadOnly)) o = QJsonDocument::fromJson (f.readAll()).object();
+        f.close();
+        QJsonObject apps = o["apps"].toObject();
+        apps["vjing"] = QJsonObject { { "banks", 3 } };
+        o["apps"] = apps;
+        QJsonArray media = o["media"].toArray();
+        media.append (QJsonObject { { "id", "v1" }, { "kind", "video" }, { "path", "media/x.mp4" } });
+        o["media"] = media;
+        if (f.open (QIODevice::WriteOnly)) f.write (QJsonDocument (o).toJson());
+        f.close();
+
+        EditorWindow w;
+        QStringList asked;
+        int answer = 0;
+        w.ask = [&] (const QString& t, const QString&, const QStringList&) { asked << t; return answer; };
+        w.show();
+        w.openFile (folder + "/project.json");
+        check (until ([&] { return w.hasSound(); }) && edit::parts (w.sound()).size() == 4 && edit::parts (w.sound())[1].name == "Night drive" && w.sound().markers.size() == 1 && ! w.unsaved(), "projet rouvert : parties et repere");
+        w.wave->setCursor (5 * 44100);
+        w.act.split->trigger();
+        check (w.unsaved(), "une modification");
+        answer = 2;
+        w.close();
+        check (asked == QStringList { "Save the project?" } && w.isVisible(), "la fermer demande d'enregistrer");
+        // Exporter ne suffit pas : c'est le projet qui compte
+        w.startExport ({ { tmp.path() + "/all.wav", 0, w.sound().length() } }, {}, true);
+        until ([&] { return ! w.job.running(); });
+        check (w.unsaved(), "exporter ne remplace pas l'enregistrement du projet");
+        answer = 0;
+        w.close();
+        check (until ([&] { return ! w.isVisible(); }), "Save : enregistre puis ferme");
+        if (f.open (QIODevice::ReadOnly)) o = QJsonDocument::fromJson (f.readAll()).object();
+        f.close();
+        check (o["apps"].toObject()["vjing"].toObject()["banks"].toInt() == 3 && o["media"].toArray().size() == 2 && QFile::exists (folder + "/project.bak.json"), "le bloc de l'autre appli est garde, l'ancien fichier aussi");
+    }
+    {
+        // Le son a bouge
+        const QString away = tmp.path() + "/far/away";
+        QDir().mkpath (away);
+        QFile::rename (take, away + "/Rehearsal take 3.wav");
+        EditorWindow w;
+        QStringList asked;
+        std::vector<int> answers { 2 };
+        size_t n = 0;
+        w.ask = [&] (const QString& t, const QString&, const QStringList&) { asked << t; return n < answers.size() ? answers[n++] : 2; };
+        w.askSound = [&] (const QString&) { return away + "/Rehearsal take 3.wav"; };
+        w.show();
+        w.openFile (folder);
+        check (asked == QStringList { "Where is the original sound?" } && ! w.hasSound(), "son introuvable : question ; Cancel n'ouvre rien");
+        n = 0;
+        answers = { 1, 0 };
+        asked.clear();
+        w.openFile (folder);
+        check (until ([&] { return w.hasSound() && ! w.job.running(); }) && asked.size() == 2, "Try Again, puis Locate : ouvert");
+        w.close();
+        EditorWindow again;
+        again.ask = [&] (const QString& t, const QString&, const QStringList&) { asked << t; return 2; };
+        asked.clear();
+        again.show();
+        again.openFile (folder);
+        check (until ([&] { return again.hasSound(); }) && asked.isEmpty(), "la fois d'apres : trouve tout seul");
+        QDir().mkpath (home + "/Sounds");
+        again.close();
+        QFile::rename (away + "/Rehearsal take 3.wav", home + "/Sounds/Rehearsal take 3.wav");
+        EditorWindow near_;
+        near_.ask = again.ask;
+        near_.show();
+        near_.openFile (folder);
+        check (until ([&] { return near_.hasSound(); }) && asked.isEmpty(), "range dans un dossier voisin : trouve sans question");
+        until ([&] { return ! near_.job.running(); });
+
+        // DAW Pulses
+        const QString daw = home + "/Song.fuzzy";
+        QDir().mkpath (daw);
+        QFile d (daw + "/project.json");
+        if (d.open (QIODevice::WriteOnly)) d.write ("{ \"format\": \"fuzzy-proto\", \"version\": 3 }");
+        d.close();
+        const QByteArray song = hashOf (daw + "/project.json");
+        near_.openFile (daw);
+        check (! near_.job.running() && near_.project() == folder, "un projet de DAW Pulses : refuse, le son ouvert reste");
+        near_.askProject = [&] (const QString&) { return daw; };
+        near_.saveProjectAs();
+        check (hashOf (daw + "/project.json") == song && near_.project() == folder, "et jamais ecrase par Save As");
+
+        // Un plantage dans un projet
+        near_.wave->setCursor (3 * 44100);
+        near_.act.split->trigger();
+        QTest::qWait (1200);
+        QDir().mkpath (Rescue::root() + "/crash2");
+        QFile::copy (near_.rescue.folder() + "/rescue.json", Rescue::root() + "/crash2/rescue.json");
+        near_.ask = [] (const QString&, const QString&, const QStringList&) { return 1; };
+        near_.close();
+        EditorWindow back;
+        back.show();
+        back.restore (Rescue::root() + "/crash2");
+        check (until ([&] { return back.hasSound(); }) && back.project() == folder && back.unsaved() && edit::parts (back.sound()).size() == 6, "copie de secours : retrouve aussi son projet");
+        back.ask = near_.ask;
+        back.close();
+        QFile::rename (home + "/Sounds/Rehearsal take 3.wav", take);
     }
     check (QDir (Rescue::root()).entryList (QDir::Dirs | QDir::NoDotAndDotDot).isEmpty(), "a la fin, le dossier de secours est vide");
     check (hashOf (take) == before, "apres tout cela, l'original est intact");

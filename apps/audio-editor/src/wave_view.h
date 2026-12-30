@@ -7,6 +7,8 @@
 
 QString clockText (edit::Frames at, double rate, bool thousandths = true);
 
+QString partName (const edit::Part&, size_t number);   // « Part 3 » sans nom
+
 struct FadeLine { edit::Frames a = 0, b = 0; bool out = false; int curve = 0; };     // la courbe dessinee pendant un reglage
 
 class WaveView : public QWidget
@@ -37,8 +39,16 @@ signals:
     void selecting();                                 // pendant le geste
     void cursorMoved();
     void viewChanged();
+    // AE2a : les parties (bande au-dessus de l'onde) et les reperes
+    void splitMoved (edit::Frames from, edit::Frames to);
+    void markerMoved (int index, edit::Frames to);
+    void renamePart (int index);
+    void renameMarker (int index);
+    void partMenu (int index, edit::Frames split, QPoint where);        // split : la separation visee, 0 = aucune
+    void markerMenu (int index, QPoint where);
 
 protected:
+    void contextMenuEvent (QContextMenuEvent*) override;
     void paintEvent (QPaintEvent*) override;
     void resizeEvent (QResizeEvent*) override;
     void mousePressEvent (QMouseEvent*) override;
@@ -51,7 +61,15 @@ protected:
 private:
     double widest() const;
     int edgeAt (double x) const;                      // 1 : debut de la selection, 2 : fin
+    int top() const;                                  // ou commence l'onde : sous la regle, et sous la bande des parties s'il y en a
+    int partAt (double x) const;
+    int splitAt (double x) const;                     // numero de la partie qui commence a ce trait, 0 = aucun
+    QRectF flag (size_t marker) const;
+    int markerAt (QPointF) const;
     edit::Sound sound;
+    std::vector<edit::Part> parts;
+    int dragSplit = 0, dragMarker = -1;               // ce qu'on tient
+    double dragX = 0;
     edit::Frames length = 0;
     std::unique_ptr<audio::Reader> reader;
     std::vector<audio::Column> cache;

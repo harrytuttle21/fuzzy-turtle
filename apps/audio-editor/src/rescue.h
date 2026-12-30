@@ -17,12 +17,12 @@ public:
     Rescue();
     ~Rescue();                                        // fin normale : le dossier est efface
     QString workFile();                               // un nom neuf pour un WAV de travail
-    bool write (const edit::Sound&, const QString& name, int edits);
+    bool write (const edit::Sound&, const QString& name, int edits, const QString& project);
     void clear();                                     // plus rien a sauver (exporte, abandonne)
     QDateTime written() const { return last; }
 
     std::vector<Found> found() const;                 // laisses par un plantage, le plus recent d'abord
-    static bool load (const QString& folder, edit::Sound&, std::vector<std::shared_ptr<edit::Source>>&, QString& name, int& edits);
+    static bool load (const QString& folder, edit::Sound&, std::vector<std::shared_ptr<edit::Source>>&, QString& name, int& edits, QString& project);
     void adopt (const QString& folder);               // sa restauration est finie : efface avec le notre
     static void discard (const QString& folder);
     static QString root();

@@ -111,19 +111,22 @@ void EditorWindow::buildActions()
     const auto keep = [this]
     {
         if (! wave->hasSelection()) return;
-        clipboard = edit::part (sound().pieces, wave->selectionStart(), wave->selectionEnd());
+        clipboard = edit::copy (sound(), wave->selectionStart(), wave->selectionEnd());
         clipboardRate = sound().rate;
         refresh();
     };
-    act.open = make (tr ("Open…"), QKeySequence::Open, tr ("Open a sound"), [this]
+    act.open = make (tr ("Open…"), QKeySequence::Open, tr ("Open a sound or a project"), [this]
     {
         const QString last = QSettings().value ("openFolder").toString();
-        const QString f = QFileDialog::getOpenFileName (this, tr ("Open a sound"), last, tr ("Sounds (*.wav *.aif *.aiff *.mp3 *.flac *.ogg *.m4a *.aac *.caf);;All files (*)"));
+        const QString f = QFileDialog::getOpenFileName (this, tr ("Open a sound, or the project.json of a .fuzzy folder"), last, tr ("Sounds and projects (project.json *.wav *.aif *.aiff *.mp3 *.flac *.ogg *.m4a *.aac *.caf);;All files (*)"));
         if (f.isEmpty()) return;
-        QSettings().setValue ("openFolder", QFileInfo (f).absolutePath());
+        QSettings().setValue ("openFolder", QFileInfo (projectfile::folderOf (f)).absolutePath());
         openFile (f);
     });
     act.exportIt = make (tr ("Export…"), QKeySequence ("Ctrl+E"), tr ("Write a new sound file"), [this] { exportSound(); });
+    act.save = make (tr ("Save"), QKeySequence::Save, tr ("Save the project: the edits, not the sound itself"), [this] { saveProject(); });
+    act.saveAs = make (tr ("Save As…"), QKeySequence ("Ctrl+Shift+S"), {}, [this] { saveProjectAs(); });
+    act.marker = make (tr ("Marker"), QKeySequence (Qt::Key_M), tr ("Put a named flag here. It separates nothing."), [this] { addMarker(); });
     act.undo = make (tr ("Undo"), QKeySequence::Undo, tr ("Undo"), [this] { if (shown != none) closePanel(); else if (now > 0) go (now - 1); });
     act.redo = make (tr ("Redo"), QKeySequence ("Ctrl+Shift+Z"), tr ("Redo"), [this] { closePanel(); if (now + 1 < history.size()) go (now + 1); });
     act.cut = make (tr ("Cut"), QKeySequence::Cut, tr ("Remove the selection and keep it for Paste"), [=] { keep(); cutOut (tr ("Cut")); });
@@ -221,7 +224,9 @@ void EditorWindow::buildActions()
     addAction (act.apply);
 
     QMenu* m = menuBar()->addMenu (tr ("File"));
-    m->addActions ({ act.open, act.exportIt });
+    m->addActions ({ act.open, act.save, act.saveAs });
+    m->addSeparator();
+    m->addAction (act.exportIt);
     m->addSeparator();
     auto* quit = make (tr ("Quit"), QKeySequence::Quit, {}, [this] { close(); });
     quit->setMenuRole (QAction::QuitRole);
@@ -231,7 +236,7 @@ void EditorWindow::buildActions()
     m->addSeparator();
     m->addActions ({ act.cut, act.copy, act.paste, act.del });
     m->addSeparator();
-    m->addActions ({ act.trim, act.split, act.duplicate });
+    m->addActions ({ act.trim, act.split, act.marker, act.duplicate });
     m->addSeparator();
     m->addActions ({ act.all, act.none });
     m = menuBar()->addMenu (tr ("Sound"));
@@ -306,6 +311,7 @@ QWidget* EditorWindow::buildTop()
     r->addWidget (button (act.undo));
     r->addWidget (button (act.redo));
     r->addSpacing (10);
+    r->addWidget (button (act.save));
     auto* out = button (act.exportIt);
     out->setProperty ("main", true);
     r->addWidget (out);
@@ -321,7 +327,7 @@ QWidget* EditorWindow::buildTools()
 {
     auto* w = band (56, "tools");
     auto* row = rowIn (w);
-    const std::vector<std::vector<QAction*>> groups { { act.cut, act.copy, act.paste, act.del }, { act.trim, act.split, act.duplicate },
+    const std::vector<std::vector<QAction*>> groups { { act.cut, act.copy, act.paste, act.del }, { act.trim, act.split, act.marker, act.duplicate },
                                                       { act.silence, act.reverse }, { act.fadeIn, act.fadeOut, act.normalize } };
     for (size_t i = 0; i < groups.size(); ++i)
     {
@@ -426,8 +432,8 @@ QWidget* EditorWindow::buildEmpty()
     auto* z = new QVBoxLayout (zone);
     z->setSpacing (14);
     z->addStretch();
-    z->addWidget (label (tr ("Drop a sound here"), T::text, 26, true), 0, Qt::AlignCenter);
-    z->addWidget (label ("WAV, AIFF, MP3, FLAC, OGG", T::soft), 0, Qt::AlignCenter);
+    z->addWidget (label (tr ("Drop a sound or a project here"), T::text, 26, true), 0, Qt::AlignCenter);
+    z->addWidget (label (tr ("WAV, AIFF, MP3, FLAC, OGG, .fuzzy"), T::soft), 0, Qt::AlignCenter);
     auto* open = button (act.open);
     open->setProperty ("main", true);
     open->setFixedSize (120, 44);
@@ -438,7 +444,7 @@ QWidget* EditorWindow::buildEmpty()
     auto* rc = new QVBoxLayout (recentBox);
     rc->setContentsMargins (0, 0, 0, 0);
     rc->setSpacing (10);
-    rc->addWidget (label (tr ("Recent sounds"), T::soft, 13, true));
+    rc->addWidget (label (tr ("Recent sounds and projects"), T::soft, 13, true));
     recentRow = new QHBoxLayout;
     recentRow->setSpacing (12);
     rc->addLayout (recentRow);
@@ -455,7 +461,7 @@ void EditorWindow::fillEmpty()
         const qint64 days = f.when.date().daysTo (QDate::currentDate());
         const QString day = days == 0 ? tr ("today") : days == 1 ? tr ("yesterday") : f.when.date().toString ("d MMMM");
         bannerFolder = f.folder;
-        bannerText->setText (tr ("The app closed before you exported “%1”").arg (f.name));
+        bannerText->setText (tr ("The app closed before “%1” was saved").arg (f.name));
         bannerDetails->setText (tr ("Rescue copy from %1, %2 · %3").arg (day, f.when.toString ("HH:mm"), f.edits == 1 ? tr ("1 edit") : tr ("%1 edits").arg (f.edits)));
     }
     while (QLayoutItem* i = recentRow->takeAt (0)) { delete i->widget(); delete i; }
@@ -468,7 +474,7 @@ void EditorWindow::fillEmpty()
         const qint64 days = day.daysTo (QDate::currentDate());
         const QString when = days == 0 ? tr ("today") : days == 1 ? tr ("yesterday") : day.toString ("d MMMM");
         auto* b = new QPushButton (QFontMetrics (font()).elidedText (QFileInfo (file).fileName(), Qt::ElideMiddle, 320).replace ('&', "&&") + "\n"
-                                   + clockText (std::llround (l.section ('\t', 1, 1).toDouble() * 1000), 1000, false) + " · " + when);
+                                   + (projectfile::isProject (file) ? tr ("Project · ") : QString()) + clockText (std::llround (l.section ('\t', 1, 1).toDouble() * 1000), 1000, false) + " · " + when);
         b->setProperty ("card", true);
         b->setFixedHeight (62);
         b->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Fixed);
@@ -506,6 +512,21 @@ QWidget* EditorWindow::buildSound()
     col->addWidget (foot);
     connect (wave, &WaveView::selecting, this, &EditorWindow::refresh);
     connect (wave, &WaveView::selected, this, &EditorWindow::selectionChanged);
+    connect (wave, &WaveView::splitMoved, this, [this] (Frames from, Frames to) { change (tr ("Move Split"), [=] (edit::Sound& s) { edit::moveSplit (s, from, to); }); });
+    connect (wave, &WaveView::markerMoved, this, [this] (int n, Frames to)
+    {
+        change (tr ("Move Marker"), [n, to] (edit::Sound& s)
+        {
+            Frames place = to;
+            const std::string moved = s.markers[(size_t) n].name;
+            s.markers.erase (s.markers.begin() + n);
+            while (! edit::mark (s, place, moved) && place > 0) --place;                    // deux reperes jamais au meme endroit
+        });
+    });
+    connect (wave, &WaveView::renamePart, this, &EditorWindow::renamePart);
+    connect (wave, &WaveView::renameMarker, this, &EditorWindow::renameMarker);
+    connect (wave, &WaveView::partMenu, this, &EditorWindow::partMenu);
+    connect (wave, &WaveView::markerMenu, this, &EditorWindow::markerMenu);
     return w;
 }
 QWidget* EditorWindow::buildStatus()
@@ -595,7 +616,7 @@ void EditorWindow::refresh()
     const bool any = open && sound().length() > 0, chosen = any && wave->hasSelection();
     act.open->setEnabled (! busy);
     for (auto* a : { act.cut, act.copy, act.del, act.trim, act.duplicate, act.silence, act.zoomSelection }) a->setEnabled (chosen);
-    for (auto* a : { act.exportIt, act.split, act.reverse, act.fadeIn, act.fadeOut, act.normalize, act.play, act.start, act.loop, act.all, act.none, act.zoomIn, act.zoomOut, act.showAll })
+    for (auto* a : { act.save, act.saveAs, act.marker, act.exportIt, act.split, act.reverse, act.fadeIn, act.fadeOut, act.normalize, act.play, act.start, act.loop, act.all, act.none, act.zoomIn, act.zoomOut, act.showAll })
         a->setEnabled (any);
     act.paste->setEnabled (open && ! clipboard.empty());
     act.undo->setEnabled (open && (now > 0 || shown != none));
@@ -618,10 +639,14 @@ void EditorWindow::refresh()
     title->setToolTip (name);
     details->show();
     details->setText (tr ("%1 · %2 · %3 kHz").arg (clockText (s.length(), s.rate), s.channels > 1 ? tr ("Stereo") : tr ("Mono")).arg (s.rate / 1000, 0, 'g', 5));
-    setWindowTitle (name + (unsaved() ? tr (" (not exported)") : QString()) + " — Fuzzy Quick Audio Editor");
+    setWindowTitle (name + (unsaved() ? tr (" (not saved)") : QString()) + " — Fuzzy Quick Audio Editor");
     const auto bold = [&] (Frames at) { return QString ("<b style='color:%1'>%2</b>").arg (T::css (T::text), clockText (at, s.rate)); };
+    QString chosenName = tr ("Selection");
+    if (const auto all = edit::parts (s); all.size() > 1)
+        for (size_t i = 0; i < all.size(); ++i)
+            if (all[i].a == wave->selectionStart() && all[i].b == wave->selectionEnd()) chosenName = fontMetrics().elidedText (partName (all[i], i), Qt::ElideRight, 220);
     if (wave->hasSelection())
-        selectionText->setText (QString ("<b style='color:%1'>%2</b>").arg (T::css (T::orangeText), tr ("Selection")) + tr ("&nbsp;&nbsp;&nbsp; Start %1&nbsp;&nbsp;&nbsp; End %2&nbsp;&nbsp;&nbsp; Length %3")
+        selectionText->setText (QString ("<b style='color:%1'>%2</b>").arg (T::css (T::orangeText), chosenName.toHtmlEscaped()) + tr ("&nbsp;&nbsp;&nbsp; Start %1&nbsp;&nbsp;&nbsp; End %2&nbsp;&nbsp;&nbsp; Length %3")
                                     .arg (bold (wave->selectionStart()), bold (wave->selectionEnd()), bold (wave->selectionEnd() - wave->selectionStart())));
     else
         selectionText->setText (sound().length() == 0 ? tr ("Nothing left: Undo brings the sound back") : shown != none ? tr ("No selection: applies to the whole sound") : tr ("Drag on the sound to select a part"));

@@ -1,5 +1,6 @@
 // Fuzzy Quick Audio Editor — la copie de secours (voir rescue.h). Licence : GPLv3.
 #include "rescue.h"
+#include "project_file.h"
 
 #include <QDir>
 #include <QFile>
@@ -10,7 +11,6 @@
 #include <QStandardPaths>
 #include <QUuid>
 
-#include <map>
 
 QString Rescue::root() { return QStandardPaths::writableLocation (QStandardPaths::AppDataLocation) + "/rescue"; }
 
@@ -37,34 +37,24 @@ void Rescue::clear()
     last = {};
 }
 
-bool Rescue::write (const edit::Sound& s, const QString& name, int edits)
+bool Rescue::write (const edit::Sound& s, const QString& name, int edits, const QString& project)
 {
-    std::map<const edit::Source*, int> numbers;
-    QJsonArray sources, pieces;
-    for (const edit::Piece& p : s.pieces)
-    {
-        int source = -1;
-        if (p.source != nullptr)
-        {
-            const auto [it, fresh] = numbers.try_emplace (p.source.get(), (int) numbers.size());
-            source = it->second;
-            if (fresh)
-                sources.append (QJsonObject { { "original", QString::fromStdString (p.source->original) }, { "path", QString::fromStdString (p.source->path) },
-                                              { "name", QString::fromStdString (p.source->name) }, { "frames", (double) p.source->frames } });
-        }
-        QJsonObject o { { "source", source }, { "from", (double) p.from }, { "length", (double) p.length }, { "gain", p.gain } };
-        if (p.reversed) o["reversed"] = true;
-        if (p.split) o["split"] = true;
-        QJsonArray ramps;
-        for (const edit::Ramp& r : p.ramps) ramps.append (QJsonArray { r.at, r.step, r.total, r.curve });
-        if (! ramps.isEmpty()) o["ramps"] = ramps;
-        pieces.append (o);
-    }
+    std::vector<edit::SourcePtr> used;
+    QJsonObject o = projectfile::soundToJson (s, used);
+    QJsonArray sources;
+    for (const auto& one : used)
+        sources.append (QJsonObject { { "original", QString::fromStdString (one->original) }, { "path", QString::fromStdString (one->path) },
+                                      { "name", QString::fromStdString (one->name) }, { "frames", (double) one->frames } });
     const QDateTime now = QDateTime::currentDateTime();
     QSaveFile f (own + "/rescue.json");
     if (! f.open (QIODevice::WriteOnly)) return false;
-    f.write (QJsonDocument (QJsonObject { { "version", 1 }, { "name", name }, { "when", now.toString (Qt::ISODate) }, { "edits", edits },
-                                          { "rate", s.rate }, { "channels", s.channels }, { "sources", sources }, { "pieces", pieces } }).toJson());
+    o["version"] = 1;
+    o["name"] = name;
+    o["when"] = now.toString (Qt::ISODate);
+    o["edits"] = edits;
+    o["sources"] = sources;
+    if (! project.isEmpty()) o["project"] = project;
+    f.write (QJsonDocument (o).toJson());
     if (! f.commit()) return false;
     for (const QString& old : adopted) QFile::remove (old + "/rescue.json");  // la notre la remplace
     last = now;
@@ -94,7 +84,7 @@ std::vector<Rescue::Found> Rescue::found() const
     std::sort (list.begin(), list.end(), [] (const Found& a, const Found& b) { return a.when > b.when; });
     return list;
 }
-bool Rescue::load (const QString& folder, edit::Sound& s, std::vector<std::shared_ptr<edit::Source>>& sources, QString& name, int& edits)
+bool Rescue::load (const QString& folder, edit::Sound& s, std::vector<std::shared_ptr<edit::Source>>& sources, QString& name, int& edits, QString& project)
 {
     const QJsonObject o = readFile (folder);
     sources.clear();
@@ -108,24 +98,8 @@ bool Rescue::load (const QString& folder, edit::Sound& s, std::vector<std::share
         one->frames = (edit::Frames) v["frames"].toDouble();
         sources.push_back (one);
     }
-    for (const QJsonValue v : o["pieces"].toArray())
-    {
-        edit::Piece p;
-        const int n = v["source"].toInt (-1);
-        if (n >= (int) sources.size()) return false;
-        if (n >= 0) p.source = sources[(size_t) n];
-        p.from = (edit::Frames) v["from"].toDouble();
-        p.length = (edit::Frames) v["length"].toDouble();
-        p.gain = v["gain"].toDouble (1);
-        p.reversed = v["reversed"].toBool();
-        p.split = v["split"].toBool();
-        if (p.length <= 0 || p.from < 0 || (p.source != nullptr && p.from + p.length > p.source->frames)) return false;
-        for (const QJsonValue r : v["ramps"].toArray()) p.ramps.push_back ({ r[0].toDouble(), r[1].toDouble (1), std::max (1.0, r[2].toDouble (1)), r[3].toInt() });
-        s.pieces.push_back (p);
-    }
-    s.rate = o["rate"].toDouble (44100);
-    s.channels = o["channels"].toInt (2);
     name = o["name"].toString();
     edits = o["edits"].toInt();
-    return ! s.pieces.empty() && s.rate > 0;
+    project = o["project"].toString();
+    return projectfile::soundFromJson (o, { sources.begin(), sources.end() }, s);
 }

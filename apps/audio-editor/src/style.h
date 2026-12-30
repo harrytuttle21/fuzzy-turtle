@@ -9,6 +9,7 @@ inline QString editorStyle()
         + QString ("QWidget#bar { background: %1; } QWidget#strip, QWidget#card { background: %2; } QWidget#card { border-radius: 8px; }"
                    "QWidget#tools { border-bottom: 1px solid %3; }"
                    "QWidget#drop { border: 2px dashed %5; border-radius: 10px; }"
+                   "QWidget#list { background: %1; border-radius: 8px; } QScrollArea { background: transparent; }"
                    "QWidget#segments { background: %1; border-radius: 8px; }"
                    "QPushButton { font-size: 13px; padding: 9px 13px; }"
                    "QPushButton:checked { background: %6; color: %1; }"

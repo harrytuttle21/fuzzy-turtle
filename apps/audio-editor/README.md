@@ -4,10 +4,12 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 
 *Ouvrir un son, le couper, l'exporter, en quelques gestes. Le fichier d'origine n'est jamais modifié : le montage est une liste de morceaux, et on annule sans limite.*
 
-**Status / État:** 0.1.0, AE1 (C++ / Qt 6 / JUCE, macOS and Linux).
+**Status / État:** 0.2.0, AE2a (C++ / Qt 6 / JUCE, macOS and Linux).
 
 - Open WAV, AIFF, MP3, FLAC, OGG; export WAV and AIFF. / *Ouvre WAV, AIFF, MP3, FLAC, OGG ; exporte en WAV et AIFF.*
 - Cut, Copy, Paste, Delete, Trim, Split, Duplicate, Silence, Reverse, Fade In, Fade Out, Normalize.
+- Named parts (Split, `S`), one file per part on export; named markers (`M`). / *Parties nommées (Split, `S`), un fichier par partie à l'export ; repères nommés (`M`).*
+- `.fuzzy` project: the edits and the path of the sound, not a copy of it. / *Projet `.fuzzy` : le montage et le chemin du son, pas une copie.*
 - A few milliseconds of crossfade at every cut, so no click. / *Quelques millisecondes de fondu à chaque coupe : pas de clic.*
 - A rescue copy is offered after a crash. / *Une copie de secours est proposée après un plantage.*
 
@@ -28,4 +30,4 @@ No sound card needed, the real settings are not touched. / *Sans carte son, les 
 
 ## Shortcuts / Raccourcis
 
-Space play or stop · S split · Cmd+X / C / V · Backspace delete · Cmd+T trim · Cmd+D duplicate · Cmd+R reverse · L loop · Home start · Cmd+Z / Shift+Cmd+Z · Cmd+E export · Cmd+0 show all · Cmd+2 zoom to selection · Esc cancel · Return apply
+Space play or stop · S split · M marker · Cmd+S save project · Cmd+X / C / V · Backspace delete · Cmd+T trim · Cmd+D duplicate · Cmd+R reverse · L loop · Home start · Cmd+Z / Shift+Cmd+Z · Cmd+E export · Cmd+0 show all · Cmd+2 zoom to selection · Esc cancel · Return apply
