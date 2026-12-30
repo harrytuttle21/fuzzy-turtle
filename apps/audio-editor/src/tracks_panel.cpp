@@ -47,6 +47,7 @@ TrackHead::TrackHead (QWidget* parent) : QWidget (parent)
         b->setObjectName (id);
         return b;
     };
+    arm = key ("R", tr ("Record on this track, whichever one is chosen"), "arm");
     mute = key ("M", tr ("Mute: this track is not heard"), "mute");
     solo = key ("S", tr ("Solo: only the Solo tracks are heard"), "solo");
     volume = slider ((int) edit::kQuiet * kTenth, (int) edit::kLoudest * kTenth, 96, this);
@@ -59,6 +60,7 @@ TrackHead::TrackHead (QWidget* parent) : QWidget (parent)
         connect (s, &QSlider::valueChanged, this, [this, s] { changed (s); });
         connect (s, &QSlider::sliderReleased, this, [this] { emit moved (volume->value() / (double) kTenth, pan->value() / 100.0); });
     }
+    connect (arm, &QPushButton::clicked, this, &TrackHead::armed);
     connect (mute, &QPushButton::clicked, this, &TrackHead::muted);
     connect (solo, &QPushButton::clicked, this, &TrackHead::soloed);
     auto* col = new QVBoxLayout (this);
@@ -67,6 +69,7 @@ TrackHead::TrackHead (QWidget* parent) : QWidget (parent)
     auto* up = new QHBoxLayout;
     up->setSpacing (5);
     up->addStretch();
+    up->addWidget (arm);
     up->addWidget (mute);
     up->addWidget (solo);
     auto* low = new QHBoxLayout;
@@ -90,11 +93,12 @@ void TrackHead::changed (QSlider* s)
     QToolTip::showText (s->mapToGlobal (QPoint (s->width() / 2 - 20, -38)), s == volume ? decibelText (db) : panName (side), s);
     emit moving (db, side);
 }
-void TrackHead::show_ (const edit::Track& t, bool chosen_, bool one)
+void TrackHead::show_ (const edit::Track& t, bool chosen_, bool one, bool ready)
 {
     name = QString::fromStdString (t.name);
     color = trackColor (t.color);
     active = chosen_;
+    arm->setChecked (ready);
     mute->setChecked (t.mute);
     solo->setChecked (t.solo);
     solo->setEnabled (! one || t.solo);
@@ -117,7 +121,7 @@ void TrackHead::paintEvent (QPaintEvent*)
     f.setWeight (QFont::DemiBold);
     g.setFont (f);
     g.setPen (T::text);
-    const QRect r (16, mute->y(), mute->x() - 24, mute->height());
+    const QRect r (16, arm->y(), arm->x() - 24, arm->height());
     g.drawText (r, Qt::AlignVCenter | Qt::AlignLeft, g.fontMetrics().elidedText (name, Qt::ElideRight, r.width()));
 }
 void TrackHead::mousePressEvent (QMouseEvent*) { emit chosen(); }
@@ -137,7 +141,7 @@ TrackHeads::TrackHeads (WaveView& w, QWidget* t, QWidget* parent) : QWidget (par
     top->setParent (this);
     connect (&w, &WaveView::viewChanged, this, &TrackHeads::place);
 }
-void TrackHeads::setSong (const edit::Song& s, int active)
+void TrackHeads::setSong (const edit::Song& s, int active, int armed)
 {
     while (heads.size() > s.tracks.size()) { heads.back()->hide(); heads.back()->deleteLater(); heads.pop_back(); }
     while (heads.size() < s.tracks.size())
@@ -146,7 +150,7 @@ void TrackHeads::setSong (const edit::Song& s, int active)
         heads.back()->show();
         emit made (heads.back(), (int) heads.size() - 1);
     }
-    for (size_t i = 0; i < heads.size(); ++i) heads[i]->show_ (s.tracks[i], (int) i == active, s.tracks.size() == 1);
+    for (size_t i = 0; i < heads.size(); ++i) heads[i]->show_ (s.tracks[i], (int) i == active, s.tracks.size() == 1, armed != 0 && s.tracks[i].id == armed);
     place();
 }
 void TrackHeads::place()

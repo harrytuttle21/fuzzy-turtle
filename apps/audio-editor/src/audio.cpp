@@ -550,6 +550,10 @@ bool Player::silentForTests = false;
 
 namespace
 {
+double nowSeconds() { return std::chrono::duration<double> (std::chrono::steady_clock::now().time_since_epoch()).count(); }
+// L'heure d'un bloc, en secondes. macOS dit quand son premier echantillon sort ou est entre ; ailleurs, on prend l'heure qu'il est
+double timeOf (const juce::AudioIODeviceCallbackContext& c, double without) { return c.hostTimeNs != nullptr ? (double) *c.hostTimeNs * 1e-9 : without; }
+
 // Le montage pour la carte son : apres `b`, en boucle, on revient a `a`
 class SoundSource : public juce::PositionableAudioSource
 {
@@ -612,6 +616,9 @@ public:
     juce::int64 getNextReadPosition() const override { return next; }
     juce::int64 getTotalLength() const override { return loop ? std::numeric_limits<juce::int64>::max() / 4 : b; }
     bool isLooping() const override { return loop; }
+    // L'heure de sortie du tout premier echantillon (AE4b2)
+    const double* clock = nullptr;
+    std::atomic<double> firstAt { -1.0 };
     void waitReady()
     {
         juce::AudioBuffer<float> first (2, 4096);
@@ -619,6 +626,7 @@ public:
     }
     void getNextAudioBlock (const juce::AudioSourceChannelInfo& info) override
     {
+        if (firstAt < 0 && clock != nullptr) firstAt = *clock;
         info.clearActiveBufferRegion();
         const int sides = std::min (2, info.buffer->getNumChannels());
         for (int done = 0; done < info.numSamples;)
@@ -669,7 +677,6 @@ private:
     juce::AbstractFifo fifo { kTap };
     std::vector<float> tap[2];
 };
-double nowSeconds() { return std::chrono::duration<double> (std::chrono::steady_clock::now().time_since_epoch()).count(); }
 }
 
 // Ce que la carte joue en plus du montage : l'entree (Monitor) et le bip d'essai
@@ -744,7 +751,7 @@ class InputCallback : public juce::AudioIODeviceCallback
 {
 public:
     explicit InputCallback (ExtraSource& e) : extra (e) {}
-    void audioDeviceIOCallbackWithContext (const float* const* in, int channels, float* const* out, int outs, int n, const juce::AudioIODeviceCallbackContext&) override
+    void audioDeviceIOCallbackWithContext (const float* const* in, int channels, float* const* out, int outs, int n, const juce::AudioIODeviceCallbackContext& context) override
     {
         for (int c = 0; c < outs; ++c) if (out[c] != nullptr) juce::FloatVectorOperations::clear (out[c], n);
         if (channels < 1 || in[0] == nullptr) return;
@@ -759,6 +766,7 @@ public:
         extra.push (sides[0], sides[1], n, rate);
         const juce::SpinLock::ScopedTryLockType mine (lock);                          // pris seulement au debut et a la fin d'une prise
         if (! mine.isLocked() || writer == nullptr) return;
+        if (firstAt < 0) { firstAt = timeOf (context, nowSeconds() - n / rate); stamped = context.hostTimeNs != nullptr; }
         if (! writer->write (sides, n)) lost += n;
         for (int i = 0; i < n; ++i)
         {
@@ -780,7 +788,8 @@ public:
 
     ExtraSource& extra;
     std::atomic<float> peak { 0 };
-    std::atomic<double> rate { 44100 };
+    std::atomic<double> rate { 44100 }, firstAt { -1.0 };                 // firstAt : l'heure du premier echantillon de la prise
+    std::atomic<bool> stamped { false };
     juce::SpinLock lock;
     std::unique_ptr<juce::AudioFormatWriter::ThreadedWriter> writer;
     std::atomic<juce::int64> frames { 0 }, lost { 0 };
@@ -792,6 +801,33 @@ public:
 };
 }
 
+namespace
+{
+// Entre la carte et le lecteur : note l'heure de chaque bloc
+class CardCallback : public juce::AudioIODeviceCallback
+{
+public:
+    explicit CardCallback (juce::AudioSourcePlayer& p) : next (p) {}
+    void audioDeviceIOCallbackWithContext (const float* const* in, int ins, float* const* out, int outs, int n, const juce::AudioIODeviceCallbackContext& context) override
+    {
+        clock = timeOf (context, nowSeconds());
+        next.audioDeviceIOCallbackWithContext (in, ins, out, outs, n, context);
+    }
+    void audioDeviceAboutToStart (juce::AudioIODevice* d) override { next.audioDeviceAboutToStart (d); }
+    void audioDeviceStopped() override { next.audioDeviceStopped(); }
+    double clock = 0;                                 // lue par la meme tache
+
+private:
+    juce::AudioSourcePlayer& next;
+};
+// Le chemin entre la carte et la prise. Sur Mac, l'heure donnee compte deja le bloc : on ne l'ajoute pas deux fois
+double pathOf (juce::AudioIODevice& d, bool in, bool stamped)
+{
+    const int n = (in ? d.getInputLatencyInSamples() : d.getOutputLatencyInSamples()) - (stamped ? d.getCurrentBufferSizeSamples() : 0);
+    return std::max (0, n) / std::max (1.0, d.getCurrentSampleRate());
+}
+}
+
 struct Player::Inside
 {
     juce::ScopedJuceInitialiser_GUI juce;             // apres QApplication : JUCE se glisse dans la boucle de Qt, sans la remplacer
@@ -799,6 +835,9 @@ struct Player::Inside
     std::unique_ptr<juce::AudioIODevice> device;
     juce::TimeSliceThread disk { "Sound reader" };
     juce::AudioSourcePlayer card;
+    CardCallback timed { card };
+    std::optional<double> lead;
+    bool along = false;                               // la prise en cours est jouee par-dessus les pistes
     juce::AudioTransportSource transport;
     juce::MixerAudioSource both;                      // le montage, et ce qui s'y ajoute
     ExtraSource extra;
@@ -907,7 +946,7 @@ struct Player::Inside
                 if (d->open ({}, outs, speed, d->getDefaultBufferSize()).isNotEmpty()) continue;
                 device = std::move (d);
                 opened = text (name);
-                device->start (&card);
+                device->start (&timed);
                 return {};
             }
         return "no sound output could be opened";
@@ -1030,6 +1069,9 @@ std::string Player::record (const std::string& file)
     in->takeFile = file;
     in->peaksGiven = 0;
     in->ear.frames = in->ear.lost = 0;
+    in->ear.firstAt = -1.0;
+    in->along = false;
+    in->lead.reset();
     in->ear.bins.reset();
     in->ear.low = in->ear.high = 0;
     in->ear.inBin = 0;
@@ -1044,12 +1086,29 @@ std::string Player::record (const std::string& file)
     in->taking = true;
     return {};
 }
+std::string Player::playAlong (const edit::Song& s, Frames at)
+{
+    if (const auto error = play (s, at, 0, s.length(), false); ! error.empty()) return error;
+    in->along = true;
+    return {};
+}
+std::optional<double> Player::takeLead() const
+{
+    if (! in->along) return 0.0;
+    if (silentForTests) return 0.05 + align / 1000;
+    if (in->lead) return *in->lead + align / 1000;    // connu une fois pour toutes, meme si la carte disparait
+    if (in->source == nullptr || in->device == nullptr || in->mic == nullptr || in->source->firstAt < 0 || in->ear.firstAt < 0) return {};
+    const bool stamped = in->ear.stamped;
+    in->lead = in->source->firstAt + pathOf (*in->device, false, stamped) - (in->ear.firstAt - pathOf (*in->mic, true, stamped));
+    return *in->lead + align / 1000;
+}
 Player::Take Player::stopRecording()
 {
     Take t;
     if (! in->taking) return t;
     t.rate = inputRate();
     t.frames = recorded();
+    t.lead = takeLead().value_or (0);
     if (silentForTests)
     {
         const int channels = in->chosen.channels;
@@ -1111,6 +1170,7 @@ std::string Player::play (const edit::Song& song, Frames at, Frames a, Frames b,
         return {};
     }
     if (const auto error = in->openCard(); ! error.empty()) { in->clear(); return error; }
+    in->source->clock = &in->timed.clock;
     in->source->setNextReadPosition (at);
     in->transport.setSource (in->source.get(), 0, nullptr, song.rate(), 2);
     in->transport.setPosition ((double) at / song.rate());

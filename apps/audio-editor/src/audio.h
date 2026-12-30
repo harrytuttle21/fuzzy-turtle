@@ -4,6 +4,7 @@
 
 #include <functional>
 #include <map>
+#include <optional>
 
 namespace audio
 {
@@ -112,7 +113,13 @@ public:
     bool listening() const;                           // faux aussi si la carte a disparu
     float inputPeak();                                // le plus fort depuis le dernier appel
     std::string record (const std::string& wavFile);  // 24 bits, ecrit au fur et a mesure : un plantage n'emporte pas la prise
-    struct Take { edit::Frames frames = 0, lost = 0; double rate = 0; std::string error; };
+    // AE4b2 : pendant la prise, joue les autres pistes a partir de `at`. A appeler juste apres record
+    std::string playAlong (const edit::Song&, edit::Frames at);
+    // Secondes entre le debut du fichier et l'instant ou l'on a entendu `at` : ce qu'il faut sauter. Rien : pas encore connu
+    std::optional<double> takeLead() const;
+    void setAlignment (double ms) { align = ms; }     // la prise est avancee d'autant ; mesure avec un cable
+    double alignment() const { return align; }
+    struct Take { edit::Frames frames = 0, lost = 0; double rate = 0, lead = 0; std::string error; };
     Take stopRecording();
     bool recording() const;
     edit::Frames recorded() const;
@@ -124,5 +131,6 @@ public:
 private:
     struct Inside;
     std::unique_ptr<Inside> in;
+    double align = 0;
 };
 }

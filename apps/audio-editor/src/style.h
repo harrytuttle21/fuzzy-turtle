@@ -16,7 +16,7 @@ inline QString editorStyle()
                    "QPushButton[tool=\"true\"] { padding: 9px 11px; }"
                    "QSlider::groove:horizontal { height: 4px; background: %5; border-radius: 2px; } QSlider::handle:horizontal { width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; background: %6; }"
                    "QPushButton:checked { background: %6; color: %1; }"
-                   "QPushButton#mute, QPushButton#solo { padding: 0; font-size: 12px; } QPushButton#mute:checked { background: #ffc83d; color: %1; } QPushButton#solo:checked { background: #4cc38a; color: %1; }"
+                   "QPushButton#arm:checked { background: #e5383b; color: white; } QPushButton#arm, QPushButton#mute, QPushButton#solo { padding: 0; font-size: 12px; } QPushButton#mute:checked { background: #ffc83d; color: %1; } QPushButton#solo:checked { background: #4cc38a; color: %1; }"
                    "QPushButton:disabled, QPushButton[main=\"true\"]:disabled { background: %2; color: %7; }"
                    "QPushButton[segment=\"true\"] { background: transparent; padding: 8px 12px; }"
                    "QPushButton[segment=\"true\"]:checked { background: %6; color: %1; }"

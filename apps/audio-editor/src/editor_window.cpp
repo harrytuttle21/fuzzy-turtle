@@ -215,7 +215,7 @@ void EditorWindow::begin (const edit::Song& s, const QString& n, int edits, cons
     projectFolder = project_;
     if (projectFolder.isEmpty()) projectData = {};
     history.clear();
-    active = 0;
+    active = armed = 0;
     history.push_back ({ s, 0, ++nextCut, 0, 0, 0, {}, nextId++ });
     act.allTracks->setChecked (false);
     now = 0;
@@ -514,7 +514,7 @@ void EditorWindow::showSound()
     foot->layout()->setContentsMargins (s.mixing ? 24 : 0, 0, s.mixing ? 24 : 0, 0);
     heads->setVisible (s.mixing);
     master->setVisible (s.mixing);
-    if (s.mixing) { heads->setSong (s, active); master->setLevel (s.master); }
+    if (s.mixing) { heads->setSong (s, active, armed); master->setLevel (s.master); }
     down->setVisible (s.mixing && wave->scrollMost() > 0);
 }
 
@@ -526,6 +526,12 @@ void EditorWindow::chooseTrack (int n)
     active = n;
     showSound();
     refresh();
+}
+void EditorWindow::arm (int n, bool yes)
+{
+    if (! hasSound() || recording() || n < 0 || n >= (int) song().tracks.size()) return;
+    armed = yes ? song().tracks[(size_t) n].id : 0;
+    showSound();
 }
 void EditorWindow::addTrack()
 {
@@ -605,6 +611,7 @@ void EditorWindow::linkHead (TrackHead* h, int n)
     connect (h, &TrackHead::chosen, this, [=, this] { chooseTrack (n); });
     connect (h, &TrackHead::rename, this, [this] { renameTrack(); });
     connect (h, &TrackHead::menu, this, [this] (QPoint p) { if (! recording()) trackMenu (p); });
+    connect (h, &TrackHead::armed, this, [=, this] (bool yes) { arm (n, yes); });
     connect (h, &TrackHead::muted, this, [=, this] (bool yes) { setMix (yes ? tr ("Mute") : tr ("Mute Off"), [=] (edit::Song& s) { s.tracks[i].mute = yes; }); });
     connect (h, &TrackHead::soloed, this, [=, this] (bool yes) { setMix (yes ? tr ("Solo") : tr ("Solo Off"), [=] (edit::Song& s) { s.tracks[i].solo = yes; }); });
     connect (h, &TrackHead::moving, this, [=, this] (double db, double pan_) { edit::Song s = song(); s.tracks[i].volume = db; s.tracks[i].pan = pan_; player.setMix (s); });
@@ -801,7 +808,7 @@ void EditorWindow::stopPlaying()
 void EditorWindow::tick()
 {
     if (recording()) tickTake();
-    if (master->isVisible()) { const auto m = player.meter(); master->showMeter (m.left, m.right, m.lufs, on); }
+    if (master->isVisible()) { const auto m = player.meter(); master->showMeter (m.left, m.right, m.lufs, on || recording()); }
     if (on)
     {
         const Frames at = player.position();
@@ -866,6 +873,8 @@ void EditorWindow::startRecording()
     if (job.running() || recording()) return;
     closePanel();
     stopPlaying();
+    if (hasSound() && armed != 0)
+        for (size_t i = 0; i < song().tracks.size(); ++i) if (song().tracks[i].id == armed) chooseTrack ((int) i);
     const QString folder = takesFolder();
     std::vector<edit::Part> used;
     if (hasSound()) for (const edit::Track& t : song().tracks) for (const edit::Part& p : edit::parts (t.sound)) used.push_back (p);
@@ -884,6 +893,24 @@ void EditorWindow::startRecording()
     player.setMonitor (act.monitor->isChecked());      // la sortie a pu etre fermee depuis
     QSettings().setValue ("takeRunning", takeFile);   // efface a la fin : s'il reste, l'appli a plante pendant une prise
     takeAt = hasSound() ? wave->cursorAt() : 0;
+    // 3a : les autres pistes jouent ; ce qui est sous la prise se tait
+    takeAlong = takeCut = false;
+    if (hasSound() && song().mixing)
+    {
+        edit::Song others = song();
+        others.tracks[(size_t) active].mute = true;
+        for (size_t i = 0; i < others.tracks.size(); ++i) takeAlong |= edit::audible (others, i) && others.tracks[i].sound.length() > takeAt;
+        if (takeAlong)
+            if (const std::string e = player.playAlong (others, takeAt); ! e.empty())
+            {
+                player.stopRecording();
+                player.stop();
+                QSettings().remove ("takeRunning");
+                QFile::remove (takeFile);
+                return say (tr ("Not recording: the other tracks cannot be played (%1)").arg (QString::fromStdString (e)), 15000);
+            }
+    }
+    master->restart();
     takeLow.clear();
     takeHigh.clear();
     takeHeld = 0;
@@ -903,8 +930,16 @@ void EditorWindow::startRecording()
 void EditorWindow::tickTake()
 {
     player.takePeaks (takeLow, takeHigh);
-    const Frames n = player.recorded();
     const double rate = player.inputRate(), peak = player.inputPeak();
+    const std::optional<double> lead = player.takeLead();
+    const Frames early = lead ? std::llround (*lead * rate) : player.recorded(), n = std::max<Frames> (0, player.recorded() - early);
+    if (! takeCut && lead && n > 0)                   // ce qui est entre avant que les pistes partent ne compte pas
+    {
+        const auto bins = std::min ((std::ptrdiff_t) takeLow.size(), (std::ptrdiff_t) std::max<Frames> (0, early / edit::Peaks::kBin));
+        takeLow.erase (takeLow.begin(), takeLow.begin() + bins);
+        takeHigh.erase (takeHigh.begin(), takeHigh.begin() + bins);
+        takeCut = true;
+    }
     if (rate > 0)
     {
         wave->setTake (takeAt, n, rate, &takeLow, &takeHigh);
@@ -930,21 +965,22 @@ void EditorWindow::finishRecording (const QString& why)
 {
     if (! recording()) return;
     const audio::Player::Take t = player.stopRecording();
+    player.stop();                                    // les autres pistes
     QSettings().remove ("takeRunning");
     takeStrip->hide();
     wave->setTake (0, -1, 0, nullptr, nullptr);
     if (! hasSound()) pages->setCurrentIndex (0);
     refresh();
     if (! t.error.empty()) return say (tr ("The take could not be written: %1").arg (QString::fromStdString (t.error)), 20000);
-    if (t.frames < (Frames) (t.rate * 0.05))          // un appui par erreur
+    if ((double) t.frames / std::max (1.0, t.rate) - std::max (0.0, t.lead) < 0.05)          // un appui par erreur
     {
         QFile::remove (takeFile);
         return say (why.isEmpty() ? tr ("Nothing was recorded") : why, 12000);
     }
     const QString lost = t.lost > 0 ? tr ("The disk was too slow: %1 s are missing in the take").arg ((double) t.lost / t.rate, 0, 'f', 2) : QString();
-    addTake (takeFile, takeName, t.rate, ! lost.isEmpty() ? lost : why);
+    addTake (takeFile, takeName, t.rate, ! lost.isEmpty() ? lost : why, t.lead);
 }
-void EditorWindow::addTake (const QString& file, const QString& part, double, const QString& note)
+void EditorWindow::addTake (const QString& file, const QString& part, double, const QString& note, double skip)
 {
     auto result = std::make_shared<std::shared_ptr<edit::Source>>();
     const std::string from = file.toStdString(), work = rescue.workFile().toStdString();
@@ -957,7 +993,10 @@ void EditorWindow::addTake (const QString& file, const QString& part, double, co
         pages->setCurrentIndex (before);
         if (! error.isEmpty()) return say (tr ("The take is kept in “%1”, but cannot be added: %2").arg (file, error), 30000);
         edit::Pieces what = edit::fromSource (*result).pieces;
-        const Frames n = edit::lengthOf (what);
+        const double by = (*result)->rate;
+        what = edit::part (std::move (what), std::max<Frames> (0, std::llround (skip * by)), (*result)->frames);
+        const Frames n = edit::lengthOf (what), at = takeAt + std::max<Frames> (0, std::llround (-skip * by));
+        if (n <= 0) return say (tr ("Nothing was recorded"));
         if (! hasSound())                             // rien d'ouvert : la prise est le son
         {
             edit::Sound s = edit::fromSource (*result);
@@ -974,7 +1013,7 @@ void EditorWindow::addTake (const QString& file, const QString& part, double, co
             {
                 what.front().split = true;
                 what.front().label = part.toStdString();
-                edit::cover (s, takeAt, what);
+                edit::cover (s, at, what);
             }
             else edit::insertPart (s, takeAt, std::move (what), part.toStdString());
             originals.insert (QFileInfo (file).canonicalFilePath());

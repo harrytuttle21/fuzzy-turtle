@@ -47,6 +47,8 @@ public:
     void copyTrack();
     void moveTrack (int by);
     bool everywhere() const;                          // « All Tracks »
+    void arm (int track, bool);
+    int armedTrack() const { return armed; }
     void setMix (const QString& label, const std::function<void (edit::Song&)>&);       // volume, pan, Mute, Solo : sans couper la lecture
     bool unsaved() const { return hasSound() && history[now].id != savedId; }     // ni dans le projet, ni (sans projet) exporte
     const QString& project() const { return projectFolder; }           // "" : pas encore de projet
@@ -161,7 +163,7 @@ private:
     void insertNext (std::shared_ptr<QStringList> files, edit::Frames at, int track);
     void tick();
     void tickTake();
-    void addTake (const QString& file, const QString& takeName, double rate, const QString& note);
+    void addTake (const QString& file, const QString& takeName, double rate, const QString& note, double skip);
     QString takesFolder() const;
     void playFrom (edit::Frames at);
     void saveRescue();
@@ -172,6 +174,8 @@ private:
     std::pair<edit::Frames, edit::Frames> playRange() const;   // la selection, sinon tout
     int active = 0;
     int nextCut = 1;
+    int armed = 0;                                    // AE4b2 : la piste ou vont les prises (son id) ; 0 : celle choisie
+    bool takeAlong = false, takeCut = false;          // takeCut : le debut du dessin, joue avant l'heure, est retire
 
     std::vector<State> history;
     size_t now = 0;

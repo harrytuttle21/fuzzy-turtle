@@ -16,8 +16,8 @@ class TrackHead : public QWidget
     Q_OBJECT
 public:
     explicit TrackHead (QWidget* parent);
-    void show_ (const edit::Track&, bool active, bool one);            // one : la seule piste
-    QPushButton *mute = nullptr, *solo = nullptr;
+    void show_ (const edit::Track&, bool active, bool one, bool armed);            // one : la seule piste
+    QPushButton *arm = nullptr, *mute = nullptr, *solo = nullptr;
     QSlider *volume = nullptr, *pan = nullptr;
     QString name;
 
@@ -25,6 +25,7 @@ signals:
     void chosen();
     void rename();
     void menu (QPoint);
+    void armed (bool);
     void muted (bool);
     void soloed (bool);
     void moving (double db, double pan);              // pendant le geste : s'entend, sans etre dans l'historique
@@ -49,7 +50,7 @@ class TrackHeads : public QWidget
     Q_OBJECT
 public:
     TrackHeads (WaveView&, QWidget* top, QWidget* parent = nullptr);   // top : « + Track » et « All Tracks », a hauteur de la regle
-    void setSong (const edit::Song&, int active);
+    void setSong (const edit::Song&, int active, int armed);                // armed : le numero (id) de la piste armee, 0 = aucune
     std::vector<TrackHead*> heads;
 
 signals:

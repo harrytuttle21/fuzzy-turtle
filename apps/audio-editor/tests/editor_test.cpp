@@ -1,5 +1,6 @@
 // Fuzzy Quick Audio Editor — AE1 : le montage echantillon par echantillon, les fichiers, la fenetre, la copie de secours.
 // Sans carte son, sans toucher aux vrais reglages. Licence : GPLv3.
+#include "alignment.h"
 #include "audio_dialog.h"
 #include "editor_window.h"
 #include "export_dialog.h"
@@ -1311,6 +1312,113 @@ int main (int argc, char** argv)
         w.resize (1200, 560);
         QTest::qWait (30);
         w.grab().save (shots + "/tracks_small.png");
+        w.close();
+    }
+    section ("Le recalage (AE4b2)");
+    {
+        for (const double rate : { 44100.0, 48000.0, 96000.0 })
+            for (const double late : { -0.02, 0.0, 0.0137, 0.2 })
+            {
+                const auto s = alignment::signal (48000);
+                const auto c = alignment::chirp (rate);
+                const double start = 0.31 * rate;
+                std::vector<float> take ((size_t) (start + rate * (alignment::kTotal + 0.5)));
+                std::srand (3);
+                for (float& x : take) x = 0.01f * ((float) std::rand() / (float) RAND_MAX - 0.5f);             // du souffle
+                for (int k = 1; k <= alignment::kTimes; ++k) for (size_t i = 0; i < c.size(); ++i) take[(size_t) std::llround (start + (k * alignment::kEvery + late) * rate) + i] -= 0.3f * c[i];      // moins fort, a l'envers
+                const auto found = alignment::delay (take, rate, start);
+                check (found && std::abs (*found - late) < 0.00005, QString ("%1 Hz, %2 ms de retard : retrouve").arg (rate).arg (late * 1000));
+                if (rate > 50000) break;
+            }
+        std::vector<float> none (200000), noise (200000);
+        for (float& x : noise) x = (float) std::rand() / (float) RAND_MAX - 0.5f;
+        check (! alignment::delay (none, 48000, 1000) && ! alignment::delay (noise, 48000, 1000), "rien ne revient, ou du bruit : pas de fausse mesure");
+        audio::Player p;
+        AudioDialog d (p, nullptr);
+        d.show();
+        d.align->setValue (12.5);
+        QTest::qWait (20);
+        d.grab().save (shots + "/audio_alignment.png");
+        audio::Player q;
+        AudioDialog::load (q);
+        check (near (p.alignment(), 12.5) && near (q.alignment(), 12.5), "Alignment est retenu");
+        QString said;
+        d.ready = [&] (const QString& t) { said = t; return true; };
+        d.measure->click();
+        check (! d.measure->isEnabled() && p.recording() && said.contains ("output 1 to input 1"), "Measure : dit quel cable brancher, puis mesure");
+        check (until ([&] { return d.measure->isEnabled(); }) && near (d.align->value(), 12.5) && d.card->text().contains ("did not come back"), "rien n'est revenu : le reglage ne change pas");
+        d.align->setValue (0);
+    }
+    section ("Jouer par-dessus, glisser un son (AE4b2)");
+    {
+        EditorWindow w;
+        w.ask = [&] (const QString&, const QString&, const QStringList& b) { return (int) std::max<qsizetype> (0, b.indexOf ("Discard Edits")); };
+        w.show();
+        w.openFile (writeWav (tmp.path() + "/Song/Base.wav", 240000, 1, 48000, [] (Frames i, int) { return 0.2f * std::sin (0.05f * (float) i); }));
+        until ([&] { return w.hasSound(); });
+        w.act.addTrack->trigger();
+        w.heads->heads[1]->arm->click();
+        check (w.armedTrack() == w.song().tracks[1].id && w.heads->heads[1]->arm->isChecked() && ! w.heads->heads[0]->arm->isChecked(), "R arme une piste");
+        w.chooseTrack (0);
+        w.act.none->trigger();
+        w.wave->setCursor (48000);
+        w.toggleRecord();
+        check (w.track() == 1 && w.recording() && w.player.playing(), "la prise va sur la piste armee, les autres jouent");
+        QTest::qWait (600);
+        w.grab().save (shots + "/along.png");
+        const auto lead = w.player.takeLead();
+        const double long_ = (double) w.player.recorded() / 48000;
+        w.toggleRecord();
+        check (! w.player.playing() && until ([&] { return ! w.job.running() && edit::clips (w.song().tracks[1].sound).size() == 2; }), "Stop arrete aussi les autres pistes");
+        const auto c = edit::clips (w.song().tracks[1].sound);
+        check (c[1].part.a == 48000 && lead && near ((double) (c[1].part.b - c[1].part.a) / 48000, long_ - *lead, 0.05) && w.song().tracks[1].sound.pieces.back().from == 2400, "ce qui est entre avant le depart des pistes est saute (50 ms ici)");
+        check (w.song().tracks[0].sound.length() == 240000, "l'autre piste n'a pas bouge");
+        w.heads->heads[1]->arm->click();
+        check (w.armedTrack() == 0, "R une seconde fois : plus armee");
+
+        // glisser
+        w.act.none->trigger();
+        w.wave->showAll();
+        w.wave->setCursor (0);
+        const Frames size = c[1].part.b - c[1].part.a;
+        const auto tag = [&] (int lane, Frames a) { return QPoint ((int) w.wave->xOf (a) + 14, (int) w.wave->laneTop (lane) + 16); };
+        const auto drag = [&] (QPoint a, QPoint b, bool shot = false)
+        {
+            QTest::mousePress (w.wave, Qt::LeftButton, {}, a);
+            QMouseEvent m (QEvent::MouseMove, b, w.wave->mapToGlobal (b), Qt::NoButton, Qt::LeftButton, Qt::ControlModifier);
+            QApplication::sendEvent (w.wave, &m);
+            if (shot) w.grab().save (shots + "/drag.png");
+            QTest::mouseRelease (w.wave, Qt::LeftButton, {}, b);
+        };
+        const auto by = [&] (double seconds) { return (int) (seconds * 48000 / w.wave->framesPerPixel()); };
+        drag (tag (1, 48000), tag (1, 48000) + QPoint (by (2), 0), true);
+        const auto moved_ = edit::clips (w.sound());
+        check (moved_.size() == 2 && std::abs (moved_[1].part.a - 144000) < 600 && moved_[1].part.b - moved_[1].part.a == size && moved_[1].part.name == "Take 1", "glisse de 2 s vers la droite");
+        check (w.wave->selectionStart() == moved_[1].part.a, "il reste choisi");
+        drag (tag (1, moved_[1].part.a), tag (0, moved_[1].part.a));
+        check (w.track() == 0 && edit::clips (w.song().tracks[0].sound).size() == 3 && w.song().tracks[1].sound.pieces.empty() && w.song().tracks[0].sound.length() == 240000, "vers une autre piste : il recouvre (7a), l'ancienne est vide");
+        w.act.undo->trigger();
+        check (w.track() == 1 && edit::clips (w.sound()).size() == 2, "Undo le remet");
+        drag (tag (1, moved_[1].part.a), QPoint (tag (1, moved_[1].part.a).x(), (int) w.wave->laneTop (2) + 16));
+        check (w.song().tracks.size() == 3 && w.song().tracks[2].name == "Take 1" && w.track() == 2, "sous la derniere piste : une piste neuve a son nom");
+        w.act.undo->trigger();
+        // colle au bord voisin sans Cmd
+        QTest::mousePress (w.wave, Qt::LeftButton, {}, tag (1, moved_[1].part.a));
+        const QPoint close = tag (1, moved_[1].part.a) + QPoint ((int) ((240000 - moved_[1].part.a) / w.wave->framesPerPixel()) - 3, 0);
+        QMouseEvent m (QEvent::MouseMove, close, w.wave->mapToGlobal (close), Qt::NoButton, Qt::LeftButton, {});
+        QApplication::sendEvent (w.wave, &m);
+        QTest::mouseRelease (w.wave, Qt::LeftButton, {}, close);
+        check (edit::clips (w.sound())[1].part.a == 240000, "pres d'un bord, il s'y colle exactement");
+        // l'effacement d'une piste armee
+        w.arm (1, true);
+        w.chooseTrack (1);
+        w.act.removeTrack->trigger();
+        w.wave->setCursor (0);
+        w.toggleRecord();
+        check (w.recording() && w.track() == 0, "piste armee effacee : la prise va sur la piste choisie");
+        QTest::qWait (200);
+        w.toggleRecord();
+        until ([&] { return ! w.job.running(); });
         w.close();
     }
     section ("Gestes au hasard sur les pistes");

@@ -222,6 +222,21 @@ inline void duplicate (Song& s, size_t active, bool all, Frames a, Frames b)
     paste (s, active, all, b, copy (s, active, all, a, b));
 }
 
+// 7a : un son glisse par son nom ; il recouvre ce qui est dessous
+inline void moveClip (Song& s, size_t from, size_t part_, size_t to, Frames at)
+{
+    const auto all = parts (s.tracks[from].sound);
+    if (part_ >= all.size() || to >= s.tracks.size()) return;
+    const Part p = all[part_];
+    Pieces what = part (s.tracks[from].sound.pieces, p.a, p.b);
+    what.front().split = true;
+    what.front().label = p.name.empty() && to != from ? s.tracks[from].name : p.name;
+    const int channels = s.tracks[from].sound.channels;
+    punch (s.tracks[from].sound, p.a, p.b);
+    if (to != from) join (s.tracks[to].sound, what, channels);
+    cover (s.tracks[to].sound, std::max<Frames> (0, at), what);
+}
+
 // ------------------------------------------------------------------------------------------------ les pistes
 inline int addTrack (Song& s, const std::string& name, const std::string& firstName)                 // rend son rang
 {

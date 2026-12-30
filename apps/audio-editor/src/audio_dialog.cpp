@@ -1,15 +1,20 @@
 // Fuzzy Quick Audio Editor — les reglages audio (voir audio_dialog.h). Licence : GPLv3.
 #include "audio_dialog.h"
+#include "alignment.h"
 #include "export_dialog.h"
 
 #include <QButtonGroup>
 #include <QComboBox>
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QMessageBox>
 #include <QGridLayout>
 #include <QLabel>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
 #include <QTimer>
+#include <QUrl>
 #include <fuzzy/theme.h>
 
 namespace T = fuzzy::theme;
@@ -35,11 +40,14 @@ void showLevel (QProgressBar* bar, QLabel* words, double peak)
     words->setText (db < -59 ? "-∞ dB" : db > -0.05 ? QObject::tr ("Too loud") : QString::number (db, 'f', 0) + " dB");
 }
 
+// Le retard depend des deux cartes : un reglage par couple
+static QString alignKey (audio::Player& p) { return "alignment/" + QString::fromUtf8 (QUrl::toPercentEncoding (QString::fromStdString (p.input().device + "|" + p.output()))); }
 void AudioDialog::load (audio::Player& p)
 {
     QSettings s;
     p.setOutput (s.value ("output").toString().toStdString(), s.value ("outputFirst").toInt());
     p.setInput ({ s.value ("input").toString().toStdString(), s.value ("inputFirst").toInt(), s.value ("inputChannels", 1).toInt() });
+    p.setAlignment (s.value (alignKey (p)).toDouble());
 }
 QString AudioDialog::summary (audio::Player& p)
 {
@@ -96,6 +104,26 @@ AudioDialog::AudioDialog (audio::Player& p, QWidget* parent) : QDialog (parent),
     line (tr ("Device"), { input });
     line (tr ("Channels"), { segments ({ tr ("Mono"), tr ("Stereo") }, wide, this), channel });
     line (tr ("Level"), { check, level, decibels });
+    grid->setRowMinimumHeight (row++, 8);
+    head (tr ("Playing Along"));
+    align = new QDoubleSpinBox (this);
+    align->setRange (-500, 500);
+    align->setDecimals (1);
+    align->setSingleStep (0.5);
+    align->setSuffix (" ms");
+    align->setMinimumWidth (110);
+    align->setToolTip (tr ("If a take comes late against the other tracks, raise this. It applies to the next takes."));
+    measure = new QPushButton (tr ("Measure…"), this);
+    measure->setAutoDefault (false);
+    measure->setToolTip (tr ("Finds the exact value, with a cable from the output to the input"));
+    auto* why = new QLabel (tr ("Moves takes earlier"), this);
+    why->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
+    line (tr ("Alignment"), { align, measure, why });
+    ready = [this] (const QString& t) { return QMessageBox::question (this, tr ("Measure"), t, QMessageBox::Ok | QMessageBox::Cancel) == QMessageBox::Ok; };
+    connect (align, &QDoubleSpinBox::valueChanged, this, [this] (double ms) { player.setAlignment (ms); QSettings().setValue (alignKey (player), ms); });
+    connect (measure, &QPushButton::clicked, this, &AudioDialog::measureNow);
+    card->setWordWrap (true);
+    card->setMinimumHeight (40);
     grid->addWidget (card, row++, 0, 1, 2);
     auto* done = new QPushButton (tr ("Done"), this);
     done->setProperty ("main", true);
@@ -116,6 +144,7 @@ AudioDialog::AudioDialog (audio::Player& p, QWidget* parent) : QDialog (parent),
     wide->button (player.input().channels > 1 ? 1 : 0)->setChecked (true);
     fillPairs();
     fillChannels();
+    showAlignment();
     showLevel (level, decibels, 0);
     connect (output, &QComboBox::activated, this, [this] { fillPairs(); applyOutput(); });
     connect (pair, &QComboBox::activated, this, &AudioDialog::applyOutput);
@@ -132,7 +161,83 @@ AudioDialog::AudioDialog (audio::Player& p, QWidget* parent) : QDialog (parent),
     timer->start (40);
     listen (false);
 }
-AudioDialog::~AudioDialog() { player.unlisten(); }
+AudioDialog::~AudioDialog()
+{
+    if (place != nullptr) { player.stopRecording(); player.stop(); player.setMonitor (monitored); }
+    player.unlisten();
+}
+void AudioDialog::showAlignment()
+{
+    player.setAlignment (QSettings().value (alignKey (player)).toDouble());
+    const QSignalBlocker quiet (align);
+    align->setValue (player.alignment());
+}
+// La mesure suit le meme chemin qu'une vraie prise : on joue cinq sons brefs par-dessus lesquels on enregistre
+void AudioDialog::measureNow()
+{
+    if (place != nullptr) return;
+    check->setChecked (false);
+    if (! ready (tr ("Connect a cable from output %1 to input %2, and turn the speakers down.\nFive short sounds will be played.").arg (player.outputFirst() + 1).arg (player.input().first + 1))) return;
+    auto dir = std::make_unique<QTemporaryDir>();
+    const std::string wav = dir->filePath ("signal.wav").toStdString(), take = dir->filePath ("take.wav").toStdString();
+    const std::vector<float> s = alignment::signal (48000);
+    QByteArray data;
+    for (float x : s) { const qint16 v = (qint16) std::lround (x * 32767); data.append ((char) (v & 255)); data.append ((char) (v >> 8 & 255)); }
+    const auto number = [] (quint32 v, int n) { QByteArray b; for (int i = 0; i < n; ++i) b.append ((char) (v >> (8 * i) & 255)); return b; };
+    QFile f (QString::fromStdString (wav));
+    if (f.open (QIODevice::WriteOnly)) f.write ("RIFF" + number ((quint32) (36 + data.size()), 4) + "WAVEfmt " + number (16, 4) + number (1, 2) + number (1, 2) + number (48000, 4) + number (96000, 4) + number (2, 2) + number (16, 2) + "data" + number ((quint32) data.size(), 4) + data);
+    f.close();
+    std::shared_ptr<edit::Source> source;
+    std::string error = audio::open (wav, wav + ".work", source, [] (double) { return true; });
+    monitored = player.monitor();
+    player.setMonitor (false);                        // sinon le son tournerait en rond dans le cable
+    const double was = player.alignment();
+    player.setAlignment (0);
+    if (error.empty()) error = player.record (take);
+    if (error.empty()) if (error = player.playAlong (edit::single (edit::fromSource (source)), 0); ! error.empty()) player.stopRecording();
+    player.setAlignment (was);
+    if (! error.empty())
+    {
+        player.stop();
+        player.setMonitor (monitored);
+        card->setText (tr ("Not measured: %1").arg (QString::fromStdString (error)));
+        return;
+    }
+    place = std::move (dir);
+    for (QWidget* w : { (QWidget*) output, (QWidget*) pair, (QWidget*) input, (QWidget*) channel, (QWidget*) test, (QWidget*) check, (QWidget*) measure, (QWidget*) align }) w->setEnabled (false);
+    for (auto* b : wide->buttons()) b->setEnabled (false);
+    card->setText (tr ("Measuring…"));
+    QTimer::singleShot ((int) (1000 * (alignment::kTotal + 0.8)), this, &AudioDialog::measured);
+}
+void AudioDialog::measured()
+{
+    const double was = player.alignment();
+    player.setAlignment (0);
+    const audio::Player::Take t = player.stopRecording();
+    player.setAlignment (was);
+    player.stop();
+    player.setMonitor (monitored);
+    std::shared_ptr<edit::Source> source;
+    std::optional<double> late;
+    std::vector<float> l, r;
+    if (t.error.empty() && audio::open (place->filePath ("take.wav").toStdString(), place->filePath ("take.work").toStdString(), source, [] (double) { return true; }).empty())
+    {
+        l.resize ((size_t) source->frames);
+        r.resize (l.size());
+        audio::Reader reader (edit::fromSource (source));
+        reader.read (l.data(), r.data(), 0, (int) l.size());
+        late = alignment::delay (l, source->rate, t.lead * source->rate);
+        if (! late) late = alignment::delay (r, source->rate, t.lead * source->rate);
+    }
+    place.reset();
+    for (QWidget* w : { (QWidget*) output, (QWidget*) pair, (QWidget*) input, (QWidget*) channel, (QWidget*) test, (QWidget*) check, (QWidget*) measure, (QWidget*) align }) w->setEnabled (true);
+    for (auto* b : wide->buttons()) b->setEnabled (true);
+    const int have = player.inputChannels (input->currentData().toString().toStdString());
+    wide->button (1)->setEnabled (have > 1);
+    if (! late) return card->setText (tr ("The sound did not come back. Check the cable, the input number and its gain, then measure again. Nothing was changed."));
+    align->setValue (*late * 1000);
+    card->setText (tr ("Measured: %1 ms. You can unplug the cable.").arg (*late * 1000, 0, 'f', 1));
+}
 
 void AudioDialog::fillPairs()
 {
@@ -157,6 +262,7 @@ void AudioDialog::applyOutput()
     QSettings s;
     s.setValue ("output", output->currentData().toString());
     s.setValue ("outputFirst", pair->currentData().toInt());
+    showAlignment();
 }
 void AudioDialog::applyInput()
 {
@@ -165,6 +271,7 @@ void AudioDialog::applyInput()
     s.setValue ("input", input->currentData().toString());
     s.setValue ("inputFirst", channel->currentData().toInt());
     s.setValue ("inputChannels", wide->checkedId() == 1 ? 2 : 1);
+    showAlignment();
     if (check->isChecked()) listen (true);
 }
 void AudioDialog::listen (bool yes)

@@ -55,7 +55,7 @@ void WaveView::setSong (const edit::Song& s, int which, bool every)
     rate = s.rate();
     length = s.length();
     dragSplit = 0;
-    dragMarker = -1;
+    dragMarker = dragClip = -1;
     selA = std::min (selA, limit());
     selB = std::min (selB, limit());
     cursor = std::min (cursor, limit());
@@ -198,6 +198,8 @@ void WaveView::drawLanes (QPainter& g)
             const edit::Part& p = l.clips[k].part;
             const double x1 = (int) k == dragSplit && i == active && moved ? dragX : xOf (p.a), x2 = (int) k + 1 == dragSplit && i == active && moved ? dragX : xOf (p.b);
             if (l.clips[k].empty || x2 < 0 || x1 > w) continue;
+            const bool leaving = i == active && (int) k == dragClip && moved;
+            g.setOpacity (leaving ? 0.35 : 1);
             const QRectF box (x1 + 0.5, y + 3.5, std::max (2.0, x2 - x1 - 1.5), h - 7);
             g.setRenderHint (QPainter::Antialiasing);
             g.setPen (Qt::NoPen);
@@ -235,6 +237,7 @@ void WaveView::drawLanes (QPainter& g)
                 g.drawText (QRectF (left + 6, y + 7, room, 20), Qt::AlignVCenter | Qt::AlignLeft, words);
             }
         }
+        g.setOpacity (1);
         g.setRenderHint (QPainter::Antialiasing, false);
         if (hasSelection() && mine)
         {
@@ -255,6 +258,23 @@ void WaveView::drawLanes (QPainter& g)
         g.drawText (f.adjusted (7, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, g.fontMetrics().elidedText (QString::fromStdString (markers[i].name), Qt::ElideRight, (int) f.width() - 10));
     }
     g.fillRect (QRectF (xOf (cursor) - 1, kHead, 2, bottom - kHead), T::text);
+    if (dragClip >= 0 && moved)
+    {
+        const Lane& l = lanes[(size_t) active];
+        const edit::Part& p = parts()[(size_t) dragClip];
+        const double x = xOf (clipTo), y = laneTop (clipLane), wide = std::max (4.0, (double) (p.b - p.a) / per), high = std::min (tall, H - y);
+        g.setRenderHint (QPainter::Antialiasing);
+        g.setPen (QPen (T::orange, 2));
+        g.setBrush (QColor (255, 102, 0, 60));
+        g.drawRoundedRect (QRectF (x + 1, y + 3, wide - 2, high - 8), 5, 5);
+        const QString words = (p.name.empty() ? l.name : QString::fromStdString (p.name)) + "  " + clockText (clipTo, rate) + (clipLane >= laneCount() ? "  " + tr ("New track") : QString());
+        const double box = g.fontMetrics().horizontalAdvance (words) + 16, left = std::clamp (x + 6, 0.0, std::max (0.0, w - box));
+        g.setPen (Qt::NoPen);
+        g.setBrush (T::orange);
+        g.drawRoundedRect (QRectF (left, y + 7, box, 20), 4, 4);
+        g.setPen (T::onOrange);
+        g.drawText (QRectF (left + 8, y + 7, box, 20), Qt::AlignVCenter | Qt::AlignLeft, words);
+    }
     if (dropPlace >= 0)
     {
         const double x = xOf (dropPlace), y = laneTop (dropTo);
@@ -269,6 +289,20 @@ void WaveView::drawLanes (QPainter& g)
         g.setPen (T::onOrange);
         g.drawText (QRectF (left + 12, y + 6, wide, 26), Qt::AlignVCenter | Qt::AlignLeft, words);
     }
+}
+edit::Frames WaveView::snapped (edit::Frames start, edit::Frames size) const
+{
+    std::vector<edit::Frames> places { 0, cursor };
+    for (const edit::Marker& m : markers) places.push_back (m.at);
+    for (size_t i = 0; i < lanes.size(); ++i)
+        for (size_t k = 0; k < lanes[i].clips.size(); ++k)
+            if (! lanes[i].clips[k].empty && ! ((int) i == active && (int) k == dragClip)) { places.push_back (lanes[i].clips[k].part.a); places.push_back (lanes[i].clips[k].part.b); }
+    double best = 8;
+    edit::Frames found = start;
+    for (edit::Frames p : places)
+        for (edit::Frames to : { p, p - size })
+            if (const double d = std::abs ((double) (to - start)) / per; to >= 0 && d < best) { best = d; found = to; }
+    return found;
 }
 int WaveView::tagAt (QPointF p) const
 {
@@ -465,6 +499,14 @@ void WaveView::mousePressEvent (QMouseEvent* e)
     if (const int l = laneAt (e->position().y()); mixing && l >= 0 && l < laneCount() && l != active) emit laneChosen (l);     // les outils agissent sur elle
     const int tag = tagAt (e->position());
     const bool inBand = mixing ? tag >= 0 : e->position().y() < top() && top() > ruler() && e->position().y() >= ruler();
+    dragClip = -1;
+    if (tag >= 0)                                     // le nom d'un son : un clic le choisit, le glisser le deplace
+    {
+        dragClip = tag;
+        dragSplit = 0;
+        clipGrab = at (pressedX) - parts()[(size_t) tag].a;
+        return;
+    }
     const int edge = inBand ? 0 : edgeAt (pressedX);
     dragSplit = edge == 0 && ! (e->modifiers() & Qt::ShiftModifier) ? splitAt (pressedX) : 0;
     if (dragSplit > 0) { anchor = at (pressedX); return; }
@@ -494,12 +536,23 @@ void WaveView::mouseMoveEvent (QMouseEvent* e)
     const double x = e->position().x();
     if (! pressed)
     {
-        QWidget::setCursor (markerAt (e->position()) >= 0 ? Qt::PointingHandCursor : e->position().y() >= top() && edgeAt (x) != 0 ? Qt::SizeHorCursor
+        QWidget::setCursor (tagAt (e->position()) >= 0 ? Qt::OpenHandCursor : markerAt (e->position()) >= 0 ? Qt::PointingHandCursor : e->position().y() >= top() && edgeAt (x) != 0 ? Qt::SizeHorCursor
                             : e->position().y() >= ruler() && splitAt (x) > 0 ? Qt::SplitHCursor : Qt::ArrowCursor);
         return;
     }
-    if (! moved && std::abs (x - pressedX) < 4) return;                               // une main qui tremble ne selectionne pas
+    if (! moved && std::abs (x - pressedX) < 4 && (dragClip < 0 || laneAt (e->position().y()) == active)) return;                               // une main qui tremble ne selectionne pas
     moved = true;
+    if (dragClip >= 0)
+    {
+        if (x < 0 || x > width()) setView (from + (x < 0 ? x : x - width()) * per * 0.2, per);
+        const edit::Part& p = parts()[(size_t) dragClip];
+        clipTo = std::max<edit::Frames> (0, std::llround (from + x * per) - clipGrab);
+        if (! (e->modifiers() & Qt::ControlModifier)) clipTo = snapped (clipTo, p.b - p.a);                 // Cmd : sans coller
+        clipLane = std::clamp (laneAt (e->position().y()), 0, std::min (laneCount(), edit::kTracks - 1));
+        QWidget::setCursor (Qt::ClosedHandCursor);
+        update();
+        return;
+    }
     if (dragMarker >= 0 || dragSplit > 0) { dragX = std::clamp (x, 0.0, (double) width()); update(); return; }
     if (x < 0 || x > width()) setView (from + (x < 0 ? x : x - width()) * per * 0.2, per);
     select (anchor, at (x));
@@ -509,6 +562,19 @@ void WaveView::mouseReleaseEvent (QMouseEvent* e)
 {
     if (! pressed || e->button() != Qt::LeftButton) return;
     pressed = false;
+    if (dragClip >= 0)
+    {
+        const int k = std::exchange (dragClip, -1);
+        const edit::Part p = parts()[(size_t) k];
+        const bool gone = std::exchange (moved, false);
+        update();
+        if (gone) { if (clipLane != active || clipTo != p.a) emit clipMoved (k, clipLane, clipTo); return; }
+        select (p.a, p.b);
+        setCursor (p.a);
+        emit cursorMoved();
+        emit selected();
+        return;
+    }
     if (dragMarker >= 0 || dragSplit > 0)
     {
         const int m = std::exchange (dragMarker, -1), s = std::exchange (dragSplit, 0);

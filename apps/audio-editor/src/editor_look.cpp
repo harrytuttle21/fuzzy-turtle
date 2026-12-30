@@ -655,6 +655,19 @@ QWidget* EditorWindow::buildSound()
         down->setValue (wave->scrollNow());
         down->setVisible (wave->scrollMost() > 0);
     });
+    connect (wave, &WaveView::clipMoved, this, [this] (int part, int lane, Frames at)
+    {
+        closePanel();
+        edit::Song s = song();
+        const size_t from = (size_t) active;
+        const edit::Part p = edit::parts (sound())[(size_t) part];
+        if (lane >= (int) s.tracks.size()) lane = edit::addTrack (s, p.name.empty() ? s.tracks[from].name : p.name, {});
+        edit::moveClip (s, from, (size_t) part, (size_t) lane, at);
+        active = lane;
+        commit (tr ("Move Sound"), std::move (s), at, at + (p.b - p.a), on ? player.position() : at);
+        history[now - 1].track = (int) from;
+        refresh();
+    });
     connect (wave, &WaveView::laneChosen, this, &EditorWindow::chooseTrack);
     connect (master, &MasterStrip::moving, this, [this] (double db) { edit::Song s = song(); s.master = db; player.setMix (s); });
     connect (master, &MasterStrip::moved, this, [this] (double db) { setMix (tr ("Master Volume"), [db] (edit::Song& s) { s.master = db; }); });

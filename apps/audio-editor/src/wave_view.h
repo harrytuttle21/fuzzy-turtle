@@ -59,6 +59,7 @@ signals:
     void viewChanged();
     void laneChosen (int);                            // un clic sur une autre piste
     void laneScroll (int by);
+    void clipMoved (int part, int lane, edit::Frames at);               // glisse par son nom ; lane == laneCount() : une piste neuve
     // AE2a : les parties (bande au-dessus de l'onde) et les reperes
     void splitMoved (edit::Frames from, edit::Frames to);
     void markerMoved (int index, edit::Frames to);
@@ -110,6 +111,9 @@ private:
     void drawTake (QPainter&, double h);
     void drawFade (QPainter&, double h);
     void drawLanes (QPainter&);
+    edit::Frames snapped (edit::Frames start, edit::Frames size) const; // colle aux bords voisins, au curseur, aux reperes
+    int dragClip = -1, clipLane = 0;
+    edit::Frames clipGrab = 0, clipTo = 0;
     int tagAt (QPointF) const;                        // le nom d'un son, dans la piste choisie : numero de la partie, ou -1
     int dragSplit = 0, dragMarker = -1;               // ce qu'on tient
     double dragX = 0;

@@ -4,7 +4,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 
 *Ouvrir un son, le couper, l'exporter, en quelques gestes. Le fichier d'origine n'est jamais modifié : le montage est une liste de morceaux, et on annule sans limite.*
 
-**Status / État:** 0.5.0, AE4b1 (C++ / Qt 6 / JUCE, macOS and Linux).
+**Status / État:** 0.6.0, AE4b2 (C++ / Qt 6 / JUCE, macOS and Linux).
 
 - Open and export WAV, AIFF, FLAC, MP3, OGG; optional title, artist and album. / *Ouvre et exporte WAV, AIFF, FLAC, MP3, OGG ; titre, artiste et album facultatifs.*
 - Cut, Copy, Paste, Delete, Trim, Split, Duplicate, Silence, Reverse, Fade In, Fade Out, Volume and pan, Normalize (peak or LUFS), mono / stereo.
@@ -15,6 +15,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 - Record (`R`) from any input, at the cursor: “Take 1”, “Take 2”… written to disk as they come, in the project or in Music/Fuzzy Recordings. / *Enregistrer (`R`) depuis une entrée au choix, au curseur : « Take 1 », « Take 2 »… écrites au fur et à mesure, dans le projet ou dans Musique/Fuzzy Recordings.*
 - Audio Settings: output and input devices, and their channels; the rate of a card is never changed. / *Réglages audio : sortie, entrée et leurs canaux ; la fréquence d'une carte n'est jamais changée.*
 - Tracks (up to 16): volume, pan, Mute, Solo and a Master with peak and LUFS; export the mix, or one file per track. Tools act on the chosen track, or on All Tracks. / *Pistes (16 au plus) : volume, pan, Mute, Solo, et un Master avec crête et LUFS ; export du mix, ou un fichier par piste. Les outils agissent sur la piste choisie, ou sur toutes (All Tracks).*
+- Record while the other tracks play; the take falls in place, and Alignment (measured with a cable) corrects the rest. Drag a sound by its name to move it. / *Enregistrer pendant que les autres pistes jouent ; la prise tombe en place, et Alignment (mesuré avec un câble) corrige le reste. Glisser un son par son nom pour le déplacer.*
 - A rescue copy is offered after a crash. / *Une copie de secours est proposée après un plantage.*
 
 ## Build / Compiler

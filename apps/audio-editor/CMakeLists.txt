@@ -33,7 +33,7 @@ target_compile_definitions(editor_lame PRIVATE HAVE_CONFIG_H=1)
 target_compile_options(editor_lame PRIVATE -w)
 
 # Le son : une bibliotheque a part, sans Qt (audio.h ne montre rien de JUCE)
-add_library(editor_audio STATIC src/audio.cpp src/audio.h src/edit.h src/song.h src/loudness.h src/resample.h src/tagging.h)
+add_library(editor_audio STATIC src/audio.cpp src/audio.h src/edit.h src/song.h src/alignment.h src/loudness.h src/resample.h src/tagging.h)
 target_compile_definitions(editor_audio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_STANDALONE_APPLICATION=0)
 target_link_libraries(editor_audio
