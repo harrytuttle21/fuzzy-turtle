@@ -16,6 +16,7 @@ class QButtonGroup;
 class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
+class QProgressBar;
 class QPushButton;
 class QSlider;
 class QTabBar;
@@ -51,6 +52,14 @@ public:
     void saveWithVideos();                            // copie aussi les videos, a part
     bool isUnsaved() const;
     bool isCopying() const { return copying != nullptr; }
+    // « Optimize for live » : une copie HAP dans le dossier du projet, une video apres l'autre, pendant qu'on prepare la suite
+    void optimize (const QList<int>& slots_, bool reverse = false);
+    void optimizeBank();
+    void cancelOptimizing();
+    bool isOptimizing() const { return optimizing != nullptr; }
+    void useOriginal (int slot);
+    void cleanCopies();
+    void setReverse (bool on);                        // le clip choisi
     const QString& projectFolder() const { return folder; }
     void writeSession();
     void chooseVideo (int slot);                      // un fichier pour cette place, meme prise
@@ -73,7 +82,7 @@ public:
     Preview *viewA = nullptr, *viewB = nullptr, *viewOut = nullptr;
     Pads* pads = nullptr;
     QSlider *fader = nullptr, *speed = nullptr;
-    QPushButton *panic = nullptr, *outButton = nullptr, *loop = nullptr, *once = nullptr, *tap = nullptr, *strobe = nullptr, *allOff = nullptr, *cutA = nullptr, *cutB = nullptr;
+    QPushButton *panic = nullptr, *outButton = nullptr, *loop = nullptr, *once = nullptr, *reverse = nullptr, *jobCancel = nullptr, *tap = nullptr, *strobe = nullptr, *allOff = nullptr, *cutA = nullptr, *cutB = nullptr;
     QButtonGroup *targets = nullptr, *fxLayer = nullptr;
     QDoubleSpinBox* tempo = nullptr;
     QTabBar* tabs = nullptr;
@@ -81,7 +90,8 @@ public:
     struct EffectRow { QPushButton* on = nullptr; QSlider* amount = nullptr; QPushButton* beat = nullptr; };
     EffectRow rows[Engine::kEffects];
     QLabel *beatLight = nullptr, *strobeInfo = nullptr;
-    QLabel *nameA = nullptr, *nameB = nullptr, *outInfo = nullptr, *selName = nullptr, *selInfo = nullptr, *speedText = nullptr, *fps = nullptr, *cpu = nullptr, *ram = nullptr, *message = nullptr;
+    QLabel *nameA = nullptr, *nameB = nullptr, *outInfo = nullptr, *selName = nullptr, *selInfo = nullptr, *speedText = nullptr, *fps = nullptr, *cpu = nullptr, *ram = nullptr, *message = nullptr, *jobText = nullptr;
+    QProgressBar* jobBar = nullptr;
     OutputDialog* dialog = nullptr;
 protected:
     bool eventFilter (QObject* o, QEvent* e) override;
@@ -121,6 +131,12 @@ private:
     bool applying = false;
     struct Copying;
     std::shared_ptr<Copying> copying;
+    struct Optimizing;
+    std::unique_ptr<Optimizing> optimizing;
+    QTimer* jobTimer = nullptr;
+    void sendOptions();                               // boucle, vitesse, sens : aux couches qui jouent le clip choisi
+    void nextVideo();
+    void followVideo();
     Engine::EffectState effects[2][Engine::kEffects];
     bool warnedStrobe = false, litBeat = false;
     SystemStats stats;

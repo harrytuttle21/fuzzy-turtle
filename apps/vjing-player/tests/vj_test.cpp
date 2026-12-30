@@ -1,4 +1,5 @@
 // Fuzzy VJing Player — VJ1 : les videos image par image, la vraie image de sortie, la fenetre. Sans toucher aux vrais reglages. Licence : GPLv3.
+#include "optimize.h"
 #include "output_dialog.h"
 #include "pace.h"
 #include "project.h"
@@ -46,6 +47,7 @@ void wait (int ms) { QTest::qWait (ms); }
 int numberOf (const video::FramePtr& f)
 {
     const auto at = (qsizetype (f->height / 2) * f->width + f->width / 2);
+    if (f->kind == video::Frame::Bc1) { uchar p[3]; video::pixelOf (*f, f->width / 2, f->height / 2, p); return qRound (p[1] * 219.0 / 255 / 6); }
     if (f->kind == video::Frame::Rgba) return qRound (((uchar) f->plane[0][at * 4]) * 219.0 / 255 / 6);
     return qRound ((((uchar) f->plane[0][at]) - 16) / 6.0);
 }
@@ -146,6 +148,119 @@ int main (int argc, char** argv)
         wait (50);
         for (int i = 0; i < 30; ++i) gone.advance (1 / 30.0);
         check (gone.failed() && numberOf (gone.advance (1)) == 7, "fichier disparu : la derniere image connue reste");
+    }
+
+    section ("2 a. Optimize for live : la copie HAP");
+    const QString live = tmp.path() + "/live";
+    const auto make = [] (const QString& from, const QString& to) { optimize::Job j; j.from = from; j.to = to; j.run(); return j.error; };
+    {
+        const QString copy = live + "/ramp.mov";
+        QString error = make (clip ("ramp_h264.mp4"), copy);
+        video::Decoder d;
+        const bool open = error.isEmpty() && d.open (copy, { 160, 90 }, error);
+        check (open && d.info().direct && d.info().frames == 30 && d.info().width == 320 && std::abs (d.info().fps - 30) < 0.01 && std::abs (d.info().length - 1) < 0.01 && d.info().codec == "HAP", "30 images, 320 x 180, 30 par seconde, en HAP " + error);
+        bool ok = open;
+        int count = 0;
+        while (const auto f = ok ? d.next() : nullptr) { ok = f->kind == video::Frame::Bc1 && numberOf (f) == count && std::abs (f->time - count / 30.0) < 1e-3; ++count; }
+        check (ok && count == 30 && d.atEnd(), "   dans l'ordre, chacune a son heure, sans etre reduite");
+        for (const int n : { 29, 28, 3, 4, 17, 0, 29 }) { const auto f = d.at (n); ok = ok && f && numberOf (f) == n; }
+        check (ok && ! d.at (30) && ! d.at (-1), "   n'importe quelle image, dans n'importe quel ordre");
+        const qint64 expected = optimize::bytesFor (d.info());
+        check (std::abs (QFileInfo (copy).size() - expected) < expected / 50, QString ("   taille annoncee : %1 octets, vraie : %2").arg (expected).arg (QFileInfo (copy).size()));
+        // Le meme fichier, lu cette fois par le lecteur HAP de FFmpeg, comme le ferait un autre logiciel
+        video::Decoder other;
+        ok = other.open (copy, hd, error, nullptr, true, true) && ! other.info().direct;
+        count = 0;
+        while (const auto f = ok ? other.next() : nullptr) { ok = f->kind == video::Frame::Rgba && std::abs (numberOf (f) - count) <= 1; ++count; }
+        check (ok && count == 30, "   un autre lecteur HAP le lit aussi");
+        const auto whole = video::unpacked (*d.at (12));
+        check (whole->kind == video::Frame::Rgba && numberOf (whole) == 12 && whole->bytes() == 320 * 180 * 4, "   depliee pour une carte graphique qui ne connait pas le HAP");
+    }
+    {
+        // Couleurs, video de telephone, taille qui n'est pas un multiple de 4, image avec transparence
+        const auto colour = [] (const video::FramePtr& f, double x, double y) { uchar p[3] {}; if (f) video::pixelOf (*f, int (x * f->width), int (y * f->height), p); return QColor (p[0], p[1], p[2]); };
+        QString error = make (clip ("corner_turned.mp4"), live + "/turned.mov");
+        video::Decoder d;
+        const bool open = d.open (live + "/turned.mov", hd, error) && d.info().direct;
+        const auto f = open ? d.next() : nullptr;
+        check (f && f->width == 180 && f->height == 320 && f->quarter == 0 && near (colour (f, 0.25, 0.75), 0, 0, 255) && near (colour (f, 0.75, 0.25), 255, 0, 0), "video de telephone : debout, bonnes couleurs (" + text (colour (f, 0.25, 0.75)) + " / " + text (colour (f, 0.75, 0.25)) + ")");
+        QImage odd (101, 51, QImage::Format_ARGB32);
+        odd.fill (QColor (0, 200, 0, 128));
+        odd.save (tmp.path() + "/odd.png");
+        error = make (tmp.path() + "/odd.png", live + "/odd.mov");
+        video::Decoder o;
+        const auto g = o.open (live + "/odd.mov", hd, error) ? o.next() : nullptr;
+        check (g && g->width % 4 == 0 && g->height % 4 == 0 && std::abs (g->aspect() - 101 / 51.0) < 0.01 && near (colour (g, 0.5, 0.5), 0, 100, 0), "taille impaire : proportions gardees ; transparence : sur du noir " + error);
+        QImage big (2560, 1440, QImage::Format_RGB32);
+        big.fill (Qt::red);
+        big.save (tmp.path() + "/big.png");
+        error = make (tmp.path() + "/big.png", live + "/big.mov");
+        video::Decoder b;
+        const auto h = b.open (live + "/big.mov", hd, error) ? b.next() : nullptr;
+        check (h && h->width == 1920 && h->height == 1080 && near (colour (h, 0.99, 0.99), 255, 0, 0), "plus grande que 1080p : reduite " + error);
+    }
+    {
+        optimize::Job j;
+        j.from = clip ("ramp_h264.mp4");
+        j.to = live + "/stopped.mov";
+        j.paused = true;
+        std::thread t ([&j] { j.run(); });
+        wait (300);
+        const double before = j.done;
+        j.stop = true;
+        t.join();
+        check (before == 0 && j.error == "stopped" && ! QFile::exists (j.to) && ! QFile::exists (j.to + ".part"), "en pause : n'avance pas ; arretee : rien ne reste");
+        check (! make (clip ("no.mp4"), live + "/no.mov").isEmpty() && ! make (tmp.path() + "/bad.mp4", live + "/bad.mov").isEmpty() && QDir (live).entryList ({ "no*", "bad*" }).isEmpty(), "fichier absent ou illisible : dit, rien ne reste");
+        QFile full ("/dev/full");
+        if (full.exists() && QFile::link ("/dev/full", live + "/full.mov.part")) check (! make (clip ("ramp_h264.mp4"), live + "/full.mov").isEmpty() && ! QFile::exists (live + "/full.mov"), "disque plein : dit, pas de fichier a moitie");
+        // Un fichier coupe (cle USB retiree pendant une copie)
+        QFile::copy (live + "/ramp.mov", live + "/cut.mov");
+        QFile::resize (live + "/cut.mov", QFileInfo (live + "/ramp.mov").size() / 2);
+        QString error;
+        check (video::prepare (live + "/cut.mov", hd, error) == nullptr, "copie coupee en deux : refusee sans plantage, l'original jouera");
+    }
+
+    section ("2 b. A l'envers");
+    {
+        QString error;
+        const auto c = video::prepare (live + "/ramp.mov", hd, error);
+        check (c && c->reversible() && c->last.size() == 8 && numberOf (c->last[0]) == 29 && numberOf (c->last[7]) == 22, "les 8 dernieres images attendent aussi en memoire");
+        const auto run = [] (video::Player& p, int from, int step, int images, int count)
+        {
+            for (int i = 1; i <= images; ++i)
+            {
+                until ([&] { return ! p.late(); }, 50);
+                wait (4);
+                if (numberOf (p.advance (1 / 30.0)) != ((from + step * i) % count + count) % count) return i;
+            }
+            return 0;
+        };
+        video::Player p (c, true, 1, true);
+        check (numberOf (p.advance (0)) == 29, "part de la derniere image, tout de suite");
+        int wrong = run (p, 29, -1, 95, 30);
+        check (wrong == 0, QString ("95 images en arriere, plus de 3 tours, sans en sauter (%1)").arg (wrong));
+        const int here = numberOf (p.advance (0));
+        p.setReverse (false);
+        check (numberOf (p.advance (0)) == here, "demi-tour : repart de l'image qu'on voit");
+        wrong = run (p, here, 1, 40, 30);
+        p.setReverse (true);
+        const int there = numberOf (p.advance (0));
+        const int again = run (p, there, -1, 40, 30);
+        check (wrong == 0 && again == 0, QString ("   vers l'avant, puis encore en arriere (%1, %2)").arg (wrong).arg (again));
+        video::Player once (c, false, 2, true);
+        for (int i = 0; i < 60; ++i) { wait (4); once.advance (1 / 30.0); }
+        check (numberOf (once.advance (0)) == 0 && ! once.late(), "« Once » a l'envers : s'arrete sur la premiere image");
+        once.setReverse (false);
+        for (int i = 0; i < 6; ++i) { wait (8); once.advance (1 / 30.0); }
+        check (numberOf (once.advance (0)) >= 5, "   demi-tour a la fin : elle repart vers l'avant");
+        const auto h264 = video::prepare (clip ("ramp_h264.mp4"), hd, error);
+        video::Player no (h264, true, 1, true);
+        no.setReverse (true);
+        check (! h264->reversible() && numberOf (no.advance (0)) == 0, "video pas optimisee : joue a l'endroit");
+        std::mt19937 dice (3);
+        video::Player wild (c, true, 1, true);
+        for (int i = 0; i < 400; ++i) { if (dice() % 3 == 0) wild.setReverse (dice() % 2); if (dice() % 9 == 0) wild.setLoop (dice() % 2); wild.advance (0.01 * (dice() % 9)); if (dice() % 20 == 0) wait (1); }
+        check (! wild.failed(), "400 gestes au hasard : toujours en vie");
     }
 
     section ("2 bis. Le tempo et la limite des flashs");
@@ -910,6 +1025,177 @@ int main (int argc, char** argv)
     calm();
     check (w.bank.missing() == 0 && w.bank.at (1).path == tmp.path() + "/far/away/clips/c.mp4", "Find… sur l'une : l'autre suit");
     w.saveProject();
+
+    section ("10 bis. Optimize for live, dans l'appli");
+    {
+        const QString src = tmp.path() + "/src", show = shows + "/Live.fuzzy", place = show + "/optimized";
+        QDir().mkpath (src);
+        for (int i = 0; i < 12; ++i) QFile::copy (clip ("ramp_hevc.mp4"), src + QString ("/r%1.mp4").arg (i, 2, 10, QChar ('0')));
+        QFile::copy (clip ("corner.mp4"), src + "/corner.mp4");
+        QFile::copy (clip ("ramp_h264.mp4"), src + "/ramp.mp4");
+        const auto copies = [&] { return QDir (place).entryList (QDir::Files); };
+        const auto over = [&] { return until ([&] { return ! w.isOptimizing(); }, 30000); };
+        QString question;
+        const auto formerAsk = w.ask;
+        w.ask = [&] (const QString& q, const QString&) { question = q; return answer; };
+        w.setPanic (false);
+        w.newProject();
+        w.openFiles ({ src + "/corner.mp4", src + "/ramp.mp4", clip ("still.png") });
+        w.bank.addBank();
+        w.bank.put (1, 4, src + "/ramp.mp4", false, 50);
+        calm();
+        answer = false;
+        w.optimizeBank();
+        check (! w.isOptimizing() && w.projectFolder().isEmpty() && question.contains ("save the project first"), "projet sans nom : propose de l'enregistrer d'abord, « non » ne fait rien");
+        answer = true;
+        w.askSave = [&] (const QString&) { return show; };
+        w.optimizeBank();
+        check (w.isOptimizing() && question.contains ("2 videos") && question.contains ("Live.fuzzy") && ! w.jobText->isHidden(), "annonce le nombre, la place et le dossier : " + QString (question).replace ("\n", " "));
+        over();
+        check (copies() == QStringList { "corner.mov", "ramp.mov" }, "deux copies dans le projet, pas l'image fixe : " + w.message->text());
+        calm();
+        check (w.bank.at (0).fast && w.bank.at (1).fast && ! w.bank.at (2).fast && w.bank.at (1, 4).fast && w.jobText->isHidden(), "   utilisees partout, meme dans l'autre banque");
+        data = read (show);
+        check (json (data, "media/0/optimized").toString() == "optimized/corner.mov" && json (data, "media/0/path").toString() == src + "/corner.mp4" && ! w.isUnsaved(), "   retenues dans le projet, l'original aussi");
+        w.optimizeBank();
+        check (! w.isOptimizing() && w.message->text().contains ("Nothing"), "   recommencer : rien a faire");
+
+        w.setFade (0);
+        w.targets->button (VjWindow::ToA)->click();
+        const int direct = w.engine.compressedUploads();
+        w.press (0);
+        settle();
+        check (w.engine.compressedUploads() > direct && near (out (0.2, 0.2), 0, 0, 255) && near (out (0.8, 0.8), 255, 0, 0), "la vraie image : donnee telle quelle a la carte graphique, bonnes couleurs, a l'endroit : " + text (out (0.2, 0.2)) + " / " + text (out (0.8, 0.8)));
+        w.engine.noCompressedForTest = true;
+        settle();
+        const int still = w.engine.compressedUploads();
+        w.press (0);
+        settle();
+        check (w.engine.compressedUploads() == still && near (out (0.2, 0.2), 0, 0, 255) && near (out (0.8, 0.8), 255, 0, 0), "   sur une carte graphique sans HAP : meme image");
+        w.engine.noCompressedForTest = false;
+
+        // Reverse
+        w.select (1);
+        check (w.reverse->isEnabled() && ! w.reverse->isChecked(), "Reverse : possible sur un clip optimise");
+        w.reverse->click();
+        check (w.bank.at (1).reverse && w.reverse->isChecked() && w.isUnsaved(), "   allume");
+        w.press (1);
+        const auto light = [&] { return at (w.viewOut->image, 0.5, 0.5).green(); };
+        const auto trend = [&] { int up = 0, down = 0, last = light(); for (int i = 0; i < 40; ++i) { wait (30); const int now = light(); (now > last + 1 ? up : now < last - 1 ? down : last) += now == last || std::abs (now - last) <= 1 ? 0 : 1; last = now; } return up - down; };
+        const int backwards = trend();
+        w.reverse->click();
+        const int forwards = trend();
+        check (backwards < -5 && forwards > 5, QString ("   l'image va vraiment en arriere, puis en avant sans relancer (%1, %2)").arg (backwards).arg (forwards));
+        w.reverse->click();
+        w.select (2);
+        check (! w.reverse->isEnabled(), "   pas sur une image fixe");
+        w.showBank (0);
+        w.grab().save (shots + "/vj3b.png");
+        w.saveProject();
+        w.newProject();
+        w.openProject (show);
+        calm();
+        check (w.bank.at (1).reverse && w.bank.at (1).fast && ! w.isUnsaved(), "projet rouvert : copie et sens retrouves");
+
+        // Reverse sur un clip pas optimise
+        w.bank.put (5, src + "/r00.mp4");
+        calm();
+        w.select (5);
+        answer = false;
+        w.reverse->click();
+        check (! w.isOptimizing() && ! w.bank.at (5).reverse && ! w.reverse->isChecked() && question.contains ("Reverse only plays"), "Reverse sans copie : explique et propose, « non » ne change rien");
+        w.toggleOutput();
+        question.clear();
+        w.reverse->click();
+        check (question.isEmpty() && ! w.isOptimizing() && w.message->text().contains ("output off"), "   sortie allumee : aucune question, seulement un message");
+        w.optimizeBank();
+        check (question.isEmpty() && ! w.isOptimizing(), "   Optimize non plus");
+        w.toggleOutput();
+        answer = true;
+        w.reverse->click();
+        check (over(), "   « oui » : la copie se fait");
+        calm();
+        check (w.bank.at (5).fast && w.bank.at (5).reverse && w.reverse->isChecked(), "   et le clip est a l'envers");
+
+        // Une longue file : pause pendant la sortie, clip enleve, arret
+        w.showBank (w.bank.addBank());
+        QStringList many;
+        for (int i = 1; i < 12; ++i) many << src + QString ("/r%1.mp4").arg (i, 2, 10, QChar ('0'));
+        w.openFiles (many);
+        calm();
+        w.saveProject();
+        const int before = (int) copies().size();
+        w.optimizeBank();
+        w.toggleOutput();
+        wait (400);
+        const auto now = copies();
+        const QString said = w.jobText->text();
+        wait (500);
+        check (w.isOptimizing() && copies() == now && said.contains ("waits"), "la sortie s'allume : le travail attend (" + said + ")");
+        w.grab().save (shots + "/vj3b_wait.png");
+        w.toggleOutput();
+        w.removeSlot (10);
+        w.newProject();
+        check (w.isOptimizing() && w.projectFolder() == show, "   pas de changement de projet pendant ce temps");
+        answer = false;
+        w.close();
+        check (w.isVisible() && w.isOptimizing() && question.contains ("Stop and quit"), "   quitter : demande d'abord");
+        answer = true;
+        check (until ([&] { return copies().filter (".mov").size() > before + 3; }, 20000), "   il reprend quand la sortie s'eteint");
+        w.jobCancel->click();
+        over();
+        check (! w.isOptimizing() && copies().filter (".part").isEmpty() && w.message->text().contains ("Stopped"), "Cancel : " + w.message->text());
+        w.optimizeBank();
+        over();
+        calm();
+        int fast = 0;
+        for (int i = 0; i < 16; ++i) fast += w.bank.at (i).fast;
+        check (fast == 10 && copies().size() == before + 10, QString ("   relance : finit le reste, sans double (%1, %2)").arg (fast).arg (copies().size()));
+
+        // Menage
+        w.cleanCopies();
+        check (w.message->text().contains ("No optimized copy"), "menage : tout sert, rien a jeter");
+        w.useOriginal (0);
+        calm();
+        check (! w.bank.at (0).fast && w.bank.at (0).state == Slot::Ready, "revenir a l'original");
+        w.cleanCopies();
+        check (w.message->text().contains ("No optimized copy"), "   le projet enregistre s'en sert encore : pas jetee");
+        w.saveProject();
+        w.cleanCopies();
+        check (copies().size() == before + 9 && question.contains ("Put 1 optimized"), "   enregistre : elle part a la corbeille, elle seule");
+
+        // Copie perdue, original perdu
+        w.newProject();
+        QFile::remove (place + "/ramp.mov");
+        QFile::remove (src + "/corner.mp4");
+        w.openProject (show);
+        w.showBank (0);
+        calm();
+        w.select (1);
+        check (w.bank.at (1).state == Slot::Ready && ! w.bank.at (1).fast && w.selInfo->text().contains ("missing") && ! w.reverse->isChecked(), "copie effacee : l'original joue, c'est dit");
+        check (w.bank.at (0).state == Slot::Ready && w.bank.at (0).fast && w.bank.missing() == 0, "original efface : la copie joue");
+        w.askSave = [&] (const QString&) { return shows + "/LiveUsb.fuzzy"; };
+        w.saveWithVideos();
+        until ([&] { return ! w.isCopying(); }, 20000);
+        data = read (shows + "/LiveUsb.fuzzy");
+        check (QFile::exists (shows + "/LiveUsb.fuzzy/optimized/corner.mov") && json (data, "media/0/optimized").toString() == "optimized/corner.mov", "Save with videos : les copies partent avec");
+        // L'original refait depuis : sa copie n'est plus la bonne
+        w.newProject();
+        w.openProject (show);
+        w.showBank (0);
+        calm();
+        w.saveProject();
+        w.newProject();
+        QFile::remove (src + "/r00.mp4");
+        QFile::copy (clip ("corner.mp4"), src + "/r00.mp4");
+        w.openProject (show);
+        calm();
+        check (w.bank.at (5).state == Slot::Ready && ! w.bank.at (5).fast && w.bank.at (5).optimized.isEmpty(), "original remplace par une autre video : l'ancienne copie est oubliee");
+        w.newProject();
+        w.ask = formerAsk;
+        w.openProject (shows + "/Moved.fuzzy");
+        calm();
+    }
 
     section ("11. Quitter, planter, revenir");
     w.bank.rename (0, "Not saved");

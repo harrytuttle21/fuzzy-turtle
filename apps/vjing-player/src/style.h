@@ -23,6 +23,7 @@ inline QString style()
                    "QPushButton#fxA, QPushButton#fxB { min-height: 32px; min-width: 20px; font-weight: 700; } QPushButton#fxA:checked { background: %6; } QPushButton#fxB:checked { background: %7; }"
                    "QPushButton#small { min-height: 32px; } QPushButton#effect { min-height: 30px; min-width: 126px; max-width: 126px; padding: 0; } QPushButton#beat { min-height: 30px; min-width: 56px; max-width: 56px; padding: 0; font-size: 12px; }"
                    "QPushButton#beat:checked { background: %4; }"
+                   "QProgressBar { background: %3; border: none; border-radius: 4px; } QProgressBar::chunk { background: %5; border-radius: 4px; }"
                    "QPushButton#more { min-width: 40px; max-width: 40px; padding: 0; font-size: 18px; }"
                    "QTabBar#banks { alignment: left; } QTabBar#banks::tab { background: %3; color: %4; font-size: 13px; font-weight: 600; min-height: 40px; padding: 0 14px; margin-right: 6px; border-radius: 6px; } QTabBar#banks::tear { width: 0; border: none; }"
                    "QTabBar#banks::tab:hover { background: #444450; } QTabBar#banks::tab:selected { background: %5; color: #141418; }"

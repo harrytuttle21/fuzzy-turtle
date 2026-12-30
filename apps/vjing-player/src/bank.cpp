@@ -38,7 +38,8 @@ static QImage pictureOf (const Frame& f)
             const int sx = std::min (f.width - 1, int (u * f.width)), sy = std::min (f.height - 1, int (v * f.height));
             const auto* p0 = (const uchar*) f.plane[0].constData();
             QRgb c;
-            if (f.kind == Frame::Rgba) { const auto* p = p0 + (qsizetype (sy) * f.width + sx) * 4; c = qRgb (p[0] * p[3] / 255, p[1] * p[3] / 255, p[2] * p[3] / 255); }
+            if (f.kind == Frame::Bc1) { uchar p[3]; video::pixelOf (f, sx, sy, p); c = qRgb (p[0], p[1], p[2]); }
+            else if (f.kind == Frame::Rgba) { const auto* p = p0 + (qsizetype (sy) * f.width + sx) * 4; c = qRgb (p[0] * p[3] / 255, p[1] * p[3] / 255, p[2] * p[3] / 255); }
             else
             {
                 const int cw = (f.width + 1) / 2;
@@ -128,7 +129,7 @@ void Bank::load (int b, int i)
     s.ticket = ++tickets;
     s.state = Slot::Loading;
     if (b == now) emit changed (i);
-    pool.start ([this, ticket = s.ticket, stop = s.stop, path = s.path, known = s.size, size = largest, folders = search, wantPicture = s.picture.isNull()]
+    pool.start ([this, ticket = s.ticket, stop = s.stop, path = s.path, known = s.size, copy = s.optimized, size = largest, folders = search, wantPicture = s.picture.isNull()]
     {
         if (*stop) return;
         QString error, real = path;
@@ -139,13 +140,19 @@ void Bank::load (int b, int i)
             const QFileInfo other (f + "/" + QFileInfo (path).fileName());
             if (other.isFile() && (known == 0 || other.size() == known)) { real = other.absoluteFilePath(); there = true; }
         }
-        const video::ClipPtr clip = there ? video::prepare (real, size, error, stop.get()) : nullptr;
+        // La copie HAP d'abord. Plus la bonne si l'original a ete refait depuis ; inutile de l'avoir encore pour s'en servir
+        const bool stale = ! copy.isEmpty() && there && known > 0 && QFileInfo (real).size() != known;
+        video::ClipPtr clip;
+        if (! copy.isEmpty() && ! stale && QFileInfo (copy).isFile()) clip = video::prepare (copy, size, error, stop.get());
+        const bool fast = clip != nullptr;
+        if (! fast && there) clip = video::prepare (real, size, error, stop.get());
+        const QString& played = fast ? copy : real;
         QImage picture;
         if (clip && wantPicture && ! *stop)
         {
             video::FramePtr f = clip->first.back();
             // Au tiers du clip : la premiere image est souvent noire
-            if (video::Decoder d; ! clip->complete && clip->info.length > 0.5 && d.open (real, { 640, 360 }, error, stop.get(), false) && d.seek (clip->info.length / 3))
+            if (video::Decoder d; ! clip->complete && clip->info.length > 0.5 && d.open (played, { 640, 360 }, error, stop.get(), false) && d.seek (clip->info.length / 3))
             {
                 // Depuis l'image cle qui precede, jusqu'au bon moment (90 images au plus)
                 const double wanted = clip->info.length / 3;
@@ -160,7 +167,7 @@ void Bank::load (int b, int i)
             picture = pictureOf (*f);
         }
         const qint64 bytes = there ? QFileInfo (real).size() : 0;
-        QMetaObject::invokeMethod (this, [this, ticket, there, clip, picture, error, real, bytes]
+        QMetaObject::invokeMethod (this, [this, ticket, there, stale, fast, clip, picture, error, real, bytes]
         {
             for (int bank = 0; bank < count(); ++bank)
                 for (int n = 0; n < kSlots; ++n)
@@ -170,6 +177,8 @@ void Bank::load (int b, int i)
                     const bool moved = there && real != p.path;
                     p.state = clip ? Slot::Ready : there ? Slot::Bad : Slot::Missing;
                     p.clip = clip;
+                    p.fast = fast;
+                    if (stale) { p.optimized.clear(); emit touched(); }
                     p.error = clip ? QString() : there ? error : tr ("The file is not there");
                     p.path = real;
                     if (there) p.size = bytes;
@@ -188,7 +197,7 @@ void Bank::load (int b, int i)
 static double weight (const Slot& s)
 {
     qsizetype n = 0;
-    if (s.clip) for (const auto& f : s.clip->first) n += f->bytes();
+    if (s.clip) { for (const auto& f : s.clip->first) n += f->bytes(); for (const auto& f : s.clip->last) n += f->bytes(); }
     return double (n) / 1e6;
 }
 double Bank::megabytes() const { double n = 0; for (const Sheet& s : sheets) for (const Slot& p : s.slots_) n += weight (p); return n; }
@@ -222,7 +231,7 @@ void Bank::retryMissing()
 {
     for (int b = 0; b < count(); ++b)
         for (int i = 0; i < kSlots; ++i)
-            if (at (b, i).state == Slot::Missing && QFileInfo (at (b, i).path).isFile()) load (b, i);
+            if (const Slot& s = at (b, i); s.state == Slot::Missing && (QFileInfo (s.path).isFile() || (! s.optimized.isEmpty() && QFileInfo (s.optimized).isFile()))) load (b, i);
 }
 int Bank::lookIn (const QString& folder)
 {
@@ -245,11 +254,18 @@ void Bank::changePaths (const QHash<QString, QString>& to)
 {
     for (int b = 0; b < count(); ++b)
         for (int i = 0; i < kSlots; ++i)
-            if (const auto it = to.find (at (b, i).path); at (b, i).state != Slot::Empty && it != to.end()) { place (b, i).path = *it; load (b, i); }
+        {
+            Slot& s = place (b, i);
+            const auto it = to.find (s.path), copy = to.find (s.optimized);
+            if (s.state == Slot::Empty || (it == to.end() && copy == to.end())) continue;
+            if (it != to.end()) s.path = *it;
+            if (copy != to.end()) s.optimized = *copy;
+            load (b, i);
+        }
 }
 
 // ------------------------------------------------------------------------------------------------ ranger
-void Bank::put (int b, int i, const QString& path, bool loop, int speed)
+void Bank::put (int b, int i, const QString& path, bool loop, int speed, bool reverse, const QString& optimized)
 {
     Slot& s = place (b, i);
     if (s.stop) *s.stop = true;
@@ -259,6 +275,8 @@ void Bank::put (int b, int i, const QString& path, bool loop, int speed)
     s.name = QFileInfo (path).completeBaseName();
     s.loop = loop;
     s.speed = std::clamp (speed, 25, 200);
+    s.reverse = reverse;
+    s.optimized = optimized;
     load (b, i);
     emit touched();
 }
@@ -295,11 +313,21 @@ bool Bank::copyTo (int i, int b)
     const Slot& s = at (i);
     if (s.state == Slot::Empty || b < 0 || b >= count()) return false;
     for (int n = 0; n < kSlots; ++n)
-        if (at (b, n).state == Slot::Empty) { put (b, n, s.path, s.loop, s.speed); return true; }
+        if (at (b, n).state == Slot::Empty) { put (b, n, s.path, s.loop, s.speed, s.reverse, s.optimized); return true; }
     return false;
 }
 void Bank::setLoop (int i, bool on) { place (now, i).loop = on; emit changed (i); emit touched(); }
 void Bank::setSpeed (int i, int percent) { place (now, i).speed = std::clamp (percent, 25, 200); emit changed (i); emit touched(); }
+void Bank::setReverse (int i, bool on) { place (now, i).reverse = on; emit changed (i); emit touched(); }
+int Bank::setOptimized (const QString& path, const QString& copy)
+{
+    int n = 0;
+    for (int b = 0; b < count(); ++b)
+        for (int i = 0; i < kSlots; ++i)
+            if (Slot& s = place (b, i); s.state != Slot::Empty && s.path == path) { s.optimized = copy; load (b, i); ++n; }
+    if (n > 0) emit touched();
+    return n;
+}
 
 QJsonArray Bank::toJson() const
 {
@@ -309,7 +337,12 @@ QJsonArray Bank::toJson() const
         QJsonArray list;
         for (int i = 0; i < kSlots; ++i)
             if (const Slot& p = s.slots_[(size_t) i]; p.state != Slot::Empty)
-                list.append (QJsonObject { { "slot", i + 1 }, { "path", p.path }, { "size", (double) p.size }, { "loop", p.loop }, { "speed", p.speed } });
+            {
+                QJsonObject o { { "slot", i + 1 }, { "path", p.path }, { "size", (double) p.size }, { "loop", p.loop }, { "speed", p.speed } };
+                if (p.reverse) o["reverse"] = true;
+                if (! p.optimized.isEmpty()) o["optimized"] = p.optimized;
+                list.append (o);
+            }
         all.append (QJsonObject { { "name", s.name }, { "slots", list } });
     }
     return all;
@@ -337,6 +370,8 @@ void Bank::fromJson (const QJsonArray& all, int which)
             p.size = (qint64) v["size"].toDouble();
             p.loop = v["loop"].toBool (true);
             p.speed = std::clamp (v["speed"].toInt (100), 25, 200);
+            p.reverse = v["reverse"].toBool();
+            if (const QString copy = v["optimized"].toString(); ! copy.isEmpty()) p.optimized = QDir::cleanPath (copy);
         }
         sheets.push_back (std::move (s));
     }

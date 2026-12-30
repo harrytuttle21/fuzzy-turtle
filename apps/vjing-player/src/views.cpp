@@ -59,6 +59,8 @@ void Pads::paintEvent (QPaintEvent* e)
     f.setPixelSize (13);
     QFont bold = f;
     bold.setWeight (QFont::Bold);
+    QFont tiny = bold;
+    tiny.setPixelSize (11);
     for (int i = 0; i < Bank::kSlots; ++i)
     {
         const QRect r = rectOf (i);
@@ -84,8 +86,15 @@ void Pads::paintEvent (QPaintEvent* e)
         if (s.state != Slot::Empty) p.fillRect (strip, T::bar);
         p.setFont (f);
         p.setPen (s.state == Slot::Empty ? T::dim : T::text);
+        const bool direct = s.fast || (s.clip && s.clip->reversible());
         const QString text = s.state == Slot::Empty ? tr ("Drop a video") : s.name;
-        p.drawText (strip.adjusted (9, 0, -9, -1), Qt::AlignVCenter | Qt::AlignLeft, p.fontMetrics().elidedText (text, Qt::ElideRight, strip.width() - 18));
+        p.drawText (strip.adjusted (9, 0, -9, -1), Qt::AlignVCenter | Qt::AlignLeft, p.fontMetrics().elidedText (text, Qt::ElideRight, strip.width() - 18 - (direct ? 34 : 0)));
+        if (direct)                                   // une copie optimisee ; REV : a l'envers
+        {
+            p.setFont (tiny);
+            p.setPen (T::soft);
+            p.drawText (strip.adjusted (9, 0, -9, -1), Qt::AlignVCenter | Qt::AlignRight, s.reverse ? "REV" : "HAP");
+        }
         if (wrong || (s.state == Slot::Loading && s.picture.isNull()))
         {
             p.setFont (bold);

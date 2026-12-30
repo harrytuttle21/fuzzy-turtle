@@ -11,7 +11,7 @@ namespace video
 // Une image prete pour la carte graphique. Jamais modifiee apres sa creation : plusieurs lecteurs la partagent sans la copier
 struct Frame
 {
-    enum Kind { Rgba = 0, Nv12 = 1, I420 = 2 };
+    enum Kind { Rgba = 0, Nv12 = 1, I420 = 2, Bc1 = 3 };        // Bc1 : HAP, compressee telle que la carte graphique la lit
     Kind kind = Rgba;
     int width = 0, height = 0;
     QByteArray plane[3];                              // sans bourrage : largeur x octets par ligne
@@ -30,7 +30,12 @@ struct Info
     double fps = 0, length = 0;
     QString codec;
     bool hardware = false;                            // decodee par la puce
+    int frames = 0;                                   // connu seulement si « direct »
+    bool direct = false;                              // HAP simple : chaque image se lit seule, sans calcul, dans les deux sens
 };
+// Une image Bc1 en RGBA (carte graphique qui ne la lit pas), et un seul de ses points
+FramePtr unpacked (const Frame& f);
+void pixelOf (const Frame& f, int x, int y, uchar rgb[3]);
 
 class Decoder
 {
@@ -38,11 +43,13 @@ public:
     Decoder();
     ~Decoder();
     // stop : devient vrai quand on n'en veut plus ; rend la main meme si le disque ne repond pas
-    bool open (const QString& path, QSize largest, QString& error, const std::atomic<bool>* stop = nullptr, bool hardware = true);
+    bool open (const QString& path, QSize largest, QString& error, const std::atomic<bool>* stop = nullptr, bool hardware = true, bool rgba = false);
+    // rgba : toujours des couleurs simples, taille multiple de 4 (pour fabriquer du HAP)
     const Info& info() const;
     FramePtr next();                                  // l'image suivante ; vide a la fin ou en cas d'erreur (atEnd les distingue)
     bool skip();                                      // passe une image sans la convertir
     bool atEnd() const;
+    FramePtr at (int number);                         // une image precise (« direct » seulement) ; les suivantes sont dans l'ordre
     bool seek (double seconds);                       // va a l'image cle qui precede ; 0 = le debut
 private:
     struct Impl;

@@ -4,7 +4,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 
 *Mélanger des vidéos en direct : 16 clips, deux couches, un crossfader, une sortie plein écran sur un second écran.*
 
-**Status / État:** 0.3.1, VJ3a: projects and banks (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Projets et banques.*
+**Status / État:** 0.4.0, VJ3b: optimize for live, reverse (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Optimize for live et Reverse.*
 
 - Reads H.264, HEVC, ProRes, HAP, DXV, MJPEG, VP8, VP9, MPEG-2, MPEG-4, GIF, PNG, JPEG. Sound is not played. / *Le son n'est pas joué.*
 - The first pictures of every clip wait in memory: a clip starts at once. / *Les premières images de chaque clip attendent en mémoire : le départ est immédiat.*
@@ -12,6 +12,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 - Up to 16 banks of 16 clips. The bank you see is ready first; the others are prepared while there is memory left. / *Jusqu'à 16 banques de 16 clips. Celle qu'on voit est prête en premier ; les autres se préparent tant qu'il reste de la mémoire.*
 - Projects: a folder `NAME.fuzzy` (the common format of the suite). The videos stay where they are; **Save with videos** copies them in, to take the show to another computer. Videos that moved are looked for near the project. / *Projets : un dossier `NOM.fuzzy`. Les vidéos restent à leur place ; **Save with videos** les copie dedans, pour emporter le spectacle.*
 - Everything is kept as you go, saved or not: the app opens again where you left it, effects off. / *Tout est gardé au fur et à mesure, enregistré ou non : l'appli se rouvre où tu l'as laissée, effets éteints.*
+- **Optimize for live** (right-click a clip, or File menu for the whole bank): makes a HAP copy in the project folder, `NAME.fuzzy/optimized`. It costs almost nothing to play and it can play in **Reverse**, but it is big: about 1.9 GB per minute in 1080p at 30 fps, 0.8 GB in 720p. The original is never touched, and plays if the copy is lost. The work waits while the output is on. / *Clic droit sur un clip, ou menu File pour toute la banque : fait une copie HAP dans le dossier du projet. Elle ne coûte presque rien à lire et se lit à l'envers (**Reverse**), mais elle est grosse : environ 1,9 Go par minute en 1080p à 30 images par seconde, 0,8 Go en 720p. L'original n'est jamais touché, et prend la suite si la copie disparaît. Le travail attend quand la sortie est allumée.*
 - Six effects per layer: color, negative, black and white, grain, VHS, kaleidoscope; each can jump on the beat. All off at launch. / *Six effets par couche, chacun peut suivre le tempo. Tous éteints au lancement.*
 - Five blend modes: mix, add, screen, multiply, difference. Tempo typed or tapped. / *Cinq modes de fusion. Tempo tapé au clavier ou au Tap.*
 - Strobe on the beat, over the whole output. **Flashes can trigger seizures in photosensitive people: warn the audience.** The strobe and the "Beat" effects start at most 3 times per second, together; a clip that flashes by itself is not limited. / *Strobe en mesure sur toute la sortie. **Les flashs peuvent déclencher des crises chez les personnes photosensibles : prévenir le public.** Le strobe et les effets « Beat » partent ensemble, 3 fois par seconde au plus ; un clip qui clignote tout seul n'est pas limité.*
@@ -19,7 +20,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 - Projector unplugged: the app goes on, and the output comes back with the cable. / *Projecteur débranché : l'appli continue, et la sortie revient avec le câble.*
 - Power: 720p at 30 fps next to DAW Pulses, 1080p at 30, or 1080p at 60.
 
-Coming / *À venir* : HAP conversion, reverse, MIDI (VJ3); Maschine (VJ4); webcam, Ableton Link (VJ5).
+Coming / *À venir* : MIDI (VJ3c); Maschine (VJ4); webcam, Ableton Link (VJ5).
 
 ## Build / Compiler
 
@@ -42,4 +43,4 @@ Ready-made app for Apple Silicon: GitHub > Actions > **Mac app (Apple Silicon)**
 
 ## Licences
 
-The app is GPLv3. FFmpeg 8.0.1 (LGPL 2.1 or later) is built by `cmake/get_ffmpeg.sh` from the official sources.
+The app is GPLv3. FFmpeg 8.0.1 (LGPL 2.1 or later) is built by `cmake/get_ffmpeg.sh` from the official sources. HAP pictures are compressed with stb_dxt (public domain, `libs/third-party/stb`).

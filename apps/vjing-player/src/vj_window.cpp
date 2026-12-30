@@ -1,5 +1,6 @@
 // Fuzzy VJing Player — voir vj_window.h. Licence : GPLv3.
 #include "vj_window.h"
+#include "optimize.h"
 #include "output_dialog.h"
 #include "project.h"
 #include "style.h"
@@ -24,12 +25,14 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QSettings>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QTabBar>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -73,6 +76,20 @@ struct VjWindow::Copying
     std::thread thread;
     std::atomic<bool> finished { false };
     ~Copying() { work.stop = true; if (thread.joinable()) thread.join(); }
+};
+// Les copies HAP en cours : une a la fois
+struct VjWindow::Optimizing
+{
+    struct One { QString path, name, to; };
+    std::vector<One> list;
+    size_t now = 0;
+    int made = 0;
+    QStringList wrong;
+    std::unique_ptr<optimize::Job> job;
+    std::thread thread;
+    std::atomic<bool> finished { false };
+    bool cancelled = false;
+    ~Optimizing() { if (job) job->stop = true; if (thread.joinable()) thread.join(); }
 };
 static const char* const kEffectNames[Engine::kEffects] { "color", "negative", "blackAndWhite", "grain", "vhs", "kaleidoscope" };
 static const char* const kBlendNames[Engine::kBlends] { "mix", "add", "screen", "multiply", "difference" };
@@ -143,7 +160,23 @@ VjWindow::VjWindow() : output (engine, this)
     inside->addLayout (low, 6);
     message = label (soft());
     message->setMinimumHeight (20);
-    inside->addWidget (message);
+    message->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+    auto* foot = new QHBoxLayout;
+    foot->setSpacing (10);
+    foot->addWidget (message, 1);
+    jobText = label (soft());
+    foot->addWidget (jobText);
+    jobBar = new QProgressBar;
+    jobBar->setRange (0, 1000);
+    jobBar->setTextVisible (false);
+    jobBar->setFixedSize (160, 8);
+    foot->addWidget (jobBar);
+    jobCancel = button (tr ("Cancel"));
+    jobCancel->setObjectName ("small");
+    connect (jobCancel, &QPushButton::clicked, this, &VjWindow::cancelOptimizing);
+    foot->addWidget (jobCancel);
+    for (QWidget* w : std::initializer_list<QWidget*> { jobText, jobBar, jobCancel }) w->hide();
+    inside->addLayout (foot);
     col->addLayout (inside, 1);
     setCentralWidget (page);
     buildMenus();
@@ -195,6 +228,9 @@ VjWindow::VjWindow() : output (engine, this)
         if (i >= 0 && bank.at (i).state == Slot::Ready) launch (i, pendingLayer);
     });
     connect (&bank, &Bank::foundAgain, this, [this] { say (tr ("%n video(s) had moved: found again").replace ("%n", QString::number (++found))); });
+    jobTimer = new QTimer (this);
+    jobTimer->setInterval (100);
+    connect (jobTimer, &QTimer::timeout, this, &VjWindow::followVideo);
     sessionTimer = new QTimer (this);
     sessionTimer->setSingleShot (true);
     sessionTimer->setInterval (1000);
@@ -268,6 +304,7 @@ VjWindow::VjWindow() : output (engine, this)
 VjWindow::~VjWindow()
 {
     copying.reset();
+    optimizing.reset();
     bank.disconnect (this);
     output.disconnect (this);
     engine.disconnect();
@@ -444,6 +481,9 @@ QWidget* VjWindow::buildClips()
         if (b < 0) return;
         QMenu m (this);
         connect (m.addAction (tr ("Rename…")), &QAction::triggered, this, [this, b] { renameBank (b); });
+        auto* fast = m.addAction (tr ("Optimize for live…"));
+        fast->setEnabled (b == bank.current() && ! bank.isEmpty (b));
+        connect (fast, &QAction::triggered, this, &VjWindow::optimizeBank);
         auto* gone = m.addAction (tr ("Remove this bank"));
         gone->setEnabled (bank.count() > 1);
         connect (gone, &QAction::triggered, this, [this, b] { removeBank (b); });
@@ -509,13 +549,8 @@ QWidget* VjWindow::buildClip()
     mode->addButton (once);
     head->addWidget (loop);
     head->addWidget (once);
-    const auto apply = [this]
-    {
-        const Slot& s = bank.at (selected);
-        for (int l = 0; l < 2; ++l) if (pads->playing[l] == selected) { engine.setClipOptions (s.clip ? s.clip->path : s.path, s.loop, s.speed / 100.0); break; }
-    };
-    connect (loop, &QPushButton::clicked, this, [this, apply] { bank.setLoop (selected, true); apply(); });
-    connect (once, &QPushButton::clicked, this, [this, apply] { bank.setLoop (selected, false); apply(); });
+    connect (loop, &QPushButton::clicked, this, [this] { bank.setLoop (selected, true); sendOptions(); });
+    connect (once, &QPushButton::clicked, this, [this] { bank.setLoop (selected, false); sendOptions(); });
     auto* row = new QHBoxLayout;
     row->setSpacing (10);
     row->addWidget (new QLabel (tr ("Speed")));
@@ -529,12 +564,17 @@ QWidget* VjWindow::buildClip()
     speedText->setFixedWidth (48);
     speedText->setAlignment (Qt::AlignRight | Qt::AlignVCenter);
     row->addWidget (speedText);
+    reverse = button (tr ("Reverse"), true);
+    reverse->setObjectName ("small");
+    reverse->setToolTip (tr ("Plays backwards, from the picture you see. Needs a copy optimized for live."));
+    connect (reverse, &QPushButton::clicked, this, &VjWindow::setReverse);
+    row->addWidget (reverse);
     col->addLayout (row);
-    connect (speed, &QSlider::valueChanged, this, [this, apply] (int v)
+    connect (speed, &QSlider::valueChanged, this, [this] (int v)
     {
         if (std::abs (v - 100) <= 3 && v != 100) { speed->setValue (100); return; }      // facile de revenir a 100
         bank.setSpeed (selected, v);
-        apply();
+        sendOptions();
     });
     auto* rule = new QWidget;
     rule->setFixedHeight (1);
@@ -611,6 +651,9 @@ void VjWindow::buildMenus()
     add (file, tr ("Add videos…"), QKeySequence ("Ctrl+Shift+A"), [this] { openFiles (chooseFiles (true)); });
     add (file, tr ("Look for missing videos"), {}, [this] { bank.retryMissing(); });
     file->addSeparator();
+    add (file, tr ("Optimize this bank for live…"), {}, [this] { optimizeBank(); });
+    add (file, tr ("Clean up optimized copies…"), {}, [this] { cleanCopies(); });
+    file->addSeparator();
     add (file, tr ("Empty this bank…"), {}, [this]
     {
         if (! ask (tr ("Remove all the clips of “%1”? The files stay on the disk.").arg (bank.nameOf (bank.current())), tr ("Remove"))) return;
@@ -675,7 +718,7 @@ void VjWindow::press (int i)
 void VjWindow::launch (int i, int l)
 {
     const Slot& s = bank.at (i);
-    engine.play (l, s.clip, s.loop, s.speed / 100.0);
+    engine.play (l, s.clip, s.loop, s.speed / 100.0, s.reverse);
     playingId[l] = s.id;
     shownName[l] = s.name;
     showPlaying();
@@ -853,6 +896,10 @@ void VjWindow::slotMenu (int i, QPoint at)
                     else say (tr ("“%1” is full").arg (bank.nameOf (b)), true);
                 });
     }
+    if (const Slot& s = bank.at (i); s.fast)
+        connect (m.addAction (tr ("Use the original video")), &QAction::triggered, this, [this, i] { useOriginal (i); });
+    else if (s.state == Slot::Ready && ! Bank::isStill (s) && ! s.clip->reversible())
+        connect (m.addAction (tr ("Optimize for live…")), &QAction::triggered, this, [this, i] { optimize ({ i }); });
     auto* r = m.addAction (tr ("Remove"));
     r->setEnabled (bank.at (i).state != Slot::Empty);
     connect (r, &QAction::triggered, this, [this, i] { removeSlot (i); });
@@ -969,6 +1016,7 @@ void VjWindow::showTitle()
 bool VjWindow::leave()
 {
     if (copying != nullptr) { say (tr ("Videos are being copied: wait, or cancel the copy"), true); return false; }
+    if (optimizing != nullptr) { say (tr ("Videos are being optimized: wait, or cancel"), true); return false; }
     if (! isUnsaved() || (folder.isEmpty() && bank.isEmpty())) return true;
     const int n = choose (tr ("Save “%1” first?").arg (folder.isEmpty() ? tr ("Untitled") : QFileInfo (folder).completeBaseName()), { tr ("Save"), tr ("Don't save"), tr ("Cancel") });
     return n == 0 ? saveProject() : n == 1;
@@ -1033,12 +1081,14 @@ bool VjWindow::saveProject() { return folder.isEmpty() ? saveProjectAs() : copyi
 bool VjWindow::saveProjectAs()
 {
     if (copying != nullptr) return false;
+    if (optimizing != nullptr) { say (tr ("Videos are being optimized: wait, or cancel"), true); return false; }
     const QString f = placeToSave ((folder.isEmpty() ? tr ("My show") : QFileInfo (folder).completeBaseName()) + ".fuzzy");
     return ! f.isEmpty() && write (f);
 }
 void VjWindow::saveWithVideos()
 {
     if (copying != nullptr) return;
+    if (optimizing != nullptr) return say (tr ("Videos are being optimized: wait, or cancel"), true);
     if (output.isOpen()) return say (tr ("Turn the output off first: copying videos slows the computer down"), true);
     if (bank.isEmpty()) return say (tr ("There is no video to save"), true);
     const QString f = placeToSave ((folder.isEmpty() ? tr ("My show") : QFileInfo (folder).completeBaseName()) + ".fuzzy");
@@ -1046,6 +1096,7 @@ void VjWindow::saveWithVideos()
     auto c = std::make_shared<Copying>();
     copying = c;
     c->work.from = project::filesOf (state());
+    c->work.optimized = project::copiesOf (state());
     c->work.folder = f;
     auto* wait = new QProgressDialog (tr ("Copying the videos into “%1”…").arg (QFileInfo (f).fileName()), tr ("Cancel"), 0, 1000, this);
     wait->setWindowModality (Qt::WindowModal);
@@ -1074,6 +1125,159 @@ void VjWindow::saveWithVideos()
     });
     c->thread = std::thread ([raw = c.get()] { raw->work.run(); raw->finished = true; });
     tick->start (50);
+}
+
+// ------------------------------------------------------------------------------------------------ « Optimize for live »
+static QString gigabytes (qint64 bytes) { return bytes < 95'000'000 ? QObject::tr ("%1 MB").arg (std::max<qint64> (1, bytes / 1'000'000)) : QObject::tr ("%1 GB").arg (double (bytes) / 1e9, 0, 'f', 1); }
+void VjWindow::optimizeBank()
+{
+    QList<int> l;
+    for (int i = 0; i < Bank::kSlots; ++i) l << i;
+    optimize (l);
+}
+void VjWindow::optimize (const QList<int>& which, bool backwards)
+{
+    if (output.isOpen() || output.isWaiting()) return say (tr ("Turn the output off first: optimizing videos slows the computer down"), true);
+    if (copying != nullptr) return say (tr ("Videos are being copied: wait, or cancel the copy"), true);
+    struct Wanted { QString path, name; int id; };
+    QList<Wanted> l;
+    qint64 need = 0;
+    int waiting = 0;
+    for (const int i : which)
+    {
+        const Slot& s = bank.at (i);
+        waiting += s.state == Slot::Loading || s.state == Slot::Resting;
+        if (s.state != Slot::Ready || Bank::isStill (s) || s.clip->reversible()) continue;
+        bool known = std::any_of (l.begin(), l.end(), [&] (const Wanted& o) { return o.path == s.path; });
+        if (optimizing) for (size_t k = optimizing->now; k < optimizing->list.size(); ++k) known |= optimizing->list[k].path == s.path;
+        if (known) continue;
+        l << Wanted { s.path, s.name, s.id };
+        need += optimize::bytesFor (s.clip->info);
+    }
+    if (l.isEmpty()) return say (waiting > 0 ? tr ("The videos are still loading: try again in a moment") : tr ("Nothing to optimize here: it is done already, or there is no video"), waiting > 0);
+    const QString why = backwards ? tr ("Reverse only plays on a copy optimized for live.") + " " : QString();
+    if (folder.isEmpty())                             // les copies vont dans le projet : il lui faut un dossier
+    {
+        if (! ask (why + tr ("The optimized copies go in the project's folder: save the project first?"), tr ("Save…")) || ! saveProjectAs()) return;
+    }
+    const qint64 room = QStorageInfo (folder).bytesAvailable();
+    if (room < need + 1'000'000'000) return say (tr ("Not enough room on the project's disk: about %1 needed, %2 left").arg (gigabytes (need + 1'000'000'000), gigabytes (room)), true);
+    const QString what = l.size() == 1 ? tr ("Make a copy of “%1” optimized for live?").arg (l.front().name) : tr ("Make copies of %1 videos optimized for live?").arg (l.size());
+    if (! ask (why + what + "\n\n" + tr ("About %1 in “%2” (%3 free). The original videos are not touched. You can go on working; it waits while the output is on.")
+                  .arg (gigabytes (need), QFileInfo (folder).fileName(), gigabytes (room)), tr ("Optimize"))) return;
+    if (output.isOpen() || output.isWaiting()) return;
+    if (backwards) for (const Wanted& o : l) if (const int i = bank.find (o.id); i >= 0) bank.setReverse (i, true);
+    const bool first = optimizing == nullptr;
+    if (first) optimizing = std::make_unique<Optimizing>();
+    QStringList taken;
+    for (const auto& o : optimizing->list) taken << o.to;
+    for (const Wanted& o : l)
+    {
+        optimizing->list.push_back ({ o.path, o.name, project::copyFor (folder, o.path, taken) });
+        taken << optimizing->list.back().to;
+    }
+    if (first) nextVideo();
+}
+void VjWindow::nextVideo()
+{
+    Optimizing& o = *optimizing;
+    if (o.now >= o.list.size() || o.cancelled)
+    {
+        const int made = o.made;
+        const bool cancelled = o.cancelled;
+        const QStringList wrong = o.wrong;
+        jobTimer->stop();
+        optimizing.reset();
+        for (int i = 0; i < Bank::kSlots; ++i)         // Reverse demande, mais la copie n'a pas ete faite
+            if (const Slot& s = bank.at (i); s.reverse && s.optimized.isEmpty() && s.clip && ! s.clip->reversible()) bank.setReverse (i, false);
+        for (QWidget* w : std::initializer_list<QWidget*> { jobText, jobBar, jobCancel }) w->hide();
+        if (! wrong.isEmpty()) say (tr ("Not optimized: %1").arg (wrong.join (", ")), true);
+        else if (cancelled) say (made == 0 ? tr ("Stopped, nothing was left behind") : tr ("Stopped. %1 optimized already.").arg (made));
+        else say (made == 1 ? tr ("Optimized for live: it plays from the next launch of the clip") : tr ("%1 videos optimized for live: they play from the next launch of the clip").arg (made));
+        return;
+    }
+    o.finished = false;
+    o.job = std::make_unique<optimize::Job>();
+    o.job->from = o.list[o.now].path;
+    o.job->to = o.list[o.now].to;
+    o.thread = std::thread ([&o] { o.job->run(); o.finished = true; });
+    for (QWidget* w : std::initializer_list<QWidget*> { jobText, jobBar, jobCancel }) w->show();
+    followVideo();
+    jobTimer->start();
+}
+void VjWindow::followVideo()
+{
+    if (optimizing == nullptr) return;
+    Optimizing& o = *optimizing;
+    const Optimizing::One one = o.list[o.now];
+    const bool wait = output.isOpen() || output.isWaiting();        // le concert d'abord
+    o.job->paused = wait;
+    const QString text = wait ? tr ("Optimizing waits: the output is on") : tr ("Optimizing “%1” (%2 of %3)").arg (jobText->fontMetrics().elidedText (one.name, Qt::ElideRight, 180)).arg (o.now + 1).arg (o.list.size());
+    if (jobText->text() != text) jobText->setText (text);
+    jobBar->setValue ((int) (1000 * o.job->done));
+    if (! o.finished) return;
+    o.thread.join();
+    if (const QString error = o.job->error; error.isEmpty())
+    {
+        const bool clean = ! isUnsaved();
+        if (bank.setOptimized (one.path, one.to) == 0) QFile::remove (one.to);       // le clip a ete enleve entre-temps
+        else
+        {
+            ++o.made;
+            if (clean && project::save (folder, state(), false).isEmpty()) saved = state();         // rien d'autre n'attendait
+            showTitle();
+        }
+    }
+    else
+    {
+        if (error != "stopped") o.wrong << tr ("%1 (%2)").arg (one.name, error);
+    }
+    ++o.now;
+    nextVideo();
+}
+void VjWindow::cancelOptimizing()
+{
+    if (optimizing == nullptr) return;
+    optimizing->cancelled = true;
+    optimizing->job->stop = true;
+}
+void VjWindow::useOriginal (int i)
+{
+    if (bank.at (i).optimized.isEmpty()) return;
+    bank.setReverse (i, false);
+    bank.setOptimized (bank.at (i).path, {});
+    say (tr ("The original plays from the next launch. The copy stays in the project: File, Clean up optimized copies."));
+}
+void VjWindow::cleanCopies()
+{
+    if (folder.isEmpty()) return say (tr ("This project is not saved yet: it has no optimized copy"));
+    if (optimizing != nullptr || copying != nullptr) return say (tr ("Videos are being optimized or copied: wait, or cancel"), true);
+    const QStringList l = project::unusedCopies (folder, state());
+    if (l.isEmpty()) return say (tr ("No optimized copy to clean up in this project"));
+    qint64 all = 0;
+    for (const QString& f : l) all += QFileInfo (f).size();
+    if (! ask (tr ("Put %1 optimized copies (%2) in the Trash? No clip of this project uses them. A project saved from this one under another name may: its original videos would play instead.")
+                  .arg (l.size()).arg (gigabytes (all)), tr ("Put in the Trash"))) return;
+    int gone = 0;
+    for (const QString& f : l) gone += QFile::moveToTrash (f);
+    if (gone < l.size()) say (tr ("%1 of %2 could not be put in the Trash").arg (l.size() - gone).arg (l.size()), true);
+    else say (tr ("%1 freed once the Trash is emptied").arg (gigabytes (all)));
+}
+void VjWindow::sendOptions()
+{
+    const Slot& s = bank.at (selected);
+    if (pads->playing[0] != selected && pads->playing[1] != selected) return;
+    for (const QString& f : { s.path, s.optimized }) if (! f.isEmpty()) engine.setClipOptions (f, s.loop, s.speed / 100.0, s.reverse);     // la couche joue peut-etre encore l'original
+}
+void VjWindow::setReverse (bool on)
+{
+    const Slot& s = bank.at (selected);
+    if (! s.clip || Bank::isStill (s)) return showClip();
+    if (s.clip->reversible() || ! on) { bank.setReverse (selected, on); return sendOptions(); }
+    reverse->setChecked (false);
+    if (output.isOpen() || output.isWaiting()) return say (tr ("Reverse needs a copy optimized for live: turn the output off to make it"), true);
+    optimize ({ selected }, true);
+    showClip();
 }
 void VjWindow::remember (const QString& f)
 {
@@ -1108,13 +1312,15 @@ void VjWindow::showClip()
         const auto& i = s.clip->info;
         const bool still = s.clip->complete && s.clip->first.size() == 1;
         info = tr ("%1 × %2").arg (i.width).arg (i.height) + (still ? tr (", picture") : tr (", %1 fps, %2").arg (qRound (i.fps * 100) / 100.0).arg (clock (i.length)))
-             + "\n" + i.codec + (i.hardware ? tr (", by the chip") : QString());
+             + "\n" + i.codec + (s.fast ? tr (", optimized for live") : ! s.optimized.isEmpty() ? tr (", the optimized copy is missing") : i.hardware ? tr (", by the chip") : QString());
     }
     else if (there) info = s.state == Slot::Loading || s.state == Slot::Resting ? tr ("Loading…") : s.error;
     else info = tr ("Drop a video on it, or right-click it");
     selInfo->setText (info);
     for (QWidget* w : std::initializer_list<QWidget*> { loop, once, speed }) w->setEnabled (there);
     (s.loop ? loop : once)->setChecked (true);
+    reverse->setEnabled (s.clip && ! Bank::isStill (s));
+    reverse->setChecked (s.reverse && s.clip && s.clip->reversible());
     const QSignalBlocker quiet (speed);
     speed->setValue (s.speed);
     speedText->setText (QString ("%1%").arg (s.speed));
@@ -1152,6 +1358,8 @@ void VjWindow::changeEvent (QEvent* e)
 void VjWindow::closeEvent (QCloseEvent* e)
 {
     if (output.isOpen() && ! ask (tr ("The output is on: the screen will go dark. Quit?"), tr ("Quit"))) { e->ignore(); return; }
+    if (optimizing != nullptr && ! ask (tr ("Videos are being optimized. Stop and quit? The finished ones are kept."), tr ("Quit"))) { e->ignore(); return; }
+    optimizing.reset();
     QSettings().setValue ("window", saveGeometry());
     if (copying != nullptr) { copying->work.stop = true; copying.reset(); }
     writeSession();                                   // rien n'est perdu : pas de question

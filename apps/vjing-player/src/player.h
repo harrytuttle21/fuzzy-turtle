@@ -18,6 +18,8 @@ struct Clip
     Info info;
     QSize largest;
     std::vector<FramePtr> first;                      // les premieres images
+    std::vector<FramePtr> last;                       // les dernieres, en partant de la fin : pour partir a l'envers (clip optimise seulement)
+    bool reversible() const { return ! last.empty(); }
     bool complete = false;                            // tout le clip tient dans « first » (image fixe, clip tres court)
 };
 using ClipPtr = std::shared_ptr<const Clip>;
@@ -27,11 +29,12 @@ ClipPtr prepare (const QString& path, QSize largest, QString& error, const std::
 class Player
 {
 public:
-    Player (ClipPtr clip, bool loop, double speed);
+    Player (ClipPtr clip, bool loop, double speed, bool reverse = false);
     ~Player();                                        // attend son fil : jamais depuis le fil de l'image (voir Engine)
     FramePtr advance (double seconds);                // le temps passe ; rend l'image a montrer
     void setLoop (bool on);
     void setSpeed (double s) { speed = s; }
+    void setReverse (bool on);                        // repart de l'image qu'on voit ; sans effet si le clip n'est pas optimise
     void askStop();                                   // sans attendre
     bool stopped() const { return done; }
     bool late() const { return behind; }              // le fichier n'arrive pas assez vite
@@ -39,8 +42,11 @@ public:
     ClipPtr clip() const { return source; }
 private:
     void run();
-    struct Item { FramePtr frame; double time; };     // heure sans retour a zero : les boucles se suivent
+    void runDirect();                                 // clip optimise : image par image, dans les deux sens
+    struct Item { FramePtr frame; double time; int number = 0; };     // heure sans retour a zero : les boucles se suivent
     ClipPtr source;
+    std::atomic<bool> back { false };
+    int turns = 0;                                    // demi-tours : une image lue avant est jetee
     std::atomic<bool> loop, stop { false }, done { false }, behind { false }, broken { false };
     std::atomic<double> speed;
     std::mutex lock;

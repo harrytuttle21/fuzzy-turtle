@@ -67,6 +67,7 @@ QString load (const QString& folder, QJsonObject& state)
             if (m["path"].toString().isEmpty()) continue;
             one["path"] = QDir::cleanPath (QDir (folder).absoluteFilePath (m["path"].toString()));
             one["size"] = m["size"];
+            if (const QString copy = m["optimized"].toString(); ! copy.isEmpty()) one["optimized"] = QDir::cleanPath (QDir (folder).absoluteFilePath (copy));
             list.append (one);
         }
         bank["slots"] = list;
@@ -78,6 +79,13 @@ QString load (const QString& folder, QJsonObject& state)
     return {};
 }
 
+// Relatif au projet si le fichier est dedans
+static std::pair<QString, bool> placed (const QString& folder, const QString& path)
+{
+    const QString inside = QDir (folder).relativeFilePath (path);
+    const bool ours = ! inside.startsWith ("..") && ! QDir::isAbsolutePath (inside);
+    return { ours ? inside : path, ours };
+}
 QString save (const QString& folder, const QJsonObject& state, bool fresh)
 {
     if (! QDir().mkpath (folder)) return say ("cannot create the folder");
@@ -96,13 +104,15 @@ QString save (const QString& folder, const QJsonObject& state, bool fresh)
             QJsonObject one = v.toObject();
             const QString path = one.take ("path").toString();
             const double size = one.take ("size").toDouble();
+            const QString copy = one.take ("optimized").toString();
             QString& id = ids[path];
             if (id.isEmpty())
             {
                 id = "vj" + QString::number (ids.size());
-                const QString inside = QDir (folder).relativeFilePath (path);
-                const bool ours = ! inside.startsWith ("..") && ! QDir::isAbsolutePath (inside);
-                media.append (QJsonObject { { "id", id }, { "kind", Bank::isPicture (path) ? "image" : "video" }, { "path", ours ? inside : path }, { "embedded", ours }, { "size", size } });
+                const auto [stored, ours] = placed (folder, path);
+                QJsonObject m { { "id", id }, { "kind", Bank::isPicture (path) ? "image" : "video" }, { "path", stored }, { "embedded", ours }, { "size", size } };
+                if (! copy.isEmpty()) m["optimized"] = placed (folder, copy).first;
+                media.append (m);
             }
             one["media"] = id;
             list.append (one);
@@ -141,7 +151,31 @@ QStringList filesOf (const QJsonObject& state)
     QStringList l;
     for (const QJsonValue b : state["banks"].toArray())
         for (const QJsonValue v : b["slots"].toArray())
-            if (const QString p = v["path"].toString(); ! l.contains (p)) l << p;
+            for (const char* k : { "path", "optimized" })
+                if (const QString p = v[k].toString(); ! p.isEmpty() && ! l.contains (p)) l << p;
+    return l;
+}
+QStringList copiesOf (const QJsonObject& state)
+{
+    QStringList l;
+    for (const QJsonValue b : state["banks"].toArray())
+        for (const QJsonValue v : b["slots"].toArray())
+            if (const QString p = v["optimized"].toString(); ! p.isEmpty() && ! l.contains (p)) l << p;
+    return l;
+}
+QString copyFor (const QString& folder, const QString& video, const QStringList& taken)
+{
+    for (int k = 1; ; ++k)
+        if (const QString f = folder + "/optimized/" + QFileInfo (video).completeBaseName() + (k > 1 ? " " + QString::number (k) : QString()) + ".mov"; ! QFile::exists (f) && ! taken.contains (f))
+            return f;
+}
+QStringList unusedCopies (const QString& folder, const QJsonObject& state)
+{
+    QStringList used = copiesOf (state), l;
+    QJsonObject onDisk;
+    if (! load (folder, onDisk).isEmpty()) return {}; // projet illisible : ne rien effacer
+    used += copiesOf (onDisk);
+    for (const QFileInfo& f : QDir (folder + "/optimized").entryInfoList ({ "*.mov", "*.mov.part" }, QDir::Files)) if (! used.contains (f.absoluteFilePath())) l << f.absoluteFilePath();
     return l;
 }
 
@@ -165,7 +199,7 @@ void Copy::run()
     {
         const QFileInfo i (f);
         if (! i.isFile() || ! QDir (folder).relativeFilePath (f).startsWith ("..")) continue;     // absent, ou deja dans le projet
-        const QString dir = folder + (Bank::isPicture (f) ? "/media/images" : "/media/video");
+        const QString dir = folder + (optimized.contains (f) ? "/optimized" : Bank::isPicture (f) ? "/media/images" : "/media/video");
         QString target;
         bool there = false;
         for (int k = 1; ; ++k)                        // deux videos du meme nom : « NOM 2 »
@@ -179,7 +213,7 @@ void Copy::run()
         if (there) moved[f] = target;
         else { need += i.size(); total += i.size(); }
     }
-    if (! QDir().mkpath (folder + "/media/video") || ! QDir().mkpath (folder + "/media/images")) return giveUp (say ("cannot create the folder"));
+    if (! QDir().mkpath (folder + "/media/video") || ! QDir().mkpath (folder + "/media/images") || (! optimized.isEmpty() && ! QDir().mkpath (folder + "/optimized"))) return giveUp (say ("cannot create the folder"));
     if (const QStorageInfo disk (folder); disk.isValid() && disk.bytesAvailable() < need + (200 << 20))
         return giveUp (say ("not enough room on the disk: %1 GB needed").arg (double (need) / 1e9, 0, 'f', 1));
     for (const QString& f : from)

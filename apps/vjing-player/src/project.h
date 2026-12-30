@@ -20,7 +20,7 @@ QStringList nearby (const QString& folder);           // ou chercher un fichier 
 // Copie les videos dans le dossier. A lancer a part ; rien ne reste d'une copie arretee
 struct Copy
 {
-    QStringList from;
+    QStringList from, optimized;                      // optimized : celles de « from » qui sont des copies HAP
     QString folder;
     std::atomic<qint64> done { 0 };
     std::atomic<bool> stop { false };
@@ -29,7 +29,10 @@ struct Copy
     QString error;
     void run();
 };
-QStringList filesOf (const QJsonObject& state);       // sans doublon
+QStringList filesOf (const QJsonObject& state);       // sans doublon ; les copies HAP aussi
+QStringList copiesOf (const QJsonObject& state);      // les copies HAP seulement
+QString copyFor (const QString& folder, const QString& video, const QStringList& taken);      // un nom libre dans « optimized »
+QStringList unusedCopies (const QString& folder, const QJsonObject& state);     // ni dans l'etat, ni dans le projet enregistre
 
 // La session : tout est garde a chaque geste, enregistre ou non. Un plantage ne perd rien
 QString sessionFile();

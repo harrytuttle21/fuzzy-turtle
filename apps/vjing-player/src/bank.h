@@ -17,6 +17,9 @@ struct Slot
     QString path, name, error;
     bool loop = true;
     int speed = 100;                                  // en pour cent
+    bool reverse = false;                             // a l'envers : ne joue que sur la copie HAP
+    QString optimized;                                // la copie HAP (« Optimize for live »), ou rien
+    bool fast = false;                                // c'est elle qui joue ; faux si elle a disparu : l'original prend la suite
     video::ClipPtr clip;
     QImage picture;
     int id = 0;                                       // le meme partout ou va ce clip ; un autre fichier, un autre numero
@@ -50,13 +53,16 @@ public:
     const Slot& at (int b, int i) const { return sheets[(size_t) b].slots_[(size_t) i]; }
     int find (int id) const;                          // sa place dans la banque affichee, ou -1
     void put (int i, const QString& path, bool loop = true, int speed = 100) { put (now, i, path, loop, speed); }
-    void put (int b, int i, const QString& path, bool loop, int speed);
+    void put (int b, int i, const QString& path, bool loop, int speed, bool reverse = false, const QString& optimized = {});
     int add (const QStringList& files, int from = 0); // dans les places vides, a partir de « from » ; rend le nombre ranges
     void clear (int i);
     void swap (int a, int b);
     bool copyTo (int i, int b);                       // dans la premiere place vide de l'autre banque
     void setLoop (int i, bool on);
     void setSpeed (int i, int percent);
+    void setReverse (int i, bool on);
+    int setOptimized (const QString& path, const QString& copy);          // partout ou est cette video ; rend le nombre de places
+    static bool isStill (const Slot& s) { return s.clip && s.clip->complete && s.clip->first.size() == 1; }
 
     void setLargest (QSize s);                        // relit les clips si la taille change
     void setSearch (const QStringList& folders) { search = folders; }     // ou chercher un fichier qui a bouge

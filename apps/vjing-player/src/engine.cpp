@@ -64,6 +64,8 @@ struct Engine::Gpu
     std::unique_ptr<QRhiSwapChain> chain;
     QSize size;
     QRhiReadbackResult reads[3];
+    bool noCompressed = false;
+    int directs = 0;
     int waiting = 0;                                               // lectures pas encore revenues
     std::function<void (const QImage&, const QImage&, const QImage&)> ready;
 
@@ -148,15 +150,20 @@ struct Engine::Gpu
     }
 
     // Envoie une nouvelle image a la carte (rien si elle y est deja)
-    void upload (Source& s, const FramePtr& f, QRhiResourceUpdateBatch* u)
+    void upload (Source& s, const FramePtr& given, QRhiResourceUpdateBatch* u)
     {
-        if (f == s.shown) return;
-        s.shown = f;
-        if (f == nullptr) return;
+        if (given == s.shown) return;
+        s.shown = given;
+        if (given == nullptr) return;
+        // HAP : tel quel. Sinon (Raspberry Pi) le processeur le deplie
+        const bool plain = given->kind == Frame::Bc1 && (noCompressed || ! rhi->isTextureFormatSupported (QRhiTexture::BC1));
+        const FramePtr f = plain ? video::unpacked (*given) : given;
+        directs += f->kind == Frame::Bc1;
         const QSize whole (f->width, f->height), half ((f->width + 1) / 2, (f->height + 1) / 2);
         const QRhiTexture::Format one = rhi->isTextureFormatSupported (QRhiTexture::R8) ? QRhiTexture::R8 : QRhiTexture::RED_OR_ALPHA8;
-        const QRhiTexture::Format formats[3][3] { { QRhiTexture::RGBA8, QRhiTexture::UnknownFormat, QRhiTexture::UnknownFormat },
-                                                  { one, QRhiTexture::RG8, QRhiTexture::UnknownFormat }, { one, one, one } };
+        const QRhiTexture::Format formats[4][3] { { QRhiTexture::RGBA8, QRhiTexture::UnknownFormat, QRhiTexture::UnknownFormat },
+                                                  { one, QRhiTexture::RG8, QRhiTexture::UnknownFormat }, { one, one, one },
+                                                  { QRhiTexture::BC1, QRhiTexture::UnknownFormat, QRhiTexture::UnknownFormat } };
         bool changed = false;
         for (int i = 0; i < 3; ++i)
         {
@@ -172,7 +179,7 @@ struct Engine::Gpu
                 changed = true;
             }
             QRhiTextureSubresourceUploadDescription d (f->plane[i]);
-            d.setDataStride (quint32 (f->plane[i].size() / z.height()));
+            if (format != QRhiTexture::BC1) d.setDataStride (quint32 (f->plane[i].size() / z.height()));
             u->uploadTexture (t.get(), QRhiTextureUploadEntry (0, 0, d));
         }
         if (changed) bind (s.draw, s.plane[0].get(), s.plane[1].get(), s.plane[2].get());
@@ -217,7 +224,7 @@ struct Engine::Gpu
         {
             upload (s, f, u);
             if (f == nullptr) return;
-            Uniforms v { { 1, 1, up(), 0 }, { float (f->kind), f->bt601 ? 1.f : 0.f, f->fullRange ? 1.f : 0.f, float (f->quarter) }, {} };
+            Uniforms v { { 1, 1, up(), 0 }, { f->kind == Frame::Bc1 ? 0.f : float (f->kind), f->bt601 ? 1.f : 0.f, f->fullRange ? 1.f : 0.f, float (f->quarter) }, {} };
             fit (v, f->aspect(), room);
             set (s.draw, v);
         };
@@ -409,20 +416,20 @@ void Engine::detach()
     post ([this] { if (gpu != nullptr && gpu->chain != nullptr) gpu->closeScreen(); });
 }
 
-void Engine::play (int l, const video::ClipPtr& clip, bool loop, double speed)
+void Engine::play (int l, const video::ClipPtr& clip, bool loop, double speed, bool reverse)
 {
     if (l < 0 || l > 1 || clip == nullptr) return;
-    auto next = std::make_shared<video::Player> (clip, loop, speed);
+    auto next = std::make_shared<video::Player> (clip, loop, speed, reverse);
     std::vector<std::shared_ptr<video::Player>> finished;           // detruits ici, hors du verrou
     const std::lock_guard g (lock);
     if (layer[l]) { layer[l]->askStop(); old.push_back (std::move (layer[l])); }
     layer[l] = std::move (next);
     std::erase_if (old, [&] (auto& p) { if (! p->stopped()) return false; finished.push_back (std::move (p)); return true; });
 }
-void Engine::setClipOptions (const QString& path, bool loop, double speed)
+void Engine::setClipOptions (const QString& path, bool loop, double speed, bool reverse)
 {
     const std::lock_guard g (lock);
-    for (auto& l : layer) if (l && l->clip()->path == path) { l->setLoop (loop); l->setSpeed (speed); }
+    for (auto& l : layer) if (l && l->clip()->path == path) { l->setLoop (loop); l->setSpeed (speed); l->setReverse (reverse); }
 }
 void Engine::setEffect (int l, Effect e, EffectState s)
 {
@@ -522,6 +529,8 @@ void Engine::run()
         last = t;
 
         for (int i = 0; i < 2; ++i) if (playing[i]) o.frame[i] = playing[i]->advance (passed);
+        gpu->noCompressed = noCompressedForTest;
+        direct = gpu->directs;
         o.fade = std::clamp (fade.load(), 0.0, 1.0);
         o.blend = blend;
         o.panic = panic;                                            // Panic et la mire cachent aussi le strobe

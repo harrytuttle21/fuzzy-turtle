@@ -28,8 +28,8 @@ public:
     void start (Power p);
     void stop();
 
-    void play (int layer, const video::ClipPtr& clip, bool loop, double speed);   // 0 = A, 1 = B ; part tout de suite
-    void setClipOptions (const QString& path, bool loop, double speed);          // pour les couches qui le jouent
+    void play (int layer, const video::ClipPtr& clip, bool loop, double speed, bool reverse = false);   // 0 = A, 1 = B ; part tout de suite
+    void setClipOptions (const QString& path, bool loop, double speed, bool reverse);          // pour les couches qui le jouent
     bool hasClip (int layer) const;
     void setFade (double x) { fade = x; }                          // 0 = A, 1 = B
     void setPanic (bool on) { panic = on; }
@@ -59,6 +59,8 @@ public:
     std::atomic<bool> refuseForTest { false };                     // tests : comme un Mac sans surface libre
 
     QString backend() const { return backendName; }
+    int compressedUploads() const { return direct; }              // images HAP donnees telles quelles a la carte graphique (tests)
+    std::atomic<bool> noCompressedForTest { false };               // tests : comme une carte graphique qui ne lit pas le HAP
 signals:
     void previews (const QImage& a, const QImage& b, const QImage& out);
     void measured (double fps, bool lateA, bool lateB, bool failedA, bool failedB);
@@ -75,7 +77,7 @@ private:
     std::vector<std::function<void()>> jobs;
     std::atomic<double> fade { 0 };
     std::atomic<bool> panic { false }, pattern { false }, quit { false }, onScreen { false }, running { false }, visible { false };
-    std::atomic<int> refusals { 0 }, onScreenFrames { 0 }, screenWidth { 0 }, screenHeight { 0 };
+    std::atomic<int> direct { 0 }, refusals { 0 }, onScreenFrames { 0 }, screenWidth { 0 }, screenHeight { 0 };
     std::atomic<Power> power { Share };
     std::atomic<Blend> blend { Mix };
     std::atomic<bool> strobe { false };
