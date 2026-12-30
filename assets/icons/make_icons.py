@@ -77,6 +77,7 @@ def put_in_apps(out):
     save('vjing', 'vjing-player/resources/vjing.icns', *mac)
     save('vjing', 'vjing-player/resources/icons/vjing.png', 256)
     icon('vjing', 128, True).save(os.path.join(root, 'vjing-player/resources/icons/vjing_small.png'), optimize=True)
+    Image.open(f'{out}/vjing_small.png').convert('RGBA').resize((256, 256), Image.LANCZOS).save(os.path.join(root, 'hub/resources/icons/vjing.png'), optimize=True)
     a = 'fuzzy-commander/fuzzycommander/assets/'
     icon('commander', 1024).save(os.path.join(root, a + 'icon_source.png'), optimize=True)
     icon('commander', 1024, True).resize((256, 256), Image.LANCZOS).save(os.path.join(root, a + 'icon_source_small.png'), optimize=True)

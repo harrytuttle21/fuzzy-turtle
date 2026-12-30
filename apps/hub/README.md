@@ -4,7 +4,7 @@ The dashboard of the suite: opens the Fuzzy apps and the recent DAW Pulses proje
 
 *Le tableau de bord de la suite : il ouvre les applis Fuzzy et les projets récents de DAW Pulses, et montre la charge de l'ordinateur. Sans lui, toutes les applis marchent quand même.*
 
-**Status / État:** 0.2.1 (C++ / Qt 6, macOS and Linux).
+**Status / État:** 0.2.2 (C++ / Qt 6, macOS and Linux).
 
 ## Build / Compiler
 
@@ -13,9 +13,9 @@ The dashboard of the suite: opens the Fuzzy apps and the recent DAW Pulses proje
 
 Needs Qt 6 (`qtbase`), like DAW Pulses. / *Il faut Qt 6 (`qtbase`), comme pour DAW Pulses.*
 
-Ready-made app for Apple Silicon, nothing to install: GitHub > Actions > **Mac app (Apple Silicon)** > Run workflow (it makes DAW Pulses, the Hub and the Quick Audio Editor).
+Ready-made app for Apple Silicon, nothing to install: GitHub > Actions > **Mac app (Apple Silicon)** > Run workflow (it makes DAW Pulses, the Hub, the Quick Audio Editor and the VJing Player).
 
-*Appli prête à l'emploi pour Apple Silicon, rien à installer : GitHub > Actions > **Mac app (Apple Silicon)** > Run workflow (DAW Pulses, le Hub et le Quick Audio Editor).*
+*Appli prête à l'emploi pour Apple Silicon, rien à installer : GitHub > Actions > **Mac app (Apple Silicon)** > Run workflow (DAW Pulses, le Hub, le Quick Audio Editor et le VJing Player).*
 
 ## Tests
 

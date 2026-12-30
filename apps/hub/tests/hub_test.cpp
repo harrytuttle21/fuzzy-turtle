@@ -66,7 +66,10 @@ int main (int argc, char** argv)
     wait (100);
     const auto card = [&] (const char* id) { for (auto* c : w.cards) if (QString (c->app.id) == id) return c; return w.cards[0]; };
     auto *daw = card ("daw"), *converter = card ("converter"), *commander = card ("commander"), *deck = card ("deck"), *editor = card ("audio");
-    check (w.cards.size() == 5 && editor->state == AppCard::Missing && ! hub::comingApps().contains ("Quick Audio Editor"), "AE1 : le Quick Audio Editor a sa carte, plus dans « Not ready yet »");
+    check (w.cards.size() == 6 && editor->state == AppCard::Missing && ! hub::comingApps().contains ("Quick Audio Editor"), "AE1 : le Quick Audio Editor a sa carte, plus dans « Not ready yet »");
+
+    auto* vjing = card ("vjing");
+    check (vjing->app.id == QString ("vjing") && vjing->state == AppCard::Missing && ! QPixmap (":/icons/vjing.png").isNull() && hub::comingApps() == QStringList { "Quick Video Editor" }, "VJ1c : le VJing Player a sa carte et son icone, plus dans « Not ready yet »");
 
     section ("1. Les applis");
     check (daw->state == AppCard::Installed && converter->state == AppCard::Installed && deck->state == AppCard::Installed && commander->state == AppCard::Missing, "trois trouvees dans le dossier Applications, une introuvable");

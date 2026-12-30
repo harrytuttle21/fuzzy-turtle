@@ -30,6 +30,7 @@ const std::vector<App>& apps()
     static const std::vector<App> list {
         { "daw", "DAW Pulses", "Make music with patterns and pads", { "Fuzzy DAW Pulses" } },
         { "audio", "Quick Audio Editor", "Cut, fade and export a sound, fast", { "Fuzzy Quick Audio Editor" } },
+        { "vjing", "VJing Player", "Mix videos live on a second screen", { "Fuzzy VJing Player" } },
         { "converter", "Audio Converter", "Convert audio files to 22 formats", { "Fuzzy Audio Converter", "fuzzy-audio-converter" } },
         { "commander", "Commander", "Your files, in two panels", { "Fuzzy Commander", "FuzzyCommander", "fuzzycommander" } },
         { "deck", "Deck Connect", "SSH, SFTP and remote screens", { "Fuzzy Deck Connect" } } };
@@ -37,7 +38,7 @@ const std::vector<App>& apps()
 }
 const QStringList& comingApps()
 {
-    static const QStringList list { "VJing Player", "Quick Video Editor" };
+    static const QStringList list { "Quick Video Editor" };
     return list;
 }
 
