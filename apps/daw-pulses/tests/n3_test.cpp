@@ -87,6 +87,50 @@ FT_TEST_MAIN ("n3_test", {
     v->grab().save ("n3_long.png");
     w->state.notes.chords[2] = "A A# C# D oud";
 
+    ft::section ("A- / A+, comme dans l'onglet Notes");
+    {
+        const auto px = [v] (double p) { return v->sized (p, true).pixelSize(); };
+        const int text = px (v->bodyPx), part = px (v->partsPx), amber = v->amber.height();
+        v->bigger->click();
+        v->bigger->click();
+        ft::wait (60);
+        ft::check (px (v->bodyPx) > text * 1.3 && px (v->partsPx) > part * 1.2, QString ("A+ deux fois : texte %1 -> %2, parties %3 -> %4").arg (text).arg (px (v->bodyPx)).arg (part).arg (px (v->partsPx)));
+        v->grab().save ("n3_grand.png");
+        const auto wheel = [v] (int notches)
+        {
+            const QPointF p (100, 300);
+            QWheelEvent e (p, v->mapToGlobal (p), {}, { 0, 120 * notches }, Qt::NoButton, Qt::ControlModifier, Qt::NoScrollPhase, false);
+            QApplication::sendEvent (v, &e);
+        };
+        const int at = v->placeOf (v->line());
+        wheel (-1);
+        wheel (-1);
+        ft::check (px (v->bodyPx) == text && px (v->partsPx) == part && v->placeOf (v->line()) == at, "Cmd + molette : retour a la taille normale, le texte n'a pas defile");
+        ft::check (std::abs (v->amber.height() - amber) < 1, "la phrase orange aussi");
+        for (int k = 0; k < 12; ++k)
+            v->bigger->click();
+        ft::check (! v->bigger->isEnabled() && v->smaller->isEnabled(), "au plus grand : A+ s'eteint");
+        for (const QSize s : { QSize (1280, 720), QSize (1068, 300), QSize (420, 700), QSize (300, 240) })
+        {
+            w->liveNotesDock->resize (s);
+            ft::wait (200);
+            bool in = v->smaller->geometry().left() >= 0;
+            for (const auto& p : v->parts)
+                in = in && p.text.right() <= v->width() + 1 && p.text.bottom() <= v->chords.bottom() + 1;
+            ft::check (in && v->body.height() > 20, QString ("au plus grand, %1 x %2 : parties %3, texte %4 points, %5 de haut").arg (v->width()).arg (v->height()).arg (px (v->partsPx)).arg (px (v->bodyPx)).arg (v->body.height()));
+            v->grab().save (QString ("n3_max_%1.png").arg (s.width()));
+        }
+        w->liveNotesDock->resize (1280, 720);
+        for (int k = 0; k < 12; ++k)
+            v->smaller->click();
+        ft::check (! v->smaller->isEnabled() && px (v->bodyPx) < text && px (v->partsPx) < part, "au plus petit : A- s'eteint");
+        v->grab().save ("n3_min.png");
+        LiveNotes again;
+        ft::check (again.zoomAt == 0, "la taille est gardee");
+        for (int k = 0; k < 3; ++k)
+            v->bigger->click();
+    }
+
     ft::section ("La vue Setlist : le meme bloc");
     {
         QTemporaryDir tmp;
@@ -100,6 +144,17 @@ FT_TEST_MAIN ("n3_test", {
         auto* n = w->setlistView->notes;
         ft::check (n->isVisible() && n->parts.size() == 5 && n->now.section == 1, "vue detachee : cinq lignes, Verse en blanc");
         w->setlistView->grab().save ("n3_setlist.png");
+        const double small = n->bodyPx;
+        w->setlistView->biggerButton->click();
+        w->setlistView->biggerButton->click();
+        ft::wait (60);
+        ft::check (n->bodyPx > small && v->zoomAt == 3 && n->zoomAt == 5, "A+ de la Setlist : sa taille a elle, Live Notes ne bouge pas");
+        w->setlistView->grab().save ("n3_setlist_grand.png");
+        w->setlistView->listButton->click();
+        w->setlistView->notesButton->click();
+        ft::check (! w->setlistView->biggerButton->isVisible(), "sans les notes : pas de A- / A+");
+        w->setlistView->listButton->click();
+        w->setlistView->notesButton->click();
         w->setlistDock->setFloating (false);
         w->showSetlist();
         w->setlistView->notesButton->click();

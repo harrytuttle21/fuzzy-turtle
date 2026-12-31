@@ -341,6 +341,8 @@ SetlistView::SetlistView (QWidget* parent) : QWidget (parent)
     };
     setButton = button ({}, "setlistMenu", tr ("Choose, create, rename or delete a setlist"));
     notesButton = button (tr ("Notes"), "setlistNotes", tr ("Show the notes of the title, as in Live Notes"));
+    smallerButton = button ("A-", "setlistSmaller", tr ("Smaller notes (or Cmd + mouse wheel)"));   // N3a
+    biggerButton = button ("A+", "setlistBigger", tr ("Bigger notes (or Cmd + mouse wheel)"));
     listButton = button (tr ("List"), "setlistList", tr ("Show all the titles"));
     editButton = button (tr ("Edit"), "setlistEdit", tr ("Put the titles in order, add or remove titles, check them before the concert"));
     prevButton = button (tr ("PREV"), "setlistPrev", tr ("Open the title before (only when the music is stopped)"));
@@ -391,7 +393,11 @@ SetlistView::SetlistView (QWidget* parent) : QWidget (parent)
         keep();
     });
     notes = new LiveNotes (this);
+    notes->setZoomKey ("setlist/zoom");              // sa taille a elle
     notes->setTextOnly (true);
+    notes->zoomed = [this] { paintButtons(); };
+    connect (smallerButton, &QPushButton::clicked, this, [this] { notes->changeZoom (-1); });
+    connect (biggerButton, &QPushButton::clicked, this, [this] { notes->changeZoom (1); });
     area = new QScrollArea (this);
     area->setFrameShape (QFrame::NoFrame);
     area->setWidgetResizable (true);
@@ -474,6 +480,15 @@ void SetlistView::place()
         put (b, { right, by, bw, bh });
         right -= 8 * u;
         b->setVisible (now.any && (b == editButton || ! edit));
+    }
+    right -= 8 * u;
+    for (auto* b : { biggerButton, smallerButton })
+    {
+        const double bw = wide (b, 40);
+        right -= bw;
+        put (b, { right, by, bw, bh });
+        right -= 8 * u;
+        b->setVisible (notesShown());
     }
     const QRectF body (0, topH, w, h - topH);
     const bool withNotes = notesShown(), withList = listShown();
@@ -560,6 +575,11 @@ void SetlistView::paintButtons()
     style (setButton, kButton, kInk, 14 * u);
     lit (notesButton, notesShown(), 14 * u);
     lit (listButton, listShown(), 14 * u);
+    for (const auto& [b, dir] : { std::pair { smallerButton, -1 }, std::pair { biggerButton, 1 } })
+    {
+        style (b, kButton, kInk, 14 * u);
+        b->setEnabled (notes->canZoom (dir));
+    }
     say (editButton, edit ? tr ("Done") : tr ("Edit"));
     lit (editButton, edit, 14 * u);
     style (prevButton, kButton, kInk, (compact() ? 16 : 20) * u);
@@ -598,7 +618,7 @@ void SetlistView::paintEvent (QPaintEvent*)
     };
     if (! now.message.isEmpty())
     {
-        const double x = setButton->geometry().right() + 14 * u, r = (edit ? editButton : notesButton)->geometry().left() - 14 * u;
+        const double x = setButton->geometry().right() + 14 * u, r = (edit ? editButton : notesShown() ? smallerButton : notesButton)->geometry().left() - 14 * u;
         text ({ x, top.top(), r - x, top.height() }, now.message, withPx (font(), std::max (12.0, 15 * u), true), kAmber, Qt::AlignCenter);
     }
     if (! now.any)

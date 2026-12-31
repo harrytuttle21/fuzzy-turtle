@@ -7,6 +7,7 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPushButton>
+#include <QSettings>
 #include <QTextLayout>
 
 #include <algorithm>
@@ -35,6 +36,11 @@ LiveNotes::LiveNotes (QWidget* parent) : QWidget (parent)
     next = button (">", "liveNext", tr ("Next line (wheel, or right arrow)"));
     autoButton = button (tr ("Auto"), "liveAuto", {});
     play = button (tr ("Play"), "livePlay", tr ("Play / pause (space bar)"));
+    smaller = button ("A-", "liveSmaller", tr ("Smaller text (or Cmd + mouse wheel)"));   // comme dans l'onglet Notes
+    bigger = button ("A+", "liveBigger", tr ("Bigger text (or Cmd + mouse wheel)"));
+    connect (smaller, &QPushButton::clicked, this, [this] { changeZoom (-1); });
+    connect (bigger, &QPushButton::clicked, this, [this] { changeZoom (1); });
+    setZoomKey (zoomKey);
     connect (back, &QPushButton::clicked, this, [this] { move (-1); });
     connect (next, &QPushButton::clicked, this, [this] { move (1); });
     connect (autoButton, &QPushButton::clicked, this, [this] { toggleAuto(); });
@@ -46,6 +52,26 @@ LiveNotes::LiveNotes (QWidget* parent) : QWidget (parent)
         scroll = v.toDouble();
         update (body.toAlignedRect());
     });
+}
+
+void LiveNotes::setZoomKey (const QString& key)
+{
+    zoomKey = key;
+    zoomAt = std::clamp (QSettings().value (key, 3).toInt(), 0, (int) std::size (kZooms) - 1);
+}
+
+void LiveNotes::changeZoom (int dir)
+{
+    const int to = std::clamp (zoomAt + dir, 0, (int) std::size (kZooms) - 1);
+    if (to == zoomAt)
+        return;
+    zoomAt = to;
+    QSettings().setValue (zoomKey, to);
+    place();
+    scrollTo (false);
+    update();
+    if (zoomed)
+        zoomed();
 }
 
 int LiveNotes::wrapFlags (const QString& text, const QFont& f, double room)
@@ -67,7 +93,7 @@ double LiveNotes::unit() const
 void LiveNotes::setTextOnly (bool on)
 {
     textOnly = on;
-    for (auto* b : { back, next, autoButton, play })
+    for (auto* b : { back, next, autoButton, play, smaller, bigger })
         b->setVisible (! on);
     place();
     scrollTo (false);
@@ -200,6 +226,17 @@ bool LiveNotes::key (QKeyEvent* e)
 
 void LiveNotes::wheelEvent (QWheelEvent* e)
 {
+    if (e->modifiers() & Qt::ControlModifier)        // (Cmd sur Mac) ; l'elan du trackpad ne compte pas
+    {
+        wheelRest = 0;
+        if (e->phase() == Qt::ScrollMomentum)
+            zoomRest = 0;
+        else if (const int n = wheelSteps (e, zoomRest, 1, 60))
+            changeZoom (n > 0 ? 1 : -1);
+        e->accept();
+        return;
+    }
+    zoomRest = 0;
     if (const int n = wheelSteps (e, wheelRest, 1, 40))
         move (-n);
     e->accept();
@@ -262,12 +299,21 @@ void LiveNotes::placeParts (double top, double budget)
         chords.setHeight (deep + margin - top);
         return cut || chords.height() <= budget;
     };
-    const double least = std::max (18.0, 13 / u);    // lisible de loin : pas plus petit, sauf si rien d'autre ne tient
-    for (const int cols : { 1, 2 })
-        for (double px = std::max (30.0, least); px >= least; px -= 2)
+    const double z = zoom(), least = std::max (18.0, 13 / u) * std::min (1.0, z);   // lisible de loin : pas plus petit, sauf si rien d'autre ne tient
+    const auto best = [&] (int cols)                 // la plus grande taille qui tient (0 : aucune)
+    {
+        for (double px = std::max (30 * z, least); px >= least; px -= 1)
             if (attempt (cols, px, false, false))
-                return;
-    for (double px = std::max (26.0, least); px >= std::min (least, 14.0); px -= 2)
+                return px;
+        return 0.0;
+    };
+    const double one = best (1), two = z > 1 || one <= 0 ? best (2) : 0;
+    if (one > 0 || two > 0)                          // une colonne ; deux si les lettres y gagnent nettement (A+)
+    {
+        two > one * 1.15 ? attempt (2, two, false, false) : attempt (1, one, false, false);
+        return;
+    }
+    for (double px = std::max (26 * z, least); px >= std::min (least, 14.0); px -= 2)
         if (attempt (1, px, true, false))
             return;
     attempt (filled.size() > 2 && width() > 420 ? 2 : 1, std::min (least, 14.0), false, true);
@@ -286,7 +332,7 @@ void LiveNotes::place()
         double h = 0;
         for (amberPx = 34; ; amberPx -= 2)
         {
-            const QFont f = sized (amberPx, true);
+            const QFont f = sized (amberPx * zoom(), true);
             const QFontMetricsF fm (f);
             h = fm.boundingRect (QRectF (0, 0, room, 1e5), wrapFlags (now.important, f, room), now.important).height();
             if (h <= 2.2 * fm.lineSpacing() || amberPx <= 22)
@@ -298,14 +344,17 @@ void LiveNotes::place()
     const double footH = textOnly ? 0 : std::max (28.0, 72 * u);
     foot = QRectF (0, height() - footH, w, footH);
     const bool noText = std::all_of (now.lines.begin(), now.lines.end(), [] (const QString& l) { return l.trimmed().isEmpty(); });
-    placeParts (y, std::max (0.0, foot.top() - y) * (noText ? 1.0 : 0.48));   // N3 : la moitie de la place au plus, le reste au texte
+    placeParts (y, std::max (0.0, foot.top() - y) * (noText ? 1.0 : std::clamp (0.48 * zoom(), 0.48, 0.7)));   // N3 : la moitie de la place au plus, le reste au texte
     y = chords.bottom();
     body = QRectF (0, y, w, std::max (0.0, foot.top() - y));
     // Autre largeur : les lignes affichees changent ; la ligne choisie a la main garde sa place dans le texte
     const double kept = ! texts.empty() ? rows[(size_t) texts[(size_t) std::clamp (hand, 0, (int) texts.size() - 1)]].at : 0;
     rows.clear();
     texts.clear();
-    const QFont big = sized (42, true);
+    bodyPx = 42 * zoom();                            // agrandi : au moins une ligne entiere reste visible
+    if (zoom() > 1)
+        bodyPx = std::max (42.0, std::min (bodyPx, body.height() / u / 1.5));
+    const QFont big = sized (bodyPx, true);
     const QFontMetricsF fm (big);
     const double gap = 20 * u;
     total = gap;
@@ -346,7 +395,7 @@ void LiveNotes::place()
         ++hand;
     const double bh = std::max (22.0, 44 * u), top = foot.top() + (footH - bh) / 2, px = std::max (11.0, 19 * u);
     double right = w - pad;
-    for (auto [b, bw] : { std::pair { play, 96.0 }, std::pair { autoButton, 78.0 }, std::pair { next, 48.0 }, std::pair { back, 48.0 } })
+    for (auto [b, bw] : { std::pair { play, 96.0 }, std::pair { autoButton, 78.0 }, std::pair { next, 48.0 }, std::pair { back, 48.0 }, std::pair { bigger, 52.0 }, std::pair { smaller, 52.0 } })
     {
         const double wide = std::max (bw * u, b == play ? 52.0 : b == autoButton ? 44.0 : 24.0);
         right -= wide;
@@ -354,7 +403,7 @@ void LiveNotes::place()
         right -= std::max (5.0, 14 * u);
     }
     foot.setRight (right);                           // la place du texte « Next »
-    for (auto* b : { back, next, autoButton, play })
+    for (auto* b : { back, next, autoButton, play, smaller, bigger })
         b->setProperty ("px", (int) std::lround (px));
     refreshButtons();
 }
@@ -368,7 +417,9 @@ void LiveNotes::refreshButtons()
         if (b->styleSheet() != s)
             b->setStyleSheet (s);
     };
-    for (auto* b : { back, next, play })
+    smaller->setEnabled (canZoom (-1));
+    bigger->setEnabled (canZoom (1));
+    for (auto* b : { back, next, play, smaller, bigger })
         style (b, "#24242c", "#f0f0f5", "#44444f");
     // Orange plein : il suit ; contour orange : a la main jusqu'au bloc suivant ; gris : eteint, ou pas de duree connue
     const bool timed = now.part >= 0;
@@ -475,7 +526,7 @@ void LiveNotes::paintEvent (QPaintEvent* e)
     if (amber.height() > 0)
     {
         p.fillRect (amber, kAmber);
-        p.setFont (sized (amberPx, true));
+        p.setFont (sized (amberPx * zoom(), true));
         p.setPen (kAmberInk);
         p.drawText (amber.adjusted (pad, 11 * u, -pad, 0), wrapFlags (now.important, p.font(), amber.width() - 2 * pad), now.important);
     }
@@ -513,7 +564,7 @@ void LiveNotes::paintEvent (QPaintEvent* e)
     }
     else
     {
-        p.setFont (sized (42, true));
+        p.setFont (sized (bodyPx, true));
         const int at = line();
         for (int i = 0; i < (int) rows.size(); ++i)
         {

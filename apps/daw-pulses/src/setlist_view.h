@@ -114,7 +114,7 @@ public:
     TitleList* list = nullptr;
     HoldButton* nextButton = nullptr;
     QPushButton *setButton = nullptr, *notesButton = nullptr, *listButton = nullptr, *editButton = nullptr, *prevButton = nullptr, *playButton = nullptr,
-        *addButton = nullptr, *checkButton = nullptr, *newButton = nullptr;
+        *smallerButton = nullptr, *biggerButton = nullptr, *addButton = nullptr, *checkButton = nullptr, *newButton = nullptr;
     QPushButton *waitButton = nullptr, *autoButton = nullptr, *stopLoops = nullptr, *keepLoops = nullptr;
 
     QSize minimumSizeHint() const override { return { 360, 180 }; }

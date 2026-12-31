@@ -49,6 +49,12 @@ public:
     void setTextOnly (bool on);
     // N3 (choix 3a) : « Couplet 2 » -> 1 (Verse) ; -1 : aucun des cinq
     static int sectionOf (const QString& sceneName);
+    // N3a (31/12) : A- / A+ (ou Cmd + molette) : lettres du point important, des parties et du texte ; gardee par vue (cle de QSettings)
+    static constexpr double kZooms[] { 0.6, 0.75, 0.87, 1.0, 1.2, 1.45, 1.75, 2.1, 2.5 };
+    void setZoomKey (const QString& key);
+    void changeZoom (int dir);
+    bool canZoom (int dir) const { return zoomAt + dir >= 0 && zoomAt + dir < (int) std::size (kZooms); }
+    std::function<void()> zoomed;
     static QString sectionName (int i);
 
     QSize minimumSizeHint() const override { return { 200, 120 }; }
@@ -79,15 +85,19 @@ private:
     std::vector<int> texts;                          // celles qui ne sont pas vides (dans rows) : les vides ne prennent pas de temps
     Follow mode = Follow::Auto;
     int hand = 0;                                    // place choisie a la main, dans texts
+    int zoomAt = 3;                                  // rang dans kZooms (3 : 1.0)
+    QString zoomKey = "liveNotes/zoom";
+    double zoom() const { return kZooms[zoomAt]; }
+    double bodyPx = 42, zoomRest = 0;
     double amberPx = 34;                             // point important : plus petit s'il est long, jamais coupe
     // N3 (choix 1a) : bloc fixe entre le point important et le texte ; une ou deux colonnes, lettres plus petites si la place manque
     struct Part { int which; QRectF label, text; };
     std::vector<Part> parts;
-    double partsPx = 28;
+    double partsPx = 28;                             // (zoom compris)
     bool partsWrap = false;
     void placeParts (double top, double budget);
     double wheelRest = 0, total = 0, scroll = 0;
     QRectF head, bar, amber, chords, body, foot;
     QVariantAnimation slide;
-    QPushButton *back = nullptr, *next = nullptr, *autoButton = nullptr, *play = nullptr;
+    QPushButton *back = nullptr, *next = nullptr, *autoButton = nullptr, *play = nullptr, *smaller = nullptr, *bigger = nullptr;
 };
