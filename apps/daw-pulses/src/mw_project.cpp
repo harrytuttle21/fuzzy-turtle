@@ -868,6 +868,8 @@ void MainWindow::openStartProject()
         QString empties;                             // Drums 1a (E1c) : un groupe devient vide ou ne l'est plus
         for (int g = 0; g < kGroups; ++g)
             empties += groupEmpty (g) ? '1' : '0';
+        for (int g = 0; g < kGroups; ++g)            // 31/12 : ou part au MIDI OUT (le repere « MIDI »)
+            empties += engine->midiOutChannel (g) > 0 ? '1' : '0';
         if (empties != emptyGroupsKey)
         {
             emptyGroupsKey = empties;

@@ -33,15 +33,46 @@ public:
     using QPushButton::QPushButton;
     QSize minimumSizeHint() const override { return { 0, QPushButton::minimumSizeHint().height() }; }
 
+    // 31/12 : un petit repere a droite (« MIDI »), explique dans l'info-bulle ; le nom se coupe avant lui
+    void setBadge (const QString& text, const QString& tip, const QColor& color)
+    {
+        if (text == badge && tip == badgeTip && color == badgeColor)
+            return;
+        badge = text;
+        badgeTip = tip;
+        badgeColor = color;
+        update();
+    }
+    QString badgeText() const { return badge; }
+
 protected:
     void paintEvent (QPaintEvent*) override
     {
         ensurePolished();
         QStyleOptionButton o;
         initStyleOption (&o);
-        o.text = fontMetrics().elidedText (text(), Qt::ElideRight, width() - 16);
-        if (const QString tip = o.text == text() ? QString() : text(); tip != toolTip())
+        QFont small = font();
+        small.setPixelSize (10);
+        const int room = badge.isEmpty() ? 0 : QFontMetrics (small).horizontalAdvance (badge) + 8;
+        o.text = fontMetrics().elidedText (text(), Qt::ElideRight, width() - 16 - room);
+        QStringList tips;
+        if (o.text != text())
+            tips << text();
+        if (! badge.isEmpty())
+            tips << badgeTip;
+        if (const QString tip = tips.join ('\n'); tip != toolTip())
             setToolTip (tip);
-        QStylePainter (this).drawControl (QStyle::CE_PushButton, o);
+        QStylePainter p (this);
+        p.drawControl (QStyle::CE_PushButton, o);
+        if (room > 0)
+        {
+            p.setFont (small);
+            p.setPen (badgeColor);
+            p.drawText (rect().adjusted (0, 0, -8, 0), Qt::AlignRight | Qt::AlignVCenter, badge);
+        }
     }
+
+private:
+    QString badge, badgeTip;
+    QColor badgeColor;
 };

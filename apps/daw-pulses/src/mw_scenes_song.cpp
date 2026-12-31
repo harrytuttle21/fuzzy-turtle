@@ -2065,7 +2065,7 @@ QWidget* MainWindow::buildGroupColumn()
     head->addStretch();
     col->addLayout (head);
     // Une ligne par groupe : M, S, nom (clic = choisir ; clic droit = menu ; glisser = copier / deplacer)
-    struct Row { QPushButton *m, *s, *name; };
+    struct Row { QPushButton *m, *s; ElidedButton* name; };
     auto rows = std::make_shared<std::array<Row, kGroups>>();
     for (int g = 0; g < kGroups; ++g)
     {
@@ -2214,7 +2214,13 @@ QWidget* MainWindow::buildGroupColumn()
             const QColor c = state.groupAudible (g) ? groupColor (g) : QColor (90, 90, 98);
             const bool chosen = g == state.group;
             r.name->setText (groupTitle (state, g));
-            if (groupEmpty (g))                      // Drums 1a (E1c) : groupe vide : gris transparent
+            const bool empty = groupEmpty (g);
+            if (const int ch = engine->midiOutChannel (g); ch > 0)   // 31/12 (choix 1a) : ce groupe part au MIDI OUT
+                r.name->setBadge ("MIDI", tr ("This group plays an external instrument: MIDI channel %1 (Settings > MIDI, for all the projects)").arg (ch),
+                                  chosen && ! empty ? QColor (17, 17, 17) : QColor (190, 190, 200));
+            else
+                r.name->setBadge ({}, {}, {});
+            if (empty)                      // Drums 1a (E1c) : groupe vide : gris transparent
             {
                 r.name->setStyleSheet (QString ("QPushButton { text-align: left; padding: 0 6px; font-weight: bold; color: %1; background: %2; border: %3; }")
                                            .arg (chosen ? "#eee" : "rgba(150,150,160,0.5)", chosen ? "rgba(150,150,160,0.35)" : "transparent",

@@ -86,6 +86,11 @@ MainWindow::MainWindow (const Options& options, QWidget* parent) : QMainWindow (
     // --- traits parasites (macOS) : nettoyage au demarrage, F12 = diagnostic
     QTimer::singleShot (300, this, [this] { fixSeparators(); update(); });
     QTimer::singleShot (1500, this, [this] { fixSeparators(); update(); });
+    // 31/12 : trait noir et bout de cadre dans la colonne Groups, au demarrage, partis apres ~5 s : une ancienne image que
+    // macOS garde pendant que les panneaux prennent leur place. Les deux lignes au-dessus ne redessinent que la fenetre :
+    // ici, l'interieur des panneaux aussi, plusieurs fois (un gros projet s'ouvre plus lentement)
+    for (const int ms : { 200, 500, 900, 1500, 2200, 3000, 4000, 5500, 7500 })
+        QTimer::singleShot (ms, this, [this] { repaintDockSoon(); });
     // 08/12 : un panneau ancre qui change de taille (nom de groupe long, bord glisse...) : macOS
     // laisse parfois l'ancien trait du separateur a l'ecran ; on redessine tout le panneau
     // (les changements de taille arrivent deja par le filtre de l'application : voir eventFilter)
@@ -2221,6 +2226,19 @@ void MainWindow::refreshAll()
     refreshMaschine();
 }
 
+// Le texte d'un bouton du bloc Groups : lettre, M ou S, puis le nom ; 31/12 : « MIDI » si le groupe part au MIDI OUT
+QString MainWindow::groupButtonText (int g) const
+{
+    const QString& label = state.groupLabel[(size_t) g];
+    const bool midi = engine->midiOutChannel (g) > 0;
+    QString text = groupName (g) + (state.groupMute[(size_t) g] ? " M" : state.groupSolo[(size_t) g] ? " S" : "");
+    if (! label.isEmpty())
+        text += (midi ? " MIDI\n" : "\n") + label;
+    else if (midi)
+        text += "\nMIDI";
+    return text;
+}
+
 void MainWindow::refreshGroups()
 {
     // Les 8 boutons montrent la banque du groupe choisi (A-H ou A2-H2), dans leurs couleurs
@@ -2232,8 +2250,7 @@ void MainWindow::refreshGroups()
     {
         auto* b = groupButtons[(size_t) i];
         const int g = bank + i;
-        const QString tag = state.groupMute[(size_t) g] ? " M" : state.groupSolo[(size_t) g] ? " S" : "";
-        b->setText (state.groupLabel[(size_t) g].isEmpty() ? groupName (g) + tag : groupName (g) + tag + "\n" + state.groupLabel[(size_t) g]);
+        b->setText (groupButtonText (g));
         b->setChecked (g == state.group);
         const QColor c = state.groupAudible (g) ? groupColor (g) : QColor (90, 90, 98);   // muet : gris
         if (groupEmpty (g))                          // Drums 1a (E1c) : groupe vide : gris transparent
@@ -3475,8 +3492,7 @@ void MainWindow::refreshMuteSolo()
     for (int i = 0; i < 8; ++i)
     {
         const int g = bank + i;
-        const QString tag = state.groupMute[(size_t) g] ? " M" : state.groupSolo[(size_t) g] ? " S" : "";
-        groupButtons[(size_t) i]->setText (state.groupLabel[(size_t) g].isEmpty() ? groupName (g) + tag : groupName (g) + tag + "\n" + state.groupLabel[(size_t) g]);
+        groupButtons[(size_t) i]->setText (groupButtonText (g));
         const QColor c = state.groupAudible (g) ? groupColor (g) : QColor (90, 90, 98);
         const QString frame = groupChosen.contains (g) ? QString ("3px dashed #fc8c28") : QString ("2px solid %1").arg (css (c));
         if (groupEmpty (g))                          // Drums 1a (E1c) : groupe vide : gris transparent

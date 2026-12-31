@@ -695,8 +695,12 @@ void MainWindow::paintDrumsHalf (fc::Canvas& c, const QColor& acc, int half) con
 
 bool MainWindow::groupEmpty (int g) const
 {
+    // 31/12 : un groupe au MIDI OUT a hasInstrument partout (l'instrument externe joue meme ses sons vides) et restait allume,
+    // dans tous les morceaux (reglage de l'ordinateur) : pour lui, seuls comptent ses propres sons et ses notes
+    const bool midi = engine->midiOutChannel (g) > 0;
     for (int p = 1; p <= 16; ++p)
-        if (state.hasInstrument[(size_t) state.index (g, p)] || ! state.samples[(size_t) state.index (g, p)].isEmpty())
+        if ((! midi && state.hasInstrument[(size_t) state.index (g, p)]) || ! state.samples[(size_t) state.index (g, p)].isEmpty()
+            || state.effSynth (g, p) != 0)
             return false;
     return ! sequencer.groupHasNotes (g);
 }

@@ -1420,7 +1420,8 @@ private:
     // Drums 1a (E1c) : groupe vide (aucun son sur ses 16 pads, aucune note) : gris transparent dans la colonne
     // Groups et le bloc Groups, demi-lumiere blanche sur la Maschine. Verifie aussi toutes les 500 ms.
     bool groupEmpty (int g) const;
-    QString emptyGroupsKey;
+    QString groupButtonText (int g) const;           // bloc Groups : lettre, M / S, MIDI, nom
+    QString emptyGroupsKey;                          // 16 groupes vides ou non (0-15), puis 16 envoyes au MIDI OUT ou non
     // Drums 1b (K1a, K2a) : l'encodeur donne ~1000 crans par tour ; Volume, Pan, Cutoff (0-127) : un tour = toute la plage
     // (8 crans par unite, Shift : 24) ; Pitch : 20 crans par demi-ton (Shift : 40). Ecran normal, PLUG-IN, MIXER.
     std::array<int, 8> knobAcc {};
