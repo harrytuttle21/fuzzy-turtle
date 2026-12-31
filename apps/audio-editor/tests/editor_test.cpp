@@ -1655,6 +1655,32 @@ int main (int argc, char** argv)
         check (! ClickSettings::load().on, "Click eteint");
         v.close();
     }
+    section ("Les icones des outils (31/12)");
+    {
+        EditorWindow w;
+        w.ask = [&] (const QString&, const QString&, const QStringList& b) { return (int) std::max<qsizetype> (0, b.indexOf ("Discard Edits")); };
+        w.show();
+        w.openFile (writeWav (tmp.path() + "/Song/Icons.wav", 96000, 2, 48000, [] (Frames i, int) { return 0.4f * std::sin (0.0003f * (float) i) * std::sin (0.05f * (float) i); }));
+        until ([&] { return w.hasSound(); });
+        const auto find = [&] (const QString& n) { QPushButton* f = nullptr; for (auto* b : w.findChildren<QPushButton*>()) if (b->property ("tool").toBool() && b->accessibleName() == n) f = b; return f; };
+        bool bare = true, words = true, tips = true;
+        for (const char* n : { "Cut", "Copy", "Paste", "Delete", "Duplicate", "Fade In", "Fade Out", "Volume" }) { auto* b = find (n); bare = bare && b != nullptr && b->text().isEmpty() && ! b->icon().isNull(); tips = tips && b != nullptr && b->toolTip().contains (QString ("<b>%1</b>").arg (n)); }
+        for (const char* n : { "Trim", "Split", "Marker", "Silence", "Reverse", "Channels", "Normalize" }) { auto* b = find (n); words = words && b != nullptr && b->text().startsWith (n) && ! b->icon().isNull(); tips = tips && b != nullptr && b->toolTip().contains (n); }
+        check (bare, "8 gestes connus : une icone seule");
+        check (words, "les 7 autres : l'icone et le mot");
+        check (tips && ! find ("Copy")->isEnabled() && find ("Split")->toolTip().contains ("Separate"), "info-bulles : le nom et l'explication, aussi sur un bouton grise");
+        pick (w, 20000, 60000);
+        w.act.fadeIn->trigger();
+        QTest::qWait (30);
+        w.resize (1280, 720);
+        QTest::qWait (30);
+        w.grab().save (shots + "/icons.png");
+        check (find ("Fade In")->isChecked(), "Fade In ouvert : son bouton est allume");
+        w.resize (w.minimumWidth(), 720);
+        QTest::qWait (30);
+        w.grab().save (shots + "/icons_small.png");
+        w.close();
+    }
     section ("Gestes au hasard sur les pistes");
     {
         std::srand (7);

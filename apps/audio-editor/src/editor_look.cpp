@@ -1,6 +1,7 @@
 // Fuzzy Quick Audio Editor — l'habillage de la fenetre (maquette du 29/12/2026) : menus, boutons, pages. Licence : GPLv3.
 #include "editor_window.h"
 #include "audio_dialog.h"
+#include "tool_icons.h"
 #include "export_dialog.h"
 #include "version.h"
 
@@ -405,6 +406,12 @@ QWidget* EditorWindow::buildTools()
     auto* row = rowIn (w);
     const std::vector<std::vector<QAction*>> groups { { act.cut, act.copy, act.paste, act.del }, { act.trim, act.split, act.marker, act.duplicate },
                                                       { act.silence, act.reverse, act.channels }, { act.fadeIn, act.fadeOut, act.volume, act.normalize, act.fx } };
+    // Une icone seule pour les gestes connus ; l'icone et le mot pour les autres (choix du 31/12)
+    struct Look { QAction* action; Tool tool; bool word; };
+    const std::vector<Look> icons { { act.cut, Tool::cut, false }, { act.copy, Tool::copy, false }, { act.paste, Tool::paste, false }, { act.del, Tool::remove, false },
+                                    { act.trim, Tool::trim, true }, { act.split, Tool::split, true }, { act.marker, Tool::marker, true }, { act.duplicate, Tool::duplicate, false },
+                                    { act.silence, Tool::silence, true }, { act.reverse, Tool::reverse, true }, { act.channels, Tool::channels, true },
+                                    { act.fadeIn, Tool::fadeIn, false }, { act.fadeOut, Tool::fadeOut, false }, { act.volume, Tool::volume, false }, { act.normalize, Tool::normalize, true } };
     for (size_t i = 0; i < groups.size(); ++i)
     {
         if (i > 0) row->addStretch();
@@ -413,6 +420,21 @@ QWidget* EditorWindow::buildTools()
             auto* b = button (a, a == act.fx ? QString ("FX") : QString());
             if (a == act.fx) fxButton = b;
             b->setProperty ("tool", true);
+            if (const auto it = std::find_if (icons.begin(), icons.end(), [a] (const Look& l) { return l.action == a; }); it != icons.end())
+            {
+                b->setIcon (toolIcon (it->tool));
+                b->setIconSize ({ 20, 20 });
+                b->setAccessibleName (a->text());
+                if (! it->word) { b->setText ({}); b->setFixedWidth (42); b->setProperty ("bare", true); }
+                // L'info-bulle commence par le nom : l'icone seule ne le dit pas
+                const auto say_ = [a, b]
+                {
+                    const QString key = a->shortcut().toString (QKeySequence::NativeText), n = QString (a->text()).remove ("…");
+                    b->setToolTip ("<b>" + n + "</b>" + (key.isEmpty() ? QString() : "&nbsp; " + key.toHtmlEscaped()) + (a->toolTip() == n ? QString() : "<br>" + a->toolTip().toHtmlEscaped()));
+                };
+                connect (a, &QAction::changed, b, say_);
+                say_();
+            }
             if (a->menu() != nullptr) connect (b, &QPushButton::clicked, a, [a, b] { a->menu()->popup (b->mapToGlobal (QPoint (0, b->height() + 4))); });
             row->addWidget (b);
         }
