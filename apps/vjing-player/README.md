@@ -4,7 +4,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 
 *Mélanger des vidéos en direct : 16 clips, deux couches, un crossfader, une sortie plein écran sur un second écran.*
 
-**Status / État:** 0.11.0, VJ6c: text over the video (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Du texte par-dessus la vidéo.*
+**Status / État:** 0.12.0, VJ5b: webcams (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Les webcams.*
 
 - Reads H.264, HEVC, ProRes, HAP, DXV, MJPEG, VP8, VP9, MPEG-2, MPEG-4, GIF, PNG, JPEG. Sound is not played. / *Le son n'est pas joué.*
 - The first pictures of every clip wait in memory: a clip starts at once. / *Les premières images de chaque clip attendent en mémoire : le départ est immédiat.*
@@ -13,6 +13,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 - Projects: a folder `NAME.fuzzy` (the common format of the suite). The videos stay where they are; **Save with videos** copies them in, to take the show to another computer. Videos that moved are looked for near the project. / *Projets : un dossier `NOM.fuzzy`. Les vidéos restent à leur place ; **Save with videos** les copie dedans, pour emporter le spectacle.*
 - Everything is kept as you go, saved or not: the app opens again where you left it, effects off. / *Tout est gardé au fur et à mesure, enregistré ou non : l'appli se rouvre où tu l'as laissée, effets éteints.*
 - **Optimize for live** (right-click a clip, or File menu for the whole bank): makes a HAP copy in the project folder, `NAME.fuzzy/optimized`. It costs almost nothing to play and it can play in **Reverse**, but it is big: about 1.9 GB per minute in 1080p at 30 fps, 0.8 GB in 720p. The original is never touched, and plays if the copy is lost. The work waits while the output is on. / *Clic droit sur un clip, ou menu File pour toute la banque : fait une copie HAP dans le dossier du projet. Elle ne coûte presque rien à lire et se lit à l'envers (**Reverse**), mais elle est grosse : environ 1,9 Go par minute en 1080p à 30 images par seconde, 0,8 Go en 720p. L'original n'est jamais touché, et prend la suite si la copie disparaît. Le travail attend quand la sortie est allumée.*
+- **Webcams**: right-click an empty place, New camera. It plays on a layer like a clip, with its effects. It turns on when you press its key: the picture on screen stays until the camera is ready (about a second), and it turns off a minute after its last use. In Live mode, the cameras of the bank you see stay on, so they start at once. Unplugged: its last picture stays, and it comes back with the cable. The Mac asks once for permission: do it before the show (System Settings > Privacy & Security > Camera). / *Webcams : clic droit sur une place vide, New camera. Elle joue sur une couche comme un clip. Elle s'allume à l'appui : l'image en cours reste jusqu'à ce qu'elle soit prête (une seconde environ) ; elle s'éteint une minute après. En mode Live, celles de la banque affichée restent allumées. Débranchée : sa dernière image reste. Le Mac demande la permission une fois : à faire avant le concert.*
 - Twelve effects per layer, on two pages: color, negative, black and white, grain, VHS, kaleidoscope; mirror, split, zoom, echo, pixels, posterize. Each can jump on the beat. An orange dot tells that an effect of the other page is on. All off at launch. / *Douze effets par couche, sur deux pages ; chacun peut suivre le tempo. Un point orange : un effet de l'autre page est allumé. Tous éteints au lancement.*
 - **Shapes**: right-click an empty place, New shape. Circle, square, triangle, star, cross or bands; full or outline, colour, size, number, rotation, and it can grow on the beat. Press its key: it shows over both videos and their effects; press again: it goes. Backspace, or the yellow × on the output preview, removes it too. One shape at a time. / *Formes : clic droit sur une place vide, New shape. Un appui sur sa touche la montre par-dessus les vidéos et leurs effets, un autre l'enlève (Retour arrière aussi). Une seule à la fois.*
 - **Text**: right-click an empty place, New text. Type it, then Enter: the audience never sees a text being typed, only the finished one. Font, colour, size, still, sideways or upwards, on the beat. Press its key to show it, in front of the shape: one shape and one text can be on together. While you type, the keyboard does not play clips; Enter gives it back. / *Texte : clic droit sur une place vide, New text. Le public ne voit le texte qu'après Entrée. Il s'affiche devant la forme : une forme et un texte peuvent être montrés ensemble. Pendant qu'on écrit, le clavier ne lance pas de clip ; Entrée le rend.*
@@ -28,7 +29,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 - Projector unplugged: the app goes on, and the output comes back with the cable. / *Projecteur débranché : l'appli continue, et la sortie revient avec le câble.*
 - Power: 720p at 30 fps next to DAW Pulses, 1080p at 30, or 1080p at 60.
 
-Coming / *À venir* : webcam (VJ5b), Ableton Link (VJ5c).
+Coming / *À venir* : Ableton Link (VJ5c).
 
 ## Build / Compiler
 

@@ -97,7 +97,7 @@ void Pads::paintEvent (QPaintEvent* e)
         if (s.state != Slot::Empty) p.fillRect (strip, T::bar);
         p.setFont (f);
         p.setPen (s.state == Slot::Empty ? T::dim : T::text);
-        const QString mark = s.shape ? tr ("SHAPE") : s.title ? tr ("TEXT") : s.fast || (s.clip && s.clip->reversible()) ? (s.reverse ? "REV" : "HAP") : "";       // une copie optimisee ; REV : a l'envers
+        const QString mark = s.shape ? tr ("SHAPE") : s.title ? tr ("TEXT") : s.camera ? tr ("CAM") : s.fast || (s.clip && s.clip->reversible()) ? (s.reverse ? "REV" : "HAP") : "";       // une copie optimisee ; REV : a l'envers
         const int side = mark.isEmpty() ? 0 : QFontMetrics (tiny).horizontalAdvance (mark) + 8;
         const QString text = s.state != Slot::Empty ? s.name : live ? QString() : tr ("Drop a video");
         p.drawText (strip.adjusted (9, 0, -9, -1), Qt::AlignVCenter | Qt::AlignLeft, p.fontMetrics().elidedText (text, Qt::ElideRight, strip.width() - 18 - side));
@@ -111,7 +111,7 @@ void Pads::paintEvent (QPaintEvent* e)
         {
             p.setFont (bold);
             p.setPen (wrong ? T::alert : T::soft);
-            p.drawText (r.adjusted (36, 4, -8, -low), Qt::AlignCenter, s.state == Slot::Missing ? tr ("Missing") : s.state == Slot::Bad ? tr ("Unreadable") : tr ("Loading…"));
+            p.drawText (r.adjusted (36, 4, -8, -low), Qt::AlignCenter, s.state == Slot::Missing ? (s.camera ? tr ("Not connected") : tr ("Missing")) : s.state == Slot::Bad ? tr ("Unreadable") : tr ("Loading…"));
         }
         const auto badge = [&] (const QString& t, const QColor& back, const QColor& ink, bool right)
         {
@@ -183,7 +183,7 @@ bool Pads::event (QEvent* e)
     {
         auto* h = static_cast<QHelpEvent*> (e);
         const int i = slotAt (h->pos());
-        if (i >= 0 && bank.at (i).state != Slot::Empty) QToolTip::showText (h->globalPos(), bank.at (i).own() ? tr ("Over the video. Press again to remove it.") : bank.at (i).error.isEmpty() ? bank.at (i).path : bank.at (i).error + "\n" + bank.at (i).path, this, rectOf (i));
+        if (i >= 0 && bank.at (i).state != Slot::Empty) QToolTip::showText (h->globalPos(), bank.at (i).own() ? tr ("Over the video. Press again to remove it.") : bank.at (i).camera ? tr ("Camera: %1").arg (bank.at (i).camera->name) : bank.at (i).error.isEmpty() ? bank.at (i).path : bank.at (i).error + "\n" + bank.at (i).path, this, rectOf (i));
         else QToolTip::hideText();
         return true;
     }

@@ -247,7 +247,8 @@ VjWindow::VjWindow() : output (engine, this)
         if (id != pendingId) return;                  // touche appuyee pendant son chargement : il part des qu'il est pret
         pendingId = 0;
         const int i = bank.find (id);
-        if (i >= 0 && bank.at (i).state == Slot::Ready) launch (i, pendingLayer);
+        if (i < 0 || bank.at (i).state != Slot::Ready) return;
+        if (bank.at (i).camera) playCamera (i, pendingLayer); else launch (i, pendingLayer);
     });
     connect (&bank, &Bank::foundAgain, this, [this] { say (tr ("%n video(s) had moved: found again").replace ("%n", QString::number (++found))); });
     jobTimer = new QTimer (this);
@@ -272,6 +273,8 @@ VjWindow::VjWindow() : output (engine, this)
 
     const auto power = (Engine::Power) std::clamp (QSettings().value ("output/power", 0).toInt(), 0, 2);
     bank.setLargest (Engine::sizeOf (power));
+    cameras.setLargest (Engine::sizeOf (power));
+    buildCameras();
     bank.setBudget (power == Engine::Share ? 500 : 1000);
     // La ou on en etait, enregistre ou non. La 0.2 gardait une seule banque dans les reglages : reprise la premiere fois
     {
@@ -314,6 +317,7 @@ VjWindow::VjWindow() : output (engine, this)
         stats.update();
         cpu->setText (tr ("CPU %1%").arg (qRound (stats.cpuPercent())));
         ram->setText (tr ("RAM %1 GB").arg (stats.appMB() / 1024, 0, 'f', 1));
+        keepCameras();
         ram->setToolTip (tr ("Memory of this app. The computer uses %1 of %2 GB.").arg (stats.memUsedGB(), 0, 'f', 1).arg (stats.memTotalGB(), 0, 'f', 0));
     });
     second->start (1000);
@@ -762,6 +766,8 @@ void VjWindow::buildMenus()
     add (file, tr ("Add videos…"), QKeySequence ("Ctrl+Shift+A"), [this] { openFiles (chooseFiles (true)); });
     add (file, tr ("New shape"), {}, [this] { newShape(); });
     add (file, tr ("New text"), {}, [this] { newTitle(); });
+    auto* cams = file->addMenu (tr ("New camera"));
+    connect (cams, &QMenu::aboutToShow, this, [this, cams] { cams->clear(); fillCameras (cams, -1); });
     add (file, tr ("Look for missing videos"), {}, [this] { bank.retryMissing(); });
     file->addSeparator();
     add (file, tr ("Optimize this bank for live…"), {}, [this] { optimizeBank(); });
@@ -855,13 +861,25 @@ void VjWindow::press (int i)
         say (s.state == Slot::Empty ? tr ("This place is empty: drop a video on it, or right-click it") : tr ("%1: %2").arg (s.name, s.error), s.state != Slot::Empty);
         return;
     }
+    if (s.camera) return playCamera (i, l);
     launch (i, l);
 }
 void VjWindow::launch (int i, int l)
 {
     const Slot& s = bank.at (i);
-    engine.play (l, s.clip, s.loop, s.speed / 100.0, s.reverse);
+    if (s.camera)
+    {
+        const auto feed = cameras.feed (s.camera->id);
+        const auto now = feed ? feed->now() : nullptr;
+        if (now == nullptr) return;
+        auto live = std::make_shared<video::Clip>();
+        live->feed = feed;
+        live->first = { now };
+        engine.play (l, live, true, 1);
+    }
+    else engine.play (l, s.clip, s.loop, s.speed / 100.0, s.reverse);
     playingId[l] = s.id;
+    playingCamera[l] = s.camera.value_or (camera::Device());
     shownName[l] = s.name;
     playingPicture[l] = s.picture;
     showPlaying();
@@ -1088,7 +1106,7 @@ void VjWindow::chooseVideo (int i)
     if (locked()) return;
     const auto l = chooseFiles (false);
     if (l.isEmpty()) return;
-    const bool lost = bank.at (i).state == Slot::Missing;
+    const bool lost = bank.at (i).state == Slot::Missing && ! bank.at (i).camera;
     bank.put (i, l.front(), bank.at (i).loop, bank.at (i).speed);
     if (! lost) return;
     if (const int n = bank.lookIn (QFileInfo (l.front()).absolutePath()); n > 0) say (n == 1 ? tr ("1 more missing video was there too") : tr ("%1 more missing videos were there too").arg (n));
@@ -1112,9 +1130,10 @@ void VjWindow::slotMenu (int i, QPoint at)
     if (locked()) return;
     select (i);
     QMenu m (this);
-    connect (m.addAction (bank.at (i).state == Slot::Empty ? tr ("Choose a video…") : bank.at (i).state == Slot::Missing ? tr ("Find…") : tr ("Replace…")), &QAction::triggered, this, [this, i] { chooseVideo (i); });
+    connect (m.addAction (bank.at (i).state == Slot::Empty ? tr ("Choose a video…") : bank.at (i).camera ? tr ("Choose a video…") : bank.at (i).state == Slot::Missing ? tr ("Find…") : tr ("Replace…")), &QAction::triggered, this, [this, i] { chooseVideo (i); });
     if (bank.at (i).state == Slot::Empty) connect (m.addAction (tr ("New shape")), &QAction::triggered, this, [this, i] { newShape (i); });
     if (bank.at (i).state == Slot::Empty) connect (m.addAction (tr ("New text")), &QAction::triggered, this, [this, i] { newTitle (i); });
+    if (bank.at (i).state == Slot::Empty || bank.at (i).camera) fillCameras (m.addMenu (bank.at (i).camera ? tr ("Change the camera") : tr ("New camera")), i);
     if (bank.count() > 1 && bank.at (i).state != Slot::Empty)
     {
         auto* copy = m.addMenu (tr ("Copy to"));
@@ -1142,7 +1161,7 @@ void VjWindow::outputSettings()
     {
         dialog = new OutputDialog (output, engine, this);
         dialog->warn = [this] (const QString& text) { say (text, true); };
-        connect (dialog, &OutputDialog::powerChosen, this, [this] (int p) { engine.setPower ((Engine::Power) p); bank.setLargest (Engine::sizeOf ((Engine::Power) p)); bank.setBudget (p == Engine::Share ? 500 : 1000); });
+        connect (dialog, &OutputDialog::powerChosen, this, [this] (int p) { engine.setPower ((Engine::Power) p); bank.setLargest (Engine::sizeOf ((Engine::Power) p)); cameras.setLargest (Engine::sizeOf ((Engine::Power) p)); bank.setBudget (p == Engine::Share ? 500 : 1000); });
     }
     dialog->show();                                   // pas modale : on peut continuer a jouer
     dialog->raise();
@@ -1559,10 +1578,11 @@ void VjWindow::showClip()
         info = tr ("%1 × %2").arg (i.width).arg (i.height) + (still ? tr (", picture") : tr (", %1 fps, %2").arg (qRound (i.fps * 100) / 100.0).arg (clock (i.length)))
              + "\n" + i.codec + (s.fast ? tr (", optimized for live") : ! s.optimized.isEmpty() ? tr (", the optimized copy is missing") : i.hardware ? tr (", by the chip") : QString());
     }
+    else if (s.camera) info = s.state == Slot::Loading ? tr ("Looking for this camera…") : s.state != Slot::Ready ? tr ("Camera, %1").arg (s.error) : cameras.isLive (s.camera->id) ? tr ("Camera, on. Its picture is live.") : tr ("Camera, off. It starts when you press its key, in about a second.");
     else if (there) info = s.state == Slot::Loading || s.state == Slot::Resting ? tr ("Loading…") : s.error;
     else info = tr ("Drop a video on it, or right-click it");
     selInfo->setText (info);
-    for (QWidget* w : std::initializer_list<QWidget*> { loop, once, speed }) w->setEnabled (there);
+    for (QWidget* w : std::initializer_list<QWidget*> { loop, once, speed }) w->setEnabled (there && ! s.camera);
     (s.loop ? loop : once)->setChecked (true);
     reverse->setEnabled (s.clip && ! Bank::isStill (s));
     reverse->setChecked (s.reverse && s.clip && s.clip->reversible());

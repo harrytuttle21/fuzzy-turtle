@@ -11,6 +11,7 @@
 #include <QObject>
 #include <QThreadPool>
 #include <array>
+#include <functional>
 
 struct Slot
 {
@@ -22,6 +23,8 @@ struct Slot
     std::optional<Shape> shape;                       // une forme, pas une video : ni fichier, ni clip, toujours prete
     std::optional<Title> title;                       // ou un texte
     bool own() const { return shape || title; }
+    std::optional<camera::Device> camera;             // ou une webcam : elle joue sur une couche, mais n'a ni fichier ni clip
+    bool file() const { return state != Empty && ! own() && ! camera; }
     bool reverse = false;                             // a l'envers : ne joue que sur la copie HAP
     QString optimized;                                // la copie HAP (« Optimize for live »), ou rien
     bool fast = false;                                // c'est elle qui joue ; faux si elle a disparu : l'original prend la suite
@@ -65,6 +68,9 @@ public:
     void putTitle (int b, int i, const Title& t);
     void putTitle (int i, const Title& t) { putTitle (now, i, t); }
     void setTitle (int i, const Title& t);
+    void putCamera (int i, const camera::Device& d);
+    bool hasCameras() const;
+    void setCameras (const std::function<bool (const camera::Device&)>& here);          // celles qui sont branchees
     int firstEmpty() const;                           // -1 si la banque affichee est pleine
     bool has (int id) const;                          // dans n'importe quelle banque
     int add (const QStringList& files, int from = 0); // dans les places vides, a partir de « from » ; rend le nombre ranges
@@ -75,7 +81,7 @@ public:
     void setSpeed (int i, int percent);
     void setReverse (int i, bool on);
     int setOptimized (const QString& path, const QString& copy);          // partout ou est cette video ; rend le nombre de places
-    static bool isStill (const Slot& s) { return s.own() || (s.clip && s.clip->complete && s.clip->first.size() == 1); }
+    static bool isStill (const Slot& s) { return s.own() || s.camera || (s.clip && s.clip->complete && s.clip->first.size() == 1); }
 
     void setLargest (QSize s);                        // relit les clips si la taille change
     void setSearch (const QStringList& folders) { search = folders; }     // ou chercher un fichier qui a bouge

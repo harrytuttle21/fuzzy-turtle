@@ -12,6 +12,9 @@
     <key>CFBundleShortVersionString</key><string>${MACOSX_BUNDLE_SHORT_VERSION_STRING}</string>
     <key>CFBundleVersion</key><string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSCameraUsageDescription</key><string>To show your webcam in the video mix. The picture stays on this computer.</string>
+    <key>NSCameraUseContinuityCameraDeviceType</key><true/>
+    <key>NSCameraReactionEffectGesturesEnabledDefault</key><false/>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>

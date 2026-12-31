@@ -1,4 +1,5 @@
 // Fuzzy VJing Player — VJ1 : les videos image par image, la vraie image de sortie, la fenetre. Sans toucher aux vrais reglages. Licence : GPLv3.
+#include "camera_linux.h"
 #include "midi_dialog.h"
 #include "optimize.h"
 #include "output_dialog.h"
@@ -14,7 +15,11 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QLineEdit>
+#include <QBuffer>
 #include <QButtonGroup>
+#include <linux/videodev2.h>
+#include <cstring>
+#include <thread>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -2633,6 +2638,285 @@ int main (int argc, char** argv)
         { const std::lock_guard g (fake::lock); fake::plugged = {}; }
         QSettings().remove ("midi/notes");
         w.newProject();
+        w.openProject (shows + "/Moved.fuzzy");
+        calm();
+    }
+
+    section ("10 quinquies d. Les webcams");
+    {
+        // De fausses cameras : chacune envoie une couleur unie, 30 fois par seconde
+        struct FakeCam : camera::Source
+        {
+            std::atomic<bool> stop { false };
+            std::thread t;
+            std::atomic<int>* count;
+            FakeCam (camera::Sink sink, uchar luma, QSize size, std::atomic<int>* c, std::atomic<bool>* mute) : count (c)
+            {
+                ++*count;
+                t = std::thread ([this, sink, luma, size, mute]
+                {
+                    while (! stop)
+                    {
+                        std::this_thread::sleep_for (std::chrono::milliseconds (33));
+                        if (*mute) continue;
+                        auto f = std::make_shared<video::Frame>();
+                        f->kind = video::Frame::Nv12;
+                        f->width = size.width();
+                        f->height = size.height();
+                        f->plane[0] = QByteArray (qsizetype (f->width) * f->height, (char) luma);
+                        f->plane[1] = QByteArray (qsizetype (f->width) * f->height / 2, (char) 128);
+                        sink (f);
+                    }
+                });
+            }
+            ~FakeCam() override { stop = true; t.join(); --*count; }
+        };
+        std::mutex guard;
+        QList<camera::Device> plugged;
+        std::atomic<int> opened { 0 }, asks { 0 }, tries { 0 };
+        std::atomic<bool> mute { false }, refuse { false };
+        std::atomic<uchar> luma { 235 };
+        std::atomic<int> width { 0 };
+        camera::Access access = camera::Access::Granted;
+        std::function<void (bool)> answer;
+        const auto real = camera::system();
+        camera::system() = { [&] { const std::lock_guard g (guard); return plugged; }, [&] { return access; }, [&] (std::function<void (bool)> f) { ++asks; answer = f; },
+            [&] (const QString& id, QSize size, camera::Sink sink, QString& error) -> std::unique_ptr<camera::Source>
+            {
+                ++tries;
+                std::this_thread::sleep_for (std::chrono::milliseconds (400));             // une vraie met du temps a demarrer
+                bool here = false;
+                { const std::lock_guard g (guard); for (const auto& d : plugged) here |= d.id == id; }
+                if (refuse || ! here) { error = "another app is using it"; return {}; }
+                width = size.width();
+                return std::make_unique<FakeCam> (sink, luma, size, &opened, &mute);
+            } };
+        const auto plug = [&] (QList<camera::Device> l) { const std::lock_guard g (guard); plugged = std::move (l); };
+        const camera::Device inside { "in-1", "FaceTime HD Camera" }, usb { "usb-0x1420", "USB Camera" };
+        plug ({ inside, usb });
+        w.newProject();
+        w.resize (1280, 840);
+        w.openFiles ({ tmp.path() + "/dark.png", clip ("corner.mp4") });
+        w.bank.addBank();
+        calm();
+        w.targets->button (VjWindow::ToA)->click();
+        w.press (0);
+        w.setFade (0);
+        settle();
+        w.cameras.setLargest ({ 1280, 720 });
+        w.newCamera (inside);
+        until ([&] { return w.bank.at (2).state == Slot::Ready; }, 3000);
+        check (w.bank.at (2).camera && w.bank.at (2).state == Slot::Ready && w.bank.at (2).name == inside.name && opened == 0 && w.selected_() == 2 && ! w.loop->isEnabled() && ! w.speed->isEnabled() && ! w.reverse->isEnabled(), "New camera : dans une place vide, eteinte tant qu'on ne s'en sert pas");
+        QElapsedTimer since;
+        since.start();
+        w.press (2);
+        const qint64 blocked = since.elapsed();
+        wait (150);
+        const bool still = w.pads->playing[0] == 0 && near (out (0.5, 0.5), 0, 0, 0);
+        until ([&] { return w.pads->playing[0] == 2 && out (0.5, 0.5).lightness() > 240; }, 4000);
+        check (blocked < 100 && still && w.pads->playing[0] == 2 && out (0.5, 0.5).lightness() > 240, QString ("un appui : l'image en cours reste pendant qu'elle demarre, puis la camera (fenetre bloquee %1 ms)").arg (blocked));
+        check (opened == 1 && width == 1280 && w.selInfo->text().contains ("live"), "   allumee une fois, a la taille de la puissance choisie (" + w.selInfo->text() + QString (" %1 %2)").arg (opened.load()).arg (width.load()));
+        w.setOn ("A.negative.on", true);
+        w.rows[1].amount->setValue (100);
+        until ([&] { return out (0.5, 0.5).lightness() < 20; }, 3000);
+        check (out (0.5, 0.5).lightness() < 20, "   les effets s'y appliquent, comme a un clip");
+        w.setOn ("A.negative.on", false);
+        w.grab().save (shots + "/vj5b.png");
+        // Sur les deux couches
+        w.targets->button (VjWindow::ToB)->click();
+        since.restart();
+        w.press (2);
+        check (w.pads->playing[1] == 2 && opened == 1 && since.elapsed() < 100, "deja allumee : l'autre couche part tout de suite, sans l'allumer deux fois");
+        w.press (1);
+        w.targets->button (VjWindow::ToA)->click();
+
+        until ([&] { return out (0.5, 0.5).lightness() > 240; }, 3000);
+        w.cameras.setLargest ({ 1920, 1080 });
+        const bool kept = out (0.5, 0.5).lightness() > 240;
+        until ([&] { return width == 1920 && w.cameras.isLive (inside.id); }, 4000);
+        settle();
+        check (kept && width == 1920 && opened == 1 && out (0.5, 0.5).lightness() > 240, "autre puissance en plein jeu : rallumee a la bonne taille, sans noir");
+
+        // Debranchee en plein jeu
+        plug ({ usb });
+        until ([&] { return w.bank.at (2).state == Slot::Missing && opened == 0; }, 4000);
+        settle();
+        check (w.bank.at (2).state == Slot::Missing && opened == 0 && w.message->text().contains ("last picture stays") && out (0.5, 0.5).lightness() > 240, "debranchee : sa derniere image reste, c'est dit (" + w.message->text() + ")");
+        w.press (2);
+        check (w.pads->playing[0] == 2 && w.message->text().contains ("not connected"), "   un appui sur sa place le redit, sans rien couper");
+        luma = 16;
+        plug ({ { "in-7", inside.name }, usb });                  // revenue, avec un autre numero : une autre prise
+        until ([&] { return w.message->text().contains ("is back"); }, 4000);
+        until ([&] { return out (0.5, 0.5).lightness() < 15; }, 4000);
+        check (opened == 1 && w.bank.at (2).state == Slot::Ready && out (0.5, 0.5).lightness() < 15, "rebranchee sur une autre prise : elle repart seule");
+
+        // Muette, ou prise par une autre appli
+        mute = true;
+        until ([&] { return w.message->text().contains ("gives no picture"); }, 9000);
+        check (w.message->text().contains ("gives no picture") && w.pads->playing[0] == 2, "plus d'image : c'est dit, la derniere reste");
+        mute = false;
+        luma = 235;
+        until ([&] { return out (0.5, 0.5).lightness() > 240; }, 9000);
+        until ([&] { return out (0.5, 0.5).lightness() > 240; }, 9000);
+        check (out (0.5, 0.5).lightness() > 240, "   elle est rallumee toute seule");
+        w.newCamera (usb, 5);
+        until ([&] { return w.bank.at (5).state == Slot::Ready; }, 3000);
+        refuse = true;
+        w.press (5);
+        until ([&] { return w.message->text().contains ("another app"); }, 4000);
+        check (w.message->text().contains ("another app") && w.pads->playing[0] == 2, "prise par une autre appli : c'est dit (" + w.message->text() + ")");
+        refuse = false;
+        w.press (5);
+        w.press (0);
+        wait (900);
+        check (w.pads->playing[0] == 0, "un autre clip pendant qu'elle demarre : elle ne prend pas sa place ensuite");
+
+        // Elle s'eteint quand elle ne sert plus ; en mode Live, celles de la banque restent pretes
+        w.cameras.idle = 3;
+        until ([&] { return opened == 0; }, 6000);
+        check (opened == 0, "plus utilisees : eteintes");
+        w.setLive (true);
+        until ([&] { return opened == 2 && w.cameras.isLive (inside.id); }, 6000);
+        wait (2500);
+        since.restart();
+        w.press (2);
+        check (opened == 2 && w.pads->playing[0] == 2 && since.elapsed() < 100, "mode Live : deja allumees, depart immediat");
+        const int before = w.bank.firstEmpty();
+        w.newCamera (usb);
+        check (w.bank.firstEmpty() == before, "   en ajouter une est bloque");
+        refuse = true;
+        plug ({ { "in-7", inside.name } });
+        until ([&] { return opened == 1; }, 4000);
+        plug ({ { "in-7", inside.name }, usb });
+        wait (1500);
+        w.message->clear();
+        const int soFar = tries;
+        wait (3500);
+        check (tries - soFar <= 1 && ! w.message->text().contains ("another app"), QString ("   preparee d'avance mais refusee : pas de message en boucle (%1 essais)").arg (tries - soFar));
+        refuse = false;
+        w.setLive (false);
+        w.press (0);
+
+        // Pas un clip ; projet
+        w.select (2);
+        const QJsonObject state = w.state();
+        w.setOn ("loop", false);
+        w.setOn ("reverse", true);
+        w.setValueOf ("speed", 1);
+        w.setReverse (true);
+        asked = 0;
+        w.askSave = [] (const QString&) { return QString(); };
+        w.optimize ({ 2 });
+        w.optimizeBank();
+        w.cancelOptimizing();
+        w.bank.setLargest ({ 1920, 1080 });
+        w.bank.setLargest ({ 1280, 720 });
+        w.bank.retryMissing();
+        w.bank.lookIn (tmp.path());
+        check (w.state() == state && w.bank.at (2).state == Slot::Ready, "les gestes d'un clip ne lui font rien");
+        w.bank.copyTo (2, 1);
+        w.moveSlot (2, 7);
+        const QString filmed = shows + "/Filmed.fuzzy";
+        w.askSave = [&] (const QString&) { return filmed; };
+        check (w.saveProjectAs() && json (read (filmed), "media").toArray().size() == 2, "Save : une camera n'est pas un fichier");
+        w.newProject();
+        plug ({ { "other", "Other Mac Camera" } });
+        wait (1300);
+        w.openProject (filmed);
+        until ([&] { return w.bank.at (7).state == Slot::Missing; }, 4000);
+        check (w.bank.at (7).camera && *w.bank.at (7).camera == inside && w.bank.at (7).state == Slot::Missing && w.bank.at (1, 0).camera && ! w.isUnsaved() && w.bank.missing() == 0, "Open sur un autre ordinateur : sa place reste, « not connected »");
+        w.newCamera ({ "other", "Other Mac Camera" }, 7);
+        until ([&] { return w.bank.at (7).state == Slot::Ready; }, 4000);
+        check (w.bank.at (7).name == "Other Mac Camera" && w.bank.at (7).state == Slot::Ready, "   Change the camera : une autre, a la meme place");
+
+        // La permission de macOS
+        access = camera::Access::NotAsked;
+        w.setLive (true);
+        w.press (7);
+        check (asks == 0 && w.message->text().contains ("leave Live mode"), "permission jamais demandee : pas de question en mode Live, c'est dit");
+        w.setLive (false);
+        w.press (7);
+        const bool once = asks == 1 && tries > 0;
+        access = camera::Access::Granted;
+        std::thread ([&] { answer (true); }).join();
+        until ([&] { return w.pads->playing[0] == 7; }, 4000);
+        check (once && w.pads->playing[0] == 7, "   sinon macOS demande ; oui : elle part");
+        w.press (0);
+        until ([&] { return opened == 0; }, 6000);
+        access = camera::Access::Denied;
+        w.press (7);
+        check (w.message->text().contains ("System Settings") && w.pads->playing[0] == 0, "   refusee : ou aller est ecrit");
+        access = camera::Access::Granted;
+
+        // La Maschine
+        w.select (7);
+        fuzzy::control::Canvas left, right;
+        w.drawMaschine (left, right);
+        const auto lights = w.maschineLights();
+        check (lights.pads[7] != lights.pads[8], "Maschine : son pad est allume");
+        plug ({});
+        w.newProject();
+        w.cameras.idle = 60;
+
+        // Linux : la vraie lecture V4L2, avec un faux appareil derriere les appels au systeme
+        {
+            using namespace camera::v4l;
+            const Calls was = calls();
+            static uchar memory[4][64 * 48 * 2];
+            QByteArray jpeg;
+            { QImage i (64, 48, QImage::Format_RGB32); i.fill (QColor (200, 40, 40)); QBuffer b (&jpeg); b.open (QIODevice::WriteOnly); i.save (&b, "JPG", 95); }
+            bool withJpeg = false;
+            std::atomic<int> turn { 0 }, closed { 0 }, freed { 0 };
+            std::atomic<bool> gone { false }, on { false };
+            calls() = { [] (const char* p) { return QByteArray (p) == "/dev/video2" ? 42 : -1; }, [&] (int) { ++closed; },
+                [&] (int, unsigned long what, void* arg)
+                {
+                    if (what == VIDIOC_QUERYCAP) { auto& c = *(v4l2_capability*) arg; std::strcpy ((char*) c.card, "Fake Cam"); std::strcpy ((char*) c.bus_info, "usb-1.2"); c.capabilities = V4L2_CAP_DEVICE_CAPS; c.device_caps = V4L2_CAP_VIDEO_CAPTURE | V4L2_CAP_STREAMING; return 0; }
+                    if (what == VIDIOC_S_FMT) { auto& f = ((v4l2_format*) arg)->fmt.pix; f.width = 64; f.height = 48; if (! withJpeg) f.pixelformat = V4L2_PIX_FMT_YUYV; f.bytesperline = withJpeg ? 0 : 128; return 0; }
+                    if (what == VIDIOC_QUERYBUF) { auto& b = *(v4l2_buffer*) arg; b.length = sizeof memory[0]; b.m.offset = b.index; return 0; }
+                    if (what == VIDIOC_STREAMON) on = true;
+                    if (what == VIDIOC_STREAMOFF) on = false;
+                    if (what == VIDIOC_DQBUF)
+                    {
+                        auto& b = *(v4l2_buffer*) arg;
+                        b.index = (quint32) (turn++ % 4);
+                        b.flags = 0;
+                        if (withJpeg) { std::memcpy (memory[b.index], jpeg.constData(), (size_t) jpeg.size()); b.bytesused = (quint32) jpeg.size(); }
+                        else { for (size_t k = 0; k < sizeof memory[0]; k += 4) { memory[b.index][k] = 100; memory[b.index][k + 1] = 90; memory[b.index][k + 2] = 101; memory[b.index][k + 3] = 200; } b.bytesused = sizeof memory[0]; }
+                    }
+                    return 0;
+                },
+                [] (int, size_t, long at) -> void* { return memory[at]; }, [&] (void*, size_t) { ++freed; },
+                [&] (int, int) { std::this_thread::sleep_for (std::chrono::milliseconds (10)); return gone ? -1 : 1; } };
+            const auto sys = camera::native();
+            const auto l = sys.devices();
+            bool good[2] {};
+            for (const bool j : { false, true })
+            {
+                withJpeg = j;
+                freed = 0;
+                camera::Feed feed;
+                QString error;
+                {
+                    const auto s = sys.open ("usb-1.2", { 1280, 720 }, [&] (const video::FramePtr& f) { feed.push (f); }, error);
+                    wait (100);
+                    const auto f = feed.now();
+                    if (s == nullptr || f == nullptr) continue;
+                    good[j] = f->width == 64 && f->height == 48 && on;
+                    if (j) { const auto* p = (const uchar*) f->plane[0].constData(); good[1] &= std::abs (p[0] - 200) < 8 && std::abs (p[1] - 40) < 8; }
+                    else good[0] &= (uchar) f->plane[0][0] == 100 && (uchar) f->plane[0][1] == 101 && (uchar) f->plane[1][5] == 90 && (uchar) f->plane[2][5] == 200 && f->plane[1].size() == 32 * 24;
+                }
+                good[j] &= freed == 4 && ! on;
+            }
+            QString error;
+            const bool none = sys.open ("usb-9", { 1280, 720 }, [] (const video::FramePtr&) {}, error) == nullptr && error.contains ("not connected");
+            check (l.size() == 1 && l[0] == camera::Device { "usb-1.2", "Fake Cam" } && good[0] && good[1] && none, "Linux : trouvee, lue en YUYV et en JPEG, refermee proprement");
+            check (camera::v4l::fromJpeg ((const uchar*) "abc", 3) == nullptr, "   une image abimee est ignoree");
+            calls() = was;
+        }
+        until ([&] { return opened == 0; }, 4000);
+        w.cameras.lookNow();
+        camera::system() = real;
         w.openProject (shows + "/Moved.fuzzy");
         calm();
     }

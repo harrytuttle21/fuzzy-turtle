@@ -9,6 +9,11 @@ cmake_minimum_required(VERSION 3.22)
 file(STRINGS ${CMAKE_CURRENT_SOURCE_DIR}/src/version.cpp versionLine REGEX "kVersion.. = ")
 string(REGEX MATCH "[0-9]+\\.[0-9]+\\.[0-9]+" appVersion "${versionLine}")
 project(FuzzyVJingPlayer VERSION ${appVersion} LANGUAGES C CXX)
+if(APPLE)
+    enable_language(OBJCXX)                                   # les webcams (src/camera_mac.mm)
+    set(CMAKE_OBJCXX_STANDARD 20)
+    set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
+endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/version.cpp)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -47,7 +52,7 @@ endforeach()
 
 # Lire les videos et dessiner : sans fenetre ni bouton
 set(VJ_SOURCES
-    src/decoder.cpp src/decoder.h src/player.cpp src/player.h src/beat.h src/pace.h src/midi.cpp src/midi.h src/midi_dialog.cpp src/midi_dialog.h src/vj_midi.cpp src/vj_live.cpp src/vj_shapes.cpp src/effect_names.h src/shape.cpp src/shape.h src/shape_panel.cpp src/shape_panel.h src/title.cpp src/title.h src/title_panel.cpp src/title_panel.h src/maschine.cpp src/maschine.h src/vj_maschine.cpp
+    src/camera.h src/cameras.cpp src/cameras.h src/vj_camera.cpp src/decoder.cpp src/decoder.h src/player.cpp src/player.h src/beat.h src/pace.h src/midi.cpp src/midi.h src/midi_dialog.cpp src/midi_dialog.h src/vj_midi.cpp src/vj_live.cpp src/vj_shapes.cpp src/effect_names.h src/shape.cpp src/shape.h src/shape_panel.cpp src/shape_panel.h src/title.cpp src/title.h src/title_panel.cpp src/title_panel.h src/maschine.cpp src/maschine.h src/vj_maschine.cpp
     ../../libs/third-party/rtmidi/RtMidi.cpp ../../libs/third-party/rtmidi/RtMidi.h src/engine.cpp src/engine.h src/optimize.cpp src/optimize.h src/bank.cpp src/bank.h src/project.cpp src/project.h
     src/output.cpp src/output.h src/output_dialog.cpp src/output_dialog.h src/views.cpp src/views.h src/vj_window.cpp src/vj_window.h
     src/style.h src/version.cpp src/version.h resources/vjing.qrc
@@ -60,7 +65,11 @@ set_source_files_properties(${midiSource} PROPERTIES SKIP_AUTOMOC ON COMPILE_OPT
 if(APPLE)
     list(APPEND VJ_LIBS objc "-framework CoreMIDI" "-framework CoreAudio" "-framework CoreFoundation")
     set_source_files_properties(${midiSource} PROPERTIES COMPILE_DEFINITIONS __MACOSX_CORE__)
+    list(APPEND VJ_SOURCES src/camera_mac.mm)
+    list(APPEND VJ_LIBS "-framework AVFoundation" "-framework CoreMedia" "-framework CoreVideo" "-framework Foundation")
+    set_source_files_properties(src/camera_mac.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc SKIP_AUTOMOC ON)
 else()
+    list(APPEND VJ_SOURCES src/camera_linux.cpp src/camera_linux.h)
     find_package(ALSA)
     if(ALSA_FOUND)
         list(APPEND VJ_LIBS ALSA::ALSA)

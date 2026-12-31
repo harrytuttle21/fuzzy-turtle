@@ -2,7 +2,7 @@
 // Le depart est immediat : les premieres images de chaque clip attendent deja en memoire. Un fil a part ouvre le fichier et prend la suite.
 // Le fil de l'image n'attend jamais le disque : si une image n'est pas prete, la precedente reste.
 #pragma once
-#include "decoder.h"
+#include "camera.h"
 
 #include <condition_variable>
 #include <deque>
@@ -21,6 +21,7 @@ struct Clip
     std::vector<FramePtr> last;                       // les dernieres, en partant de la fin : pour partir a l'envers (clip optimise seulement)
     bool reversible() const { return ! last.empty(); }
     bool complete = false;                            // tout le clip tient dans « first » (image fixe, clip tres court)
+    camera::FeedPtr feed;                             // une webcam : ni fichier, ni debut, ni fin ; la derniere image recue
 };
 using ClipPtr = std::shared_ptr<const Clip>;
 // Lit les premieres images (0,25 s, 8 images au plus) ; vide si le fichier ne se lit pas

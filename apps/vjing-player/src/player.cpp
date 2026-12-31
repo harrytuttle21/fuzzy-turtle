@@ -40,7 +40,7 @@ Player::Player (ClipPtr c, bool l, double s, bool r) : source (std::move (c)), b
     int k = 0;
     if (back) for (const FramePtr& f : source->last) { queue.push_back ({ f, k * f->length, source->info.frames - 1 - k }); ++k; }
     else for (const FramePtr& f : source->first) queue.push_back ({ f, f->time, k++ });
-    if (source->complete && source->first.size() == 1) done = true;       // image fixe : aucun travail
+    if (source->feed || (source->complete && source->first.size() == 1)) done = true;       // image fixe, webcam : aucun travail
     else thread = std::thread ([this] { if (source->reversible()) runDirect(); else run(); done = true; });
 }
 Player::~Player()
@@ -72,6 +72,7 @@ void Player::setReverse (bool on)
 
 FramePtr Player::advance (double seconds)
 {
+    if (source->feed) if (const FramePtr f = source->feed->now()) return f;
     const std::lock_guard g (lock);
     position += seconds * speed;
     bool moved = false;

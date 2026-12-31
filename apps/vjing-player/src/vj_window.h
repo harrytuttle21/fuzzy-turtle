@@ -2,6 +2,7 @@
 #pragma once
 #include "../../daw-pulses/src/system_stats.h"
 #include "bank.h"
+#include "cameras.h"
 #include "engine.h"
 #include "maschine.h"
 #include "midi.h"
@@ -51,6 +52,9 @@ public:
     void newTitle (int slot = -1);
     void changeTitle (const Title& t);
     void topOff();                                    // les deux
+    // Une webcam se range dans une place et joue sur une couche, comme un clip (vj_camera.cpp)
+    void newCamera (const camera::Device& d, int slot = -1);           // la place peut deja avoir une camera : elle change
+    void playCamera (int slot, int layer);
     int selected_() const { return selected; }
     const QWidget* ownHead_() const { return ownHead; }
     int topSlot (int k = 0) const { return bank.find (topId[k]); }      // 0 : la forme ; 1 : le texte
@@ -130,6 +134,7 @@ public:
     std::function<QString()> askOpen;
     std::function<QString (const QString&)> askSave;                         // dossier propose
     Bank bank;
+    Cameras cameras;
     Engine engine;
     Output output;
     Preview *viewA = nullptr, *viewB = nullptr, *viewOut = nullptr;
@@ -201,6 +206,11 @@ private:
     QList<QAction*> risky;                            // bloque en mode Live
     int topId[2] { 0, 0 };                            // la forme et le texte montres ; ils restent quand on change de banque
     QString topName[2];
+    camera::Device playingCamera[2];                  // celle de chaque couche ; vide si c'est un clip
+    void buildCameras();
+    void fillCameras (QMenu* m, int slot);            // celles qui sont branchees
+    void keepCameras();
+    bool cameraAllowed (std::function<void()> then);  // faux : pas encore ; « then » si la reponse est oui
     void lower (int k);                               // l'enlever
     int emptyFor (int slot);                          // ou ranger une forme ou un texte ; -1, et c'est dit
     bool ownTab = true;                               // a droite, pour une forme ou un texte : ses reglages, ou les effets

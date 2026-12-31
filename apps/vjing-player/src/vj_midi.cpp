@@ -314,7 +314,7 @@ void VjWindow::setOn (const QString& id, bool on)
     if (id == "strobe") return setStrobe (on);
     if (id == "panic") return setPanic (on);
     const Slot& s = bank.at (selected);
-    if (s.state == Slot::Empty || s.own()) return;
+    if (! s.file()) return;
     if (id == "loop") { bank.setLoop (selected, on); return sendOptions(); }
     if (id != "reverse") return;
     if (! s.clip || ! s.clip->reversible()) return say (tr ("Reverse needs a copy optimized for live: right-click the clip, Optimize for live"), true);
@@ -342,5 +342,5 @@ void VjWindow::setValueOf (const QString& id, double v)
         QComboBox* box = id == "blend" ? blend : strobeEvery;
         return box->setCurrentIndex (qRound (v * (box->count() - 1)));
     }
-    if (id == "speed" && bank.at (selected).state != Slot::Empty && ! bank.at (selected).own()) speed->setValue (qRound (v <= 0.5 ? 25 + v * 150 : 100 + (v - 0.5) * 200));
+    if (id == "speed" && bank.at (selected).file()) speed->setValue (qRound (v <= 0.5 ? 25 + v * 150 : 100 + (v - 0.5) * 200));
 }

@@ -168,7 +168,7 @@ Maschine::Lights VjWindow::maschineLights() const
     for (int e = 0; e < kRows; ++e) lit (screens[e], shiftDown ? effects[layer][fxShown * kRows + e].beat : effects[layer][fxShown * kRows + e].on);
     lit (screens[6], true);
     lit (screens[7], false);
-    const bool some = selected >= 0 && bank.at (selected).state != Slot::Empty && ! bank.at (selected).own();
+    const bool some = selected >= 0 && bank.at (selected).file();
     lit ("stop", panic->isChecked());
     lit ("note_repeat", strobe->isChecked());
     lit ("tap", litBeat);
@@ -244,7 +244,7 @@ void VjWindow::drawMaschine (fc::Canvas& left, fc::Canvas& right)
         key (e, shiftDown ? std::string (n.brief) + " BEAT" : n.maschine, on ? kOrange : kDark, on ? fc::kBlack : kSoft);
         knob (e, n.maschine, std::to_string ((int) std::lround (f.amount * 100)) + (f.beat ? "%*" : "%"), f.amount, f.on);
     }
-    const bool toB = fader->value() < 50, some = selected >= 0 && bank.at (selected).state != Slot::Empty && ! bank.at (selected).own();
+    const bool toB = fader->value() < 50, some = selected >= 0 && bank.at (selected).file();
     key (6, layer == 0 ? "LAYER A" : "LAYER B", mine, fc::kBlack);
     key (7, toB ? "CUT TO B" : "CUT TO A", kDark, toB ? kPink : kBlue);
     knob (6, "SPEED", some ? std::to_string (bank.at (selected).speed) + "%" : "-", some ? valueOf ("speed") : 0, some);
@@ -298,6 +298,7 @@ void VjWindow::drawMaschine (fc::Canvas& left, fc::Canvas& right)
     else if (selectDown) info = "PRESS A PAD TO CHOOSE A CLIP";
     else if (tempoDown) info = "TURN THE BIG WHEEL TO CHANGE THE TEMPO";
     else if (selected >= 0 && bank.at (selected).own()) info = plain (bank.at (selected).name, 26) + (selected == topSlot() || selected == topSlot (1) ? ", over the video" : bank.at (selected).shape ? ", a shape: press to show it" : ", a text: press to show it");
+    else if (selected >= 0 && bank.at (selected).camera) info = plain (bank.at (selected).name, 26) + (bank.at (selected).state == Slot::Ready ? ", camera" : ", not connected");
     else if (! some) info = selected < 0 ? "NO CLIP CHOSEN" : "EMPTY PLACE " + std::to_string (selected + 1);
     else
     {

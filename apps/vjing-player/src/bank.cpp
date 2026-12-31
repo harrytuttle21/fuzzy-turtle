@@ -124,7 +124,7 @@ int Bank::find (int id) const { for (int i = 0; id > 0 && i < kSlots; ++i) if (a
 void Bank::load (int b, int i)
 {
     Slot& s = place (b, i);
-    if (s.own()) { if (b == now) emit changed (i); return; }          // rien a lire
+    if (s.own() || s.camera) { if (b == now) emit changed (i); return; }          // rien a lire
     if (s.stop) *s.stop = true;
     s.stop = std::make_shared<std::atomic<bool>> (false);
     s.ticket = ++tickets;
@@ -250,7 +250,7 @@ int Bank::lookIn (const QString& folder)
     if (n > 0) emit touched();
     return n;
 }
-int Bank::missing() const { int n = 0; for (const Sheet& s : sheets) for (const Slot& p : s.slots_) n += p.state == Slot::Missing; return n; }
+int Bank::missing() const { int n = 0; for (const Sheet& s : sheets) for (const Slot& p : s.slots_) n += p.state == Slot::Missing && ! p.camera; return n; }
 void Bank::changePaths (const QHash<QString, QString>& to)
 {
     for (int b = 0; b < count(); ++b)
@@ -284,6 +284,19 @@ void Bank::put (int b, int i, const QString& path, bool loop, int speed, bool re
 static constexpr QSize kPicture (320, 180);
 void Bank::dress (Slot& p)
 {
+    if (p.camera)                                     // un dessin de camera : elle est eteinte tant qu'on ne s'en sert pas
+    {
+        p.name = p.camera->name;
+        p.picture = QImage (kPicture, QImage::Format_RGB32);
+        p.picture.fill (QColor (24, 26, 34));
+        QPainter q (&p.picture);
+        q.setRenderHint (QPainter::Antialiasing);
+        q.setPen (Qt::NoPen);
+        q.setBrush (QColor (150, 154, 170));
+        q.drawRoundedRect (QRectF (100, 56, 82, 68), 12, 12);
+        q.drawPolygon (QPolygonF { { 190, 82 }, { 222, 62 }, { 222, 118 }, { 190, 98 } });
+        return;
+    }
     p.name = p.shape ? p.shape->name() : p.title->name();
     p.picture = p.shape ? p.shape->picture (kPicture) : p.title->picture (kPicture);
 }
@@ -311,6 +324,31 @@ void Bank::putTitle (int b, int i, const Title& t)
     dress (p);
     if (b == now) emit changed (i);
     emit touched();
+}
+void Bank::putCamera (int i, const camera::Device& d)
+{
+    Slot& p = fresh (now, i);
+    p.camera = d;
+    p.state = Slot::Loading;                          // jusqu'a ce qu'on sache si elle est branchee
+    dress (p);
+    emit changed (i);
+    emit touched();
+}
+bool Bank::hasCameras() const { for (const Sheet& s : sheets) for (const Slot& p : s.slots_) if (p.camera) return true; return false; }
+void Bank::setCameras (const std::function<bool (const camera::Device&)>& here)
+{
+    for (int b = 0; b < count(); ++b)
+        for (int i = 0; i < kSlots; ++i)
+        {
+            Slot& p = place (b, i);
+            if (! p.camera) continue;
+            const auto state = here (*p.camera) ? Slot::Ready : Slot::Missing;
+            if (state == p.state) continue;
+            p.state = state;
+            p.error = state == Slot::Ready ? QString() : tr ("not connected");
+            if (b == now) emit changed (i);
+            emit loaded (p.id);
+        }
 }
 void Bank::setShape (int i, const Shape& s)
 {
@@ -365,7 +403,7 @@ bool Bank::copyTo (int i, int b)
     const Slot& s = at (i);
     if (s.state == Slot::Empty || b < 0 || b >= count()) return false;
     for (int n = 0; n < kSlots; ++n)
-        if (at (b, n).state == Slot::Empty) { if (s.shape) putShape (b, n, Shape (*s.shape)); else if (s.title) putTitle (b, n, Title (*s.title)); else put (b, n, s.path, s.loop, s.speed, s.reverse, s.optimized); return true; }
+        if (at (b, n).state == Slot::Empty) { if (s.shape) putShape (b, n, Shape (*s.shape)); else if (s.title) putTitle (b, n, Title (*s.title)); else if (s.camera) { const int id = ++ids; Slot& p = place (b, n); p = Slot (s); p.id = id; emit touched(); } else put (b, n, s.path, s.loop, s.speed, s.reverse, s.optimized); return true; }
     return false;
 }
 void Bank::setLoop (int i, bool on) { place (now, i).loop = on; emit changed (i); emit touched(); }
@@ -389,6 +427,7 @@ QJsonArray Bank::toJson() const
         QJsonArray list;
         for (int i = 0; i < kSlots; ++i)
             if (const Slot& p = s.slots_[(size_t) i]; p.shape) list.append (QJsonObject { { "slot", i + 1 }, { "shape", p.shape->toJson() } });
+            else if (p.camera) list.append (QJsonObject { { "slot", i + 1 }, { "camera", QJsonObject { { "id", p.camera->id }, { "name", p.camera->name } } } });
             else if (p.title) list.append (QJsonObject { { "slot", i + 1 }, { "text", p.title->toJson() } });
             else if (p.state != Slot::Empty)
             {
@@ -415,12 +454,14 @@ void Bank::fromJson (const QJsonArray& all, int which)
         {
             const int i = v["slot"].toInt() - 1;
             const QString path = v["path"].toString();
-            if (const QJsonObject o = v["shape"].toObject(), t = v["text"].toObject(); i >= 0 && i < kSlots && ! (o.isEmpty() && t.isEmpty()))
+            if (const QJsonObject o = v["shape"].toObject(), t = v["text"].toObject(), c = v["camera"].toObject(); i >= 0 && i < kSlots && ! (o.isEmpty() && t.isEmpty() && c.isEmpty()))
             {
                 Slot& p = s.slots_[(size_t) i];
                 p.state = Slot::Ready;
                 p.id = ++ids;
-                if (! o.isEmpty()) p.shape = Shape::fromJson (o); else p.title = Title::fromJson (t);
+                if (! o.isEmpty()) p.shape = Shape::fromJson (o);
+                else if (! t.isEmpty()) p.title = Title::fromJson (t);
+                else { p.camera = camera::Device { c["id"].toString().left (200), c["name"].toString().left (100) }; p.state = Slot::Loading; }
                 dress (p);
                 continue;
             }
