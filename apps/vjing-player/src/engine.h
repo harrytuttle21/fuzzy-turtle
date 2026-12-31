@@ -3,6 +3,7 @@
 #pragma once
 #include "beat.h"
 #include "player.h"
+#include "shape.h"
 
 #include <QImage>
 #include <QObject>
@@ -19,7 +20,7 @@ public:
     static QSize sizeOf (Power p) { return p == Share ? QSize (1280, 720) : QSize (1920, 1080); }
     static int rateOf (Power p) { return p == Full ? 60 : 30; }
 
-    enum Effect { Color, Negative, Mono, Grain, Vhs, Kaleidoscope, kEffects };
+    enum Effect { Color, Negative, Mono, Grain, Vhs, Kaleidoscope, Mirror, Split, Zoom, Echo, Pixels, Posterize, kEffects };      // noms : effect_names.h
     enum Blend { Mix, Add, Screen, Multiply, Difference, kBlends };
     struct EffectState { bool on = false; double amount = 0.5; bool beat = false; };
 
@@ -33,6 +34,7 @@ public:
     bool hasClip (int layer) const;
     void setFade (double x) { fade = x; }                          // 0 = A, 1 = B
     void setPanic (bool on) { panic = on; }
+    void setShape (const std::optional<Shape>& s);                 // par-dessus les deux couches et leurs effets ; rien : l'enleve
     void setEffect (int layer, Effect e, EffectState s);           // reste sur la couche quand le clip change
     void setBlend (Blend b) { blend = b; }
     void setTempo (double bpm);
@@ -95,6 +97,7 @@ private:
     beat::Tap taps;
     beat::Follow follow;
     bool following = false;
+    std::optional<Shape> shape;
     QString clockFrom;
     int songPosition = -1;                                         // donnee par l'appareil avant de reprendre, en coups
     QImage picture;

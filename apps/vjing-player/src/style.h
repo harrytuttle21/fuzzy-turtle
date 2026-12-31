@@ -5,10 +5,11 @@
 namespace vj
 {
 // Les memes dans tous les themes : A et B comme sur la Maschine, Panic toujours rouge. Dessus, toujours T::onOrange (ou du blanc sur Panic)
-inline const QColor colorA (92, 176, 255), colorB (255, 140, 196), panicOn (194, 38, 38), panicOff (92, 26, 32), panicLine (255, 112, 112);
+inline const QColor colorA (92, 176, 255), colorB (255, 140, 196), panicOn (194, 38, 38), panicOff (92, 26, 32), panicLine (255, 112, 112), colorTop (255, 210, 63);        // colorTop : ce qui est par-dessus la video
 // Leurs contours, poses sur le fond : plus fonces sur un fond clair
 inline QColor lineA() { return fuzzy::theme::pick (colorA, { 14, 106, 200 }, colorA); }
 inline QColor lineB() { return fuzzy::theme::pick (colorB, { 200, 40, 124 }, colorB); }
+inline QColor lineTop() { return fuzzy::theme::pick (colorTop, { 150, 108, 0 }, colorTop); }
 inline QColor emptyPlace() { return fuzzy::theme::pick ({ 32, 32, 39 }, { 230, 230, 236 }, { 10, 10, 13 }); }
 inline QString style()
 {
@@ -26,6 +27,8 @@ inline QString style()
               .arg (T::css (T::bar), T::css (T::panel), T::css (T::orange), T::css (T::dim), T::css (colorA), T::css (colorB), T::css (T::orangeText), T::css (panicOff), T::css (panicLine))
         + QString ("QPushButton#panic:checked { background: %1; color: white; }"
                    "QPushButton#fxA, QPushButton#fxB { min-height: 32px; min-width: 20px; font-weight: 700; } QPushButton#fxA:checked { background: %6; } QPushButton#fxB:checked { background: %7; }"
+                   "QPushButton#page { min-height: 32px; min-width: 32px; padding: 0 9px; background: transparent; } QPushButton#page:checked { background: %5; }"
+                   "QPushButton#topOff { min-height: 30px; min-width: 30px; padding: 0; background: @top; color: @ink; font-size: 20px; font-weight: 700; }"
                    "QPushButton#small { min-height: 32px; } QPushButton#effect { min-height: 30px; min-width: 126px; max-width: 126px; padding: 0; } QPushButton#beat { min-height: 30px; min-width: 56px; max-width: 56px; padding: 0; font-size: 12px; }"
                    "QPushButton#beat:checked { background: %4; color: @bar; }"
                    "QProgressBar { background: %3; border: none; border-radius: 4px; } QProgressBar::chunk { background: %5; border-radius: 4px; }"
@@ -42,6 +45,6 @@ inline QString style()
                    "QSlider::handle:horizontal { width: 18px; height: 18px; margin: -7px 0; border-radius: 9px; background: %5; }"
                    "QSlider#fader::groove:horizontal { height: 8px; border-radius: 4px; } QSlider#fader::handle:horizontal { width: 22px; height: 32px; margin: -12px 0; border-radius: 5px; }")
               .arg (T::css (panicOn), T::css (T::panel), T::css (T::button), T::css (T::text), T::css (T::orange), T::css (colorA), T::css (colorB));
-    return T::sheet() + QString (mine).replace ("@ink", T::css (T::onOrange)).replace ("@bar", T::css (T::bar)).replace ("@edge", T::css (T::edge)).replace ("@over", T::css (T::buttonOver)).replace ("@idle", T::css (T::idle));
+    return T::sheet() + QString (mine).replace ("@ink", T::css (T::onOrange)).replace ("@top", T::css (colorTop)).replace ("@bar", T::css (T::bar)).replace ("@edge", T::css (T::edge)).replace ("@over", T::css (T::buttonOver)).replace ("@idle", T::css (T::idle));
 }
 }

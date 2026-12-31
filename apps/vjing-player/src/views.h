@@ -9,13 +9,18 @@ class Preview : public QWidget                        // toujours en 16:9
 public:
     explicit Preview (const QColor& line, QWidget* parent = nullptr);
     void show (const QImage& i) { image = i; update(); }
+    void setCorner (QWidget* w) { corner = w; w->setParent (this); placeCorner(); }      // un bouton, en bas a droite de l'image, ou a cote s'il y a la place
+    void placeCorner();
     void setLine (const QColor& c) { if (c != line) { line = c; update(); } }
     using QWidget::show;
     QImage image;
     QSize sizeHint() const override { return { 320, 180 }; }
 protected:
     void paintEvent (QPaintEvent*) override;
+    void resizeEvent (QResizeEvent*) override { placeCorner(); }
 private:
+    QRect place() const;
+    QWidget* corner = nullptr;
     QColor line;
 };
 
@@ -30,10 +35,10 @@ public:
     QRect rectOf (int slot) const;
     int slotAt (QPoint p) const;
     void setKeys (const QString& k) { keys = k; update(); }        // 16 lettres, dans l'ordre des emplacements
-    void setPlaying (int a, int b);
+    void setPlaying (int a, int b, int over = -1);    // over : la forme par-dessus la video
     void setSelected (int i) { selected = i; update(); }
     void setLive (bool on) { live = on; setAcceptDrops (! on); update(); }         // plus grand, et rien ne se deplace
-    int playing[2] { -1, -1 };
+    int playing[2] { -1, -1 }, top = -1;
     int selected = -1;
 signals:
     void pressed (int slot);

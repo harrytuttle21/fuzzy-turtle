@@ -1,8 +1,10 @@
 // Fuzzy VJing Player — voir vj_window.h. Licence : GPLv3.
 #include "vj_window.h"
+#include "effect_names.h"
 #include "optimize.h"
 #include "output_dialog.h"
 #include "project.h"
+#include "shape_panel.h"
 #include "style.h"
 #include "version.h"
 #include "views.h"
@@ -99,7 +101,6 @@ struct VjWindow::Optimizing
     bool cancelled = false;
     ~Optimizing() { if (job) job->stop = true; if (thread.joinable()) thread.join(); }
 };
-static const char* const kEffectNames[Engine::kEffects] { "color", "negative", "blackAndWhite", "grain", "vhs", "kaleidoscope" };
 static const char* const kBlendNames[Engine::kBlends] { "mix", "add", "screen", "multiply", "difference" };
 
 VjWindow::VjWindow() : output (engine, this)
@@ -237,6 +238,7 @@ VjWindow::VjWindow() : output (engine, this)
     connect (&bank, &Bank::changed, this, [this] (int i) { if (i == selected) showClip(); });
     connect (&bank, &Bank::banksChanged, this, [this] { showTabs(); showPlaying(); showClip(); });
     connect (&bank, &Bank::touched, this, &VjWindow::touch);
+    connect (&bank, &Bank::touched, this, [this] { if (topId != 0 && ! bank.has (topId)) topOff(); });       // sa place n'est plus la : plus rien pour l'enlever
     connect (&bank, &Bank::loaded, this, [this] (int id)
     {
         if (id != pendingId) return;                  // touche appuyee pendant son chargement : il part des qu'il est pret
@@ -458,6 +460,12 @@ QWidget* VjWindow::buildViews()
     viewA = new Preview (vj::lineA());
     viewOut = new Preview (T::button);
     viewB = new Preview (vj::lineB());
+    topButton = button (QString::fromUtf8 ("×"));                        // pose sur l'apercu : rien ne bouge quand il apparait
+    topButton->setObjectName ("topOff");
+    topButton->setToolTip (tr ("Removes it from the output (Backspace)"));
+    connect (topButton, &QPushButton::clicked, this, &VjWindow::topOff);
+    viewOut->setCorner (topButton);
+    topButton->hide();
     column ({ tag ("A", vj::colorA), nameA }, 2, viewA, 26);
     column ({ label ("font-weight: 700;", tr ("Output")), outInfo }, 1, viewOut, 34);
     column ({ nameB, tag ("B", vj::colorB) }, 0, viewB, 26);
@@ -594,7 +602,7 @@ QWidget* VjWindow::buildClip()
     whole->setContentsMargins (16, 10, 16, 10);
     whole->setSpacing (6);
     clipCard = new QWidget;                           // le clip choisi, en haut : cache en mode Live
-    settings << clipCard;
+    whole->addWidget (buildShape());
     auto* col = new QVBoxLayout (clipCard);
     col->setContentsMargins (0, 0, 0, 0);
     col->setSpacing (6);
@@ -651,10 +659,15 @@ QWidget* VjWindow::buildClip()
     rule->setFixedHeight (1);
     T::dress (rule, [] { return QString ("background: %1;").arg (T::css (T::buttonOver)); });
     col->addWidget (rule);
-    col = whole;
+    fxBox = new QWidget;
+    col = new QVBoxLayout (fxBox);
+    col->setContentsMargins (0, 0, 0, 0);
+    col->setSpacing (6);
+    whole->addWidget (fxBox);
+    whole->addWidget (shapes);
     auto* line = new QHBoxLayout;
     line->setSpacing (8);
-    line->addWidget (label ("font-size: 15px; font-weight: 700;", tr ("Effects on layer")), 1);
+    line->addWidget (label ("font-size: 15px; font-weight: 700;", tr ("Effects")), 1);
     fxLayer = new QButtonGroup (this);
     for (const char* n : { "A", "B" })
     {
@@ -663,30 +676,50 @@ QWidget* VjWindow::buildClip()
         fxLayer->addButton (b, n[0] - 'A');
         line->addWidget (b);
     }
+    auto* band = box ("segments");                    // les deux pages d'effets
+    auto* two = new QHBoxLayout (band);
+    two->setContentsMargins (0, 0, 0, 0);
+    two->setSpacing (0);
+    fxPage = new QButtonGroup (this);
+    for (int p = 0; p < 2; ++p)
+    {
+        auto* b = button (p == 0 ? "1-6" : "7-12", true);
+        b->setObjectName ("page");
+        b->setToolTip (tr ("Effects %1. An orange dot: one of them is on.").arg (b->text()));
+        fxPage->addButton (b, p);
+        two->addWidget (b);
+        pageDot[p] = new QLabel (b);
+        pageDot[p]->setFixedSize (8, 8);
+        pageDot[p]->setAttribute (Qt::WA_TransparentForMouseEvents);
+        T::dress (pageDot[p], [] { return QString ("background: %1; border-radius: 4px;").arg (T::css (T::orange)); });
+        pageDot[p]->hide();
+        auto* corner = new QHBoxLayout (b);           // en haut a droite, quelle que soit la taille du bouton
+        corner->setContentsMargins (0, 4, 4, 0);
+        corner->addWidget (pageDot[p], 0, Qt::AlignTop | Qt::AlignRight);
+    }
+    line->addWidget (band);
+    connect (fxPage, &QButtonGroup::idClicked, this, &VjWindow::showPage);
     allOff = button (tr ("All off"));
     allOff->setObjectName ("small");
     line->addWidget (allOff);
     col->addLayout (line);
     connect (fxLayer, &QButtonGroup::idClicked, this, &VjWindow::showEffectsOf);
     connect (allOff, &QPushButton::clicked, this, [this] { effectsOff (fxLayer->checkedId()); });
-    const QString names[Engine::kEffects] { tr ("Color"), tr ("Negative"), tr ("Black and white"), tr ("Grain"), tr ("VHS"), tr ("Kaleidoscope") };
-    for (int e = 0; e < Engine::kEffects; ++e)
+    for (int e = 0; e < Engine::kEffects; ++e) for (auto& l : effects) l[e].amount = kEffectList[e].amount;
+    for (int e = 0; e < kRows; ++e)
     {
-        for (auto& l : effects) l[e].amount = e == Engine::Negative || e == Engine::Mono ? 1 : 0.5;     // ces deux-la n'ont de sens qu'entiers
         EffectRow& one = rows[e];
         auto* across = new QHBoxLayout;
         across->setSpacing (10);
-        one.on = button (names[e], true);
+        one.on = button ({}, true);
         one.on->setObjectName ("effect");
         one.amount = new QSlider (Qt::Horizontal);
         one.amount->setRange (0, 100);
         one.amount->setMinimumHeight (24);
         one.amount->setFocusPolicy (Qt::NoFocus);
-        one.amount->setAccessibleName (names[e]);
         one.beat = button (tr ("Beat"), true);
         one.beat->setObjectName ("beat");
         one.beat->setToolTip (tr ("The effect jumps on the beat, then fades"));
-        one.beat->setAccessibleName (tr ("%1 on the beat").arg (names[e]));
         across->addWidget (one.on);
         across->addWidget (one.amount, 1);
         across->addWidget (one.beat);
@@ -695,9 +728,10 @@ QWidget* VjWindow::buildClip()
         connect (one.amount, &QSlider::valueChanged, this, [this, e] { sendEffect (e); });
         connect (one.beat, &QPushButton::clicked, this, [this, e] { sendEffect (e); });
     }
-    col->addStretch (1);
+    whole->addStretch (1);
     fxLayer->button (0)->setChecked (true);
-    showEffectsOf (0);
+    showPage (0);
+    showPanel();
     return w;
 }
 void VjWindow::buildMenus()
@@ -721,6 +755,7 @@ void VjWindow::buildMenus()
     add (file, tr ("Save with videos…"), {}, [this] { saveWithVideos(); });
     file->addSeparator();
     add (file, tr ("Add videos…"), QKeySequence ("Ctrl+Shift+A"), [this] { openFiles (chooseFiles (true)); });
+    add (file, tr ("New shape"), {}, [this] { newShape(); });
     add (file, tr ("Look for missing videos"), {}, [this] { bank.retryMissing(); });
     file->addSeparator();
     add (file, tr ("Optimize this bank for live…"), {}, [this] { optimizeBank(); });
@@ -744,7 +779,7 @@ void VjWindow::buildMenus()
     auto* m = menuBar()->addMenu (tr ("MIDI"));
     learnAction = add (m, tr ("MIDI learn"), QKeySequence ("Ctrl+L"), [this] { setLearning (! learning); });
     learnAction->setCheckable (true);
-    for (const char* id : { "bankBefore", "bankAfter" }) add (m, tr ("Learn “%1”").arg (nameOf (id)), {}, [this, id] { setLearning (true); if (learning) pick (id); });
+    for (const char* id : { "bankBefore", "bankAfter", "topOff" }) add (m, tr ("Learn “%1”").arg (nameOf (id)), {}, [this, id] { setLearning (true); if (learning) pick (id); });
     m->addSeparator();
     add (m, tr ("MIDI settings…"), {}, [this] { midiSettings(); });
     m->addSeparator();
@@ -778,7 +813,7 @@ void VjWindow::buildMenus()
     auto* help = menuBar()->addMenu (tr ("Help"));
     add (help, tr ("Keys"), {}, [this]
     {
-        auto* m = new QMessageBox (QMessageBox::NoIcon, tr ("Keys"), tr ("<b>Four rows of four keys</b>: play a clip<br><b>← →</b>: crossfader<br><b>↑ ↓</b>: previous and next bank<br><b>T</b>: tap the tempo<br><b>Esc</b>: panic, and back<br><b>Cmd + Return</b>: output on or off<br><b>Shift + Cmd + L</b>: Live mode"), QMessageBox::Ok, this);
+        auto* m = new QMessageBox (QMessageBox::NoIcon, tr ("Keys"), tr ("<b>Four rows of four keys</b>: play a clip<br><b>← →</b>: crossfader<br><b>↑ ↓</b>: previous and next bank<br><b>T</b>: tap the tempo<br><b>Backspace</b>: remove the shape over the video<br><b>Esc</b>: panic, and back<br><b>Cmd + Return</b>: output on or off<br><b>Shift + Cmd + L</b>: Live mode"), QMessageBox::Ok, this);
         m->setAttribute (Qt::WA_DeleteOnClose);
         m->setModal (false);
         m->show();
@@ -805,8 +840,9 @@ void VjWindow::press (int i)
     select (i);
     const Slot& s = bank.at (i);
     const int l = layerFor ((Target) targets->checkedId());
-    pendingId = 0;
+    if (! s.shape) pendingId = 0;
     if (s.state == Slot::Loading || s.state == Slot::Resting) { pendingId = s.id; pendingLayer = l; return; }     // il partira des qu'il est pret
+    if (s.shape) return toggleTop (i);
     if (s.state != Slot::Ready)
     {
         // Jamais de fenetre qui s'ouvre toute seule pendant le jeu : on le dit seulement
@@ -825,7 +861,7 @@ void VjWindow::launch (int i, int l)
     showPlaying();
     showNames();
 }
-void VjWindow::showPlaying() { pads->setPlaying (bank.find (playingId[0]), bank.find (playingId[1])); }
+void VjWindow::showPlaying() { pads->setPlaying (bank.find (playingId[0]), bank.find (playingId[1]), topSlot()); }
 void VjWindow::showBank (int b)
 {
     if (applying || b < 0 || b >= bank.count() || b == bank.current()) return;
@@ -935,18 +971,39 @@ void VjWindow::showStrobe()
 void VjWindow::showEffectsOf (int l)
 {
     fxLayer->button (l)->setChecked (true);
-    for (int e = 0; e < Engine::kEffects; ++e)
+    for (int e = 0; e < kRows; ++e)
     {
+        const auto& f = effects[l][fxShown * kRows + e];
         const QSignalBlocker quiet (rows[e].amount);
-        rows[e].on->setChecked (effects[l][e].on);
-        rows[e].amount->setValue (qRound (effects[l][e].amount * 100));
-        rows[e].beat->setChecked (effects[l][e].beat);
+        rows[e].on->setChecked (f.on);
+        rows[e].amount->setValue (qRound (f.amount * 100));
+        rows[e].beat->setChecked (f.beat);
+    }
+    for (int p = 0; p < 2; ++p)                       // l'autre page a un effet allume : un point
+    {
+        bool lit = false;
+        for (int e = 0; e < kRows; ++e) lit |= effects[l][p * kRows + e].on;
+        pageDot[p]->setVisible (lit && p != fxShown);
     }
 }
-void VjWindow::sendEffect (int e)
+void VjWindow::showPage (int p)
 {
-    const int l = fxLayer->checkedId();
-    effects[l][e] = { rows[e].on->isChecked(), rows[e].amount->value() / 100.0, rows[e].beat->isChecked() };
+    fxShown = p;
+    fxPage->button (p)->setChecked (true);
+    for (int e = 0; e < kRows; ++e)
+    {
+        const EffectName& n = kEffectList[p * kRows + e];
+        rows[e].on->setText (n.shown());
+        rows[e].amount->setAccessibleName (n.shown());
+        rows[e].amount->setToolTip (n.tip());
+        rows[e].beat->setAccessibleName (tr ("%1 on the beat").arg (n.shown()));
+    }
+    showEffectsOf (fxLayer->checkedId());
+}
+void VjWindow::sendEffect (int row)
+{
+    const int l = fxLayer->checkedId(), e = fxShown * kRows + row;
+    effects[l][e] = { rows[row].on->isChecked(), rows[row].amount->value() / 100.0, rows[row].beat->isChecked() };
     engine.setEffect (l, (Engine::Effect) e, effects[l][e]);
     touch();
 }
@@ -997,6 +1054,7 @@ int VjWindow::slotOfKey (const QKeyEvent* e)
 void VjWindow::keyPressEvent (QKeyEvent* e)
 {
     if (e->key() == Qt::Key_Escape) { if (! e->isAutoRepeat()) setPanic (! panic->isChecked()); return; }
+    if (e->key() == Qt::Key_Backspace) return topOff();
     const bool plain = ! (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier | Qt::MetaModifier));
     if (plain && e->key() == Qt::Key_Left) return setFade (fader->value() - 5);
     if (plain && e->key() == Qt::Key_Right) return setFade (fader->value() + 5);
@@ -1049,6 +1107,7 @@ void VjWindow::slotMenu (int i, QPoint at)
     select (i);
     QMenu m (this);
     connect (m.addAction (bank.at (i).state == Slot::Empty ? tr ("Choose a video…") : bank.at (i).state == Slot::Missing ? tr ("Find…") : tr ("Replace…")), &QAction::triggered, this, [this, i] { chooseVideo (i); });
+    if (bank.at (i).state == Slot::Empty) connect (m.addAction (tr ("New shape")), &QAction::triggered, this, [this, i] { newShape (i); });
     if (bank.count() > 1 && bank.at (i).state != Slot::Empty)
     {
         auto* copy = m.addMenu (tr ("Copy to"));
@@ -1115,7 +1174,7 @@ QJsonObject VjWindow::state() const
     for (int l = 0; l < 2; ++l)
     {
         QJsonObject one;
-        for (int e = 0; e < Engine::kEffects; ++e) one[kEffectNames[e]] = QJsonObject { { "amount", qRound (effects[l][e].amount * 100) }, { "beat", effects[l][e].beat } };
+        for (int e = 0; e < Engine::kEffects; ++e) one[kEffectList[e].json] = QJsonObject { { "amount", qRound (effects[l][e].amount * 100) }, { "beat", effects[l][e].beat } };
         fx[l == 0 ? "A" : "B"] = one;
     }
     return { { "banks", bank.toJson() }, { "current", bank.current() }, { "tempo", ownTempo }, { "blend", kBlendNames[std::max (0, blend->currentIndex())] },
@@ -1125,12 +1184,13 @@ void VjWindow::apply (const QJsonObject& s)           // effets et strobe toujou
 {
     applying = true;
     pendingId = found = 0;
+    topOff();
     setStrobe (false);
     for (int l = 0; l < 2; ++l)
         for (int e = 0; e < Engine::kEffects; ++e)
         {
-            const QJsonObject o = s["effects"].toObject()[l == 0 ? "A" : "B"].toObject()[kEffectNames[e]].toObject();
-            effects[l][e] = { false, std::clamp (o["amount"].toInt (e == Engine::Negative || e == Engine::Mono ? 100 : 50), 0, 100) / 100.0, o["beat"].toBool() };
+            const QJsonObject o = s["effects"].toObject()[l == 0 ? "A" : "B"].toObject()[kEffectList[e].json].toObject();
+            effects[l][e] = { false, std::clamp (o["amount"].toInt (qRound (100 * kEffectList[e].amount)), 0, 100) / 100.0, o["beat"].toBool() };
             engine.setEffect (l, (Engine::Effect) e, effects[l][e]);
         }
     showEffectsOf (fxLayer->checkedId());
@@ -1482,6 +1542,7 @@ void VjWindow::showClip()
     if (selected < 0) return;
     const Slot& s = bank.at (selected);
     const bool there = s.state != Slot::Empty;
+    showPanel();
     selName->setText (there ? selName->fontMetrics().elidedText (s.name, Qt::ElideRight, 215) : tr ("Empty place"));
     QString info;
     if (s.clip)
@@ -1518,7 +1579,7 @@ void VjWindow::showOutput()
     const bool on = output.isOpen() || output.isWaiting();
     outButton->setChecked (on);
     outButton->setText (output.isWaiting() ? tr ("Unplugged") : on ? tr ("Output on") : tr ("Start output"));
-    outInfo->setText (panic->isChecked() ? tr ("Panic") : output.description());
+    outInfo->setText (panic->isChecked() ? tr ("Panic") : topId != 0 ? tr ("Over the video: %1").arg (topName) : output.description());
     viewOut->setLine (panic->isChecked() || output.isWaiting() ? T::alert : on ? T::orange : T::buttonOver);
 }
 void VjWindow::say (const QString& text, bool bad)

@@ -1,5 +1,6 @@
 // Fuzzy VJing Player — la fenetre et le MIDI : apprendre une commande, puis l'executer. Licence : GPLv3.
 // Un controleur ne fait que ce que feraient la souris ou le clavier, et n'ouvre jamais de fenetre.
+#include "effect_names.h"
 #include "midi_dialog.h"
 #include "style.h"
 #include "views.h"
@@ -18,7 +19,6 @@
 namespace T = fuzzy::theme;
 
 static constexpr int kLong = 400;                     // ms : au-dela, un appui ne vaut que tant qu'on tient
-static const char* const kEffects[Engine::kEffects] { "color", "negative", "mono", "grain", "vhs", "kaleidoscope" };
 
 const QList<VjWindow::Command>& VjWindow::commands()
 {
@@ -31,16 +31,16 @@ const QList<VjWindow::Command>& VjWindow::commands()
           << C { "blend", tr ("Blend"), C::List } << C { "strobe", tr ("Strobe"), C::Toggle } << C { "strobeEvery", tr ("Strobe rate"), C::List }
           << C { "tap", tr ("Tap"), C::Button } << C { "panic", tr ("Panic"), C::Toggle }
           << C { "toAuto", tr ("A clip goes to Auto"), C::Button } << C { "toA", tr ("A clip goes to A"), C::Button } << C { "toB", tr ("A clip goes to B"), C::Button }
+          << C { "topOff", tr ("Remove the shape over the video"), C::Button }
           << C { "bankBefore", tr ("Previous bank"), C::Button } << C { "bankAfter", tr ("Next bank"), C::Button };
         for (int i = 1; i <= Bank::kMost; ++i) l << C { QString ("bank%1").arg (i), tr ("Bank number %1").arg (i), C::Button };
         l << C { "loop", tr ("Loop or Once"), C::Toggle } << C { "speed", tr ("Speed"), C::Knob } << C { "reverse", tr ("Reverse"), C::Toggle };
-        const QString names[Engine::kEffects] { tr ("Color"), tr ("Negative"), tr ("Black and white"), tr ("Grain"), tr ("VHS"), tr ("Kaleidoscope") };
         for (const char* layer : { "A", "B" })
         {
             for (int e = 0; e < Engine::kEffects; ++e)
             {
-                const QString id = QString ("%1.%2.").arg (layer, kEffects[e]);
-                l << C { id + "on", tr ("%1 on %2").arg (names[e], layer), C::Toggle } << C { id + "amount", tr ("%1 on %2, amount").arg (names[e], layer), C::Knob } << C { id + "beat", tr ("%1 on %2, Beat").arg (names[e], layer), C::Toggle };
+                const QString id = QString ("%1.%2.").arg (layer, kEffectList[e].id), name = kEffectList[e].shown();
+                l << C { id + "on", tr ("%1 on %2").arg (name, layer), C::Toggle } << C { id + "amount", tr ("%1 on %2, amount").arg (name, layer), C::Knob } << C { id + "beat", tr ("%1 on %2, Beat").arg (name, layer), C::Toggle };
             }
             l << C { QString (layer) + ".off", tr ("All effects off on %1").arg (layer), C::Button };
         }
@@ -110,6 +110,8 @@ void VjWindow::setLearning (bool on)
         {
             for (int l = 0; l < 2; ++l)
                 if (const QWidget* b = fxLayer->button (l); QRect (b->mapTo (centralWidget(), QPoint()), b->size()).contains (at)) { showEffectsOf (l); overlay->update(); }
+            for (int p = 0; p < 2; ++p)
+                if (const QWidget* b = fxPage->button (p); QRect (b->mapTo (centralWidget(), QPoint()), b->size()).contains (at)) { showPage (p); overlay->update(); }
         };
         centralWidget()->installEventFilter (this);
     }
@@ -185,6 +187,7 @@ QList<std::pair<QRect, QString>> VjWindow::learnTargets (const QWidget* in) cons
     whole (strobeEvery, "strobeEvery");
     whole (tap, "tap");
     whole (panic, "panic");
+    whole (topButton, "topOff");
     const char* const to[3] { "toAuto", "toA", "toB" };
     for (int i = 0; i < 3; ++i) whole (targets->button (i), to[i]);
     for (int b = 0; b < tabs->count(); ++b)
@@ -195,11 +198,12 @@ QList<std::pair<QRect, QString>> VjWindow::learnTargets (const QWidget* in) cons
     whole (reverse, "reverse");
     const QString layer = fxLayer->checkedId() == 0 ? "A." : "B.";
     whole (allOff, layer + "off");
-    for (int e = 0; e < Engine::kEffects; ++e)
+    for (int e = 0; e < kRows; ++e)
     {
-        whole (rows[e].on, layer + kEffects[e] + ".on");
-        whole (rows[e].amount, layer + kEffects[e] + ".amount");
-        whole (rows[e].beat, layer + kEffects[e] + ".beat");
+        const QString one = layer + kEffectList[fxShown * kRows + e].id;
+        whole (rows[e].on, one + ".on");
+        whole (rows[e].amount, one + ".amount");
+        whole (rows[e].beat, one + ".beat");
     }
     return l;
 }
@@ -267,6 +271,7 @@ void VjWindow::trigger (const QString& id, const QString& device, bool holds)
     if (id == "cutA") return setFade (0);
     if (id == "cutB") return setFade (100);
     if (id == "tap") return tapTempo();
+    if (id == "topOff") return topOff();
     if (id.startsWith ("to")) return targets->button (id == "toAuto" ? 0 : id == "toA" ? 1 : 2)->setChecked (true);
     if (id.endsWith (".off")) return effectsOff (id[0] == 'A' ? 0 : 1);
 }
@@ -286,7 +291,7 @@ static bool effectOf (const QString& id, int& layer, int& effect)
     if (id.count ('.') != 2) return false;
     layer = id[0] == 'A' ? 0 : 1;
     const QString name = id.section ('.', 1, 1);
-    for (effect = 0; effect < Engine::kEffects; ++effect) if (name == kEffects[effect]) return true;
+    for (effect = 0; effect < Engine::kEffects; ++effect) if (name == kEffectList[effect].id) return true;
     return false;
 }
 bool VjWindow::isOn (const QString& id) const
@@ -309,7 +314,7 @@ void VjWindow::setOn (const QString& id, bool on)
     if (id == "strobe") return setStrobe (on);
     if (id == "panic") return setPanic (on);
     const Slot& s = bank.at (selected);
-    if (s.state == Slot::Empty) return;
+    if (s.state == Slot::Empty || s.shape) return;
     if (id == "loop") { bank.setLoop (selected, on); return sendOptions(); }
     if (id != "reverse") return;
     if (! s.clip || ! s.clip->reversible()) return say (tr ("Reverse needs a copy optimized for live: right-click the clip, Optimize for live"), true);
@@ -337,5 +342,5 @@ void VjWindow::setValueOf (const QString& id, double v)
         QComboBox* box = id == "blend" ? blend : strobeEvery;
         return box->setCurrentIndex (qRound (v * (box->count() - 1)));
     }
-    if (id == "speed" && bank.at (selected).state != Slot::Empty) speed->setValue (qRound (v <= 0.5 ? 25 + v * 150 : 100 + (v - 0.5) * 200));
+    if (id == "speed" && bank.at (selected).state != Slot::Empty && ! bank.at (selected).shape) speed->setValue (qRound (v <= 0.5 ? 25 + v * 150 : 100 + (v - 0.5) * 200));
 }

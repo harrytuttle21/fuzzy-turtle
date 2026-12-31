@@ -2,6 +2,7 @@
 // L'image, elle, ne sait rien de tout ca : entrer ou sortir du mode Live ne touche ni aux couches, ni aux effets, ni a la sortie.
 #include "midi_dialog.h"
 #include "output_dialog.h"
+#include "shape_panel.h"
 #include "style.h"
 #include "views.h"
 #include "vj_window.h"
@@ -24,7 +25,9 @@ static QString bigger()
            "QPushButton#panic { min-height: 48px; min-width: 150px; font-size: 18px; }"
            "QPushButton#effect { min-height: 42px; min-width: 156px; max-width: 156px; font-size: 15px; padding: 0; }"
            "QPushButton#beat { min-height: 42px; min-width: 64px; max-width: 64px; font-size: 14px; padding: 0; }"
-           "QPushButton#fxA, QPushButton#fxB, QPushButton#small { min-height: 46px; }"
+           "QPushButton#fxA, QPushButton#fxB, QPushButton#small { min-height: 46px; } QPushButton#fxA, QPushButton#fxB { min-width: 28px; padding: 0 8px; }"
+           "QPushButton#topOff { min-height: 44px; min-width: 44px; font-size: 24px; padding: 0; }"
+           "QPushButton#page { min-height: 46px; min-width: 36px; font-size: 14px; padding: 0 7px; } QPushButton#small { padding: 0 10px; }"
            "QTabBar#banks::tab { min-height: 50px; font-size: 16px; padding: 0 18px; }"
            "QComboBox { font-size: 15px; }"
            "QDoubleSpinBox { font-size: 24px; }"
@@ -73,6 +76,9 @@ void VjWindow::setLive (bool on)
     fader->setMinimumHeight (on ? 52 : 40);
     for (const auto& r : rows) r.amount->setMinimumHeight (on ? 42 : 24);
     pads->setLive (on);
+    shapes->setLive (on);
+    showPanel();
+    viewOut->placeCorner();
     parts->setStretch (0, on ? 4 : 5);                // les clips d'abord : les apercus cedent un peu de place
     parts->setStretch (2, on ? 9 : 6);
     if (on) say (tr ("Live mode: settings are hidden and locked. To turn the output off, hold its button for one second."));

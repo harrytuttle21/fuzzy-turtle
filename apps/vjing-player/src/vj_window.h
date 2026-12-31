@@ -18,6 +18,7 @@ class MidiDialog;
 class OutputDialog;
 class Pads;
 class Preview;
+class ShapePanel;
 class QButtonGroup;
 class QComboBox;
 class QDoubleSpinBox;
@@ -41,6 +42,14 @@ public:
     void press (int slot);                            // joue ce clip, ou choisit un fichier si la place est vide
     int layerFor (Target t) const;                    // « Auto » : la couche la moins visible
     void setFade (int percent);
+    // Une forme se range dans une place, et se montre par-dessus les deux videos (vj_shapes.cpp)
+    void newShape (int slot = -1);                    // sans place donnee : la premiere vide
+    void toggleTop (int slot);
+    void changeShape (const Shape& s);                // celle qui est choisie
+    void topOff();
+    int selected_() const { return selected; }
+    const QWidget* ownHead_() const { return ownHead; }
+    int topSlot() const { return bank.find (topId); }
     void setPanic (bool on);
     void toggleOutput();
     void openFiles (const QStringList& files, int from = 0);
@@ -82,11 +91,15 @@ public:
     bool isLive() const;
     void setStrobe (bool on);
     void showEffectsOf (int layer);                   // les reglages de A ou de B a droite
+    void showPage (int p);
     void effectsOff (int layer);
     // Le MIDI (vj_midi.cpp). Une commande a un nom : « clip3 », « fader », « A.vhs.on »... C'est ce nom qui est appris
     struct Command { QString id, name; enum Kind { Button, Toggle, Knob, List } kind; };
     static const QList<Command>& commands();
     static QString nameOf (const QString& id);
+    bool isOn (const QString& id) const;
+    void setOn (const QString& id, bool on);
+    void setValueOf (const QString& id, double v);
     void onMidi (const midi::Message& m);
     void setLearning (bool on);
     bool isLearning() const { return learning; }
@@ -118,13 +131,16 @@ public:
     Preview *viewA = nullptr, *viewB = nullptr, *viewOut = nullptr;
     Pads* pads = nullptr;
     QSlider *fader = nullptr, *speed = nullptr;
-    QPushButton *panic = nullptr, *outButton = nullptr, *loop = nullptr, *once = nullptr, *reverse = nullptr, *jobCancel = nullptr, *tap = nullptr, *strobe = nullptr, *allOff = nullptr, *cutA = nullptr, *cutB = nullptr, *clockButton = nullptr, *live = nullptr;
-    QButtonGroup *targets = nullptr, *fxLayer = nullptr;
+    QPushButton *panic = nullptr, *outButton = nullptr, *loop = nullptr, *once = nullptr, *reverse = nullptr, *jobCancel = nullptr, *tap = nullptr, *strobe = nullptr, *allOff = nullptr, *cutA = nullptr, *cutB = nullptr, *clockButton = nullptr, *live = nullptr, *topButton = nullptr, *tabOwn = nullptr, *tabEffects = nullptr;
+    QButtonGroup *targets = nullptr, *fxLayer = nullptr, *fxPage = nullptr;
     QDoubleSpinBox* tempo = nullptr;
     QTabBar* tabs = nullptr;
+    ShapePanel* shapes = nullptr;
     QComboBox *blend = nullptr, *strobeEvery = nullptr;
     struct EffectRow { QPushButton* on = nullptr; QSlider* amount = nullptr; QPushButton* beat = nullptr; };
-    EffectRow rows[Engine::kEffects];
+    EffectRow rows[6];                                // une page
+    int fxShown = 0;                                  // 0 : effets 1 a 6 ; 1 : 7 a 12
+    QLabel* pageDot[2] {};
     QLabel *beatLight = nullptr, *strobeInfo = nullptr;
     QLabel *nameA = nullptr, *nameB = nullptr, *outInfo = nullptr, *selName = nullptr, *selInfo = nullptr, *speedText = nullptr, *fps = nullptr, *cpu = nullptr, *ram = nullptr, *maschineText = nullptr, *message = nullptr, *jobText = nullptr;
     QProgressBar* jobBar = nullptr;
@@ -178,9 +194,17 @@ private:
     QTimer* hold = nullptr;
     QList<QWidget*> settings;                         // cache en mode Live
     QList<QAction*> risky;                            // bloque en mode Live
+    int topId = 0;                                    // la forme montree ; elle reste quand on change de banque
+    QString topName;
+    bool ownTab = true;                               // a droite, pour une forme : ses reglages, ou les effets
+    QWidget* buildShape();
+    void showPanel();
+    void showTop();
+    QLabel* ownName = nullptr;
+    QWidget *ownHead = nullptr, *fxBox = nullptr;
     QWidget *topBar = nullptr, *clipCard = nullptr;
     QVBoxLayout* parts = nullptr;                     // apercus, crossfader, clips
-    void sendEffect (int e);
+    void sendEffect (int row);
     void slotMenu (int slot, QPoint at);
     int selected = -1, lastShown = 0, silent = 0;
     QString shownName[2];
@@ -213,10 +237,7 @@ private:
     QByteArray drawnMaschine;
     QHash<qint64, std::vector<fuzzy::control::Rgb>> thumbs;
     const std::vector<fuzzy::control::Rgb>& thumb (const QImage& i, int w, int h);
-    bool isOn (const QString& id) const;
-    void setOn (const QString& id, bool on);
     double valueOf (const QString& id) const;         // de 0 a 1
-    void setValueOf (const QString& id, double v);
     struct Optimizing;
     std::unique_ptr<Optimizing> optimizing;
     QTimer* jobTimer = nullptr;

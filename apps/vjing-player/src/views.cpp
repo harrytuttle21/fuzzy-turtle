@@ -16,12 +16,21 @@ namespace T = fuzzy::theme;
 static const char kMove[] = "application/x-fuzzy-vj-slot";
 
 Preview::Preview (const QColor& c, QWidget* parent) : QWidget (parent), line (c) { setMinimumSize (200, 112); }
+QRect Preview::place() const { const QSize s = QSize (16, 9).scaled (size(), Qt::KeepAspectRatio); return { QPoint ((width() - s.width()) / 2, height() - s.height()), s }; }
+void Preview::placeCorner()
+{
+    if (corner == nullptr) return;
+    corner->adjustSize();
+    const QRect r = place();
+    const int beside = r.right() + 8, inside = r.right() - 8 - corner->width();
+    const bool room = beside + corner->width() <= width();
+    corner->move (room ? beside : inside, r.bottom() - corner->height() - (room ? 0 : 8));
+}
 void Preview::paintEvent (QPaintEvent*)
 {
     QPainter p (this);
     p.setRenderHints (QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
-    QSize s = QSize (16, 9).scaled (size(), Qt::KeepAspectRatio);
-    const QRect r (QPoint ((width() - s.width()) / 2, height() - s.height()), s);
+    const QRect r = place();
     QPainterPath round;
     round.addRoundedRect (QRectF (r).adjusted (1, 1, -1, -1), 6, 6);
     p.setClipPath (round);
@@ -49,7 +58,7 @@ int Pads::slotAt (QPoint p) const
     for (int i = 0; i < Bank::kSlots; ++i) if (rectOf (i).contains (p)) return i;
     return -1;
 }
-void Pads::setPlaying (int a, int b) { playing[0] = a; playing[1] = b; update(); }
+void Pads::setPlaying (int a, int b, int over) { playing[0] = a; playing[1] = b; top = over; update(); }
 
 void Pads::paintEvent (QPaintEvent* e)
 {
@@ -73,11 +82,12 @@ void Pads::paintEvent (QPaintEvent* e)
         p.save();
         p.setClipPath (round);
         p.fillRect (r, over == i ? T::buttonOver : vj::emptyPlace());
+        if (s.shape) p.fillRect (r, QColor (11, 11, 14));
         const QRect strip (r.left(), r.bottom() - low + 1, r.width(), low);
         if (! s.picture.isNull())
         {
             const QRect room = r.adjusted (0, 0, 0, 1 - low);
-            const QSize z = s.picture.size().scaled (room.size(), Qt::KeepAspectRatioByExpanding);
+            const QSize z = s.picture.size().scaled (room.size(), s.shape ? Qt::KeepAspectRatio : Qt::KeepAspectRatioByExpanding);         // une forme se voit entiere
             p.setClipRect (room, Qt::IntersectClip);
             p.setOpacity (wrong ? 0.35 : 1);
             p.drawImage (QRect (room.center() - QPoint (z.width() / 2, z.height() / 2), z), s.picture);
@@ -87,14 +97,15 @@ void Pads::paintEvent (QPaintEvent* e)
         if (s.state != Slot::Empty) p.fillRect (strip, T::bar);
         p.setFont (f);
         p.setPen (s.state == Slot::Empty ? T::dim : T::text);
-        const bool direct = s.fast || (s.clip && s.clip->reversible());
+        const QString mark = s.shape ? tr ("SHAPE") : s.fast || (s.clip && s.clip->reversible()) ? (s.reverse ? "REV" : "HAP") : "";       // une copie optimisee ; REV : a l'envers
+        const int side = mark.isEmpty() ? 0 : QFontMetrics (tiny).horizontalAdvance (mark) + 8;
         const QString text = s.state != Slot::Empty ? s.name : live ? QString() : tr ("Drop a video");
-        p.drawText (strip.adjusted (9, 0, -9, -1), Qt::AlignVCenter | Qt::AlignLeft, p.fontMetrics().elidedText (text, Qt::ElideRight, strip.width() - 18 - (direct ? 34 : 0)));
-        if (direct)                                   // une copie optimisee ; REV : a l'envers
+        p.drawText (strip.adjusted (9, 0, -9, -1), Qt::AlignVCenter | Qt::AlignLeft, p.fontMetrics().elidedText (text, Qt::ElideRight, strip.width() - 18 - side));
+        if (side > 0)
         {
             p.setFont (tiny);
             p.setPen (T::soft);
-            p.drawText (strip.adjusted (9, 0, -9, -1), Qt::AlignVCenter | Qt::AlignRight, s.reverse ? "REV" : "HAP");
+            p.drawText (strip.adjusted (9, 0, -9, -1), Qt::AlignVCenter | Qt::AlignRight, mark);
         }
         if (wrong || (s.state == Slot::Loading && s.picture.isNull()))
         {
@@ -115,9 +126,10 @@ void Pads::paintEvent (QPaintEvent* e)
         };
         if (i < keys.size()) badge (QString (keys[i]), T::bar, T::text, false);
         if (a || b) badge (a && b ? "A B" : a ? "A" : "B", a ? vj::colorA : vj::colorB, T::onOrange, true);
+        if (top == i) badge (tr ("TOP"), vj::colorTop, T::onOrange, true);
         p.restore();
         p.setBrush (Qt::NoBrush);
-        p.setPen (QPen (a ? vj::lineA() : b ? vj::lineB() : selected == i ? T::soft : T::button, a || b ? 3 : 2));
+        p.setPen (QPen (top == i ? vj::lineTop() : a ? vj::lineA() : b ? vj::lineB() : selected == i ? T::soft : T::button, a || b || top == i ? 3 : 2));
         p.drawPath (round);
     }
 }
@@ -171,7 +183,7 @@ bool Pads::event (QEvent* e)
     {
         auto* h = static_cast<QHelpEvent*> (e);
         const int i = slotAt (h->pos());
-        if (i >= 0 && bank.at (i).state != Slot::Empty) QToolTip::showText (h->globalPos(), bank.at (i).error.isEmpty() ? bank.at (i).path : bank.at (i).error + "\n" + bank.at (i).path, this, rectOf (i));
+        if (i >= 0 && bank.at (i).state != Slot::Empty) QToolTip::showText (h->globalPos(), bank.at (i).shape ? tr ("Over the video. Press again to remove it.") : bank.at (i).error.isEmpty() ? bank.at (i).path : bank.at (i).error + "\n" + bank.at (i).path, this, rectOf (i));
         else QToolTip::hideText();
         return true;
     }

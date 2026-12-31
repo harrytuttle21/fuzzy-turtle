@@ -124,6 +124,7 @@ int Bank::find (int id) const { for (int i = 0; id > 0 && i < kSlots; ++i) if (a
 void Bank::load (int b, int i)
 {
     Slot& s = place (b, i);
+    if (s.shape) { if (b == now) emit changed (i); return; }          // rien a lire
     if (s.stop) *s.stop = true;
     s.stop = std::make_shared<std::atomic<bool>> (false);
     s.ticket = ++tickets;
@@ -280,6 +281,32 @@ void Bank::put (int b, int i, const QString& path, bool loop, int speed, bool re
     load (b, i);
     emit touched();
 }
+static constexpr QSize kPicture (320, 180);
+void Bank::putShape (int b, int i, const Shape& s)
+{
+    Slot& p = place (b, i);
+    if (p.stop) *p.stop = true;
+    p = {};
+    p.id = ++ids;
+    p.state = Slot::Ready;
+    p.shape = s;
+    p.name = s.name();
+    p.picture = s.picture (kPicture);
+    if (b == now) emit changed (i);
+    emit touched();
+}
+void Bank::setShape (int i, const Shape& s)
+{
+    Slot& p = place (now, i);
+    if (! p.shape || *p.shape == s) return;
+    p.shape = s;
+    p.name = s.name();
+    p.picture = s.picture (kPicture);
+    emit changed (i);
+    emit touched();
+}
+int Bank::firstEmpty() const { for (int i = 0; i < kSlots; ++i) if (at (i).state == Slot::Empty) return i; return -1; }
+bool Bank::has (int id) const { for (const Sheet& s : sheets) for (const Slot& p : s.slots_) if (id > 0 && p.id == id) return true; return false; }
 int Bank::add (const QStringList& files, int from)
 {
     int n = 0, i = from;
@@ -313,7 +340,7 @@ bool Bank::copyTo (int i, int b)
     const Slot& s = at (i);
     if (s.state == Slot::Empty || b < 0 || b >= count()) return false;
     for (int n = 0; n < kSlots; ++n)
-        if (at (b, n).state == Slot::Empty) { put (b, n, s.path, s.loop, s.speed, s.reverse, s.optimized); return true; }
+        if (at (b, n).state == Slot::Empty) { if (s.shape) putShape (b, n, Shape (*s.shape)); else put (b, n, s.path, s.loop, s.speed, s.reverse, s.optimized); return true; }
     return false;
 }
 void Bank::setLoop (int i, bool on) { place (now, i).loop = on; emit changed (i); emit touched(); }
@@ -336,7 +363,8 @@ QJsonArray Bank::toJson() const
     {
         QJsonArray list;
         for (int i = 0; i < kSlots; ++i)
-            if (const Slot& p = s.slots_[(size_t) i]; p.state != Slot::Empty)
+            if (const Slot& p = s.slots_[(size_t) i]; p.shape) list.append (QJsonObject { { "slot", i + 1 }, { "shape", p.shape->toJson() } });
+            else if (p.state != Slot::Empty)
             {
                 QJsonObject o { { "slot", i + 1 }, { "path", p.path }, { "size", (double) p.size }, { "loop", p.loop }, { "speed", p.speed } };
                 if (p.reverse) o["reverse"] = true;
@@ -361,6 +389,16 @@ void Bank::fromJson (const QJsonArray& all, int which)
         {
             const int i = v["slot"].toInt() - 1;
             const QString path = v["path"].toString();
+            if (const QJsonObject o = v["shape"].toObject(); i >= 0 && i < kSlots && ! o.isEmpty())
+            {
+                Slot& p = s.slots_[(size_t) i];
+                p.state = Slot::Ready;
+                p.id = ++ids;
+                p.shape = Shape::fromJson (o);
+                p.name = p.shape->name();
+                p.picture = p.shape->picture (kPicture);
+                continue;
+            }
             if (i < 0 || i >= kSlots || path.isEmpty()) continue;
             Slot& p = s.slots_[(size_t) i];
             p.state = Slot::Loading;

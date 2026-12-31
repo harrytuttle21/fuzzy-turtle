@@ -4,6 +4,7 @@
 #include "output_dialog.h"
 #include "pace.h"
 #include "project.h"
+#include "shape_panel.h"
 #include "style.h"
 #include "views.h"
 #include "vj_window.h"
@@ -757,6 +758,135 @@ int main (int argc, char** argv)
         w.grab().save (shots + "/vj2.png");
         w.allOff->click();
 
+        // La deuxieme page (VJ6a). Chaque effet est compare, point par point, a l'image d'origine
+        {
+            w.press (15);
+            settle();
+            const QImage base = w.viewA->image;
+            const auto row = [] (int e) { return e - 6; };
+            const auto put = [&] (int e, int amount) { w.showPage (1); w.allOff->click(); w.rows[row (e)].amount->setValue (amount); on (row (e), true); settle(); return w.viewA->image; };
+            // Part des points ou « i » vaut l'image d'origine prise a la place que rend « from » ; les bords des ronds ne comptent pas
+            const auto match = [&] (const QImage& i, const std::function<QPointF (double, double)>& from, const QRect& where = QRect (0, 0, 640, 360))
+            {
+                int good = 0, all = 0;
+                for (int y = where.top() + 6; y < where.bottom() - 6; y += 11)
+                    for (int x = where.left() + 6; x < where.right() - 6; x += 11)
+                    {
+                        const QPointF f = from (x + 0.5, y + 0.5);
+                        if (f.x() < 3 || f.y() < 3 || f.x() > 636 || f.y() > 356) continue;
+                        const QColor c = base.pixelColor (int (f.x()), int (f.y())), d = i.pixelColor (x, y);
+                        const QColor l = base.pixelColor (int (f.x()) - 3, int (f.y())), t = base.pixelColor (int (f.x()), int (f.y()) - 3), r = base.pixelColor (int (f.x()) + 3, int (f.y())), b = base.pixelColor (int (f.x()), int (f.y()) + 3);
+                        bool edge = false;
+                        for (const QColor& o : { l, t, r, b }) edge |= ! near (c, o.red(), o.green(), o.blue(), 8);
+                        if (edge) continue;
+                        ++all;
+                        good += near (d, c.red(), c.green(), c.blue(), 20);
+                    }
+                return all < 50 ? 0.0 : double (good) / all;
+            };
+            check (w.fxShown == 0 && w.rows[5].on->text() == "Kaleidoscope", "page 1 : les six d'avant");
+            w.fxPage->button (1)->click();
+            check (w.fxShown == 1 && w.rows[0].on->text() == "Mirror" && w.rows[5].on->text() == "Posterize" && ! w.rows[0].amount->toolTip().isEmpty(), "page 2 : Mirror, Split, Zoom, Echo, Pixels, Posterize");
+            const auto fold = [] (double v, double all) { return std::min (v, all - v); };
+            const double m1 = match (put (Engine::Mirror, 0), [&] (double x, double y) { return QPointF (fold (x, 640), y); });
+            const double m2 = match (put (Engine::Mirror, 50), [&] (double x, double y) { return QPointF (x, fold (y, 360)); });
+            const double m3 = match (put (Engine::Mirror, 100), [&] (double x, double y) { return QPointF (fold (x, 640), fold (y, 360)); });
+            check (std::min ({ m1, m2, m3 }) > 0.97, QString ("Mirror : gauche et droite, haut et bas, les deux (%1, %2, %3)").arg (m1, 0, 'f', 2).arg (m2, 0, 'f', 2).arg (m3, 0, 'f', 2));
+            double worst = 1;
+            for (const auto& [amount, n] : { std::pair { 0, 2 }, { 16, 3 }, { 30, 4 } }) worst = std::min (worst, match (put (Engine::Split, amount), [n = n] (double x, double y) { return QPointF (320 + std::fmod (x, 640.0 / n) - 320.0 / n, y); }));
+            for (const auto& [amount, n] : { std::pair { 35, 2 }, { 50, 3 }, { 63, 4 } }) worst = std::min (worst, match (put (Engine::Split, amount), [n = n] (double x, double y) { return QPointF (x, 180 + std::fmod (y, 360.0 / n) - 180.0 / n); }));
+            for (const auto& [amount, n] : { std::pair { 70, 2 }, { 82, 3 }, { 100, 4 } }) worst = std::min (worst, match (put (Engine::Split, amount), [n = n] (double x, double y) { return QPointF (std::fmod (x * n, 640), std::fmod (y * n, 360)); }));
+            check (worst > 0.9, QString ("Split : 2, 3, 4 colonnes, rangees, carreaux (%1)").arg (worst, 0, 'f', 2));
+            w.grab().save (shots + "/vj6a_split.png");
+            const double z = match (put (Engine::Zoom, 100), [] (double x, double y) { return QPointF (320 + (x - 320) / 3, 180 + (y - 180) / 3); });
+            check (z > 0.95, QString ("Zoom : trois fois plus pres, au centre (%1)").arg (z, 0, 'f', 2));
+            const QImage px = put (Engine::Pixels, 100);
+            int flat = 0, squares = 0;
+            for (int gy = 0; gy < 9; ++gy) for (int gx = 0; gx < 16; ++gx, ++squares) { const QColor c = px.pixelColor (gx * 40 + 20, gy * 40 + 20); bool same = true; for (const QPoint p : { QPoint (4, 4), QPoint (35, 4), QPoint (4, 35), QPoint (35, 35) }) { const QColor d = px.pixelColor (gx * 40 + p.x(), gy * 40 + p.y()); same &= near (d, c.red(), c.green(), c.blue(), 3); } flat += same; }
+            check (flat == squares && spread (px) > 20, QString ("Pixels : 16 carres sur 9, unis (%1 sur %2)").arg (flat).arg (squares));
+            const QImage post = put (Engine::Posterize, 100);
+            int few = 0, seen = 0;
+            for (int y = 5; y < 360; y += 9) for (int x = 5; x < 640; x += 9, ++seen) { const QColor c = post.pixelColor (x, y); bool ends = true; for (const int v : { c.red(), c.green(), c.blue() }) ends &= v < 12 || v > 243; few += ends; }
+            check (few > seen * 0.9 && spread (post) > 20, QString ("Posterize : deux valeurs par couleur (%1 sur %2)").arg (few).arg (seen));
+            // Echo
+            const QImage calm = put (Engine::Echo, 100);
+            check (match (calm, [] (double x, double y) { return QPointF (x, y); }) > 0.98, "Echo : une image qui ne bouge pas ne change pas");
+            QImage plainOne (64, 36, QImage::Format_RGB32);
+            plainOne.fill (Qt::white);
+            plainOne.save (tmp.path() + "/white.png");
+            plainOne.fill (Qt::black);
+            plainOne.save (tmp.path() + "/black.png");
+            const int free1 = 12, free2 = 11;
+            w.bank.put (free1, tmp.path() + "/white.png");
+            w.bank.put (free2, tmp.path() + "/black.png");
+            until ([&] { return w.bank.at (free1).state == Slot::Ready && w.bank.at (free2).state == Slot::Ready; });
+            const auto middle = [&] { return at (w.viewA->image, 0.5, 0.5).red(); };
+            w.press (free1);
+            settle();
+            QElapsedTimer fade;
+            w.press (free2);
+            fade.start();
+            until ([&] { return middle() < 250; });
+            wait (400);
+            const int soon = middle();
+            const double expected = 255 * std::exp (-fade.elapsed() / 1000.0 / 1.25);
+            const bool gone = until ([&] { return middle() == 0; }, 12000);
+            check (std::abs (soon - expected) < 55 && gone, QString ("   du blanc au noir : une trainee (%1 apres %2 ms, attendu %3), qui finit par disparaitre tout a fait").arg (soon).arg (fade.elapsed()).arg (expected, 0, 'f', 0));
+            w.press (free1);
+            settle();
+            check (middle() == 255, "   du noir au blanc : tout de suite");
+            on (row (Engine::Echo), false);
+            w.press (free2);
+            settle();
+            on (row (Engine::Echo), true);
+            settle();
+            check (middle() == 0, "   rallume plus tard : l'ancienne trainee ne revient pas");
+            w.allOff->click();
+            // Miroir au tempo : il va et vient, sans milieu
+            w.press (15);
+            w.tempo->setValue (60);
+            w.rows[row (Engine::Mirror)].amount->setValue (0);
+            w.rows[row (Engine::Mirror)].beat->click();
+            on (row (Engine::Mirror), true);
+            int folded = 0, straight = 0, between = 0;
+            for (int i = 0; i < 50; ++i)
+            {
+                wait (50);
+                const QImage now = w.viewA->image;
+                const double a = match (now, [] (double x, double y) { return QPointF (x, y); }, QRect (330, 0, 310, 360)), b = match (now, [&] (double x, double y) { return QPointF (fold (x, 640), y); }, QRect (330, 0, 310, 360));
+                ++(b > 0.95 ? folded : a > 0.95 ? straight : between);
+            }
+            check (folded > 5 && straight > 5 && between <= 1, QString ("Mirror au tempo : %1 fois plie, %2 fois droit, %3 entre les deux").arg (folded).arg (straight).arg (between));
+            // Tous ensemble, puis les points et les pages
+            w.rows[row (Engine::Mirror)].beat->click();
+            for (int p : { 0, 1 }) { w.showPage (p); for (int e = 0; e < 6; ++e) on (e, true); }
+            settle();
+            check (spread (w.viewA->image) > 5, "les douze a la fois : une image");
+            w.showPage (0);
+            check (w.pageDot[1]->isVisible() && ! w.pageDot[0]->isVisible(), "un point signale les effets allumes de l'autre page");
+            w.grab().save (shots + "/vj6a_page1.png");
+            w.showPage (1);
+            check (w.pageDot[0]->isVisible() && ! w.pageDot[1]->isVisible(), "   dans les deux sens");
+            w.grab().save (shots + "/vj6a.png");
+            w.setLive (true);
+            wait (400);
+            bool room = true;                                    // deux pages entieres, meme en grand
+            for (int p : { 0, 1 }) { const auto* b = w.fxPage->button (p); room &= b->width() >= b->sizeHint().width() && b->parentWidget()->rect().contains (b->geometry()); }
+            check (room, QString ("en mode Live, les pages gardent leur place (%1 et %2)").arg (w.fxPage->button (0)->width()).arg (w.fxPage->button (1)->width()));
+            w.grab().save (shots + "/vj6a_live.png");
+            w.setLive (false);
+            w.fxLayer->button (1)->click();
+            check (! w.pageDot[0]->isVisible() && ! w.rows[0].on->isChecked(), "   B a les siens");
+            w.fxLayer->button (0)->click();
+            w.allOff->click();
+            check (! w.pageDot[0]->isVisible() && ! w.pageDot[1]->isVisible() && match (([&] { settle(); return w.viewA->image; }) (), [] (double x, double y) { return QPointF (x, y); }) > 0.99, "All off eteint les deux pages");
+            w.removeSlot (free1);
+            w.removeSlot (free2);
+            w.showPage (0);
+            w.press (13);
+            settle();
+        }
+
         // Beat : l'effet va et vient au tempo
         w.tempo->setValue (60);
         on (Engine::Negative, true);
@@ -1142,6 +1272,9 @@ int main (int argc, char** argv)
     w.rows[Engine::Vhs].amount->setValue (77);
     w.rows[Engine::Vhs].beat->click();
     w.rows[Engine::Vhs].on->click();
+    w.showPage (1);
+    w.rows[Engine::Echo - 6].amount->setValue (33);
+    w.showPage (0);
     check (w.isUnsaved() && w.windowTitle().startsWith ("Untitled") && w.isWindowModified(), "pas enregistre : le titre le dit");
     check (w.saveProject() && proposed == "My show.fuzzy" && w.projectFolder() == one && QFile::exists (one + "/project.json") && ! w.isUnsaved() && w.windowTitle().startsWith ("One"), "Save : demande ou, la premiere fois : " + w.message->text());
     const auto read = [] (const QString& f) { QFile x (f + "/project.json"); return x.open (QIODevice::ReadOnly) ? QJsonDocument::fromJson (x.readAll()).object() : QJsonObject(); };
@@ -1170,6 +1303,25 @@ int main (int argc, char** argv)
     check (w.bank.count() == 2 && w.bank.nameOf (0) == "Intro" && w.bank.nameOf (1) == "Drop & bass" && w.bank.at (1, 1).name == "ramp_h264" && w.bank.at (10).speed == 150 && ! w.bank.at (10).loop, "Open : banques, noms, clips et vitesses");
     w.fxLayer->button (1)->click();
     check (w.tempo->value() == 133.5 && w.blend->currentIndex() == 2 && w.rows[Engine::Vhs].amount->value() == 77 && w.rows[Engine::Vhs].beat->isChecked() && ! w.rows[Engine::Vhs].on->isChecked() && ! w.isUnsaved(), "   tempo, fusion, force des effets ; aucun n'est allume");
+    check (json (read (one), "apps/vjing/effects/B/echo/amount").toInt() == 33 && json (read (one), "apps/vjing/effects/B/blackAndWhite/amount").toInt() == 100, "   ceux de la page 2 aussi");
+    {
+        QJsonObject before = read (one);                         // un projet d'avant la 0.9 : six effets seulement
+        QJsonObject apps = before["apps"].toObject(), mine = apps["vjing"].toObject(), all = mine["effects"].toObject();
+        for (const char* l : { "A", "B" }) { QJsonObject o = all[l].toObject(); for (const char* e : { "mirror", "split", "zoom", "echo", "pixels", "posterize" }) o.remove (e); all[l] = o; }
+        mine["effects"] = all;
+        apps["vjing"] = mine;
+        before["apps"] = apps;
+        put (shows + "/Six.fuzzy", before);
+        w.openProject (shows + "/Six.fuzzy");
+        calm();
+        w.fxLayer->button (1)->click();
+        w.showPage (1);
+        check (w.rows[Engine::Echo - 6].amount->value() == 50 && w.rows[Engine::Mirror - 6].amount->value() == 16 && ! w.isUnsaved(), "un projet d'avant s'ouvre, les nouveaux effets a leur reglage de depart");
+        w.showPage (0);
+        w.openProject (one);
+        calm();
+        w.fxLayer->button (1)->click();
+    }
     w.grab().save (shots + "/vj3a.png");
     w.bank.rename (1, "Changed");
     w.newProject();
@@ -1626,11 +1778,11 @@ int main (int argc, char** argv)
         w.setStrobe (false);
         w.setLearning (true);
         QSet<QString> seen;
-        for (int l : { 0, 1 }) { w.showEffectsOf (l); for (const auto& [r, id] : w.learnTargets (w.overlay)) seen << id; }
+        for (int p : { 1, 0 }) for (int l : { 0, 1 }) { w.showPage (p); w.showEffectsOf (l); for (const auto& [r, id] : w.learnTargets (w.overlay)) seen << id; }
         bool known = true;
         for (const QString& id : seen) known &= VjWindow::nameOf (id) != id;
         w.setLearning (false);
-        check (known && seen.size() == VjWindow::commands().size() - 2 - (Bank::kMost - w.bank.count()), QString ("tout ce qui s'apprend a un nom, et rien n'est oublie a l'ecran (%1)").arg (seen.size()));
+        check (known && seen.size() == VjWindow::commands().size() - 3 - (Bank::kMost - w.bank.count()), QString ("tout ce qui s'apprend a un nom, et rien n'est oublie a l'ecran (%1)").arg (seen.size()));
 
         midi::Map again;
         again.load();
@@ -1759,6 +1911,18 @@ int main (int argc, char** argv)
         const int cut = w.fader->value();
         hit ("screen_8");
         check (cut == 100 && w.fader->value() == 0, "bouton 8 : coupe vers B, puis vers A");
+        hit ("plug_in");
+        check (w.fxShown == 1 && fake::light ("plug_in") > fake::light ("mute"), "PLUG-IN : les effets 7 a 12, et sa lumiere");
+        hit ("screen_3");
+        check (w.rows[2].on->isChecked() && w.rows[2].on->text() == "Zoom" && w.isOn ("A.zoom.on") && ! w.isOn ("A.mono.on"), "   bouton 3 : Zoom");
+        const int zoomed = w.rows[2].amount->value();
+        for (int i = 0; i < 20; ++i) { fake::knob (3, 10); wait (3); }
+        until ([&] { return w.rows[2].amount->value() >= zoomed + 19; }, 1000);
+        check (std::abs (w.rows[2].amount->value() - zoomed - 20) <= 1, QString ("   encodeur 3 : sa force (%1 -> %2)").arg (zoomed).arg (w.rows[2].amount->value()));
+        shot ("vj6a_maschine.png");
+        hit ("screen_3");
+        hit ("plug_in");
+        check (w.fxShown == 0 && ! w.isOn ("A.zoom.on") && w.rows[Engine::Vhs].on->text() == "VHS", "   PLUG-IN encore : retour aux six premiers");
         hit ("screen_7");
         check (w.fxLayer->checkedId() == 1 && ! w.rows[Engine::Vhs].on->isChecked(), "bouton 7 : les effets de B");
         hit ("screen_7");
@@ -1976,6 +2140,249 @@ int main (int argc, char** argv)
         w.dialog->close();
         w.effectsOff (0);
         w.resize (1280, 840);
+        w.newProject();
+        w.openProject (shows + "/Moved.fuzzy");
+        calm();
+    }
+
+    section ("10 quinquies b. Les formes");
+    {
+        w.newProject();
+        w.resize (1280, 840);
+        QImage dark (64, 36, QImage::Format_RGB32);
+        dark.fill (Qt::black);
+        dark.save (tmp.path() + "/dark.png");
+        w.openFiles ({ tmp.path() + "/dark.png", clip ("corner.mp4") });
+        w.bank.addBank();
+        calm();
+        w.targets->button (VjWindow::ToA)->click();
+        w.press (0);
+        w.setFade (0);
+        w.effectsOff (0);
+        settle();
+        QMetaObject::invokeMethod (&w, [&] { w.newShape (2); });
+        check (w.bank.at (2).shape && w.selected_() == 2 && w.shapes->isVisible() && ! w.rows[0].on->isVisible() && ! w.selName->isVisible() && w.topSlot() == -1, "New shape : dans la place choisie, ses reglages a droite, rien sur la sortie");
+        const auto edit = [&] (const Shape& s) { w.bank.setShape (2, s); w.select (2); emit w.shapes->changed (s); w.changeShape (s); };
+        w.press (2);
+        settle();
+        check (w.topSlot() == 2 && w.pads->top == 2 && w.pads->playing[0] == 0 && w.outInfo->text() == "Over the video: Circle" && w.topButton->isVisible(), "un appui : par-dessus la video, qui continue (" + w.outInfo->text() + ")");
+        // Ce que dessine la carte graphique, contre la vignette dessinee par Qt
+        const auto against = [&] (const Shape& s)
+        {
+            w.engine.setShape (s);
+            settle();
+            const QImage want = s.picture ({ 640, 360 });
+            int good = 0, all = 0, lit = 0;
+            const auto count = [&] { const QImage got = w.viewOut->image; good = all = lit = 0;
+            for (int y = 1; y < 360; y += 3) for (int x = 1; x < 640; x += 3)
+            {
+                const QColor a = want.pixelColor (x, y), b = got.pixelColor (x, y);
+                ++all;
+                lit += a.lightness() > 60;
+                good += near (a, b.red(), b.green(), b.blue(), 45);
+            }
+            return good > all * 0.98; };
+            until (count, 3000);                                 // ici, le processeur dessine : la bonne image peut tarder
+            return lit < 20 ? 0.0 : double (good) / all;
+        };
+        double worst = 1;
+        QString which;
+        for (int k = 0; k < Shape::kKinds; ++k)
+            for (const bool full : { true, false })
+                for (const auto& [size, count] : { std::pair { 60, 1 }, { 45, 5 }, { 80, 12 } })
+                {
+                    Shape s;
+                    s.kind = (Shape::Kind) k;
+                    s.full = full;
+                    s.size = size;
+                    s.count = count;
+                    const double m = against (s);
+                    if (m <= worst) { worst = m; which = s.name() + QString (", %1, taille %2, %3 fois").arg (full ? "pleine" : "vide").arg (size).arg (count); w.viewOut->image.save (shots + "/vj6b_worst.png"); s.picture ({ 640, 360 }).save (shots + "/vj6b_want.png"); }
+                }
+        check (worst > 0.98, QString ("36 formes comparees a leur vignette, point par point : %1 au pire (%2)").arg (worst, 0, 'f', 3).arg (which));
+        Shape star;
+        star.kind = Shape::Star;
+        star.color = QColor (255, 210, 63);
+        star.full = false;
+        star.count = 6;
+        star.size = 45;
+        w.shapes->show (*w.bank.at (2).shape);
+        w.shapes->kinds[Shape::Star]->click();
+        w.shapes->outline->click();
+        w.shapes->colors[2]->click();
+        w.shapes->count->setValue (6);
+        w.shapes->size->setValue (45);
+        settle();
+        check (*w.bank.at (2).shape == star && w.bank.at (2).name == "Star" && w.outInfo->text().endsWith ("Star") && w.isUnsaved(), "les boutons du panneau reglent la forme, en direct");
+        w.shapes->kinds[Shape::Star]->click();
+        check (w.shapes->kinds[Shape::Star]->isChecked() && w.shapes->outline->isChecked(), "   un deuxieme clic sur le meme choix ne l'eteint pas");
+        w.shapes->askColor = [] (const QColor&) { return QColor (1, 2, 200); };
+        w.shapes->other->click();
+        check (w.bank.at (2).shape->color == QColor (1, 2, 200) && w.shapes->other->isChecked(), "   une autre couleur");
+        w.shapes->askColor = [] (const QColor&) { return QColor(); };
+        w.shapes->other->click();
+        check (w.bank.at (2).shape->color == QColor (1, 2, 200), "   annulee : la meme reste");
+        w.shapes->colors[2]->click();
+        w.grab().save (shots + "/vj6b.png");
+
+        // Elle tourne, sans sauter, et bat
+        Shape bar;                                               // une seule bande : son angle se lit
+        bar.kind = Shape::Bands;
+        bar.size = 10;
+        bar.color = Qt::white;
+        const auto leaning = [&] { double sx = 0, sy = 0; const QImage i = w.viewOut->image; for (int y = 0; y < 360; y += 2) for (int x = 0; x < 640; x += 2) if (i.pixelColor (x, y).lightness() > 128) { const double dx = x - 319.5, dy = y - 179.5; const double d = std::hypot (dx, dy); if (d < 60 || d > 170) continue; const double a = 2 * std::atan2 (dy, dx); sx += std::cos (a); sy += std::sin (a); } return std::atan2 (sy, sx) / 2 * 180 / M_PI; };
+        w.engine.setShape (bar);
+        settle();
+        const double flat = leaning();
+        bar.spin = 100;
+        w.engine.setShape (bar);
+        QElapsedTimer turning;
+        turning.start();
+        wait (600);
+        const double after = leaning(), expected = turning.elapsed() / 1000.0 * 75;
+        check (std::abs (flat) < 1 && std::abs (after - expected) < 20, QString ("Rotation : a plat, puis %1 degres apres %2 ms (attendu %3)").arg (after, 0, 'f', 0).arg (turning.elapsed()).arg (expected, 0, 'f', 0));
+        Shape dot;
+        dot.color = Qt::white;
+        dot.size = 50;
+        dot.beat = true;
+        w.tempo->setValue (60);
+        w.engine.setShape (dot);
+        settle();
+        int least = 100000, most = 0;
+        for (int i = 0; i < 40; ++i) { wait (50); int n = 0; for (int x = 0; x < 640; ++x) n += w.viewOut->image.pixelColor (x, 180).lightness() > 128; least = std::min (least, n); most = std::max (most, n); }
+        check (std::abs (least - 160) <= 4 && most > 180 && most <= 202, QString ("Beat : le rond grossit d'un quart sur le temps (%1 a %2 points)").arg (least).arg (most));
+
+        // Par-dessus les effets ; Panic cache tout ; les apercus A et B ne la montrent pas
+        dot.beat = false;
+        w.press (1);
+        w.engine.setShape (dot);
+        w.setOn ("A.negative.on", true);
+        settle();
+        check (near (out (0.5, 0.5), 255, 255, 255, 3) && at (w.viewA->image, 0.5, 0.5).lightness() < 200, "les effets restent sur la video, pas sur la forme");
+        w.setOn ("A.negative.on", false);
+        w.setPanic (true);
+        settle();
+        check (near (out (0.5, 0.5), 0, 0, 0), "Panic la cache aussi");
+        w.setPanic (false);
+        settle();
+        check (near (out (0.5, 0.5), 255, 255, 255, 3) && w.outInfo->text().contains ("Star"), "   et elle revient avec la video");
+
+        // L'enlever : sa touche, Retour arriere, le bouton sur l'apercu, une autre forme, sa place effacee, un autre projet
+        w.press (2);
+        settle();
+        check (w.topSlot() == -1 && ! w.topButton->isVisible() && ! near (out (0.5, 0.5), 255, 255, 255, 30), "un deuxieme appui l'enleve");
+        w.press (2);
+        QTest::keyClick (&w, Qt::Key_Backspace);
+        const bool byKey = w.topSlot() == -1;
+        w.press (2);
+        w.showBank (1);
+        const bool away = w.pads->top == -1 && w.topButton->isVisible();
+        w.topButton->click();
+        w.showBank (0);
+        check (byKey && away && w.topSlot() == -1, "   Retour arriere aussi ; et le bouton sur l'apercu, meme depuis une autre banque");
+        w.newShape();
+        check (w.bank.at (3).shape && w.bank.at (3).shape->kind == Shape::Circle, "New shape du menu : la premiere place vide");
+        w.press (2);
+        w.press (3);
+        check (w.topSlot() == 3, "une autre forme la remplace");
+        w.removeSlot (3);
+        settle();
+        check (w.topSlot() == -1 && w.bank.at (3).state == Slot::Empty && ! w.topButton->isVisible(), "sa place effacee : elle s'en va aussi");
+        w.press (2);
+        w.bank.copyTo (2, 1);
+        w.moveSlot (2, 5);
+        check (w.topSlot() == 5 && w.bank.at (1, 0).shape && *w.bank.at (1, 0).shape == star, "deplacee : elle reste montree ; copiee dans une autre banque");
+        w.moveSlot (5, 2);
+
+        // Une forme n'est pas un clip : ni vitesse, ni boucle, ni Reverse, ni copie HAP
+        w.select (2);
+        const QJsonObject before = w.state();
+        w.setOn ("loop", false);
+        w.setOn ("reverse", true);
+        w.setValueOf ("speed", 1);
+        w.setReverse (true);
+        asked = 0;
+        w.optimize ({ 2 });
+        w.bank.setLargest ({ 1920, 1080 });
+        w.bank.setLargest ({ 1280, 720 });
+        w.bank.retryMissing();
+        check (w.state() == before && asked == 0 && w.bank.at (2).state == Slot::Ready, "les gestes d'un clip ne lui font rien");
+        w.tabEffects->click();
+        check (! w.shapes->isVisible() && w.rows[0].on->isVisible() && w.ownHead_()->isVisible(), "Effects : les effets des videos reviennent, la forme reste choisie");
+        w.select (0);
+        w.select (2);
+        check (! w.shapes->isVisible(), "   et ce choix est garde d'une forme a l'autre");
+        w.tabOwn->click();
+        w.setLive (true);
+        wait (200);
+        w.grab().save (shots + "/vj6b_live.png");
+        w.resize (1080, 720);
+        wait (200);
+        bool inside = true;
+        for (const QWidget* b : w.centralWidget()->findChildren<QWidget*>()) if (b->isVisible() && (qobject_cast<const QAbstractButton*> (b) || qobject_cast<const QSlider*> (b))) inside &= w.rect().contains (QRect (b->mapTo (&w, QPoint()), b->size()));
+        w.grab().save (shots + "/vj6b_live_small.png");
+        const int places = w.bank.firstEmpty();
+        w.newShape();
+        check (inside && w.shapes->isVisible() && ! w.shapes->other->isVisible() && w.bank.firstEmpty() == places, "mode Live : ses reglages restent, tout tient ; en ajouter une est bloque");
+        w.setLive (false);
+        w.resize (1280, 840);
+
+        // Le projet
+        const QString shaped = shows + "/Shapes.fuzzy";
+        w.askSave = [&] (const QString&) { return shaped; };
+        check (w.saveProjectAs() && json (read (shaped), "media").toArray().size() == 2, "Save : une forme n'est pas un fichier");
+        w.newProject();
+        check (w.topSlot() == -1 && ! w.topButton->isVisible(), "New : plus rien par-dessus");
+        w.openProject (shaped);
+        calm();
+        check (w.bank.at (2).shape && *w.bank.at (2).shape == star && w.bank.at (1, 0).shape && w.bank.at (1).name == "corner" && ! w.isUnsaved() && w.topSlot() == -1, "Open : elle revient, reglee pareil, pas montree");
+        QJsonObject broken = read (shaped);
+        QJsonObject apps = broken["apps"].toObject(), mine = apps["vjing"].toObject();
+        QJsonArray banks = mine["banks"].toArray();
+        QJsonObject one0 = banks[0].toObject();
+        QJsonArray slots0 = one0["slots"].toArray();
+        slots0.append (QJsonObject { { "slot", 9 }, { "shape", QJsonObject { { "kind", "hexagon" }, { "size", 9000 }, { "count", -4 }, { "spin", "x" }, { "color", "no" } } } });
+        one0["slots"] = slots0;
+        banks[0] = one0;
+        mine["banks"] = banks;
+        apps["vjing"] = mine;
+        broken["apps"] = apps;
+        put (shows + "/Broken.fuzzy", broken);
+        w.openProject (shows + "/Broken.fuzzy");
+        calm();
+        check (w.bank.at (8).shape && w.bank.at (8).shape->kind == Shape::Circle && w.bank.at (8).shape->size == 100 && w.bank.at (8).shape->count == 1, "reglages abimes : ramenes a des valeurs possibles");
+
+        // Le MIDI et la Maschine
+        w.showBank (0);
+        w.midiIn.setListened ({ "Test" });
+        w.midiMap.notes = true;
+        const int note = w.midiMap.first + 2;
+        w.onMidi (msg (0x90, note, 100));
+        w.onMidi (msg (0x80, note, 0));
+        const bool shownByNote = w.topSlot() == 2;
+        w.setLearning (true);
+        wait (50);
+        bool learnable = false;
+        for (const auto& [r, id] : w.learnTargets (w.overlay)) learnable |= id == "topOff";
+        w.setLearning (false);
+        w.midiMap.learn (msg (0x90, 99, 1), "topOff");
+        w.onMidi (msg (0x90, 99, 100));
+        check (shownByNote && learnable && w.topSlot() == -1, "MIDI : sa touche la montre ; « l'enlever » s'apprend");
+        w.midiMap.clear();
+        { const std::lock_guard g (fake::lock); fake::plugged = { 0x1600 }; fake::taken = {}; }
+        w.onPad (3, true);
+        const auto lights = w.maschineLights();
+        fuzzy::control::Canvas left, right;
+        w.drawMaschine (left, right);
+        const bool shownByPad = w.topSlot() == 2;
+        w.onPad (3, false);
+        w.onButton ("shift", true);
+        w.onButton ("mute", true);
+        w.onButton ("mute", false);
+        w.onButton ("shift", false);
+        check (shownByPad && lights.pads[2] != lights.pads[0] && w.topSlot() == -1, "Maschine : son pad la montre, en jaune ; Shift + MUTE l'enleve");
+        { const std::lock_guard g (fake::lock); fake::plugged = {}; }
+        QSettings().remove ("midi/notes");
         w.newProject();
         w.openProject (shows + "/Moved.fuzzy");
         calm();

@@ -1,5 +1,6 @@
 // Fuzzy VJing Player — la fenetre et la Maschine : pads, boutons, encodeurs, lumieres, ecrans. Licence : GPLv3.
 // Disposition validee sur la maquette (ecran 5). Comme le MIDI, elle n'ouvre jamais de fenetre ; et elle n'allume ni n'eteint jamais la sortie.
+#include "effect_names.h"
 #include "vj_window.h"
 
 #include <QAction>
@@ -19,11 +20,8 @@ namespace fc = fuzzy::control;
 using Shade = fc::Shade;
 
 static const QString kDevice = "Maschine";
-static const char* const kNames[Engine::kEffects] { "COLOR", "NEGATIVE", "B & W", "GRAIN", "VHS", "KALEIDO" };
-static const char* const kShort[Engine::kEffects] { "COLOR", "NEG", "B & W", "GRAIN", "VHS", "KAL" };
-static const char* const kIds[Engine::kEffects] { "color", "negative", "mono", "grain", "vhs", "kaleidoscope" };
-static constexpr int kBlueHue = 9, kPinkHue = 14, kOrangeHue = 2, kRedHue = 1;
-static constexpr fc::Rgb kBlue { 92, 176, 255 }, kPink { 255, 140, 196 }, kOrange { 255, 102, 0 }, kDark { 34, 34, 42 }, kSoft { 170, 170, 178 }, kLine { 60, 60, 70 }, kRed { 194, 38, 38 };
+static constexpr int kBlueHue = 9, kPinkHue = 14, kOrangeHue = 2, kRedHue = 1, kYellowHue = 5;
+static constexpr fc::Rgb kBlue { 92, 176, 255 }, kPink { 255, 140, 196 }, kOrange { 255, 102, 0 }, kDark { 34, 34, 42 }, kSoft { 170, 170, 178 }, kLine { 60, 60, 70 }, kRed { 194, 38, 38 }, kYellow { 255, 210, 63 };
 
 // ------------------------------------------------------------------------------------------------ connecter
 void VjWindow::buildMaschine (QMenu* m)
@@ -90,7 +88,7 @@ void VjWindow::onButton (const QString& name, bool down)
     if (name.startsWith ("screen_"))
     {
         const int n = name.mid (7).toInt();
-        if (n >= 1 && n <= Engine::kEffects) id = QString (layer == 0 ? "A.%1.%2" : "B.%1.%2").arg (kIds[n - 1], shiftDown ? "beat" : "on");
+        if (n >= 1 && n <= kRows) id = QString (layer == 0 ? "A.%1.%2" : "B.%1.%2").arg (kEffectList[fxShown * kRows + n - 1].id, shiftDown ? "beat" : "on");
         else if (n == 7) showEffectsOf (1 - layer);
         else if (n == 8) id = fader->value() < 50 ? "cutB" : "cutA";
     }
@@ -102,6 +100,8 @@ void VjWindow::onButton (const QString& name, bool down)
     }
     else if (name == "play" && ! shiftDown) { if (selected >= 0 && bank.at (selected).state != Slot::Empty) press (selected); }
     else if (name == "nav_click") { if (selected >= 0) press (selected); }
+    else if (name == "plug_in") showPage (1 - fxShown);              // effets 1 a 6, ou 7 a 12
+    else if (name == "mute" && shiftDown) topOff();                // la forme par-dessus la video
     else if (name == "mute") id = layer == 0 ? "A.off" : "B.off";
     else
     {
@@ -120,8 +120,8 @@ void VjWindow::onButton (const QString& name, bool down)
 void VjWindow::onKnob (int n, int delta)
 {
     if (n < 1 || n > 8) return;
-    const QString id = n <= Engine::kEffects ? QString (fxLayer->checkedId() == 0 ? "A.%1.amount" : "B.%1.amount").arg (kIds[n - 1]) : n == 7 ? "speed" : "fader";
-    if (n == 7 && (selected < 0 || bank.at (selected).state == Slot::Empty)) return;
+    const QString id = n <= kRows ? QString (fxLayer->checkedId() == 0 ? "A.%1.amount" : "B.%1.amount").arg (kEffectList[fxShown * kRows + n - 1].id) : n == 7 ? "speed" : "fader";
+    if (n == 7 && (selected < 0 || bank.at (selected).state == Slot::Empty || bank.at (selected).shape)) return;
     double& v = fine[n - 1];
     const double now = valueOf (id);
     if (std::abs (v - now) > 0.03) v = now;           // change ailleurs : on repart de ce qu'on voit
@@ -152,8 +152,10 @@ Maschine::Lights VjWindow::maschineLights() const
     {
         const auto state = bank.at (i).state;
         auto& p = l.pads[(size_t) i];
-        if (i == a || i == b) p = { i == a ? kBlueHue : kPinkHue, i == a && i == b ? Shade::Pale : Shade::Bright };
+        if (i == topSlot()) p = { kYellowHue, Shade::Bright };
+        else if (i == a || i == b) p = { i == a ? kBlueHue : kPinkHue, i == a && i == b ? Shade::Pale : Shade::Bright };
         else if (state == Slot::Missing || state == Slot::Bad) p = { kRedHue, Shade::Dim };
+        else if (bank.at (i).shape) p = { kYellowHue, Shade::Dim };
         else if (state != Slot::Empty) p = { fc::kWhiteHue, i == selected ? Shade::Bright : Shade::Dim };
     }
     for (int g = 0; g < 8; ++g)
@@ -163,10 +165,10 @@ Maschine::Lights VjWindow::maschineLights() const
     }
     const auto lit = [&] (const char* name, bool on, bool usable = true) { l.buttons[name] = on ? Shade::Bright : usable ? Shade::Dim : Shade::Off; };
     static const char* const screens[8] { "screen_1", "screen_2", "screen_3", "screen_4", "screen_5", "screen_6", "screen_7", "screen_8" };
-    for (int e = 0; e < Engine::kEffects; ++e) lit (screens[e], shiftDown ? effects[layer][e].beat : effects[layer][e].on);
+    for (int e = 0; e < kRows; ++e) lit (screens[e], shiftDown ? effects[layer][fxShown * kRows + e].beat : effects[layer][fxShown * kRows + e].on);
     lit (screens[6], true);
     lit (screens[7], false);
-    const bool some = selected >= 0 && bank.at (selected).state != Slot::Empty;
+    const bool some = selected >= 0 && bank.at (selected).state != Slot::Empty && ! bank.at (selected).shape;
     lit ("stop", panic->isChecked());
     lit ("note_repeat", strobe->isChecked());
     lit ("tap", litBeat);
@@ -174,6 +176,7 @@ Maschine::Lights VjWindow::maschineLights() const
     lit ("select", selectDown);
     lit ("shift", shiftDown);
     lit ("mute", false);
+    lit ("plug_in", fxShown == 1);
     lit ("restart", some && bank.at (selected).loop, some);
     lit ("play", some && bank.at (selected).reverse, some);
     lit ("nav_prev", false, bank.current() > 0);
@@ -233,14 +236,15 @@ void VjWindow::drawMaschine (fc::Canvas& left, fc::Canvas& right)
         c.fillRect (x, 254, 114, 8, kLine);
         c.fillRect (x, 254, (int) std::lround (114 * part), 8, on ? kOrange : kSoft);
     };
-    for (int e = 0; e < Engine::kEffects; ++e)
+    for (int e = 0; e < kRows; ++e)
     {
-        const auto& f = effects[layer][e];
+        const auto& f = effects[layer][fxShown * kRows + e];
+        const EffectName& n = kEffectList[fxShown * kRows + e];
         const bool on = shiftDown ? f.beat : f.on;
-        key (e, shiftDown ? std::string (kShort[e]) + " BEAT" : kNames[e], on ? kOrange : kDark, on ? fc::kBlack : kSoft);
-        knob (e, kNames[e], std::to_string ((int) std::lround (f.amount * 100)) + (f.beat ? "%*" : "%"), f.amount, f.on);
+        key (e, shiftDown ? std::string (n.brief) + " BEAT" : n.maschine, on ? kOrange : kDark, on ? fc::kBlack : kSoft);
+        knob (e, n.maschine, std::to_string ((int) std::lround (f.amount * 100)) + (f.beat ? "%*" : "%"), f.amount, f.on);
     }
-    const bool toB = fader->value() < 50, some = selected >= 0 && bank.at (selected).state != Slot::Empty;
+    const bool toB = fader->value() < 50, some = selected >= 0 && bank.at (selected).state != Slot::Empty && ! bank.at (selected).shape;
     key (6, layer == 0 ? "LAYER A" : "LAYER B", mine, fc::kBlack);
     key (7, toB ? "CUT TO B" : "CUT TO A", kDark, toB ? kPink : kBlue);
     knob (6, "SPEED", some ? std::to_string (bank.at (selected).speed) + "%" : "-", some ? valueOf ("speed") : 0, some);
@@ -261,11 +265,12 @@ void VjWindow::drawMaschine (fc::Canvas& left, fc::Canvas& right)
             left.fillRect (x, y + h - 21, w, 21, lost ? kRed : fc::kBlack);
             left.text (x + 5, y + h - 20, number + " " + plain (s.name, 13 - (int) number.size() - 1), fc::kWhite);
         }
-        if (i != a && i != b && i != selected) continue;
-        const fc::Rgb ink = i == a ? kBlue : i == b ? kPink : fc::kWhite;
+        const bool top = i == topSlot();
+        if (i != a && i != b && i != selected && ! top) continue;
+        const fc::Rgb ink = top ? kYellow : i == a ? kBlue : i == b ? kPink : fc::kWhite;
         left.frameRect (x, y, w, h, ink, 3);
-        if (i != a && i != b) continue;
-        const std::string on = i == a && i == b ? "AB" : i == a ? "A" : "B";
+        if (i != a && i != b && ! top) continue;
+        const std::string on = top ? "TOP" : i == a && i == b ? "AB" : i == a ? "A" : "B";
         const int wide = fc::Canvas::textWidth (on) + 8;
         left.fillRect (x + w - wide, y, wide, 18, ink);
         left.text (x + w - wide + 4, y + 1, on, fc::kBlack);
@@ -292,6 +297,7 @@ void VjWindow::drawMaschine (fc::Canvas& left, fc::Canvas& right)
     if (black) info = QSettings().value ("output/panicPicture").toString().isEmpty() ? "PANIC: THE OUTPUT IS BLACK" : "PANIC: YOUR PICTURE IS SHOWN";
     else if (selectDown) info = "PRESS A PAD TO CHOOSE A CLIP";
     else if (tempoDown) info = "TURN THE BIG WHEEL TO CHANGE THE TEMPO";
+    else if (selected >= 0 && bank.at (selected).shape) info = plain (bank.at (selected).name, 26) + (selected == topSlot() ? ", over the video" : ", a shape: press to show it");
     else if (! some) info = selected < 0 ? "NO CLIP CHOSEN" : "EMPTY PLACE " + std::to_string (selected + 1);
     else
     {
@@ -313,7 +319,7 @@ void VjWindow::showMaschine()
     QByteArray now;                                   // tout ce que les ecrans montrent : redessines seulement si quelque chose change
     QDataStream d (&now, QIODevice::WriteOnly);
     const int layer = fxLayer->checkedId();
-    d << layer << clockShown << shiftDown << selectDown << tempoDown << selected << fader->value() << tempo->value() << strobe->isChecked() << panic->isChecked() << targets->checkedId()
+    d << layer << topId << fxShown << clockShown << shiftDown << selectDown << tempoDown << selected << fader->value() << tempo->value() << strobe->isChecked() << panic->isChecked() << targets->checkedId()
       << bank.current() << bank.nameOf (bank.current()) << playingId[0] << playingId[1] << shownName[0] << shownName[1] << playingPicture[0].cacheKey() << playingPicture[1].cacheKey();
     for (const auto& e : effects[layer]) d << e.on << e.beat << e.amount;
     for (int i = 0; i < Bank::kSlots; ++i) { const Slot& s = bank.at (i); d << int (s.state) << s.id << s.name << s.picture.cacheKey() << s.loop << s.reverse << s.speed; }

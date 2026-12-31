@@ -39,7 +39,7 @@ static const QSize kPreview (640, 360);
 // Tout ce qui vit dans la carte graphique. Cree, utilise et detruit par le fil de l'image
 struct Engine::Gpu
 {
-    struct Uniforms { float place[4], p[4], q[4]; };
+    struct Uniforms { float place[4], p[4], q[4], r[4] {}, s[4] {}; };     // r et s : les effets seulement
     struct Target
     {
         std::unique_ptr<QRhiTexture> texture;
@@ -56,11 +56,11 @@ struct Engine::Gpu
     std::unique_ptr<QRhiSampler> sampler;
     std::unique_ptr<QRhiTexture> blank;
     std::unique_ptr<QRhiRenderPassDescriptor> pass, screenPass;
-    std::unique_ptr<QRhiGraphicsPipeline> layerPipe, effectsPipe, mixPipe, copyPipe, screenPipe;
+    std::unique_ptr<QRhiGraphicsPipeline> layerPipe, effectsPipe, mixPipe, shapePipe, copyPipe, screenPipe;
     Source source[2], still;                                       // still : image de secours ou mire
     int stillNumber = -1;
-    Target raw[2], layer[2], mix, small[3];                        // raw : le clip seul, avant ses effets
-    Draw effectsDraw[2], mixDraw, smallDraw[3], screenDraw;
+    Target raw[2], layer[2], trail[2], mix, small[3];              // raw : le clip seul, avant ses effets ; trail : la couche d'avant (Echo)
+    Draw effectsDraw[2], mixDraw, shapeDraw, smallDraw[3], screenDraw;
     std::unique_ptr<QRhiSwapChain> chain;
     QSize size;
     QRhiReadbackResult reads[3];
@@ -77,7 +77,7 @@ struct Engine::Gpu
         QFile f (QString (":/shaders/%1.qsb").arg (name));
         return f.open (QIODevice::ReadOnly) ? QShader::fromSerialized (f.readAll()) : QShader();
     }
-    std::unique_ptr<QRhiGraphicsPipeline> pipeline (const char* fragment, const Draw& like, QRhiRenderPassDescriptor* into)
+    std::unique_ptr<QRhiGraphicsPipeline> pipeline (const char* fragment, const Draw& like, QRhiRenderPassDescriptor* into, bool over = false)
     {
         std::unique_ptr<QRhiGraphicsPipeline> p (rhi->newGraphicsPipeline());
         p->setTopology (QRhiGraphicsPipeline::TriangleStrip);
@@ -85,6 +85,12 @@ struct Engine::Gpu
         p->setVertexInputLayout ({});
         p->setShaderResourceBindings (like.bindings.get());
         p->setRenderPassDescriptor (into);
+        if (over)                                                  // par-dessus ce qui est deja la ; couleurs deja multipliees par leur transparence
+        {
+            QRhiGraphicsPipeline::TargetBlend b;
+            b.enable = true;
+            p->setTargetBlends ({ b });
+        }
         if (! p->create()) p.reset();
         return p;
     }
@@ -134,13 +140,16 @@ struct Engine::Gpu
         effectsPipe = pipeline ("effects.frag", source[0].draw, pass.get());
         mixPipe = pipeline ("mix.frag", source[0].draw, pass.get());
         copyPipe = pipeline ("copy.frag", source[0].draw, pass.get());
-        return layerPipe && effectsPipe && mixPipe && copyPipe ? QString() : QString ("The graphics card refused the drawing programs");
+        shapePipe = pipeline ("shape.frag", source[0].draw, pass.get(), true);
+        return layerPipe && effectsPipe && mixPipe && copyPipe && shapePipe ? QString() : QString ("The graphics card refused the drawing programs");
     }
     bool setSize (QSize s)
     {
         if (s == size) return true;
-        for (Target* t : { &raw[0], &raw[1], &layer[0], &layer[1], &mix }) if (! make (*t, s, false)) return false;
-        for (int i = 0; i < 2; ++i) bind (effectsDraw[i], raw[i].texture.get(), nullptr, nullptr);
+        for (Target* t : { &raw[0], &raw[1], &trail[0], &trail[1], &mix }) if (! make (*t, s, false)) return false;
+        for (Target& t : layer) if (! make (t, s, true)) return false;
+        for (int i = 0; i < 2; ++i) bind (effectsDraw[i], raw[i].texture.get(), trail[i].texture.get(), nullptr);
+        bind (shapeDraw, blank.get(), nullptr, nullptr);
         bind (mixDraw, layer[0].texture.get(), layer[1].texture.get(), nullptr);
         bind (screenDraw, mix.texture.get(), nullptr, nullptr);
         QRhiTexture* from[3] { layer[0].texture.get(), layer[1].texture.get(), mix.texture.get() };
@@ -198,7 +207,7 @@ struct Engine::Gpu
         cb->draw (4);
     }
 
-    struct Order { FramePtr frame[2], still; float effect[2][kEffects] {}; double fade = 0, flash = 0, time = 0; Blend blend = Mix; bool panic = false, toScreen = false, previews = false, refuse = false; };
+    struct Order { FramePtr frame[2], still; float effect[2][kEffects] {}, keep[2] {}; double fade = 0, flash = 0, time = 0; Blend blend = Mix; std::optional<Shape> shape; double angle = 0, swell = 1; bool panic = false, toScreen = false, previews = false, refuse = false; };
     // Commence a dessiner sur l'ecran. Faux si le systeme n'a pas donne de surface : Qt abandonne alors sans le dire, et tout dessin
     // planterait (0.1.0, M2, 30/12/2026). Seul signe : Metal n'a pas de nouvel « encoder ». Il ne faut alors pas appeler endPass
     bool beginScreen (QRhiCommandBuffer* cb, bool refuse)
@@ -236,7 +245,13 @@ struct Engine::Gpu
         {
             const float* e = o.effect[i];
             busy[i] = o.frame[i] && std::any_of (e, e + kEffects, [] (float v) { return v > 0; });
-            if (busy[i]) set (effectsDraw[i], { { 1, 1, up(), 0 }, { e[Color], e[Negative], e[Mono], e[Grain] }, { e[Vhs], e[Kaleidoscope], float (o.time), float (room) } });
+            if (busy[i]) set (effectsDraw[i], { { 1, 1, up(), 0 }, { e[Color], e[Negative], e[Mono], e[Grain] }, { e[Vhs], e[Kaleidoscope], float (o.time), float (room) }, { e[Mirror], e[Split], e[Zoom], e[Pixels] }, { e[Posterize], o.keep[i], 0, 0 } });
+        }
+        if (o.shape)
+        {
+            const Shape& s = *o.shape;
+            set (shapeDraw, { { 1, 1, up(), 0 }, { float (s.kind), s.full ? 1.f : 0.f, float (s.size / 100.0), float (s.count) }, { float (o.angle), float (o.swell), float (room), float (o.flash) },
+                              { float (s.color.redF()), float (s.color.greenF()), float (s.color.blueF()), 0 }, { 900.f / float (size.height()), 0, 0, 0 } });
         }
         for (const Draw& d : smallDraw) set (d, { { 1, 1, up(), 0 }, {}, { 0.25f / float (kPreview.width()), 0.25f / float (kPreview.height()), 0, 0 } });
         const QSize screen = o.toScreen ? chain->currentPixelSize() : QSize();
@@ -254,11 +269,17 @@ struct Engine::Gpu
             if (! busy[i]) continue;
             cb->beginPass (layer[i].target.get(), Qt::black, { 1.f, 0 });
             quad (cb, effectsPipe.get(), effectsDraw[i], size);
-            cb->endPass();
+            QRhiResourceUpdateBatch* after = nullptr;
+            if (o.effect[i][Echo] > 0) (after = rhi->nextResourceUpdateBatch())->copyTexture (trail[i].texture.get(), layer[i].texture.get());
+            cb->endPass (after);
         }
         cb->beginPass (mix.target.get(), Qt::black, { 1.f, 0 });
         if (o.still) quad (cb, layerPipe.get(), still.draw, size);
-        else if (! o.panic) quad (cb, mixPipe.get(), mixDraw, size);
+        else if (! o.panic)
+        {
+            quad (cb, mixPipe.get(), mixDraw, size);
+            if (o.shape) quad (cb, shapePipe.get(), shapeDraw, size);
+        }
         cb->endPass();
         const bool shown = ! o.toScreen || beginScreen (cb, o.refuse);
         if (o.toScreen && shown)
@@ -481,6 +502,7 @@ Engine::Followed Engine::followed() const
     const bool locked = follow.locked (seconds());
     return { following, locked, follow.isSure(), locked ? follow.bpm() : 0, clockFrom };
 }
+void Engine::setShape (const std::optional<Shape>& s) { const std::lock_guard g (lock); shape = s; }
 bool Engine::hasClip (int l) const { const std::lock_guard g (lock); return layer[l] != nullptr; }
 void Engine::setPanicPicture (const QImage& image)
 {
@@ -509,7 +531,8 @@ void Engine::run()
     auto last = Clock::now(), counted = last, shown = last - std::chrono::seconds (1), due = last, retry = last;
     const auto began = last;
     Pace pace;                                                      // compte en secondes depuis « began »
-    bool prompt = false;
+    bool prompt = false, trailing[2] {};
+    double angle = 0;
     while (! quit)
     {
         const Pool pool;
@@ -545,7 +568,15 @@ void Engine::run()
             o.time = std::fmod (at, 314.15926535);                  // 100 pi : la rotation du kaleidoscope retombe juste
             for (int i = 0; i < 2; ++i)
                 for (int e = 0; e < kEffects; ++e)
-                    if (const EffectState& s = effects[i][e]; s.on) o.effect[i][e] = float (s.amount * (s.beat ? beat : 1));
+                {
+                    const EffectState& s = effects[i][e];
+                    if (! s.on) continue;
+                    // Miroir et decoupe n'ont pas de milieu : au tempo, la moitie du temps. A zero, leur premiere forme
+                    if (e == Mirror || e == Split) o.effect[i][e] = s.beat && beat < 0.25 ? 0.f : float (std::max (0.001, s.amount));
+                    else o.effect[i][e] = float (s.amount * (s.beat ? beat : 1));
+                }
+            o.shape = shape;
+            if (shape && shape->beat) o.swell = 1 + 0.25 * beat;
             if (stillNumber != pictureNumber) { newPicture = picture; stillNumber = pictureNumber; changed = true; }
         }
         if (changed) still = frameOf (newPicture);
@@ -566,7 +597,16 @@ void Engine::run()
         const double passed = std::min (0.25, std::chrono::duration<double> (t - last).count());
         last = t;
 
-        for (int i = 0; i < 2; ++i) if (playing[i]) o.frame[i] = playing[i]->advance (passed);
+        for (int i = 0; i < 2; ++i)
+        {
+            if (playing[i]) o.frame[i] = playing[i]->advance (passed);
+            const float e = o.frame[i] ? o.effect[i][Echo] : 0;       // la trainee dure pareil a 30 et a 60 images par seconde
+            if (e > 0 && trailing[i]) o.keep[i] = float (std::exp (-passed / (0.05 + 1.2 * e)));
+            trailing[i] = e > 0;
+        }
+        if (! o.shape || o.shape->spin == 0) angle = 0;             // arretee : bien droite
+        else angle = std::fmod (angle + passed * o.shape->turns() * 2 * M_PI, 2 * M_PI);         // changer la vitesse ne la fait pas sauter
+        o.angle = angle;
         gpu->noCompressed = noCompressedForTest;
         direct = gpu->directs;
         o.fade = std::clamp (fade.load(), 0.0, 1.0);
