@@ -47,14 +47,27 @@ endforeach()
 
 # Lire les videos et dessiner : sans fenetre ni bouton
 set(VJ_SOURCES
-    src/decoder.cpp src/decoder.h src/player.cpp src/player.h src/beat.h src/pace.h src/engine.cpp src/engine.h src/optimize.cpp src/optimize.h src/bank.cpp src/bank.h src/project.cpp src/project.h
+    src/decoder.cpp src/decoder.h src/player.cpp src/player.h src/beat.h src/pace.h src/midi.cpp src/midi.h src/midi_dialog.cpp src/midi_dialog.h src/vj_midi.cpp
+    ../../libs/third-party/rtmidi/RtMidi.cpp ../../libs/third-party/rtmidi/RtMidi.h src/engine.cpp src/engine.h src/optimize.cpp src/optimize.h src/bank.cpp src/bank.h src/project.cpp src/project.h
     src/output.cpp src/output.h src/output_dialog.cpp src/output_dialog.h src/views.cpp src/views.h src/vj_window.cpp src/vj_window.h
     src/style.h src/version.cpp src/version.h resources/vjing.qrc
     ../daw-pulses/src/system_stats.cpp ../daw-pulses/src/system_stats.h)
 set(VJ_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-ui/include)
 set(VJ_LIBS vj_ffmpeg Qt6::Widgets Qt6::GuiPrivate Threads::Threads)
+# MIDI : CoreMIDI sur Mac, ALSA sous Linux (sans lui, l'appli marche mais n'ecoute aucun controleur)
+set(midiSource ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/third-party/rtmidi/RtMidi.cpp)
+set_source_files_properties(${midiSource} PROPERTIES SKIP_AUTOMOC ON COMPILE_OPTIONS "-w")
 if(APPLE)
-    list(APPEND VJ_LIBS objc)
+    list(APPEND VJ_LIBS objc "-framework CoreMIDI" "-framework CoreAudio" "-framework CoreFoundation")
+    set_source_files_properties(${midiSource} PROPERTIES COMPILE_DEFINITIONS __MACOSX_CORE__)
+else()
+    find_package(ALSA)
+    if(ALSA_FOUND)
+        list(APPEND VJ_LIBS ALSA::ALSA)
+        set_source_files_properties(${midiSource} PROPERTIES COMPILE_DEFINITIONS __LINUX_ALSA__)
+    else()
+        message(WARNING "ALSA was not found: this build cannot listen to MIDI controllers (Ubuntu: libasound2-dev)")
+    endif()
 endif()
 
 qt_add_executable(fuzzy-vjing-player MACOSX_BUNDLE src/main.cpp ${VJ_SOURCES})

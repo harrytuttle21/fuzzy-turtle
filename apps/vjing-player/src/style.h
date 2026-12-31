@@ -30,6 +30,7 @@ inline QString style()
                    "QTabBar#banks QToolButton { background: %3; border: none; border-radius: 4px; } QTabBar#banks::scroller { width: 48px; }"
                    "QComboBox::drop-down { border: none; width: 24px; } QComboBox::down-arrow { image: url(:/icons/down.png); width: 12px; height: 12px; }"
                    "QDoubleSpinBox { background: %2; border: 1px solid #5a5a68; border-radius: 6px; padding: 0 8px; font-size: 18px; font-weight: 700; } QDoubleSpinBox:focus { border: 2px solid %5; padding: 0 7px; }"
+                   "QSpinBox { background: %2; color: %4; border: 1px solid #5a5a68; border-radius: 6px; padding: 5px 8px; font-size: 13px; } QSpinBox:focus { border-color: %5; }"
                    "QPushButton#screen { text-align: left; background: %2; border: 2px solid %3; border-radius: 8px; padding: 10px 12px; min-height: 40px; }"
                    "QPushButton#screen:checked { color: %4; border-color: %5; }"
                    "QSlider::groove:horizontal { height: 4px; background: #5a5a68; border-radius: 2px; }"

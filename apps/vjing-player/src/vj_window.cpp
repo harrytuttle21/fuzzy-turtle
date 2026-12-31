@@ -158,10 +158,13 @@ VjWindow::VjWindow() : output (engine, this)
     low->addWidget (buildClips(), 1);
     low->addWidget (buildClip());
     inside->addLayout (low, 6);
+    buildMidi (inside);
     message = label (soft());
     message->setMinimumHeight (20);
     message->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
-    auto* foot = new QHBoxLayout;
+    footer = new QWidget;
+    auto* foot = new QHBoxLayout (footer);
+    foot->setContentsMargins (0, 0, 0, 0);
     foot->setSpacing (10);
     foot->addWidget (message, 1);
     jobText = label (soft());
@@ -176,10 +179,11 @@ VjWindow::VjWindow() : output (engine, this)
     connect (jobCancel, &QPushButton::clicked, this, &VjWindow::cancelOptimizing);
     foot->addWidget (jobCancel);
     for (QWidget* w : std::initializer_list<QWidget*> { jobText, jobBar, jobCancel }) w->hide();
-    inside->addLayout (foot);
+    inside->addWidget (footer);
     col->addLayout (inside, 1);
     setCentralWidget (page);
     buildMenus();
+    showLearning();
     messageTimer = new QTimer (this);
     messageTimer->setSingleShot (true);
     connect (messageTimer, &QTimer::timeout, message, &QLabel::clear);
@@ -283,6 +287,7 @@ VjWindow::VjWindow() : output (engine, this)
     }
     if (const QString f = QSettings().value ("output/panicPicture").toString(); ! f.isEmpty()) engine.setPanicPicture (QImage (f));
     engine.start (power);
+    midiIn.start();
     auto* second = new QTimer (this);
     connect (second, &QTimer::timeout, this, [this]
     {
@@ -303,6 +308,7 @@ VjWindow::VjWindow() : output (engine, this)
 }
 VjWindow::~VjWindow()
 {
+    midiIn.disconnect();
     copying.reset();
     optimizing.reset();
     bank.disconnect (this);
@@ -665,6 +671,12 @@ void VjWindow::buildMenus()
     add (out, tr ("Turn the output on or off"), QKeySequence ("Ctrl+Return"), [this] { toggleOutput(); });
     add (out, tr ("Output settings…"), QKeySequence ("Ctrl+Shift+O"), [this] { outputSettings(); });
     add (out, tr ("Panic, and back"), {}, [this] { setPanic (! panic->isChecked()); });
+    auto* m = menuBar()->addMenu (tr ("MIDI"));
+    learnAction = add (m, tr ("MIDI learn"), QKeySequence ("Ctrl+L"), [this] { setLearning (! learning); });
+    learnAction->setCheckable (true);
+    for (const char* id : { "bankBefore", "bankAfter" }) add (m, tr ("Learn “%1”").arg (nameOf (id)), {}, [this, id] { setLearning (true); if (learning) pick (id); });
+    m->addSeparator();
+    add (m, tr ("MIDI settings…"), {}, [this] { midiSettings(); });
     auto* view = menuBar()->addMenu (tr ("Keyboard"));
     auto* group = new QActionGroup (this);
     for (const char* name : { "AZERTY", "QWERTY" })
@@ -798,6 +810,7 @@ void VjWindow::effectsOff (int l)
 }
 bool VjWindow::eventFilter (QObject* o, QEvent* e)
 {
+    if (learning && o == centralWidget() && (e->type() == QEvent::Resize || e->type() == QEvent::LayoutRequest)) QTimer::singleShot (0, this, [this] { if (learning) placeOverlay(); });
     if (e->type() == QEvent::KeyPress)
     {
         auto* k = static_cast<QKeyEvent*> (e);
@@ -1348,6 +1361,7 @@ void VjWindow::say (const QString& text, bool warning)
 {
     message->setStyleSheet (warning ? QString ("color: %1; font-size: 13px; font-weight: 600;").arg (T::css (vj::panicLine)) : soft());
     message->setText (text);
+    if (learning) learnText->setText (text);          // sa barre a pris la place des messages
     messageTimer->start (warning ? 8000 : 4000);
 }
 void VjWindow::changeEvent (QEvent* e)

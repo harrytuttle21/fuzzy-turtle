@@ -4,7 +4,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 
 *Mélanger des vidéos en direct : 16 clips, deux couches, un crossfader, une sortie plein écran sur un second écran.*
 
-**Status / État:** 0.4.0, VJ3b: optimize for live, reverse (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Optimize for live et Reverse.*
+**Status / État:** 0.5.0, VJ3c: MIDI controllers (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Contrôleurs MIDI.*
 
 - Reads H.264, HEVC, ProRes, HAP, DXV, MJPEG, VP8, VP9, MPEG-2, MPEG-4, GIF, PNG, JPEG. Sound is not played. / *Le son n'est pas joué.*
 - The first pictures of every clip wait in memory: a clip starts at once. / *Les premières images de chaque clip attendent en mémoire : le départ est immédiat.*
@@ -16,18 +16,19 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 - Six effects per layer: color, negative, black and white, grain, VHS, kaleidoscope; each can jump on the beat. All off at launch. / *Six effets par couche, chacun peut suivre le tempo. Tous éteints au lancement.*
 - Five blend modes: mix, add, screen, multiply, difference. Tempo typed or tapped. / *Cinq modes de fusion. Tempo tapé au clavier ou au Tap.*
 - Strobe on the beat, over the whole output. **Flashes can trigger seizures in photosensitive people: warn the audience.** The strobe and the "Beat" effects start at most 3 times per second, together; a clip that flashes by itself is not limited. / *Strobe en mesure sur toute la sortie. **Les flashs peuvent déclencher des crises chez les personnes photosensibles : prévenir le public.** Le strobe et les effets « Beat » partent ensemble, 3 fois par seconde au plus ; un clip qui clignote tout seul n'est pas limité.*
+- **MIDI**: check your controller in MIDI > MIDI settings. The 16 clips are ready on 16 keys in a row (from C1, note 36; can be moved or turned off). **MIDI learn** (Cmd+L): click a control of the app, then touch the controller. A knob waits until it reaches the value on screen, so the picture never jumps. Effects, strobe and Panic: a short press switches, a long press lasts as long as you hold. The settings stay in the app, not in the project. / *Coche ton contrôleur dans MIDI > MIDI settings. Les 16 clips sont prêts sur 16 touches à la suite (à partir de C1, note 36). **MIDI learn** (Cmd+L) : clique une commande de l'appli, puis touche le contrôleur. Un potentiomètre attend de rejoindre la valeur affichée. Appui court : allume ou éteint ; appui long : tant qu'on tient.*
 - Panic (`Esc`): black, or a picture of yours. / *Panic (`Échap`) : noir, ou une image à toi.*
 - Projector unplugged: the app goes on, and the output comes back with the cable. / *Projecteur débranché : l'appli continue, et la sortie revient avec le câble.*
 - Power: 720p at 30 fps next to DAW Pulses, 1080p at 30, or 1080p at 60.
 
-Coming / *À venir* : MIDI (VJ3c); Maschine (VJ4); webcam, Ableton Link (VJ5).
+Coming / *À venir* : Maschine (VJ4); webcam, Ableton Link (VJ5).
 
 ## Build / Compiler
 
     cmake -S apps/vjing-player -B apps/vjing-player/build -DCMAKE_PREFIX_PATH="$(brew --prefix)"
     cmake --build apps/vjing-player/build -j8 && open "apps/vjing-player/build/Fuzzy VJing Player.app"
 
-Needs Qt 6.7 or later (`qtbase`). The first time, a small FFmpeg is made inside the build folder: a few minutes, nothing is installed. / *Il faut Qt 6.7 ou plus récent (`qtbase`). La première fois, un petit FFmpeg est fabriqué dans le dossier de compilation : quelques minutes, rien n'est installé.*
+Needs Qt 6.7 or later (`qtbase`). The first time, a small FFmpeg is made inside the build folder: a few minutes, nothing is installed. On Linux, MIDI needs the ALSA headers (`libasound2-dev`). / *Il faut Qt 6.7 ou plus récent (`qtbase`). La première fois, un petit FFmpeg est fabriqué dans le dossier de compilation : quelques minutes, rien n'est installé.*
 
 The app is tied to the Qt it was built with: after a `brew upgrade` that changes Qt, build it again before using it. The ready-made app carries its own Qt. / *L'appli est liée au Qt de sa compilation : après un `brew upgrade` qui change Qt, la recompiler avant de s'en servir. L'appli prête à l'emploi contient son propre Qt.*
 
@@ -39,8 +40,8 @@ Ready-made app for Apple Silicon: GitHub > Actions > **Mac app (Apple Silicon)**
 
 ## Keys / Touches
 
-`1234 / AZER / QSDF / WXCV` play the 16 clips (QWERTY: Keyboard menu) · `↑` `↓` previous and next bank · `←` `→` crossfader · `T` tap the tempo · `Esc` panic, and back · Cmd+Return output on or off · Shift+Cmd+O output settings · Cmd+N, Cmd+O, Cmd+S project · Shift+Cmd+A add videos
+`1234 / AZER / QSDF / WXCV` play the 16 clips (QWERTY: Keyboard menu) · `↑` `↓` previous and next bank · `←` `→` crossfader · `T` tap the tempo · `Esc` panic, and back · Cmd+Return output on or off · Shift+Cmd+O output settings · Cmd+N, Cmd+O, Cmd+S project · Shift+Cmd+A add videos · Cmd+L MIDI learn
 
 ## Licences
 
-The app is GPLv3. FFmpeg 8.0.1 (LGPL 2.1 or later) is built by `cmake/get_ffmpeg.sh` from the official sources. HAP pictures are compressed with stb_dxt (public domain, `libs/third-party/stb`).
+The app is GPLv3. FFmpeg 8.0.1 (LGPL 2.1 or later) is built by `cmake/get_ffmpeg.sh` from the official sources. HAP pictures are compressed with stb_dxt (public domain, `libs/third-party/stb`). MIDI uses RtMidi (`libs/third-party/rtmidi`).

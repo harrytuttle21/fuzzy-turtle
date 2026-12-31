@@ -3,12 +3,16 @@
 #include "../../daw-pulses/src/system_stats.h"
 #include "bank.h"
 #include "engine.h"
+#include "midi.h"
 #include "output.h"
 
 #include <QJsonObject>
+#include <QElapsedTimer>
 #include <QMainWindow>
 #include <functional>
 
+class LearnOverlay;
+class MidiDialog;
 class OutputDialog;
 class Pads;
 class Preview;
@@ -21,6 +25,8 @@ class QPushButton;
 class QSlider;
 class QTabBar;
 class QTimer;
+class QVBoxLayout;
+class QAction;
 
 class VjWindow : public QMainWindow
 {
@@ -67,6 +73,18 @@ public:
     void setStrobe (bool on);
     void showEffectsOf (int layer);                   // les reglages de A ou de B a droite
     void effectsOff (int layer);
+    // Le MIDI (vj_midi.cpp). Une commande a un nom : « clip3 », « fader », « A.vhs.on »... C'est ce nom qui est appris
+    struct Command { QString id, name; enum Kind { Button, Toggle, Knob, List } kind; };
+    static const QList<Command>& commands();
+    static QString nameOf (const QString& id);
+    void onMidi (const midi::Message& m);
+    void setLearning (bool on);
+    bool isLearning() const { return learning; }
+    void pick (const QString& id);                    // la commande a apprendre ; la prochaine touche la prendra
+    const QString& picked() const { return pickedId; }
+    void nextClips();                                 // les 15 autres clips sur les touches suivantes
+    void midiSettings();
+    QList<std::pair<QRect, QString>> learnTargets (const QWidget* in) const;      // ce qui peut s'apprendre, et ou
     static int slotOfKey (const QKeyEvent* e);        // la place d'une touche, d'apres sa position sur le clavier ; -1 si aucune
     void say (const QString& text, bool warning = false);
 
@@ -93,6 +111,13 @@ public:
     QLabel *nameA = nullptr, *nameB = nullptr, *outInfo = nullptr, *selName = nullptr, *selInfo = nullptr, *speedText = nullptr, *fps = nullptr, *cpu = nullptr, *ram = nullptr, *message = nullptr, *jobText = nullptr;
     QProgressBar* jobBar = nullptr;
     OutputDialog* dialog = nullptr;
+    MidiDialog* midiDialog = nullptr;
+    midi::Input midiIn;
+    midi::Map midiMap;
+    LearnOverlay* overlay = nullptr;
+    QWidget *learnBar = nullptr, *footer = nullptr;
+    QLabel* learnText = nullptr;
+    QPushButton* learnNext = nullptr;
 protected:
     bool eventFilter (QObject* o, QEvent* e) override;
     void keyPressEvent (QKeyEvent* e) override;
@@ -131,6 +156,21 @@ private:
     bool applying = false;
     struct Copying;
     std::shared_ptr<Copying> copying;
+    struct Held { bool before = false; QElapsedTimer since; QString device; };
+    QHash<QString, Held> held;                        // appui long : la commande reprend son etat quand on relache
+    bool learning = false;
+    QString pickedId;
+    int nextFrom = -1;
+    QAction* learnAction = nullptr;
+    void buildMidi (QVBoxLayout* page);
+    void showLearning();
+    void placeOverlay();
+    void act (const QString& id, const midi::Message& m);
+    void release (const QString& id);
+    bool isOn (const QString& id) const;
+    void setOn (const QString& id, bool on);
+    double valueOf (const QString& id) const;         // de 0 a 1
+    void setValueOf (const QString& id, double v);
     struct Optimizing;
     std::unique_ptr<Optimizing> optimizing;
     QTimer* jobTimer = nullptr;

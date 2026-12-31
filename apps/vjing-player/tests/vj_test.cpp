@@ -1,4 +1,5 @@
 // Fuzzy VJing Player — VJ1 : les videos image par image, la vraie image de sortie, la fenetre. Sans toucher aux vrais reglages. Licence : GPLv3.
+#include "midi_dialog.h"
 #include "optimize.h"
 #include "output_dialog.h"
 #include "pace.h"
@@ -19,7 +20,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QCheckBox>
 #include <QLabel>
+#include <QListWidget>
+#include <QSpinBox>
 #include <QMimeData>
 #include <QPainter>
 #include <QProcess>
@@ -369,6 +373,36 @@ int main (int argc, char** argv)
         const double lateRate = measure();
         e.stop();
         check (std::abs (calmRate - 30) < 1.2 && std::abs (lateRate - 30) < 1.2, QString ("30 images par seconde : %1, et avec 8 ms de retard a chaque reveil : %2").arg (calmRate, 0, 'f', 1).arg (lateRate, 0, 'f', 1));
+    }
+
+    section ("2 c. MIDI : les messages et les touches");
+    const auto msg = [] (int a, int b, int c, const char* device = "Test") { const unsigned char bytes[3] { (unsigned char) a, (unsigned char) b, (unsigned char) c }; return *midi::parse (device, bytes, 3); };
+    {
+        const auto ok = [] (std::initializer_list<unsigned char> l) { const std::vector<unsigned char> v (l); return midi::parse ("x", v.data(), v.size()); };
+        const auto on = ok ({ 0x93, 48, 100 }), off = ok ({ 0x93, 48, 0 }), off2 = ok ({ 0x83, 48, 64 }), cc = ok ({ 0xB0, 7, 127 }), bend = ok ({ 0xE0, 127, 127 }), pc = ok ({ 0xC1, 4 });
+        check (on && on->down && on->channel == 4 && on->number == 48 && off && ! off->down && off2 && ! off2->down && on->key() == off->key() && on->key() == off2->key(), "note, et ses deux facons d'etre relachee");
+        check (cc && cc->isKnob() && cc->value == 1 && bend && bend->value == 1 && pc && pc->kind == midi::Message::Program, "potentiometre, molette, programme");
+        check (! ok ({ 0xF8 }) && ! ok ({ 0x90, 48 }) && ! ok ({ 0x90, 200, 10 }) && ! ok ({ 0xB0, 123, 0 }) && ! ok ({}) && ! ok ({ 12, 34, 56 }), "horloge, message coupe ou abime : ignores");
+        check (midi::nameOfNote (36) == "C1" && midi::nameOfNote (60) == "C3" && midi::nameOfKey (msg (0x91, 48, 1, "nano|x").key()).endsWith ("key C2 (48), channel 2"), "noms des notes, comme sur la Maschine");
+        midi::Map map;
+        check (map.commandOf (msg (0x90, 36, 90)) == "clip1" && map.commandOf (msg (0x99, 51, 90)) == "clip16" && map.commandOf (msg (0x90, 52, 90)).isEmpty() && map.commandOf (msg (0xB0, 36, 90)).isEmpty(), "16 clips sur 16 notes, prets d'avance");
+        map.learn (msg (0x90, 40, 90), "panic");
+        check (map.commandOf (msg (0x90, 40, 90)) == "panic" && map.commandOf (msg (0x90, 40, 90, "Other")) == "clip5" && map.commandOf (msg (0x91, 40, 90)) == "clip5", "ce qui est appris passe avant, pour cet appareil et ce canal");
+        map.learn (msg (0x90, 41, 90), "panic");
+        map.learn (msg (0x90, 41, 90, "Other"), "panic");
+        check (map.all().size() == 2 && map.commandOf (msg (0x90, 40, 90)) == "clip5", "une seule touche par commande et par appareil");
+        map.notes = false;
+        check (map.commandOf (msg (0x90, 36, 90)).isEmpty() && map.commandOf (msg (0x90, 41, 90)) == "panic", "sans les 16 notes : seulement ce qui est appris");
+        check (map.edge (msg (0x90, 41, 90)) == 1 && map.edge (msg (0x90, 41, 0)) == -1 && map.edge (msg (0x90, 41, 0)) == 0 && map.edge (msg (0x90, 41, 9)) == 1 && map.edge (msg (0x90, 41, 9)) == 1, "appui, relachement ; relachement perdu : l'appui suivant compte");
+        check (map.edge (msg (0xB0, 9, 100)) == 1 && map.edge (msg (0xB0, 9, 120)) == 0 && map.edge (msg (0xB0, 9, 10)) == -1, "potentiometre en guise de bouton");
+        // Rejoindre la valeur : 40 affiche, le potentiometre est a 100
+        double shown = 0.4;
+        bool jumped = false;
+        int taken = 0;
+        for (int v = 127; v >= 20; v -= 4) if (const auto m = msg (0xB0, 1, v); map.take (m, shown)) { jumped |= std::abs (m.value - shown) > 0.06; shown = m.value; ++taken; }
+        check (! jumped && taken > 5 && shown < 0.2, "potentiometre : attend de rejoindre la valeur, puis la tient");
+        shown = 0.9;                                                // la souris l'a deplacee
+        check (! map.take (msg (0xB0, 1, 24), shown) && ! map.take (msg (0xB0, 1, 30), shown) && map.take (msg (0xB0, 1, 127), shown), "   la souris passe par la : il attend de nouveau, et la depasser suffit");
     }
 
     section ("3. La fenetre et la vraie image");
@@ -1193,6 +1227,160 @@ int main (int argc, char** argv)
         check (w.bank.at (5).state == Slot::Ready && ! w.bank.at (5).fast && w.bank.at (5).optimized.isEmpty(), "original remplace par une autre video : l'ancienne copie est oubliee");
         w.newProject();
         w.ask = formerAsk;
+        w.openProject (shows + "/Moved.fuzzy");
+        calm();
+    }
+
+    section ("10 ter. MIDI, dans l'appli");
+    {
+        const auto send = [&] (int a, int b, int c, const char* device = "Test") { w.onMidi (msg (a, b, c, device)); };
+        const auto tapKey = [&] (int n) { send (0x90, n, 100); send (0x80, n, 0); };
+        const auto click = [&] (const QString& id)
+        {
+            for (const auto& [r, name] : w.learnTargets (w.overlay)) if (name == id) { QTest::mouseClick (w.overlay, Qt::LeftButton, {}, r.center()); return true; }
+            return false;
+        };
+        w.newProject();
+        w.openFiles ({ clip ("corner.mp4"), clip ("ramp_h264.mp4") });
+        w.bank.addBank();
+        calm();
+        w.targets->button (VjWindow::ToA)->click();
+        w.setPanic (false);
+        tapKey (37);
+        check (w.pads->playing[0] == -1, "appareil pas coche : rien ne part");
+        w.setLearning (true);
+        check (! w.isLearning() && w.midiDialog != nullptr && w.midiDialog->isVisible() && w.message->text().contains ("Check a MIDI device"), "apprendre sans appareil coche : ouvre les reglages et le dit");
+        w.midiIn.setListened ({ "Test" });
+        check (w.midiDialog->devices.size() == 1 && w.midiDialog->devices[0]->isChecked() && w.midiDialog->devices[0]->text().contains ("not plugged"), "appareil absent mais coche : garde dans la liste");
+        tapKey (37);
+        check (w.pads->playing[0] == 1 && w.midiDialog->last->text().contains ("C#1 (37)") && w.midiDialog->last->text().contains ("released"), "coche : la note 37 lance le clip 2, et les reglages montrent ce qui arrive");
+        w.midiMap.learn (msg (0xB0, 1, 1), "fader");
+        w.midiDialog->listLearned();
+        wait (50);
+        w.midiDialog->grab().save (shots + "/vj3c_settings.png");
+        w.midiMap.clear();
+        w.midiDialog->accept();
+
+        w.setLearning (true);
+        QTest::qWait (50);
+        check (w.isLearning() && w.overlay->isVisible() && ! w.learnBar->isHidden(), "le mode MIDI learn s'ouvre");
+        check (click ("clip1") && w.picked() == "clip1", "   un clic choisit la commande");
+        send (0x80, 60, 0);
+        send (0x90, 48, 100);
+        check (w.midiMap.commandOf (msg (0x90, 48, 1)) == "clip1" && w.picked().isEmpty() && ! w.learnNext->isHidden(), "   la touche suivante la prend (pas un relachement) : " + w.learnText->text());
+        w.learnNext->click();
+        send (0x80, 48, 0);
+        check (w.midiMap.first == 48 && w.midiMap.all().isEmpty() && w.midiMap.commandOf (msg (0x90, 63, 1)) == "clip16" && w.learnText->text().contains ("C2 to D#3"), "   et les 15 autres sur les touches suivantes : " + w.learnText->text());
+        click ("fader");
+        send (0x90, 70, 100);
+        check (w.picked() == "fader" && w.learnText->text().contains ("needs a knob"), "   crossfader sur une touche : refuse, et attend un potentiometre");
+        send (0xB0, 1, 64);
+        w.showEffectsOf (0);
+        click ("A.vhs.on");
+        send (0x90, 72, 100);
+        send (0x80, 72, 0);
+        check (! w.rows[Engine::Vhs].on->isChecked(), "   apprendre n'execute pas");
+        w.overlay->elsewhere (w.fxLayer->button (1)->mapTo (w.centralWidget(), QPoint (5, 5)));
+        click ("B.vhs.amount");
+        send (0xB0, 2, 10);
+        click ("panic");
+        send (0x90, 73, 100);
+        click ("bank2");
+        send (0x90, 74, 100);
+        click ("strobe");
+        w.grab().save (shots + "/vj3c.png");
+        const QSize was = w.size();
+        w.resize (1080, 720);
+        wait (150);
+        w.grab().save (shots + "/vj3c_small.png");
+        check (w.overlay->width() == 1080 && w.learnBar->geometry().bottom() < 720 && w.overlay->geometry().bottom() < w.learnBar->mapTo (w.centralWidget(), QPoint()).y(), "   le voile suit la taille de la fenetre, sa barre reste libre");
+        w.resize (was);
+        click ("strobe");
+        check (w.picked().isEmpty(), "   un second clic annule");
+        w.setLearning (false);
+        check (! w.overlay->isVisible() && w.learnBar->isHidden() && w.midiMap.all().size() == 5, "   Done ferme tout, 5 commandes apprises");
+
+        w.setFade (100);
+        send (0xB0, 1, 40);
+        send (0xB0, 1, 60);
+        check (w.fader->value() == 100 && w.message->text().contains ("take over"), "crossfader : le potentiometre attend (" + w.message->text() + ")");
+        for (int v = 60; v <= 127; v += 5) send (0xB0, 1, v);
+        send (0xB0, 1, 127);
+        send (0xB0, 1, 90);
+        check (std::abs (w.fader->value() - 71) <= 1, QString ("   puis le tient (%1)").arg (w.fader->value()));
+        w.showEffectsOf (0);
+        send (0x90, 72, 100);
+        send (0x80, 72, 0);
+        check (w.rows[Engine::Vhs].on->isChecked(), "appui court sur VHS : reste allume");
+        send (0x90, 72, 100);
+        const bool offWhileHeld = ! w.rows[Engine::Vhs].on->isChecked();
+        wait (450);
+        send (0x80, 72, 0);
+        check (offWhileHeld && w.rows[Engine::Vhs].on->isChecked(), "appui long : seulement tant qu'on tient, puis comme avant");
+        send (0x90, 73, 100);
+        check (w.panic->isChecked(), "Panic au controleur");
+        wait (450);
+        emit w.midiIn.lost ("Test");
+        check (! w.panic->isChecked() && w.message->text().contains ("unplugged"), "   debranche pendant qu'on tient : relache tout seul, et le dit");
+        send (0x90, 74, 100);
+        check (w.bank.current() == 1, "la banque 2");
+        w.showBank (0);
+        tapKey (49);
+        settle();
+        check (w.pads->playing[0] == 1 && w.engine.hasClip (0), "les clips suivent la premiere note choisie");
+        asked = 0;
+        w.select (1);
+        w.midiMap.learn (msg (0x90, 75, 1), "reverse");
+        tapKey (75);
+        check (asked == 0 && ! w.isOptimizing() && w.message->text().contains ("optimized"), "Reverse sans copie, au controleur : un message, jamais une fenetre");
+        tapKey (60);
+        check (w.message->text().contains ("empty"), "place vide : un message");
+        w.midiMap.learn (msg (0x90, 76, 1), "blend");
+        const int blended = w.blend->currentIndex();
+        tapKey (76);
+        check (w.blend->currentIndex() == (blended + 1) % 5, "Blend sur une touche : le suivant");
+        // Toutes les commandes existent vraiment, et rien ne casse
+        std::mt19937 dice (11);
+        QElapsedTimer t;
+        t.start();
+        int n = 0;
+        for (const auto& c : VjWindow::commands())
+        {
+            w.midiMap.learn (msg (0xB1, 5, 1, "Test"), c.id);
+            for (const int v : { 0, 127, 0, 64, 127, 3 }) { send (0xB1, 5, v); ++n; }
+            w.midiMap.learn (msg (0x91, 5, 1, "Test"), c.id);
+            send (0x91, 5, 100);
+            send (0x81, 5, 0);
+            n += 2;
+        }
+        check (true, QString ("les %1 commandes, par touche et par potentiometre : %2 ms par message").arg (VjWindow::commands().size()).arg (double (t.elapsed()) / n, 0, 'f', 2));
+        w.setPanic (false);
+        w.setStrobe (false);
+        w.setLearning (true);
+        QSet<QString> seen;
+        for (int l : { 0, 1 }) { w.showEffectsOf (l); for (const auto& [r, id] : w.learnTargets (w.overlay)) seen << id; }
+        bool known = true;
+        for (const QString& id : seen) known &= VjWindow::nameOf (id) != id;
+        w.setLearning (false);
+        check (known && seen.size() == VjWindow::commands().size() - 2 - (Bank::kMost - w.bank.count()), QString ("tout ce qui s'apprend a un nom, et rien n'est oublie a l'ecran (%1)").arg (seen.size()));
+
+        midi::Map again;
+        again.load();
+        check (again.first == 48 && again.commandOf (msg (0x90, 72, 1)) == "A.vhs.on" && again.commandOf (msg (0xB0, 1, 1)) == "fader", "les reglages sont gardes dans l'appli");
+        w.midiSettings();
+        const int all = w.midiDialog->learned->count();
+        w.midiDialog->learned->item (0)->setSelected (true);
+        w.midiDialog->forget->click();
+        check (w.midiDialog->learned->count() == all - 1, "Forget en oublie une");
+        answer = true;
+        w.midiDialog->forgetAll->click();
+        w.midiDialog->notes->setChecked (false);
+        tapKey (48);
+        check (w.midiMap.all().isEmpty() && w.midiDialog->learned->count() == 0 && w.midiDialog->last->text().contains ("nothing"), "Forget all, et les 16 notes coupees : le controleur ne fait plus rien");
+        w.midiDialog->accept();
+        w.chooseFiles = [&] (bool) { return chosen; };
+        chosenButton = 1;
+        w.newProject();
         w.openProject (shows + "/Moved.fuzzy");
         calm();
     }
