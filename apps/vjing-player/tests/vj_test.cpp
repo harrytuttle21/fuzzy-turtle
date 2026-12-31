@@ -20,6 +20,13 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include "fuzzy_control/decoder.h"
+#include "fuzzy_control/lights.h"
+#include <hidapi.h>
+#include <libusb.h>
+#include <deque>
+#include <mutex>
+#include <set>
 #include <QCheckBox>
 #include <QLabel>
 #include <QListWidget>
@@ -62,6 +69,64 @@ QJsonValue json (const QJsonObject& o, const QString& path)      // Â« a/b/0/c Â
     QJsonValue v = o;
     for (const QString& k : path.split ('/')) { bool n = false; const int i = k.toInt (&n); v = n && v.isArray() ? v.toArray().at (i) : v.toObject().value (k); }
     return v;
+}
+// Une fausse Maschine : ces fonctions passent avant hidapi et libusb. Elle parle comme la vraie (rapports 1 et 2), et garde ce qu'elle recoit
+struct hid_device_ { int pid; };
+namespace fake
+{
+std::mutex lock;
+std::set<int> plugged, taken;                         // modeles branches ; ecrans deja pris par une autre appli
+std::deque<std::vector<unsigned char>> toRead;
+std::vector<unsigned char> pads, buttons;             // derniers rapports de lumieres
+std::atomic<int> images { 0 }, bytes { 0 }, writes { 0 }, opened { 0 };
+hid_device_ device { 0 };
+unsigned char report[42] {};
+void send (std::vector<unsigned char> r) { const std::lock_guard g (lock); toRead.push_back (std::move (r)); }
+void sendState() { report[0] = 1; send ({ report, report + 42 }); }
+void bit (int b, bool on) { auto& r = report[1 + b / 8]; r = (unsigned char) (on ? r | 1 << b % 8 : r & ~(1 << b % 8)); sendState(); }
+void knob (int n, int by) { int v = (report[10 + 2 * n] | report[11 + 2 * n] << 8) + by; v = (v % 1000 + 1000) % 1000; report[10 + 2 * n] = (unsigned char) (v & 255); report[11 + 2 * n] = (unsigned char) (v >> 8); sendState(); }
+void wheel (int by) { report[11] = (unsigned char) ((report[11] + by) & 15); sendState(); }
+void pad (int n, bool down)
+{
+    int id = 0;
+    while (id < 15 && fuzzy::control::padNumberForId (id) != n) ++id;
+    send ({ 2, (unsigned char) id, (unsigned char) (down ? 0x08 : 0x20), (unsigned char) (down ? 10 : 0) });
+}
+int padLight (int n) { const std::lock_guard g (lock); const int s = 1 + fuzzy::control::padLightSlot (n); return (int) pads.size() > s ? pads[(size_t) s] : -1; }
+int light (const char* name) { const std::lock_guard g (lock); const auto s = fuzzy::control::lightSlot (name); return s && (int) buttons.size() > *s + 1 ? buttons[(size_t) *s + 1] : -1; }
+}
+extern "C" {
+int hid_init() { return 0; }
+int hid_exit() { return 0; }
+hid_device_* hid_open (unsigned short, unsigned short pid, const wchar_t*) { const std::lock_guard g (fake::lock); if (fake::plugged.count (pid) == 0) return nullptr; fake::device.pid = pid; ++fake::opened; return &fake::device; }
+void hid_close (hid_device_*) { --fake::opened; }
+int hid_write (hid_device_* d, const unsigned char* b, size_t n)
+{
+    const std::lock_guard g (fake::lock);
+    if (fake::plugged.count (d->pid) == 0) return -1;
+    ++fake::writes;
+    (b[0] == 0x81 ? fake::pads : fake::buttons).assign (b, b + n);
+    return (int) n;
+}
+int hid_read_timeout (hid_device_* d, unsigned char* b, size_t, int)
+{
+    {
+        const std::lock_guard g (fake::lock);
+        if (fake::plugged.count (d->pid) == 0) return -1;
+        if (! fake::toRead.empty()) { const auto r = fake::toRead.front(); fake::toRead.pop_front(); std::copy (r.begin(), r.end(), b); return (int) r.size(); }
+    }
+    std::this_thread::sleep_for (std::chrono::milliseconds (3));
+    return 0;
+}
+int LIBUSB_CALL libusb_init (libusb_context** c) { *c = reinterpret_cast<libusb_context*> (&fake::device); return 0; }
+void LIBUSB_CALL libusb_exit (libusb_context*) {}
+libusb_device_handle* LIBUSB_CALL libusb_open_device_with_vid_pid (libusb_context*, uint16_t, uint16_t pid) { const std::lock_guard g (fake::lock); return fake::plugged.count (pid) ? reinterpret_cast<libusb_device_handle*> (&fake::device) : nullptr; }
+void LIBUSB_CALL libusb_close (libusb_device_handle*) {}
+libusb_device* LIBUSB_CALL libusb_get_device (libusb_device_handle*) { return nullptr; }
+int LIBUSB_CALL libusb_get_active_config_descriptor (libusb_device*, libusb_config_descriptor**) { return -1; }
+int LIBUSB_CALL libusb_claim_interface (libusb_device_handle*, int) { const std::lock_guard g (fake::lock); return fake::taken.count (fake::device.pid) ? -6 : 0; }
+int LIBUSB_CALL libusb_release_interface (libusb_device_handle*, int) { return 0; }
+int LIBUSB_CALL libusb_bulk_transfer (libusb_device_handle*, unsigned char, unsigned char*, int len, int* done, unsigned) { ++fake::images; fake::bytes += len; *done = len; return 0; }
 }
 // Comme sur un Mac : les onglets au milieu de leur barre, sauf si on dit le contraire
 struct Centered : QProxyStyle
@@ -1380,6 +1445,213 @@ int main (int argc, char** argv)
         w.midiDialog->accept();
         w.chooseFiles = [&] (bool) { return chosen; };
         chosenButton = 1;
+        w.newProject();
+        w.openProject (shows + "/Moved.fuzzy");
+        calm();
+    }
+
+    section ("10 quater. La Maschine");
+    {
+        using fuzzy::control::Shade;
+        using fuzzy::control::paletteColor;
+        const int mk3 = 0x1600, plus = 0x1820;
+        const auto bitOf = [] (const QString& name) { for (const auto& b : fuzzy::control::mk3Buttons()) if (name == b.name) return b.bit; return -1; };
+        const auto down = [&] (const char* n) { fake::bit (bitOf (n), true); wait (60); };
+        const auto up = [&] (const char* n) { fake::bit (bitOf (n), false); wait (60); };
+        const auto hit = [&] (const char* n) { down (n); up (n); };
+        const auto padHit = [&] (int n) { fake::pad (n, true); wait (40); fake::pad (n, false); wait (100); };
+        const auto on = [&] { return w.maschine.state() == Maschine::On; };
+        const auto shot = [&] (const char* name)
+        {
+            fuzzy::control::Canvas c[2];
+            w.drawMaschine (c[0], c[1]);
+            QImage i (980, 272, QImage::Format_RGB32);
+            i.fill (QColor (60, 60, 66));
+            for (int s = 0; s < 2; ++s) for (int y = 0; y < 272; ++y) for (int x = 0; x < 480; ++x) { const auto p = c[s].at (x, y); i.setPixel (x + 500 * s, y, qRgb (p.r, p.g, p.b)); }
+            i.save (shots + "/" + name);
+        };
+        w.newProject();
+        w.openFiles ({ clip ("corner.mp4"), clip ("ramp_h264.mp4"), clip ("still.png") });
+        w.bank.addBank();
+        calm();
+        w.setPanic (false);
+        w.setStrobe (false);
+        w.effectsOff (0);
+        w.effectsOff (1);
+        w.showEffectsOf (0);
+        w.targets->button (VjWindow::ToA)->click();
+        check (w.maschine.state() == Maschine::Off && fake::opened == 0, "au lancement, elle n'est jamais prise");
+        w.connectMaschine (Maschine::Mk3);
+        until ([&] { return w.maschine.state() == Maschine::Off; });
+        check (w.message->text().contains ("No Maschine MK3 found"), "pas branchee : " + w.message->text());
+        { const std::lock_guard g (fake::lock); fake::plugged = { mk3, plus }; fake::taken = { mk3 }; }
+        w.connectMaschine (Maschine::Mk3);
+        until ([&] { return w.maschine.state() == Maschine::Off; });
+        fake::pad (1, true);
+        wait (150);
+        check (w.message->text().contains ("Another app") && fake::opened == 0 && fake::writes == 0 && fake::images == 0 && w.pads->playing[0] == -1, "deja prise par DAW Pulses : refuse, sans toucher a ses lumieres ni jouer ses pads");
+        fake::toRead.clear();
+        w.connectMaschine (Maschine::Plus);
+        check (until (on) && fake::device.pid == plus && w.message->text().contains ("Maschine+ connected"), "l'autre modele, en meme temps : oui");
+        { const std::lock_guard g (fake::lock); fake::taken.clear(); }
+        w.connectMaschine (Maschine::Mk3);
+        check (until (on) && fake::device.pid == mk3 && fake::opened == 1 && w.maschineText->text() == "Maschine MK3" && ! w.maschineText->isHidden(), "changer de modele : l'ancienne est rendue");
+        until ([] { return fake::images >= 2; });
+        wait (200);
+        fake::sendState();
+        check (fake::padLight (1) == paletteColor (16, Shade::Dim) && fake::padLight (16) == 0 && fake::light ("screen_7") > fake::light ("screen_1"), "lumieres : clips prets en blanc doux, places vides eteintes");
+
+        padHit (1);
+        padHit (2);
+        check (w.pads->playing[0] == 1 && fake::padLight (2) == paletteColor (9, Shade::Bright) && fake::padLight (1) == paletteColor (16, Shade::Dim), "pad 2 : le clip 2 joue sur A, en bleu");
+        hit ("nav_right");
+        padHit (1);
+        check (w.pads->playing[1] == 0 && fake::padLight (1) == paletteColor (14, Shade::Bright), "molette a droite, pad 1 : le clip 1 sur B, en rose");
+        down ("select");
+        shot ("vj4_select.png");
+        padHit (3);
+        up ("select");
+        check (w.pads->playing[1] == 0 && w.pads->playing[0] == 1 && w.selName->text() == "still", "SELECT + pad : choisi sans etre lance");
+        fake::wheel (-1);
+        wait (60);
+        const QString chosenByWheel = w.selName->text();
+        fake::wheel (-3);
+        fake::wheel (2);
+        wait (60);
+        check (chosenByWheel == "ramp_h264" && w.selName->text() != "", "molette : clip d'avant, clip d'apres");
+        padHit (9);
+        check (w.message->text().contains ("empty") && w.pads->playing[1] == 0, "pad vide : un message, rien d'autre");
+        padHit (2);
+        w.targets->button (VjWindow::ToA)->click();
+
+        hit ("screen_5");
+        check (w.rows[Engine::Vhs].on->isChecked() && fake::light ("screen_5") > fake::light ("screen_4"), "bouton 5 : VHS sur A, et sa lumiere");
+        down ("screen_5");
+        const bool off = ! w.rows[Engine::Vhs].on->isChecked();
+        wait (450);
+        up ("screen_5");
+        check (off && w.rows[Engine::Vhs].on->isChecked(), "   appui long : tant qu'on tient");
+        down ("shift");
+        down ("screen_5");
+        shot ("vj4_shift.png");
+        up ("shift");
+        up ("screen_5");
+        check (w.rows[Engine::Vhs].beat->isChecked() && w.rows[Engine::Vhs].on->isChecked(), "   Shift : au tempo, meme si Shift est lache avant");
+        w.rows[Engine::Grain].amount->setValue (50);
+        for (int i = 0; i < 100; ++i) fake::knob (4, 3);
+        until ([] { const std::lock_guard g (fake::lock); return fake::toRead.empty(); });
+        wait (60);
+        check (std::abs (w.rows[Engine::Grain].amount->value() - 80) <= 1, QString ("encodeur 4, 100 petits pas de 0,3 % : le grain passe de 50 a %1").arg (w.rows[Engine::Grain].amount->value()));
+        fake::knob (4, 150);
+        fake::knob (4, 150);
+        fake::knob (4, -100);
+        wait (80);
+        check (std::abs (w.rows[Engine::Grain].amount->value() - 90) <= 1, "   s'arrete a 100, et redescend tout de suite");
+        w.setFade (20);
+        fake::knob (8, 100);
+        wait (80);
+        check (w.fader->value() == 30, "encodeur 8 : le crossfader, a partir de la ou la souris l'a mis");
+        hit ("screen_8");
+        const int cut = w.fader->value();
+        hit ("screen_8");
+        check (cut == 100 && w.fader->value() == 0, "bouton 8 : coupe vers B, puis vers A");
+        hit ("screen_7");
+        check (w.fxLayer->checkedId() == 1 && ! w.rows[Engine::Vhs].on->isChecked(), "bouton 7 : les effets de B");
+        hit ("screen_7");
+        hit ("mute");
+        check (! w.rows[Engine::Vhs].on->isChecked(), "MUTE : effets eteints");
+        hit ("note_repeat");
+        hit ("stop");
+        check (w.strobe->isChecked() && w.panic->isChecked() && fake::light ("stop") > fake::light ("mute"), "NOTE REPEAT : strobe ; STOP : Panic");
+        shot ("vj4_panic.png");
+        hit ("stop");
+        hit ("note_repeat");
+        w.select (1);
+        hit ("restart");
+        check (! w.bank.at (1).loop, "RESTART : Once");
+        hit ("restart");
+        asked = 0;
+        down ("shift");
+        hit ("play");
+        up ("shift");
+        check (asked == 0 && w.message->text().contains ("optimized"), "Shift + PLAY sans copie HAP : un message, jamais une fenetre");
+        w.tempo->setValue (120);
+        down ("tempo");
+        fake::wheel (3);
+        fake::wheel (2);
+        wait (60);
+        up ("tempo");
+        check (w.tempo->value() == 125 && w.selName->text() == "ramp_h264", "TEMPO + molette : 125, sans changer de clip");
+        hit ("group_b");
+        check (w.bank.current() == 1, "groupe B : banque 2");
+        hit ("group_c");
+        check (w.bank.current() == 1 && w.message->text().contains ("no bank number 3"), "   groupe C : pas encore de banque 3, c'est dit");
+        hit ("nav_prev");
+        check (w.bank.current() == 0, "   fleche : banque d'avant");
+        const bool wasOpen = w.output.isOpen();
+        for (const auto& b : fuzzy::control::mk3Buttons()) { fake::bit (b.bit, true); fake::bit (b.bit, false); }
+        until ([] { const std::lock_guard g (fake::lock); return fake::toRead.empty(); });
+        wait (100);
+        check (w.output.isOpen() == wasOpen && ! w.isOptimizing() && asked == 0, "tous les boutons un par un : la sortie n'a pas bouge, aucune fenetre");
+        w.setPanic (false);
+        w.setStrobe (false);
+        w.effectsOff (0);
+        w.effectsOff (1);
+
+        // Le trafic
+        w.showBank (0);
+        w.targets->button (VjWindow::Auto)->click();
+        w.engine.setTempo (90);
+        wait (400);
+        shot ("vj4.png");
+        const int still = fake::images;
+        wait (600);
+        check (fake::images == still, "rien ne change : rien n'est envoye aux ecrans, meme si les videos jouent");
+        QElapsedTimer t;
+        t.start();
+        const int before = fake::images, weight = fake::bytes;
+        while (t.elapsed() < 1000) { w.setFade ((int) (t.elapsed() / 10)); wait (5); }
+        check (fake::images - before <= 2 * 17 && fake::images - before >= 5, QString ("crossfader pendant 1 s : %1 envois, %2 Ko").arg (fake::images - before).arg ((fake::bytes - weight) / 1024));
+        t.restart();
+        fuzzy::control::Canvas c1, c2;
+        for (int i = 0; i < 50; ++i) w.drawMaschine (c1, c2);
+        check (t.elapsed() < 1000, QString ("dessiner les deux ecrans : %1 ms").arg (double (t.elapsed()) / 50, 0, 'f', 1));
+
+        // Debranchee en jouant
+        w.showEffectsOf (0);
+        down ("screen_3");
+        wait (450);
+        { const std::lock_guard g (fake::lock); fake::plugged.erase (mk3); }
+        check (until ([&] { return w.maschine.state() == Maschine::Waiting; }) && ! w.rows[Engine::Mono].on->isChecked() && w.maschineText->text().contains ("unplugged") && w.engine.hasClip (0), "debranchee : ce qui etait tenu est relache, la video continue");
+        std::fill (std::begin (fake::report), std::end (fake::report), 0);
+        { const std::lock_guard g (fake::lock); fake::plugged.insert (mk3); fake::pads.clear(); }
+        check (until (on, 6000) && until ([] { return fake::padLight (1) > 0; }), "rebranchee : elle revient seule, avec ses lumieres");
+        fake::sendState();
+        w.maschine.giveBack();
+        check (w.maschine.state() == Maschine::Off && fake::opened == 0 && fake::padLight (1) == 0 && fake::light ("screen_7") == 0 && w.maschineText->isHidden(), "rendue : lumieres eteintes, place libre pour DAW Pulses");
+        std::mt19937 dice (21);
+        w.connectMaschine (Maschine::Mk3);
+        until (on);
+        for (int i = 0; i < 1500; ++i)
+        {
+            const int k = (int) (dice() % 6);
+            if (k == 0) fake::pad (1 + (int) (dice() % 16), dice() % 2);
+            else if (k < 3) fake::bit ((int) (dice() % 72), dice() % 2);
+            else if (k < 5) fake::knob (1 + (int) (dice() % 8), (int) (dice() % 300) - 150);
+            else fake::wheel ((int) (dice() % 7) - 3);
+            if (i % 50 == 0) wait (10);
+        }
+        until ([] { const std::lock_guard g (fake::lock); return fake::toRead.empty(); });
+        check (on(), "1500 gestes au hasard : toujours en vie");
+        for (int i = 0; i < 6; ++i) { w.connectMaschine (i % 2 ? Maschine::Mk3 : Maschine::Plus); wait ((int) (dice() % 40)); if (i == 3) w.maschine.giveBack(); }
+        until (on);
+        check (on() && fake::opened == 1, "connecter et rendre tres vite : une seule prise a la fin");
+        w.maschine.giveBack();
+        std::fill (std::begin (fake::report), std::end (fake::report), 0);
+        w.setPanic (false);
+        w.setStrobe (false);
+        w.effectsOff (0);
+        w.effectsOff (1);
         w.newProject();
         w.openProject (shows + "/Moved.fuzzy");
         calm();

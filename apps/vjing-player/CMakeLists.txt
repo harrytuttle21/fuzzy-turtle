@@ -47,7 +47,7 @@ endforeach()
 
 # Lire les videos et dessiner : sans fenetre ni bouton
 set(VJ_SOURCES
-    src/decoder.cpp src/decoder.h src/player.cpp src/player.h src/beat.h src/pace.h src/midi.cpp src/midi.h src/midi_dialog.cpp src/midi_dialog.h src/vj_midi.cpp
+    src/decoder.cpp src/decoder.h src/player.cpp src/player.h src/beat.h src/pace.h src/midi.cpp src/midi.h src/midi_dialog.cpp src/midi_dialog.h src/vj_midi.cpp src/maschine.cpp src/maschine.h src/vj_maschine.cpp
     ../../libs/third-party/rtmidi/RtMidi.cpp ../../libs/third-party/rtmidi/RtMidi.h src/engine.cpp src/engine.h src/optimize.cpp src/optimize.h src/bank.cpp src/bank.h src/project.cpp src/project.h
     src/output.cpp src/output.h src/output_dialog.cpp src/output_dialog.h src/views.cpp src/views.h src/vj_window.cpp src/vj_window.h
     src/style.h src/version.cpp src/version.h resources/vjing.qrc
@@ -69,6 +69,10 @@ else()
         message(WARNING "ALSA was not found: this build cannot listen to MIDI controllers (Ubuntu: libasound2-dev)")
     endif()
 endif()
+
+# La Maschine : la meme bibliotheque que DAW Pulses. Elle demande libusb et hidapi (brew install libusb hidapi pkgconf)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-control ${CMAKE_CURRENT_BINARY_DIR}/fuzzy-control EXCLUDE_FROM_ALL)
+list(APPEND VJ_LIBS fuzzy_control)
 
 qt_add_executable(fuzzy-vjing-player MACOSX_BUNDLE src/main.cpp ${VJ_SOURCES})
 set_target_properties(fuzzy-vjing-player PROPERTIES

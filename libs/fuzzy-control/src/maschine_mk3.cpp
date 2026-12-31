@@ -16,11 +16,12 @@ MaschineMk3::MaschineMk3() = default;
 
 MaschineMk3::~MaschineMk3() { close(); }
 
-bool MaschineMk3::open (std::string& error, Access access)
+bool MaschineMk3::open (std::string& error, Access access, uint16_t model)
 {
     if (isOpen())
         return true;
     mode = access;
+    only = model;
     if (access == Access::Exclusive)
         return openExclusive (error);
 
@@ -33,7 +34,7 @@ bool MaschineMk3::open (std::string& error, Access access)
     hid_darwin_set_open_exclusive (0);     // partage avec le systeme (et l'agent NI)
 #endif
     for (const uint16_t pid : { kProductMk3, kProductPlus })
-        if ((hid = hid_open (kVendor, pid, nullptr)) != nullptr)
+        if ((only == 0 || only == pid) && (hid = hid_open (kVendor, pid, nullptr)) != nullptr)
         {
             product = pid == kProductMk3 ? "Maschine MK3" : "Maschine+";
             break;
@@ -56,7 +57,7 @@ bool MaschineMk3::openUsb (std::string& error)
         return false;
     }
     for (const uint16_t pid : { kProductMk3, kProductPlus })
-        if ((handle = libusb_open_device_with_vid_pid (context, kVendor, pid)) != nullptr)
+        if ((only == 0 || only == pid) && (handle = libusb_open_device_with_vid_pid (context, kVendor, pid)) != nullptr)
         {
             if (product.empty())
                 product = pid == kProductMk3 ? "Maschine MK3" : "Maschine+";

@@ -87,7 +87,7 @@ void VjWindow::buildMidi (QVBoxLayout* page)
     connect (&midiIn, &midi::Input::lost, this, [this] (const QString& device)
     {
         midiMap.unplugged (device);
-        for (const QString& id : held.keys()) if (held[id].device == device) release (id);              // rien ne reste enfonce
+        letGo (device);
         if (midiIn.listened().contains (device)) say (tr ("“%1” was unplugged").arg (device), true);
     });
 }
@@ -240,12 +240,17 @@ void VjWindow::act (const QString& id, const midi::Message& m)
     }
     if (c->kind == Command::List && m.isKnob()) return setValueOf (id, m.value);
     const int edge = midiMap.edge (m);
-    if (edge < 0) return release (id);
-    if (edge == 0) return;
+    if (edge < 0) release (id);
+    else if (edge > 0) trigger (id, m.device, m.kind != midi::Message::Program);         // « Program » n'a pas de relachement
+}
+void VjWindow::trigger (const QString& id, const QString& device, bool holds)
+{
+    const auto* c = commandNamed (id);
+    if (c == nullptr) return;
     if (c->kind == Command::Toggle)
     {
         const bool before = isOn (id);
-        if (m.kind != midi::Message::Program) { Held h { before, {}, m.device }; h.since.start(); held[id] = h; }       // « Program » n'a pas de relachement
+        if (holds) { Held h { before, {}, device }; h.since.start(); held[id] = h; }
         return setOn (id, ! before);
     }
     if (c->kind == Command::List)
@@ -263,6 +268,7 @@ void VjWindow::act (const QString& id, const midi::Message& m)
     if (id.startsWith ("to")) return targets->button (id == "toAuto" ? 0 : id == "toA" ? 1 : 2)->setChecked (true);
     if (id.endsWith (".off")) return effectsOff (id[0] == 'A' ? 0 : 1);
 }
+void VjWindow::letGo (const QString& device) { for (const QString& id : held.keys()) if (held[id].device == device) release (id); }
 void VjWindow::release (const QString& id)
 {
     const auto it = held.constFind (id);

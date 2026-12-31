@@ -51,6 +51,13 @@ void Canvas::frameRect (int x, int y, int w, int h, Rgb c, int t)
     fillRect (x + w - t, y, t, h, c);
 }
 
+void Canvas::image (int x, int y, int w, int h, const Rgb* points)
+{
+    const int x0 = std::max (0, x), x1 = std::min (kWidth, x + w);
+    for (int yy = std::max (0, y); x0 < x1 && yy < std::min (kHeight, y + h); ++yy)
+        std::copy_n (points + (yy - y) * w + (x0 - x), x1 - x0, px.begin() + yy * kWidth + x0);
+}
+
 int Canvas::text (int x, int y, std::string_view s, Rgb c, int scale)
 {
     int cx = x;

@@ -309,6 +309,7 @@ VjWindow::VjWindow() : output (engine, this)
 VjWindow::~VjWindow()
 {
     midiIn.disconnect();
+    maschine.disconnect();
     copying.reset();
     optimizing.reset();
     bank.disconnect (this);
@@ -352,7 +353,8 @@ QWidget* VjWindow::buildTop()
     connect (tap, &QPushButton::pressed, this, &VjWindow::tapTempo);
     row->addWidget (tap);
     row->addStretch (1);
-    for (QLabel** l : { &fps, &cpu, &ram }) { *l = label (soft()); row->addWidget (*l); }
+    for (QLabel** l : { &maschineText, &fps, &cpu, &ram }) { *l = label (soft()); row->addWidget (*l); }
+    maschineText->hide();
     fps->setText ("0 fps");
     fps->setToolTip (tr ("Pictures per second sent to the output"));
     auto* settings = button (tr ("Output settings…"));
@@ -677,6 +679,7 @@ void VjWindow::buildMenus()
     for (const char* id : { "bankBefore", "bankAfter" }) add (m, tr ("Learn “%1”").arg (nameOf (id)), {}, [this, id] { setLearning (true); if (learning) pick (id); });
     m->addSeparator();
     add (m, tr ("MIDI settings…"), {}, [this] { midiSettings(); });
+    buildMaschine (menuBar()->addMenu (tr ("Maschine")));
     auto* view = menuBar()->addMenu (tr ("Keyboard"));
     auto* group = new QActionGroup (this);
     for (const char* name : { "AZERTY", "QWERTY" })
@@ -733,6 +736,7 @@ void VjWindow::launch (int i, int l)
     engine.play (l, s.clip, s.loop, s.speed / 100.0, s.reverse);
     playingId[l] = s.id;
     shownName[l] = s.name;
+    playingPicture[l] = s.picture;
     showPlaying();
     showNames();
 }

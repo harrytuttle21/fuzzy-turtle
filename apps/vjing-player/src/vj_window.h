@@ -3,6 +3,7 @@
 #include "../../daw-pulses/src/system_stats.h"
 #include "bank.h"
 #include "engine.h"
+#include "maschine.h"
 #include "midi.h"
 #include "output.h"
 
@@ -85,6 +86,14 @@ public:
     void nextClips();                                 // les 15 autres clips sur les touches suivantes
     void midiSettings();
     QList<std::pair<QRect, QString>> learnTargets (const QWidget* in) const;      // ce qui peut s'apprendre, et ou
+    // La Maschine (vj_maschine.cpp) : les memes commandes que le MIDI, a des places fixes, avec ses lumieres et ses deux ecrans
+    void connectMaschine (Maschine::Model m);
+    void onPad (int pad, bool down);
+    void onButton (const QString& name, bool down);
+    void onKnob (int number, int delta);
+    void onJog (int delta);
+    Maschine::Lights maschineLights() const;
+    void drawMaschine (fuzzy::control::Canvas& left, fuzzy::control::Canvas& right);
     static int slotOfKey (const QKeyEvent* e);        // la place d'une touche, d'apres sa position sur le clavier ; -1 si aucune
     void say (const QString& text, bool warning = false);
 
@@ -108,12 +117,13 @@ public:
     struct EffectRow { QPushButton* on = nullptr; QSlider* amount = nullptr; QPushButton* beat = nullptr; };
     EffectRow rows[Engine::kEffects];
     QLabel *beatLight = nullptr, *strobeInfo = nullptr;
-    QLabel *nameA = nullptr, *nameB = nullptr, *outInfo = nullptr, *selName = nullptr, *selInfo = nullptr, *speedText = nullptr, *fps = nullptr, *cpu = nullptr, *ram = nullptr, *message = nullptr, *jobText = nullptr;
+    QLabel *nameA = nullptr, *nameB = nullptr, *outInfo = nullptr, *selName = nullptr, *selInfo = nullptr, *speedText = nullptr, *fps = nullptr, *cpu = nullptr, *ram = nullptr, *maschineText = nullptr, *message = nullptr, *jobText = nullptr;
     QProgressBar* jobBar = nullptr;
     OutputDialog* dialog = nullptr;
     MidiDialog* midiDialog = nullptr;
     midi::Input midiIn;
     midi::Map midiMap;
+    Maschine maschine;
     LearnOverlay* overlay = nullptr;
     QWidget *learnBar = nullptr, *footer = nullptr;
     QLabel* learnText = nullptr;
@@ -166,7 +176,18 @@ private:
     void showLearning();
     void placeOverlay();
     void act (const QString& id, const midi::Message& m);
+    void trigger (const QString& id, const QString& device, bool holds);
     void release (const QString& id);
+    void letGo (const QString& device);               // debranche : rien ne reste enfonce
+    void buildMaschine (QMenu* menu);
+    void showMaschine();                              // envoie ce qui a change, s'il y a quelque chose
+    QHash<QString, QString> pressed;                  // bouton de la Maschine tenu : sa commande (Shift a pu changer entre-temps)
+    bool shiftDown = false, selectDown = false, tempoDown = false;
+    double fine[8] {};                                // un encodeur bouge de moins d'un pour cent a la fois
+    QImage playingPicture[2];
+    QByteArray drawnMaschine;
+    QHash<qint64, std::vector<fuzzy::control::Rgb>> thumbs;
+    const std::vector<fuzzy::control::Rgb>& thumb (const QImage& i, int w, int h);
     bool isOn (const QString& id) const;
     void setOn (const QString& id, bool on);
     double valueOf (const QString& id) const;         // de 0 a 1

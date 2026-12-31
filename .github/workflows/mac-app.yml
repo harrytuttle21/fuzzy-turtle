@@ -151,8 +151,8 @@ jobs:
       MACOSX_DEPLOYMENT_TARGET: "26.0"
     steps:
       - uses: actions/checkout@v6
-      - name: Install Qt
-        run: brew install qtbase cmake
+      - name: Install Qt, libusb, hidapi
+        run: brew install qtbase libusb hidapi pkgconf cmake
       - name: Build (a small FFmpeg first)
         run: |
           cmake -S apps/vjing-player -B apps/vjing-player/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$(brew --prefix)"

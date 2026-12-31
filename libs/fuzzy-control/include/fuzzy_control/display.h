@@ -38,6 +38,8 @@ public:
     void fill (Rgb c);
     void fillRect (int x, int y, int w, int h, Rgb c);
     void frameRect (int x, int y, int w, int h, Rgb c, int thickness = 1);
+    // Une image deja a la bonne taille : w x h points, ligne par ligne
+    void image (int x, int y, int w, int h, const Rgb* points);
     // Texte ASCII, police 8 x 16, agrandie `scale` fois. Renvoie la largeur dessinee.
     int text (int x, int y, std::string_view s, Rgb c, int scale = 1);
     static int textWidth (std::string_view s, int scale = 1) { return (int) s.size() * 8 * scale; }

@@ -46,7 +46,8 @@ public:
 
     // Ouvre la Maschine et reserve l'interface des pads / boutons.
     // En cas d'echec, renvoie false et explique pourquoi dans `error`.
-    bool open (std::string& error, Access access = Access::Shared);
+    // `model` : kProductMk3 ou kProductPlus, celle-la seulement ; 0 : la premiere trouvee (MK3 d'abord).
+    bool open (std::string& error, Access access = Access::Shared, uint16_t model = 0);
     void close();
     bool isOpen() const { return hid != nullptr || claimed; }
     // RC2 : la Maschine a ete debranchee (ou eteinte) : la lecture s'est arretee, les pads tenus ont ete
@@ -75,6 +76,7 @@ private:
     bool openExclusive (std::string& error);
 
     Access mode = Access::Shared;
+    uint16_t only = 0;                              // le modele demande a open()
     hid_device_* hid = nullptr;
     libusb_context* context = nullptr;
     libusb_device_handle* handle = nullptr;
