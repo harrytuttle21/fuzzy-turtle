@@ -268,6 +268,7 @@ QString MainWindow::howToText() const
         "Drag the tab out of the window, then double-click its title bar: the whole screen.</li>"
         "<li>With <b>PLAY SONG</b>, the white line moves by itself. All the lines last as long as the block: 8 lines in 8 bars = one line per bar. A long line without Return scrolls too. "
         "Empty lines take no time. The notes of the project last as long as the whole song.</li>"
+        "<li><b>Intro, Verse, Chorus, Bridge, Outro</b> (Notes tab, Project) stay above the text, if you filled them. Name a scene Verse, Chorus, Couplet 2, Refrain...: its line turns white.</li>"
         "<li><b>By hand</b>: wheel, <b>&lt; &gt;</b>, or the arrow keys, until you click in another view. <b>Auto</b> comes back by itself at the next block; "
         "click <b>Auto</b> to come back now, or to stop it for good.</li></ul>"
 

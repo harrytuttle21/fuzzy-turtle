@@ -8,6 +8,7 @@
 #include <QVariantAnimation>
 #include <QWidget>
 
+#include <array>
 #include <functional>
 #include <vector>
 
@@ -31,6 +32,8 @@ public:
         QString title, bars, key, bpm, time, from, important, nextTitle, nextImportant;   // from : « Project », « Pattern A1 03 »
         QColor color, nextColor;
         QStringList lines;
+        std::array<QString, 5> chords;               // N3 (31/12) : fiche du projet : Intro, Verse, Chorus, Bridge, Outro (vide : pas montre)
+        int section = -1;                            // N3 : celui de la scene en cours (-1 : pas de nom reconnu)
         bool operator== (const Now&) const = default;
     };
     void setNow (const Now& n);
@@ -44,6 +47,9 @@ public:
     std::function<void()> playPause;
     // SL1 (vue Setlist) : seulement le point important et le texte ; ni en-tete, ni bas, ni boutons. Lettres a la taille de la place
     void setTextOnly (bool on);
+    // N3 (choix 3a) : « Couplet 2 » -> 1 (Verse) ; -1 : aucun des cinq
+    static int sectionOf (const QString& sceneName);
+    static QString sectionName (int i);
 
     QSize minimumSizeHint() const override { return { 200, 120 }; }
     QSize sizeHint() const override { return { 640, 360 }; }
@@ -74,8 +80,14 @@ private:
     Follow mode = Follow::Auto;
     int hand = 0;                                    // place choisie a la main, dans texts
     double amberPx = 34;                             // point important : plus petit s'il est long, jamais coupe
+    // N3 (choix 1a) : bloc fixe entre le point important et le texte ; une ou deux colonnes, lettres plus petites si la place manque
+    struct Part { int which; QRectF label, text; };
+    std::vector<Part> parts;
+    double partsPx = 28;
+    bool partsWrap = false;
+    void placeParts (double top, double budget);
     double wheelRest = 0, total = 0, scroll = 0;
-    QRectF head, bar, amber, body, foot;
+    QRectF head, bar, amber, chords, body, foot;
     QVariantAnimation slide;
     QPushButton *back = nullptr, *next = nullptr, *autoButton = nullptr, *play = nullptr;
 };

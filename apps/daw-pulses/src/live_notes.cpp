@@ -82,6 +82,36 @@ QFont LiveNotes::sized (double px, bool bold) const
     return f;
 }
 
+QString LiveNotes::sectionName (int i)
+{
+    static const char* names[5] { QT_TR_NOOP ("Intro"), QT_TR_NOOP ("Verse"), QT_TR_NOOP ("Chorus"), QT_TR_NOOP ("Bridge"), QT_TR_NOOP ("Outro") };
+    return tr (names[std::clamp (i, 0, 4)]);
+}
+
+int LiveNotes::sectionOf (const QString& sceneName)
+{
+    // Mots entiers, sans accents ni chiffres : « Couplet 2 », « VERSE1 », « Refrain-fin » ; « Pre-chorus » n'est pas le refrain
+    QString plain;
+    for (const QChar c : sceneName.toLower().normalized (QString::NormalizationForm_D))
+        if (c.isLetter())
+            plain += c;
+        else if (c.category() != QChar::Mark_NonSpacing)
+            plain += ' ';
+    const QStringList words = plain.split (' ', Qt::SkipEmptyParts);
+    static const std::array<QStringList, 5> known { QStringList { "intro", "introduction" }, QStringList { "verse", "verses", "couplet", "couplets" },
+                                                    QStringList { "chorus", "refrain", "refrains" }, QStringList { "bridge", "pont" }, QStringList { "outro" } };
+    if (words.contains ("pre") || words.contains ("avant"))
+        return -1;
+    for (const QString& w : words)
+        for (int i = 0; i < 5; ++i)
+            if (known[(size_t) i].contains (w))
+                return i;
+    for (const char* end : { "fin", "end", "ending", "final", "finale", "coda" })   // seulement si rien d'autre : « Fin refrain »
+        if (words.contains (QLatin1String (end)))
+            return 4;
+    return -1;
+}
+
 int LiveNotes::line() const
 {
     if (texts.empty())
@@ -104,7 +134,7 @@ void LiveNotes::setNow (const Now& n)
         return;
     const int before = line();
     const Now old = std::exchange (now, n);
-    const bool text = now.lines != old.lines || now.important != old.important;
+    const bool text = now.lines != old.lines || now.important != old.important || now.chords != old.chords;
     const bool source = now.from != old.from || now.title != old.title || now.song != old.song;
     // Un autre bloc (ou le meme qui recommence), ou Play : l'automatique reprend (choix 3a). Bouton Auto eteint : il reste eteint
     const bool again = now.playing && old.playing && now.at < old.at;
@@ -117,7 +147,7 @@ void LiveNotes::setNow (const Now& n)
     if (text)
         place();
     const bool still = now.title == old.title && now.key == old.key && now.bpm == old.bpm && now.from == old.from
-                    && now.nextTitle == old.nextTitle && now.nextImportant == old.nextImportant && now.color == old.color;
+                    && now.section == old.section && now.nextTitle == old.nextTitle && now.nextImportant == old.nextImportant && now.color == old.color;
     if (text || line() != before)
         scrollTo (! text && ! source && ! block);    // autre texte : tout de suite ; ligne suivante : petit glissement
     if (text || ! still || line() != before)
@@ -186,6 +216,63 @@ void LiveNotes::resizeEvent (QResizeEvent*)
     scrollTo (false);
 }
 
+void LiveNotes::placeParts (double top, double budget)
+{
+    parts.clear();
+    chords = QRectF (0, top, width(), 0);
+    std::vector<int> filled;
+    for (int i = 0; i < 5; ++i)
+        if (! now.chords[(size_t) i].isEmpty())
+            filled.push_back (i);
+    if (filled.empty())
+        return;
+    const double u = unit(), pad = 32 * u, margin = 10 * u;
+    // Un essai : `cols` colonnes, lettres de `px` ; faux si ca ne tient pas. cut : une ligne par champ, coupee au besoin
+    const auto attempt = [&] (int cols, double px, bool wrap, bool cut)
+    {
+        const QFont f = sized (px, true);
+        const QFontMetricsF fm (f);
+        double labels = 0;
+        for (int i : filled)
+            labels = std::max (labels, fm.horizontalAdvance (sectionName (i)));
+        labels += 22 * u;
+        const double gap = 30 * u, col = (width() - 2 * pad - (cols - 1) * gap) / cols, room = col - labels, line = fm.lineSpacing() * 1.12;
+        if (room < 40 && ! cut)
+            return false;
+        parts.clear();
+        const int per = (int) (filled.size() + (size_t) cols - 1) / cols;
+        double y = top + margin, deep = y;
+        for (int k = 0; k < (int) filled.size(); ++k)
+        {
+            if (k % per == 0)
+                y = top + margin;
+            const QString& t = now.chords[(size_t) filled[(size_t) k]];
+            double h = line;
+            if (wrap)
+                h = std::max (line, fm.boundingRect (QRectF (0, 0, room, 1e5), wrapFlags (t, f, room), t).height() + line - fm.lineSpacing());
+            else if (! cut && fm.horizontalAdvance (t) > room)
+                return false;
+            const double x = pad + k / per * (col + gap);
+            parts.push_back ({ filled[(size_t) k], { x, y, labels, line }, { x + labels, y, std::max (0.0, room), h } });
+            y += h;
+            deep = std::max (deep, y);
+        }
+        partsPx = px;
+        partsWrap = wrap;
+        chords.setHeight (deep + margin - top);
+        return cut || chords.height() <= budget;
+    };
+    const double least = std::max (18.0, 13 / u);    // lisible de loin : pas plus petit, sauf si rien d'autre ne tient
+    for (const int cols : { 1, 2 })
+        for (double px = std::max (30.0, least); px >= least; px -= 2)
+            if (attempt (cols, px, false, false))
+                return;
+    for (double px = std::max (26.0, least); px >= std::min (least, 14.0); px -= 2)
+        if (attempt (1, px, true, false))
+            return;
+    attempt (filled.size() > 2 && width() > 420 ? 2 : 1, std::min (least, 14.0), false, true);
+}
+
 void LiveNotes::place()
 {
     const double u = unit(), w = width(), pad = 32 * u;
@@ -210,6 +297,9 @@ void LiveNotes::place()
     }
     const double footH = textOnly ? 0 : std::max (28.0, 72 * u);
     foot = QRectF (0, height() - footH, w, footH);
+    const bool noText = std::all_of (now.lines.begin(), now.lines.end(), [] (const QString& l) { return l.trimmed().isEmpty(); });
+    placeParts (y, std::max (0.0, foot.top() - y) * (noText ? 1.0 : 0.48));   // N3 : la moitie de la place au plus, le reste au texte
+    y = chords.bottom();
     body = QRectF (0, y, w, std::max (0.0, foot.top() - y));
     // Autre largeur : les lignes affichees changent ; la ligne choisie a la main garde sa place dans le texte
     const double kept = ! texts.empty() ? rows[(size_t) texts[(size_t) std::clamp (hand, 0, (int) texts.size() - 1)]].at : 0;
@@ -305,8 +395,10 @@ double LiveNotes::target() const
     const double most = std::max (0.0, total - body.height());
     if (at < 0 || at >= (int) rows.size())
         return 0;
+    if (at == texts.front())                         // N3 : la premiere ligne : le haut du texte (avant : a moitie dans le fondu)
+        return 0;
     // La ligne d'avant reste lisible au-dessus ; petite vue : la ligne en cours d'abord
-    double top = rows[(size_t) at].y;
+    double top = rows[(size_t) at].y - 12 * unit();
     if (at > 0 && rows[(size_t) at].h + rows[(size_t) at - 1].h < body.height() * 0.6)
         top = rows[(size_t) at - 1].y;
     return std::clamp (top, 0.0, most);
@@ -388,6 +480,27 @@ void LiveNotes::paintEvent (QPaintEvent* e)
         p.drawText (amber.adjusted (pad, 11 * u, -pad, 0), wrapFlags (now.important, p.font(), amber.width() - 2 * pad), now.important);
     }
 
+    if (! parts.empty())                             // N3 : la partie en cours en blanc ; sans nom de scene reconnu : toutes pareilles
+    {
+        p.fillRect (chords, QColor (22, 22, 28));
+        p.fillRect (QRectF (0, chords.bottom() - 1, width(), 1), QColor (52, 52, 62));
+        p.setFont (sized (partsPx, true));
+        for (const Part& r : parts)
+        {
+            const bool here = r.which == now.section, other = now.section >= 0 && ! here;
+            if (here)
+                p.fillRect (QRectF (r.label.left() - 14 * u, r.label.top() + 2 * u, std::max (3.0, 5 * u), r.text.height() - 4 * u), kAmber);
+            p.setPen (here ? kAmber : other ? QColor (110, 110, 120) : kRead);
+            p.drawText (r.label, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, sectionName (r.which));
+            p.setPen (here ? kWhite : other ? kRead : QColor (226, 226, 234));
+            const QString& t = now.chords[(size_t) r.which];
+            if (partsWrap)
+                p.drawText (r.text, wrapFlags (t, p.font(), r.text.width()), t);
+            else
+                p.drawText (r.text, Qt::AlignLeft | Qt::AlignVCenter | Qt::TextSingleLine, p.fontMetrics().elidedText (t, Qt::ElideRight, (int) std::ceil (r.text.width()) + 1));
+        }
+    }
+
     // Les lignes : lues en gris, celle en cours en blanc
     p.save();
     p.setClipRect (body);
@@ -395,7 +508,7 @@ void LiveNotes::paintEvent (QPaintEvent* e)
     {
         p.setFont (sized (28, false));
         p.setPen (kRead);
-        if (now.important.isEmpty())
+        if (now.important.isEmpty() && parts.empty())
             p.drawText (body.adjusted (pad, 0, -pad, 0), Qt::AlignCenter | Qt::TextWordWrap, tr ("No notes here. Write them in the Notes tab: Scene, Pattern or Project."));
     }
     else
@@ -418,8 +531,9 @@ void LiveNotes::paintEvent (QPaintEvent* e)
             g.setColorAt (1, QColor (kBack.red(), kBack.green(), kBack.blue(), 0));
             p.fillRect (QRectF (0, std::min (from, to), width(), fade), g);
         };
-        if (scroll > 1)
-            shade (body.top(), body.top() + fade);
+        const double free = at >= 0 ? rows[(size_t) at].y - scroll : fade;   // N3 : le fondu ne couvre jamais la ligne en cours
+        if (scroll > 1 && free > 1)
+            shade (body.top(), body.top() + std::min (fade, free));
         if (scroll < total - body.height() - 1)
             shade (body.bottom(), body.bottom() - fade);
     }

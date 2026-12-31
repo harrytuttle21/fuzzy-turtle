@@ -514,6 +514,11 @@ LiveNotes::Now MainWindow::liveNotesNow() const
     n.from = n.whole ? tr ("project notes") : m.where.startsWith ("PATTERN")
                  ? tr ("pattern %1").arg (QString ("%1 %2").arg (groupName (state.group)).arg (pattern + 1, 2, 10, QChar ('0'))) : QString();
     n.important = m.important.simplified();
+    for (size_t k = 0; k < n.chords.size(); ++k)     // N3 (choix 2a) : toujours, meme si la scene a ses propres notes
+        n.chords[k] = state.notes.chords[k].simplified();
+    n.section = used ? LiveNotes::sectionOf (QString::fromStdString (sequencer.scene (scene).name)) : -1;
+    if (n.section >= 0 && n.chords[(size_t) n.section].isEmpty())
+        n.section = -1;                              // champ vide : aucun repere
     n.lines = m.notes.split ('\n');
     while (! n.lines.isEmpty() && n.lines.last().trimmed().isEmpty())
         n.lines.removeLast();
