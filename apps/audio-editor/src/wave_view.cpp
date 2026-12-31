@@ -280,7 +280,7 @@ void WaveView::drawLanes (QPainter& g)
     }
     if (dropPlace >= 0)
     {
-        const double x = xOf (dropPlace), y = laneTop (dropTo);
+        const double x = xOf (dropPlace), y = dropTo >= laneCount() ? std::min (laneTop (dropTo), H - 38.0) : laneTop (dropTo);       // une piste neuve : toujours en vue
         if (dropTo >= laneCount()) { g.setPen (QPen (T::orange, 2, Qt::DashLine)); g.drawRect (QRectF (1, y + 2, w - 2, std::max (30.0, std::min (tall, H - y) - 4))); }
         g.fillRect (QRectF (x - 2, y, 4, tall), T::orange);
         g.setRenderHint (QPainter::Antialiasing);

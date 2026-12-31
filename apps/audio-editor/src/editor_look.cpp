@@ -243,8 +243,8 @@ void EditorWindow::buildActions()
     act.addTrack = make (tr ("+ Track"), QKeySequence ("Ctrl+Shift+T"), tr ("Add an empty track"), [this] { addTrack(); });
     act.importTrack = make (tr ("Add a Sound as a Track…"), QKeySequence(), {}, [this]
     {
-        const QStringList f = QFileDialog::getOpenFileNames (this, tr ("Sounds to add, one after the other on a new track"), QSettings().value ("openFolder").toString(), tr ("Sounds (*.wav *.aif *.aiff *.mp3 *.flac *.ogg *.m4a *.aac *.caf);;All files (*)"));
-        if (! f.isEmpty()) insertFiles (f, 0, edit::kTracks);
+        const QStringList f = QFileDialog::getOpenFileNames (this, tr ("Sounds to add, each on its own track"), QSettings().value ("openFolder").toString(), tr ("Sounds (*.wav *.aif *.aiff *.mp3 *.flac *.ogg *.m4a *.aac *.caf);;All files (*)"));
+        f.size() == 1 ? insertFiles (f, 0, edit::kTracks) : insertTracks (f, 0);
     });
     act.removeTrack = make (tr ("Delete Track"), QKeySequence(), {}, [this] { removeTrack(); });
     act.renameTrack = make (tr ("Rename Track…"), QKeySequence(), {}, [this] { renameTrack(); });
@@ -632,7 +632,8 @@ QWidget* EditorWindow::buildEmpty()
     auto* z = new QVBoxLayout (zone);
     z->setSpacing (14);
     z->addStretch();
-    z->addWidget (label (tr ("Drop a sound or a project here"), T::text, 26, true), 0, Qt::AlignCenter);
+    z->addWidget (label (tr ("Drop sounds or a project here"), T::text, 26, true), 0, Qt::AlignCenter);
+    z->addWidget (label (tr ("Several sounds: one track each"), T::soft), 0, Qt::AlignCenter);
     z->addWidget (label (tr ("WAV, AIFF, MP3, FLAC, OGG, .fuzzy"), T::soft), 0, Qt::AlignCenter);
     auto* open = button (act.open);
     open->setProperty ("main", true);

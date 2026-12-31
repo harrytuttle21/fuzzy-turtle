@@ -72,6 +72,7 @@ public:
     void saveProjectAs (std::function<void()> then = {});
     void addMarker();
     void insertFiles (const QStringList&, edit::Frames at, int track = -1);              // AE2b : chacun devient une partie a son nom
+    void insertTracks (QStringList files, edit::Frames at);              // AE4f : chacun sa piste, neuve ; ouvre un montage si rien n'est ouvert
     void paste();
 
     enum Panel { none, fadeIn, fadeOut, normalize, volume };
@@ -186,7 +187,9 @@ private:
     void measure();
     bool measures() const { return shown == normalize || shown == volume; }
     void pasteNow();
-    void insertNext (std::shared_ptr<QStringList> files, edit::Frames at, int track);
+    struct Loaded;
+    void loadSounds (const QStringList& files, int room, std::function<void (const Loaded&)> done);
+    void sayLoaded (const Loaded&);
     void tick();
     void tickTake();
     void addTake (const QString& file, const QString& takeName, double rate, const QString& note, double skip);

@@ -4,11 +4,12 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 
 *Ouvrir un son, le couper, l'exporter, en quelques gestes. Le fichier d'origine n'est jamais modifié : le montage est une liste de morceaux, et on annule sans limite.*
 
-**Status / État:** 0.8.1, TH1 (C++ / Qt 6 / JUCE, macOS and Linux).
+**Status / État:** 0.9.0, AE4f (C++ / Qt 6 / JUCE, macOS and Linux).
 
 - Open and export WAV, AIFF, FLAC, MP3, OGG; optional title, artist and album. / *Ouvre et exporte WAV, AIFF, FLAC, MP3, OGG ; titre, artiste et album facultatifs.*
 - Cut, Copy, Paste, Delete, Trim, Split, Duplicate, Silence, Reverse, Fade In, Fade Out, Volume and pan, Normalize (peak or LUFS), mono / stereo.
 - Drop a sound on the wave: it goes in there, as a named part. / *Déposer un son sur l'onde : il entre là, comme une partie à son nom.*
+- Drop several sounds, even with nothing open: one new track each, all starting where they are dropped, one Undo. With Option (Alt): one after the other on one track. / *Déposer plusieurs sons, même sans rien d'ouvert : une piste neuve chacun, tous au même endroit, un seul Undo. Avec Option (Alt) : bout à bout sur une piste.*
 - Named parts (Split, `S`), one file per part on export; named markers (`M`). / *Parties nommées (Split, `S`), un fichier par partie à l'export ; repères nommés (`M`).*
 - `.fuzzy` project: the edits and the path of the sound, not a copy of it. / *Projet `.fuzzy` : le montage et le chemin du son, pas une copie.*
 - A few milliseconds of crossfade at every cut, so no click. / *Quelques millisecondes de fondu à chaque coupe : pas de clic.*

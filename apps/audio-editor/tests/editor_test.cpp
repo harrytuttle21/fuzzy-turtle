@@ -1683,6 +1683,108 @@ int main (int argc, char** argv)
         w.grab().save (shots + "/icons_small.png");
         w.close();
     }
+    section ("Deposer plusieurs fichiers (AE4f)");
+    {
+        const auto tone = [&] (const char* n, Frames frames, int channels, int rate) { return writeWav (tmp.path() + "/Stems/" + n + ".wav", frames, channels, rate, [f = 0.01f + 0.003f * (float) QString (n).size()] (Frames i, int) { return 0.4f * std::sin (f * (float) i) * std::sin (0.0004f * (float) i); }); };
+        const QString kick = tone ("2 Kick", 96000, 1, 48000), bass = tone ("10 Bass", 72000, 2, 48000), voice = tone ("1 Voice", 44100, 1, 44100);
+        QFile broken (tmp.path() + "/Stems/3 Broken.wav");
+        if (broken.open (QIODevice::WriteOnly)) broken.write ("rien a lire ici");
+        broken.close();
+        EditorWindow w;
+        w.ask = [&] (const QString&, const QString&, const QStringList& b) { return (int) std::max<qsizetype> (0, b.indexOf ("Discard Edits")); };
+        w.show();
+        // Un vrai depot : entrer, bouger, lacher
+        const auto dropOn = [&] (EditorWindow& to, const QStringList& files, QPoint where, Qt::KeyboardModifiers keys = Qt::NoModifier, const char* shot = nullptr)
+        {
+            QMimeData mime;
+            QList<QUrl> urls;
+            for (const QString& f : files) urls << QUrl::fromLocalFile (f);
+            mime.setUrls (urls);
+            QDragEnterEvent enter (where, Qt::CopyAction, &mime, Qt::LeftButton, keys);
+            QApplication::sendEvent (&to, &enter);
+            QDragMoveEvent move (where, Qt::CopyAction, &mime, Qt::LeftButton, keys);
+            QApplication::sendEvent (&to, &move);
+            if (shot != nullptr) { QTest::qWait (20); to.grab().save (shots + "/" + shot); }
+            QDropEvent drop (where, Qt::CopyAction, &mime, Qt::LeftButton, keys);
+            QApplication::sendEvent (&to, &drop);
+            QTest::qWait (20);
+            return until ([&] { return ! to.job.running(); });
+        };
+        const auto tracks = [] (const EditorWindow& x) { QStringList l; for (const auto& t : x.song().tracks) l << QString::fromStdString (t.name); return l.join (" | "); };
+        w.grab().save (shots + "/empty_drop.png");
+
+        dropOn (w, { bass, broken.fileName(), kick, voice }, { 400, 300 });
+        check (w.hasSound() && tracks (w) == "1 Voice | 2 Kick | 10 Bass", "rien d'ouvert : une piste par fichier lisible, dans l'ordre des noms (" + (w.hasSound() ? tracks (w) : QString()) + ")");
+        check (w.song().rate() == 44100 && w.song().tracks[0].sound.length() == 44100 && std::abs (w.song().tracks[1].sound.length() - 88200) <= 2 && w.song().tracks[2].sound.channels == 2, "la frequence du premier, les autres convertis, tous a 0:00");
+        check (w.messageNow().contains ("Not added") && w.messageNow().contains ("3 Broken.wav") && w.messageNow().contains ("2 sounds were converted to 44.1 kHz"), "le fichier illisible est nomme : " + w.messageNow());
+        check (! w.unsaved() && ! w.act.undo->isEnabled(), "comme un son ouvert : rien a annuler, rien a enregistrer");
+        QTest::qWait (30);
+        w.grab().save (shots + "/drop_opened.png");
+
+        // Sur une piste qui existe : rien n'est recouvert
+        const auto voiceBefore = samples (w.song().tracks[0].sound);
+        const double y = w.wave->laneTop (0) + 30;
+        const QPoint where = w.wave->mapTo (&w, QPoint ((int) w.wave->xOf (22050), (int) y));
+        dropOn (w, { kick, bass }, where, {}, "drop_tracks.png");
+        const Frames at = [&] { const auto c = edit::clips (w.song().tracks[3].sound); return c.size() == 2 && c[0].empty ? c[1].part.a : -1; }();
+        check (tracks (w) == "1 Voice | 2 Kick | 10 Bass | 2 Kick | 10 Bass" && samples (w.song().tracks[0].sound) == voiceBefore, "laches sur une piste : deux pistes neuves en bas, elle n'a pas change");
+        check (std::abs (at - 22050) < 2 * w.wave->framesPerPixel() && edit::clips (w.song().tracks[4].sound).back().part.a == at && w.track() == 3 && w.unsaved(), "les deux commencent la ou on a lache");
+        w.act.undo->trigger();
+        check (tracks (w) == "1 Voice | 2 Kick | 10 Bass" && w.track() == 0 && ! w.unsaved(), "un seul Undo pour tout le depot");
+        w.act.redo->trigger();
+        check (w.song().tracks.size() == 5, "Redo");
+        w.act.undo->trigger();
+
+        // Option : l'ancienne facon, sur la piste visee
+        dropOn (w, { kick, voice }, w.wave->mapTo (&w, QPoint ((int) w.wave->xOf (0), (int) w.wave->laneTop (1) + 30)), Qt::AltModifier, "drop_option.png");
+        check (w.song().tracks.size() == 3 && w.track() == 1 && std::abs (w.song().tracks[1].sound.length() - 88200 - 44100) <= 2 + 2 * w.wave->framesPerPixel() && edit::clips (w.song().tracks[1].sound).back().part.name == "1 Voice", "Option : bout a bout sur la piste, comme avant");
+        w.act.undo->trigger();
+        check (std::abs (w.song().tracks[1].sound.length() - 88200) <= 2, "un seul Undo aussi");
+
+        // Seize pistes au plus
+        QStringList many;
+        for (int i = 1; i <= 15; ++i) many << writeWav (tmp.path() + QString ("/Many/Part %1.wav").arg (i), 4410, 1, 44100, [] (Frames, int) { return 0.1f; });
+        dropOn (w, many, where, {}, "drop_many.png");
+        check (w.song().tracks.size() == 16 && w.song().tracks[15].name == "Part 13" && w.messageNow().contains ("16 tracks at most") && w.messageNow().contains ("Part 14.wav") && w.messageNow().contains ("Part 15.wav"), "trop de fichiers : 16 pistes, les autres sont nommes : " + w.messageNow());
+        QTest::qWait (30);
+        w.grab().save (shots + "/drop_full.png");
+        dropOn (w, { kick, voice }, where, {}, "drop_none.png");
+        check (w.song().tracks.size() == 16 && w.messageNow().contains ("16 tracks at most"), "plus de place : dit, rien ne change");
+        const QString p = home + "/Stems.fuzzy";
+        w.askProject = [&] (const QString&) { return p; };
+        w.saveProject();
+        until ([&] { return ! w.unsaved(); });
+        EditorWindow v;
+        v.show();
+        dropOn (v, { kick, p }, { 400, 300 });
+        check (v.hasSound() && tracks (v) == tracks (w) && samples (v.song().tracks[1].sound) == samples (w.song().tracks[1].sound), "un projet parmi les fichiers : il s'ouvre, identique");
+        v.close();
+        w.close();
+
+        // Un son ouvert, sans piste ajoutee
+        EditorWindow one;
+        one.ask = w.ask;
+        one.show();
+        dropOn (one, { voice }, { 400, 300 });
+        check (one.hasSound() && ! one.song().mixing && one.windowTitle().contains ("1 Voice"), "un seul fichier, rien d'ouvert : comme avant");
+        dropOn (one, { kick, bass }, one.wave->mapTo (&one, QPoint ((int) one.wave->xOf (0) + 1, 200)), {}, "drop_first.png");
+        check (tracks (one) == "1 Voice | 2 Kick | 10 Bass" && one.heads->isVisible(), "un son ouvert : il devient la premiere piste");
+        one.act.undo->trigger();
+        check (! one.song().mixing && ! one.heads->isVisible(), "Undo : le son seul, comme avant");
+        one.close();
+        EditorWindow line;
+        line.ask = w.ask;
+        line.show();
+        dropOn (line, { kick, voice }, { 400, 300 }, Qt::AltModifier);
+        check (line.hasSound() && ! line.song().mixing && line.sound().length() == 96000 + 48000 && edit::parts (line.sound()).size() == 2 && edit::parts (line.sound())[0].name == "2 Kick" && edit::parts (line.sound())[1].name == "1 Voice", "Option, rien d'ouvert : une piste, deux parties a leur nom");
+        line.close();
+        EditorWindow bad;
+        bad.show();
+        dropOn (bad, { broken.fileName(), broken.fileName() }, { 400, 300 });
+        check (! bad.hasSound() && bad.pages->currentIndex() == 0 && bad.messageNow().contains ("Not added"), "que des fichiers illisibles : dit, la page de depart reste");
+        bad.close();
+        QSettings().remove ("projectPlace");
+    }
     section ("Les themes (31/12)");
     {
         namespace T = fuzzy::theme;
