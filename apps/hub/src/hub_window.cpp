@@ -28,7 +28,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <fuzzy/theme.h>
+#include "style.h"
 
 namespace T = fuzzy::theme;
 
@@ -38,7 +38,7 @@ QFont sized (const QFont& base, int px, QFont::Weight w = QFont::Normal) { QFont
 QLabel* title (const QString& text)
 {
     auto* l = new QLabel (text);
-    l->setStyleSheet (QString ("color: %1; font-size: 13px; font-weight: 700;").arg (T::css (T::soft)));
+    T::dress (l, [] { return QString ("color: %1; font-size: 13px; font-weight: 700;").arg (T::css (T::soft)); });
     return l;
 }
 QWidget* bar (int height, QHBoxLayout*& in)
@@ -46,7 +46,7 @@ QWidget* bar (int height, QHBoxLayout*& in)
     auto* w = new QWidget;
     w->setObjectName ("bar");
     w->setAttribute (Qt::WA_StyledBackground);
-    w->setStyleSheet (QString ("QWidget#bar { background: %1; }").arg (T::css (T::bar)));
+    T::dress (w, [] { return QString ("QWidget#bar { background: %1; }").arg (T::css (T::bar)); });
     w->setFixedHeight (height);
     in = new QHBoxLayout (w);
     in->setContentsMargins (20, 0, 20, 0);
@@ -94,7 +94,7 @@ void AppCard::paintEvent (QPaintEvent*)
     g.setRenderHints (QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     const QRectF r = QRectF (rect()).adjusted (1, 1, -1, -1);
     g.setPen (QPen (hasFocus() ? T::orangeText : state == Running ? T::orange : T::line, hasFocus() ? 2 : 1));
-    g.setBrush (underMouse() ? T::panel.lighter (115) : T::panel);
+    g.setBrush (underMouse() ? T::pick (T::panel.lighter (115), { 236, 236, 243 }, { 44, 44, 54 }) : T::panel);
     g.drawRoundedRect (r, 10, 10);
 
     const QRectF where (16, 16, 76, 76);
@@ -113,7 +113,7 @@ void AppCard::paintEvent (QPaintEvent*)
 
     const double y = height() - 46;
     g.setPen (Qt::NoPen);
-    g.setBrush (state == Running || state == Opening ? T::orange : state == Installed ? QColor (138, 138, 148) : T::line);
+    g.setBrush (state == Running || state == Opening ? T::orange : state == Installed ? T::pick ({ 138, 138, 148 }, { 130, 130, 144 }, { 200, 200, 212 }) : T::line);
     g.drawEllipse (QRectF (17, y + 10.5, 9, 9));
     g.setFont (sized (font(), 13, QFont::DemiBold));
     g.setPen (state == Running || state == Opening ? T::orangeText : T::soft);
@@ -124,7 +124,7 @@ void AppCard::paintEvent (QPaintEvent*)
     const QRectF b (width() - 16 - wide, y, wide, 30);
     const bool strong = state == Installed;
     g.setPen (Qt::NoPen);
-    g.setBrush (isDown() ? T::orangeText : strong ? T::orange : T::button);
+    g.setBrush (isDown() ? T::pick ({ 255, 133, 51 }, { 255, 133, 51 }, { 255, 158, 77 }) : strong ? T::orange : T::button);
     g.drawRoundedRect (b, 6, 6);
     g.setPen (strong || isDown() ? T::onOrange : state == Opening ? T::dim : T::text);
     g.drawText (b, Qt::AlignCenter, actionText());
@@ -175,7 +175,7 @@ void ProjectRow::paintEvent (QPaintEvent*)
     QPainter g (this);
     g.setRenderHints (QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     g.fillRect (rect(), underMouse() || isDown() ? T::button : T::panel);
-    g.fillRect (QRect (0, height() - 1, width(), 1), T::back);
+    g.fillRect (QRect (0, height() - 1, width(), 1), T::pick (T::back, { 224, 224, 231 }, { 90, 90, 104 }));
     g.drawPixmap (QRectF (14, 14, 32, 32), icon, icon.rect());
     const int x = 58, w = width() - x - 12;
     g.setFont (sized (font(), 14, QFont::DemiBold));
@@ -224,6 +224,7 @@ void Gauge::paintEvent (QPaintEvent*)
 HubWindow::HubWindow()
 {
     setWindowTitle ("Fuzzy Hub");
+    applyTheme();
     choose = [this] (const hub::App& a)
     {
         return QFileDialog::getOpenFileName (this, tr ("Where is %1?").arg (a.name), hub::folders().first(),
@@ -263,13 +264,14 @@ HubWindow::HubWindow()
 
     clearMessage.setSingleShot (true);
     clearMessage.setInterval (6000);
-    const auto calm = [this] { message->setText (tr ("Click an app to open it")); message->setStyleSheet (QString ("color: %1; font-size: 13px;").arg (T::css (T::dim))); };
+    const auto calm = [this] { message->setText (tr ("Click an app to open it")); T::dress (message, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::dim)); }); };
     connect (&clearMessage, &QTimer::timeout, this, calm);
     calm();
     applySettings();
     refreshApps();
     refreshProjects();
     refreshMachine();
+    T::follow (this, [] { return themeChoice(); }, [] { T::wear (T::lookOf (themeChoice()), hubStyle); });
     timer.setInterval (1000);
     connect (&timer, &QTimer::timeout, this, [this] { tick(); });
     timer.start();
@@ -325,14 +327,14 @@ QWidget* HubWindow::buildApps()
     auto* line = new QHBoxLayout (coming);
     line->setContentsMargins (0, 2, 0, 0);
     line->setSpacing (8);
-    const QString grey = QString ("color: %1; font-size: 13px;").arg (T::css (T::dim));
+    const auto grey = [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::dim)); };
     auto* soon = new QLabel (tr ("Not ready yet"));
-    soon->setStyleSheet (grey + "font-weight: 600;");
+    T::dress (soon, [grey] { return grey() + "font-weight: 600;"; });
     line->addWidget (soon);
     for (const QString& name : hub::comingApps())
     {
         auto* l = new QLabel (name);
-        l->setStyleSheet (grey + QString ("border: 1px solid %1; border-radius: 6px; padding: 6px 10px;").arg (T::css (T::line)));
+        T::dress (l, [grey] { return grey() + QString ("border: 1px solid %1; border-radius: 6px; padding: 6px 10px;").arg (T::css (T::line)); });
         line->addWidget (l);
     }
     line->addStretch (1);
@@ -355,7 +357,7 @@ QWidget* HubWindow::buildProjects()
     col->addWidget (title (tr ("Recent projects")));
     auto* scroll = new QScrollArea;
     scroll->setObjectName ("projects");
-    scroll->setStyleSheet (QString ("QScrollArea#projects { background: %1; border-radius: 10px; } QWidget#projectList { background: transparent; }").arg (T::css (T::panel)));
+    T::dress (scroll, [] { return QString ("QScrollArea#projects { background: %1; border-radius: 10px; } QWidget#projectList { background: transparent; }").arg (T::css (T::panel)); });
     scroll->setWidgetResizable (true);
     scroll->setHorizontalScrollBarPolicy (Qt::ScrollBarAlwaysOff);
     projectList = new QWidget;
@@ -377,7 +379,7 @@ QWidget* HubWindow::buildBottom()
     {
         auto* l = new QLabel;
         l->setObjectName (name);
-        l->setStyleSheet (QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)));
+        T::dress (l, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)); });
         in->addWidget (l, stretch);
         return l;
     };
@@ -446,7 +448,7 @@ void HubWindow::refreshProjects()
     auto* help = new QLabel (rows.empty() ? tr ("No project yet. The projects saved with DAW Pulses come here.") : tr ("Click a project to open it. Right-click: show its folder."));
     help->setObjectName ("projectHelp");
     help->setWordWrap (true);
-    help->setStyleSheet (QString ("color: %1; font-size: 12px; padding: 12px 14px;").arg (T::css (T::dim)));
+    T::dress (help, [] { return QString ("color: %1; font-size: 12px; padding: 12px 14px;").arg (T::css (T::dim)); });
     list->addWidget (help);
 }
 void HubWindow::refreshMachine()
@@ -457,6 +459,18 @@ void HubWindow::refreshMachine()
     const double free = double (QStorageInfo (QDir::homePath()).bytesAvailable()) / 1.0e9;     // comme le Finder : 1 Go = un milliard
     disk->setText (tr ("%1 GB free").arg (std::lround (std::max (0.0, free))));
 }
+T::Choice HubWindow::themeChoice()
+{
+    const T::Choice c = T::choiceFrom (QSettings().value ("theme/hub").toString());
+    return c == T::Choice::hub ? T::Choice::dark : c;
+}
+T::Choice HubWindow::appsChoice() { return T::choiceFrom (QSettings().value ("theme/apps", "hub").toString()); }
+void HubWindow::applyTheme()
+{
+    T::tellSystem (themeChoice());
+    T::wear (T::lookOf (themeChoice()), hubStyle);
+    if (! T::shareChoice (appsChoice() == T::Choice::hub ? themeChoice() : appsChoice()) && message != nullptr) say (tr ("The other apps cannot be told: this file cannot be written: %1").arg (T::commonFile()));
+}
 void HubWindow::applySettings()
 {
     coming->setVisible (QSettings().value ("window/coming", true).toBool());
@@ -465,7 +479,7 @@ void HubWindow::applySettings()
 void HubWindow::say (const QString& text)
 {
     message->setText (text);
-    message->setStyleSheet (QString ("color: %1; font-size: 13px;").arg (T::css (T::orangeText)));
+    T::dress (message, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::orangeText)); });
     clearMessage.start();
 }
 

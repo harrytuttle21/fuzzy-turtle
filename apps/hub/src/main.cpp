@@ -6,7 +6,6 @@
 #include <QApplication>
 #include <QCommandLineParser>
 #include <QIcon>
-#include <fuzzy/theme.h>
 
 int main (int argc, char** argv)
 {
@@ -15,7 +14,6 @@ int main (int argc, char** argv)
     QApplication::setApplicationName ("Fuzzy Hub");
     QApplication::setApplicationVersion (hubVersion());
     QApplication::setWindowIcon (QIcon (":/icons/hub.png"));
-    app.setStyleSheet (fuzzy::theme::sheet());
 
     QCommandLineParser parser;
     parser.addHelpOption();

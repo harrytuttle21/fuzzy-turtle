@@ -21,7 +21,7 @@ find_package(Qt6 6.4 REQUIRED COMPONENTS Widgets Network)
 
 # Tout sauf main.cpp : partage avec les tests. system_stats et osc viennent de DAW Pulses (une seule copie)
 set(HUB_SOURCES
-    src/apps.cpp src/apps.h src/hub_window.cpp src/hub_window.h src/settings_dialog.cpp src/settings_dialog.h
+    src/apps.cpp src/apps.h src/hub_window.cpp src/hub_window.h src/settings_dialog.cpp src/settings_dialog.h src/style.h
     src/daw_link.cpp src/daw_link.h src/version.cpp src/version.h resources/icons.qrc
     ../daw-pulses/src/osc.cpp ../daw-pulses/src/osc.h
     ../daw-pulses/src/system_stats.cpp ../daw-pulses/src/system_stats.h)

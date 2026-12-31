@@ -299,7 +299,7 @@ void EditorWindow::buildActions()
     m->addSeparator();
     auto* themes = m->addMenu (tr ("Theme"));
     themeActions = new QActionGroup (this);
-    for (const auto& [text, choice] : { std::pair { tr ("Dark"), T::Choice::dark }, { tr ("Light"), T::Choice::light }, { tr ("High Contrast"), T::Choice::contrast }, { tr ("System"), T::Choice::system } })
+    for (const auto& [text, choice] : { std::pair { tr ("Dark"), T::Choice::dark }, { tr ("Light"), T::Choice::light }, { tr ("High Contrast"), T::Choice::contrast }, { tr ("System"), T::Choice::system }, { tr ("Same as Fuzzy Hub"), T::Choice::hub } })
     {
         if (choice == T::Choice::system) themes->addSeparator();
         QAction* a = themes->addAction (text);

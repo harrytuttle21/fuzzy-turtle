@@ -97,6 +97,7 @@ int main (int argc, char** argv)
     qputenv ("XDG_CONFIG_HOME", (tmp.path() + "/config").toUtf8());
     qputenv ("XDG_DATA_HOME", (tmp.path() + "/data").toUtf8());
     QStandardPaths::setTestModeEnabled (true);
+    qputenv ("FUZZY_THEME_FILE", (tmp.path() + "/shared/theme.json").toUtf8());                 // jamais le vrai fichier du Hub
     QSettings::setDefaultFormat (QSettings::IniFormat);              // sur un Mac aussi : jamais ses vrais reglages
     QSettings::setPath (QSettings::IniFormat, QSettings::UserScope, tmp.path() + "/config");
     QApplication app (argc, argv);
@@ -1788,6 +1789,25 @@ int main (int argc, char** argv)
         for (int y = 0; y < dark.height() && dark.size() == again.size(); ++y) for (int x = 0; x < dark.width(); ++x) other += dark.pixel (x, y) != again.pixel (x, y);
         check (dark.size() == again.size() && other == 0, QString ("retour a Dark : la meme image qu'au depart (%1 points)").arg (other));
         again.save (shots + "/theme_D.png");
+        // TH1 : comme le Hub
+        entry ("Same as Fuzzy Hub")->trigger();
+        check (only ("Same as Fuzzy Hub") && T::look == T::Look::dark && QSettings().value ("theme").toString() == "hub", "Same as Fuzzy Hub, le Hub n'a encore rien dit : sombre");
+        w.act.play->trigger();
+        for (const auto& [c, l, n] : { std::tuple { T::Choice::light, T::Look::light, "Light" }, { T::Choice::contrast, T::Look::contrast, "High Contrast" }, { T::Choice::light, T::Look::light, "encore Light" } })
+        {
+            T::shareChoice (c);
+            check (until ([l = l] { return T::look == l; }), QString ("le Hub choisit %1 : l'editeur suit tout seul").arg (n));
+        }
+        check (w.player.playing(), "la lecture continue");
+        w.stopPlaying();
+        { QFile f (T::commonFile()); if (f.open (QIODevice::WriteOnly)) f.write ("{ abime"); }
+        check (until ([] { return T::look == T::Look::dark; }), "fichier illisible : sombre");
+        T::shareChoice (T::Choice::system);
+        check (until ([] { return T::look == T::lookOf (T::Choice::system); }), "System dans le Hub : l'editeur suit l'ordinateur");
+        entry ("High Contrast")->trigger();
+        T::shareChoice (T::Choice::light);
+        QTest::qWait (300);
+        check (T::look == T::Look::contrast, "un theme choisi ici : le Hub ne le change plus");
         w.close();
         QSettings().remove ("theme");
     }

@@ -8,5 +8,6 @@
         <file>icons/commander.png</file>
         <file>icons/deck.png</file>
         <file>icons/check.png</file>
+        <file>icons/down.png</file>
     </qresource>
 </RCC>

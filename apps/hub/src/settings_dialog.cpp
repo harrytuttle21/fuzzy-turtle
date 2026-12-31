@@ -10,7 +10,7 @@
 #include <QSettings>
 #include <QVBoxLayout>
 
-#include <fuzzy/theme.h>
+#include <fuzzy/look.h>
 
 namespace T = fuzzy::theme;
 
@@ -24,7 +24,7 @@ SettingsDialog::SettingsDialog (HubWindow* hubWindow) : QDialog (hubWindow), win
     const auto heading = [&] (const char* text)
     {
         auto* l = new QLabel (text);
-        l->setStyleSheet (QString ("color: %1; font-size: 13px; font-weight: 700;").arg (T::css (T::orangeText)));
+        T::dress (l, [] { return QString ("color: %1; font-size: 13px; font-weight: 700;").arg (T::css (T::orangeText)); });
         all->addWidget (l);
     };
     heading ("Where the apps are");
@@ -39,7 +39,7 @@ SettingsDialog::SettingsDialog (HubWindow* hubWindow) : QDialog (hubWindow), win
         name->setStyleSheet ("font-weight: 600;");
         auto* place = new QLabel;
         place->setObjectName (QString ("place_%1").arg (a.id));
-        place->setStyleSheet (QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)));
+        T::dress (place, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)); });
         auto* reset = new QPushButton ("Automatic");
         reset->setObjectName (QString ("auto_%1").arg (a.id));
         reset->setToolTip ("Forget this place, look in the Applications folder again");
@@ -59,6 +59,34 @@ SettingsDialog::SettingsDialog (HubWindow* hubWindow) : QDialog (hubWindow), win
         ++row;
     }
     all->addLayout (grid);
+    all->addSpacing (6);
+    heading ("Theme");
+    auto* looks = new QGridLayout;
+    looks->setVerticalSpacing (6);
+    looks->setHorizontalSpacing (12);
+    looks->setColumnStretch (2, 1);
+    const auto theme = [&] (int line, const char* text, const char* key, bool same, const char* tip)
+    {
+        auto* name = new QLabel (text);
+        name->setStyleSheet ("font-weight: 600;");
+        auto* list = new QComboBox;
+        list->setObjectName (key);
+        list->setAccessibleName (QString ("Theme: %1").arg (text));
+        list->setToolTip (tip);
+        list->setMinimumWidth (190);
+        if (same) list->addItem ("Same as the Hub", T::choiceName (T::Choice::hub));
+        for (const auto& [n, c] : { std::pair { "Dark", T::Choice::dark }, { "Light", T::Choice::light }, { "High Contrast", T::Choice::contrast }, { "System", T::Choice::system } }) list->addItem (n, T::choiceName (c));
+        list->setCurrentIndex (std::max (0, list->findData (T::choiceName (same ? HubWindow::appsChoice() : HubWindow::themeChoice()))));
+        connect (list, &QComboBox::currentIndexChanged, this, [this, list, key] { QSettings().setValue (key, list->currentData()); window->applyTheme(); });
+        looks->addWidget (name, line, 0);
+        looks->addWidget (list, line, 1);
+    };
+    theme (0, "Fuzzy Hub", "theme/hub", false, "The colours of this window. System follows the computer");
+    theme (1, "The other apps", "theme/apps", true, "For the apps that follow the Hub. It changes at once, even in an open app");
+    auto* note = new QLabel ("The other apps: those set to “Same as Fuzzy Hub” (in the app: View > Theme)");
+    T::dress (note, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)); });
+    looks->addWidget (note, 2, 0, 1, 3);
+    all->addLayout (looks);
     all->addSpacing (6);
     heading ("Window");
     const auto box = [&] (const char* text, const char* key, bool start)

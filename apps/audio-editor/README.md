@@ -4,7 +4,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 
 *Ouvrir un son, le couper, l'exporter, en quelques gestes. Le fichier d'origine n'est jamais modifié : le montage est une liste de morceaux, et on annule sans limite.*
 
-**Status / État:** 0.8.0, AE4e (C++ / Qt 6 / JUCE, macOS and Linux).
+**Status / État:** 0.8.1, TH1 (C++ / Qt 6 / JUCE, macOS and Linux).
 
 - Open and export WAV, AIFF, FLAC, MP3, OGG; optional title, artist and album. / *Ouvre et exporte WAV, AIFF, FLAC, MP3, OGG ; titre, artiste et album facultatifs.*
 - Cut, Copy, Paste, Delete, Trim, Split, Duplicate, Silence, Reverse, Fade In, Fade Out, Volume and pan, Normalize (peak or LUFS), mono / stereo.
@@ -18,7 +18,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 - Record while the other tracks play; the take falls in place, and Alignment (measured with a cable) corrects the rest. Drag a sound by its name to move it. / *Enregistrer pendant que les autres pistes jouent ; la prise tombe en place, et Alignment (mesuré avec un câble) corrige le reste. Glisser un son par son nom pour le déplacer.*
 - Fuzzy effects (`F`): four per track and on the Master, heard at once, written only on export; side-chain on the Compressor. / *Effets Fuzzy (`F`) : quatre par piste et sur le Master, entendus tout de suite, écrits seulement à l'export ; side-chain sur le Compressor.*
 - Tempo, metronome (`K`) and count-in; the click is never recorded nor exported. / *Tempo, métronome (`K`) et décompte ; le clic n'est ni enregistré ni exporté.*
-- Themes (View > Theme): Dark, Light, High Contrast, or System, which follows the computer; changed at once, even while playing. / *Thèmes (View > Theme) : Dark, Light, High Contrast, ou System, qui suit l'ordinateur ; changés tout de suite, même pendant la lecture.*
+- Themes (View > Theme): Dark, Light, High Contrast, System, which follows the computer, or Same as Fuzzy Hub; changed at once, even while playing. / *Thèmes (View > Theme) : Dark, Light, High Contrast, System, qui suit l'ordinateur, ou Same as Fuzzy Hub ; changés tout de suite, même pendant la lecture.*
 - A rescue copy is offered after a crash. / *Une copie de secours est proposée après un plantage.*
 
 ## Build / Compiler

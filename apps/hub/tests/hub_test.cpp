@@ -16,7 +16,7 @@
 #include <QTest>
 #include <QUdpSocket>
 #include <cstdio>
-#include <fuzzy/theme.h>
+#include <fuzzy/look.h>
 
 namespace
 {
@@ -38,11 +38,11 @@ int main (int argc, char** argv)
     QSettings::setDefaultFormat (QSettings::IniFormat);              // sur un Mac aussi : jamais ses vrais reglages
     QSettings::setPath (QSettings::IniFormat, QSettings::UserScope, tmp.path() + "/config");
     qputenv ("FUZZY_HUB_DAW", "Hub test");
+    qputenv ("FUZZY_THEME_FILE", (tmp.path() + "/shared/theme.json").toUtf8());                 // sur un Mac aussi : jamais le vrai fichier commun
     qputenv ("FUZZY_DAW_PORT", "57397");
     QApplication app (argc, argv);
     QApplication::setOrganizationName ("Fuzzy Turtle Software");
     QApplication::setApplicationName ("Fuzzy Hub");
-    app.setStyleSheet (fuzzy::theme::sheet());
     const QString shots = qEnvironmentVariable ("SHOT_DIR", tmp.path());
     QDir().mkpath (shots);
 
@@ -252,6 +252,70 @@ int main (int argc, char** argv)
         for (auto* a : w.cards) for (auto* b : w.cards) ok &= a == b || ! a->geometry().intersects (b->geometry());
         check (ok && editor->mapTo (&w, QPoint (editor->width(), 0)).x() <= w.width() - 20 - 300 - 24 && w.size() == z, QString ("fenetre %1 x %2 : rien ne se touche").arg (z.width()).arg (z.height()));
         w.grab().save (shots + QString ("/hub_%1.png").arg (z.width()));
+    }
+    section ("8. Les themes (TH1)");
+    {
+        namespace T = fuzzy::theme;
+        using T::Choice;
+        check (T::look == T::Look::dark && HubWindow::themeChoice() == Choice::dark && HubWindow::appsChoice() == Choice::hub && T::commonChoice() == Choice::dark && QFile::exists (T::commonFile()), "au depart : Dark, et les applis comme le Hub");
+        w.resize (960, 640);
+        const auto still = [&] { w.setFocus(); wait (60); w.cpu->set (0); w.ram->set (0); w.disk->clear(); return w.grab().toImage(); };
+        wait (6200);                                  // le dernier message s'efface
+        const QImage dark = still();
+        SettingsDialog d (&w);
+        d.QWidget::show();
+        auto *hubBox = d.findChild<QComboBox*> ("theme/hub"), *apps = d.findChild<QComboBox*> ("theme/apps");
+        check (hubBox->count() == 4 && apps->count() == 5 && hubBox->currentText() == "Dark" && apps->currentText() == "Same as the Hub", "deux reglages : le Hub, et les autres applis");
+        const auto choose = [&] (QComboBox* b, const char* n) { b->setCurrentIndex (b->findText (n)); wait (30); };
+        const auto left = [&] (const QStringList& old)
+        {
+            QStringList bad;
+            for (QWidget* x : QApplication::allWidgets())
+            {
+                const auto* l = qobject_cast<QLabel*> (x);
+                for (const QString& c : old) if (x->styleSheet().contains (c) || (l != nullptr && l->text().contains ("color:" + c))) bad << c + " " + x->styleSheet();
+            }
+            for (const QString& b : bad) std::printf ("  reste : %s\n", qPrintable (b));
+            return bad.isEmpty();
+        };
+        const auto mine = [] { return QStringList { T::css (T::soft), T::css (T::text), T::css (T::orangeText), T::css (T::dim), T::css (T::bar) }; };
+        w.say ("Something to read");
+        for (const char* n : { "Light", "High Contrast" })
+        {
+            const QStringList old = mine();
+            choose (hubBox, n);
+            check (left (old) && T::commonChoice() == HubWindow::themeChoice() && T::look == (n[0] == 'L' ? T::Look::light : T::Look::contrast), QString (n) + " : tout suit, et les applis recoivent le meme");
+            w.grab().save (shots + QString ("/hub_theme_%1.png").arg (n[0]));
+            d.grab().save (shots + QString ("/hub_settings_%1.png").arg (n[0]));
+        }
+        choose (apps, "Light");
+        check (T::commonChoice() == Choice::light && T::look == T::Look::contrast, "un theme choisi pour les applis : le Hub garde le sien");
+        choose (hubBox, "Dark");
+        check (T::commonChoice() == Choice::light && T::look == T::Look::dark, "le Hub change : les applis gardent le leur");
+        choose (apps, "System");
+        check (T::commonChoice() == Choice::system, "System pour les applis : chacune suit l'ordinateur");
+        choose (apps, "Same as the Hub");
+        check (T::commonChoice() == Choice::dark, "de nouveau comme le Hub");
+        choose (hubBox, "Light");
+        {
+            QFile::remove (T::commonFile());
+            HubWindow v;
+            check (T::look == T::Look::light && T::commonChoice() == Choice::light, "retenu a l'ouverture suivante, et le fichier commun est refait");
+        }
+        choose (hubBox, "Dark");
+        d.close();
+        for (QLabel* l : { w.message }) l->clear();
+        wait (6200);
+        const QImage again = still();
+        dark.save (shots + "/hub_theme_D0.png");
+        again.save (shots + "/hub_theme_D.png");
+        int other = dark.size() == again.size() ? 0 : -1;
+        for (int y = 0; y < dark.height() && other >= 0; ++y) for (int x = 0; x < dark.width(); ++x) other += dark.pixel (x, y) != again.pixel (x, y);
+        check (other == 0, QString ("retour a Dark : la meme image qu'au depart (%1 points)").arg (other));
+        qputenv ("FUZZY_THEME_FILE", "/proc/nowhere/theme.json");
+        w.applyTheme();
+        check (w.message->text().contains ("cannot be written"), "fichier commun impossible a ecrire : c'est dit");
+        qputenv ("FUZZY_THEME_FILE", (tmp.path() + "/shared/theme.json").toUtf8());
     }
     w.close();
     HubWindow again;

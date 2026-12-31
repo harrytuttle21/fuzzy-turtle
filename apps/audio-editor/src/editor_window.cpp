@@ -82,9 +82,7 @@ EditorWindow::EditorWindow()
     T::tellSystem (theme);
     wearTheme();
     build();
-#if QT_VERSION >= QT_VERSION_CHECK (6, 5, 0)
-    connect (QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { if (theme == T::Choice::system) wearTheme(); });
-#endif
+    T::follow (this, [this] { return theme; }, [this] { wearTheme(); });
     timer = new QTimer (this);
     connect (timer, &QTimer::timeout, this, &EditorWindow::tick);
     timer->start (30);

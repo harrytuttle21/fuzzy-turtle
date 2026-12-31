@@ -5,6 +5,8 @@
 #include "apps.h"
 #include "daw_link.h"
 
+#include <fuzzy/look.h>
+
 #include <QAbstractButton>
 #include <QElapsedTimer>
 #include <QLabel>
@@ -85,6 +87,10 @@ public:
     void openSettings();
     void openAbout();
     void applySettings();                            // apres Settings : applis pas pretes, profil
+    // TH1 : le theme du Hub, et celui des applis reglees sur « Same as Fuzzy Hub » (Choice::hub : le meme que le Hub)
+    static fuzzy::theme::Choice themeChoice();
+    static fuzzy::theme::Choice appsChoice();
+    void applyTheme();                               // apres un choix : le Hub change, et le fichier commun
     void say (const QString& text);                  // une ligne en haut, effacee apres 6 s
 
     // Pour les tests : ce que fait vraiment le systeme
