@@ -4,7 +4,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 
 *Mélanger des vidéos en direct : 16 clips, deux couches, un crossfader, une sortie plein écran sur un second écran.*
 
-**Status / État:** 0.7.0, VJ5a: follows the tempo of DAW Pulses, Live mode (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Suit le tempo de DAW Pulses, mode Live.*
+**Status / État:** 0.8.0, TH1: themes (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Thèmes d'affichage.*
 
 - Reads H.264, HEVC, ProRes, HAP, DXV, MJPEG, VP8, VP9, MPEG-2, MPEG-4, GIF, PNG, JPEG. Sound is not played. / *Le son n'est pas joué.*
 - The first pictures of every clip wait in memory: a clip starts at once. / *Les premières images de chaque clip attendent en mémoire : le départ est immédiat.*
@@ -21,11 +21,12 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 - **Clock**: the tempo follows DAW Pulses, or any device that sends a MIDI Clock. In DAW Pulses: Settings > MIDI, Output "Fuzzy (virtual)", Clock "Send". Here: MIDI settings, check "Fuzzy", then the **Clock** button. Play in DAW Pulses puts the beat in place; otherwise tap once on the beat. If the clock stops, the tempo stays the same. The tempo of the project is not changed. / *Le tempo suit DAW Pulses, ou tout appareil qui envoie une horloge MIDI. Dans DAW Pulses : Settings > MIDI, sortie « Fuzzy (virtual) », Clock « Send ». Ici : MIDI settings, cocher « Fuzzy », puis le bouton **Clock**. Play dans DAW Pulses place le temps ; sinon, un Tap sur le temps. Si l'horloge s'arrête, le tempo reste.*
 - **Live mode** (Shift+Cmd+L): hides the settings, makes the clips and buttons bigger, and locks what could break a show (projects, moving or removing clips, banks, settings). Hold the output button for one second to turn the output off; quitting always asks. / *Cache les réglages, agrandit les clips et les boutons, et bloque ce qui pourrait gâcher un concert. Tenir le bouton de la sortie une seconde pour l'éteindre ; quitter demande toujours.*
 - **Maschine**: menu Maschine, Connect. Only one app at a time can use a Maschine: if DAW Pulses has it, give it back there first (Settings > Hardware), or use an MK3 for one app and a Maschine+ for the other. Pads = the 16 clips, groups A-H = banks 1-8 (Shift: 9-16), screen buttons 1-6 = effects (Shift: Beat), 7 = layer, 8 = cut, knobs = amounts, speed, crossfader; big wheel = choose a clip, press = play it, left / right / up = next clip on A / B / Auto; arrows = banks; NOTE REPEAT = strobe, STOP = Panic, TAP or TEMPO + wheel = tempo, PLAY = play again (Shift: Reverse), RESTART = Loop / Once, SELECT + pad = choose without playing, MUTE = effects off. It never turns the output on or off. / *Menu Maschine, Connect. Une seule appli à la fois par Maschine : si DAW Pulses l'a, la rendre d'abord (Settings > Hardware), ou une MK3 pour une appli et une Maschine+ pour l'autre.*
+- **Themes** (View > Theme): Dark, Light, High Contrast, System, or Same as Fuzzy Hub. They change at once, even while playing; the output, the previews and the Maschine keep their colours. / *Thèmes : ils changent aussitôt, même pendant qu'on joue ; la sortie, les aperçus et la Maschine gardent leurs couleurs.*
 - Panic (`Esc`): black, or a picture of yours (Output settings); the app keeps its own copy. / *Panic (`Échap`) : noir, ou une image à toi (Output settings) ; l'appli en garde une copie.*
 - Projector unplugged: the app goes on, and the output comes back with the cable. / *Projecteur débranché : l'appli continue, et la sortie revient avec le câble.*
 - Power: 720p at 30 fps next to DAW Pulses, 1080p at 30, or 1080p at 60.
 
-Coming / *À venir* : webcam (VJ5b), Ableton Link (VJ5c), themes.
+Coming / *À venir* : webcam (VJ5b), Ableton Link (VJ5c).
 
 ## Build / Compiler
 

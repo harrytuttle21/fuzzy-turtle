@@ -6,9 +6,9 @@
 
 *Les couleurs communes à toutes les applis, et le style Qt commun. Le Hub est le premier à s'en servir.*
 
-`include/fuzzy/look.h`: the themes (Dark, Light, High Contrast, System, Same as Fuzzy Hub), changed without a restart. Dark is the default: an app that does not call `apply()` keeps its colours. Used by Fuzzy Quick Audio Editor and Fuzzy Hub. The common theme is `theme.json`, a file any app can read: `{"format": "fuzzy-theme", "version": 1, "theme": "dark | light | contrast | system"}`.
+`include/fuzzy/look.h`: the themes (Dark, Light, High Contrast, System, Same as Fuzzy Hub), changed without a restart. Dark is the default: an app that does not call `apply()` keeps its colours. Used by Fuzzy Quick Audio Editor, Fuzzy Hub and Fuzzy VJing Player. The common theme is `theme.json`, a file any app can read: `{"format": "fuzzy-theme", "version": 1, "theme": "dark | light | contrast | system"}`.
 
-*Les thèmes (Dark, Light, High Contrast, System, Same as Fuzzy Hub), changés sans relancer. Sombre par défaut : une appli qui n'appelle pas `apply()` garde ses couleurs. L'éditeur audio et le Hub s'en servent. Le thème commun est `theme.json`, un fichier que toute appli peut lire.*
+*Les thèmes (Dark, Light, High Contrast, System, Same as Fuzzy Hub), changés sans relancer. Sombre par défaut : une appli qui n'appelle pas `apply()` garde ses couleurs. L'éditeur audio, le Hub et le VJing Player s'en servent. Le thème commun est `theme.json`, un fichier que toute appli peut lire.*
 
 ## Planned / Prévu
 

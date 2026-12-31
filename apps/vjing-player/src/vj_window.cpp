@@ -49,13 +49,21 @@ static QPushButton* button (const QString& text, bool checkable = false)
     b->setFocusPolicy (Qt::NoFocus);                  // le clavier reste aux clips
     return b;
 }
-static QLabel* label (const QString& style = {}, const QString& text = {})
+using Look = std::function<QString()>;                // un style qui se refait quand le theme change
+static QLabel* label (const Look& style, const QString& text = {})
+{
+    auto* l = new QLabel (text);
+    T::dress (l, style);
+    return l;
+}
+static QLabel* label (const char* style = "", const QString& text = {})      // sans couleur
 {
     auto* l = new QLabel (text);
     l->setStyleSheet (style);
     return l;
 }
-static QString soft (int px = 13) { return QString ("color: %1; font-size: %2px;").arg (T::css (T::soft)).arg (px); }
+static Look soft (int px = 13) { return [px] { return QString ("color: %1; font-size: %2px;").arg (T::css (T::soft)).arg (px); }; }
+static Look warning (int px, int weight) { return [=] { return QString ("color: %1; font-size: %2px; font-weight: %3;").arg (T::css (T::alert)).arg (px).arg (weight); }; }
 static QWidget* box (const char* name)
 {
     auto* w = new QWidget;
@@ -142,6 +150,9 @@ VjWindow::VjWindow() : output (engine, this)
         return QFileDialog::getSaveFileName (this, tr ("Save the project"), place() + "/" + name, tr ("Fuzzy project (*.fuzzy)"), nullptr, QFileDialog::DontConfirmOverwrite);
     };
 
+    theme = T::choiceFrom (QSettings().value ("theme").toString());
+    T::tellSystem (theme);
+    T::wear (T::lookOf (theme), vj::style);
     auto* page = new QWidget;
     page->setObjectName ("page");
     auto* col = new QVBoxLayout (page);
@@ -197,14 +208,14 @@ VjWindow::VjWindow() : output (engine, this)
         if (const bool lit = engine.pulse() > 0.35; lit != litBeat || beatLight->styleSheet().isEmpty())
         {
             litBeat = lit;
-            beatLight->setStyleSheet (QString ("background: %1; border-radius: 7px;").arg (T::css (lit ? T::orange : T::button)));
+            T::dress (beatLight, [lit] { return QString ("background: %1; border-radius: 7px;").arg (T::css (lit ? T::orange : T::button)); });
         }
         showClock();
     });
     connect (&engine, &Engine::measured, this, [this] (double f, bool lateA, bool lateB, bool failedA, bool failedB)
     {
         fps->setText (tr ("%1 fps").arg (qRound (f)));
-        fps->setStyleSheet (f < 0.85 * Engine::rateOf ((Engine::Power) QSettings().value ("output/power", 0).toInt()) ? QString ("color: %1; font-size: 12px; font-weight: 700;").arg (T::css (vj::panicLine)) : soft (12));
+        T::dress (fps, f < 0.85 * Engine::rateOf ((Engine::Power) QSettings().value ("output/power", 0).toInt()) ? warning (12, 700) : soft (12));
         const bool late[2] { lateA, lateB }, broken[2] { failedA, failedB };
         bool newLate = false, newBroken = false;
         for (int i = 0; i < 2; ++i)
@@ -311,6 +322,7 @@ VjWindow::VjWindow() : output (engine, this)
     showTitle();
     if (QSettings().value ("midi/clock", false).toBool()) { clockButton->setChecked (true); engine.setFollow (true); }
     showClock();
+    T::follow (this, [this] { return theme; }, [this] { wearTheme(); });
     if (panicLost) say (tr ("The picture of Panic cannot be found: Panic shows black"), true);
 }
 VjWindow::~VjWindow()
@@ -324,6 +336,22 @@ VjWindow::~VjWindow()
     engine.disconnect();
     output.close();
     engine.stop();
+}
+
+void VjWindow::setTheme (T::Choice c)
+{
+    theme = c;
+    QSettings().setValue ("theme", T::choiceName (c));
+    for (QAction* a : themeActions->actions()) a->setChecked (a->data().toString() == T::choiceName (c));
+    T::tellSystem (c);
+    wearTheme();
+}
+void VjWindow::wearTheme()                            // la fenetre seulement : l'image a son propre fil et ne connait pas les themes
+{
+    T::wear (T::lookOf (theme), vj::style);
+    viewA->setLine (vj::lineA());
+    viewB->setLine (vj::lineB());
+    showOutput();
 }
 
 // ------------------------------------------------------------------------------------------------ ce qu'on voit
@@ -407,7 +435,7 @@ QWidget* VjWindow::buildViews()
     row->setSpacing (18);
     const auto tag = [] (const char* t, const QColor& c)
     {
-        auto* l = label (QString ("background: %1; color: %2; font-weight: 700; border-radius: 4px; padding: 2px 9px;").arg (T::css (c), T::css (T::bar)), t);
+        auto* l = label ([c] { return QString ("background: %1; color: %2; font-weight: 700; border-radius: 4px; padding: 2px 9px;").arg (T::css (c), T::css (T::onOrange)); }, t);
         l->setSizePolicy (QSizePolicy::Fixed, QSizePolicy::Fixed);
         return l;
     };
@@ -427,9 +455,9 @@ QWidget* VjWindow::buildViews()
     nameA = label();
     nameB = label();
     outInfo = label (soft());
-    viewA = new Preview (vj::colorA);
+    viewA = new Preview (vj::lineA());
     viewOut = new Preview (T::button);
-    viewB = new Preview (vj::colorB);
+    viewB = new Preview (vj::lineB());
     column ({ tag ("A", vj::colorA), nameA }, 2, viewA, 26);
     column ({ label ("font-weight: 700;", tr ("Output")), outInfo }, 1, viewOut, 34);
     column ({ nameB, tag ("B", vj::colorB) }, 0, viewB, 26);
@@ -621,7 +649,7 @@ QWidget* VjWindow::buildClip()
     });
     auto* rule = new QWidget;
     rule->setFixedHeight (1);
-    rule->setStyleSheet (QString ("background: %1;").arg (T::css (T::buttonOver)));
+    T::dress (rule, [] { return QString ("background: %1;").arg (T::css (T::buttonOver)); });
     col->addWidget (rule);
     col = whole;
     auto* line = new QHBoxLayout;
@@ -725,6 +753,18 @@ void VjWindow::buildMenus()
     for (QAction* a : m->actions()) if (! a->isSeparator() && a != m->actions().back()) risky << a;
     risky << outMore;
     buildMaschine (menuBar()->addMenu (tr ("Maschine")));
+    auto* themes = menuBar()->addMenu (tr ("View"))->addMenu (tr ("Theme"));
+    themeActions = new QActionGroup (this);
+    for (const auto& [text, choice] : { std::pair { tr ("Dark"), T::Choice::dark }, { tr ("Light"), T::Choice::light }, { tr ("High Contrast"), T::Choice::contrast }, { tr ("System"), T::Choice::system }, { tr ("Same as Fuzzy Hub"), T::Choice::hub } })
+    {
+        if (choice == T::Choice::system) themes->addSeparator();
+        QAction* a = themes->addAction (text);
+        a->setCheckable (true);
+        a->setData (T::choiceName (choice));
+        a->setChecked (choice == theme);
+        themeActions->addAction (a);
+        connect (a, &QAction::triggered, this, [this, c = choice] { setTheme (c); });
+    }
     auto* view = menuBar()->addMenu (tr ("Keyboard"));
     auto* group = new QActionGroup (this);
     for (const char* name : { "AZERTY", "QWERTY" })
@@ -854,7 +894,9 @@ void VjWindow::showClock()                            // 30 fois par seconde : n
     {
         double b = f.bpm;
         b = std::abs (b - std::round (b)) < 0.12 ? std::round (b) : std::round (b * 10) / 10;
-        if (std::abs (f.bpm - tempo->value()) > 0.15 || clockShown != 2)
+        clockSteady = b == clockSeen ? clockSteady + 1 : 0;             // un ecart minuscule compte aussi, s'il dure
+        clockSeen = b;
+        if (std::abs (f.bpm - tempo->value()) > 0.15 || clockShown != 2 || (clockSteady == 20 && b != tempo->value()))
         {
             const QSignalBlocker quiet (tempo);
             tempo->setRange (beat::kFollowSlowest, beat::kFollowFastest);
@@ -1468,7 +1510,7 @@ void VjWindow::showNames()
         const QString t = shownName[l++];
         n->setText (t.isEmpty() ? tr ("No clip") : n->fontMetrics().elidedText (t, Qt::ElideRight, 200));
         n->setToolTip (t);
-        n->setStyleSheet (t.isEmpty() ? soft() : QString());
+        T::dress (n, t.isEmpty() ? soft() : Look ([] { return QString(); }));
     }
 }
 void VjWindow::showOutput()
@@ -1477,14 +1519,14 @@ void VjWindow::showOutput()
     outButton->setChecked (on);
     outButton->setText (output.isWaiting() ? tr ("Unplugged") : on ? tr ("Output on") : tr ("Start output"));
     outInfo->setText (panic->isChecked() ? tr ("Panic") : output.description());
-    viewOut->setLine (panic->isChecked() || output.isWaiting() ? vj::panicLine : on ? T::orange : T::buttonOver);
+    viewOut->setLine (panic->isChecked() || output.isWaiting() ? T::alert : on ? T::orange : T::buttonOver);
 }
-void VjWindow::say (const QString& text, bool warning)
+void VjWindow::say (const QString& text, bool bad)
 {
-    message->setStyleSheet (warning ? QString ("color: %1; font-size: 13px; font-weight: 600;").arg (T::css (vj::panicLine)) : soft());
+    T::dress (message, bad ? warning (13, 600) : soft());
     message->setText (text);
     if (learning) learnText->setText (text);          // sa barre a pris la place des messages
-    messageTimer->start (warning ? 8000 : 4000);
+    messageTimer->start (bad ? 8000 : 4000);
 }
 void VjWindow::changeEvent (QEvent* e)
 {

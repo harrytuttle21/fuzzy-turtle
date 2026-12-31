@@ -11,6 +11,7 @@
 #include <QElapsedTimer>
 #include <QMainWindow>
 #include <functional>
+#include <fuzzy/look.h>
 
 class LearnOverlay;
 class MidiDialog;
@@ -28,6 +29,7 @@ class QTabBar;
 class QTimer;
 class QVBoxLayout;
 class QAction;
+class QActionGroup;
 
 class VjWindow : public QMainWindow
 {
@@ -73,6 +75,8 @@ public:
     void tapTempo();
     void setFollow (bool on);                         // le tempo recu par MIDI (MIDI Clock)
     bool isFollowing() const;
+    void setTheme (fuzzy::theme::Choice c);
+    QActionGroup* themeActions = nullptr;
     // Le mode Live (vj_live.cpp) : cache les reglages, agrandit ce qui se joue, bloque ce qui ne se rattrape pas sur scene
     void setLive (bool on);
     bool isLive() const;
@@ -100,7 +104,7 @@ public:
     Maschine::Lights maschineLights() const;
     void drawMaschine (fuzzy::control::Canvas& left, fuzzy::control::Canvas& right);
     static int slotOfKey (const QKeyEvent* e);        // la place d'une touche, d'apres sa position sur le clavier ; -1 si aucune
-    void say (const QString& text, bool warning = false);
+    void say (const QString& text, bool bad = false);
 
     std::function<bool (const QString&, const QString&)> ask;     // question oui / non (remplacee par les tests)
     std::function<QStringList (bool)> chooseFiles;                 // choisir un ou plusieurs fichiers
@@ -161,9 +165,13 @@ private:
     void fillRecent (QMenu* m);
     void showStrobe();
     void showClock();
+    void wearTheme();
+    fuzzy::theme::Choice theme = fuzzy::theme::Choice::dark;
     double ownTempo = 120;                            // celui du projet : une horloge recue ne le modifie pas
     int clockShown = -1;                              // 0 eteint, 1 attend, 2 suit
     QString clockFrom;
+    double clockSeen = 0;
+    int clockSteady = 0;
     bool locked();                                    // en mode Live : le dit, et rend vrai
     void buildLive();
     bool holdDone = false;                            // la sortie vient d'etre eteinte par un appui long : ce clic ne compte plus

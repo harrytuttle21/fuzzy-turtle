@@ -9,6 +9,7 @@
 #include "vj_window.h"
 
 #include <QAbstractItemView>
+#include <QActionGroup>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QDir>
@@ -148,6 +149,7 @@ int main (int argc, char** argv)
     QSettings::setDefaultFormat (QSettings::IniFormat);
     QSettings::setPath (QSettings::IniFormat, QSettings::UserScope, tmp.path());
     const QString shots = qEnvironmentVariable ("FUZZY_SHOTS", tmp.path());
+    qputenv ("FUZZY_THEME_FILE", (tmp.path() + "/shared/theme.json").toUtf8());                 // jamais le vrai fichier du Hub
     const QSize hd (1920, 1080);
 
     section ("1. Lire les videos");
@@ -1558,6 +1560,11 @@ int main (int argc, char** argv)
             auto thread = sender ("Fuzzy");
             check (until ([&] { return w.tempo->value() == 140 && w.message->text().contains ("follows"); }) && w.tempo->isReadOnly() && w.clockButton->text() == "Clock" && w.message->text().contains ("follows DAW Pulses") && w.message->text().contains ("Tap once"), "l'horloge arrive : le tempo la suit (" + w.message->text() + ")");
             check (QJsonDocument (w.state()).toJson() == projectBefore, "   sans modifier le projet");
+            {
+                const QSignalBlocker quiet (w.tempo);            // un affichage un rien a cote ne doit pas rester
+                w.tempo->setValue (140.1);
+            }
+            check (until ([&] { return w.tempo->value() == 140; }), "   140.1 affiche : redevient 140");
             w.midiIn.onClock ("Fuzzy", 0xFA, 0);
             const double began = beat::now();
             wait (30);
@@ -1969,6 +1976,140 @@ int main (int argc, char** argv)
         w.dialog->close();
         w.effectsOff (0);
         w.resize (1280, 840);
+        w.newProject();
+        w.openProject (shows + "/Moved.fuzzy");
+        calm();
+    }
+
+    section ("10 sexies. Les themes");
+    {
+        namespace T = fuzzy::theme;
+        const auto light = [] (const QColor& c) { const auto k = [] (double v) { return v <= 0.03928 ? v / 12.92 : std::pow ((v + 0.055) / 1.055, 2.4); }; return 0.2126 * k (c.redF()) + 0.7152 * k (c.greenF()) + 0.0722 * k (c.blueF()); };
+        const auto apart = [&] (const QColor& a, const QColor& b) { const double x = light (a), y = light (b); return (std::max (x, y) + 0.05) / (std::min (x, y) + 0.05); };       // 4,5 : un texte se lit bien ; 3 : un contour se voit
+        for (const T::Look l : { T::Look::light, T::Look::contrast, T::Look::dark })
+        {
+            T::apply (l);
+            const double lines = std::min (apart (vj::lineA(), T::back), apart (vj::lineB(), T::back)), ink = std::min ({ apart (T::onOrange, vj::colorA), apart (T::onOrange, vj::colorB), apart (T::onOrange, T::orange), apart (Qt::white, vj::panicOn), apart (Qt::white, vj::panicOff) });
+            const double words = std::min ({ apart (T::text, T::bar), apart (T::dim, vj::emptyPlace()), apart (T::alert, T::back) });
+            check (lines >= 3 && ink >= 4.5 && words >= 4.2, QString (l == T::Look::dark ? "sombre" : l == T::Look::light ? "clair" : "tres contraste") + QString (" : contours A et B %1, textes sur couleur %2, autres textes %3").arg (lines, 0, 'f', 1).arg (ink, 0, 'f', 1).arg (words, 0, 'f', 1));
+        }
+        const auto entry = [&] (const char* n) { QAction* f = nullptr; for (auto* a : w.themeActions->actions()) if (a->text() == n) f = a; return f; };
+        const auto only = [&] (const char* n) { int k = 0; for (auto* a : w.themeActions->actions()) k += a->isChecked(); return k == 1 && entry (n)->isChecked(); };
+        check (only ("Dark") && T::look == T::Look::dark, "rien de choisi : Dark, comme avant");
+        w.newProject();
+        w.openFiles ({ clip ("still.png"), clip ("corner.mp4") });
+        w.bank.addBank();
+        calm();
+        w.targets->button (VjWindow::ToA)->click();
+        w.press (0);
+        w.targets->button (VjWindow::ToB)->click();
+        w.press (1);
+        w.setFade (0);
+        w.rows[Engine::Mono].beat->setChecked (true);
+        w.resize (1280, 840);
+        w.outputSettings();
+        w.midiSettings();
+        w.midiMap.learn (msg (0xB0, 1, 1), "fader");
+        w.midiDialog->listLearned();
+        w.output.choose (Output::kWindow);
+        const auto still = [&]                                   // sans ce qui bouge tout seul
+        {
+            wait (60);
+            for (QLabel* l : { w.fps, w.cpu, w.ram, w.message }) l->clear();
+            for (Preview* p : { w.viewA, w.viewB, w.viewOut }) p->show (QImage());
+            w.beatLight->hide();
+            const QImage i = w.grab().toImage();
+            w.beatLight->show();
+            return i;
+        };
+        const QImage dark = still();
+        w.toggleOutput();
+        settle();
+        const auto left = [&] (const QStringList& old)           // aucune couleur du theme quitte ne reste dans un style
+        {
+            int bad = 0;
+            for (const QWidget* x : QApplication::allWidgets()) for (const QString& c : old) if (x->styleSheet().contains (c)) { ++bad; std::printf ("  reste : %s %s\n", qPrintable (c), qPrintable (x->styleSheet())); }
+            return bad == 0;
+        };
+        const auto mine = [] { return QStringList { T::css (T::soft), T::css (T::text), T::css (T::orangeText), T::css (T::back), T::css (T::panel), T::css (T::edge) }; };
+        const QJsonObject was = w.state();
+        const QColor shown = out (0.5, 0.5);
+        const int before = w.engine.shown();
+        QElapsedTimer t2;
+        for (const char* n : { "Light", "High Contrast", "Dark", "Light" })
+        {
+            const QStringList old = mine();
+            t2.restart();
+            entry (n)->trigger();
+            const int ms = (int) t2.elapsed();
+            wait (150);
+            check (only (n) && left (old), QString (n) + QString (" : tout suit, aucune couleur de l'ancien theme (%1 ms)").arg (ms));
+        }
+        settle();
+        const QColor now = out (0.5, 0.5);
+        check (w.output.isOpen() && w.engine.shown() > before && near (now, shown.red(), shown.green(), shown.blue(), 2) && w.state() == was, "la sortie continue, avec la meme image ; le projet n'est pas modifie");
+        w.toggleOutput();
+        const auto photo = [&] (const char* n)
+        {
+            wait (100);
+            w.grab().save (shots + QString ("/vjth_%1.png").arg (n));
+            w.dialog->grab().save (shots + QString ("/vjth_%1_output.png").arg (n));
+            w.midiDialog->grab().save (shots + QString ("/vjth_%1_midi.png").arg (n));
+            w.setLearning (true);
+            wait (50);
+            w.grab().save (shots + QString ("/vjth_%1_learn.png").arg (n));
+            w.setLearning (false);
+            w.setLive (true);
+            w.setPanic (true);
+            wait (50);
+            w.grab().save (shots + QString ("/vjth_%1_live.png").arg (n));
+            w.setPanic (false);
+            w.setLive (false);
+            w.outputSettings();
+            w.midiSettings();
+            wait (50);
+        };
+        w.rows[Engine::Vhs].on->click();
+        photo ("light");
+        entry ("High Contrast")->trigger();
+        photo ("contrast");
+        w.setLive (true);
+        entry ("Light")->trigger();
+        const int high = w.panic->height();
+        entry ("High Contrast")->trigger();
+        check (w.isLive() && w.panic->height() == high && high >= 48, "en mode Live aussi, sans changer les tailles");
+        w.setLive (false);
+        w.outputSettings();
+        w.midiSettings();
+        w.rows[Engine::Vhs].on->click();
+        entry ("Dark")->trigger();
+        const QImage again = still();
+        int other = 0;
+        for (int y = 0; y < dark.height() && dark.size() == again.size(); ++y) for (int x = 0; x < dark.width(); ++x) other += dark.pixel (x, y) != again.pixel (x, y);
+        dark.save (shots + "/vjth_D0.png");
+        again.save (shots + "/vjth_D.png");
+        check (dark.size() == again.size() && other == 0, QString ("retour a Dark : la meme image qu'au depart (%1 points)").arg (other));
+        entry ("System")->trigger();
+        check (only ("System") && T::look != T::Look::contrast && QSettings().value ("theme").toString() == "system", "System : clair ou sombre, selon l'ordinateur");
+        entry ("Same as Fuzzy Hub")->trigger();
+        check (only ("Same as Fuzzy Hub") && T::look == T::Look::dark && QSettings().value ("theme").toString() == "hub", "Same as Fuzzy Hub, le Hub n'a encore rien dit : sombre");
+        for (const auto& [c, l, n] : { std::tuple { T::Choice::light, T::Look::light, "Light" }, { T::Choice::contrast, T::Look::contrast, "High Contrast" }, { T::Choice::light, T::Look::light, "encore Light" } })
+        {
+            T::shareChoice (c);
+            check (until ([l = l] { return T::look == l; }), QString ("le Hub choisit %1 : l'appli suit toute seule").arg (n));
+        }
+        {
+            VjWindow v;
+            check (v.themeActions->actions().last()->isChecked() && T::look == T::Look::light, "le choix est retenu a l'ouverture suivante");
+        }
+        entry ("Dark")->trigger();
+        T::shareChoice (T::Choice::contrast);
+        wait (300);
+        check (T::look == T::Look::dark, "un theme choisi ici : le Hub ne le change plus");
+        w.dialog->close();
+        w.midiDialog->close();
+        w.midiMap.clear();
+        w.midiMap.save();
         w.newProject();
         w.openProject (shows + "/Moved.fuzzy");
         calm();

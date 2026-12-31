@@ -14,7 +14,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QVBoxLayout>
-#include <fuzzy/theme.h>
+#include <fuzzy/look.h>
 
 namespace T = fuzzy::theme;
 
@@ -29,7 +29,7 @@ static QLabel* note (int width)
     auto* l = new QLabel;
     l->setWordWrap (true);
     l->setFixedWidth (width);
-    l->setStyleSheet (QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)));
+    T::dress (l, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)); });
     return l;
 }
 
@@ -111,7 +111,8 @@ OutputDialog::OutputDialog (Output& o, Engine& e, QWidget* parent) : QDialog (pa
     for (auto* b : { black, picture }) { b->setCheckable (true); b->setAutoDefault (false); which->addButton (b); two->addWidget (b, 1); }
     col->addLayout (two);
     small = new QLabel;                               // ce que le public verra
-    small->setFixedSize (71, 40);
+    small->setFixedSize (73, 42);
+    T::dress (small, [] { return QString ("border: 1px solid %1;").arg (T::css (T::edge)); });
     small->setAlignment (Qt::AlignCenter);
     small->setAccessibleName (tr ("What Panic shows"));
     two->addWidget (small);
@@ -119,7 +120,7 @@ OutputDialog::OutputDialog (Output& o, Engine& e, QWidget* parent) : QDialog (pa
     {
         bool lost = false;
         const QImage i = panicPicture (lost);
-        QPixmap room (small->size() * small->devicePixelRatioF());
+        QPixmap room (QSize (71, 40) * small->devicePixelRatioF());
         room.fill (Qt::black);
         if (! i.isNull())
         {

@@ -72,7 +72,7 @@ void Pads::paintEvent (QPaintEvent* e)
         round.addRoundedRect (QRectF (r).adjusted (1.5, 1.5, -1.5, -1.5), 7, 7);
         p.save();
         p.setClipPath (round);
-        p.fillRect (r, over == i ? T::buttonOver : QColor (32, 32, 39));
+        p.fillRect (r, over == i ? T::buttonOver : vj::emptyPlace());
         const QRect strip (r.left(), r.bottom() - low + 1, r.width(), low);
         if (! s.picture.isNull())
         {
@@ -99,7 +99,7 @@ void Pads::paintEvent (QPaintEvent* e)
         if (wrong || (s.state == Slot::Loading && s.picture.isNull()))
         {
             p.setFont (bold);
-            p.setPen (wrong ? vj::panicLine : T::soft);
+            p.setPen (wrong ? T::alert : T::soft);
             p.drawText (r.adjusted (36, 4, -8, -low), Qt::AlignCenter, s.state == Slot::Missing ? tr ("Missing") : s.state == Slot::Bad ? tr ("Unreadable") : tr ("Loading…"));
         }
         const auto badge = [&] (const QString& t, const QColor& back, const QColor& ink, bool right)
@@ -114,10 +114,10 @@ void Pads::paintEvent (QPaintEvent* e)
             p.drawText (z, Qt::AlignCenter, t);
         };
         if (i < keys.size()) badge (QString (keys[i]), T::bar, T::text, false);
-        if (a || b) badge (a && b ? "A B" : a ? "A" : "B", a ? vj::colorA : vj::colorB, T::bar, true);
+        if (a || b) badge (a && b ? "A B" : a ? "A" : "B", a ? vj::colorA : vj::colorB, T::onOrange, true);
         p.restore();
         p.setBrush (Qt::NoBrush);
-        p.setPen (QPen (a ? vj::colorA : b ? vj::colorB : selected == i ? T::soft : T::button, a || b ? 3 : 2));
+        p.setPen (QPen (a ? vj::lineA() : b ? vj::lineB() : selected == i ? T::soft : T::button, a || b ? 3 : 2));
         p.drawPath (round);
     }
 }

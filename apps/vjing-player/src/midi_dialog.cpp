@@ -14,7 +14,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
-#include <fuzzy/theme.h>
+#include <fuzzy/look.h>
 
 namespace T = fuzzy::theme;
 
@@ -29,7 +29,7 @@ static QLabel* note (int width, const QString& text = {})
     auto* l = new QLabel (text);
     l->setWordWrap (true);
     l->setFixedWidth (width);
-    l->setStyleSheet (QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)));
+    T::dress (l, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)); });
     return l;
 }
 
@@ -113,8 +113,11 @@ MidiDialog::MidiDialog (VjWindow& window) : QDialog (&window), w (window)
     learned = new QListWidget;
     learned->setFixedSize (width, 130);
     learned->setSelectionMode (QAbstractItemView::ExtendedSelection);
-    learned->setStyleSheet (QString ("QListWidget { background: %1; border: 1px solid #5a5a68; border-radius: 6px; padding: 4px; font-size: 13px; } QListWidget::item { padding: 5px; } QListWidget::item:selected { background: %2; color: %3; }")
-                                .arg (T::css (T::panel), T::css (T::orange), T::css (T::bar)));
+    T::dress (learned, []
+    {
+        return QString ("QListWidget { background: %1; border: 1px solid %4; border-radius: 6px; padding: 4px; font-size: 13px; } QListWidget::item { padding: 5px; } QListWidget::item:selected { background: %2; color: %3; }")
+            .arg (T::css (T::panel), T::css (T::orange), T::css (T::onOrange), T::css (T::edge));
+    });
     col->addWidget (learned);
     auto* row = new QHBoxLayout;
     row->setSpacing (10);
@@ -226,7 +229,7 @@ void LearnOverlay::paintEvent (QPaintEvent*)
         const QString key = w.midiMap.keyOf (id);
         const bool on = id == w.picked();
         const QRectF z = QRectF (r).adjusted (-1, -1, 1, 1);
-        p.setPen (QPen (on || ! key.isEmpty() ? T::orange : QColor (200, 200, 215), on ? 3 : 1.5, on || ! key.isEmpty() ? Qt::SolidLine : Qt::DashLine));
+        p.setPen (QPen (on || ! key.isEmpty() ? T::orange : QColor (T::pick ({ 200, 200, 215 }, T::text, T::text)), on ? 3 : 1.5, on || ! key.isEmpty() ? Qt::SolidLine : Qt::DashLine));
         p.setBrush (on ? QColor (255, 102, 0, 90) : Qt::transparent);
         p.drawRoundedRect (z, 6, 6);
         // Un clip pas appris garde sa note reglee d'avance : en gris
@@ -240,7 +243,7 @@ void LearnOverlay::paintEvent (QPaintEvent*)
         p.setPen (Qt::NoPen);
         p.setBrush (ready ? T::soft : T::orange);
         p.drawRoundedRect (tag, 4, 4);
-        p.setPen (T::bar);
+        p.setPen (ready ? T::bar : T::onOrange);
         p.drawText (tag, Qt::AlignCenter, t);
     }
 }

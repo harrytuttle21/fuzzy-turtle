@@ -66,7 +66,7 @@ void VjWindow::buildMidi (QVBoxLayout* page)
     row->setContentsMargins (14, 0, 0, 0);
     row->setSpacing (8);
     learnText = new QLabel;
-    learnText->setStyleSheet (QString ("color: %1; font-size: 13px; font-weight: 600;").arg (T::css (T::text)));
+    T::dress (learnText, [] { return QString ("color: %1; font-size: 13px; font-weight: 600;").arg (T::css (T::text)); });
     learnText->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
     row->addWidget (learnText, 1);
     const auto add = [&] (const QString& text, auto f)

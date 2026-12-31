@@ -1,7 +1,6 @@
 // Fuzzy VJing Player — melanger des videos en direct. Licence : GPLv3.
 //   [FICHIERS]             range ces videos dans les places vides, ou ouvre ce projet .fuzzy
 //   --screenshot FICHIER   enregistre une image de la fenetre puis quitte
-#include "style.h"
 #include "version.h"
 #include "vj_window.h"
 
@@ -34,7 +33,6 @@ int main (int argc, char** argv)
     QApplication::setApplicationName ("Fuzzy VJing Player");
     QApplication::setApplicationVersion (vjVersion());
     QApplication::setWindowIcon (QIcon (":/icons/vjing.png"));
-    app.setStyleSheet (vj::style());
 
     QCommandLineParser parser;
     parser.addHelpOption();
