@@ -88,7 +88,7 @@ void VjWindow::buildMidi (QVBoxLayout* page)
     {
         midiMap.unplugged (device);
         letGo (device);
-        if (midiIn.listened().contains (device)) say (tr ("“%1” was unplugged").arg (device), true);
+        if (midiIn.listened().contains (device) && ! midiIn.present().contains (device)) say (tr ("“%1” was unplugged").arg (device), true);
     });
 }
 void VjWindow::setLearning (bool on)

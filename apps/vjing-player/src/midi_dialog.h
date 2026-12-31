@@ -6,6 +6,7 @@
 #include <functional>
 
 class QCheckBox;
+class QComboBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
@@ -24,6 +25,8 @@ public:
     QList<QCheckBox*> devices;
     QCheckBox* notes = nullptr;
     QSpinBox* first = nullptr;
+    QCheckBox* group = nullptr;
+    QComboBox* channel = nullptr;
     QListWidget* learned = nullptr;
     QPushButton *forget = nullptr, *forgetAll = nullptr, *learn = nullptr;
     QLabel *last = nullptr, *none = nullptr;

@@ -2,6 +2,9 @@
 #include "midi.h"
 
 #include "../../../libs/third-party/rtmidi/RtMidi.h"
+#if defined(__APPLE__)
+#include <CoreMIDI/CoreMIDI.h>
+#endif
 
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -66,7 +69,7 @@ void Input::setListened (const QStringList& l)
 void Input::run()
 {
     // Tout RtMidi vit dans ce fil : sur Mac, c'est a lui que le systeme annonce les branchements
-    struct Port { Input* owner; QString name; std::unique_ptr<RtMidiIn> in; };
+    struct Port { Input* owner; QString name, identity; std::unique_ptr<RtMidiIn> in; };
     const auto heard = [] (double, std::vector<unsigned char>* bytes, void* p)
     {
         const auto* port = static_cast<Port*> (p);
@@ -82,17 +85,21 @@ void Input::run()
     {
         QStringList now;
         std::vector<QString> byNumber;
+        QHash<QString, QString> identities;           // DAW Pulses relance refait son port « Fuzzy » : meme nom, mais l'ancienne liaison est muette
         for (unsigned i = 0, n = scan->getPortCount(); i < n; ++i)
         {
             QString name = QString::fromStdString (scan->getPortName (i));
-#if ! defined(__APPLE__)
+#if defined(__APPLE__)
+            const QString identity = QString::number (MIDIGetSource (i));
+#else
+            const QString identity = name;            // avec son numero
             static const QRegularExpression number (" \\d+:\\d+$");                    // Linux ajoute un numero qui change a chaque branchement
             name.remove (number);
 #endif
             name = name.trimmed().replace ('|', '/');
             const QString plain = name;
             for (int k = 2; now.contains (name); ++k) name = plain + QString (" (%1)").arg (k);            // deux appareils du meme nom
-            if (! name.isEmpty()) now << name;
+            if (! name.isEmpty()) { now << name; identities[name] = identity; }
             byNumber.push_back (name);
         }
         QStringList want;
@@ -105,7 +112,7 @@ void Input::run()
         }
         for (auto it = open.begin(); it != open.end(); )
         {
-            if (now.contains (it->first) && want.contains (it->first)) { ++it; continue; }
+            if (now.contains (it->first) && want.contains (it->first) && identities[it->first] == it->second->identity) { ++it; continue; }
             const QString gone = it->first;
             it = open.erase (it);
             QMetaObject::invokeMethod (this, [this, gone] { emit lost (gone); }, Qt::QueuedConnection);
@@ -119,6 +126,7 @@ void Input::run()
                 auto p = std::make_unique<Port>();
                 p->owner = this;
                 p->name = name;
+                p->identity = identities[name];
                 p->in = std::make_unique<RtMidiIn> (RtMidi::UNSPECIFIED, "Fuzzy VJing Player");
                 p->in->setErrorCallback (quiet);
                 p->in->setCallback (heard, p.get());
@@ -140,8 +148,19 @@ void Input::run()
 QString Map::commandOf (const Message& m) const
 {
     if (const auto it = learned.find (m.key()); it != learned.end()) return *it;
+    if (group && isPulses (m.device))
+    {
+        if (m.kind != Message::Note || (groupChannel > 0 && m.channel != groupChannel)) return {};
+        for (int pad = 1; pad <= 16; ++pad) if (noteOfPad (pad) == m.number) return QString ("clip%1").arg (pad);
+        return {};
+    }
     if (notes && m.kind == Message::Note && m.number >= first && m.number < first + 16) return QString ("clip%1").arg (m.number - first + 1);
     return {};
+}
+int Map::noteOfPad (int pad)                          // les memes que drumfile::noteOf, apps/daw-pulses/src/drum_file.cpp
+{
+    static constexpr int all[16] { 36, 38, 42, 46, 39, 37, 41, 45, 48, 49, 51, 56, 54, 63, 64, 62 };
+    return pad >= 1 && pad <= 16 ? all[pad - 1] : -1;
 }
 void Map::learn (const Message& m, const QString& command)
 {
@@ -187,6 +206,8 @@ void Map::load()
     const QSettings q;
     notes = q.value ("midi/notes", true).toBool();
     first = std::clamp (q.value ("midi/firstNote", 36).toInt(), 0, 112);
+    group = q.value ("midi/group", true).toBool();
+    groupChannel = std::clamp (q.value ("midi/groupChannel", 0).toInt(), 0, 16);
     clear();
     const QJsonObject o = QJsonDocument::fromJson (q.value ("midi/learned").toByteArray()).object();
     for (auto it = o.begin(); it != o.end(); ++it) if (it.key().count ('|') >= 3 && ! it->toString().isEmpty()) learned[it.key()] = it->toString();
@@ -196,6 +217,8 @@ void Map::save() const
     QSettings q;
     q.setValue ("midi/notes", notes);
     q.setValue ("midi/firstNote", first);
+    q.setValue ("midi/group", group);
+    q.setValue ("midi/groupChannel", groupChannel);
     QJsonObject o;
     for (auto it = learned.begin(); it != learned.end(); ++it) o[it.key()] = *it;
     q.setValue ("midi/learned", QJsonDocument (o).toJson (QJsonDocument::Compact));

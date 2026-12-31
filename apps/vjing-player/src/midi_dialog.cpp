@@ -3,6 +3,7 @@
 #include "vj_window.h"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QLabel>
 #include <QListWidget>
 #include <QMouseEvent>
@@ -77,10 +78,27 @@ MidiDialog::MidiDialog (VjWindow& window) : QDialog (&window), w (window)
     connect (notes, &QCheckBox::toggled, this, [this] (bool on) { w.midiMap.notes = on; w.midiMap.save(); first->setEnabled (on); });
     connect (first, &QSpinBox::valueChanged, this, [this] (int n) { w.midiMap.first = n; w.midiMap.save(); });
     col->addWidget (note (width, tr ("They play the 16 places of the bank you see, like the computer keyboard. Uncheck to use only what you learned.")));
+    auto* second = new QHBoxLayout;
+    second->setSpacing (10);
+    group = new QCheckBox (tr ("The 16 pads of a DAW Pulses group, on"));
+    channel = new QComboBox;
+    channel->addItem (tr ("all channels"));
+    for (int c = 1; c <= 16; ++c) channel->addItem (tr ("channel %1").arg (c));
+    channel->setAccessibleName (tr ("Channel of the group"));
+    second->addWidget (group);
+    second->addWidget (channel);
+    second->addStretch (1);
+    col->addLayout (second);
+    group->setChecked (w.midiMap.group);
+    channel->setCurrentIndex (w.midiMap.groupChannel);
+    channel->setEnabled (w.midiMap.group);
+    connect (group, &QCheckBox::toggled, this, [this] (bool on) { w.midiMap.group = on; w.midiMap.save(); channel->setEnabled (on); });
+    connect (channel, &QComboBox::currentIndexChanged, this, [this] (int c) { w.midiMap.groupChannel = c; w.midiMap.save(); });
+    col->addWidget (note (width, tr ("Its pads and its patterns play the clips. In DAW Pulses: Settings, MIDI, Output “Fuzzy (virtual)”; the group on a MIDI channel, with “Drums” checked. Then check “Fuzzy” at the top of this window.")));
 
     col->addWidget (title (tr ("Learned controls")));
     learned = new QListWidget;
-    learned->setFixedSize (width, 170);
+    learned->setFixedSize (width, 130);
     learned->setSelectionMode (QAbstractItemView::ExtendedSelection);
     learned->setStyleSheet (QString ("QListWidget { background: %1; border: 1px solid #5a5a68; border-radius: 6px; padding: 4px; font-size: 13px; } QListWidget::item { padding: 5px; } QListWidget::item:selected { background: %2; color: %3; }")
                                 .arg (T::css (T::panel), T::css (T::orange), T::css (T::bar)));
@@ -126,7 +144,8 @@ void MidiDialog::listDevices()
     devices.clear();
     for (const QString& name : all)
     {
-        auto* c = new QCheckBox (there.contains (name) ? name : tr ("%1 (not plugged in)").arg (name));
+        auto* c = new QCheckBox (there.contains (name) ? name : (midi::Map::isPulses (name) ? tr ("%1 (DAW Pulses is not sending)") : tr ("%1 (not plugged in)")).arg (name));
+        if (midi::Map::isPulses (name) && there.contains (name)) c->setText (tr ("%1 (DAW Pulses)").arg (name));
         c->setChecked (chosen.contains (name));
         connect (c, &QCheckBox::toggled, this, [this, name] (bool on)
         {

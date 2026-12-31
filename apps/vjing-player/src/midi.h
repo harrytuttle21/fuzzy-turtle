@@ -57,6 +57,11 @@ class Map
 public:
     bool notes = true;                                // les 16 clips sur 16 notes a la suite, pour tous les appareils
     int first = 36;                                   // C1, le pad 1 d'une Maschine
+    // Un groupe de DAW Pulses joue les clips : ses 16 pads, ses patterns. Son port « Fuzzy » envoie une note de batterie par pad
+    bool group = true;
+    int groupChannel = 0;                             // 1 a 16 ; 0 : tous
+    static bool isPulses (const QString& device) { return device == "Fuzzy" || device.endsWith (":Fuzzy"); }      // sous Linux, precede du nom du moteur
+    static int noteOfPad (int pad);                   // 1 a 16
     QString commandOf (const Message& m) const;       // vide si rien ; ce qui a ete appris passe avant les 16 notes
     void learn (const Message& m, const QString& command);
     void forget (const QString& key) { learned.remove (key); states.remove (key); }

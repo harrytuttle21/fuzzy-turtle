@@ -460,6 +460,21 @@ int main (int argc, char** argv)
         check (map.commandOf (msg (0x90, 36, 90)).isEmpty() && map.commandOf (msg (0x90, 41, 90)) == "panic", "sans les 16 notes : seulement ce qui est appris");
         check (map.edge (msg (0x90, 41, 90)) == 1 && map.edge (msg (0x90, 41, 0)) == -1 && map.edge (msg (0x90, 41, 0)) == 0 && map.edge (msg (0x90, 41, 9)) == 1 && map.edge (msg (0x90, 41, 9)) == 1, "appui, relachement ; relachement perdu : l'appui suivant compte");
         check (map.edge (msg (0xB0, 9, 100)) == 1 && map.edge (msg (0xB0, 9, 120)) == 0 && map.edge (msg (0xB0, 9, 10)) == -1, "potentiometre en guise de bouton");
+        // Un groupe de DAW Pulses : port « Fuzzy », une note de batterie par pad
+        midi::Map pulses;
+        bool all = true;
+        QSet<QString> seen;
+        for (int pad = 1; pad <= 16; ++pad) { const QString c = pulses.commandOf (msg (0x9F, midi::Map::noteOfPad (pad), 100, "Fuzzy")); all &= c == QString ("clip%1").arg (pad); seen << c; }
+        check (all && seen.size() == 16 && pulses.commandOf (msg (0x9F, 42, 100, "engine:Fuzzy")) == "clip3" && pulses.commandOf (msg (0x9F, 40, 100, "Fuzzy")).isEmpty() && pulses.commandOf (msg (0x9F, 42, 100)) == "clip7", "un groupe de DAW Pulses : ses 16 pads lancent les 16 clips ; les autres appareils ne changent pas");
+        pulses.groupChannel = 16;
+        check (pulses.commandOf (msg (0x9F, 36, 100, "Fuzzy")) == "clip1" && pulses.commandOf (msg (0x90, 36, 100, "Fuzzy")).isEmpty(), "   un seul canal : les autres groupes en MIDI ne lancent rien");
+        pulses.learn (msg (0x9F, 36, 100, "Fuzzy"), "strobe");
+        pulses.group = false;
+        check (pulses.commandOf (msg (0x9F, 36, 100, "Fuzzy")) == "strobe" && pulses.commandOf (msg (0x9F, 38, 100, "Fuzzy")) == "clip3", "   ce qui est appris passe avant ; coupe : comme un autre appareil");
+        QFile code (QString (CLIPS) + "/../../../daw-pulses/src/drum_file.cpp");
+        QString notes;
+        for (int pad = 1; pad <= 16; ++pad) notes += (pad > 1 ? ", " : "") + QString::number (midi::Map::noteOfPad (pad));
+        check (code.open (QIODevice::ReadOnly) && QString::fromUtf8 (code.readAll()).contains ("kNotes { " + notes + " }"), "   les memes notes que dans le code de DAW Pulses");
         // Rejoindre la valeur : 40 affiche, le potentiometre est a 100
         double shown = 0.4;
         bool jumped = false;
@@ -1404,6 +1419,17 @@ int main (int argc, char** argv)
         const int blended = w.blend->currentIndex();
         tapKey (76);
         check (w.blend->currentIndex() == (blended + 1) % 5, "Blend sur une touche : le suivant");
+        w.midiIn.setListened ({ "Test", "Fuzzy" });
+        w.midiSettings();
+        w.midiDialog->channel->setCurrentIndex (16);
+        send (0x9F, 38, 100, "Fuzzy");
+        send (0x8F, 38, 0, "Fuzzy");
+        check (w.pads->playing[0] == 1 && w.midiMap.groupChannel == 16 && w.midiDialog->devices.size() == 2 && w.midiDialog->devices[1]->text().contains ("DAW Pulses is not sending"), "un groupe de DAW Pulses, dans l'appli : le pad 2 lance le clip 2");
+        wait (50);
+        w.midiDialog->grab().save (shots + "/vj4c_settings.png");
+        w.midiDialog->channel->setCurrentIndex (0);
+        w.midiDialog->accept();
+        w.midiIn.setListened ({ "Test" });
         // Toutes les commandes existent vraiment, et rien ne casse
         std::mt19937 dice (11);
         QElapsedTimer t;
