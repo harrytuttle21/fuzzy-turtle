@@ -130,7 +130,7 @@ void VjWindow::onKnob (int n, int delta)
 }
 void VjWindow::onJog (int delta)
 {
-    if (tempoDown && clockShown == 2) return say (tr ("The tempo follows the clock: turn Clock off to change it"));
+    if (tempoDown && clockShown == 2) return say (tr ("The tempo follows the clock: turn “%1” off to change it").arg (clockButton->text()));
     if (tempoDown) return tempo->setValue (std::round (tempo->value()) + delta);
     int at = selected;
     for (int k = 0; k < Bank::kSlots; ++k)            // la place suivante qui a un clip
@@ -287,7 +287,7 @@ void VjWindow::drawMaschine (fc::Canvas& left, fc::Canvas& right)
     }
     const double bpm = tempo->value();
     centered (right, 174, 132, 34, QString::number (bpm, 'f', std::abs (bpm - std::round (bpm)) < 0.05 ? 0 : 1).toStdString(), fc::kWhite, 2);
-    centered (right, 174, 132, 66, clockShown == 2 ? "BPM, CLOCK" : clockShown == 1 ? "BPM, NO CLOCK" : "BPM", clockShown == 1 ? kRed : kSoft);
+    centered (right, 174, 132, 66, clockShown == 2 ? onLink() ? "BPM, LINK" : "BPM, CLOCK" : clockShown == 1 ? onLink() ? "BPM, NO LINK" : "BPM, NO CLOCK" : "BPM", clockShown == 1 ? kRed : kSoft);
     right.fillRect (180, 86, 120, 20, strobe->isChecked() ? kOrange : kDark);
     centered (right, 180, 120, 88, "STROBE", strobe->isChecked() ? fc::kBlack : kSoft);
     centered (right, 174, 132, 109, plain (bank.nameOf (bank.current()), 16), fc::kWhite);

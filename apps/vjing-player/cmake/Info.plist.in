@@ -13,6 +13,7 @@
     <key>CFBundleVersion</key><string>${MACOSX_BUNDLE_BUNDLE_VERSION}</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSCameraUsageDescription</key><string>To show your webcam in the video mix. The picture stays on this computer.</string>
+    <key>NSLocalNetworkUsageDescription</key><string>To follow the tempo of the other apps that use Ableton Link. Nothing else goes through the network.</string>
     <key>NSCameraUseContinuityCameraDeviceType</key><true/>
     <key>NSCameraReactionEffectGesturesEnabledDefault</key><false/>
     <key>CFBundleDocumentTypes</key>

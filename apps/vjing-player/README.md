@@ -4,7 +4,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 
 *Mélanger des vidéos en direct : 16 clips, deux couches, un crossfader, une sortie plein écran sur un second écran.*
 
-**Status / État:** 0.12.0, VJ5b: webcams (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Les webcams.*
+**Status / État:** 0.13.0, VJ5c: Ableton Link, 2-hour test (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Ableton Link, essai de 2 heures.*
 
 - Reads H.264, HEVC, ProRes, HAP, DXV, MJPEG, VP8, VP9, MPEG-2, MPEG-4, GIF, PNG, JPEG. Sound is not played. / *Le son n'est pas joué.*
 - The first pictures of every clip wait in memory: a clip starts at once. / *Les premières images de chaque clip attendent en mémoire : le départ est immédiat.*
@@ -22,6 +22,8 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 - **MIDI**: check your controller in MIDI > MIDI settings. The 16 clips are ready on 16 keys in a row (from C1, note 36; can be moved or turned off). **MIDI learn** (Cmd+L): click a control of the app, then touch the controller. A knob waits until it reaches the value on screen, so the picture never jumps. Effects, strobe and Panic: a short press switches, a long press lasts as long as you hold. The settings stay in the app, not in the project. / *Coche ton contrôleur dans MIDI > MIDI settings. Les 16 clips sont prêts sur 16 touches à la suite (à partir de C1, note 36). **MIDI learn** (Cmd+L) : clique une commande de l'appli, puis touche le contrôleur. Un potentiomètre attend de rejoindre la valeur affichée. Appui court : allume ou éteint ; appui long : tant qu'on tient.*
 - **A DAW Pulses group plays the clips**, pads and patterns, while the other groups play the music. In DAW Pulses: Settings > MIDI, Output "Fuzzy (virtual)", the group on a MIDI channel with "Drums" checked. Here: MIDI settings, check "Fuzzy". / *Un groupe de DAW Pulses joue les clips, pads et patterns, pendant que les autres groupes jouent la musique. Dans DAW Pulses : Settings > MIDI, sortie « Fuzzy (virtual) », le groupe sur un canal MIDI avec « Drums » coché. Ici : MIDI settings, cocher « Fuzzy ».*
 - **Clock**: the tempo follows DAW Pulses, or any device that sends a MIDI Clock. In DAW Pulses: Settings > MIDI, Output "Fuzzy (virtual)", Clock "Send". Here: MIDI settings, check "Fuzzy", then the **Clock** button. Play in DAW Pulses puts the beat in place; otherwise tap once on the beat. If the clock stops, the tempo stays the same. The tempo of the project is not changed. / *Le tempo suit DAW Pulses, ou tout appareil qui envoie une horloge MIDI. Dans DAW Pulses : Settings > MIDI, sortie « Fuzzy (virtual) », Clock « Send ». Ici : MIDI settings, cocher « Fuzzy », puis le bouton **Clock**. Play dans DAW Pulses place le temps ; sinon, un Tap sur le temps. Si l'horloge s'arrête, le tempo reste.*
+- **Ableton Link**: the tempo follows the apps of the same network that use Link. MIDI > The tempo follows > Ableton Link, or right-click the **Clock** button. This app only listens: it never changes the tempo of the others, even when it was there first. If they leave, the tempo stays the same. The Mac asks once for the local network: do it before the show. / *Le tempo suit les applis du même réseau qui ont Link. MIDI > The tempo follows > Ableton Link, ou clic droit sur le bouton **Clock**. L'appli écoute seulement : elle ne change jamais le tempo des autres, même arrivée la première. Si elles partent, le tempo reste. Le Mac demande une fois l'accès au réseau local : à faire avant le concert.*
+- **2-hour test** (Output menu): the app plays by itself, or measures while you play, and writes pictures per second, memory, processor and heat every 10 seconds. At the end, a summary: Output > Test result. / *Essai de 2 heures (menu Output) : l'appli joue toute seule, ou mesure pendant que tu joues ; elle écrit les images par seconde, la mémoire, le processeur et la chaleur. À la fin, un résumé : Output > Test result.*
 - **Live mode** (Shift+Cmd+L): hides the settings, makes the clips and buttons bigger, and locks what could break a show (projects, moving or removing clips, banks, settings). Hold the output button for one second to turn the output off; quitting always asks. / *Cache les réglages, agrandit les clips et les boutons, et bloque ce qui pourrait gâcher un concert. Tenir le bouton de la sortie une seconde pour l'éteindre ; quitter demande toujours.*
 - **Maschine**: menu Maschine, Connect. Only one app at a time can use a Maschine: if DAW Pulses has it, give it back there first (Settings > Hardware), or use an MK3 for one app and a Maschine+ for the other. Pads = the 16 clips, groups A-H = banks 1-8 (Shift: 9-16), screen buttons 1-6 = effects (Shift: Beat), 7 = layer, 8 = cut, knobs = amounts, speed, crossfader; big wheel = choose a clip, press = play it, left / right / up = next clip on A / B / Auto; arrows = banks; NOTE REPEAT = strobe, STOP = Panic, TAP or TEMPO + wheel = tempo, PLAY = play again (Shift: Reverse), RESTART = Loop / Once, SELECT + pad = choose without playing, MUTE = effects off, PLUG-IN = effects 1-6 or 7-12, Shift + MUTE = remove the shape and the text. It never turns the output on or off. / *Menu Maschine, Connect. Une seule appli à la fois par Maschine : si DAW Pulses l'a, la rendre d'abord (Settings > Hardware), ou une MK3 pour une appli et une Maschine+ pour l'autre.*
 - **Themes** (View > Theme): Dark, Light, High Contrast, System, or Same as Fuzzy Hub. They change at once, even while playing; the output, the previews and the Maschine keep their colours. / *Thèmes : ils changent aussitôt, même pendant qu'on joue ; la sortie, les aperçus et la Maschine gardent leurs couleurs.*
@@ -29,7 +31,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 - Projector unplugged: the app goes on, and the output comes back with the cable. / *Projecteur débranché : l'appli continue, et la sortie revient avec le câble.*
 - Power: 720p at 30 fps next to DAW Pulses, 1080p at 30, or 1080p at 60.
 
-Coming / *À venir* : Ableton Link (VJ5c).
+Not yet / *Pas encore* : several cameras at once, scenes, tempo found from the sound.
 
 ## Build / Compiler
 
@@ -45,6 +47,7 @@ Ready-made app for Apple Silicon: GitHub > Actions > **Mac app (Apple Silicon)**
 ## Tests
 
     apps/vjing-player/tests/run.sh
+    FUZZY_LONG=20 apps/vjing-player/tests/run.sh      # plays by itself for 20 minutes, five times faster / joue toute seule
 
 ## Keys / Touches
 
@@ -52,4 +55,4 @@ Ready-made app for Apple Silicon: GitHub > Actions > **Mac app (Apple Silicon)**
 
 ## Licences
 
-The app is GPLv3. FFmpeg 8.0.1 (LGPL 2.1 or later) is built by `cmake/get_ffmpeg.sh` from the official sources. HAP pictures are compressed with stb_dxt (public domain, `libs/third-party/stb`). MIDI uses RtMidi (`libs/third-party/rtmidi`).
+The app is GPLv3. FFmpeg 8.0.1 (LGPL 2.1 or later) is built by `cmake/get_ffmpeg.sh` from the official sources. HAP pictures are compressed with stb_dxt (public domain, `libs/third-party/stb`). MIDI uses RtMidi (`libs/third-party/rtmidi`). Ableton Link 4.1.1 (GPLv2 or later) is downloaded into the build folder the first time.

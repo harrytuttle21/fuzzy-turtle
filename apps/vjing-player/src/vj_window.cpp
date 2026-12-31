@@ -229,6 +229,7 @@ VjWindow::VjWindow() : output (engine, this)
             layerLate[i] = late[i];
             layerFailed[i] = broken[i];
         }
+        testSecond (f, lateA || lateB);
         // La sortie devrait se voir, mais rien n'y arrive : le dire, avec de quoi comprendre
         const int now = engine.shown();
         silent = output.isOpen() && engine.isVisible() && now == lastShown ? silent + 1 : 0;
@@ -329,7 +330,8 @@ VjWindow::VjWindow() : output (engine, this)
     showOutput();
     showTabs();
     showTitle();
-    if (QSettings().value ("midi/clock", false).toBool()) { clockButton->setChecked (true); engine.setFollow (true); }
+    if (QSettings().value ("midi/clock", false).toBool()) { clockButton->setChecked (true); engine.setSource (onLink() ? Engine::Net : Engine::Midi); }
+    sources->actions()[! isFollowing() ? 0 : onLink() ? 2 : 1]->setChecked (true);
     showClock();
     T::follow (this, [this] { return theme; }, [this] { wearTheme(); });
     if (panicLost) say (tr ("The picture of Panic cannot be found: Panic shows black"), true);
@@ -398,7 +400,9 @@ QWidget* VjWindow::buildTop()
     connect (tap, &QPushButton::pressed, this, &VjWindow::tapTempo);
     row->addWidget (tap);
     clockButton = button (tr ("Clock"), true);
-    clockButton->setToolTip (tr ("Follows the tempo of DAW Pulses, or of any MIDI device checked in the MIDI settings (MIDI Clock).\nTap then only puts the beat in place."));
+    clockButton->setToolTip (tr ("Follows the tempo of DAW Pulses, or of any MIDI device checked in the MIDI settings (MIDI Clock), or of the apps that use Ableton Link.\nRight-click to choose."));
+    clockButton->setContextMenuPolicy (Qt::CustomContextMenu);
+    connect (clockButton, &QWidget::customContextMenuRequested, this, [this] (QPoint p) { sourceMenu->popup (clockButton->mapToGlobal (p)); });
     connect (clockButton, &QPushButton::clicked, this, &VjWindow::setFollow);
     row->addWidget (clockButton);
     row->addStretch (1);
@@ -788,6 +792,8 @@ void VjWindow::buildMenus()
     out->addSeparator();
     liveAction = add (out, tr ("Live mode"), QKeySequence ("Ctrl+Shift+L"), [this] { setLive (! isLive()); });
     liveAction->setCheckable (true);
+    out->addSeparator();
+    buildTest (out);
     auto* m = menuBar()->addMenu (tr ("MIDI"));
     learnAction = add (m, tr ("MIDI learn"), QKeySequence ("Ctrl+L"), [this] { setLearning (! learning); });
     learnAction->setCheckable (true);
@@ -795,7 +801,15 @@ void VjWindow::buildMenus()
     m->addSeparator();
     add (m, tr ("MIDI settings…"), {}, [this] { midiSettings(); });
     m->addSeparator();
-    add (m, tr ("Follow the tempo (MIDI Clock)"), {}, [this] { setFollow (! isFollowing()); });
+    sourceMenu = m->addMenu (tr ("The tempo follows"));
+    sources = new QActionGroup (this);
+    for (const auto& [text, source] : { std::pair { tr ("Nothing: my own tempo"), Engine::Own }, { tr ("MIDI Clock (DAW Pulses, MIDI devices)"), Engine::Midi }, { tr ("Ableton Link (apps on the network)"), Engine::Net } })
+    {
+        QAction* a = sourceMenu->addAction (text);
+        a->setCheckable (true);
+        sources->addAction (a);
+        connect (a, &QAction::triggered, this, [this, s = source] { setSource (s); });
+    }
     for (QAction* a : file->actions()) if (a != save && a != quit && ! a->isSeparator()) risky << a;
     for (QAction* a : m->actions()) if (! a->isSeparator() && a != m->actions().back()) risky << a;
     risky << outMore;
@@ -927,10 +941,25 @@ void VjWindow::tapTempo()
     }
 }
 bool VjWindow::isFollowing() const { return clockButton->isChecked(); }
+bool VjWindow::onLink() const { return QSettings().value ("clock/source").toString() == "link"; }
+void VjWindow::setSource (Engine::Source s)
+{
+    if (s == Engine::Net && ! onLink() && isLive())   // macOS peut poser une question la premiere fois (reseau local)
+    {
+        say (tr ("Leave Live mode to choose Ableton Link the first time"), true);
+        sources->actions()[isFollowing() ? 1 : 0]->setChecked (true);
+        return;
+    }
+    if (s != Engine::Own) QSettings().setValue ("clock/source", s == Engine::Net ? "link" : "midi");
+    setFollow (s != Engine::Own);
+}
 void VjWindow::setFollow (bool on)
 {
     clockButton->setChecked (on);
-    engine.setFollow (on);
+    engine.setSource (! on ? Engine::Own : onLink() ? Engine::Net : Engine::Midi);
+    sources->actions()[! on ? 0 : onLink() ? 2 : 1]->setChecked (true);
+    clockShown = clockShown == 2 ? 1 : clockShown;    // une autre source : tout redire
+    clockFrom.clear();
     QSettings().setValue ("midi/clock", on);
     showClock();
     if (! on)
@@ -942,6 +971,7 @@ void VjWindow::setFollow (bool on)
         return;
     }
     if (clockShown == 2) return;
+    if (onLink()) return say (tr ("Looking for other Link apps on the network…"));
     if (! midiIn.listened().isEmpty()) return say (tr ("Waiting for a MIDI Clock. In DAW Pulses: Settings, MIDI, Clock “Send”."));
     midiSettings();
     say (tr ("Check the MIDI device that sends the clock"), true);
@@ -968,13 +998,13 @@ void VjWindow::showClock()                            // 30 fois par seconde : n
     const int before = clockShown;
     clockShown = now;
     clockFrom = f.from;
-    clockButton->setText (now == 1 ? tr ("No clock") : tr ("Clock"));
+    clockButton->setText (onLink() ? (now == 1 ? tr ("No Link") : tr ("Link")) : now == 1 ? tr ("No clock") : tr ("Clock"));
     tempo->setReadOnly (now == 2);
     tempo->setFocusPolicy (now == 2 ? Qt::NoFocus : Qt::ClickFocus);
     if (now == 2) tempo->clearFocus();
     const QString who = midi::Map::isPulses (f.from) ? "DAW Pulses" : f.from;
     if (now == 2) say (f.placed ? tr ("The tempo follows %1").arg (who) : tr ("The tempo follows %1. Tap once on the beat to put it in place.").arg (who));
-    else if (now == 1 && before == 2) say (tr ("%1 no longer sends its clock: the tempo stays the same").arg (who), true);
+    else if (now == 1 && before == 2) say (onLink() ? tr ("No other Link app any more: the tempo stays the same") : tr ("%1 no longer sends its clock: the tempo stays the same").arg (who), true);
 }
 void VjWindow::setStrobe (bool on)
 {
@@ -1615,6 +1645,7 @@ void VjWindow::say (const QString& text, bool bad)
 {
     T::dress (message, bad ? warning (13, 600) : soft());
     message->setText (text);
+    if (bad) endurance.note (text);
     if (learning) learnText->setText (text);          // sa barre a pris la place des messages
     messageTimer->start (bad ? 8000 : 4000);
 }

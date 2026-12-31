@@ -488,6 +488,7 @@ std::optional<double> Engine::tap()
         follow.place (std::round (follow.beats (now)), now, true);
         return {};
     }
+    if (onNet && netNow) return {};                                 // Link donne aussi le temps
     const auto bpm = taps.hit (now);
     if (bpm) clock.setBpm (*bpm, now);
     clock.align (now);
@@ -514,8 +515,25 @@ void Engine::midiClock (const QString& device, int status, int position, double 
         if (following) clock.sync (clock.bpm(), double (from) / beat::Follow::kPerBeat, at);
     }
 }
-void Engine::setFollow (bool on) { const std::lock_guard g (lock); following = on; }
+void Engine::setSource (Source s)
+{
+    auto other = std::make_unique<TempoLink>();                    // ouvrir ou fermer le reseau peut durer : l'image n'attend pas
+    other->setOn (s == Net);
+    const std::lock_guard g (lock);
+    following = s == Midi;
+    onNet = s == Net;
+    netNow.reset();
+    net.swap (other);
+}
 Engine::Followed Engine::followed() const
+{
+    {
+        const std::lock_guard g (lock);
+        if (onNet) return { true, netNow.has_value(), true, netNow ? netNow->bpm : 0, "Ableton Link" };
+    }
+    return heardClock();
+}
+Engine::Followed Engine::heardClock() const
 {
     const std::lock_guard g (lock);
     const bool locked = follow.locked (seconds());
@@ -593,6 +611,7 @@ void Engine::run()
                 if (! follow.isPlaced()) follow.place (clock.beats (at), at, false);       // pas de Start recu : le temps reste ou il etait
                 clock.sync (follow.bpm(), follow.beats (at), at);
             }
+            if (onNet && (netNow = net->read (at))) clock.sync (netNow->bpm, netNow->beats, at);
             clock.step (at, strobeEvery);
             const double beat = clock.pulse (at);
             pulseNow = beat;

@@ -50,15 +50,29 @@ foreach(lib avformat avcodec swscale avutil)                  # et ce qu'elles d
     endforeach()
 endforeach()
 
+# Ableton Link (GPLv2 ou plus recente) : des en-tetes seulement, telechargees une fois dans le dossier de compilation
+include(FetchContent)
+FetchContent_Declare(ableton_link GIT_REPOSITORY https://github.com/Ableton/link.git GIT_TAG Link-4.1.1 GIT_SHALLOW TRUE
+    GIT_SUBMODULES modules/asio-standalone UPDATE_DISCONNECTED TRUE SOURCE_SUBDIR only-headers)          # rien a compiler la-dedans
+FetchContent_MakeAvailable(ableton_link)
+add_library(vj_link INTERFACE)
+target_include_directories(vj_link SYSTEM INTERFACE ${ableton_link_SOURCE_DIR}/include ${ableton_link_SOURCE_DIR}/modules/asio-standalone/asio/include)
+if(APPLE)
+    target_compile_definitions(vj_link INTERFACE LINK_PLATFORM_UNIX=1 LINK_PLATFORM_MACOSX=1)
+else()
+    target_compile_definitions(vj_link INTERFACE LINK_PLATFORM_UNIX=1 LINK_PLATFORM_LINUX=1)
+    target_link_libraries(vj_link INTERFACE atomic)
+endif()
+
 # Lire les videos et dessiner : sans fenetre ni bouton
 set(VJ_SOURCES
-    src/camera.h src/cameras.cpp src/cameras.h src/vj_camera.cpp src/decoder.cpp src/decoder.h src/player.cpp src/player.h src/beat.h src/pace.h src/midi.cpp src/midi.h src/midi_dialog.cpp src/midi_dialog.h src/vj_midi.cpp src/vj_live.cpp src/vj_shapes.cpp src/effect_names.h src/shape.cpp src/shape.h src/shape_panel.cpp src/shape_panel.h src/title.cpp src/title.h src/title_panel.cpp src/title_panel.h src/maschine.cpp src/maschine.h src/vj_maschine.cpp
+    src/tempo_link.cpp src/tempo_link.h src/endurance.cpp src/endurance.h src/vj_endurance.cpp src/camera.h src/cameras.cpp src/cameras.h src/vj_camera.cpp src/decoder.cpp src/decoder.h src/player.cpp src/player.h src/beat.h src/pace.h src/midi.cpp src/midi.h src/midi_dialog.cpp src/midi_dialog.h src/vj_midi.cpp src/vj_live.cpp src/vj_shapes.cpp src/effect_names.h src/shape.cpp src/shape.h src/shape_panel.cpp src/shape_panel.h src/title.cpp src/title.h src/title_panel.cpp src/title_panel.h src/maschine.cpp src/maschine.h src/vj_maschine.cpp
     ../../libs/third-party/rtmidi/RtMidi.cpp ../../libs/third-party/rtmidi/RtMidi.h src/engine.cpp src/engine.h src/optimize.cpp src/optimize.h src/bank.cpp src/bank.h src/project.cpp src/project.h
     src/output.cpp src/output.h src/output_dialog.cpp src/output_dialog.h src/views.cpp src/views.h src/vj_window.cpp src/vj_window.h
     src/style.h src/version.cpp src/version.h resources/vjing.qrc
     ../daw-pulses/src/system_stats.cpp ../daw-pulses/src/system_stats.h)
 set(VJ_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-ui/include)
-set(VJ_LIBS vj_ffmpeg Qt6::Widgets Qt6::GuiPrivate Threads::Threads)
+set(VJ_LIBS vj_ffmpeg vj_link Qt6::Widgets Qt6::GuiPrivate Threads::Threads)
 # MIDI : CoreMIDI sur Mac, ALSA sous Linux (sans lui, l'appli marche mais n'ecoute aucun controleur)
 set(midiSource ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/third-party/rtmidi/RtMidi.cpp)
 set_source_files_properties(${midiSource} PROPERTIES SKIP_AUTOMOC ON COMPILE_OPTIONS "-w")

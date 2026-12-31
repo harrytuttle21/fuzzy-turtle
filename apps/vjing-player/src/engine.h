@@ -4,6 +4,7 @@
 #include "beat.h"
 #include "player.h"
 #include "shape.h"
+#include "tempo_link.h"
 #include "title.h"
 
 #include <QImage>
@@ -47,8 +48,11 @@ public:
     // pour qu'une fenetre lente ne decale jamais les temps
     struct Followed { bool on = false, locked = false, placed = false; double bpm = 0; QString from; };
     void midiClock (const QString& device, int status, int position, double at);
-    void setFollow (bool on);
-    Followed followed() const;
+    enum Source { Own, Midi, Net };                                // Net : Ableton Link
+    void setSource (Source s);
+    void setFollow (bool on) { setSource (on ? Midi : Own); }
+    Followed followed() const;                                     // la source choisie
+    Followed heardClock() const;                                   // l'horloge MIDI, suivie ou non
     void setTitle (const std::optional<Title>& t, bool fresh = false);      // devant la forme ; fresh : son defilement repart du debut
     void setPanicPicture (const QImage& image);                    // vide = noir
     void setPattern (bool on) { pattern = on; }                    // la mire
@@ -98,7 +102,9 @@ private:
     beat::Clock clock;
     beat::Tap taps;
     beat::Follow follow;
-    bool following = false;
+    bool following = false, onNet = false;
+    std::unique_ptr<TempoLink> net = std::make_unique<TempoLink>();
+    std::optional<TempoLink::Reading> netNow;
     std::optional<Shape> shape;
     std::optional<Title> title;
     Title::Drawn words;                                            // le texte deja ecrit

@@ -99,7 +99,7 @@ MidiDialog::MidiDialog (VjWindow& window) : QDialog (&window), w (window)
 
     col->addWidget (title (tr ("Tempo")));
     clock = new QCheckBox (tr ("Follow the tempo of a device (MIDI Clock)"));
-    connect (clock, &QCheckBox::clicked, this, [this] (bool on) { w.setFollow (on); });
+    connect (clock, &QCheckBox::clicked, this, [this] (bool on) { w.setSource (on ? Engine::Midi : Engine::Own); });
     col->addWidget (clock);
     clockInfo = note (width);
     clockInfo->setMinimumHeight (34);
@@ -178,8 +178,8 @@ void MidiDialog::listDevices()
 }
 void MidiDialog::showClock()                          // meme sans le suivre : de quoi verifier que l'horloge arrive
 {
-    clock->setChecked (w.isFollowing());
-    const auto f = w.engine.followed();
+    clock->setChecked (w.isFollowing() && ! w.onLink());
+    const auto f = w.engine.heardClock();
     const QString who = midi::Map::isPulses (f.from) ? "DAW Pulses" : f.from;
     const QString t = f.locked ? tr ("Clock received from %1: %2 BPM").arg (who).arg (f.bpm, 0, 'f', 1) : tr ("No clock received. In DAW Pulses: Settings, MIDI, Clock “Send”. Then check “Fuzzy” at the top of this window.");
     if (clockInfo->text() != t) clockInfo->setText (t);

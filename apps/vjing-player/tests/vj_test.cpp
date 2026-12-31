@@ -1,5 +1,6 @@
 // Fuzzy VJing Player — VJ1 : les videos image par image, la vraie image de sortie, la fenetre. Sans toucher aux vrais reglages. Licence : GPLv3.
 #include "camera_linux.h"
+#include "endurance.h"
 #include "midi_dialog.h"
 #include "optimize.h"
 #include "output_dialog.h"
@@ -13,7 +14,10 @@
 
 #include <QAbstractItemView>
 #include <QActionGroup>
+#include <ableton/Link.hpp>
 #include <QApplication>
+#include <QMessageBox>
+#include <QMenu>
 #include <QLineEdit>
 #include <QBuffer>
 #include <QButtonGroup>
@@ -159,6 +163,26 @@ int main (int argc, char** argv)
     const QString shots = qEnvironmentVariable ("FUZZY_SHOTS", tmp.path());
     qputenv ("FUZZY_THEME_FILE", (tmp.path() + "/shared/theme.json").toUtf8());                 // jamais le vrai fichier du Hub
     const QSize hd (1920, 1080);
+
+    // FUZZY_LONG=20 : a la place des tests, l'appli joue toute seule 20 minutes, cinq fois plus vite que l'essai de 2 heures, et montre son resume
+    if (const int minutes = qEnvironmentVariableIntValue ("FUZZY_LONG"); minutes > 0)
+    {
+        VjWindow w;
+        w.show();
+        for (const char* n : { "ramp_h264.mp4", "ramp_hevc.mp4", "ramp_prores.mov", "ramp_hap.mov", "corner.mp4", "corner_turned.mp4", "still.png" }) w.openFiles ({ clip (n) });
+        w.newShape();
+        w.bank.addBank();
+        w.bank.copyTo (0, 1);
+        w.bank.copyTo (2, 1);
+        w.newTitle();
+        wait (3000);
+        w.startTest (true);
+        for (int s = 0; s < minutes * 40; ++s) { w.playAlone(); wait (1500); }
+        std::printf ("%s\n", qPrintable (w.endurance.finish()));
+        QFile table (w.endurance.path);
+        if (table.open (QIODevice::ReadOnly)) std::printf ("%s\n", table.readAll().constData());
+        return 0;
+    }
 
     section ("1. Lire les videos");
     for (const char* n : { "ramp_h264.mp4", "ramp_hevc.mp4", "ramp_prores.mov", "ramp_hap.mov" })
@@ -2917,6 +2941,130 @@ int main (int argc, char** argv)
         until ([&] { return opened == 0; }, 4000);
         w.cameras.lookNow();
         camera::system() = real;
+        w.openProject (shows + "/Moved.fuzzy");
+        calm();
+    }
+
+    section ("10 quinquies e. Ableton Link, et l'essai de 2 heures");
+    {
+        w.newProject();
+        w.openFiles ({ clip ("ramp_h264.mp4"), clip ("corner.mp4"), tmp.path() + "/dark.png" });
+        calm();
+        w.tempo->setValue (90);
+        QSettings().remove ("clock/source");
+        w.setLive (true);
+        w.setSource (Engine::Net);
+        check (! w.isFollowing() && w.message->text().contains ("Leave Live"), "Link jamais choisi : bloque en mode Live (macOS peut poser une question)");
+        w.setLive (false);
+        w.setSource (Engine::Net);
+        until ([&] { return w.clockButton->text() == "No Link"; }, 2000);
+        check (w.isFollowing() && w.onLink() && w.clockButton->text() == "No Link" && w.tempo->value() == 90 && ! w.tempo->isReadOnly(), "Link choisi, personne d'autre : le tempo reste a lui");
+        wait (1500);                                             // nous sommes la d'abord : le tempo des autres ne doit pas changer
+        const auto set = [] (ableton::Link& l, double b) { auto s = l.captureAppSessionState(); s.setTempo (b, l.clock().micros()); l.commitAppSessionState (s); };
+        const auto tempoOf = [] (ableton::Link& l) { return l.captureAppSessionState().tempo(); };
+        auto live = std::make_unique<ableton::Link> (133);
+        live->enable (true);
+        until ([&] { return w.tempo->value() == 133; }, 8000);
+        check (w.tempo->value() == 133 && std::abs (tempoOf (*live) - 133) < 0.01 && w.clockButton->text() == "Link" && w.tempo->isReadOnly(), QString ("une autre appli arrive apres nous : on prend son tempo, elle garde le sien (%1, %2)").arg (w.tempo->value()).arg (tempoOf (*live)));
+        double far = 0;
+        for (int i = 0; i < 20; ++i)
+        {
+            wait (60);
+            const double d = w.engine.beats() - live->captureAppSessionState().beatAtTime (live->clock().micros(), 4);
+            far = std::max (far, std::abs (d - std::round (d)));
+        }
+        check (far < 0.02, QString ("   les temps tombent ensemble (%1 temps d'ecart au plus)").arg (far, 0, 'f', 4));
+        set (*live, 87.5);
+        until ([&] { return w.tempo->value() == 87.5; }, 3000);
+        w.tapTempo();
+        w.tapTempo();
+        w.tapTempo();
+        w.tapTempo();
+        wait (300);
+        check (w.tempo->value() == 87.5 && std::abs (tempoOf (*live) - 87.5) < 0.01, "   il change : on suit ; Tap ne change rien, ni ici ni chez les autres");
+        set (*live, 400);
+        wait (1500);
+        check (w.tempo->value() == 300, "   400 BPM : on s'arrete a 300");
+        set (*live, 100);
+        until ([&] { return w.tempo->value() == 100; }, 3000);
+        const QJsonObject kept = w.state();
+        check (kept["tempo"].toDouble() == 90, "   le tempo du projet n'est pas touche");
+        live = nullptr;
+        until ([&] { return w.clockButton->text() == "No Link"; }, 12000);
+        check (w.tempo->value() == 100 && ! w.tempo->isReadOnly() && w.message->text().contains ("stays the same"), "elle s'en va : le tempo reste (" + w.message->text() + ")");
+        wait (1500);
+        live = std::make_unique<ableton::Link> (141);
+        live->enable (true);
+        until ([&] { return w.tempo->value() == 141; }, 8000);
+        check (w.tempo->value() == 141 && std::abs (tempoOf (*live) - 141) < 0.01, "elle revient avec un autre tempo : c'est encore le sien qui compte");
+        w.setSource (Engine::Midi);
+        until ([&] { return w.clockButton->text() == "No clock"; }, 2000);
+        until ([&] { return live->numPeers() == 0; }, 4000);
+        check (w.clockButton->text() == "No clock" && ! w.onLink() && live->numPeers() == 0, "MIDI Clock choisi : Link est quitte");
+        if (w.midiDialog) w.midiDialog->close();
+        w.setSource (Engine::Net);
+        until ([&] { return w.clockButton->text() == "Link"; }, 8000);
+        w.setFollow (false);
+        until ([&] { return live->numPeers() == 0; }, 4000);
+        check (w.clockButton->text() == "Clock" || w.clockButton->text() == "Link", "   eteint : plus rien sur le reseau");
+        check (live->numPeers() == 0 && w.tempo->value() == 141 && w.state()["tempo"].toDouble() == 141, "   et le tempo reste, celui du projet maintenant");
+        live = nullptr;
+        QSettings().remove ("clock/source");
+        w.setFollow (false);
+
+        // Le journal : 2 heures inventees
+        const auto run = [&] (std::function<void (Endurance&, int)> each, int length = Endurance::kLength)
+        {
+            Endurance e;
+            e.start ("conditions");
+            for (int s = 0; s < length; ++s) each (e, s);
+            const QString path = e.path, t = e.finish();
+            wait (1100);                                         // un nom de fichier par seconde
+            return std::pair { t, path };
+        };
+        const auto good = run ([] (Endurance& e, int s) { e.second (60, 60, 20, 420 + (s < 200 ? s / 10 : 20), 0, true, false); });
+        QFile table (good.second);
+        check (table.open (QIODevice::ReadOnly), "   le tableau se lit");
+        const auto lines = table.readAll().trimmed().split ('\n');
+        check (good.first.startsWith ("Result: OK") && lines.size() == 1 + Endurance::kLength / Endurance::kStep && lines.back().startsWith ("2:00:00,60.0,60.0,,20,440,0,on"), "2 heures parfaites : « OK », une ligne toutes les 10 secondes (" + QString::fromUtf8 (lines.back()) + ")");
+        check (QFile::exists (good.second.chopped (4) + ".txt"), "   le resume est a cote");
+        const auto leak = run ([] (Endurance& e, int s) { e.second (60, 60, 20, 420 + s * 0.05, 1, true, false); }).first;
+        const auto slow = run ([] (Endurance& e, int s) { e.second (s % 20 == 7 ? 31 : 60, 60, 20, 420, 2, s > 3600, s == 9); if (s % 500 == 3) e.note ("A \"bad\" thing, twice"); }).first;
+        const auto cut = run ([] (Endurance& e, int) { e.second (60, 60, 20, 420, -1, true, false); }, 60).first;
+        const auto tiny = run ([] (Endurance& e, int) { e.second (60, 60, 20, 420, -1, true, false); }, 2).first;
+        check (leak.contains ("memory keeps growing") && ! leak.contains ("slowed"), "   une fuite de memoire est vue");
+        check (slow.contains ("slowed down") && slow.contains ("got hot") && slow.contains ("problems were reported") && slow.contains ("off for 1:00") && slow.contains ("31 in the slowest") && slow.contains ("94.9%") && slow.contains ("and 3 more"), "   images en retard, chaleur, problemes : tout est dit");
+        check (cut.contains ("stopped before the end") && tiny.contains ("too short"), "   arrete avant la fin : c'est dit aussi");
+        std::printf ("%s\n", qPrintable (slow));
+
+        // Dans la fenetre
+        w.newShape();
+        w.press (0);
+        QString question;
+        int answerIs = 2;
+        const auto choose = w.choose;
+        w.choose = [&] (const QString& t, const QStringList&) { question = t; return answerIs; };
+        w.testOrStop();
+        check (! w.endurance.isRunning() && question.contains ("2 hours"), "Cancel : rien ne demarre");
+        answerIs = 0;
+        w.testOrStop();
+        std::set<QString> seen;
+        for (int i = 0; i < 14; ++i) { w.playAlone(); wait (250); seen.insert (w.nameA->text() + w.nameB->text()); }
+        const bool never = ! w.strobe->isChecked();
+        until ([&] { return w.fps->text().contains ("test 0:0"); }, 4000);
+        check (w.endurance.isRunning() && seen.size() > 2 && never && w.fps->text().contains ("test 0:0"), QString ("Play by itself : les clips changent (%1 images differentes), sans strobe ; la duree se voit (%2)").arg (seen.size()).arg (w.fps->text().simplified()));
+        w.grab().save (shots + "/vj5c.png");
+        w.say ("Something bad", true);
+        wait (6500);
+        w.testOrStop();
+        auto* box = w.findChild<QMessageBox*> ("testResult");
+        check (! w.endurance.isRunning() && box && box->text().contains ("Something bad") && ! w.isOn ("A.vhs.on") && w.topSlot() == -1, "arrete a la main : le resume s'affiche, tout est remis en place");
+        if (box) { box->show(); wait (100); box->grab().save (shots + "/vj5c_result.png"); box->close(); }
+        wait (100);
+        w.choose = choose;
+        w.newProject();
+        w.testOrStop();
+        check (! w.endurance.isRunning() && w.message->text().contains ("Add clips"), "sans clip : c'est dit");
         w.openProject (shows + "/Moved.fuzzy");
         calm();
     }

@@ -3,6 +3,7 @@
 #include "../../daw-pulses/src/system_stats.h"
 #include "bank.h"
 #include "cameras.h"
+#include "endurance.h"
 #include "engine.h"
 #include "maschine.h"
 #include "midi.h"
@@ -11,7 +12,9 @@
 #include <QJsonObject>
 #include <QElapsedTimer>
 #include <QMainWindow>
+#include <QProcess>
 #include <functional>
+#include <random>
 #include <fuzzy/look.h>
 
 class LearnOverlay;
@@ -92,6 +95,15 @@ public:
     void tapTempo();
     void setFollow (bool on);                         // le tempo recu par MIDI (MIDI Clock)
     bool isFollowing() const;
+    void setSource (Engine::Source s);                // rien, MIDI Clock ou Ableton Link ; le bouton Clock garde le dernier choisi
+    bool onLink() const;
+    // L'essai de 2 heures (vj_endurance.cpp)
+    void testOrStop();
+    void startTest (bool alone);
+    void endTest();
+    void showTest();
+    void playAlone();
+    Endurance endurance;
     void setTheme (fuzzy::theme::Choice c);
     QActionGroup* themeActions = nullptr;
     // Le mode Live (vj_live.cpp) : cache les reglages, agrandit ce qui se joue, bloque ce qui ne se rattrape pas sur scene
@@ -208,6 +220,16 @@ private:
     QString topName[2];
     camera::Device playingCamera[2];                  // celle de chaque couche ; vide si c'est un clip
     void buildCameras();
+    void buildTest (QMenu* m);
+    void testSecond (double f, bool late);
+    QAction* testAction = nullptr;
+    QTimer *selfPlay = nullptr, *glide = nullptr;
+    QProcess testAwake;                               // le Mac ne s'endort pas pendant l'essai
+    QString lastTest;
+    int testBank = 0, testStep = 0, glideTo = 0;
+    std::mt19937 dice { std::random_device {}() };
+    QMenu* sourceMenu = nullptr;
+    QActionGroup* sources = nullptr;
     void fillCameras (QMenu* m, int slot);            // celles qui sont branchees
     void keepCameras();
     bool cameraAllowed (std::function<void()> then);  // faux : pas encore ; « then » si la reponse est oui
