@@ -38,7 +38,14 @@ public:
     void setTempo (double bpm);
     std::optional<double> tap();                                   // un temps tombe maintenant ; rend le tempo des le troisieme coup
     void setStrobe (bool on, int every) { strobeEvery = every; strobe = on; }      // un flash tous les « every » temps, sur toute la sortie
+    double beats() const { const std::lock_guard g (lock); return clock.beats (beat::now()); }      // ou on en est, en temps
     double pulse() const { return pulseNow; }                      // 1 sur le temps, puis redescend
+    // Le tempo recu (MIDI Clock). Mesure tout le temps, suivi seulement si on le demande. midiClock : de n'importe quel fil,
+    // pour qu'une fenetre lente ne decale jamais les temps
+    struct Followed { bool on = false, locked = false, placed = false; double bpm = 0; QString from; };
+    void midiClock (const QString& device, int status, int position, double at);
+    void setFollow (bool on);
+    Followed followed() const;
     void setPanicPicture (const QImage& image);                    // vide = noir
     void setPattern (bool on) { pattern = on; }                    // la mire
     void setPower (Power p) { power = p; }
@@ -86,6 +93,10 @@ private:
     EffectState effects[2][kEffects];
     beat::Clock clock;
     beat::Tap taps;
+    beat::Follow follow;
+    bool following = false;
+    QString clockFrom;
+    int songPosition = -1;                                         // donnee par l'appareil avant de reprendre, en coups
     QImage picture;
     int pictureNumber = 0;
     std::unique_ptr<QOffscreenSurface> fallback;

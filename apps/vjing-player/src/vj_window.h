@@ -71,6 +71,11 @@ public:
     void writeSession();
     void chooseVideo (int slot);                      // un fichier pour cette place, meme prise
     void tapTempo();
+    void setFollow (bool on);                         // le tempo recu par MIDI (MIDI Clock)
+    bool isFollowing() const;
+    // Le mode Live (vj_live.cpp) : cache les reglages, agrandit ce qui se joue, bloque ce qui ne se rattrape pas sur scene
+    void setLive (bool on);
+    bool isLive() const;
     void setStrobe (bool on);
     void showEffectsOf (int layer);                   // les reglages de A ou de B a droite
     void effectsOff (int layer);
@@ -109,7 +114,7 @@ public:
     Preview *viewA = nullptr, *viewB = nullptr, *viewOut = nullptr;
     Pads* pads = nullptr;
     QSlider *fader = nullptr, *speed = nullptr;
-    QPushButton *panic = nullptr, *outButton = nullptr, *loop = nullptr, *once = nullptr, *reverse = nullptr, *jobCancel = nullptr, *tap = nullptr, *strobe = nullptr, *allOff = nullptr, *cutA = nullptr, *cutB = nullptr;
+    QPushButton *panic = nullptr, *outButton = nullptr, *loop = nullptr, *once = nullptr, *reverse = nullptr, *jobCancel = nullptr, *tap = nullptr, *strobe = nullptr, *allOff = nullptr, *cutA = nullptr, *cutB = nullptr, *clockButton = nullptr, *live = nullptr;
     QButtonGroup *targets = nullptr, *fxLayer = nullptr;
     QDoubleSpinBox* tempo = nullptr;
     QTabBar* tabs = nullptr;
@@ -155,6 +160,18 @@ private:
     void remember (const QString& f);
     void fillRecent (QMenu* m);
     void showStrobe();
+    void showClock();
+    double ownTempo = 120;                            // celui du projet : une horloge recue ne le modifie pas
+    int clockShown = -1;                              // 0 eteint, 1 attend, 2 suit
+    QString clockFrom;
+    bool locked();                                    // en mode Live : le dit, et rend vrai
+    void buildLive();
+    bool holdDone = false;                            // la sortie vient d'etre eteinte par un appui long : ce clic ne compte plus
+    QTimer* hold = nullptr;
+    QList<QWidget*> settings;                         // cache en mode Live
+    QList<QAction*> risky;                            // bloque en mode Live
+    QWidget *topBar = nullptr, *clipCard = nullptr;
+    QVBoxLayout* parts = nullptr;                     // apercus, crossfader, clips
     void sendEffect (int e);
     void slotMenu (int slot, QPoint at);
     int selected = -1, lastShown = 0, silent = 0;
@@ -171,7 +188,7 @@ private:
     bool learning = false;
     QString pickedId;
     int nextFrom = -1;
-    QAction* learnAction = nullptr;
+    QAction *learnAction = nullptr, *liveAction = nullptr;
     void buildMidi (QVBoxLayout* page);
     void showLearning();
     void placeOverlay();

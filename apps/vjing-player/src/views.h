@@ -32,6 +32,7 @@ public:
     void setKeys (const QString& k) { keys = k; update(); }        // 16 lettres, dans l'ordre des emplacements
     void setPlaying (int a, int b);
     void setSelected (int i) { selected = i; update(); }
+    void setLive (bool on) { live = on; setAcceptDrops (! on); update(); }         // plus grand, et rien ne se deplace
     int playing[2] { -1, -1 };
     int selected = -1;
 signals:
@@ -52,6 +53,7 @@ protected:
 private:
     Bank& bank;
     QString keys;
+    bool live = false;
     int over = -1, grabbed = -1;
     QPoint pressedAt;
 };

@@ -32,7 +32,7 @@ using Clock = std::chrono::steady_clock;
 using video::Frame;
 using video::FramePtr;
 
-static double seconds() { return std::chrono::duration<double> (Clock::now().time_since_epoch()).count(); }
+static double seconds() { return beat::now(); }
 
 static const QSize kPreview (640, 360);
 
@@ -443,10 +443,43 @@ std::optional<double> Engine::tap()
 {
     const double now = seconds();
     const std::lock_guard g (lock);
+    if (following && follow.locked (now))                           // le tempo vient d'ailleurs : ce coup place seulement le temps
+    {
+        follow.place (std::round (follow.beats (now)), now, true);
+        return {};
+    }
     const auto bpm = taps.hit (now);
     if (bpm) clock.setBpm (*bpm, now);
     clock.align (now);
     return bpm;
+}
+void Engine::midiClock (const QString& device, int status, int position, double at)
+{
+    const std::lock_guard g (lock);
+    if (clockFrom != device)                                        // deux appareils : le premier, tant qu'il parle
+    {
+        if (at - follow.heard() < 1) return;
+        follow.clear();
+        clockFrom = device;
+        songPosition = -1;
+    }
+    if (status == 0xF8) follow.tick (at);
+    else if (status == 0xF2) songPosition = position * 6;           // en doubles croches
+    else if (status == 0xFA || status == 0xFB)
+    {
+        const int from = status == 0xFA ? 0 : songPosition;
+        songPosition = -1;
+        if (from < 0) return;                                       // reprend ou il en etait : on n'a pas cesse de compter
+        follow.start (from);
+        if (following) clock.sync (clock.bpm(), double (from) / beat::Follow::kPerBeat, at);
+    }
+}
+void Engine::setFollow (bool on) { const std::lock_guard g (lock); following = on; }
+Engine::Followed Engine::followed() const
+{
+    const std::lock_guard g (lock);
+    const bool locked = follow.locked (seconds());
+    return { following, locked, follow.isSure(), locked ? follow.bpm() : 0, clockFrom };
 }
 bool Engine::hasClip (int l) const { const std::lock_guard g (lock); return layer[l] != nullptr; }
 void Engine::setPanicPicture (const QImage& image)
@@ -500,6 +533,11 @@ void Engine::run()
             const std::lock_guard g (lock);
             for (int i = 0; i < 2; ++i) playing[i] = layer[i];
             const double at = seconds();
+            if (following && follow.locked (at))
+            {
+                if (! follow.isPlaced()) follow.place (clock.beats (at), at, false);       // pas de Start recu : le temps reste ou il etait
+                clock.sync (follow.bpm(), follow.beats (at), at);
+            }
             clock.step (at, strobeEvery);
             const double beat = clock.pulse (at);
             pulseNow = beat;

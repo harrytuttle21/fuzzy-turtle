@@ -56,7 +56,8 @@ void Pads::paintEvent (QPaintEvent* e)
     QPainter p (this);
     p.setRenderHints (QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
     QFont f = font();
-    f.setPixelSize (13);
+    f.setPixelSize (live ? 16 : 13);
+    const int low = live ? 30 : 24, tag = live ? 26 : 20;     // la bande du nom, les reperes
     QFont bold = f;
     bold.setWeight (QFont::Bold);
     QFont tiny = bold;
@@ -72,10 +73,10 @@ void Pads::paintEvent (QPaintEvent* e)
         p.save();
         p.setClipPath (round);
         p.fillRect (r, over == i ? T::buttonOver : QColor (32, 32, 39));
-        const QRect strip (r.left(), r.bottom() - 23, r.width(), 24);
+        const QRect strip (r.left(), r.bottom() - low + 1, r.width(), low);
         if (! s.picture.isNull())
         {
-            const QRect room = r.adjusted (0, 0, 0, -23);
+            const QRect room = r.adjusted (0, 0, 0, 1 - low);
             const QSize z = s.picture.size().scaled (room.size(), Qt::KeepAspectRatioByExpanding);
             p.setClipRect (room, Qt::IntersectClip);
             p.setOpacity (wrong ? 0.35 : 1);
@@ -87,7 +88,7 @@ void Pads::paintEvent (QPaintEvent* e)
         p.setFont (f);
         p.setPen (s.state == Slot::Empty ? T::dim : T::text);
         const bool direct = s.fast || (s.clip && s.clip->reversible());
-        const QString text = s.state == Slot::Empty ? tr ("Drop a video") : s.name;
+        const QString text = s.state != Slot::Empty ? s.name : live ? QString() : tr ("Drop a video");
         p.drawText (strip.adjusted (9, 0, -9, -1), Qt::AlignVCenter | Qt::AlignLeft, p.fontMetrics().elidedText (text, Qt::ElideRight, strip.width() - 18 - (direct ? 34 : 0)));
         if (direct)                                   // une copie optimisee ; REV : a l'envers
         {
@@ -99,13 +100,13 @@ void Pads::paintEvent (QPaintEvent* e)
         {
             p.setFont (bold);
             p.setPen (wrong ? vj::panicLine : T::soft);
-            p.drawText (r.adjusted (36, 4, -8, -24), Qt::AlignCenter, s.state == Slot::Missing ? tr ("Missing") : s.state == Slot::Bad ? tr ("Unreadable") : tr ("Loading…"));
+            p.drawText (r.adjusted (36, 4, -8, -low), Qt::AlignCenter, s.state == Slot::Missing ? tr ("Missing") : s.state == Slot::Bad ? tr ("Unreadable") : tr ("Loading…"));
         }
         const auto badge = [&] (const QString& t, const QColor& back, const QColor& ink, bool right)
         {
             p.setFont (bold);
             const int w = p.fontMetrics().horizontalAdvance (t) + 14;
-            const QRect z (right ? r.right() - 6 - w : r.left() + 7, r.top() + 7, w, 20);
+            const QRect z (right ? r.right() - 6 - w : r.left() + 7, r.top() + 7, w, tag);
             p.setPen (Qt::NoPen);
             p.setBrush (back);
             p.drawRoundedRect (z, 4, 4);
@@ -129,7 +130,7 @@ void Pads::mousePressEvent (QMouseEvent* e)
 void Pads::mouseMoveEvent (QMouseEvent* e)
 {
     // Loin et bouton tenu : on deplace le clip. Le seuil est large pour ne pas gener un clic rapide sur scene
-    if (grabbed < 0 || ! (e->buttons() & Qt::LeftButton) || bank.at (grabbed).state == Slot::Empty) return;
+    if (live || grabbed < 0 || ! (e->buttons() & Qt::LeftButton) || bank.at (grabbed).state == Slot::Empty) return;
     if ((e->position().toPoint() - pressedAt).manhattanLength() < 40) return;
     auto* data = new QMimeData;
     data->setData (kMove, QByteArray::number (grabbed));

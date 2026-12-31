@@ -3,6 +3,7 @@
 #include "output.h"
 
 #include <QDialog>
+#include <functional>
 
 class QButtonGroup;
 class QCheckBox;
@@ -20,6 +21,9 @@ public:
     QPushButton *black = nullptr, *picture = nullptr, *pattern = nullptr;
     QCheckBox *hideMouse = nullptr, *comeBack = nullptr;
     void setPicture (const QString& path);            // vide = noir
+    // L'image de Panic : une copie dans le dossier de l'appli, pour qu'elle soit la meme si la cle USB ou l'original n'y est plus
+    static QImage panicPicture (bool& lost);          // lost : choisie, mais introuvable
+    std::function<void (const QString&)> warn;        // un message dans la fenetre principale
 signals:
     void powerChosen (int p);
 protected:
@@ -30,5 +34,5 @@ private:
     Output& output;
     Engine& engine;
     QVBoxLayout* screenRows = nullptr;
-    QLabel *help = nullptr, *none = nullptr;
+    QLabel *help = nullptr, *none = nullptr, *small = nullptr;
 };

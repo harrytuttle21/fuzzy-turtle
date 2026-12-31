@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QStringList>
 #include <condition_variable>
+#include <functional>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -37,6 +38,8 @@ public:
     QStringList present() const;                      // les appareils branches
     QStringList listened() const { return chosen; }   // les coches, branches ou non
     void setListened (const QStringList& names);
+    // L'horloge (F8, Start, Continue, Stop, place dans le morceau) : tout droit, dans le fil du MIDI. A donner avant start()
+    std::function<void (const QString& device, int status, int position)> onClock;
 signals:
     void received (const midi::Message& m);           // toujours dans le fil de l'interface
     void devicesChanged();

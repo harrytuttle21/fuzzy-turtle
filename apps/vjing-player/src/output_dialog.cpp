@@ -3,11 +3,16 @@
 
 #include <QButtonGroup>
 #include <QCheckBox>
+#include <QDir>
+#include <QFile>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QImageReader>
 #include <QLabel>
+#include <QPainter>
 #include <QPushButton>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QVBoxLayout>
 #include <fuzzy/theme.h>
 
@@ -26,6 +31,20 @@ static QLabel* note (int width)
     l->setFixedWidth (width);
     l->setStyleSheet (QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)));
     return l;
+}
+
+static QString copyOfPicture() { return QStandardPaths::writableLocation (QStandardPaths::AppDataLocation) + "/panic.png"; }
+static QImage readPicture (const QString& path)       // une photo de telephone est remise debout ; jamais plus grande que la sortie
+{
+    QImageReader r (path);
+    r.setAutoTransform (true);
+    const QImage i = r.read();
+    return i.width() > 1920 || i.height() > 1080 ? i.scaled (1920, 1080, Qt::KeepAspectRatio, Qt::SmoothTransformation) : i;
+}
+static void keepPicture (const QImage& i)
+{
+    QDir().mkpath (QFileInfo (copyOfPicture()).absolutePath());
+    if (! i.save (copyOfPicture())) QFile::remove (copyOfPicture());         // disque plein : l'original servira
 }
 
 OutputDialog::OutputDialog (Output& o, Engine& e, QWidget* parent) : QDialog (parent), output (o), engine (e)
@@ -91,8 +110,25 @@ OutputDialog::OutputDialog (Output& o, Engine& e, QWidget* parent) : QDialog (pa
     auto* which = new QButtonGroup (this);
     for (auto* b : { black, picture }) { b->setCheckable (true); b->setAutoDefault (false); which->addButton (b); two->addWidget (b, 1); }
     col->addLayout (two);
+    small = new QLabel;                               // ce que le public verra
+    small->setFixedSize (71, 40);
+    small->setAlignment (Qt::AlignCenter);
+    small->setAccessibleName (tr ("What Panic shows"));
+    two->addWidget (small);
     const auto showPicture = [this]
     {
+        bool lost = false;
+        const QImage i = panicPicture (lost);
+        QPixmap room (small->size() * small->devicePixelRatioF());
+        room.fill (Qt::black);
+        if (! i.isNull())
+        {
+            QPainter p (&room);
+            const QImage fit = i.scaled (room.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+            p.drawImage ((room.width() - fit.width()) / 2, (room.height() - fit.height()) / 2, fit);
+        }
+        room.setDevicePixelRatio (small->devicePixelRatioF());
+        small->setPixmap (room);
         const QString path = QSettings().value ("output/panicPicture").toString();
         picture->setText (path.isEmpty() ? tr ("A picture…") : picture->fontMetrics().elidedText (QFileInfo (path).fileName(), Qt::ElideMiddle, 220));
         (path.isEmpty() ? black : picture)->setChecked (true);
@@ -101,7 +137,8 @@ OutputDialog::OutputDialog (Output& o, Engine& e, QWidget* parent) : QDialog (pa
     connect (black, &QPushButton::clicked, this, [this, showPicture] { setPicture ({}); showPicture(); });
     connect (picture, &QPushButton::clicked, this, [this, showPicture]
     {
-        const QString f = QFileDialog::getOpenFileName (this, tr ("Picture shown by Panic"), {}, tr ("Pictures (*.png *.jpg *.jpeg)"));
+        const QString last = QFileInfo (QSettings().value ("output/panicPicture").toString()).absolutePath();
+        const QString f = QFileDialog::getOpenFileName (this, tr ("Picture shown by Panic"), last, tr ("Pictures (*.png *.jpg *.jpeg)"));
         if (! f.isEmpty()) setPicture (f);
         showPicture();
     });
@@ -161,9 +198,27 @@ void OutputDialog::listScreens()
 }
 void OutputDialog::setPicture (const QString& path)
 {
-    const QImage i = path.isEmpty() ? QImage() : QImage (path);
-    QSettings().setValue ("output/panicPicture", i.isNull() ? QString() : path);
+    QImage i;
+    if (path.isEmpty()) QFile::remove (copyOfPicture());
+    else if (i = readPicture (path); i.isNull())      // illisible : on garde celle d'avant
+    {
+        if (warn) warn (tr ("“%1” cannot be read: Panic did not change").arg (QFileInfo (path).fileName()));
+        return;
+    }
+    else keepPicture (i);
+    QSettings().setValue ("output/panicPicture", path);
     engine.setPanicPicture (i);
+}
+QImage OutputDialog::panicPicture (bool& lost)
+{
+    lost = false;
+    const QString path = QSettings().value ("output/panicPicture").toString();
+    if (path.isEmpty()) return {};
+    if (const QImage kept (copyOfPicture()); ! kept.isNull()) return kept;
+    const QImage i = readPicture (path);              // choisie avec une version d'avant la 0.7 : pas encore copiee
+    if (! i.isNull()) keepPicture (i);
+    lost = i.isNull();
+    return i;
 }
 void OutputDialog::done (int r)
 {

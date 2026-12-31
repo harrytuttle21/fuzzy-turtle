@@ -402,6 +402,119 @@ int main (int argc, char** argv)
     }
     QFile::remove (project::sessionFile());
 
+    section ("2 bis b. L'horloge MIDI recue");
+    {
+        // L'horloge de DAW Pulses (prototypes/pad-sound/midi_bridge.h, run) : un fil qui se reveille toutes les 0,5 ms, rattrape
+        // un petit retard par un paquet, et abandonne ce qui depasse 4 coups. Ici en temps simule, avec des reveils en retard
+        struct Sender
+        {
+            double t = 0, nextTick = 0, bpm = 120;
+            std::mt19937 dice { 5 };
+            double jitter = 0.0015;
+            void until (double end, const std::function<void (double)>& tick)
+            {
+                while (t < end)
+                {
+                    t += 0.0005 + std::uniform_real_distribution<double> (0, jitter) (dice);
+                    const double interval = 60 / (bpm * 24);
+                    if (t < nextTick) continue;
+                    tick (t);
+                    nextTick += interval;
+                    if (t - nextTick > interval * 4) nextTick = t + interval;
+                }
+            }
+        };
+        double worstTempo = 0, worstBeat = 0;
+        bool locked = true;
+        for (const double bpm : { 60.0, 87.0, 120.0, 128.0, 140.5, 174.0, 240.0 })
+        {
+            Sender d;
+            d.bpm = bpm;
+            beat::Follow f;
+            f.start();
+            for (double end = 0.1; end < 20; end += 0.1)
+            {
+                d.until (end, [&] (double t) { f.tick (t); });
+                if (end < 2.5) continue;
+                locked = locked && f.locked (end);
+                worstTempo = std::max (worstTempo, std::abs (f.bpm() - bpm));
+                worstBeat = std::max (worstBeat, std::abs (f.beats (end) - end * bpm / 60) * 60 / bpm);
+            }
+        }
+        check (locked && worstTempo < 0.15 && worstBeat < 0.004, QString ("de 60 a 240 BPM : tempo a %1 pres, temps a %2 ms pres").arg (worstTempo, 0, 'f', 2).arg (worstBeat * 1000, 0, 'f', 1));
+
+        const auto change = [] (double from, double to)          // ce qu'il faut pour retrouver le temps apres un changement
+        {
+            Sender d;
+            beat::Follow f;
+            d.bpm = from;
+            f.start();
+            long long sent = 0;
+            const auto tick = [&] (double t) { f.tick (t); ++sent; };
+            d.until (5, tick);
+            d.bpm = to;
+            double good = 0;
+            for (double end = 5.05; end < 12; end += 0.05)
+            {
+                d.until (end, tick);
+                const double truth = (double (sent) - 1 + (end - (d.nextTick - 60 / (to * 24))) * to * 24 / 60) / 24;
+                if (! f.locked (end)) return 99.0;
+                if (std::abs (f.bpm() - to) > 0.5 || std::abs (f.beats (end) - truth) > 0.02) good = end;
+            }
+            return good - 5;
+        };
+        const double a = change (120, 122), b = change (120, 90), c = change (100, 174), d2 = change (174, 87);
+        check (std::max ({ a, b, c, d2 }) < 1.6, QString ("changement de tempo : suivi en %1, %2, %3, %4 s, sans jamais lacher").arg (a, 0, 'f', 2).arg (b, 0, 'f', 2).arg (c, 0, 'f', 2).arg (d2, 0, 'f', 2));
+        {
+            Sender d;
+            beat::Follow f;
+            f.start();
+            d.until (6, [&] (double t) { f.tick (t); });
+            const auto off = [&] (double at) { return std::abs (f.beats (at) - at * 2); };
+            d.t = 6.08;                                          // l'ordinateur s'arrete 80 ms : un paquet, rien de perdu
+            d.until (7, [&] (double t) { f.tick (t); });
+            const double burst = off (7);
+            d.t = 7.3;                                           // 300 ms : DAW Pulses abandonne une dizaine de coups
+            d.until (9, [&] (double t) { f.tick (t); });
+            check (burst < 0.01 && off (9) < 0.06 && std::abs (f.bpm() - 120) < 0.3, QString ("l'ordinateur s'arrete 80 puis 300 ms : le temps est encore bon (%1 et %2 temps d'ecart)").arg (burst, 0, 'f', 3).arg (off (9), 0, 'f', 3));
+            check (f.locked (9.3) && ! f.locked (9.7) && f.isSure(), "plus rien depuis une demi-seconde : l'horloge est perdue");
+            f.tick (12);
+            check (! f.locked (12) && ! f.isSure(), "   et si elle revient sans Start, on ne pretend pas savoir ou est le temps");
+            d.t = d.nextTick = 12;
+            f.place (10.4, 12.0, false);
+            d.until (14, [&] (double t) { f.tick (t); });
+            check (f.locked (14), "   mais le tempo est suivi de nouveau");
+            f.start (96);
+            check (std::abs (f.beats (14) - 4) < 0.05, "reprendre au milieu du morceau : la bonne mesure");
+        }
+        // Le public d'abord : horloge folle, Start et Tap au hasard, jamais plus de 3 departs dans une seconde
+        std::mt19937 dice (23);
+        const auto pick = [&dice] (double a, double b) { return std::uniform_real_distribution<double> (a, b) (dice); };
+        int worst = 0, all = 0;
+        for (int game = 0; game < 200; ++game)
+        {
+            beat::Clock k;
+            beat::Follow f;
+            double interval = 60 / (pick (30, 500) * 24), next = 0, last = -10;
+            std::vector<double> at;
+            for (double t = 0; t < 20; t += 1 / 60.0)
+            {
+                while (next < t) { if (pick (0, 1) > 0.02) f.tick (next); next += interval * pick (0.6, 1.4); }
+                if (pick (0, 1) < 0.01) interval = 60 / (pick (30, 500) * 24);
+                if (pick (0, 1) < 0.02) f.start (int (pick (0, 400)));
+                if (f.locked (t))
+                {
+                    if (pick (0, 1) < 0.02) f.place (std::round (f.beats (t)), t, true);
+                    k.sync (f.bpm(), f.beats (t), t);
+                }
+                k.step (t, 1);
+                if (k.started() != last) { last = k.started(); at.push_back (t); ++all; }
+            }
+            for (size_t i = 0; i < at.size(); ++i) { int n = 0; for (size_t j = i; j < at.size() && at[j] < at[i] + 1; ++j) ++n; worst = std::max (worst, n); }
+        }
+        check (worst <= 3 && all > 2000, QString ("horloge folle, Start et Tap au hasard : jamais plus de %1 flashs dans une seconde").arg (worst));
+    }
+
     section ("2 ter. La cadence");
     for (const int rate : { 30, 60 })
         for (const double late : { 0.0, 3.0, 8.0 })                  // ms de retard au reveil, plus ou moins la moitie ; 5 ms de dessin
@@ -1430,6 +1543,63 @@ int main (int argc, char** argv)
         w.midiDialog->channel->setCurrentIndex (0);
         w.midiDialog->accept();
         w.midiIn.setListened ({ "Test" });
+        // L'horloge : un fil a part l'envoie, comme DAW Pulses
+        {
+            std::atomic<bool> stop { false };
+            std::atomic<double> bpm { 140 };
+            const auto sender = [&] (const char* name) { return std::thread ([&, name] { double next = beat::now(); while (! stop) { std::this_thread::sleep_for (std::chrono::microseconds (500)); if (beat::now() < next) continue; w.midiIn.onClock (name, 0xF8, 0); next += 60 / (bpm * 24); } }); };
+            const double own = w.tempo->value();
+            const QByteArray projectBefore = QJsonDocument (w.state()).toJson();
+            w.midiIn.setListened ({});
+            w.clockButton->click();
+            check (w.isFollowing() && w.midiDialog->isVisible() && w.message->text().contains ("sends the clock") && w.clockButton->text() == "No clock", "Clock sans appareil coche : ouvre les reglages et le dit");
+            w.midiDialog->accept();
+            w.midiIn.setListened ({ "Test", "Fuzzy" });
+            auto thread = sender ("Fuzzy");
+            check (until ([&] { return w.tempo->value() == 140 && w.message->text().contains ("follows"); }) && w.tempo->isReadOnly() && w.clockButton->text() == "Clock" && w.message->text().contains ("follows DAW Pulses") && w.message->text().contains ("Tap once"), "l'horloge arrive : le tempo la suit (" + w.message->text() + ")");
+            check (QJsonDocument (w.state()).toJson() == projectBefore, "   sans modifier le projet");
+            w.midiIn.onClock ("Fuzzy", 0xFA, 0);
+            const double began = beat::now();
+            wait (30);
+            check (w.engine.followed().placed, "   Start place le temps");
+            double apart = 0;
+            for (int i = 0; i < 15; ++i) { wait (100); apart = std::max (apart, std::abs (w.engine.beats() - (beat::now() - began) * 140 / 60)); }
+            check (apart < 0.12, QString ("   les temps tombent avec les siens (%1 ms d'ecart au plus)").arg (apart * 60000 / 140, 0, 'f', 0));
+            w.midiSettings();
+            w.midiDialog->showClock();
+            check (w.midiDialog->clock->isChecked() && w.midiDialog->clockInfo->text().contains ("from DAW Pulses: 1"), "   les reglages le montrent : " + w.midiDialog->clockInfo->text());
+            wait (50);
+            w.midiDialog->grab().save (shots + "/vj5a_settings.png");
+            w.midiDialog->accept();
+            bool frozen = true;                                  // l'interface est bloquee (un menu ouvert) : les temps suivent quand meme
+            bpm = 100;
+            std::this_thread::sleep_for (std::chrono::milliseconds (1500));
+            frozen = std::abs (w.engine.followed().bpm - 100) < 0.5;
+            check (frozen && until ([&] { return w.tempo->value() == 100; }), "   le tempo change pendant que la fenetre est bloquee : l'image suit deja");
+            for (int i = 0; i < 4; ++i) { w.tapTempo(); wait (200); }
+            check (w.tempo->value() == 100, "   Tap ne change plus le tempo, il place le temps");
+            w.tempo->setFocus();
+            QTest::keyClick (w.tempo, Qt::Key_9);
+            check (w.tempo->value() == 100, "   on ne peut pas taper un autre tempo par-dessus");
+            w.midiIn.onClock ("Other", 0xF8, 0);
+            check (w.engine.followed().from == "Fuzzy", "   un second appareil ne s'en mele pas");
+            w.grab().save (shots + "/vj5a.png");
+            stop = true;
+            thread.join();
+            check (until ([&] { return w.clockButton->text() == "No clock" && w.message->text().contains ("no longer"); }, 2000) && w.tempo->value() == 100 && ! w.tempo->isReadOnly() && w.message->text().contains ("no longer"), "horloge perdue : le tempo reste, et c'est dit");
+            stop = false;
+            thread = sender ("Test");
+            check (until ([&] { return w.message->text().contains ("follows Test"); }), "   un autre appareil peut prendre la suite");
+            w.setFollow (false);
+            check (w.tempo->value() == 100 && ! w.tempo->isReadOnly() && w.state()["tempo"].toDouble() == 100, "Clock eteint : le tempo reste, et devient celui du projet");
+            wait (300);
+            w.tempo->setValue (own);
+            wait (300);
+            check (w.tempo->value() == own && ! w.engine.followed().on, "   et l'horloge qui continue ne change plus rien");
+            stop = true;
+            thread.join();
+            w.midiIn.setListened ({ "Test" });
+        }
         // Toutes les commandes existent vraiment, et rien ne casse
         std::mt19937 dice (11);
         QElapsedTimer t;
@@ -1513,9 +1683,10 @@ int main (int argc, char** argv)
         { const std::lock_guard g (fake::lock); fake::plugged = { mk3, plus }; fake::taken = { mk3 }; }
         w.connectMaschine (Maschine::Mk3);
         until ([&] { return w.maschine.state() == Maschine::Off; });
+        const bool refused = w.message->text().contains ("Another app");         // tout de suite : une video trop lourde pour ce test peut ecrire par-dessus
         fake::pad (1, true);
         wait (150);
-        check (w.message->text().contains ("Another app") && fake::opened == 0 && fake::writes == 0 && fake::images == 0 && w.pads->playing[0] == -1, "deja prise par DAW Pulses : refuse, sans toucher a ses lumieres ni jouer ses pads");
+        check (refused && fake::opened == 0 && fake::writes == 0 && fake::images == 0 && w.pads->playing[0] == -1, "deja prise par DAW Pulses : refuse, sans toucher a ses lumieres ni jouer ses pads");
         fake::toRead.clear();
         w.connectMaschine (Maschine::Plus);
         check (until (on) && fake::device.pid == plus && w.message->text().contains ("Maschine+ connected"), "l'autre modele, en meme temps : oui");
@@ -1678,6 +1849,126 @@ int main (int argc, char** argv)
         w.setStrobe (false);
         w.effectsOff (0);
         w.effectsOff (1);
+        w.newProject();
+        w.openProject (shows + "/Moved.fuzzy");
+        calm();
+    }
+
+    section ("10 quinquies. Le mode Live");
+    {
+        w.newProject();
+        w.openFiles ({ clip ("corner.mp4"), clip ("ramp_h264.mp4"), clip ("still.png") });
+        calm();
+        w.targets->button (VjWindow::ToA)->click();
+        w.press (0);
+        w.rows[Engine::Vhs].on->click();
+        w.resize (1080, 720);
+        settle();
+        const QSize before = w.size(), pad = w.pads->rectOf (0).size(), button = w.rows[0].on->size();
+        const QImage plain = w.grab().toImage();
+        const QJsonObject was = w.state();
+        QString error;
+        w.output.choose (Output::kWindow);
+        w.outputSettings();
+        w.live->click();
+        wait (100);
+        check (w.isLive() && w.size() == before && ! w.dialog->isVisible(), QString ("le mode Live : la fenetre garde sa taille (%1 x %2), les reglages se ferment").arg (w.width()).arg (w.height()));
+        check (! w.selName->isVisible() && w.fps->isVisible() && w.rows[0].on->height() >= 42 && w.rows[0].on->height() > button.height() && w.panic->height() >= 48 && w.tap->height() >= 48 && w.pads->rectOf (0).height() >= pad.height() - 12, QString ("   ce qui se joue est plus grand (effets %1 -> %2, cases %3 -> %4)").arg (button.height()).arg (w.rows[0].on->height()).arg (pad.height()).arg (w.pads->rectOf (0).height()));
+        bool inside = true;                                      // rien ne deborde, meme dans la plus petite fenetre
+        for (const QWidget* b : w.centralWidget()->findChildren<QPushButton*>()) if (b->isVisible()) inside &= w.rect().contains (QRect (b->mapTo (&w, QPoint()), b->size()));
+        check (inside, "   rien ne deborde a 1080 x 720");
+        w.grab().save (shots + "/vj5a_live_small.png");
+        check (w.state() == was && w.engine.hasClip (0) && w.rows[Engine::Vhs].on->isChecked(), "   les clips et les effets continuent");
+        asked = 0;
+        answer = true;
+        w.newProject();
+        w.openProject (one);
+        w.openFiles ({ clip ("square.png") });
+        w.chooseVideo (0);
+        w.removeSlot (0);
+        w.moveSlot (0, 1);
+        w.renameBank (0);
+        w.removeBank (0);
+        w.outputSettings();
+        w.midiSettings();
+        w.setLearning (true);
+        w.saveWithVideos();
+        w.optimizeBank();
+        w.cleanCopies();
+        w.select (1);
+        w.setReverse (true);
+        check (w.state() == was && asked == 0 && ! w.dialog->isVisible() && ! w.midiDialog->isVisible() && ! w.isLearning() && ! w.isOptimizing() && w.message->text().contains ("Live mode"), "   ni projet, ni place, ni banque, ni reglage ne bouge ; aucune fenetre ne s'ouvre");
+        check (! w.pads->acceptDrops(), "   une video deposee est refusee");
+        w.press (1);
+        w.setFade (0);
+        w.setPanic (true);
+        w.setPanic (false);
+        check (w.pads->playing[0] == 1, "   jouer, Panic, tout le reste marche");
+        // La sortie : un clic l'allume, il faut tenir une seconde pour l'eteindre
+        w.outButton->click();
+        settle();
+        check (w.output.isOpen(), "   un clic allume la sortie");
+        w.outButton->click();
+        w.toggleOutput();
+        check (w.output.isOpen() && w.outButton->isChecked() && w.message->text().contains ("hold"), "   un clic, ou le raccourci, ne l'eteint pas : " + w.message->text());
+        QTest::mousePress (w.outButton, Qt::LeftButton);
+        wait (500);
+        QTest::mouseRelease (w.outButton, Qt::LeftButton);
+        wait (800);
+        check (w.output.isOpen(), "   une demi-seconde non plus");
+        QTest::mousePress (w.outButton, Qt::LeftButton);
+        wait (1200);
+        const bool off = ! w.output.isOpen();
+        QTest::mouseRelease (w.outButton, Qt::LeftButton);
+        check (off && ! w.output.isOpen() && ! w.outButton->isChecked(), "   tenu une seconde : eteinte, et relacher ne la rallume pas");
+        w.outButton->click();
+        check (w.output.isOpen(), "   un clic la rallume aussitot");
+        answer = false;
+        w.close();
+        check (w.isVisible() && asked == 1, "   quitter demande toujours");
+        answer = true;
+        w.resize (1440, 860);
+        wait (100);
+        const int inLive = w.pads->rectOf (0).height();
+        w.setLive (false);
+        wait (100);
+        check (inLive > w.pads->rectOf (0).height() + 10, QString ("   sur un ecran de portable, les clips sont plus grands (%1 -> %2)").arg (w.pads->rectOf (0).height()).arg (inLive));
+        w.setLive (true);
+        wait (100);
+        w.grab().save (shots + "/vj5a_live.png");
+        w.resize (before);
+        w.live->click();
+        w.toggleOutput();
+        w.engine.setPanic (false);
+        wait (200);
+        check (! w.isLive() && ! w.output.isOpen() && w.size() == before && w.selName->isVisible() && w.rows[0].on->size() == button && w.pads->rectOf (0).size() == pad && w.pads->acceptDrops(), "sortir du mode Live : tout reprend sa taille");
+        for (int i = 0; i < 40; ++i) w.live->click();
+        wait (100);
+        check (! w.isLive() && w.rows[0].on->height() == button.height(), "   quarante fois de suite : pareil");
+        w.dialog->close();
+        // L'image de secours
+        QImage photo (300, 100, QImage::Format_RGB32);
+        photo.fill (QColor (20, 160, 60));
+        photo.save (tmp.path() + "/card.png");
+        w.outputSettings();
+        w.dialog->setPicture (tmp.path() + "/card.png");
+        QFile::remove (tmp.path() + "/card.png");                // la cle USB est partie
+        bool lost = true;
+        check (near (at (OutputDialog::panicPicture (lost), 0.5, 0.5), 20, 160, 60) && ! lost, "image de Panic : une copie reste, meme sans l'original");
+        w.dialog->setPicture (tmp.path() + "/bad.mp4");
+        const bool told = w.message->text().contains ("did not change");
+        w.setPanic (true);
+        settle();
+        check (near (out (0.5, 0.5), 20, 160, 60) && told, "   une image illisible ne remplace pas la bonne, et c'est dit (" + text (out (0.5, 0.5)) + " " + w.message->text() + ")");
+        w.setPanic (false);
+        w.dialog->setPicture ({});
+        check (OutputDialog::panicPicture (lost).isNull() && ! lost, "   Black : plus d'image");
+        QSettings().setValue ("output/panicPicture", tmp.path() + "/card.png");
+        check (OutputDialog::panicPicture (lost).isNull() && lost, "   choisie autrefois, introuvable : on le sait");
+        QSettings().remove ("output/panicPicture");
+        w.dialog->close();
+        w.effectsOff (0);
+        w.resize (1280, 840);
         w.newProject();
         w.openProject (shows + "/Moved.fuzzy");
         calm();

@@ -148,7 +148,7 @@ VjWindow::VjWindow() : output (engine, this)
     col->setContentsMargins (0, 0, 0, 0);
     col->setSpacing (0);
     col->addWidget (buildTop());
-    auto* inside = new QVBoxLayout;
+    auto* inside = parts = new QVBoxLayout;
     inside->setContentsMargins (16, 12, 16, 8);
     inside->setSpacing (12);
     inside->addWidget (buildViews(), 5);
@@ -183,6 +183,7 @@ VjWindow::VjWindow() : output (engine, this)
     col->addLayout (inside, 1);
     setCentralWidget (page);
     buildMenus();
+    buildLive();
     showLearning();
     messageTimer = new QTimer (this);
     messageTimer->setSingleShot (true);
@@ -198,11 +199,12 @@ VjWindow::VjWindow() : output (engine, this)
             litBeat = lit;
             beatLight->setStyleSheet (QString ("background: %1; border-radius: 7px;").arg (T::css (lit ? T::orange : T::button)));
         }
+        showClock();
     });
     connect (&engine, &Engine::measured, this, [this] (double f, bool lateA, bool lateB, bool failedA, bool failedB)
     {
         fps->setText (tr ("%1 fps").arg (qRound (f)));
-        fps->setStyleSheet (f < 0.85 * Engine::rateOf ((Engine::Power) QSettings().value ("output/power", 0).toInt()) ? QString ("color: %1; font-size: 13px; font-weight: 700;").arg (T::css (vj::panicLine)) : soft());
+        fps->setStyleSheet (f < 0.85 * Engine::rateOf ((Engine::Power) QSettings().value ("output/power", 0).toInt()) ? QString ("color: %1; font-size: 12px; font-weight: 700;").arg (T::css (vj::panicLine)) : soft (12));
         const bool late[2] { lateA, lateB }, broken[2] { failedA, failedB };
         bool newLate = false, newBroken = false;
         for (int i = 0; i < 2; ++i)
@@ -285,8 +287,10 @@ VjWindow::VjWindow() : output (engine, this)
             if (! list.isEmpty()) bank.fromJson ({ QJsonObject { { "name", tr ("Bank 1") }, { "slots", list } } }, 0);
         }
     }
-    if (const QString f = QSettings().value ("output/panicPicture").toString(); ! f.isEmpty()) engine.setPanicPicture (QImage (f));
+    bool panicLost = false;
+    engine.setPanicPicture (OutputDialog::panicPicture (panicLost));
     engine.start (power);
+    midiIn.onClock = [this] (const QString& device, int status, int position) { engine.midiClock (device, status, position, beat::now()); };
     midiIn.start();
     auto* second = new QTimer (this);
     connect (second, &QTimer::timeout, this, [this]
@@ -305,6 +309,9 @@ VjWindow::VjWindow() : output (engine, this)
     showOutput();
     showTabs();
     showTitle();
+    if (QSettings().value ("midi/clock", false).toBool()) { clockButton->setChecked (true); engine.setFollow (true); }
+    showClock();
+    if (panicLost) say (tr ("The picture of Panic cannot be found: Panic shows black"), true);
 }
 VjWindow::~VjWindow()
 {
@@ -322,7 +329,7 @@ VjWindow::~VjWindow()
 // ------------------------------------------------------------------------------------------------ ce qu'on voit
 QWidget* VjWindow::buildTop()
 {
-    auto* w = box ("bar");
+    auto* w = topBar = box ("bar");
     w->setFixedHeight (60);
     auto* row = new QHBoxLayout (w);
     row->setContentsMargins (16, 0, 16, 0);
@@ -345,21 +352,42 @@ QWidget* VjWindow::buildTop()
     tempo->setValue (std::clamp (QSettings().value ("tempo", 120.0).toDouble(), beat::kSlowest, beat::kFastest));
     tempo->installEventFilter (this);
     engine.setTempo (tempo->value());
-    connect (tempo, &QDoubleSpinBox::valueChanged, this, [this] (double v) { engine.setTempo (v); QSettings().setValue ("tempo", v); showStrobe(); touch(); });
+    ownTempo = tempo->value();
+    connect (tempo, &QDoubleSpinBox::valueChanged, this, [this] (double v) { ownTempo = v; engine.setTempo (v); QSettings().setValue ("tempo", v); showStrobe(); touch(); });
     row->addWidget (tempo);
     row->addWidget (label (soft(), "BPM"));
     tap = button (tr ("Tap"));
     tap->setToolTip (tr ("Tap on the beat, three times or more (key T). One tap puts the beat back in place."));
     connect (tap, &QPushButton::pressed, this, &VjWindow::tapTempo);
     row->addWidget (tap);
+    clockButton = button (tr ("Clock"), true);
+    clockButton->setToolTip (tr ("Follows the tempo of DAW Pulses, or of any MIDI device checked in the MIDI settings (MIDI Clock).\nTap then only puts the beat in place."));
+    connect (clockButton, &QPushButton::clicked, this, &VjWindow::setFollow);
+    row->addWidget (clockButton);
     row->addStretch (1);
-    for (QLabel** l : { &maschineText, &fps, &cpu, &ram }) { *l = label (soft()); row->addWidget (*l); }
+    // Deux lignes par colonne : la petite fenetre n'a pas la place de tout mettre a la suite
+    const auto pair = [&] (QLabel*& above, QLabel*& below)
+    {
+        auto* col = new QVBoxLayout;
+        col->setSpacing (2);
+        col->addStretch (1);
+        for (QLabel** l : { &above, &below }) { *l = label (soft (12)); col->addWidget (*l); }
+        col->addStretch (1);
+        row->addLayout (col);
+    };
+    pair (maschineText, fps);
+    pair (cpu, ram);
     maschineText->hide();
     fps->setText ("0 fps");
     fps->setToolTip (tr ("Pictures per second sent to the output"));
-    auto* settings = button (tr ("Output settings…"));
-    connect (settings, &QPushButton::clicked, this, &VjWindow::outputSettings);
-    row->addWidget (settings);
+    auto* more = button (tr ("Output settings…"));
+    connect (more, &QPushButton::clicked, this, &VjWindow::outputSettings);
+    row->addWidget (more);
+    settings << more;
+    live = button (tr ("Live"), true);
+    live->setToolTip (tr ("For the stage: hides the settings, makes the controls bigger, locks what could break the show"));
+    connect (live, &QPushButton::clicked, this, &VjWindow::setLive);
+    row->addWidget (live);
     outButton = button ({}, true);
     outButton->setMinimumWidth (120);
     connect (outButton, &QPushButton::clicked, this, &VjWindow::toggleOutput);
@@ -486,7 +514,7 @@ QWidget* VjWindow::buildClips()
     connect (tabs, &QTabBar::customContextMenuRequested, this, [this] (QPoint at)
     {
         const int b = tabs->tabAt (at);
-        if (b < 0) return;
+        if (b < 0 || locked()) return;
         QMenu m (this);
         connect (m.addAction (tr ("Rename…")), &QAction::triggered, this, [this, b] { renameBank (b); });
         auto* fast = m.addAction (tr ("Optimize for live…"));
@@ -504,6 +532,7 @@ QWidget* VjWindow::buildClips()
     more->setAccessibleName (tr ("Add a bank"));
     connect (more, &QPushButton::clicked, this, [this] { if (const int b = bank.addBank(); b >= 0) showBank (b); else say (tr ("16 banks at most"), true); });
     row->addWidget (more);
+    settings << more;
     row->addStretch (1);
     row->addWidget (label (soft(), tr ("A clip goes to")));
     auto* band = box ("segments");
@@ -533,9 +562,15 @@ QWidget* VjWindow::buildClip()
 {
     auto* w = box ("card");
     w->setFixedWidth (400);
-    auto* col = new QVBoxLayout (w);
-    col->setContentsMargins (16, 10, 16, 10);
+    auto* whole = new QVBoxLayout (w);
+    whole->setContentsMargins (16, 10, 16, 10);
+    whole->setSpacing (6);
+    clipCard = new QWidget;                           // le clip choisi, en haut : cache en mode Live
+    settings << clipCard;
+    auto* col = new QVBoxLayout (clipCard);
+    col->setContentsMargins (0, 0, 0, 0);
     col->setSpacing (6);
+    whole->addWidget (clipCard);
     selName = label ("font-size: 16px; font-weight: 700;");
     selInfo = label (soft());
     selInfo->setWordWrap (true);
@@ -588,6 +623,7 @@ QWidget* VjWindow::buildClip()
     rule->setFixedHeight (1);
     rule->setStyleSheet (QString ("background: %1;").arg (T::css (T::buttonOver)));
     col->addWidget (rule);
+    col = whole;
     auto* line = new QHBoxLayout;
     line->setSpacing (8);
     line->addWidget (label ("font-size: 15px; font-weight: 700;", tr ("Effects on layer")), 1);
@@ -652,7 +688,7 @@ void VjWindow::buildMenus()
     connect (recent, &QMenu::aboutToShow, this, [this, recent] { fillRecent (recent); });
     fillRecent (recent);
     file->addSeparator();
-    add (file, tr ("Save"), QKeySequence::Save, [this] { saveProject(); });
+    auto* save = add (file, tr ("Save"), QKeySequence::Save, [this] { saveProject(); });
     add (file, tr ("Save as…"), QKeySequence ("Ctrl+Shift+S"), [this] { saveProjectAs(); });
     add (file, tr ("Save with videos…"), {}, [this] { saveWithVideos(); });
     file->addSeparator();
@@ -668,17 +704,26 @@ void VjWindow::buildMenus()
         for (int i = 0; i < Bank::kSlots; ++i) if (bank.at (i).state != Slot::Empty) bank.clear (i);
         showPlaying();
     });
-    add (file, tr ("Quit"), QKeySequence::Quit, [this] { close(); })->setMenuRole (QAction::QuitRole);
+    auto* quit = add (file, tr ("Quit"), QKeySequence::Quit, [this] { close(); });
+    quit->setMenuRole (QAction::QuitRole);
     auto* out = menuBar()->addMenu (tr ("Output"));
     add (out, tr ("Turn the output on or off"), QKeySequence ("Ctrl+Return"), [this] { toggleOutput(); });
-    add (out, tr ("Output settings…"), QKeySequence ("Ctrl+Shift+O"), [this] { outputSettings(); });
+    auto* outMore = add (out, tr ("Output settings…"), QKeySequence ("Ctrl+Shift+O"), [this] { outputSettings(); });
     add (out, tr ("Panic, and back"), {}, [this] { setPanic (! panic->isChecked()); });
+    out->addSeparator();
+    liveAction = add (out, tr ("Live mode"), QKeySequence ("Ctrl+Shift+L"), [this] { setLive (! isLive()); });
+    liveAction->setCheckable (true);
     auto* m = menuBar()->addMenu (tr ("MIDI"));
     learnAction = add (m, tr ("MIDI learn"), QKeySequence ("Ctrl+L"), [this] { setLearning (! learning); });
     learnAction->setCheckable (true);
     for (const char* id : { "bankBefore", "bankAfter" }) add (m, tr ("Learn “%1”").arg (nameOf (id)), {}, [this, id] { setLearning (true); if (learning) pick (id); });
     m->addSeparator();
     add (m, tr ("MIDI settings…"), {}, [this] { midiSettings(); });
+    m->addSeparator();
+    add (m, tr ("Follow the tempo (MIDI Clock)"), {}, [this] { setFollow (! isFollowing()); });
+    for (QAction* a : file->actions()) if (a != save && a != quit && ! a->isSeparator()) risky << a;
+    for (QAction* a : m->actions()) if (! a->isSeparator() && a != m->actions().back()) risky << a;
+    risky << outMore;
     buildMaschine (menuBar()->addMenu (tr ("Maschine")));
     auto* view = menuBar()->addMenu (tr ("Keyboard"));
     auto* group = new QActionGroup (this);
@@ -693,7 +738,7 @@ void VjWindow::buildMenus()
     auto* help = menuBar()->addMenu (tr ("Help"));
     add (help, tr ("Keys"), {}, [this]
     {
-        auto* m = new QMessageBox (QMessageBox::NoIcon, tr ("Keys"), tr ("<b>Four rows of four keys</b>: play a clip<br><b>← →</b>: crossfader<br><b>↑ ↓</b>: previous and next bank<br><b>T</b>: tap the tempo<br><b>Esc</b>: panic, and back<br><b>Cmd + Return</b>: output on or off"), QMessageBox::Ok, this);
+        auto* m = new QMessageBox (QMessageBox::NoIcon, tr ("Keys"), tr ("<b>Four rows of four keys</b>: play a clip<br><b>← →</b>: crossfader<br><b>↑ ↓</b>: previous and next bank<br><b>T</b>: tap the tempo<br><b>Esc</b>: panic, and back<br><b>Cmd + Return</b>: output on or off<br><b>Shift + Cmd + L</b>: Live mode"), QMessageBox::Ok, this);
         m->setAttribute (Qt::WA_DeleteOnClose);
         m->setModal (false);
         m->show();
@@ -758,6 +803,13 @@ void VjWindow::setPanic (bool on)
 }
 void VjWindow::toggleOutput()
 {
+    if (isLive() && (holdDone || output.isOpen() || output.isWaiting()))      // l'ecran ne s'eteint pas d'un geste malheureux : voir buildLive
+    {
+        if (! holdDone) say (tr ("Live mode: hold the output button for one second to turn the output off"), true);
+        holdDone = false;
+        return showOutput();
+    }
+    holdDone = false;
     if (output.isOpen() || output.isWaiting()) output.close();
     else if (QString error; ! output.open (error)) say (error, true);
     showOutput();
@@ -768,10 +820,59 @@ void VjWindow::tapTempo()
     {
         const QSignalBlocker quiet (tempo);           // le moteur a deja ce tempo, et son temps bien place
         tempo->setValue (*bpm);
+        ownTempo = *bpm;
         QSettings().setValue ("tempo", *bpm);
         showStrobe();
         touch();
     }
+}
+bool VjWindow::isFollowing() const { return clockButton->isChecked(); }
+void VjWindow::setFollow (bool on)
+{
+    clockButton->setChecked (on);
+    engine.setFollow (on);
+    QSettings().setValue ("midi/clock", on);
+    showClock();
+    if (! on)
+    {
+        // Le tempo recu reste, et devient celui du projet : rien ne saute
+        tempo->setRange (beat::kSlowest, beat::kFastest);
+        if (tempo->value() != ownTempo) { ownTempo = tempo->value(); QSettings().setValue ("tempo", ownTempo); touch(); }
+        engine.setTempo (ownTempo);
+        return;
+    }
+    if (clockShown == 2) return;
+    if (! midiIn.listened().isEmpty()) return say (tr ("Waiting for a MIDI Clock. In DAW Pulses: Settings, MIDI, Clock “Send”."));
+    midiSettings();
+    say (tr ("Check the MIDI device that sends the clock"), true);
+}
+void VjWindow::showClock()                            // 30 fois par seconde : ne touche a rien si rien n'a change
+{
+    const auto f = engine.followed();
+    const int now = ! f.on ? 0 : f.locked ? 2 : 1;
+    if (now == 2)
+    {
+        double b = f.bpm;
+        b = std::abs (b - std::round (b)) < 0.12 ? std::round (b) : std::round (b * 10) / 10;
+        if (std::abs (f.bpm - tempo->value()) > 0.15 || clockShown != 2)
+        {
+            const QSignalBlocker quiet (tempo);
+            tempo->setRange (beat::kFollowSlowest, beat::kFollowFastest);
+            tempo->setValue (b);
+            showStrobe();
+        }
+    }
+    if (now == clockShown && f.from == clockFrom) return;
+    const int before = clockShown;
+    clockShown = now;
+    clockFrom = f.from;
+    clockButton->setText (now == 1 ? tr ("No clock") : tr ("Clock"));
+    tempo->setReadOnly (now == 2);
+    tempo->setFocusPolicy (now == 2 ? Qt::NoFocus : Qt::ClickFocus);
+    if (now == 2) tempo->clearFocus();
+    const QString who = midi::Map::isPulses (f.from) ? "DAW Pulses" : f.from;
+    if (now == 2) say (f.placed ? tr ("The tempo follows %1").arg (who) : tr ("The tempo follows %1. Tap once on the beat to put it in place.").arg (who));
+    else if (now == 1 && before == 2) say (tr ("%1 no longer sends its clock: the tempo stays the same").arg (who), true);
 }
 void VjWindow::setStrobe (bool on)
 {
@@ -867,6 +968,7 @@ void VjWindow::keyPressEvent (QKeyEvent* e)
 void VjWindow::openFiles (const QStringList& files, int from)
 {
     if (files.isEmpty()) return;
+    if (locked()) return;
     for (const QString& f : files) if (project::isProject (f) || f.endsWith (".fuzzy", Qt::CaseInsensitive)) return openProject (project::folderOf (f));
     int wanted = 0;
     for (const QString& f : files) wanted += Bank::isVideo (f) ? 1 : 0;
@@ -877,6 +979,7 @@ void VjWindow::openFiles (const QStringList& files, int from)
 }
 void VjWindow::chooseVideo (int i)
 {
+    if (locked()) return;
     const auto l = chooseFiles (false);
     if (l.isEmpty()) return;
     const bool lost = bank.at (i).state == Slot::Missing;
@@ -886,12 +989,13 @@ void VjWindow::chooseVideo (int i)
 }
 void VjWindow::removeSlot (int i)
 {
+    if (locked()) return;
     bank.clear (i);                                   // s'il joue, la couche continue jusqu'au prochain clip
     showPlaying();
 }
 void VjWindow::moveSlot (int a, int b)
 {
-    if (a == b || a < 0 || b < 0 || a >= Bank::kSlots || b >= Bank::kSlots) return;
+    if (a == b || isLive() || a < 0 || b < 0 || a >= Bank::kSlots || b >= Bank::kSlots) return;
     bank.swap (a, b);
     showPlaying();
     select (b);
@@ -899,6 +1003,7 @@ void VjWindow::moveSlot (int a, int b)
 void VjWindow::select (int i) { selected = i; pads->setSelected (i); showClip(); }
 void VjWindow::slotMenu (int i, QPoint at)
 {
+    if (locked()) return;
     select (i);
     QMenu m (this);
     connect (m.addAction (bank.at (i).state == Slot::Empty ? tr ("Choose a video…") : bank.at (i).state == Slot::Missing ? tr ("Find…") : tr ("Replace…")), &QAction::triggered, this, [this, i] { chooseVideo (i); });
@@ -924,9 +1029,11 @@ void VjWindow::slotMenu (int i, QPoint at)
 }
 void VjWindow::outputSettings()
 {
+    if (locked()) return;
     if (dialog == nullptr)
     {
         dialog = new OutputDialog (output, engine, this);
+        dialog->warn = [this] (const QString& text) { say (text, true); };
         connect (dialog, &OutputDialog::powerChosen, this, [this] (int p) { engine.setPower ((Engine::Power) p); bank.setLargest (Engine::sizeOf ((Engine::Power) p)); bank.setBudget (p == Engine::Share ? 500 : 1000); });
     }
     dialog->show();                                   // pas modale : on peut continuer a jouer
@@ -950,9 +1057,10 @@ void VjWindow::showTabs()
     }
     tabs->setCurrentIndex (bank.current());
 }
-void VjWindow::renameBank (int b) { if (const QString n = askName (tr ("Rename the bank"), bank.nameOf (b)); ! n.isEmpty()) bank.rename (b, n); }
+void VjWindow::renameBank (int b) { if (locked()) return; if (const QString n = askName (tr ("Rename the bank"), bank.nameOf (b)); ! n.isEmpty()) bank.rename (b, n); }
 void VjWindow::removeBank (int b)
 {
+    if (locked()) return;
     if (bank.count() < 2) return;
     if (! bank.isEmpty (b) && ! ask (tr ("Remove “%1” and its clips? The files stay on the disk.").arg (bank.nameOf (b)), tr ("Remove"))) return;
     bank.removeBank (b);
@@ -968,7 +1076,7 @@ QJsonObject VjWindow::state() const
         for (int e = 0; e < Engine::kEffects; ++e) one[kEffectNames[e]] = QJsonObject { { "amount", qRound (effects[l][e].amount * 100) }, { "beat", effects[l][e].beat } };
         fx[l == 0 ? "A" : "B"] = one;
     }
-    return { { "banks", bank.toJson() }, { "current", bank.current() }, { "tempo", tempo->value() }, { "blend", kBlendNames[std::max (0, blend->currentIndex())] },
+    return { { "banks", bank.toJson() }, { "current", bank.current() }, { "tempo", ownTempo }, { "blend", kBlendNames[std::max (0, blend->currentIndex())] },
              { "strobeEvery", 1 << std::max (0, strobeEvery->currentIndex()) }, { "effects", fx } };
 }
 void VjWindow::apply (const QJsonObject& s)           // effets et strobe toujours eteints ; les couches en cours continuent
@@ -989,7 +1097,12 @@ void VjWindow::apply (const QJsonObject& s)           // effets et strobe toujou
     blend->setCurrentIndex (mode);
     const int every = s["strobeEvery"].toInt (1);
     strobeEvery->setCurrentIndex (every >= 4 ? 2 : every >= 2 ? 1 : 0);
-    if (s.contains ("tempo")) tempo->setValue (s["tempo"].toDouble (120));
+    if (s.contains ("tempo"))
+    {
+        const double t = std::clamp (s["tempo"].toDouble (120), beat::kSlowest, beat::kFastest);
+        if (clockShown == 2) ownTempo = t;            // l'horloge recue garde la main
+        else tempo->setValue (t);
+    }
     bank.fromJson (s["banks"].toArray(), s["current"].toInt());
     applying = false;
     showPlaying();
@@ -1040,16 +1153,18 @@ bool VjWindow::leave()
 }
 void VjWindow::newProject()
 {
+    if (locked()) return;
     if (! leave()) return;
     folder.clear();
     bank.setSearch ({});
-    apply ({ { "tempo", tempo->value() } });
+    apply ({ { "tempo", ownTempo } });
     saved = state();
     showTitle();
     say (tr ("New project"));
 }
 void VjWindow::openProject (const QString& which)
 {
+    if (locked()) return;
     QString f = which.isEmpty() ? askOpen() : which;
     if (f.isEmpty()) return;
     f = project::folderOf (f);
@@ -1104,6 +1219,7 @@ bool VjWindow::saveProjectAs()
 }
 void VjWindow::saveWithVideos()
 {
+    if (locked()) return;
     if (copying != nullptr) return;
     if (optimizing != nullptr) return say (tr ("Videos are being optimized: wait, or cancel"), true);
     if (output.isOpen()) return say (tr ("Turn the output off first: copying videos slows the computer down"), true);
@@ -1154,6 +1270,7 @@ void VjWindow::optimizeBank()
 }
 void VjWindow::optimize (const QList<int>& which, bool backwards)
 {
+    if (locked()) return;
     if (output.isOpen() || output.isWaiting()) return say (tr ("Turn the output off first: optimizing videos slows the computer down"), true);
     if (copying != nullptr) return say (tr ("Videos are being copied: wait, or cancel the copy"), true);
     struct Wanted { QString path, name; int id; };
@@ -1267,6 +1384,7 @@ void VjWindow::useOriginal (int i)
 }
 void VjWindow::cleanCopies()
 {
+    if (locked()) return;
     if (folder.isEmpty()) return say (tr ("This project is not saved yet: it has no optimized copy"));
     if (optimizing != nullptr || copying != nullptr) return say (tr ("Videos are being optimized or copied: wait, or cancel"), true);
     const QStringList l = project::unusedCopies (folder, state());
@@ -1292,7 +1410,7 @@ void VjWindow::setReverse (bool on)
     if (! s.clip || Bank::isStill (s)) return showClip();
     if (s.clip->reversible() || ! on) { bank.setReverse (selected, on); return sendOptions(); }
     reverse->setChecked (false);
-    if (output.isOpen() || output.isWaiting()) return say (tr ("Reverse needs a copy optimized for live: turn the output off to make it"), true);
+    if (output.isOpen() || output.isWaiting() || isLive()) return say (isLive() ? tr ("Reverse needs a copy optimized for live: leave Live mode to make it") : tr ("Reverse needs a copy optimized for live: turn the output off to make it"), true);
     optimize ({ selected }, true);
     showClip();
 }
@@ -1375,7 +1493,7 @@ void VjWindow::changeEvent (QEvent* e)
 }
 void VjWindow::closeEvent (QCloseEvent* e)
 {
-    if (output.isOpen() && ! ask (tr ("The output is on: the screen will go dark. Quit?"), tr ("Quit"))) { e->ignore(); return; }
+    if ((output.isOpen() || isLive()) && ! ask (output.isOpen() ? tr ("The output is on: the screen will go dark. Quit?") : tr ("Live mode is on. Quit?"), tr ("Quit"))) { e->ignore(); return; }
     if (optimizing != nullptr && ! ask (tr ("Videos are being optimized. Stop and quit? The finished ones are kept."), tr ("Quit"))) { e->ignore(); return; }
     optimizing.reset();
     QSettings().setValue ("window", saveGeometry());

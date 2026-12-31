@@ -11,6 +11,7 @@
 #include <QPainterPath>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QTimer>
 #include <QVBoxLayout>
 #include <algorithm>
 #include <fuzzy/theme.h>
@@ -96,6 +97,18 @@ MidiDialog::MidiDialog (VjWindow& window) : QDialog (&window), w (window)
     connect (channel, &QComboBox::currentIndexChanged, this, [this] (int c) { w.midiMap.groupChannel = c; w.midiMap.save(); });
     col->addWidget (note (width, tr ("Its pads and its patterns play the clips. In DAW Pulses: Settings, MIDI, Output “Fuzzy (virtual)”; the group on a MIDI channel, with “Drums” checked. Then check “Fuzzy” at the top of this window.")));
 
+    col->addWidget (title (tr ("Tempo")));
+    clock = new QCheckBox (tr ("Follow the tempo of a device (MIDI Clock)"));
+    connect (clock, &QCheckBox::clicked, this, [this] (bool on) { w.setFollow (on); });
+    col->addWidget (clock);
+    clockInfo = note (width);
+    clockInfo->setMinimumHeight (34);
+    clockInfo->setAlignment (Qt::AlignTop);
+    col->addWidget (clockInfo);
+    auto* tick = new QTimer (this);
+    connect (tick, &QTimer::timeout, this, [this] { if (isVisible()) showClock(); });
+    tick->start (300);
+
     col->addWidget (title (tr ("Learned controls")));
     learned = new QListWidget;
     learned->setFixedSize (width, 130);
@@ -134,6 +147,7 @@ MidiDialog::MidiDialog (VjWindow& window) : QDialog (&window), w (window)
     connect (&w.midiIn, &midi::Input::devicesChanged, this, &MidiDialog::listDevices);
     listDevices();
     listLearned();
+    showClock();
 }
 void MidiDialog::listDevices()
 {
@@ -158,6 +172,14 @@ void MidiDialog::listDevices()
         devices << c;
     }
     none->setVisible (all.isEmpty());
+}
+void MidiDialog::showClock()                          // meme sans le suivre : de quoi verifier que l'horloge arrive
+{
+    clock->setChecked (w.isFollowing());
+    const auto f = w.engine.followed();
+    const QString who = midi::Map::isPulses (f.from) ? "DAW Pulses" : f.from;
+    const QString t = f.locked ? tr ("Clock received from %1: %2 BPM").arg (who).arg (f.bpm, 0, 'f', 1) : tr ("No clock received. In DAW Pulses: Settings, MIDI, Clock “Send”. Then check “Fuzzy” at the top of this window.");
+    if (clockInfo->text() != t) clockInfo->setText (t);
 }
 void MidiDialog::listLearned()
 {

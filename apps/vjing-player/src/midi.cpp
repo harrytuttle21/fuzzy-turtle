@@ -73,6 +73,11 @@ void Input::run()
     const auto heard = [] (double, std::vector<unsigned char>* bytes, void* p)
     {
         const auto* port = static_cast<Port*> (p);
+        if (const int status = bytes->empty() ? 0 : bytes->front(); status == 0xF8 || status == 0xFA || status == 0xFB || status == 0xFC || (status == 0xF2 && bytes->size() > 2))
+        {
+            if (port->owner->onClock) port->owner->onClock (port->name, status, status == 0xF2 ? (*bytes)[1] | (*bytes)[2] << 7 : 0);
+            return;
+        }
         if (const auto m = parse (port->name, bytes->data(), bytes->size()))
             QMetaObject::invokeMethod (port->owner, [owner = port->owner, m = *m] { emit owner->received (m); }, Qt::QueuedConnection);
     };
@@ -130,7 +135,7 @@ void Input::run()
                 p->in = std::make_unique<RtMidiIn> (RtMidi::UNSPECIFIED, "Fuzzy VJing Player");
                 p->in->setErrorCallback (quiet);
                 p->in->setCallback (heard, p.get());
-                p->in->ignoreTypes (true, true, true);                                 // ni SysEx, ni horloge
+                p->in->ignoreTypes (true, false, true);                                // pas de SysEx ; l'horloge, oui
                 p->in->openPort (i, "Video controls");
                 if (p->in->isPortOpen()) open[name] = std::move (p);
             }

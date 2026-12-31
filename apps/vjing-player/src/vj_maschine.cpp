@@ -10,6 +10,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QPushButton>
+#include <QSettings>
 #include <QSlider>
 #include <QTimer>
 #include <cmath>
@@ -129,6 +130,7 @@ void VjWindow::onKnob (int n, int delta)
 }
 void VjWindow::onJog (int delta)
 {
+    if (tempoDown && clockShown == 2) return say (tr ("The tempo follows the clock: turn Clock off to change it"));
     if (tempoDown) return tempo->setValue (std::round (tempo->value()) + delta);
     int at = selected;
     for (int k = 0; k < Bank::kSlots; ++k)            // la place suivante qui a un clip
@@ -280,14 +282,14 @@ void VjWindow::drawMaschine (fc::Canvas& left, fc::Canvas& right)
     }
     const double bpm = tempo->value();
     centered (right, 174, 132, 34, QString::number (bpm, 'f', std::abs (bpm - std::round (bpm)) < 0.05 ? 0 : 1).toStdString(), fc::kWhite, 2);
-    centered (right, 174, 132, 66, "BPM", kSoft);
+    centered (right, 174, 132, 66, clockShown == 2 ? "BPM, CLOCK" : clockShown == 1 ? "BPM, NO CLOCK" : "BPM", clockShown == 1 ? kRed : kSoft);
     right.fillRect (180, 86, 120, 20, strobe->isChecked() ? kOrange : kDark);
     centered (right, 180, 120, 88, "STROBE", strobe->isChecked() ? fc::kBlack : kSoft);
     centered (right, 174, 132, 109, plain (bank.nameOf (bank.current()), 16), fc::kWhite);
 
     std::string info;
     const bool black = panic->isChecked();
-    if (black) info = "PANIC: THE OUTPUT IS BLACK";
+    if (black) info = QSettings().value ("output/panicPicture").toString().isEmpty() ? "PANIC: THE OUTPUT IS BLACK" : "PANIC: YOUR PICTURE IS SHOWN";
     else if (selectDown) info = "PRESS A PAD TO CHOOSE A CLIP";
     else if (tempoDown) info = "TURN THE BIG WHEEL TO CHANGE THE TEMPO";
     else if (! some) info = selected < 0 ? "NO CLIP CHOSEN" : "EMPTY PLACE " + std::to_string (selected + 1);
@@ -311,7 +313,7 @@ void VjWindow::showMaschine()
     QByteArray now;                                   // tout ce que les ecrans montrent : redessines seulement si quelque chose change
     QDataStream d (&now, QIODevice::WriteOnly);
     const int layer = fxLayer->checkedId();
-    d << layer << shiftDown << selectDown << tempoDown << selected << fader->value() << tempo->value() << strobe->isChecked() << panic->isChecked() << targets->checkedId()
+    d << layer << clockShown << shiftDown << selectDown << tempoDown << selected << fader->value() << tempo->value() << strobe->isChecked() << panic->isChecked() << targets->checkedId()
       << bank.current() << bank.nameOf (bank.current()) << playingId[0] << playingId[1] << shownName[0] << shownName[1] << playingPicture[0].cacheKey() << playingPicture[1].cacheKey();
     for (const auto& e : effects[layer]) d << e.on << e.beat << e.amount;
     for (int i = 0; i < Bank::kSlots; ++i) { const Slot& s = bank.at (i); d << int (s.state) << s.id << s.name << s.picture.cacheKey() << s.loop << s.reverse << s.speed; }

@@ -93,6 +93,7 @@ void VjWindow::buildMidi (QVBoxLayout* page)
 }
 void VjWindow::setLearning (bool on)
 {
+    if (on && locked()) return learnAction->setChecked (false);
     if (on && midiIn.listened().isEmpty())            // rien n'arriverait : d'abord cocher un appareil
     {
         learnAction->setChecked (false);
@@ -161,6 +162,7 @@ void VjWindow::nextClips()
 }
 void VjWindow::midiSettings()
 {
+    if (locked()) return;
     if (midiDialog == nullptr) midiDialog = new MidiDialog (*this);
     midiDialog->listDevices();
     midiDialog->listLearned();

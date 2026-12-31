@@ -22,14 +22,15 @@ public:
     void heard (const midi::Message& m, const QString& does);        // montre ce qui arrive, pour comprendre
     void listLearned();
     void listDevices();
+    void showClock();
     QList<QCheckBox*> devices;
     QCheckBox* notes = nullptr;
     QSpinBox* first = nullptr;
-    QCheckBox* group = nullptr;
+    QCheckBox *group = nullptr, *clock = nullptr;
     QComboBox* channel = nullptr;
     QListWidget* learned = nullptr;
     QPushButton *forget = nullptr, *forgetAll = nullptr, *learn = nullptr;
-    QLabel *last = nullptr, *none = nullptr;
+    QLabel *last = nullptr, *none = nullptr, *clockInfo = nullptr;
 private:
     VjWindow& w;
     QVBoxLayout* rows = nullptr;
