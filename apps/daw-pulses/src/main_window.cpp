@@ -284,6 +284,7 @@ void MainWindow::buildLayout()
     }
     buildLiveFx();                                   // PF1
     buildLiveNotes();                                // N1 : apres Songs (bandeau) et le bouton Play
+    buildSetlist();                                  // SL1
     padsDock = makeDock (tr ("Pads"), "padsDock", padsPanel);
     addDockWidget (Qt::BottomDockWidgetArea, groupsDock);
     addDockWidget (Qt::BottomDockWidgetArea, keysTabDock);
@@ -344,6 +345,8 @@ void MainWindow::buildLayout()
     liveNotesDock->hide();
     tabifyDockWidget (liveNotesDock, liveFxDock);    // PF1 : pareil : menu View > Live FX
     liveFxDock->hide();
+    tabifyDockWidget (liveFxDock, setlistDock);      // SL1 : pareil : menu View > Setlist
+    setlistDock->hide();
     keysTabDock->raise();
 
 
@@ -786,6 +789,8 @@ void MainWindow::connectEngine()
         if (now - lastInstrumentWarning < 3000)
             return;
         lastInstrumentWarning = now;
+        if (setlistQuiet (zones > 0 ? tr ("%1: samples missing").arg (name) : tr ("%1 could not be loaded").arg (name)))   // SL1
+            return;
         QString text = zones > 0 ? tr ("%1 is loaded, but some samples are missing.").arg (name)
                                  : tr ("%1 could not be loaded.").arg (name);
         if (! missing.isEmpty())
@@ -947,6 +952,11 @@ MainWindow::~MainWindow()
     for (QObject* o : { (QObject*) engine, (QObject*) transport, (QObject*) maschine })
         if (o != nullptr)
             o->disconnect (this);
+    for (QDockWidget* d : { liveNotesDock, setlistDock })   // SL1 : pareil, quand un panneau est detruit
+        if (d != nullptr)
+            d->disconnect (this);
+    notesView = nullptr;                             // leur remise a jour s'arrete la
+    setlistView = nullptr;
     patternManagerRefresh = nullptr;
     sceneListRefresh = nullptr;
     delete patternManagerDialog;                     // avant nos membres (sa fermeture les touche)
@@ -2664,7 +2674,7 @@ bool MainWindow::handleKey (QKeyEvent* e, bool down)
 {
     if (down && padKeysOn() && ! (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) && padsKey (e))
         return true;                                 // V6y10 : fleches et Entree sur les pads
-    if (down && liveKeysOn() && ! (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) && notesView->key (e))
+    if (down && liveKeysOn() && ! (e->modifiers() & (Qt::ControlModifier | Qt::MetaModifier | Qt::AltModifier)) && liveKeysFor->key (e))
         return true;                                 // N1 : fleches, < > dans Live Notes
     if (e->isAutoRepeat())
         return keyNotes.contains (e->key()) || e->key() == Qt::Key_Space || (pcPadsOn() && padOfPcKey (e) > 0);   // touche tenue : on ignore
@@ -3021,6 +3031,7 @@ void MainWindow::buildViewMenu (QMenu* menu)
     soundAction->setShortcut (QKeySequence ("Ctrl+U"));
     auto* liveAction = menu->addAction (tr ("Live Notes"), this, [this] { showLiveNotes(); });   // N1
     liveAction->setShortcut (QKeySequence ("Ctrl+Shift+L"));
+    menu->addAction (tr ("Setlist"), this, [this] { showSetlist(); })->setShortcut (QKeySequence ("Ctrl+Shift+E"));   // SL1
     menu->addAction (tr ("Live FX"), this, [this] { showLiveFx(); })->setShortcut (QKeySequence ("Ctrl+Shift+X"));   // PF1
     menu->addAction (tr ("Project Plugins..."), this, [this] { showProjectPlugins(); });   // C4 (choix 1a)
     // Les onglets du haut dans l'ordre : Cmd+Option+1 a 9 (Drums : 9)
@@ -3973,6 +3984,7 @@ void MainWindow::showShortcuts()
         "<tr><td><b>%1+I</b></td><td>Status window</td></tr>"
         "<tr><td><b>%1+U</b></td><td>Sound tab</td></tr>"
         "<tr><td><b>%1+Shift+L</b></td><td>Live Notes</td></tr>"
+        "<tr><td><b>%1+Shift+E</b></td><td>Setlist</td></tr>"
         "<tr><td><b>%1+Shift+X</b></td><td>Live FX</td></tr>"
         "<tr><td><b>F12</b></td><td>Display diagnostics</td></tr>"
         "<tr><td><b>W / X (Z / X)</b></td><td>Octave - / + (PC keys)</td></tr>"

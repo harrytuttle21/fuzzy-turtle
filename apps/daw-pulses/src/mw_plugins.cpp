@@ -25,6 +25,8 @@ QString MainWindow::afterPluginError (const QString& file, const QString& error,
                 return made;
             }
     const QString name = plugins::nameOf (path);
+    if (setlistQuiet (tr ("%1 did not open").arg (name.isEmpty() ? tr ("A plugin") : name)))   // SL1
+        return path;
     QMessageBox box (QMessageBox::Warning, title,
                      tr ("%1 (%2) could not be opened:\n%3").arg (name.isEmpty() ? tr ("The plugin") : name, place, plugins::whyNotOpened (path, error)),
                      QMessageBox::NoButton, this);
@@ -229,6 +231,8 @@ void MainWindow::connectCopies()
     {
         using session::State;
         const QString path = pluginPathAt (kind == 1 ? kGroups * 16 + a * State::kFxSlots + b : a * 16 + b - 1);
+        if (plugins::isPluginSound (path))
+            stagePlugins.insert (path);              // SL1
         if (! ownProcess (path))
             return;
         touchedPlugins.insert (path);
@@ -328,6 +332,8 @@ QList<int> MainWindow::pluginKeys (const QString& path) const
 
 void MainWindow::touchPlugin (const QString& path)
 {
+    if (plugins::isPluginSound (path))
+        stagePlugins.insert (path);                  // SL1
     if (! ownProcess (path))
         return;
     touchedPlugins.insert (path);
@@ -385,6 +391,7 @@ void MainWindow::forgetCopy (const QString& path)
 
 void MainWindow::forgetAllCopies()
 {
+    stagePlugins.clear();                            // SL1 : projet ouvert, ou enregistre
     pluginWindows.clear();
     touchedPlugins.clear();
     const auto all = settingsCopies.keys();

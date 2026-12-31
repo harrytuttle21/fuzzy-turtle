@@ -26,6 +26,7 @@ public:
         int entry = -1, at = 0;                      // bloc, et lignes depuis le debut du morceau
         double part = -1;                            // ou en est le texte, 0 a 1 (-1 : pas de duree connue)
         double block = -1;                           // ou en est le bloc, 0 a 1 (barre)
+        double total = -1;                           // SL1 : ou en est le morceau, 0 a 1
         bool whole = false;                          // texte du projet : il dure tout le morceau
         QString title, bars, key, bpm, time, from, important, nextTitle, nextImportant;   // from : « Project », « Pattern A1 03 »
         QColor color, nextColor;
@@ -41,6 +42,8 @@ public:
     void toggleAuto();
     bool key (QKeyEvent* e);                         // fleches, < > (true : prise)
     std::function<void()> playPause;
+    // SL1 (vue Setlist) : seulement le point important et le texte ; ni en-tete, ni bas, ni boutons. Lettres a la taille de la place
+    void setTextOnly (bool on);
 
     QSize minimumSizeHint() const override { return { 200, 120 }; }
     QSize sizeHint() const override { return { 640, 360 }; }
@@ -65,6 +68,7 @@ private:
     double target() const;                           // defilement pour que la ligne en cours soit bien placee
 
     Now now;
+    bool textOnly = false;                           // SL1
     std::vector<Row> rows;
     std::vector<int> texts;                          // celles qui ne sont pas vides (dans rows) : les vides ne prennent pas de temps
     Follow mode = Follow::Auto;

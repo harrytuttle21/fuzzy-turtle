@@ -5,6 +5,7 @@
 // celui du projet). Licence : GPLv3.
 #include "maschine_draw.h"
 #include "live_notes.h"
+#include "setlist_view.h"
 #include "pattern_bar.h"
 #include "song_view.h"
 #include "transport.h"
@@ -403,6 +404,7 @@ void MainWindow::showLiveNotes()
 {
     showLowDock (liveNotesDock);
     liveKeys = true;                                 // N1a : les fleches tout de suite, sans clic dans la vue
+    liveKeysFor = notesView;
     notesView->setFocus();
     refreshLiveNotes();
 }
@@ -418,27 +420,45 @@ void MainWindow::liveKeysPress (QWidget* w, const QPoint& at)
         const int tab = bar->tabAt (at);
         if (tab < 0)
             return;
-        liveKeys = bar->tabText (tab) == liveNotesDock->windowTitle();
+        const bool set = setlistDock && bar->tabText (tab) == setlistDock->windowTitle();   // SL1
+        liveKeys = set || bar->tabText (tab) == liveNotesDock->windowTitle();
+        liveKeysFor = set ? setlistView->notes : notesView;
         if (liveKeys)                                // une fois l'onglet devant : plus de champ de saisie actif ailleurs
-            QTimer::singleShot (0, notesView, [this] { if (liveKeysOn()) notesView->setFocus(); });
+            QTimer::singleShot (0, notesView, [this] { if (liveKeysOn()) liveKeysFor->setFocus(); });
         return;
     }
     for (QWidget* x = w; x && x != this; x = x->parentWidget())
         if (qobject_cast<QToolBar*> (x))
             return;
-    liveKeys = w == liveNotesDock || liveNotesDock->isAncestorOf (w);
+    const bool set = setlistDock && (w == setlistDock || setlistDock->isAncestorOf (w));   // SL1
+    liveKeys = set || w == liveNotesDock || liveNotesDock->isAncestorOf (w);
+    liveKeysFor = set ? setlistView->notes : notesView;
 }
 
 bool MainWindow::liveKeysOn() const
 {
-    return liveKeys && notesView && ! notesView->visibleRegion().isEmpty();
+    return liveKeys && liveKeysFor && ! liveKeysFor->visibleRegion().isEmpty();
 }
 
 void MainWindow::refreshLiveNotes()
 {
-    if (! notesView || ! songView || ! songView->banner || notesView->visibleRegion().isEmpty())
+    if (! notesView || ! songView || ! songView->banner)
         return;
+    const bool seen = ! notesView->visibleRegion().isEmpty(), set = setlistView && ! setlistView->visibleRegion().isEmpty();
+    if (! seen && ! set)
+        return;
+    const LiveNotes::Now n = liveNotesNow();
+    if (seen)
+        notesView->setNow (n);
+    if (set)                                         // SL1 : les memes notes dans la vue Setlist
+        refreshSetlist (&n);
+}
+
+LiveNotes::Now MainWindow::liveNotesNow() const
+{
     LiveNotes::Now n;
+    if (! songView || ! songView->banner)
+        return n;
     const auto title = [this] (int s)
     {
         const seq::Scene sc = sequencer.scene (s);
@@ -471,6 +491,7 @@ void MainWindow::refreshLiveNotes()
             n.part = double (at.row) / at.rows;
             n.block = double (at.playing ? at.row + 1 : at.row) / at.rows;
             whole = at.total > 0 ? double (at.at) / at.total : 0;
+            n.total = whole;
             const auto grid = sequencer.songBars();
             const int bar = grid.plain || at.entry >= (int) grid.meters.size() ? seq::kRowsPerBar : grid.steps (at.entry);
             n.bars = tr ("bar %1 of %2").arg (at.row / bar + 1).arg ((int) std::ceil (at.rows / double (bar) - 0.001));
@@ -504,7 +525,7 @@ void MainWindow::refreshLiveNotes()
         n.nextColor = color (next);
         n.nextImportant = QString::fromStdString (sequencer.scene (next).memo.important);
     }
-    notesView->setNow (n);
+    return n;
 }
 
 // ------------------------------------------------------------------------------ Maschine : bouton NOTES

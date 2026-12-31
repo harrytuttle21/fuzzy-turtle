@@ -8,6 +8,7 @@
 #include "sequencer.h"
 #include "session.h"
 
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QString>
@@ -30,7 +31,24 @@ public:
 
     QByteArray text() const;                          // JSON tel qu'il serait ecrit
     bool modified (const seq::Sequencer& sequencer, const session::State& state, int bpm) const;
-    void markSaved() { savedText = text(); }
+    void markSaved() { savedText = text(); saved = data; }
+
+    // SL1 (31/12, setlist) : comme modified, sans ce que JOUER change (pattern en cours, groupes coupes, octave, mode des pads,
+    // song choisie, boucle, Mute / Solo) : sinon chaque titre joue serait « modifie »
+    bool changedOnStage (const seq::Sequencer& sequencer, const session::State& state, int bpm) const;
+    // Ces changements dans `folder`/stage/project.json, prets a devenir le projet ; plugins : fichier -> « plugins/A-05.fzplugin »
+    bool saveStage (const seq::Sequencer& sequencer, const session::State& state, int bpm, const QHash<QString, QString>& plugins, QString& error) const;
+    // L'essentiel d'un projet sans l'ouvrir (vue Setlist)
+    struct Summary
+    {
+        bool ok = false;
+        int bpm = 120;
+        double seconds = -1;                          // duree de la song choisie (-1 : pas de song)
+        std::array<QString, session::kGroups> keys;   // tonalite de chaque groupe
+        QString important;
+        QStringList files;                            // sons, plugins, effets, blocs audio : chemins complets
+    };
+    static Summary summary (const QString& path);
 
     static QJsonObject padsToJson (const session::State::GroupPads& p);       // RC4b2c : mode des pads d'un groupe
     static session::State::GroupPads padsFromJson (const QJsonObject& o);
@@ -53,6 +71,7 @@ public:
 private:
     QJsonObject data;
     QByteArray savedText;
+    QJsonObject saved;                                // SL1 : le meme, en objet
 };
 
 // V6s : arpege d'un son en JSON (projet, export / import de groupe)

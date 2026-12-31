@@ -59,7 +59,19 @@ int LiveNotes::wrapFlags (const QString& text, const QFont& f, double room)
 
 double LiveNotes::unit() const
 {
+    if (textOnly)
+        return std::clamp (std::min (width() / 1080.0, height() / 400.0), 0.45, 4.0);
     return std::clamp (std::min (width() / 1280.0, height() / 720.0), 0.4, 4.0);
+}
+
+void LiveNotes::setTextOnly (bool on)
+{
+    textOnly = on;
+    for (auto* b : { back, next, autoButton, play })
+        b->setVisible (! on);
+    place();
+    scrollTo (false);
+    update();
 }
 
 QFont LiveNotes::sized (double px, bool bold) const
@@ -177,8 +189,8 @@ void LiveNotes::resizeEvent (QResizeEvent*)
 void LiveNotes::place()
 {
     const double u = unit(), w = width(), pad = 32 * u;
-    head = QRectF (0, 0, w, 82 * u);
-    bar = QRectF (0, head.bottom(), w, std::max (3.0, 8 * u));
+    head = QRectF (0, 0, w, textOnly ? 0 : 82 * u);
+    bar = QRectF (0, head.bottom(), w, textOnly ? 0 : std::max (3.0, 8 * u));
     double y = bar.bottom();
     amber = QRectF (0, y, w, 0);
     const double room = std::max (40.0, w - 2 * pad);
@@ -196,7 +208,7 @@ void LiveNotes::place()
         amber.setHeight (h + 22 * u);
         y = amber.bottom();
     }
-    const double footH = std::max (28.0, 72 * u);
+    const double footH = textOnly ? 0 : std::max (28.0, 72 * u);
     foot = QRectF (0, height() - footH, w, footH);
     body = QRectF (0, y, w, std::max (0.0, foot.top() - y));
     // Autre largeur : les lignes affichees changent ; la ligne choisie a la main garde sa place dans le texte
@@ -331,7 +343,7 @@ void LiveNotes::paintEvent (QPaintEvent* e)
     };
 
     // En haut : la scene, la mesure ; a droite la tonalite, le tempo, le temps (le temps reste en dernier si la vue est etroite)
-    if (e->region().intersects (head.united (bar).toAlignedRect()))
+    if (! textOnly && e->region().intersects (head.united (bar).toAlignedRect()))
     {
         const QColor c = now.color.isValid() ? now.color : QColor (150, 150, 162);
         p.fillRect (head, QColor (14 + c.red() / 14, 14 + c.green() / 14, 18 + c.blue() / 14));
@@ -413,6 +425,8 @@ void LiveNotes::paintEvent (QPaintEvent* e)
     }
     p.restore();
 
+    if (textOnly)
+        return;
     // En bas : la scene suivante et son point important
     p.fillRect (QRectF (0, foot.top(), width(), foot.height()), kFoot);
     p.fillRect (QRectF (0, foot.top(), width(), 1), QColor (52, 52, 62));

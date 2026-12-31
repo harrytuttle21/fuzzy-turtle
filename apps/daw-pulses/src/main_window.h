@@ -8,9 +8,12 @@
 #include "generate_dialog.h"
 #include "keyboard_view.h"
 #include "crash_report.h"
+#include "live_notes.h"
 #include "project.h"
 #include "sequencer.h"
 #include "session.h"
+#include "setlist.h"
+#include "setlist_view.h"
 #include "sound_links.h"
 #include "system_stats.h"
 
@@ -1211,6 +1214,59 @@ private:
     void buildLiveNotes();
     void showLiveNotes();
     void refreshLiveNotes();
+    LiveNotes::Now liveNotesNow() const;
+    // SL1 (31/12, mw_setlist.cpp) : la setlist d'un concert : liste des titres, NEXT / PREV, changements de scene gardes a part
+    QDockWidget* setlistDock = nullptr;
+    class SetlistView* setlistView = nullptr;
+    Setlist setlist;
+    struct SetlistCheck                              // « Check all titles » : ce qui manque
+    {
+        QStringList samples, plugins;
+        bool isEmpty() const { return samples.isEmpty() && plugins.isEmpty(); }
+        QString shortText() const;
+    };
+    struct SetlistRun
+    {
+        bool busy = false, opening = false;          // un titre s'ouvre : ni question ni fenetre
+        bool onStage = false;                        // le projet ouvert vient de la setlist : aucune fenetre d'erreur
+        bool fresh = true;                           // ouvert, pas encore joue
+        bool dirty = true;                           // relire le disque (titres, durees, changements)
+        qint64 scannedMs = 0, messageUntil = 0;
+        QSet<int> waiting;                           // plugins attendus : son 0-255, puis kGroups x 16 + voie x 4 + effet
+        int plugins = 0, next = -1, previous = -1, untimed = 0;
+        double total = 0;
+        QString file, message;
+        QStringList trouble;
+        QHash<QString, std::pair<QDateTime, Project::Summary>> summaries;
+        QHash<QString, SetlistCheck> checked;
+        std::vector<TitleList::Row> rows;
+    } setlistRun;
+    QTimer setlistTimer;
+    QSet<QString> stagePlugins;                      // plugins regles, ou fenetre ouverte, depuis l'ouverture (ou l'enregistrement)
+    void buildSetlist();
+    void showSetlist();
+    void refreshSetlist (const LiveNotes::Now* live = nullptr);
+    const Project::Summary& setlistSummary (const QString& file);
+    void setlistSay (const QString& text, int ms = 4000);
+    void setlistNext();
+    void setlistPrevious();
+    bool setlistOpen (int i);
+    void setlistPluginDone (int key, const QString& name, const QString& error);
+    void setlistReady();
+    bool setlistQuiet (const QString& text);
+    enum class Kept { Nothing, Yes, Failed };
+    Kept setlistKeepChanges();
+    void setlistChanged();                           // liste modifiee : enregistree tout de suite
+    bool setlistLoad (const QString& file);
+    bool setlistCreate (const QString& name);
+    bool setlistRename (const QString& name, bool copy);
+    void setlistAskName (bool create, bool copy = false);
+    void setlistMenu();
+    void setlistAddDialog();
+    void setlistCheck();
+    void setlistRowButton (int i, int button);
+    static bool pluginAbsent (const plugins::Info& p, const QList<plugins::Info>& known);   // pas sur cet ordinateur
+    class LiveNotes* liveKeysFor = nullptr;          // SL1 : Live Notes, ou les notes de la vue Setlist
     bool liveKeys = false;                           // vue ouverte, ou dernier clic dans cette vue : les fleches font defiler
     bool liveKeysOn() const;
     void liveKeysPress (QWidget* w, const QPoint& at);   // N1a : un clic : les fleches restent, viennent ou s'en vont

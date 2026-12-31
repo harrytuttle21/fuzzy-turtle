@@ -1,6 +1,7 @@
 // Fuzzy John DAW Pulses — projets .fuzzy. Licence : GPLv3.
 #include "project.h"
 #include "music_tables.h"
+#include "keyboard_view.h"
 #include "note_repeat.h"
 #include "plugins.h"
 
@@ -11,6 +12,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QSet>
 #include <QSettings>
 #include <QStandardPaths>
 
@@ -842,6 +844,7 @@ void Project::reset()
     file.clear();
     data = {};
     savedText.clear();
+    saved = {};
 }
 
 bool Project::load (const QString& path, QString& error)
@@ -1160,6 +1163,172 @@ QByteArray Project::text() const
 bool Project::modified (const seq::Sequencer& sequencer, const session::State& state, int bpm) const
 {
     return QJsonDocument (build (data, name, sequencer, state, bpm)).toJson (QJsonDocument::Indented) != savedText;
+}
+
+// --- SL1 (31/12) : setlist ---------------------------------------------------------------------------------
+namespace
+{
+// Ce que jouer change revient comme dans `from` (le projet enregistre)
+QJsonObject withoutPlaying (QJsonObject d, const QJsonObject& from)
+{
+    const auto back = [] (QJsonObject& o, const QJsonObject& was, std::initializer_list<const char*> keys)
+    {
+        for (const char* k : keys)
+            if (was.contains (QLatin1String (k)))
+                o[QLatin1String (k)] = was[QLatin1String (k)];
+            else
+                o.remove (QLatin1String (k));
+    };
+    back (d, from, { "song_mode", "song_current", "song_loop_from", "song_loop_to", "arr_loop", "mute_solo" });
+    if (d["songs"].isArray())
+    {
+        QJsonArray songs = d["songs"].toArray();
+        const QJsonArray was = from["songs"].toArray();
+        for (int i = 0; i < songs.size() && i < was.size(); ++i)
+        {
+            QJsonObject s = songs[i].toObject();
+            back (s, was[i].toObject(), { "arr_loop", "loop_from", "loop_to" });
+            songs[i] = s;
+        }
+        d["songs"] = songs;
+        if (const int c = d["song_current"].toInt(); c >= 0 && c < songs.size())   // « arrangement » : la song choisie
+            d["arrangement"] = songs[c].toObject()["arrangement"];
+    }
+    QJsonObject groups = d["groups"].toObject();
+    const QJsonObject before = from["groups"].toObject();
+    const QStringList names = groups.keys();
+    for (const QString& g : names)
+    {
+        QJsonObject o = groups[g].toObject();
+        const QJsonObject was = before[g].toObject();
+        back (o, was, { "current", "off", "pad_shift", "app_pads", "pc_chords" });
+        QJsonObject k = o["key"].toObject();
+        back (k, was["key"].toObject(), { "octave", "pc_octave" });
+        o["key"] = k;
+        // Un pattern vide ouvert en passant : rien a garder
+        QSet<int> known;
+        const QJsonArray old = was["patterns"].toArray(), now = o["patterns"].toArray();
+        for (const auto& p : old)
+            known.insert (p.toObject()["index"].toInt());
+        QJsonArray keep;
+        for (const auto& v : now)
+        {
+            const QJsonObject p = v.toObject();
+            if (known.contains (p["index"].toInt()) || ! p["cells"].toArray().isEmpty() || ! p["name"].toString().isEmpty() || p.contains ("memo"))
+                keep.append (p);
+        }
+        o["patterns"] = keep;
+        groups[g] = o;
+    }
+    d["groups"] = groups;
+    return d;
+}
+
+void collectFiles (const QJsonValue& v, QStringList& out)
+{
+    if (v.isArray())
+    {
+        for (const QJsonValue& e : v.toArray())
+            collectFiles (e, out);
+        return;
+    }
+    const QJsonObject o = v.toObject();
+    for (auto it = o.begin(); it != o.end(); ++it)
+        if ((it.key() == "sample" || it.key() == "file") && it->isString())
+        {
+            if (const QString f = it->toString(); ! f.isEmpty() && ! out.contains (f))
+                out << f;
+        }
+        else if (it.key() != "edit" && (it->isObject() || it->isArray()))   // ED1 : l'original d'un son modifie ne joue pas
+            collectFiles (*it, out);
+}
+}
+
+bool Project::changedOnStage (const seq::Sequencer& sequencer, const session::State& state, int bpm) const
+{
+    return withoutPlaying (build (data, name, sequencer, state, bpm), saved) != withoutPlaying (saved, saved);
+}
+
+bool Project::saveStage (const seq::Sequencer& sequencer, const session::State& state, int bpm, const QHash<QString, QString>& plugins, QString& error) const
+{
+    const QString folder = QFileInfo (file).absolutePath(), stage = folder + "/stage";
+    const QJsonObject now = withoutPlaying (build (data, name, sequencer, state, bpm), saved);
+    QSaveFile out (stage + "/project.json");
+    if (! QDir().mkpath (stage) || ! out.open (QIODevice::WriteOnly)
+        || out.write (QJsonDocument (mapPaths (now, [&] (const QString& p) { return plugins.contains (p) ? plugins.value (p) : relativePath (p, folder); }).toObject())
+                          .toJson (QJsonDocument::Indented)) < 0
+        || ! out.commit())
+    {
+        error = QCoreApplication::translate ("Project", "Cannot write %1").arg (out.fileName());
+        return false;
+    }
+    return true;
+}
+
+Project::Summary Project::summary (const QString& path)
+{
+    Summary s;
+    Project p;
+    QString error;
+    if (! p.load (path, error))
+        return s;
+    const QJsonObject& d = p.data;
+    s.ok = true;
+    s.bpm = std::clamp (d["bpm"].toInt (120), 30, 300);
+    s.important = d["notes"].toObject()["important"].toString().simplified();
+    const QJsonObject groups = d["groups"].toObject();
+    for (int g = 0; g < session::kGroups; ++g)
+    {
+        const QJsonObject k = groups[key (g)].toObject()["key"].toObject();
+        if (k.isEmpty())
+            continue;
+        QString& name = s.keys[(size_t) g];
+        static const char* roots[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+        int scale = bankToScale (k["bank_idx"].toInt (0), k["type_idx"].toInt (2));
+        if (k["app_scale"].toInt (0) < 0)
+            scale = k["app_scale"].toInt();
+        const auto& all = music::scales();
+        const auto& mine = music::customScales();
+        name = roots[std::clamp (k["root"].toInt (0), 0, 11)];
+        if (scale >= 0 && scale < (int) all.size())
+            name += QString (" ") + all[(size_t) scale].name;
+        else if (scale < 0 && -scale - 1 < (int) mine.size())
+            name += " " + mine[(size_t) (-scale - 1)].name;
+    }
+    // Duree : comme Sequencer::entryRows (le plus long pattern de la scene, fois les reprises)
+    std::array<std::array<int, seq::kPatternSlots>, session::kGroups> length {};
+    for (int g = 0; g < session::kGroups; ++g)
+    {
+        length[(size_t) g][0] = seq::kRowsPerBar;
+        for (const auto& v : groups[key (g)].toObject()["patterns"].toArray())
+            if (const int i = v.toObject()["index"].toInt (-1); i >= 0 && i < seq::kPatternSlots)
+                length[(size_t) g][(size_t) i] = v.toObject()["length"].toInt (seq::kRowsPerBar);
+    }
+    std::array<int, seq::kPatternSlots> rows;
+    rows.fill (seq::kRowsPerBar);
+    for (const auto& v : d["scenes"].toArray())
+    {
+        const QJsonObject combo = v.toObject()["groups"].toObject();
+        int most = 0;
+        for (int g = 0; g < session::kGroups; ++g)
+            if (const int i = combo[key (g)].toInt (-1); i >= 0 && i < seq::kPatternSlots)
+                most = std::max (most, length[(size_t) g][(size_t) i]);
+        if (const int i = v.toObject()["index"].toInt (-1); i >= 0 && i < seq::kPatternSlots && most > 0)
+            rows[(size_t) i] = most;
+    }
+    double total = 0;
+    for (const auto& v : d["arrangement"].toArray())
+    {
+        const QJsonObject e = v.toObject();
+        const int scene = e["scene"].toInt (-1);
+        const double bars = e["bars"].toDouble();
+        total += bars > 0 ? std::lround (bars * seq::kRowsPerBar)
+                          : std::max (1L, std::lround ((scene >= 0 && scene < seq::kPatternSlots ? rows[(size_t) scene] : seq::kRowsPerBar) * e["repeats"].toDouble (1)));
+    }
+    if (total > 0)
+        s.seconds = total / 4.0 * 60.0 / s.bpm;
+    collectFiles (d, s.files);
+    return s;
 }
 
 bool Project::save (const QString& projectsDir, QString& error)

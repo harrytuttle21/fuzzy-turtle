@@ -50,6 +50,7 @@ void MainWindow::newProject()
     transport->stop();
     liveFx->letGo();                                 // PF1
     forgetAllCopies();                               // P3e
+    setlistRun.onStage = false;                      // SL1
     loopsBeforeProject();                            // V6y11
     project.reset();
     sequencer.reset();                               // patterns, scenes : tout repart de zero
@@ -169,6 +170,7 @@ void MainWindow::openProject()
 bool MainWindow::openProjectFile (const QString& path, bool quiet)
 {
     pluginsSuspended = false;                        // projet (re)ouvert : les plugins rejouent
+    setlistRun.onStage = setlistRun.busy;            // SL1
     engineCrashes.clear();
     loadCrashCount.clear();                          // RC5e3 : les plugins mis de cote aussi
     setAsidePlugins.clear();

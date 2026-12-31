@@ -271,6 +271,15 @@ QString MainWindow::howToText() const
         "<li><b>By hand</b>: wheel, <b>&lt; &gt;</b>, or the arrow keys, until you click in another view. <b>Auto</b> comes back by itself at the next block; "
         "click <b>Auto</b> to come back now, or to stop it for good.</li></ul>"
 
+        "<h3>Play a concert: the Setlist</h3>"
+        "<ul><li>Menu <b>View &gt; Setlist</b> (Cmd+Shift+E). Create a setlist, then <b>Edit</b>: add your projects, drag a line to change the order. Your projects are not moved.</li>"
+        "<li><b>NEXT</b> opens the next title. While the music plays, hold NEXT for 1 second: a finger that slips does not stop the concert. The title opens, then waits for <b>PLAY</b> "
+        "(or plays by itself: Edit).</li>"
+        "<li><b>Notes</b> and <b>List</b> show the notes of the title, the list, or both. Drag the tab out of the window, then double-click its title bar: the whole screen.</li>"
+        "<li>No question between two titles: what you changed is kept aside, and the title says <b>Changed on stage</b>. After the concert: Edit, then <b>Keep</b> (it goes into the project) or <b>Discard</b>. "
+        "Until then, the title opens as you saved it.</li>"
+        "<li><b>Check all titles</b>, before the concert: looks for the projects, the samples and the plugins. A title that is not found is skipped by NEXT.</li></ul>"
+
         "<h3>Export only the audio tracks</h3>"
         "<ul><li><b>File &gt; Export Audio &gt; Multi Audio only</b>: from the start of the project to the end of the last audio block you hear, even if the Song is empty. No pattern plays. "
         "The volumes, pans, effects, sends and the effects of the master are in the file; Mute and Solo are respected.</li>"

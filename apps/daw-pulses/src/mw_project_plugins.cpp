@@ -10,24 +10,25 @@
 
 using session::State;
 
+// Un plugin avec un chemin (VST3) : le fichier ; sans chemin (AU) : la liste de cet ordinateur
+bool MainWindow::pluginAbsent (const plugins::Info& p, const QList<plugins::Info>& known)
+{
+    if (p.builtIn())                                 // FX1 : dans l'appli ; une version plus ancienne ne l'a peut-etre pas
+    {
+        const auto ours = plugins::builtIn();
+        return std::none_of (ours.begin(), ours.end(), [&p] (const plugins::Info& k) { return k.file == p.file; });
+    }
+    if (QDir::isAbsolutePath (p.file))
+        return ! QFile::exists (p.file);
+    return ! known.isEmpty() && std::none_of (known.begin(), known.end(), [&p] (const plugins::Info& k)
+    {
+        return k.format == p.format && k.name.compare (p.name, Qt::CaseInsensitive) == 0;
+    });
+}
+
 QList<MainWindow::PluginUse> MainWindow::projectPlugins() const
 {
     const QList<plugins::Info> known = plugins::load();
-    // "" : rien a signaler. Un plugin avec un chemin (VST3) : le fichier ; sans chemin (AU) : la liste de cet ordinateur
-    const auto absent = [&known] (const plugins::Info& p)
-    {
-        if (p.builtIn())                             // FX1 : dans l'appli ; une version plus ancienne ne l'a peut-etre pas
-        {
-            const auto ours = plugins::builtIn();
-            return std::none_of (ours.begin(), ours.end(), [&p] (const plugins::Info& k) { return k.file == p.file; });
-        }
-        if (QDir::isAbsolutePath (p.file))
-            return ! QFile::exists (p.file);
-        return ! known.isEmpty() && std::none_of (known.begin(), known.end(), [&p] (const plugins::Info& k)
-        {
-            return k.format == p.format && k.name.compare (p.name, Qt::CaseInsensitive) == 0;
-        });
-    };
     QList<PluginUse> all;
     QHash<QString, int> at;
     const auto add = [&] (const QString& path, int slot, const QString& where, const QString& what, const QString& error, const QString& bypass)
@@ -42,7 +43,7 @@ QList<MainWindow::PluginUse> MainWindow::projectPlugins() const
         if (! at.contains (key))
         {
             at.insert (key, (int) all.size());
-            all.append ({ info, readable && absent (info), {} });
+            all.append ({ info, readable && pluginAbsent (info, known), {} });
             all.last().info.instrument = readable ? info.instrument : slot < kGroups * 16;
         }
         PluginUse& use = all[at.value (key)];
