@@ -33,7 +33,8 @@ target_compile_definitions(editor_lame PRIVATE HAVE_CONFIG_H=1)
 target_compile_options(editor_lame PRIVATE -w)
 
 # Le son : une bibliotheque a part, sans Qt (audio.h ne montre rien de JUCE)
-add_library(editor_audio STATIC src/audio.cpp src/audio.h src/edit.h src/song.h src/alignment.h src/loudness.h src/resample.h src/tagging.h)
+add_library(editor_audio STATIC src/audio.cpp src/audio.h src/edit.h src/song.h src/desk.h src/alignment.h src/loudness.h src/resample.h src/tagging.h)
+target_include_directories(editor_audio SYSTEM PRIVATE ../../libs/fuzzy-audio/include)
 target_compile_definitions(editor_audio PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_USE_MP3AUDIOFORMAT=1
     JUCE_STANDALONE_APPLICATION=0)
 target_link_libraries(editor_audio
@@ -43,9 +44,9 @@ target_link_libraries(editor_audio
 # Tout sauf main.cpp : partage avec les tests. system_stats vient de DAW Pulses (une seule copie)
 set(EDITOR_SOURCES
     src/editor_window.cpp src/editor_window.h src/editor_look.cpp src/wave_view.cpp src/wave_view.h src/export_dialog.cpp src/export_dialog.h
-    src/audio_dialog.cpp src/audio_dialog.h src/tracks_panel.cpp src/tracks_panel.h src/rescue.cpp src/rescue.h src/project_file.cpp src/project_file.h src/job.h src/style.h src/version.cpp src/version.h resources/icons.qrc
+    src/audio_dialog.cpp src/audio_dialog.h src/tracks_panel.cpp src/tracks_panel.h src/fx_panel.cpp src/fx_panel.h src/tempo_panel.cpp src/tempo_panel.h src/rescue.cpp src/rescue.h src/project_file.cpp src/project_file.h src/job.h src/style.h src/version.cpp src/version.h resources/icons.qrc
     ../daw-pulses/src/system_stats.cpp ../daw-pulses/src/system_stats.h)
-set(EDITOR_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-ui/include)
+set(EDITOR_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-ui/include ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-audio/include)
 
 qt_add_executable(fuzzy-audio-editor MACOSX_BUNDLE src/main.cpp ${EDITOR_SOURCES})
 set_target_properties(fuzzy-audio-editor PROPERTIES

@@ -1,5 +1,6 @@
 // Fuzzy Quick Audio Editor — fichiers et carte son, avec JUCE (voir audio.h). Licence : GPLv3.
 #include "audio.h"
+#include "desk.h"
 #include "loudness.h"
 #include "resample.h"
 #include "tagging.h"
@@ -309,12 +310,34 @@ std::string peak (const edit::Sound& sound, Frames a, Frames b, float& result, c
 static bool isOne (float x) { return ! (x < 1) && ! (x > 1); }
 SongReader::SongReader (const edit::Song& s)
 {
+    if (edit::hasEffects (s))
+    {
+        desk = std::make_unique<Desk> (s);
+        for (const edit::Track& t : s.tracks) list.push_back ({ std::make_unique<Reader> (t.sound), {} });
+        return;
+    }
     for (size_t i = 0; i < s.tracks.size(); ++i)
         if (const edit::Sides g = edit::heardLevel (s, i); g.l > 0 || g.r > 0) list.push_back ({ std::make_unique<Reader> (s.tracks[i].sound), g });
     if (s.mixing) master = (float) edit::gainOf (s.master);
 }
+SongReader::~SongReader() = default;
 bool SongReader::read (float* left, float* right, Frames start, int count)
 {
+    if (desk != nullptr)
+    {
+        bool good = true;
+        const int late = desk->latency();
+        const auto pull = [&] (Frames from) { return [&good, this, from] (size_t i, float* x, float* y, int n) { good &= list[i].reader->read (x, y, from, n); }; };
+        if (start != next)
+        {
+            desk->reset();
+            float x[kChunk], y[kChunk];
+            for (int done = 0; done < late; done += kChunk) { const int n = std::min (kChunk, late - done); desk->run (x, y, n, start + done, pull (start + done)); }
+        }
+        for (int done = 0; done < count; done += kChunk) { const int n = std::min (kChunk, count - done); desk->run (left + done, right + done, n, start + late + done, pull (start + late + done)); }
+        next = start + count;
+        return good;
+    }
     if (list.size() == 1 && isOne (master) && isOne (list[0].level.l) && isOne (list[0].level.r)) return list[0].reader->read (left, right, start, count);           // au bit pres
     std::fill (left, left + count, 0.0f);
     std::fill (right, right + count, 0.0f);
@@ -328,6 +351,27 @@ bool SongReader::read (float* left, float* right, Frames start, int count)
         juce::FloatVectorOperations::addWithMultiply (right, r.data(), one.level.r * master, count);
     }
     return ok;
+}
+
+Frames tailOf (const edit::Song& s)
+{
+    const Frames end = s.length(), most = std::llround (10 * s.rate()), before = std::llround (15 * s.rate()), quiet = std::llround (0.5 * s.rate());
+    if (! edit::hasEffects (s) || end <= 0) return 0;
+    SongReader reader (s);
+    std::vector<float> l (4096), r (4096);
+    for (Frames at = std::max<Frames> (0, end - before); at < end; )                 // les 15 dernieres secondes suffisent
+    {
+        const int n = (int) std::min<Frames> (4096, end - at);
+        if (! reader.read (l.data(), r.data(), at, n)) return 0;
+        at += n;
+    }
+    Frames last = 0;
+    for (Frames at = 0; at < most && at - last < quiet; at += 4096)
+    {
+        reader.read (l.data(), r.data(), end + at, 4096);
+        for (int i = 0; i < 4096; ++i) if (std::max (std::abs (l[(size_t) i]), std::abs (r[(size_t) i])) > 0.0003f) last = at + i;             // -70 dB
+    }
+    return last == 0 ? 0 : std::min<Frames> (most, last + std::llround (0.1 * s.rate()));
 }
 
 const char* extensionOf (Kind k) { return k == aiff ? ".aiff" : k == flac ? ".flac" : k == mp3 ? ".mp3" : k == ogg ? ".ogg" : ".wav"; }
@@ -389,12 +433,12 @@ struct LameOutput : Output
         return file == nullptr || file->getStatus().wasOk();
     }
 };
-std::string save (const edit::Song& whole, Frames a, Frames b, const std::string& name, Format format, float& loudest, const GoOn& goOn)
+std::string save (const edit::Song& whole, Frames a, Frames b, const std::string& name, Format format, float& loudest, const GoOn& goOn, Frames tail)
 {
     edit::Song song = whole;
     b = std::min (b, whole.length());
     if (a > 0 || b < whole.length()) for (edit::Track& t : song.tracks) edit::trim (t.sound, a, std::max (a, b));                    // une partie : ses bords sont adoucis aussi
-    const Frames length = b - a;
+    const Frames length = b - a + std::max<Frames> (0, tail), fade = std::min<Frames> (tail, std::llround (song.rate() * ((double) tail > 9.9 * song.rate() ? 2 : 0.1)));
     struct { double rate; int channels; } const sound { song.rate(), song.channels() };
     if (length <= 0) return "nothing to export";
     const juce::File to = fileOf (name), part = to.getSiblingFile (to.getFileName() + ".part");
@@ -453,6 +497,9 @@ std::string save (const edit::Song& whole, Frames a, Frames b, const std::string
             else if (! reader.read (block.getWritePointer (0), block.getWritePointer (1), at, n)) error = "cannot read the sound file";
             else
             {
+                if (at + n > length - fade)           // un echo sans fin s'eteint quand meme
+                    for (int c = 0; c < 2; ++c) for (int i = 0; i < n; ++i)
+                        if (const Frames left = length - at - i; left < fade) block.getWritePointer (c)[i] *= (float) left / (float) fade;
                 loudest = std::max (loudest, block.getMagnitude (0, n));
                 juce::AudioBuffer<float> out (block.getArrayOfWritePointers(), sound.channels, n);
                 if (! writer->write (out, n)) error = "cannot write: is the disk full?";
@@ -592,66 +639,75 @@ private:
 class MixSource : public juce::PositionableAudioSource
 {
 public:
-    MixSource (const edit::Song& s, Frames from, Frames to, bool l, juce::TimeSliceThread& disk) : b (to), loop (l && to > from), strips (s.tracks.size())
+    // tail : apres `b`, laisse finir les echos. endless : une prise peut depasser la fin du morceau
+    struct Range { Frames a = 0, b = 0; bool loop = false; Frames count = 0; bool endless = false, tail = false; };
+    MixSource (const edit::Song& s, Range w, juce::TimeSliceThread& disk) : range (w), rate (s.rate()), desk (s), strips (s.tracks.size()), wait (w.count)
     {
-        for (size_t i = 0; i < strips.size(); ++i)
+        range.loop = w.loop && w.b > w.a;
+        for (Strip& x : strips)
         {
-            strips[i].sound = std::make_unique<SoundSource> (s.tracks[i].sound, from, to, l);
-            strips[i].ahead = std::make_unique<juce::BufferingAudioSource> (strips[i].sound.get(), disk, false, (int) (s.rate() * 1.5), 2);
+            const size_t i = (size_t) (&x - strips.data());
+            x.sound = std::make_unique<SoundSource> (s.tracks[i].sound, w.a, w.b, w.loop);
+            x.ahead = std::make_unique<juce::BufferingAudioSource> (x.sound.get(), disk, false, (int) (s.rate() * 1.5), 2);
         }
         set (s);
-        for (Strip& x : strips) { x.nowL = x.l; x.nowR = x.r; }
-        nowMaster = master;
         for (auto& x : tap) x.resize (kTap);
     }
-    void set (const edit::Song& s)
-    {
-        for (size_t i = 0; i < std::min (strips.size(), s.tracks.size()); ++i) { const edit::Sides g = edit::heardLevel (s, i); strips[i].l = g.l; strips[i].r = g.r; }
-        master = s.mixing ? (float) edit::gainOf (s.master) : 1.0f;
-    }
+    void set (const edit::Song& s) { desk.set (s); bpm = s.tempo; time = s.time; }
     Frames placeOf (Frames p) const { return strips.front().sound->placeOf (p); }
-    void prepareToPlay (int n, double rate) override { block.setSize (2, std::max (4096, n * 2)); for (Strip& x : strips) x.ahead->prepareToPlay (n, rate); }
+    void prepareToPlay (int n, double r) override { for (Strip& x : strips) x.ahead->prepareToPlay (n, r); }
     void releaseResources() override { for (Strip& x : strips) x.ahead->releaseResources(); }
     void setNextReadPosition (juce::int64 p) override { next = p; for (Strip& x : strips) x.ahead->setNextReadPosition (p); }
     juce::int64 getNextReadPosition() const override { return next; }
-    juce::int64 getTotalLength() const override { return loop ? std::numeric_limits<juce::int64>::max() / 4 : b; }
-    bool isLooping() const override { return loop; }
-    // L'heure de sortie du tout premier echantillon (AE4b2)
+    juce::int64 getTotalLength() const override { return range.loop || range.endless ? std::numeric_limits<juce::int64>::max() / 4 : range.b + (range.tail ? std::llround (10 * rate) : 0); }
+    bool isLooping() const override { return range.loop; }
+    bool finished() const { return over; }            // l'echo s'est eteint
+    // L'heure de sortie du premier echantillon du morceau, decompte passe (AE4b2)
     const double* clock = nullptr;
     std::atomic<double> firstAt { -1.0 };
+    // Avant de partir : attend le disque, et avale le retard des effets
     void waitReady()
     {
         juce::AudioBuffer<float> first (2, 4096);
         for (Strip& x : strips) x.ahead->waitForNextAudioBlockReady (juce::AudioSourceChannelInfo (first), 500);
+        desk.reset();
+        float x[kChunk], y[kChunk];
+        for (int late = desk.latency(), done = 0; done < late; done += kChunk) mix (x, y, std::min (kChunk, late - done), next + done);
     }
     void getNextAudioBlock (const juce::AudioSourceChannelInfo& info) override
     {
-        if (firstAt < 0 && clock != nullptr) firstAt = *clock;
+        const juce::ScopedNoDenormals fast;
+        if (firstAt < 0 && clock != nullptr) firstAt = *clock + (double) wait / rate;
         info.clearActiveBufferRegion();
-        const int sides = std::min (2, info.buffer->getNumChannels());
         for (int done = 0; done < info.numSamples;)
         {
-            const int n = std::min (info.numSamples - done, block.getNumSamples()), at = info.startSample + done;
-            for (Strip& x : strips)
+            float l[kChunk], r[kChunk];
+            int n = std::min (info.numSamples - done, kChunk);
+            Frames p = next;                          // pour le metronome : negatif pendant le decompte
+            if (wait > 0)
             {
-                x.ahead->getNextAudioBlock ({ &block, 0, n });                       // lue aussi quand elle est muette : elle reste en place
-                const float to[2] = { x.l, x.r };
-                float* was[2] = { &x.nowL, &x.nowR };
-                for (int c = 0; c < sides; ++c) { info.buffer->addFromWithRamp (c, at, block.getReadPointer (c), n, *was[c], to[c]); *was[c] = to[c]; }
+                n = (int) std::min<Frames> (n, wait);
+                std::fill (l, l + n, 0.0f);
+                std::fill (r, r + n, 0.0f);
+                p = next - wait;
+                wait -= n;
             }
-            const float m = master;
-            if (! isOne (m) || ! isOne (nowMaster)) for (int c = 0; c < sides; ++c) info.buffer->applyGainRamp (c, at, n, nowMaster, m);
-            nowMaster = m;
-            const float *l = info.buffer->getReadPointer (0, at), *r = info.buffer->getReadPointer (sides - 1, at);
-            for (int c = 0; c < 2; ++c) { const float loud = info.buffer->getMagnitude (std::min (c, sides - 1), at, n); for (float before = peak[c]; loud > before && ! peak[c].compare_exchange_weak (before, loud);) {} }
-            int s1, n1, s2, n2;
-            fifo.prepareToWrite (n, s1, n1, s2, n2);
-            std::copy (l, l + n1, tap[0].begin() + s1); std::copy (r, r + n1, tap[1].begin() + s1);
-            std::copy (l + n1, l + n1 + n2, tap[0].begin() + s2); std::copy (r + n1, r + n1 + n2, tap[1].begin() + s2);
-            fifo.finishedWrite (n1 + n2);
+            else
+            {
+                mix (l, r, n, next + desk.latency());
+                float loud = 0;
+                for (int i = 0; i < n; ++i) loud = std::max ({ loud, std::abs (l[i]), std::abs (r[i]) });
+                if (range.tail && next >= range.b) { quiet = loud < 0.0005f ? quiet + n : 0; if ((double) quiet > 0.4 * rate) over = true; }
+                listen (l, r, n);
+                next += n;
+            }
+            if (const float v = click; v > 0)
+                for (int i = 0; i < n; ++i)
+                    if (const float c = v * beats::click (range.loop ? placeOf (p + i) : p + i, bpm, time, rate); c < 0 || c > 0) { l[i] += c; r[i] += c; }
+            info.buffer->copyFrom (0, info.startSample + done, l, n);
+            if (info.buffer->getNumChannels() > 1) info.buffer->copyFrom (1, info.startSample + done, r, n);
             done += n;
         }
-        next += info.numSamples;
     }
     // Lu par la fenetre : le niveau percu, depuis Play
     void drain (Loudness& loud)
@@ -662,16 +718,41 @@ public:
         loud.add (tap[0].data() + s2, tap[1].data() + s2, n2);
         fifo.finishedRead (n1 + n2);
     }
-    std::atomic<float> peak[2] { 0.0f, 0.0f };
+    std::atomic<float> peak[2] { 0.0f, 0.0f }, click { 0.0f };
 
 private:
-    struct Strip { std::unique_ptr<SoundSource> sound; std::unique_ptr<juce::BufferingAudioSource> ahead; std::atomic<float> l { 1 }, r { 1 }; float nowL = 1, nowR = 1; };
-    const Frames b;
-    const bool loop;
+    void mix (float* l, float* r, int n, Frames place)
+    {
+        desk.run (l, r, n, placeOf (place), [this] (size_t i, float* x, float* y, int count)
+        {
+            float* both[2] = { x, y };
+            juce::AudioBuffer<float> b (both, 2, count);
+            strips[i].ahead->getNextAudioBlock (juce::AudioSourceChannelInfo (b));                                 // lue aussi quand elle est muette : elle reste en place
+        });
+    }
+    void listen (const float* l, const float* r, int n)                              // pour les vumetres
+    {
+        const float* sides[2] = { l, r };
+        for (int c = 0; c < 2; ++c)
+        {
+            float loud = 0;
+            for (int i = 0; i < n; ++i) loud = std::max (loud, std::abs (sides[c][i]));
+            for (float before = peak[c]; loud > before && ! peak[c].compare_exchange_weak (before, loud);) {}
+        }
+        int s1, n1, s2, n2;
+        fifo.prepareToWrite (n, s1, n1, s2, n2);
+        for (int c = 0; c < 2; ++c) { std::copy (sides[c], sides[c] + n1, tap[c].begin() + s1); std::copy (sides[c] + n1, sides[c] + n1 + n2, tap[c].begin() + s2); }
+        fifo.finishedWrite (n1 + n2);
+    }
+    struct Strip { std::unique_ptr<SoundSource> sound; std::unique_ptr<juce::BufferingAudioSource> ahead; };
+    Range range;
+    const double rate;
+    Desk desk;
     std::vector<Strip> strips;
-    std::atomic<float> master { 1 };
-    float nowMaster = 1;
-    juce::AudioBuffer<float> block { 2, 4096 };
+    Frames wait = 0, quiet = 0;
+    std::atomic<bool> over { false };
+    std::atomic<double> bpm { 120 };
+    std::atomic<int> time { 0 };
     std::atomic<juce::int64> next { 0 };
     static constexpr int kTap = 1 << 16;
     juce::AbstractFifo fifo { kTap };
@@ -837,7 +918,9 @@ struct Player::Inside
     juce::AudioSourcePlayer card;
     CardCallback timed { card };
     std::optional<double> lead;
-    bool along = false;                               // la prise en cours est jouee par-dessus les pistes
+    bool along = false, clicking = false;             // along : la prise en cours est jouee par-dessus les pistes
+    float clickVolume = 0;
+    double counting = 0;                              // secondes de decompte (tests)
     juce::AudioTransportSource transport;
     juce::MixerAudioSource both;                      // le montage, et ce qui s'y ajoute
     ExtraSource extra;
@@ -1086,16 +1169,23 @@ std::string Player::record (const std::string& file)
     in->taking = true;
     return {};
 }
-std::string Player::playAlong (const edit::Song& s, Frames at)
+std::string Player::playAlong (const edit::Song& s, Frames at, Frames count)
 {
-    if (const auto error = play (s, at, 0, s.length(), false); ! error.empty()) return error;
+    if (const auto error = start (s, at, 0, s.length(), false, count, true); ! error.empty()) return error;
     in->along = true;
+    in->counting = (double) count / s.rate();
     return {};
+}
+void Player::setClick (bool on, float volume)
+{
+    in->clicking = on;
+    in->clickVolume = volume;
+    if (in->source != nullptr) in->source->click = on ? volume : 0.0f;
 }
 std::optional<double> Player::takeLead() const
 {
     if (! in->along) return 0.0;
-    if (silentForTests) return 0.05 + align / 1000;
+    if (silentForTests) return 0.05 + in->counting + align / 1000;
     if (in->lead) return *in->lead + align / 1000;    // connu une fois pour toutes, meme si la carte disparait
     if (in->source == nullptr || in->device == nullptr || in->mic == nullptr || in->source->firstAt < 0 || in->ear.firstAt < 0) return {};
     const bool stamped = in->ear.stamped;
@@ -1152,11 +1242,13 @@ void Player::setMonitor (bool yes)
     in->extra.monitor = yes;
 }
 bool Player::monitor() const { return in->extra.monitor; }
-std::string Player::play (const edit::Song& song, Frames at, Frames a, Frames b, bool loop)
+std::string Player::play (const edit::Song& song, Frames at, Frames a, Frames b, bool loop) { return start (song, at, a, b, loop, 0, false); }
+std::string Player::start (const edit::Song& song, Frames at, Frames a, Frames b, bool loop, Frames count, bool endless)
 {
     in->clear();
     in->rate = song.rate();
-    in->source = std::make_unique<MixSource> (song, a, b, loop, in->disk);
+    in->source = std::make_unique<MixSource> (song, MixSource::Range { a, b, loop, count, endless, ! loop && ! endless && b >= song.length() && edit::hasEffects (song) }, in->disk);
+    in->source->click = in->clicking ? in->clickVolume : 0.0f;
     in->loud = std::make_unique<Loudness> (song.rate());
     in->lufs = -200;
     in->beganAt = at;
@@ -1202,7 +1294,7 @@ bool Player::playing() const
 {
     if (! in->on) return false;
     if (silentForTests) return in->loop || position() < in->end;
-    return in->device != nullptr && in->device->isPlaying() && in->transport.isPlaying();
+    return in->device != nullptr && in->device->isPlaying() && in->transport.isPlaying() && ! in->source->finished();
 }
 Frames Player::position() const
 {

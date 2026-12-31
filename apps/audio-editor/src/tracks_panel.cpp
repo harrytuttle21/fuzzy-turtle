@@ -41,7 +41,7 @@ TrackHead::TrackHead (QWidget* parent) : QWidget (parent)
         auto* b = new QPushButton (t, this);
         b->setCheckable (true);
         b->setFocusPolicy (Qt::NoFocus);
-        b->setFixedSize (28, 26);
+        b->setFixedSize (26, 26);
         b->setToolTip (tip);
         b->setAccessibleName (tip);
         b->setObjectName (id);
@@ -50,6 +50,9 @@ TrackHead::TrackHead (QWidget* parent) : QWidget (parent)
     arm = key ("R", tr ("Record on this track, whichever one is chosen"), "arm");
     mute = key ("M", tr ("Mute: this track is not heard"), "mute");
     solo = key ("S", tr ("Solo: only the Solo tracks are heard"), "solo");
+    fx = key ("FX", tr ("Effects of this track"), "fx");
+    fx->setFixedWidth (44);
+    connect (fx, &QPushButton::clicked, this, &TrackHead::effects);
     volume = slider ((int) edit::kQuiet * kTenth, (int) edit::kLoudest * kTenth, 96, this);
     volume->setAccessibleName (tr ("Track volume"));
     pan = slider (-100, 100, 58, this);
@@ -72,6 +75,7 @@ TrackHead::TrackHead (QWidget* parent) : QWidget (parent)
     up->addWidget (arm);
     up->addWidget (mute);
     up->addWidget (solo);
+    up->addWidget (fx);
     auto* low = new QHBoxLayout;
     low->setSpacing (8);
     low->addWidget (small (tr ("Vol"), this));
@@ -93,8 +97,10 @@ void TrackHead::changed (QSlider* s)
     QToolTip::showText (s->mapToGlobal (QPoint (s->width() / 2 - 20, -38)), s == volume ? decibelText (db) : panName (side), s);
     emit moving (db, side);
 }
-void TrackHead::show_ (const edit::Track& t, bool chosen_, bool one, bool ready)
+void TrackHead::show_ (const edit::Track& t, bool chosen_, bool one, bool ready, bool open)
 {
+    fx->setText (t.fx.empty() ? "FX" : QString ("FX %1").arg (t.fx.size()));
+    fx->setChecked (open);
     name = QString::fromStdString (t.name);
     color = trackColor (t.color);
     active = chosen_;
@@ -141,7 +147,7 @@ TrackHeads::TrackHeads (WaveView& w, QWidget* t, QWidget* parent) : QWidget (par
     top->setParent (this);
     connect (&w, &WaveView::viewChanged, this, &TrackHeads::place);
 }
-void TrackHeads::setSong (const edit::Song& s, int active, int armed)
+void TrackHeads::setSong (const edit::Song& s, int active, int armed, bool open)
 {
     while (heads.size() > s.tracks.size()) { heads.back()->hide(); heads.back()->deleteLater(); heads.pop_back(); }
     while (heads.size() < s.tracks.size())
@@ -150,7 +156,7 @@ void TrackHeads::setSong (const edit::Song& s, int active, int armed)
         heads.back()->show();
         emit made (heads.back(), (int) heads.size() - 1);
     }
-    for (size_t i = 0; i < heads.size(); ++i) heads[i]->show_ (s.tracks[i], (int) i == active, s.tracks.size() == 1, armed != 0 && s.tracks[i].id == armed);
+    for (size_t i = 0; i < heads.size(); ++i) heads[i]->show_ (s.tracks[i], (int) i == active, s.tracks.size() == 1, armed != 0 && s.tracks[i].id == armed, open && (int) i == active);
     place();
 }
 void TrackHeads::place()
@@ -201,6 +207,12 @@ MasterStrip::MasterStrip (QWidget* parent) : QWidget (parent)
     row->setSpacing (12);
     auto* n = new QLabel (tr ("Master"), this);
     n->setStyleSheet ("font-weight: 700; font-size: 14px;");
+    fx = new QPushButton ("FX", this);
+    fx->setCheckable (true);
+    fx->setFocusPolicy (Qt::NoFocus);
+    fx->setFixedSize (46, 26);
+    fx->setObjectName ("fx");
+    fx->setToolTip (tr ("Effects of the Master"));
     volume = slider ((int) edit::kQuiet * kTenth, (int) edit::kLoudest * kTenth, 140, this);
     volume->setAccessibleName (tr ("Master volume"));
     volume->installEventFilter (this);
@@ -216,7 +228,7 @@ MasterStrip::MasterStrip (QWidget* parent) : QWidget (parent)
     peak->setToolTip (tr ("The loudest instant since Play. Above 0 dB, the export would clip: lower the Master."));
     loudness->setToolTip (tr ("How loud it sounds since Play (-14 LUFS: usual for streaming)"));
     row->addWidget (n);
-    row->addSpacing (12);
+    row->addWidget (fx);
     row->addWidget (small (tr ("Vol"), this));
     row->addWidget (volume);
     row->addWidget (value);
@@ -240,6 +252,11 @@ void MasterStrip::setLevel (double db)
     const QSignalBlocker quiet (volume);
     volume->setValue ((int) std::lround (db * kTenth));
     value->setText (decibelText (db));
+}
+void MasterStrip::setEffects (int count, bool open)
+{
+    fx->setText (count == 0 ? "FX" : QString ("FX %1").arg (count));
+    fx->setChecked (open);
 }
 void MasterStrip::restart()
 {

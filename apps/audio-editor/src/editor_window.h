@@ -5,6 +5,8 @@
 #include "project_file.h"
 #include "rescue.h"
 #include "tracks_panel.h"
+#include "fx_panel.h"
+#include "tempo_panel.h"
 #include "wave_view.h"
 #include "../../daw-pulses/src/system_stats.h"
 
@@ -47,6 +49,16 @@ public:
     void copyTrack();
     void moveTrack (int by);
     bool everywhere() const;                          // « All Tracks »
+    // AE4c : les effets, le tempo
+    enum Fx { noFx, trackFx, masterFx };
+    void showFx (Fx);
+    Fx fxShown() const { return fxOpen; }
+    double tempo() const { return hasSound() ? song().tempo : blankTempo; }
+    int time() const { return hasSound() ? song().time : blankTime; }
+    void setTempo (double bpm, int time);
+    const ClickSettings& clickSettings() const { return clickOf; }
+    void setClick (const ClickSettings&);
+    QLabel* countText() const { return countLabel; }
     void arm (int track, bool);
     int armedTrack() const { return armed; }
     void setMix (const QString& label, const std::function<void (edit::Song&)>&);       // volume, pan, Mute, Solo : sans couper la lecture
@@ -67,7 +79,7 @@ public:
 
     void exportSound (std::function<void()> then = {});
     void exportWith (int part, std::function<void()> then);             // part : elle seule cochee ; -1 : tout le son
-    struct Out { QString file; edit::Frames a = 0, b = 0; QString title; int track = 0; int only = -1; };        // titre et piste : une partie
+    struct Out { QString file; edit::Frames a = 0, b = 0; QString title; int track = 0; int only = -1; bool tail = false; };        // titre et piste : une partie
     void startExport (std::vector<Out>, audio::Format, bool everything, std::function<void()> then = {});
     void restore (const QString& folder);
     void togglePlay();
@@ -92,13 +104,16 @@ public:
     {
         QAction *open, *save, *saveAs, *marker, *exportIt, *undo, *redo, *cut, *copy, *paste, *del, *trim, *split, *duplicate, *silence, *reverse, *fadeIn, *fadeOut, *normalize, *volume, *channels, *mono, *left, *right, *swap, *stereo,
                 *play, *record, *monitor, *start, *loop, *all, *none, *zoomIn, *zoomOut, *zoomSelection, *showAll, *apply,
-                *addTrack, *importTrack, *removeTrack, *renameTrack, *copyTrack, *trackUp, *trackDown, *allTracks;
+                *addTrack, *importTrack, *removeTrack, *renameTrack, *copyTrack, *trackUp, *trackDown, *allTracks, *fx, *click;
     } act {};
     WaveView* wave = nullptr;
     OverviewBar* overview = nullptr;
     QStackedWidget* pages = nullptr;
     TrackHeads* heads = nullptr;
     MasterStrip* master = nullptr;
+    FxPanel* fxPanel = nullptr;
+    TempoPanel* tempoPanel = nullptr;
+    QPushButton *tempoButton = nullptr, *fxButton = nullptr;
     QScrollBar* down = nullptr;                       // trop de pistes pour la fenetre
     QWidget *strip = nullptr, *banner = nullptr;
     QDoubleSpinBox *seconds = nullptr, *decibels = nullptr, *lufs = nullptr, *gain = nullptr;
@@ -175,6 +190,14 @@ private:
     int active = 0;
     int nextCut = 1;
     int armed = 0;                                    // AE4b2 : la piste ou vont les prises (son id) ; 0 : celle choisie
+    Fx fxOpen = noFx;
+    std::vector<edit::Effect>& effects (edit::Song& s) const { return fxOpen == masterFx ? s.masterFx : s.tracks[(size_t) active].fx; }
+    double blankTempo = 120;                          // sans rien d'ouvert : pour la premiere prise
+    int blankTime = 0;
+    ClickSettings clickOf;
+    void syncClick (bool taking);
+    double takeCount = 0;                             // secondes de decompte
+    QLabel* countLabel = nullptr;
     bool takeAlong = false, takeCut = false;          // takeCut : le debut du dessin, joue avant l'heure, est retire
 
     std::vector<State> history;

@@ -231,6 +231,11 @@ void EditorWindow::buildActions()
     act.showAll = make (tr ("Show All"), QKeySequence ("Ctrl+0"), tr ("Show the whole sound"), [this] { wave->showAll(); });
     act.apply = make (tr ("Apply"), QKeySequence (Qt::Key_Return), tr ("Apply"), [this] { applyPanel(); });
     addAction (act.apply);
+    act.fx = make (tr ("Effects"), QKeySequence (Qt::Key_F), tr ("Effects: reverb, EQ, compressor… heard at once, written only when you export"), [this] { showFx (fxOpen == noFx ? trackFx : noFx); });
+    act.fx->setCheckable (true);
+    act.click = make (tr ("Click"), QKeySequence (Qt::Key_K), tr ("Metronome, and a count-in before a take"), [this] { ClickSettings c = clickOf; c.on = act.click->isChecked(); setClick (c); });
+    act.click->setCheckable (true);
+    act.click->setChecked (clickOf.on);
     // AE4b1 : les pistes
     act.addTrack = make (tr ("+ Track"), QKeySequence ("Ctrl+Shift+T"), tr ("Add an empty track"), [this] { addTrack(); });
     act.importTrack = make (tr ("Add a Sound as a Track…"), QKeySequence(), {}, [this]
@@ -272,6 +277,8 @@ void EditorWindow::buildActions()
     m->addActions ({ act.silence, act.reverse, act.channels });
     m->addSeparator();
     m->addActions ({ act.fadeIn, act.fadeOut, act.volume, act.normalize });
+    m->addSeparator();
+    m->addAction (act.fx);
     m = menuBar()->addMenu (tr ("Track"));
     m->addActions ({ act.addTrack, act.importTrack });
     m->addSeparator();
@@ -279,7 +286,7 @@ void EditorWindow::buildActions()
     m->addSeparator();
     m->addAction (act.allTracks);
     m = menuBar()->addMenu (tr ("Play"));
-    m->addActions ({ act.play, act.record, act.start, act.loop });
+    m->addActions ({ act.play, act.record, act.start, act.loop, act.click });
     m->addSeparator();
     auto* settings = make (tr ("Audio Settings…"), QKeySequence ("Ctrl+,"), {}, [this] { audioSettings(); });
     settings->setMenuRole (QAction::PreferencesRole);
@@ -352,6 +359,23 @@ QWidget* EditorWindow::buildTop()
     middle->addWidget (rec);
     middle->addWidget (play);
     middle->addWidget (button (act.loop));
+    middle->addWidget (button (act.click));
+    tempoButton = new QPushButton;
+    tempoButton->setFocusPolicy (Qt::NoFocus);
+    tempoButton->setFixedHeight (36);
+    tempoButton->setToolTip (tr ("Tempo, time signature, count-in"));
+    tempoPanel = new TempoPanel (this);
+    connect (tempoButton, &QPushButton::clicked, this, [this]
+    {
+        tempoPanel->show_ (tempo(), time(), clickOf);
+        tempoPanel->adjustSize();
+        tempoPanel->move (tempoButton->mapToGlobal (QPoint (tempoButton->width() / 2 - tempoPanel->width() / 2, tempoButton->height() + 6)));
+        tempoPanel->show();
+    });
+    connect (tempoPanel, &TempoPanel::tempoChanged, this, [this] (double bpm) { setTempo (bpm, time()); });
+    connect (tempoPanel, &TempoPanel::timeChanged, this, [this] (int t) { setTempo (tempo(), t); });
+    connect (tempoPanel, &TempoPanel::clickChanged, this, [this] (int bars, bool always, double volume_) { ClickSettings c = clickOf; c.bars = bars; c.always = always; c.volume = volume_; setClick (c); });
+    middle->addWidget (tempoButton);
     middle->addSpacing (8);
     middle->addWidget (clock);
 
@@ -380,13 +404,14 @@ QWidget* EditorWindow::buildTools()
     auto* w = band (56, "tools");
     auto* row = rowIn (w);
     const std::vector<std::vector<QAction*>> groups { { act.cut, act.copy, act.paste, act.del }, { act.trim, act.split, act.marker, act.duplicate },
-                                                      { act.silence, act.reverse, act.channels }, { act.fadeIn, act.fadeOut, act.volume, act.normalize } };
+                                                      { act.silence, act.reverse, act.channels }, { act.fadeIn, act.fadeOut, act.volume, act.normalize, act.fx } };
     for (size_t i = 0; i < groups.size(); ++i)
     {
         if (i > 0) row->addStretch();
         for (QAction* a : groups[i])
         {
-            auto* b = button (a);
+            auto* b = button (a, a == act.fx ? QString ("FX") : QString());
+            if (a == act.fx) fxButton = b;
             b->setProperty ("tool", true);
             if (a->menu() != nullptr) connect (b, &QPushButton::clicked, a, [a, b] { a->menu()->popup (b->mapToGlobal (QPoint (0, b->height() + 4))); });
             row->addWidget (b);
@@ -505,12 +530,15 @@ QWidget* EditorWindow::buildTake()
     takeTitle = label ({}, QColor (255, 138, 138), 14, true);
     takeTime = label ("0:00.000", T::text, 14, true);
     takeTime->setMinimumWidth (76);
+    countLabel = label ({}, T::text, 18, true);
+    countLabel->setTextFormat (Qt::RichText);
+    countLabel->hide();
     takeFrom = label ({}, T::soft);
     takeLevel = levelBar (takeStrip);
     takeLevel->setFixedWidth (220);
     takeDb = label ({}, T::text, 14, true);
     takeDb->setMinimumWidth (74);
-    for (QWidget* w : { (QWidget*) takeTitle, (QWidget*) takeTime, (QWidget*) takeFrom, (QWidget*) takeLevel, (QWidget*) takeDb }) row->addWidget (w);
+    for (QWidget* w : { (QWidget*) takeTitle, (QWidget*) countLabel, (QWidget*) takeTime, (QWidget*) takeFrom, (QWidget*) takeLevel, (QWidget*) takeDb }) row->addWidget (w);
     row->addStretch();
     row->addWidget (button (act.monitor));
     auto* stop = new QPushButton (tr ("Stop"));
@@ -669,6 +697,7 @@ QWidget* EditorWindow::buildSound()
         refresh();
     });
     connect (wave, &WaveView::laneChosen, this, &EditorWindow::chooseTrack);
+    connect (master->fx, &QPushButton::clicked, this, [this] { showFx (fxOpen == masterFx ? noFx : masterFx); });
     connect (master, &MasterStrip::moving, this, [this] (double db) { edit::Song s = song(); s.master = db; player.setMix (s); });
     connect (master, &MasterStrip::moved, this, [this] (double db) { setMix (tr ("Master Volume"), [db] (edit::Song& s) { s.master = db; }); });
     foot = new QWidget;
@@ -688,6 +717,30 @@ QWidget* EditorWindow::buildSound()
     row->addWidget (button (act.zoomSelection));
     row->addWidget (button (act.showAll));
     col->addWidget (foot);
+    fxPanel = new FxPanel;
+    fxPanel->hide();
+    col->addWidget (fxPanel);
+    connect (fxPanel, &FxPanel::closed, this, [this] { showFx (noFx); });
+    connect (fxPanel, &FxPanel::added, this, [this] (const QString& kind)
+    {
+        changeSong (tr ("Add %1").arg (effectName (kind.toStdString())), [&] (edit::Song& s) { if (auto& list = effects (s); list.size() < edit::kEffects) list.push_back (freshEffect (kind.toStdString(), edit::newEffect (s))); });
+    });
+    connect (fxPanel, &FxPanel::removed, this, [this] (int n)
+    {
+        changeSong (tr ("Remove Effect"), [&] (edit::Song& s) { auto& list = effects (s); if (n < (int) list.size()) list.erase (list.begin() + n); });
+    });
+    connect (fxPanel, &FxPanel::moved, this, [this] (int from, int to)
+    {
+        changeSong (tr ("Move Effect"), [&] (edit::Song& s)
+        {
+            auto& list = effects (s);
+            const edit::Effect e = list[(size_t) from];
+            list.erase (list.begin() + from);
+            list.insert (list.begin() + to, e);
+        });
+    });
+    connect (fxPanel, &FxPanel::moving, this, [this] (int n, const edit::Effect& e) { edit::Song s = song(); effects (s)[(size_t) n] = e; player.setMix (s); });
+    connect (fxPanel, &FxPanel::changed, this, [this] (int n, const edit::Effect& e, const QString& what) { setMix (what, [&] (edit::Song& s) { effects (s)[(size_t) n] = e; }); });
     connect (wave, &WaveView::selecting, this, &EditorWindow::refresh);
     connect (wave, &WaveView::selected, this, &EditorWindow::selectionChanged);
     connect (wave, &WaveView::splitMoved, this, [this] (Frames from, Frames to) { change (tr ("Move Split"), [=] (edit::Sound& s) { edit::moveSplit (s, from, to); }); });
@@ -803,6 +856,14 @@ void EditorWindow::refresh()
     act.stereo->setEnabled (any && ! every && ! two);
     if (shown == none) act.apply->setEnabled (false);
     if (act.play->property ("on").toBool() != (on || live)) { act.play->setProperty ("on", on || live); emit act.play->changed(); }
+    act.fx->setEnabled (open);
+    act.fx->setChecked (fxOpen != noFx);
+    act.click->setEnabled (! busy);
+    tempoButton->setEnabled (! busy);
+    tempoButton->setText (tr ("%1 BPM ▾").arg (tempo(), 0, 'g', 4));
+    if (tempoPanel->isVisible()) tempoPanel->show_ (tempo(), time(), clickOf);
+    fxPanel->setEnabled (! busy);
+    if (hasSound()) { const auto& list = song().tracks[(size_t) active].fx; fxButton->setText (list.empty() ? "FX" : QString ("FX %1").arg (list.size())); }
     listen->setText (on ? tr ("Stop") : tr ("Listen"));
 
     if (live) act.play->setEnabled (true);            // Espace finit la prise

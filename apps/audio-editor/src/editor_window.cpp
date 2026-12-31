@@ -1,6 +1,7 @@
 // Fuzzy Quick Audio Editor — la fenetre : gestes, reglages, lecture, export (l'habillage est dans editor_look.cpp). Licence : GPLv3.
 #include "editor_window.h"
 #include "audio_dialog.h"
+#include "desk.h"
 #include "export_dialog.h"
 
 #include <QAction>
@@ -74,6 +75,7 @@ EditorWindow::EditorWindow()
         QSettings().remove ("takeRunning");
         if (QFileInfo (f).size() > 1000) QTimer::singleShot (0, this, [this, f] { say (tr ("The app stopped during a recording. The take is kept: %1").arg (QDir::toNativeSeparators (f)), 60000); });
     }
+    clickOf = ClickSettings::load();
     build();
     timer = new QTimer (this);
     connect (timer, &QTimer::timeout, this, &EditorWindow::tick);
@@ -216,6 +218,7 @@ void EditorWindow::begin (const edit::Song& s, const QString& n, int edits, cons
     if (projectFolder.isEmpty()) projectData = {};
     history.clear();
     active = armed = 0;
+    fxOpen = noFx;
     history.push_back ({ s, 0, ++nextCut, 0, 0, 0, {}, nextId++ });
     act.allTracks->setChecked (false);
     now = 0;
@@ -449,11 +452,11 @@ void EditorWindow::setMix (const QString& label, const std::function<void (edit:
     if (! hasSound() || (job.running() && ! measures())) return;
     edit::Song s = song();
     how (s);
-    bool same = std::abs (s.master - song().master) < 1e-9;
+    bool same = std::abs (s.master - song().master) < 1e-9 && std::abs (s.tempo - song().tempo) < 1e-9 && s.time == song().time && s.masterFx == song().masterFx;
     for (size_t i = 0; i < s.tracks.size(); ++i)
     {
         const edit::Track &x = s.tracks[i], &y = song().tracks[i];
-        same = same && std::abs (x.volume - y.volume) < 1e-9 && std::abs (x.pan - y.pan) < 1e-9 && x.mute == y.mute && x.solo == y.solo;
+        same = same && std::abs (x.volume - y.volume) < 1e-9 && std::abs (x.pan - y.pan) < 1e-9 && x.mute == y.mute && x.solo == y.solo && x.fx == y.fx;
     }
     if (same) return player.setMix (s);
     closePanel();
@@ -514,7 +517,12 @@ void EditorWindow::showSound()
     foot->layout()->setContentsMargins (s.mixing ? 24 : 0, 0, s.mixing ? 24 : 0, 0);
     heads->setVisible (s.mixing);
     master->setVisible (s.mixing);
-    if (s.mixing) { heads->setSong (s, active, armed); master->setLevel (s.master); }
+    if (s.mixing) { heads->setSong (s, active, armed, fxOpen == trackFx); master->setLevel (s.master); master->setEffects ((int) s.masterFx.size(), fxOpen == masterFx); }
+    if (fxOpen == masterFx && ! s.mixing) fxOpen = noFx;
+    fxPanel->setVisible (fxOpen != noFx);
+    if (fxOpen != noFx) fxPanel->show_ (s, fxOpen == masterFx ? -1 : active);
+    foot->setVisible (! s.mixing || fxOpen == noFx);
+    setMinimumHeight (fxOpen != noFx ? 700 : 560);
     down->setVisible (s.mixing && wave->scrollMost() > 0);
 }
 
@@ -527,6 +535,28 @@ void EditorWindow::chooseTrack (int n)
     showSound();
     refresh();
 }
+void EditorWindow::showFx (Fx f)
+{
+    if (! hasSound() || recording() || (f == masterFx && ! song().mixing)) return;
+    fxOpen = f;
+    showSound();
+    refresh();
+}
+void EditorWindow::setTempo (double bpm, int time_)
+{
+    bpm = std::clamp (bpm, 20.0, 300.0);
+    if (! hasSound()) { blankTempo = bpm; blankTime = time_; refresh(); return; }
+    setMix (std::abs (bpm - song().tempo) > 1e-9 ? tr ("Tempo") : tr ("Time Signature"), [=] (edit::Song& s) { s.tempo = bpm; s.time = time_; });
+}
+void EditorWindow::setClick (const ClickSettings& c)
+{
+    clickOf = c;
+    clickOf.save();
+    act.click->setChecked (c.on);
+    syncClick (recording());
+    refresh();
+}
+void EditorWindow::syncClick (bool taking) { player.setClick (clickOf.on && (clickOf.always || taking), (float) (clickOf.volume * clickOf.volume)); }
 void EditorWindow::arm (int n, bool yes)
 {
     if (! hasSound() || recording() || n < 0 || n >= (int) song().tracks.size()) return;
@@ -554,7 +584,11 @@ void EditorWindow::removeTrack()
     if (! hasSound() || ! song().mixing || song().tracks.size() < 2 || job.running()) return;
     const int was = active;
     edit::Song s = song();
+    const int gone = s.tracks[(size_t) active].id;
     s.tracks.erase (s.tracks.begin() + active);
+    const auto free = [gone] (std::vector<edit::Effect>& list) { for (edit::Effect& e : list) if (e.key == gone) e.key = 0; };         // plus personne ne commande
+    for (edit::Track& t : s.tracks) free (t.fx);
+    free (s.masterFx);
     active = std::min (active, (int) s.tracks.size() - 1);
     const QString n = QString::fromStdString (song().tracks[(size_t) was].name);
     closePanel();
@@ -581,6 +615,7 @@ void EditorWindow::copyTrack()
         t.id = s.tracks[(size_t) n].id;
         t.name = s.tracks[(size_t) n].name;
         t.color = s.tracks[(size_t) n].color;
+        for (edit::Effect& e : t.fx) { e.id = edit::newEffect (s); s.tracks[(size_t) n].fx.push_back (e); }
         s.tracks.pop_back();
         s.tracks.insert (s.tracks.begin() + active + 1, t);
     });
@@ -614,6 +649,12 @@ void EditorWindow::linkHead (TrackHead* h, int n)
     connect (h, &TrackHead::armed, this, [=, this] (bool yes) { arm (n, yes); });
     connect (h, &TrackHead::muted, this, [=, this] (bool yes) { setMix (yes ? tr ("Mute") : tr ("Mute Off"), [=] (edit::Song& s) { s.tracks[i].mute = yes; }); });
     connect (h, &TrackHead::soloed, this, [=, this] (bool yes) { setMix (yes ? tr ("Solo") : tr ("Solo Off"), [=] (edit::Song& s) { s.tracks[i].solo = yes; }); });
+    connect (h, &TrackHead::effects, this, [=, this]
+    {
+        const bool shut = fxOpen == trackFx && active == n;
+        chooseTrack (n);
+        showFx (shut ? noFx : trackFx);
+    });
     connect (h, &TrackHead::moving, this, [=, this] (double db, double pan_) { edit::Song s = song(); s.tracks[i].volume = db; s.tracks[i].pan = pan_; player.setMix (s); });
     connect (h, &TrackHead::moved, this, [=, this] (double db, double pan_)
     {
@@ -776,6 +817,7 @@ void EditorWindow::playFrom (Frames at)
     const auto [a, b] = playRange();
     if (b <= a) return;
     if (at < a || at >= b) at = a;
+    syncClick (false);
     const std::string error = player.play (s, at, a, b, act.loop->isChecked());
     if (! error.empty()) return say (tr ("Nothing to hear: %1").arg (QString::fromStdString (error)));
     on = true;
@@ -893,22 +935,31 @@ void EditorWindow::startRecording()
     player.setMonitor (act.monitor->isChecked());      // la sortie a pu etre fermee depuis
     QSettings().setValue ("takeRunning", takeFile);   // efface a la fin : s'il reste, l'appli a plante pendant une prise
     takeAt = hasSound() ? wave->cursorAt() : 0;
-    // 3a : les autres pistes jouent ; ce qui est sous la prise se tait
+    // 3a : les autres pistes jouent ; ce qui est sous la prise se tait. AE4c : le metronome, et son decompte
     takeAlong = takeCut = false;
-    if (hasSound() && song().mixing)
+    takeCount = 0;
+    edit::Song others = hasSound() && song().mixing ? song() : edit::single ({ {}, hasSound() ? song().rate() : player.inputRate(), 1, {} });
+    others.tempo = tempo();
+    others.time = time();
+    if (others.mixing)
     {
-        edit::Song others = song();
         others.tracks[(size_t) active].mute = true;
         for (size_t i = 0; i < others.tracks.size(); ++i) takeAlong |= edit::audible (others, i) && others.tracks[i].sound.length() > takeAt;
-        if (takeAlong)
-            if (const std::string e = player.playAlong (others, takeAt); ! e.empty())
-            {
-                player.stopRecording();
-                player.stop();
-                QSettings().remove ("takeRunning");
-                QFile::remove (takeFile);
-                return say (tr ("Not recording: the other tracks cannot be played (%1)").arg (QString::fromStdString (e)), 15000);
-            }
+    }
+    syncClick (true);
+    if (takeAlong || clickOf.on)
+    {
+        takeAlong = true;
+        const Frames count = clickOf.on ? std::llround (clickOf.bars * beats::bar (tempo(), time(), others.rate())) : 0;                       // 5a
+        takeCount = (double) count / others.rate();
+        if (const std::string e = player.playAlong (others, takeAt, count); ! e.empty())
+        {
+            player.stopRecording();
+            player.stop();
+            QSettings().remove ("takeRunning");
+            QFile::remove (takeFile);
+            return say (tr ("Not recording: the click or the other tracks cannot be played (%1)").arg (QString::fromStdString (e)), 15000);
+        }
     }
     master->restart();
     takeLow.clear();
@@ -933,6 +984,19 @@ void EditorWindow::tickTake()
     const double rate = player.inputRate(), peak = player.inputPeak();
     const std::optional<double> lead = player.takeLead();
     const Frames early = lead ? std::llround (*lead * rate) : player.recorded(), n = std::max<Frames> (0, player.recorded() - early);
+    const double left_ = ! takeAlong || takeCut || rate <= 0 ? 0 : lead ? (double) (early - player.recorded()) / rate : takeCount;       // avant que la prise commence
+    const bool counting = takeCount > 0 && left_ > 0;
+    countLabel->setVisible (counting);
+    for (QWidget* w : { (QWidget*) takeTime, (QWidget*) takeFrom }) w->setVisible (! counting);
+    takeTitle->setText ((counting ? tr ("%1 starts in") : tr ("Recording %1")).arg (takeName));
+    if (counting)
+    {
+        const double size = beats::beat (tempo(), time(), 1);
+        const int per = beats::of (time()).count, togo = std::max (1, (int) std::ceil (left_ / size)), in = (togo - 1) % per + 1;
+        QString t;
+        for (int k = per; k > 0; --k) t += k == in ? QString ("<span style='background:#e5383b; color:white'>&nbsp;%1&nbsp;</span> ").arg (k) : QString ("<span style='color:#b98088'>&nbsp;%1&nbsp;</span> ").arg (k);
+        countLabel->setText (t);
+    }
     if (! takeCut && lead && n > 0)                   // ce qui est entre avant que les pistes partent ne compte pas
     {
         const auto bins = std::min ((std::ptrdiff_t) takeLow.size(), (std::ptrdiff_t) std::max<Frames> (0, early / edit::Peaks::kBin));
@@ -966,6 +1030,7 @@ void EditorWindow::finishRecording (const QString& why)
     if (! recording()) return;
     const audio::Player::Take t = player.stopRecording();
     player.stop();                                    // les autres pistes
+    syncClick (false);
     QSettings().remove ("takeRunning");
     takeStrip->hide();
     wave->setTake (0, -1, 0, nullptr, nullptr);
@@ -1001,7 +1066,10 @@ void EditorWindow::addTake (const QString& file, const QString& part, double, co
         {
             edit::Sound s = edit::fromSource (*result);
             s.pieces.front().label = part.toStdString();
-            begin (edit::single (s), part, 1);
+            edit::Song first = edit::single (s);
+            first.tempo = blankTempo;
+            first.time = blankTime;
+            begin (first, part, 1);
             wave->setCursor (n);
             rescueTimer->start();
         }
@@ -1218,9 +1286,9 @@ void EditorWindow::exportWith (int part, std::function<void()> then)
     settings.setValue ("exportFolder", d.folder());
     if (d.tagged()) { settings.setValue ("tagArtist", d.artist->text().trimmed()); settings.setValue ("tagAlbum", d.album->text().trimmed()); }
     std::vector<Out> files;
-    if (d.chosen() == ExportDialog::eachPart) for (const auto& t : d.targets()) files.push_back ({ t.file, t.a, t.b, t.title, t.track, mixing ? t.track - 1 : -1 });
+    if (d.chosen() == ExportDialog::eachPart) for (const auto& t : d.targets()) files.push_back ({ t.file, t.a, t.b, t.title, t.track, mixing ? t.track - 1 : -1, mixing });
     else if (d.chosen() == ExportDialog::selectionOnly) files.push_back ({ d.file(), wave->selectionStart(), wave->selectionEnd(), {}, 0 });
-    else files.push_back ({ d.file(), 0, song().length(), {}, 0 });
+    else files.push_back ({ d.file(), 0, song().length(), {}, 0, -1, true });
     startExport (std::move (files), d.format(), d.chosen() == ExportDialog::wholeSound, std::move (then));
 }
 void EditorWindow::startExport (std::vector<Out> files, audio::Format format, bool everything, std::function<void()> then)
@@ -1249,19 +1317,17 @@ void EditorWindow::startExport (std::vector<Out> files, audio::Format format, bo
     job.start ([s = song(), files, format, loudest, done, total] (const Job::GoOn& goOn) -> std::string
     {
         double before = 0;
+        const auto version = [&] (const Out& f) { edit::Song one = s; one.only = f.only; if (f.only >= 0) { one.master = 0; one.masterFx.clear(); } return one; };          // une piste : ses effets, son volume, son pan (8a)
+        Frames tail = 0;                              // 2a : les echos finissent ; « Each track » : tous la meme longueur
+        for (const Out& f : files) if (f.tail) { if (! goOn (0)) return audio::kStopped; tail = std::max (tail, audio::tailOf (version (f))); }
         for (const Out& f : files)
         {
             float peak = 0;
             const double n = (double) (f.b - f.a);
             audio::Format one = format;
             if (f.track > 0) { one.tags.title = f.title.toStdString(); one.tags.track = f.track; }                 // 8a
-            edit::Song out = s;
-            if (f.only >= 0)                          // une piste : son volume et son pan, sans Mute, Solo ni Master (8a)
-            {
-                for (size_t i = 0; i < out.tracks.size(); ++i) { out.tracks[i].solo = false; out.tracks[i].mute = (int) i != f.only; }
-                out.master = 0;
-            }
-            if (const auto e = audio::save (out, f.a, f.b, f.file.toStdString(), one, peak, [&] (double p) { return goOn ((before + p * n) / total); }); ! e.empty()) return e;
+            const edit::Song out = version (f);
+            if (const auto e = audio::save (out, f.a, f.b, f.file.toStdString(), one, peak, [&] (double p) { return goOn ((before + p * n) / total); }, f.tail ? tail : 0); ! e.empty()) return e;
             *loudest = std::max (*loudest, peak);
             before += n;
             ++*done;

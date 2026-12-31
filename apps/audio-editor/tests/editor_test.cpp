@@ -2,6 +2,7 @@
 // Sans carte son, sans toucher aux vrais reglages. Licence : GPLv3.
 #include "alignment.h"
 #include "audio_dialog.h"
+#include "desk.h"
 #include "editor_window.h"
 #include "export_dialog.h"
 #include "style.h"
@@ -1420,6 +1421,239 @@ int main (int argc, char** argv)
         w.toggleRecord();
         until ([&] { return ! w.job.running(); });
         w.close();
+    }
+    section ("Les effets, calculs (AE4c)");
+    {
+        const auto burst = [&] (const QString& n, Frames from, Frames to, Frames size, float v) { return source (writeWav (tmp.path() + "/" + n + ".wav", size, 1, 48000, [=] (Frames i, int) { return i >= from && i < to ? v * std::sin (0.06f * (float) i) : 0.0f; })); };
+        const auto render = [] (const edit::Song& x, Frames from, Frames n, int block = 1000)
+        {
+            audio::SongReader r (x);
+            std::vector<float> l ((size_t) n), rr ((size_t) n);
+            for (Frames at = 0; at < n; at += block) r.read (l.data() + at, rr.data() + at, from + at, (int) std::min<Frames> (block, n - at));
+            return std::pair (l, rr);
+        };
+        const auto loud = [] (const std::vector<float>& v, Frames a, Frames b) { double t = 0; for (Frames i = a; i < b; ++i) t += v[(size_t) i] * v[(size_t) i]; return std::sqrt (t / (double) (b - a)); };
+        const auto far = [] (const std::vector<float>& a, const std::vector<float>& b) { double t = 0; for (size_t i = 0; i < a.size(); ++i) t = std::max (t, (double) std::abs (a[i] - b[i])); return t; };
+        const auto one = burst ("fx1", 0, 48000, 96000, 0.3f), two = burst ("fx2", 24000, 30000, 96000, 0.8f);
+        edit::Song dry = edit::single (edit::fromSource (one)), wet = dry;
+        wet.tracks[0].fx = { freshEffect ("fuzzy.reverb", 1) };
+        const auto d = render (dry, 0, 96000), w = render (wet, 0, 96000);
+        check (far (d.first, w.first) > 0.01 && loud (w.first, 49000, 60000) > 0.001 && near (loud (d.first, 49000, 60000), 0), "Reverb sur un son seul : elle resonne apres lui");
+        check (wet.channels() == 2 && far (w.first, w.second) > 0.001, "un son mono devient stereo");
+        check (far (render (wet, 0, 96000, 333).first, w.first) < 2e-3, QString ("meme son par petits blocs (%1)").arg (far (render (wet, 0, 96000, 333).first, w.first)));
+        wet.tracks[0].fx[0].on = false;
+        check (render (wet, 0, 96000).first == d.first, "Bypass : le son d'origine, au bit pres");
+        wet.tracks[0].fx = { freshEffect ("fuzzy.maximizer", 1) };
+        const auto x = render (wet, 0, 96000);
+        double start_ = 0, middle_ = 0;               // au tout debut il s'installe, et un son coupe net oscille un peu dans son filtre
+        for (size_t i = 0; i < 47900; ++i) (i < 1000 ? start_ : middle_) = std::max (i < 1000 ? start_ : middle_, (double) std::abs (x.first[i] - d.first[i]));
+        check (middle_ < 0.002 && start_ < 0.01, QString ("Maximizer au repos : son retard de 2 ms est compense (ecart %1, au debut %2)").arg (middle_).arg (start_));
+        wet.tracks[0].fx[0].on = false;
+        check (render (wet, 0, 96000).first == d.first, "coupe : au bit pres aussi, et a sa place");
+        for (const auto& spec : fzfx::all())
+            if (! spec.instrument)
+                for (const auto& preset : spec.presets)
+                {
+                    edit::Effect e = freshEffect (spec.id, 1);
+                    e.values = preset.values;
+                    wet.tracks[0].fx = { e };
+                    const auto y = render (wet, 0, 60000);
+                    bool fine = true;
+                    for (float v : y.first) fine = fine && std::isfinite (v) && std::abs (v) < 8;
+                    if (! fine) check (false, QString ("%1 / %2 : son valide").arg (spec.name, preset.name));
+                }
+        check (true, "tous les presets des 7 effets donnent un son valide");
+
+        // side-chain
+        edit::Song duo = edit::single (edit::fromSource (one));
+        const int v = edit::addTrack (duo, "Voice", "Music");
+        duo.tracks[(size_t) v].sound = edit::fromSource (two);
+        const auto before_ = render (duo, 0, 48000);
+        edit::Effect c = freshEffect ("fuzzy.compressor", 1);
+        for (const auto& preset : fzfx::find ("fuzzy.compressor")->presets) if (std::string (preset.name) == "Hard Pump") c.values = preset.values;
+        c.key = duo.tracks[(size_t) v].id;
+        duo.tracks[0].fx = { c };
+        duo.only = 0;
+        const auto music = render (duo, 0, 48000).first;
+        check (loud (music, 26000, 30000) < 0.5 * loud (music, 10000, 20000), "side-chain : quand Voice sonne, Music baisse");
+        check (near (loud (music, 10000, 20000), loud (d.first, 10000, 20000), 0.002), "sinon, elle ne change pas");
+        duo.tracks[(size_t) v].mute = true;
+        const auto free = render (duo, 0, 48000).first;
+        check (near (loud (free, 26000, 30000), loud (free, 10000, 20000), 0.003), "Voice muette : elle ne commande plus");
+        duo.tracks[(size_t) v].mute = false;
+        duo.only = -1;
+
+        // tempo du Delay
+        const auto tick_ = burst ("fx3", 0, 200, 96000, 0.8f);
+        edit::Song echo = edit::single (edit::fromSource (tick_));
+        edit::Effect dl = freshEffect ("fuzzy.delay", 1);
+        dl.values[0] = 8.0f / 13;                     // 1/4
+        dl.values[4] = 0;
+        echo.tracks[0].fx = { dl };
+        const auto first = [&] (double bpm) { echo.tempo = bpm; const auto y = render (echo, 0, 96000); for (size_t i = 2000; i < y.first.size(); ++i) if (std::abs (y.first[i]) + std::abs (y.second[i]) > 0.02f) return (double) i / 48000; return -1.0; };
+        check (near (first (120), 0.5, 0.004) && near (first (90), 0.6667, 0.004), QString ("Delay : 1/4 suit le tempo (%1 s a 120, %2 s a 90)").arg (first (120)).arg (first (90)));
+
+        // la fin de l'echo
+        wet.tracks[0].fx = { freshEffect ("fuzzy.reverb", 1) };
+        wet.tracks[0].sound = edit::fromSource (one);
+        edit::trim (wet.tracks[0].sound, 0, 48000);
+        const Frames tail = audio::tailOf (wet);
+        check (tail > 9600 && tail < 480000 && audio::tailOf (dry) == 0, QString ("fin de la Reverb : %1 s ; sans effet : 0").arg ((double) tail / 48000));
+        float peak_ = 0;
+        const std::string out = (tmp.path() + "/tail.wav").toStdString();
+        check (audio::save (wet, 0, 48000, out, { audio::wav, 24, 320, {} }, peak_, all, tail).empty(), "export");
+        const auto f = source (QString::fromStdString (out));
+        check (f != nullptr && f->frames == 48000 + tail && loud (samples (edit::fromSource (f)), f->frames - 200, f->frames) < 0.0004, "le fichier dure jusqu'au silence (2a)");
+        wet.tracks[0].fx[0].values[9] = 1;            // Freeze : sans fin
+        wet.tracks[0].fx[0].values[1] = 1;
+        check (audio::tailOf (wet) <= 480000, "un echo sans fin : 10 s au plus");
+
+        // garder, relire
+        duo.masterFx = { freshEffect ("fuzzy.maximizer", 5), freshEffect ("fuzzy.eq", 6) };
+        duo.masterFx[1].on = false;
+        duo.tempo = 97.5;
+        duo.time = 1;
+        std::vector<edit::SourcePtr> used;
+        const QJsonObject o = projectfile::songToJson (duo, used);
+        edit::Song back;
+        check (projectfile::songFromJson (o, used, back) && near (back.tempo, 97.5) && back.time == 1 && back.tracks[0].fx.size() == 1 && back.tracks[0].fx[0].values == duo.tracks[0].fx[0].values && back.tracks[0].fx[0].key == back.tracks[1].id && back.masterFx.size() == 2 && ! back.masterFx[1].on && render (back, 0, 48000).first == render (duo, 0, 48000).first, "projet : effets, side-chain, Master et tempo relus, meme son");
+        check (o["tracks"].toArray().isEmpty() && o["pieces"].toArray().isEmpty() && ! projectfile::empty (o), "une 0.6.0 refuse ce projet au lieu de perdre les effets");
+
+        // metronome
+        int ticks = 0;
+        bool still = true;
+        for (Frames p = -96000; p < 96000; ++p)
+        {
+            const float y = beats::click (p, 120, 0, 48000);
+            if (((p % 24000) + 24000) % 24000 == 3) ticks += std::abs (y) > 0;
+            if (((p % 24000) + 24000) % 24000 > 2500) still = still && ! (std::abs (y) > 0);
+        }
+        check (ticks == 8 && still && near (beats::bar (120, 0, 48000), 96000) && near (beats::bar (120, 1, 48000), 72000) && near (beats::bar (120, 2, 48000), 72000), "metronome : un clic par temps, aussi avant 0:00 (decompte)");
+        const auto high = [] (Frames p) { double t = 0; for (Frames i = 0; i < 1000; ++i) t += std::abs (beats::click (p + i, 120, 0, 48000)); return t; };
+        check (high (0) > high (24000) * 1.2 && near (high (0), high (96000), 0.01) && near (high (-96000), high (0), 0.01), "le premier temps est plus fort, toutes les 4 noires");
+    }
+    section ("Les effets et le metronome, la fenetre (AE4c)");
+    {
+        EditorWindow w;
+        w.ask = [&] (const QString&, const QString&, const QStringList& b) { return (int) std::max<qsizetype> (0, b.indexOf ("Discard Edits")); };
+        w.show();
+        w.openFile (writeWav (tmp.path() + "/Song/Solo.wav", 96000, 1, 48000, [] (Frames i, int) { return 0.3f * std::sin (0.05f * (float) i); }));
+        until ([&] { return w.hasSound(); });
+        check (! w.fxPanel->isVisible() && w.act.fx->isEnabled(), "FX marche sans les pistes");
+        w.act.fx->trigger();
+        int pickNext = 4;
+        QStringList seen;
+        w.fxPanel->menu = [&] (QWidget*, const QStringList& n, int) { seen = n; return pickNext; };
+        check (w.fxPanel->isVisible() && w.fxPanel->slots_[0]->isEnabled() && ! w.fxPanel->slots_[1]->isEnabled(), "le panneau s'ouvre, quatre emplacements");
+        w.fxPanel->slots_[0]->click();
+        check (seen.size() == 7 && w.song().tracks[0].fx.size() == 1 && w.song().tracks[0].fx[0].kind == "fuzzy.reverb" && w.fxButton->text() == "FX 1", "7 effets ; Reverb ajoutee");
+        QTest::qWait (30);
+        w.grab().save (shots + "/fx_one.png");
+        auto* mixKnob = static_cast<QSlider*> (w.fxPanel->knobs[7].set);
+        w.togglePlay();
+        QTest::qWait (100);
+        mixKnob->setValue (800);
+        check (near (w.song().tracks[0].fx[0].values[7], 0.8) && w.player.playing(), "un reglage : en direct, la lecture continue");
+        w.act.undo->trigger();
+        check (near (w.song().tracks[0].fx[0].values[7], 0.25) && mixKnob->value() == 250 && w.player.playing(), "Undo le ramene");
+        w.stopPlaying();
+        w.fxPanel->bypass->click();
+        check (! w.song().tracks[0].fx[0].on, "Bypass");
+        w.fxPanel->bypass->click();
+        w.fxPanel->pickPreset (3);
+        check (w.fxPanel->preset->text().contains ("Bright Plate"), "preset");
+        pickNext = 6;
+        w.fxPanel->slots_[1]->click();
+        check (w.song().tracks[0].fx.size() == 2 && w.fxPanel->chosen() == 1 && w.fxPanel->knobs.size() == 13, "EQ : ses 13 reglages");
+        QTest::qWait (30);
+        w.grab().save (shots + "/fx_eq.png");
+        emit w.fxPanel->moved (1, 0);
+        check (w.song().tracks[0].fx[0].kind == "fuzzy.eq", "l'ordre change");
+
+        // pistes, Master, side-chain
+        w.act.addTrack->trigger();
+        check (w.song().tracks[0].fx.size() == 2 && w.song().tracks[1].fx.empty() && w.fxShown() == EditorWindow::trackFx, "+ Track : les effets restent sur la premiere piste");
+        pickNext = 0;
+        w.fxPanel->slots_[0]->click();
+        check (w.fxPanel->key->isVisible() && w.song().tracks[1].fx[0].kind == "fuzzy.compressor", "Compressor sur la seconde");
+        pickNext = 1;
+        w.fxPanel->key->click();
+        check (seen.size() == 2 && w.song().tracks[1].fx[0].key == w.song().tracks[0].id && w.fxPanel->key->text().contains ("Solo"), "side-chain : la piste Solo commande");
+        QTest::qWait (30);
+        w.grab().save (shots + "/fx_side.png");
+        w.chooseTrack (0);
+        w.act.removeTrack->trigger();
+        check (w.song().tracks[0].fx[0].key == 0, "la piste qui commande est effacee : le side-chain s'arrete");
+        w.act.undo->trigger();
+        w.master->fx->click();
+        pickNext = 5;
+        w.fxPanel->slots_[0]->click();
+        check (w.fxShown() == EditorWindow::masterFx && w.song().masterFx.size() == 1 && w.master->fx->text() == "FX 1", "un Maximizer sur le Master");
+        w.fxPanel->drop->click();
+        check (w.song().masterFx.empty(), "Remove");
+        w.act.undo->trigger();
+        w.heads->heads[0]->fx->click();
+        check (w.fxShown() == EditorWindow::trackFx && w.track() == 0, "FX d'une piste : la choisit et montre les siens");
+        w.heads->heads[0]->fx->click();
+        check (w.fxShown() == EditorWindow::noFx && ! w.fxPanel->isVisible(), "une seconde fois : ferme");
+
+        // export de chaque piste : meme longueur, avec la fin de la Reverb
+        const QString out = tmp.path() + "/fxout";
+        QDir().mkpath (out);
+        w.insertFiles ({ tmp.path() + "/fx2.wav" }, 0, 1);
+        until ([&] { return ! w.job.running() && w.song().tracks[1].sound.length() > 0; });
+        w.runExport = [&] (ExportDialog& d) { d.show(); d.setFolder (out); d.what->button (ExportDialog::eachPart)->click(); d.accept(); return true; };
+        w.exportSound();
+        check (until ([&] { return ! w.job.running() && QDir (out).entryList ({ "*.wav" }).size() == 2; }), "Each track avec effets");
+        const auto a1 = source (out + "/" + QDir (out).entryList ({ "*.wav" }).value (0)), a2 = source (out + "/" + QDir (out).entryList ({ "*.wav" }).value (1));
+        check (a1 && a2 && a1->frames == a2->frames && a1->frames > 96000 + 4800, QString ("meme longueur, echo compris (%1 s)").arg (a1 ? (double) a1->frames / 48000 : 0));
+
+        // tempo
+        w.setTempo (90, 1);
+        check (near (w.song().tempo, 90) && w.song().time == 1 && w.tempoButton->text().startsWith ("90 BPM"), "tempo et mesure, dans le projet");
+        w.act.undo->trigger();
+        check (near (w.song().tempo, 120), "Undo");
+        w.tempoPanel->show_ (120, 0, w.clickSettings());
+        for (qint64 t : { 1000, 1500, 2000, 2500, 3000 }) w.tempoPanel->tapAt (t * 6 / 5);
+        check (near (w.song().tempo, 100), QString ("Tap : 600 ms entre deux coups = 100 BPM (%1)").arg (w.song().tempo));
+        w.tempoPanel->show_ (w.tempo(), w.time(), w.clickSettings());
+        w.tempoPanel->show();
+        QTest::qWait (30);
+        w.tempoPanel->grab().save (shots + "/tempo.png");
+        w.tempoPanel->hide();
+        // decompte
+        w.setTempo (240, 0);
+        w.act.click->trigger();
+        check (w.clickSettings().on && ClickSettings::load().on && w.clickSettings().bars == 1, "Click s'allume et est retenu, une mesure de decompte");
+        w.chooseTrack (1);
+        w.act.none->trigger();
+        w.wave->setCursor (0);
+        w.toggleRecord();
+        QTest::qWait (400);
+        w.grab().save (shots + "/count.png");
+        check (w.recording() && w.countText()->isVisible(), "R : le decompte d'abord");
+        w.toggleRecord();
+        check (! w.recording() && ! w.job.running() && w.messageNow().contains ("Nothing was recorded"), "arreter pendant le decompte : rien n'est garde");
+        w.toggleRecord();
+        QTest::qWait (1500);
+        check (! w.countText()->isVisible(), "puis la prise commence");
+        w.toggleRecord();
+        until ([&] { return ! w.job.running(); });
+        const auto k = edit::clips (w.song().tracks[1].sound);
+        check (k[0].part.name.starts_with ("Take") && near ((double) k[0].part.b / 48000, 0.45, 0.25), QString ("la prise ne contient pas le decompte (%1 s)").arg ((double) k[0].part.b / 48000));
+        w.close();
+        // sans rien d'ouvert
+        EditorWindow v;
+        v.ask = w.ask;
+        v.show();
+        v.setTempo (240, 1);
+        v.toggleRecord();
+        QTest::qWait (1200);
+        v.toggleRecord();
+        check (until ([&] { return v.hasSound() && ! v.job.running(); }) && near (v.song().tempo, 240) && v.song().time == 1, "premiere prise au metronome : le tempo reste avec elle");
+        v.act.click->trigger();
+        check (! ClickSettings::load().on, "Click eteint");
+        v.close();
     }
     section ("Gestes au hasard sur les pistes");
     {

@@ -10,6 +10,16 @@ namespace edit
 {
 constexpr int kTracks = 16;
 constexpr double kQuiet = -60, kLoudest = 6;          // dB ; kQuiet : silence
+constexpr size_t kEffects = 4;                        // par piste, et sur le Master
+struct Effect                                         // AE4c : un effet Fuzzy, et ses reglages
+{
+    int id = 0;                                       // le meme tant que l'effet existe
+    std::string kind;                                 // « fuzzy.reverb »
+    std::vector<float> values;
+    bool on = true;
+    int key = 0;                                      // Compressor, side-chain : la piste qui commande (son id), 0 : aucune
+    bool operator== (const Effect&) const = default;
+};
 struct Track
 {
     int id = 0;                                       // le meme tant que la piste existe
@@ -18,27 +28,35 @@ struct Track
     Sound sound;
     double volume = 0, pan = 0;                       // dB ; -1 a gauche, 1 a droite
     bool mute = false, solo = false;
+    std::vector<Effect> fx;                           // dans l'ordre
 };
 struct Song
 {
     std::vector<Track> tracks;                        // jamais vide
     bool mixing = false;                              // « + Track » a servi
     double master = 0;                                // dB
+    std::vector<Effect> masterFx;
+    double tempo = 120;                               // noires par minute
+    int time = 0;                                     // 0 : 4/4, 1 : 3/4, 2 : 6/8
+    int only = -1;                                    // export « Each track » : elle seule, sans Master
     std::vector<Marker> loose;                        // les reperes, avec plusieurs pistes ; avec une seule, ils sont dans son `sound`
     double rate() const { return tracks.empty() ? 44100 : tracks.front().sound.rate; }
     Frames length() const { Frames n = 0; for (const Track& t : tracks) n = std::max (n, t.sound.length()); return n; }
-    int channels() const { return mixing ? 2 : tracks.front().sound.channels; }
+    int channels() const { return mixing || ! tracks.front().fx.empty() ? 2 : tracks.front().sound.channels; }      // un effet peut elargir un son mono
     std::vector<Marker>& markers() { return mixing ? loose : tracks.front().sound.markers; }
     const std::vector<Marker>& markers() const { return mixing ? loose : tracks.front().sound.markers; }
 };
-inline Song single (const Sound& s) { Song g; g.tracks.push_back ({ 1, {}, 0, s, 0, 0, false, false }); return g; }
+inline Song single (const Sound& s) { Song g; g.tracks.push_back ({ 1, {}, 0, s, 0, 0, false, false, {} }); return g; }
 
 inline double gainOf (double db) { return db <= kQuiet ? 0 : std::abs (db) < 1e-9 ? 1 : std::pow (10.0, db / 20); }
 struct Sides { float l = 1, r = 1; };
 inline bool anySolo (const Song& s) { return std::any_of (s.tracks.begin(), s.tracks.end(), [] (const Track& t) { return t.solo; }); }
 inline bool audible (const Song& s, size_t i) { return ! s.mixing || (! s.tracks[i].mute && (s.tracks[i].solo || ! anySolo (s))); }
 inline Sides level (const Track& t) { const Mix m = panOf (t.pan); const double g = gainOf (t.volume); return { (float) (g * m.ll), (float) (g * m.rr) }; }
-inline Sides heardLevel (const Song& s, size_t i) { return ! s.mixing ? Sides {} : audible (s, i) ? level (s.tracks[i]) : Sides { 0, 0 }; }
+inline bool commands (const Song& s, size_t i) { return s.only >= 0 ? ! s.tracks[i].mute : audible (s, i); }                    // side-chain : une piste muette ne commande rien
+inline bool hasEffects (const Song& s) { return (s.mixing && ! s.masterFx.empty()) || std::any_of (s.tracks.begin(), s.tracks.end(), [] (const Track& t) { return ! t.fx.empty(); }); }
+inline int newEffect (const Song& s) { int n = 0; for (const Track& t : s.tracks) for (const Effect& e : t.fx) n = std::max (n, e.id); for (const Effect& e : s.masterFx) n = std::max (n, e.id); return n + 1; }
+inline Sides heardLevel (const Song& s, size_t i) { return s.only >= 0 ? ((int) i == s.only ? level (s.tracks[i]) : Sides { 0, 0 }) : ! s.mixing ? Sides {} : audible (s, i) ? level (s.tracks[i]) : Sides { 0, 0 }; }
 
 // ------------------------------------------------------------------------------------------------ les vides
 inline Piece hole (Frames n) { Piece p; p.length = n; p.split = true; return p; }

@@ -2,6 +2,8 @@
 #include "project_file.h"
 #include "version.h"
 
+#include <fuzzy/effects.h>
+
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -50,11 +52,53 @@ static QJsonObject soundToJson (const edit::Sound& s, std::vector<edit::SourcePt
     }
     return { { "rate", s.rate }, { "channels", s.channels }, { "pieces", pieces }, { "markers", markersToJson (s.markers) } };
 }
+static QJsonArray effectsToJson (const std::vector<edit::Effect>& list, const edit::Song& s)
+{
+    QJsonArray all;
+    for (const edit::Effect& e : list)
+    {
+        const fzfx::Spec* spec = fzfx::find (e.kind);
+        if (spec == nullptr) continue;
+        QJsonObject values, o { { "kind", QString::fromStdString (e.kind) }, { "on", e.on } };
+        for (size_t i = 0; i < std::min (spec->params.size(), e.values.size()); ++i) if (! spec->params[i].place && ! spec->params[i].listening) values[spec->params[i].id] = e.values[i];
+        o["values"] = values;
+        for (size_t i = 0; i < s.tracks.size(); ++i) if (e.key != 0 && s.tracks[i].id == e.key) o["sidechain"] = (int) i + 1;                // le rang de la piste
+        all.append (o);
+    }
+    return all;
+}
+static std::vector<edit::Effect> effectsFromJson (const QJsonArray& all, int& id)
+{
+    std::vector<edit::Effect> list;
+    for (const QJsonValue v : all)
+    {
+        const std::string kind = v["kind"].toString().toStdString();
+        const fzfx::Spec* spec = fzfx::find (kind);
+        if (spec == nullptr || spec->instrument || list.size() >= edit::kEffects) continue;
+        edit::Effect e { ++id, kind, {}, v["on"].toBool (true), std::max (0, v["sidechain"].toInt()) };                 // les pistes relues ont leur rang pour id
+        for (const fzfx::Param& p : spec->params) e.values.push_back (std::clamp ((float) v["values"][p.id].toDouble (p.start), 0.0f, 1.0f));
+        list.push_back (e);
+    }
+    return list;
+}
+static QJsonObject plainSongToJson (const edit::Song&, std::vector<edit::SourcePtr>&);
 QJsonObject songToJson (const edit::Song& s, std::vector<edit::SourcePtr>& sources)
+{
+    QJsonObject o = plainSongToJson (s, sources);
+    if (std::abs (s.tempo - 120) > 1e-9) o["tempo"] = s.tempo;
+    if (s.time != 0) o["time"] = s.time;
+    return edit::hasEffects (s) ? QJsonObject { { "song", o } } : o;                 // une 0.6.0 n'y trouve rien et refuse : elle perdrait les effets
+}
+static QJsonObject plainSongToJson (const edit::Song& s, std::vector<edit::SourcePtr>& sources)
 {
     Numbers numbers;
     sources.clear();
-    if (! s.mixing) return soundToJson (s.tracks.front().sound, sources, numbers);
+    if (! s.mixing)
+    {
+        QJsonObject o = soundToJson (s.tracks.front().sound, sources, numbers);
+        if (! s.tracks.front().fx.empty()) o["effects"] = effectsToJson (s.tracks.front().fx, s);
+        return o;
+    }
     QJsonArray tracks;
     for (const edit::Track& t : s.tracks)
     {
@@ -67,11 +111,14 @@ QJsonObject songToJson (const edit::Song& s, std::vector<edit::SourcePtr>& sourc
         o["pan"] = t.pan;
         if (t.mute) o["mute"] = true;
         if (t.solo) o["solo"] = true;
+        if (! t.fx.empty()) o["effects"] = effectsToJson (t.fx, s);
         tracks.append (o);
     }
-    return { { "rate", s.rate() }, { "tracks", tracks }, { "master", QJsonObject { { "volume", s.master } } }, { "markers", markersToJson (s.loose) } };
+    QJsonObject master { { "volume", s.master } };
+    if (! s.masterFx.empty()) master["effects"] = effectsToJson (s.masterFx, s);
+    return { { "rate", s.rate() }, { "tracks", tracks }, { "master", master }, { "markers", markersToJson (s.loose) } };
 }
-bool empty (const QJsonObject& m) { return m["pieces"].toArray().isEmpty() && m["tracks"].toArray().isEmpty(); }
+bool empty (const QJsonObject& m) { return m["song"].isObject() ? empty (m["song"].toObject()) : m["pieces"].toArray().isEmpty() && m["tracks"].toArray().isEmpty(); }
 
 static bool soundFromJson (const QJsonObject& o, const std::vector<edit::SourcePtr>& sources, edit::Sound& s)
 {
@@ -103,12 +150,17 @@ static bool soundFromJson (const QJsonObject& o, const std::vector<edit::SourceP
 }
 bool songFromJson (const QJsonObject& o, const std::vector<edit::SourcePtr>& sources, edit::Song& s)
 {
+    if (o["song"].isObject()) return songFromJson (o["song"].toObject(), sources, s);
     s = {};
+    int effect = 0;
+    const auto finish = [&] { s.tempo = std::clamp (o["tempo"].toDouble (120), 20.0, 300.0); s.time = std::clamp (o["time"].toInt(), 0, 2); };
     if (! o["tracks"].isArray())
     {
         edit::Sound one;
         if (! soundFromJson (o, sources, one) || one.pieces.empty()) return false;
         s = edit::single (one);
+        s.tracks.front().fx = effectsFromJson (o["effects"].toArray(), effect);
+        finish();
         return true;
     }
     s.mixing = true;
@@ -126,9 +178,12 @@ bool songFromJson (const QJsonObject& o, const std::vector<edit::SourcePtr>& sou
         one.pan = std::clamp (t["pan"].toDouble(), -1.0, 1.0);
         one.mute = t["mute"].toBool();
         one.solo = t["solo"].toBool();
+        one.fx = effectsFromJson (t["effects"].toArray(), effect);
         s.tracks.push_back (std::move (one));
     }
     s.master = std::clamp (o["master"]["volume"].toDouble(), edit::kQuiet, edit::kLoudest);
+    s.masterFx = effectsFromJson (o["master"]["effects"].toArray(), effect);
+    finish();
     edit::Sound marks;
     for (const QJsonValue v : o["markers"].toArray()) edit::mark (marks, std::max<edit::Frames> (0, (edit::Frames) v["at"].toDouble()), v["name"].toString().toStdString());
     s.loose = marks.markers;

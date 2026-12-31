@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 
+class Desk;
 namespace audio
 {
 using GoOn = std::function<bool (double)>;            // avancement 0..1 ; faux = arreter
@@ -36,10 +37,13 @@ class SongReader
 {
 public:
     explicit SongReader (const edit::Song&);
+    ~SongReader();
     bool read (float* left, float* right, edit::Frames start, int count);
 
 private:
     struct One { std::unique_ptr<Reader> reader; edit::Sides level; };
+    std::unique_ptr<Desk> desk;                       // avec des effets : se lit dans l'ordre ; ailleurs, on repart de zero
+    edit::Frames next = -1;
     std::vector<One> list;
     float master = 1;
     std::vector<float> l, r;
@@ -68,7 +72,9 @@ struct Format
 };
 const char* extensionOf (Kind);
 // Ecrit a cote (« .part »), renomme a la fin ; peak : le plus fort ecrit (plus de 1 : coupe en 16 et 24 bits)
-std::string save (const edit::Song&, edit::Frames a, edit::Frames b, const std::string& file, Format, float& peak, const GoOn&);
+std::string save (const edit::Song&, edit::Frames a, edit::Frames b, const std::string& file, Format, float& peak, const GoOn&, edit::Frames tail = 0);
+// 2a : combien de temps les effets resonnent apres la fin (10 s au plus), pour `save`
+edit::Frames tailOf (const edit::Song&);
 inline std::string save (const edit::Sound& s, edit::Frames a, edit::Frames b, const std::string& file, Format f, float& peak, const GoOn& g) { return save (edit::single (s), a, b, file, f, peak, g); }
 
 struct Column { float low[2] { 0, 0 }, high[2] { 0, 0 }; bool any = false; };
@@ -93,6 +99,8 @@ public:
     std::string play (const edit::Song&, edit::Frames at, edit::Frames a, edit::Frames b, bool loop);
     std::string play (const edit::Sound& s, edit::Frames at, edit::Frames a, edit::Frames b, bool loop) { return play (edit::single (s), at, a, b, loop); }
     void setMix (const edit::Song&);                  // volumes, pan, Mute, Solo, Master : tout de suite, sans couper le son
+    // AE4c : le metronome s'entend, il n'est ni enregistre ni exporte, ni compte dans le niveau
+    void setClick (bool on, float volume);
     struct Meter { float left = 0, right = 0; double lufs = -200; };    // cretes depuis le dernier appel ; LUFS depuis Play
     Meter meter();
     void stop();
@@ -114,7 +122,8 @@ public:
     float inputPeak();                                // le plus fort depuis le dernier appel
     std::string record (const std::string& wavFile);  // 24 bits, ecrit au fur et a mesure : un plantage n'emporte pas la prise
     // AE4b2 : pendant la prise, joue les autres pistes a partir de `at`. A appeler juste apres record
-    std::string playAlong (const edit::Song&, edit::Frames at);
+    // count : le decompte, en echantillons du morceau, avant que `at` parte
+    std::string playAlong (const edit::Song&, edit::Frames at, edit::Frames count = 0);
     // Secondes entre le debut du fichier et l'instant ou l'on a entendu `at` : ce qu'il faut sauter. Rien : pas encore connu
     std::optional<double> takeLead() const;
     void setAlignment (double ms) { align = ms; }     // la prise est avancee d'autant ; mesure avec un cable
@@ -130,6 +139,7 @@ public:
 
 private:
     struct Inside;
+    std::string start (const edit::Song&, edit::Frames at, edit::Frames a, edit::Frames b, bool loop, edit::Frames count, bool endless);
     std::unique_ptr<Inside> in;
     double align = 0;
 };
