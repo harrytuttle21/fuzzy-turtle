@@ -58,9 +58,10 @@ FT_TEST_MAIN ("a5b_test", {
     ft::wait (50);
     ft::check (QSettings().value ("midi/in").toString().isEmpty() && lastMidiSet (fake, 0).isEmpty(), "2e clic : debranche");
     ft::press (*w, "nav_click");
-    w->soundKnob (2, 50);
+    w->soundKnob (2, -50);                           // la 1re sortie (31/12 : plus de « None » en tete de liste)
+    ft::press (*w, "nav_click");                     // 31/12 : plusieurs sorties : un clic coche, comme les entrees
     ft::wait (50);
-    ft::check (QSettings().value ("midi/out").toString() == "MC-707" && lastMidiSet (fake, 1) == "MC-707", "encodeur 2 : Output MC-707");
+    ft::check (QSettings().value ("midi/out").toString() == "MC-707" && lastMidiSet (fake, 1) == "MC-707", "encodeur 2 et clic : Output MC-707");
     w->soundKnob (3, 50);
     ft::check (! w->midiPadsMode && QSettings().value ("midi/notes").toString() == "keys", "encodeur 3 : Notes = Selected sound");
     w->soundKnob (3, -50);

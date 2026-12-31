@@ -158,11 +158,13 @@ public:
     void setDrumNotes (int group, const std::array<int, 16>& notes);
     // Note MIDI envoyee pour ce son
     int midiOutNote (int group, int sound, int note) const { return midiDrumsOn (group) ? drumNote (group, sound) : note >= 0 ? note : 35 + sound; }
+    // 31/12 : fin de toutes les notes d'un canal (un groupe qui en change)
+    void midiQuiet (int channel) const;
     // RC3 : tant qu'il existe, ce son n'est pas envoye en MIDI depuis cette tache : la note vient de
     // l'appareil de sortie, qui l'a deja jouee
     struct NoMidiOut
     {
-        NoMidiOut (int group, int sound);
+        NoMidiOut (int group, int sound, const QString& port = {});   // port vide : vers aucune sortie
         ~NoMidiOut();
     };
     const MidiState& midiState() const { return midi; }

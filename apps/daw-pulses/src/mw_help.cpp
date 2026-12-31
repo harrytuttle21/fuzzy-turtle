@@ -113,6 +113,14 @@ QString MainWindow::howToText() const
         "<li><b>External MIDI synths</b>: MUTE stops their notes too. To let them play: <b>Settings &gt; MIDI</b>, turn off <b>MUTE also stops external synths</b>.</li>"
         "<li><b>Export Audio</b> keeps the sound, even with MUTE on. MUTE is not saved: the app always starts with the sound on.</li></ul>"
 
+        "<h3>A MIDI instrument in one song, the app sounds in the next</h3>"
+        "<ul><li><b>Settings &gt; MIDI</b>: the channel of each group, for all the projects.</li>"
+        "<li><b>Right-click a group &gt; MIDI Output</b>: another choice for this project only (App sounds, or a MIDI channel). It is saved with the project, and it comes back when you open it. "
+        "<b>Same as general</b> removes it. On the Maschine: SETTINGS, MIDI, page 2, <b>PROJECT</b> (button 7 above the screen).</li>"
+        "<li><b>MIDI</b> on a group: it is sent to the MIDI outputs. Its tooltip gives the channel.</li>"
+        "<li><b>Several outputs at once</b>: check them in <b>Outputs</b>. Every group is sent to all of them, and the MIDI channel sorts them out: one channel per instrument, "
+        "and each synth set to its own channel, not to Omni.</li></ul>"
+
         "<h3>All the audio tracks together</h3>"
         "<ul><li>The <b>AUDIO</b> strip of the <b>Mixer</b>, between H and the buses, is the volume of every audio track at once, on top of their own volumes. "
         "The same control, <b>ALL</b>, is at the top of <b>Multi Audio</b> and on the <b>AUDIO</b> line of <b>Songs</b> (when it is open).</li>"

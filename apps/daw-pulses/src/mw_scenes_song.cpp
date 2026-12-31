@@ -1989,6 +1989,7 @@ void MainWindow::groupContextMenu (int g, const QPoint& at)
     auto* deleteGroup = menu.addAction (several ? tr ("Delete %1 groups...").arg (count) : tr ("Delete Group %1...").arg (groupName (g)));
     menu.addSeparator();
     auto* renameAction = menu.addAction (tr ("Rename Group %1...").arg (groupName (g)));
+    fillMidiMenu (menu.addMenu (several ? tr ("MIDI Output of %1 groups").arg (count) : tr ("MIDI Output of %1").arg (groupName (g))), targets);   // 31/12
     auto* transposeAction = menu.addAction (several ? tr ("Transpose Notes of %1 groups...").arg (count) : tr ("Transpose Notes of %1...").arg (groupName (g)));   // T1
     auto* exportAction = menu.addAction (tr ("Export Group %1...").arg (groupName (g)));
     auto* kitAction = menu.addAction (tr ("Export %1 as Drum Kit...").arg (groupName (g)));   // Drums 2c2
@@ -2216,7 +2217,9 @@ QWidget* MainWindow::buildGroupColumn()
             r.name->setText (groupTitle (state, g));
             const bool empty = groupEmpty (g);
             if (const int ch = engine->midiOutChannel (g); ch > 0)   // 31/12 (choix 1a) : ce groupe part au MIDI OUT
-                r.name->setBadge ("MIDI", tr ("This group plays an external instrument: MIDI channel %1 (Settings > MIDI, for all the projects)").arg (ch),
+                r.name->setBadge ("MIDI", state.groupMidi[(size_t) g].channel >= 0
+                                      ? tr ("This group plays an external instrument: MIDI channel %1 (in this project)").arg (ch)
+                                      : tr ("This group plays an external instrument: MIDI channel %1 (Settings > MIDI, for all the projects)").arg (ch),
                                   chosen && ! empty ? QColor (17, 17, 17) : QColor (190, 190, 200));
             else
                 r.name->setBadge ({}, {}, {});

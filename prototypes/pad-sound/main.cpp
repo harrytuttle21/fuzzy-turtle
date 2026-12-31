@@ -13,9 +13,10 @@
 //          --output "nom"  impose une sortie audio ; --quiet  pas de ligne par note
 // En mode --osc, le moteur obeit aussi a SETTINGS > AUDIO / MIDI de mk3_live.py :
 //   /fuzzy/proto/audio/set   s sortie, s entree, i frequence, i tampon
-//   /fuzzy/proto/midi/set    s entree, s sortie, i horloge (0 off, 1 envoyer, 2 recevoir),
+//   /fuzzy/proto/midi/set    s entrees, s sorties (une par ligne), i horloge (0 off, 1 envoyer, 2 recevoir),
 //                            i start/stop, i thru
-//   /fuzzy/proto/midi/note   i canal, i note, i velocite, i duree ms ; /fuzzy/proto/midi/off
+//   /fuzzy/proto/midi/note   i canal, i note, i velocite, i duree ms, s sortie a sauter (facultatif) ; /fuzzy/proto/midi/off
+//                            i canal, i note, s sortie a sauter ; /fuzzy/proto/midi/quiet i canal
 //   /fuzzy/proto/transport   i lecture, f tempo
 //   /fuzzy/proto/transport/row   f tempo, i ligne, 16 x i signature (P2 : position donnee aux plugins, a chaque ligne)
 //   /fuzzy/proto/out           i 0 son (0-255) / 1 groupe / 2 piste du Multi / 3 metronome, i numero, i sortie : 0 = Main (1-2),
@@ -2569,12 +2570,17 @@ private:
         }
         if (address == "/fuzzy/proto/midi/note")
         {
-            midi.noteOut (num (0), num (1), num (2), num (3));
+            midi.noteOut (num (0), num (1), num (2), num (3), str (4));
             return;
         }
         if (address == "/fuzzy/proto/midi/off")
         {
-            midi.noteOff (num (0), num (1));
+            midi.noteOff (num (0), num (1), str (2));
+            return;
+        }
+        if (address == "/fuzzy/proto/midi/quiet")     // 31/12 : canal : fin de toutes ses notes
+        {
+            midi.quiet (num (0));
             return;
         }
         if (address == "/fuzzy/proto/transport")

@@ -423,6 +423,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
             gd["out"] = state.groupOut[(size_t) g];
         else
             gd.remove ("out");
+        if (const auto& m = state.groupMidi[(size_t) g]; m.channel >= 0)   // 31/12 : MIDI OUT de ce projet (absent = reglage general)
+            gd["midi_out"] = QJsonObject { { "channel", m.channel }, { "app", m.plusApp }, { "drums", m.drums } };
+        else
+            gd.remove ("midi_out");
         if (session::anySend (state.groupSend[(size_t) g]))   // BUS1 : envois vers les bus
             gd["sends"] = sendsJson (state.groupSend[(size_t) g]);
         else
@@ -920,6 +924,12 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
         state.groupVolume[(size_t) g] = std::clamp (gd["volume"].toInt (100), 0, 127);
         state.groupPan[(size_t) g] = std::clamp (gd["pan"].toInt (64), 0, 127);
         state.groupOut[(size_t) g] = session::State::validOut (gd["out"].toInt (0));   // E3
+        {
+            const QJsonObject m = gd["midi_out"].toObject();   // 31/12
+            state.groupMidi[(size_t) g] = {};
+            if (const int ch = m["channel"].toInt (-1); ch >= 0 && ch <= 16)
+                state.groupMidi[(size_t) g] = { ch, m["app"].toBool(), m["drums"].toBool() };
+        }
         state.groupSend[(size_t) g] = sendsFrom (gd["sends"]);   // BUS1
         state.padShift[(size_t) g] = std::clamp (gd["pad_shift"].toInt (0), -48, 48);   // lot 6
         state.groupLabel[(size_t) g] = gd["name"].toString().trimmed().left (session::kGroupLabelMax);   // RC5a : 16   // RC4b2c : minuscules gardees

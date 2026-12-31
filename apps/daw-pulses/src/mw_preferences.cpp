@@ -446,13 +446,7 @@ void MainWindow::loadMidi()
     midiDrumKeys = s.value ("midi/notes").toString() == "drums";
     midiPadBase = s.value ("midi/padBase", 36).toInt();
     midiChannel = s.value ("midi/channel", 0).toInt();
-    for (int g = 0; g < kGroups; ++g)
-    {
-        engine->setMidiOutChannel (g, s.value (QString ("midi/outCh%1").arg (g), 0).toInt());
-        engine->setMidiPlusApp (g, s.value (QString ("midi/plusApp%1").arg (g), false).toBool());
-        engine->setMidiDrums (g, s.value (QString ("midi/drums%1").arg (g), false).toBool());
-    }
-    refreshInstruments();                            // V6s1b : un groupe au MIDI OUT joue meme ses sons vides
+    applyGroupMidi();                                // canaux des groupes : reglage general, ou celui du projet
     midiMap.clear();
     for (const QString& line : s.value ("midi/learn").toStringList())
     {
@@ -487,8 +481,10 @@ void MainWindow::reopenMidi()
         return;
     const MidiState& m = engine->midiState();
     const QStringList open = m.input.split ('\n', Qt::SkipEmptyParts);
-    const QString out = QSettings().value ("midi/out").toString();
-    bool missing = ! out.isEmpty() && m.output != out && m.outputs.contains (out);
+    const QStringList openOut = m.output.split ('\n', Qt::SkipEmptyParts);
+    bool missing = false;
+    for (const QString& out : QSettings().value ("midi/out").toString().split ('\n', Qt::SkipEmptyParts))   // 31/12 : plusieurs sorties
+        missing |= ! openOut.contains (out) && m.outputs.contains (out);
     for (const QString& in : QSettings().value ("midi/in").toString().split ('\n', Qt::SkipEmptyParts))
         missing |= ! open.contains (in) && m.inputs.contains (in);
     const qint64 now = QDateTime::currentMSecsSinceEpoch();
@@ -533,14 +529,16 @@ void MainWindow::onMidiNote (int channel, int note, int velocity, const QString&
     // une carte son) ne lui est pas renvoyee : l'appareil l'a deja jouee. Au choix, car sur les prises MIDI
     // d'une carte son, l'entree et la sortie peuvent etre deux appareils differents
     std::optional<EngineLink::NoMidiOut> noReturn;
-    if (! from.isEmpty() && from == engine->midiState().output && QSettings().value ("midi/noEcho", false).toBool())
+    const QStringList outs = engine->midiState().output.split ('\n', Qt::SkipEmptyParts);
+    if (! from.isEmpty() && outs.contains (from) && QSettings().value ("midi/noEcho", false).toBool())
     {
+        const QString skip = outs.size() > 1 ? from : QString();   // 31/12 : les autres sorties la recoivent
         if (midiPadsMode && pad >= 1 && pad <= 16)
-            noReturn.emplace (down ? state.group : padGroup[(size_t) pad], pad);
+            noReturn.emplace (down ? state.group : padGroup[(size_t) pad], pad, skip);
         else if (! midiPadsMode)
         {
             const LiveNote live = ! down && liveNotes.contains (note) ? liveNotes.value (note) : LiveNote { state.sound, note, state.group };
-            noReturn.emplace (live.group, live.sound);
+            noReturn.emplace (live.group, live.sound, skip);
         }
     }
     if (midiPadsMode)                                // pads : comme les pads de la Maschine
@@ -754,56 +752,36 @@ QWidget* MainWindow::prefMidi()
     // RC3 : plusieurs entrees a la fois : une case par appareil (reglage « midi/in » : un nom par ligne)
     auto* in = new CheckListBox;                     // RC3b : menu deroulant a cases
     in->setObjectName ("midiInputs");
-    auto* out = new QComboBox;
+    // 31/12 : plusieurs sorties aussi (« midi/out » : un nom par ligne) : un synthe et le VJing Player en meme temps
+    auto* out = new CheckListBox;
+    out->setObjectName ("midiOutputs");
+    out->setToolTip (tr ("Several outputs at once: every group is sent to all of them. Give each instrument its own MIDI channel."));
     auto fillPorts = [this, in, out]
     {
         const MidiState& m = engine->midiState();
+        for (auto [box, list, key] : { std::tuple { in, m.inputs, "midi/in" }, std::tuple { out, m.outputs, "midi/out" } })
         {
-            const QStringList want = QSettings().value ("midi/in").toString().split ('\n', Qt::SkipEmptyParts);
-            QStringList items = m.inputs;
+            const QStringList want = QSettings().value (key).toString().split ('\n', Qt::SkipEmptyParts);
+            QStringList items = list;
             for (const QString& w : want)
                 if (! items.contains (w))
                     items << w;                      // appareil debranche : garde sa case
             QStringList labels;
             for (const QString& name : items)
-                labels << (m.inputs.contains (name) ? name : tr ("%1 (not connected)").arg (name));
-            in->setItems (items, labels, want);
-        }
-        for (auto [box, list, key] : { std::tuple { out, m.outputs, "midi/out" } })
-        {
-            const QString want = QSettings().value (key).toString();
-            QStringList items { tr ("None") };
-            items << list;
-            if (! want.isEmpty() && ! list.contains (want))
-                items << want;                       // appareil debranche : garde son nom
-            QStringList now;
-            for (int i = 0; i < box->count(); ++i)
-                now << box->itemText (i);
-            if (now != items)
-            {
-                QSignalBlocker block (box);
-                box->clear();
-                box->addItems (items);
-            }
-            QSignalBlocker block (box);
-            box->setCurrentIndex (want.isEmpty() ? 0 : std::max (0, box->findText (want)));
+                labels << (list.contains (name) ? name : tr ("%1 (not connected)").arg (name));
+            box->setItems (items, labels, want);
         }
     };
     fillPorts();
     auto sendLater = [this] { sendMidiSetup(); };
-    in->changed = [in, sendLater]
-    {
-        QSettings().setValue ("midi/in", in->checkedItems().join ('\n'));
-        sendLater();
-    };
-    for (auto [box, key] : { std::pair { out, "midi/out" } })
-        connect (box, &QComboBox::activated, page, [box, key, sendLater]
+    for (auto [box, key] : { std::pair { in, "midi/in" }, std::pair { out, "midi/out" } })
+        box->changed = [box, key, sendLater]
         {
-            QSettings().setValue (key, box->currentIndex() == 0 ? QString() : box->currentText());
+            QSettings().setValue (key, box->checkedItems().join ('\n'));
             sendLater();
-        });
+        };
     form->addRow (tr ("Inputs"), in);
-    form->addRow (tr ("Output"), out);
+    form->addRow (tr ("Outputs"), out);
 
     auto* notes = new QComboBox;
     notes->addItems ({ tr ("Play the pads (like the Maschine)"), tr ("Play the selected sound (keyboard)"),
@@ -896,13 +874,12 @@ QWidget* MainWindow::prefMidi()
         for (QWidget* f : std::initializer_list<QWidget*> { in, out, notes, base, channel, clock })
             f->setFixedWidth (w);                    // un nom de port plus long est coupe (entier dans la liste)
         activity->setFixedWidth (std::max (w, activity->fontMetrics().horizontalAdvance (tr ("Received %1, sent %2").arg (99999999).arg (99999999)) + 8));
-        out->view()->setMinimumWidth (out->sizeHint().width());
     };
     fix();
     QTimer::singleShot (0, page, fix);
 
     // Groupes joues par un instrument MIDI externe (sortie ci-dessus)
-    auto* outBox = new QGroupBox (tr ("Groups played by an external instrument (MIDI output)"));
+    auto* outBox = new QGroupBox (tr ("Groups played by an external instrument (MIDI output), for all the projects"));
     auto* outGrid = new QGridLayout (outBox);
     for (int g = 0; g < kGroups; ++g)
     {
@@ -910,35 +887,36 @@ QWidget* MainWindow::prefMidi()
         ch->addItem (tr ("App sounds"));
         for (int c = 1; c <= 16; ++c)
             ch->addItem (tr ("MIDI ch %1").arg (c));
-        ch->setCurrentIndex (engine->midiOutChannel (g));
+        ch->setObjectName (QString ("midiOutCh%1").arg (g));
+        const session::State::GroupMidi general = generalMidi (g);   // 31/12 : pas celui du projet ouvert
+        ch->setCurrentIndex (general.channel);
         // RC3 : entendre aussi les sons de l'appli ; notes d'un kit de batterie
         auto* plus = new QCheckBox;
         plus->setObjectName (QString ("midiPlusApp%1").arg (g));
         plus->setToolTip (tr ("Play the app sounds too, together with the external instrument"));
-        plus->setChecked (engine->midiPlusAppOn (g));
+        plus->setChecked (general.plusApp);
         auto* drums = new QCheckBox;
         drums->setObjectName (QString ("midiDrums%1").arg (g));
         drums->setToolTip (tr ("Each pad sends its own drum note: pad 1 = Kick (36), 2 = Snare (38), 3 = Closed HH (42), 4 = Open HH (46)..."));
-        drums->setChecked (engine->midiDrumsOn (g));
+        drums->setChecked (general.drums);
         for (auto* b : { plus, drums })
             b->setEnabled (ch->currentIndex() > 0);
         connect (plus, &QCheckBox::toggled, page, [this, g] (bool on)
         {
-            engine->setMidiPlusApp (g, on);
             QSettings().setValue (QString ("midi/plusApp%1").arg (g), on);
+            applyGroupMidi();
         });
         connect (drums, &QCheckBox::toggled, page, [this, g] (bool on)
         {
-            engine->setMidiDrums (g, on);
             QSettings().setValue (QString ("midi/drums%1").arg (g), on);
+            applyGroupMidi();
         });
         connect (ch, &QComboBox::activated, page, [this, g, ch, plus, drums]
         {
             for (auto* b : { plus, drums })
                 b->setEnabled (ch->currentIndex() > 0);
-            engine->setMidiOutChannel (g, ch->currentIndex());
             QSettings().setValue (QString ("midi/outCh%1").arg (g), ch->currentIndex());
-            refreshInstruments();                    // V6s1b : sons du groupe jouables (ou plus) ; pads a jour
+            applyGroupMidi();                        // V6s1b : sons du groupe jouables (ou plus) ; pads a jour
             refreshAll();
         });
         auto* label = new QLabel (groupName (g));
@@ -966,6 +944,16 @@ QWidget* MainWindow::prefMidi()
     outHint->setObjectName ("hint");
     outHint->setWordWrap (true);
     outGrid->addWidget (outHint, 5, 0, 1, 21);
+    // 31/12 : les groupes qui ont leur propre choix dans le projet ouvert (clic droit sur le groupe)
+    QStringList own;
+    for (int g = 0; g < kGroups; ++g)
+        if (state.groupMidi[(size_t) g].channel >= 0)
+            own << groupName (g) + ": " + midiChoiceText (state.groupMidi[(size_t) g]);
+    auto* ownHint = new QLabel (own.isEmpty() ? tr ("For one project only: right-click a group, MIDI Output.")
+                                              : tr ("This project has its own choice for %1. To change it: right-click the group, MIDI Output.").arg (own.join (", ")));
+    ownHint->setObjectName (own.isEmpty() ? "hint" : "midiOwn");
+    ownHint->setWordWrap (true);
+    outGrid->addWidget (ownHint, 6, 0, 1, 21);
     col->addWidget (outBox);
 
     col->addStretch (1);

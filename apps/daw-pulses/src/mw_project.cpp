@@ -80,9 +80,11 @@ void MainWindow::newProject()
         state.groupVolume[(size_t) g] = 100;
         state.groupPan[(size_t) g] = 64;
         state.groupOut[(size_t) g] = 0;              // E3
+        state.groupMidi[(size_t) g] = {};            // 31/12 : reglage general
         state.padShift[(size_t) g] = 0;              // lot 6
         state.groupLabel[(size_t) g].clear();
     }
+    applyGroupMidi();
     state.resetSounds();
     state.clearFx();                                 // nouveau projet : sans effets (V5b)
     state.clearBuses();                              // BUS1
@@ -188,6 +190,7 @@ bool MainWindow::openProjectFile (const QString& path, bool quiet)
     int bpm = 120;
     const MuteSolo before = muteSoloNow();          // A2b : pour « Keep »
     project.toApp (sequencer, state, bpm);
+    applyGroupMidi();                                // 31/12 : le MIDI OUT de ce morceau, groupe par groupe
     songView->clearAudioPick();                      // S2a
     const QString rule = muteSoloRule();             // A2b : Reset (defaut) / Keep / Save with the project
     if (rule == "keep")

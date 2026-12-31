@@ -2101,6 +2101,11 @@ void MainWindow::selectGroup (int group)
         const int g = state.group;
         state.sound = groupSound[(size_t) g] > 0 ? groupSound[(size_t) g] : firstSoundOf (g);
     }
+    if (maschineMode == ModeSettings && setPage == SetMidi && setMidiPage == 1)   // 31/12 : page MIDI GROUPS : ce groupe-la
+    {
+        setMidiGroup = state.group;
+        setLast = state.group % 8;
+    }
     if (patternBar)
         patternBar->refresh();
     QSettings().setValue ("group", state.group.load());
@@ -2375,6 +2380,17 @@ bool MainWindow::eventFilter (QObject* watched, QEvent* event)
             askedToOpen (file);
         return true;
     }
+    // 31/12 : une petite case (Octave, Velocity, Pads, tempo, Length...) gardait le clavier apres un clic sur ses fleches :
+    // les touches ne jouaient plus. Elle le rend des que la souris est relachee ; un clic dans le chiffre (la ligne de
+    // texte, un autre widget) le garde, pour taper une valeur. Pas dans les dialogues : on y passe de case en case.
+    if (event->type() == QEvent::MouseButtonRelease)
+        if (auto* box = qobject_cast<QAbstractSpinBox*> (watched); box && ! QApplication::activeModalWidget()
+            && (box->window() == this || qobject_cast<QDockWidget*> (box->window())))
+            QTimer::singleShot (0, box, [box]
+            {
+                if (QWidget* f = QApplication::focusWidget(); f && (f == box || box->isAncestorOf (f)))
+                    f->clearFocus();
+            });
     if (event->type() == QEvent::Resize && counterLabel && watched == counterLabel->parentWidget())   // Song 2a : sa forme suit la place
         QTimer::singleShot (0, this, [this] { refreshCounter (counterRow); });
     // V6w3 : Ctrl / Cmd + Z (et Redo) dans une case Length : l'annulation de l'appli, pas celle du

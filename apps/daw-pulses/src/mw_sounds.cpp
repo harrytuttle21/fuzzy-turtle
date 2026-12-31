@@ -1147,6 +1147,8 @@ void MainWindow::transferGroup (int from, int to, Transfer how)
     state.groupVolume[(size_t) to] = va;
     const int oa = state.groupOut[(size_t) from], ob = state.groupOut[(size_t) to];   // E3
     state.groupOut[(size_t) to] = oa;
+    const auto xa = state.groupMidi[(size_t) from], xb = state.groupMidi[(size_t) to];   // 31/12 : MIDI OUT de ce projet
+    state.groupMidi[(size_t) to] = xa;
     const auto sa = state.groupSend[(size_t) from], sb = state.groupSend[(size_t) to];   // BUS1 : les envois suivent le groupe
     state.groupSend[(size_t) to] = sa;
     state.groupLabel[(size_t) to] = la;
@@ -1161,10 +1163,12 @@ void MainWindow::transferGroup (int from, int to, Transfer how)
             sequencer.clearGroupPatterns (from, sequencer.patternLength (from));
         state.groupVolume[(size_t) from] = how == Transfer::Swap ? vb : 100;
         state.groupOut[(size_t) from] = how == Transfer::Swap ? ob : 0;
+        state.groupMidi[(size_t) from] = how == Transfer::Swap ? xb : session::State::GroupMidi {};
         state.groupSend[(size_t) from] = how == Transfer::Swap ? sb : decltype (sb) {};
         state.groupLabel[(size_t) from] = how == Transfer::Swap ? lb : QString();
         state.groupPads[(size_t) from] = how == Transfer::Swap ? mb : session::State::GroupPads {};
     }
+    applyGroupMidi();
     loadGroupKey();                                  // le mode du groupe choisi a pu changer
     // Liens et coupures : un son du groupe copie qui visait son propre groupe vise le nouveau
     // (B1 joue B5, comme A1 jouait A5) ; deplacer / echanger : ceux des autres sons suivent
@@ -1540,12 +1544,14 @@ bool MainWindow::deleteGroups (const QList<int>& list, bool ask)
         sequencer.clearGroupPatterns (g, sequencer.patternLength (g));
         state.groupVolume[(size_t) g] = 100;
         state.groupOut[(size_t) g] = 0;              // E3
+        state.groupMidi[(size_t) g] = {};            // 31/12
         state.groupSend[(size_t) g].fill (0);        // BUS1
         state.groupLabel[(size_t) g].clear();
         state.groupPads[(size_t) g] = {};            // RC4b2c
         state.groupMute[(size_t) g] = false;
         state.groupSolo[(size_t) g] = false;
     }
+    applyGroupMidi();
     loadGroupKey();
     groupChosen.clear();
     syncFx();

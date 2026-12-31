@@ -246,6 +246,9 @@ struct State
     std::atomic<int> pcOctave { 3 };  // A2b : octave des touches de l'ordinateur quand elle est separee (reglage)
     std::atomic<int> velocity { 100 };
     std::array<std::atomic<int>, kGroups> groupVolume;   // mixeur, 0-127 (100 = normal)
+    // 31/12 : MIDI OUT du groupe dans CE projet : -1 = comme le reglage general (Settings > MIDI), 0 = sons de l'appli, 1-16 = canal
+    struct GroupMidi { int channel = -1; bool plusApp = false, drums = false; bool operator== (const GroupMidi&) const = default; };
+    std::array<GroupMidi, kGroups> groupMidi {};
     std::array<int, kGroups> groupOut {};            // E3 (24/12) : sortie du groupe : 0 = Main (1-2), 1 = 3-4, 2 = 5-6... ; 101 : Main et 3-4
     std::array<std::atomic<int>, kGroups> groupPan;
     // lot 6 (09/12) : decalage des notes des pads du groupe (Pad mode), en demi-tons (-48..+48) ;

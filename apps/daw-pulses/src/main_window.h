@@ -1122,9 +1122,9 @@ private:
     AudioWait setAudioWait;
     bool setAsk = false;                             // « Apply? » 7 YES / 8 NO en fermant
     // A5b : MIDI page 1 (ports) / 2 (groupes) ; curseur des entrees ; groupe touche (5 +APP, 6 DRUMS) ; COLOR A-H / A2-H2
-    int setMidiPage = 0, setMidiInSel = 0, setMidiGroup = 0, setColorBank = 0, setColorGroup = 0;
-    QStringList settingsMidiInputs() const;
-    void settingsToggleInput();
+    int setMidiPage = 0, setMidiInSel = 0, setMidiOutSel = 0, setMidiGroup = 0, setColorBank = 0, setColorGroup = 0;
+    QStringList settingsMidiPorts (bool out) const;
+    void settingsTogglePort (bool out);
     int settingsGroupOf (int knob) const;
     void settingsColorsChanged();
     static QColor settingsNiColor (int i);           // les 16 couleurs de la Maschine
@@ -1421,6 +1421,14 @@ private:
     // Groups et le bloc Groups, demi-lumiere blanche sur la Maschine. Verifie aussi toutes les 500 ms.
     bool groupEmpty (int g) const;
     QString groupButtonText (int g) const;           // bloc Groups : lettre, M / S, MIDI, nom
+    // 31/12 : MIDI OUT d'un groupe : le reglage general (tous les projets), ou celui du projet (mw_midi_groups.cpp)
+    static session::State::GroupMidi generalMidi (int g);
+    session::State::GroupMidi shownMidi (int g) const;   // celui qui compte maintenant
+    void applyGroupMidi();
+    void changeMidi (int g, const session::State::GroupMidi& m);   // la ou il est regle (projet, sinon general)
+    void setGroupMidi (const QList<int>& groups, const session::State::GroupMidi& m);   // dans ce projet ; canal -1 : general
+    static QString midiChoiceText (const session::State::GroupMidi& m);
+    void fillMidiMenu (class QMenu* menu, const QList<int>& groups);
     QString emptyGroupsKey;                          // 16 groupes vides ou non (0-15), puis 16 envoyes au MIDI OUT ou non
     // Drums 1b (K1a, K2a) : l'encodeur donne ~1000 crans par tour ; Volume, Pan, Cutoff (0-127) : un tour = toute la plage
     // (8 crans par unite, Shift : 24) ; Pitch : 20 crans par demi-ton (Shift : 40). Ecran normal, PLUG-IN, MIXER.

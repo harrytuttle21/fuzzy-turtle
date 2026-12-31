@@ -68,28 +68,30 @@ bool MainWindow::settingsTabReady (int page)
 
 // ------------------------------------------------------------------------------ MIDI, COLOR : aides
 
-QStringList MainWindow::settingsMidiInputs() const
+QStringList MainWindow::settingsMidiPorts (bool out) const
 {
-    // Les entrees vues par le moteur, plus celles choisies mais debranchees (gardees, comme Settings > MIDI)
-    QStringList items = engine->midiState().inputs;
-    for (const QString& w : QSettings().value ("midi/in").toString().split ('\n', Qt::SkipEmptyParts))
+    // Les ports vus par le moteur, plus ceux choisis mais debranches (gardes, comme Settings > MIDI)
+    QStringList items = out ? engine->midiState().outputs : engine->midiState().inputs;
+    for (const QString& w : QSettings().value (out ? "midi/out" : "midi/in").toString().split ('\n', Qt::SkipEmptyParts))
         if (! items.contains (w))
             items << w;
     return items;
 }
 
-void MainWindow::settingsToggleInput()
+void MainWindow::settingsTogglePort (bool out)
 {
-    const QStringList items = settingsMidiInputs();
-    if (setMidiInSel < 0 || setMidiInSel >= (int) items.size())
+    const QStringList items = settingsMidiPorts (out);
+    const int at = out ? setMidiOutSel : setMidiInSel;
+    if (at < 0 || at >= (int) items.size())
         return;
-    QStringList want = QSettings().value ("midi/in").toString().split ('\n', Qt::SkipEmptyParts);
-    const QString port = items[setMidiInSel];
+    const QString key = out ? "midi/out" : "midi/in";
+    QStringList want = QSettings().value (key).toString().split ('\n', Qt::SkipEmptyParts);
+    const QString port = items[at];
     const bool on = ! want.contains (port);
     on ? want.append (port) : (void) want.removeAll (port);
-    QSettings().setValue ("midi/in", want.join ('\n'));
+    QSettings().setValue (key, want.join ('\n'));
     sendMidiSetup();
-    toast (QString ("MIDI IN %1: %2").arg (on ? "ON" : "OFF", plain (port).left (24)));
+    toast (QString ("MIDI %1 %2: %3").arg (out ? "OUT" : "IN", on ? "ON" : "OFF", plain (port).left (24)));
     refreshMaschine();
 }
 
@@ -244,22 +246,14 @@ QStringList MainWindow::settingsChoices (int knob, int* current) const
         QSettings st;
         switch (knob)
         {
-            case 0:
+            case 0: case 1:                          // entrees, sorties (31/12 : plusieurs aussi)
             {
-                const QStringList want = st.value ("midi/in").toString().split ('\n', Qt::SkipEmptyParts);
-                for (const QString& port : settingsMidiInputs())
+                const QStringList want = st.value (knob == 1 ? "midi/out" : "midi/in").toString().split ('\n', Qt::SkipEmptyParts);
+                const QStringList there = knob == 1 ? engine->midiState().outputs : engine->midiState().inputs;
+                for (const QString& port : settingsMidiPorts (knob == 1))
                     out << QString (want.contains (port) ? "[x] " : "[ ] ") + port
-                               + (engine->midiState().inputs.contains (port) ? QString() : QString (" (not connected)"));
-                cur = std::clamp (setMidiInSel, -1, (int) out.size() - 1);
-                break;
-            }
-            case 1:
-            {
-                const QString want = st.value ("midi/out").toString();
-                out << "None" << engine->midiState().outputs;
-                if (! want.isEmpty() && ! out.contains (want))
-                    out << want;
-                cur = want.isEmpty() ? 0 : (int) out.indexOf (want);
+                               + (there.contains (port) ? QString() : QString (" (not connected)"));
+                cur = std::clamp (knob == 1 ? setMidiOutSel : setMidiInSel, -1, (int) out.size() - 1);
                 break;
             }
             case 2: out << "Play the pads" << "Selected sound" << "Drums (GM)"; cur = midiDrumKeys ? 2 : midiPadsMode ? 0 : 1; break;
@@ -335,7 +329,7 @@ QString MainWindow::settingsHint (int knob) const
         switch (knob)
         {
             case 0: return "Turn: choose a port. 4D click: on / off";
-            case 1: return "Where the notes and the clock go";
+            case 1: return "Turn: choose a port. 4D click: on / off";
             case 2: return "MIDI notes play the pads, or the selected sound";
             case 3: return "Channel of the notes received";
             case 4: return "Send: this app leads. Receive: follow";
@@ -345,7 +339,11 @@ QString MainWindow::settingsHint (int knob) const
             default: return {};
         }
     if (setPage == SetMidi)
-        return "Group played by an external instrument (Shift: A2-H2)";
+    {
+        const int g = settingsGroupOf (knob);        // 31/12 : reglage general, ou de ce projet seulement
+        return groupName (g) + (state.groupMidi[(size_t) g].channel >= 0 ? ": this project only. 7 PROJECT: like the others"
+                                                                         : ": all projects. 7 PROJECT: only this one");
+    }
     if (setPage == SetColor)
         return "Color of the group (the 16 Maschine colors)";
     if (setPage == SetHardware)
@@ -381,7 +379,7 @@ void MainWindow::settingsStep (int knob, int steps)
         switch (knob)
         {
             case 0: setMidiInSel = to; send = false; break;   // le curseur ; le clic du 4D branche / debranche
-            case 1: st.setValue ("midi/out", to == 0 ? QString() : list[to]); break;
+            case 1: setMidiOutSel = to; send = false; break;
             case 2:
                 midiPadsMode = to != 1;
                 midiDrumKeys = to == 2;              // Drums 3 : notes de batterie -> roles
@@ -402,10 +400,9 @@ void MainWindow::settingsStep (int knob, int steps)
     {
         const int g = settingsGroupOf (knob);
         setMidiGroup = g;
-        engine->setMidiOutChannel (g, to);
-        QSettings().setValue (QString ("midi/outCh%1").arg (g), to);
-        refreshInstruments();                        // sons du groupe jouables (ou plus) ; pads a jour
-        refreshAll();
+        session::State::GroupMidi m = shownMidi (g);
+        m.channel = to;
+        changeMidi (g, m);                           // sons du groupe jouables (ou plus) ; pads a jour
     }
     else if (setPage == SetColor)
     {
@@ -518,9 +515,9 @@ bool MainWindow::settingsModeButton (const QString& name)
 {
     if (! name.startsWith ("screen_") && ! name.startsWith ("nav_"))
         return false;
-    if (name == "nav_click" && ! setAsk && setPage == SetMidi && setMidiPage == 0 && setLast == 0)
+    if (name == "nav_click" && ! setAsk && setPage == SetMidi && setMidiPage == 0 && setLast <= 1)
     {
-        settingsToggleInput();                       // A5b : l'entree sous le curseur branchee / debranchee
+        settingsTogglePort (setLast == 1);           // A5b : le port sous le curseur branche / debranche
         return true;
     }
     if ((name == "nav_prev" || name == "nav_next" || name == "nav_left" || name == "nav_right") && ! setAsk)
@@ -529,7 +526,8 @@ bool MainWindow::settingsModeButton (const QString& name)
         if (setPage == SetMidi && to != setMidiPage)  // A5b : page 2 = les groupes
         {
             setMidiPage = to;
-            setLast = 0;
+            setMidiGroup = state.group;              // 31/12 : le groupe choisi d'abord (boutons A-H : un autre)
+            setLast = to ? state.group % 8 : 0;
             knobAcc.fill (0);
             toast (to ? "MIDI GROUPS" : "MIDI PORTS");
         }
@@ -542,20 +540,28 @@ bool MainWindow::settingsModeButton (const QString& name)
         refreshMaschine();
         return true;
     }
+    if (! setAsk && setPage == SetMidi && setMidiPage == 1 && name == "screen_7")   // 31/12 : ce groupe, dans ce projet seulement
+    {
+        const int g = setMidiGroup;
+        const bool own = state.groupMidi[(size_t) g].channel < 0;
+        setGroupMidi ({ g }, own ? shownMidi (g) : session::State::GroupMidi {});
+        return true;
+    }
     if (! setAsk && setPage == SetMidi && setMidiPage == 1 && (name == "screen_5" || name == "screen_6")
         && engine->midiOutChannel (setMidiGroup) > 0)
     {
         const int g = setMidiGroup;
+        session::State::GroupMidi m = shownMidi (g);
         if (name == "screen_5")
         {
-            engine->setMidiPlusApp (g, ! engine->midiPlusAppOn (g));
-            QSettings().setValue (QString ("midi/plusApp%1").arg (g), engine->midiPlusAppOn (g));
+            m.plusApp = ! m.plusApp;
+            changeMidi (g, m);
             toast (QString ("%1 +APP %2").arg (groupName (g), engine->midiPlusAppOn (g) ? "ON" : "OFF"));
         }
         else
         {
-            engine->setMidiDrums (g, ! engine->midiDrumsOn (g));
-            QSettings().setValue (QString ("midi/drums%1").arg (g), engine->midiDrumsOn (g));
+            m.drums = ! m.drums;
+            changeMidi (g, m);
             toast (QString ("%1 DRUMS %2").arg (groupName (g), engine->midiDrumsOn (g) ? "ON" : "OFF"));
         }
         refreshMaschine();
@@ -608,17 +614,18 @@ QString MainWindow::settingsValue (int knob) const
 {
     int cur = -1;
     const QStringList list = settingsChoices (knob, &cur);
-    if (setPage == SetMidi && setMidiPage == 0 && knob == 0)   // les entrees branchees
+    if (setPage == SetMidi && setMidiPage == 0 && knob <= 1)   // les entrees, les sorties branchees
     {
-        const int n = (int) QSettings().value ("midi/in").toString().split ('\n', Qt::SkipEmptyParts).size();
+        const int n = (int) QSettings().value (knob == 1 ? "midi/out" : "midi/in").toString().split ('\n', Qt::SkipEmptyParts).size();
         return n == 0 ? QString ("none") : QString ("%1 on").arg (n);
     }
     if (setPage == SetMidi && setMidiPage == 1)      // « ch 3 +A D »
     {
         const int g = settingsGroupOf (knob), ch = engine->midiOutChannel (g);
+        const QString own = state.groupMidi[(size_t) g].channel >= 0 ? "*" : "";   // 31/12 : * = ce projet seulement
         if (ch <= 0)
-            return "App";
-        return QString ("ch %1").arg (ch) + (engine->midiPlusAppOn (g) ? " +A" : "") + (engine->midiDrumsOn (g) ? " D" : "");
+            return "App" + own;
+        return QString ("ch %1").arg (ch) + own + (engine->midiPlusAppOn (g) ? " +A" : "") + (engine->midiDrumsOn (g) ? " D" : "");
     }
     if (setPage == SetColor && cur < 0)
         return "Custom";                             // couleur libre choisie sur l'ordinateur
@@ -637,6 +644,7 @@ void MainWindow::paintSettingsLights (fc::Mk3Lights& l) const
     l.setButton ("screen_5", ! groups ? fc::Shade::Off : engine->midiPlusAppOn (setMidiGroup) ? fc::Shade::Bright : fc::Shade::Dim);
     l.setButton ("screen_6", ! groups ? fc::Shade::Off : engine->midiDrumsOn (setMidiGroup) ? fc::Shade::Bright : fc::Shade::Dim);
     l.setButton ("screen_7", setAsk || (setPage == SetAudio && setAudioWait.on) ? fc::Shade::Bright
+                             : ! setAsk && setPage == SetMidi && setMidiPage == 1 ? (state.groupMidi[(size_t) setMidiGroup].channel >= 0 ? fc::Shade::Bright : fc::Shade::Dim)
                              : setPage == SetColor ? fc::Shade::Dim : fc::Shade::Off);
     l.setButton ("screen_8", setAsk ? fc::Shade::Bright : fc::Shade::Dim);
     const bool pages = ! setAsk && (setPage == SetMidi || setPage == SetColor);
@@ -672,11 +680,16 @@ void MainWindow::paintSettingsHalf (fc::Canvas& c, const QColor& acc, int half) 
             keys[2] = "APPLY";
             active = 4;
         }
-        else if (setPage == SetMidi && setMidiPage == 1 && engine->midiOutChannel (setMidiGroup) > 0)
+        else if (setPage == SetMidi && setMidiPage == 1)
         {
-            keys[0] = "+APP";
-            keys[1] = "DRUMS";
-            active = (engine->midiPlusAppOn (setMidiGroup) ? 1 : 0) | (engine->midiDrumsOn (setMidiGroup) ? 2 : 0);
+            if (engine->midiOutChannel (setMidiGroup) > 0)
+            {
+                keys[0] = "+APP";
+                keys[1] = "DRUMS";
+                active = (engine->midiPlusAppOn (setMidiGroup) ? 1 : 0) | (engine->midiDrumsOn (setMidiGroup) ? 2 : 0);
+            }
+            keys[2] = "PROJECT";                     // 31/12
+            active |= state.groupMidi[(size_t) setMidiGroup].channel >= 0 ? 4 : 0;
         }
         else if (setPage == SetColor)
             keys[2] = maschineShift ? "RESET ALL" : "RESET";
@@ -770,7 +783,7 @@ void MainWindow::paintSettingsHalf (fc::Canvas& c, const QColor& acc, int half) 
         c.text (8, 120, (setMidiPage == 0 ? QString ("> : the groups (external instrument)") : QString ("< : the ports")).toStdString(), kSoft);
     }
     else if (setPage == SetMidi)
-        c.text (8, 32, (setMidiPage == 1 ? QString ("Turn: MIDI channel of the group. Shift: A2-H2")
+        c.text (8, 32, (setMidiPage == 1 ? QString ("Turn: MIDI channel. Shift: A2-H2. * = this project only")
                                          : QString ("Applied at once. 8 BACK: close")).toStdString(), kSoft);
     else if (setPage == SetColor)
         c.text (8, 32, (half == 0 ? QString ("< > : groups A-H / A2-H2") : QString ("Turn: the color. 7 RESET: back to default")).toStdString(), kSoft);

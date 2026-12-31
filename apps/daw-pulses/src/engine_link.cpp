@@ -171,8 +171,19 @@ void EngineLink::setDrumNotes (int group, const std::array<int, 16>& notes)
 }
 
 static thread_local int noMidiSound = -1;             // groupe x 16 + son - 1 (-1 : aucun)
-EngineLink::NoMidiOut::NoMidiOut (int group, int sound) { noMidiSound = group * 16 + sound - 1; }
-EngineLink::NoMidiOut::~NoMidiOut() { noMidiSound = -1; }
+static thread_local QString noMidiPort;               // 31/12 : la sortie sautee, s'il y en a d'autres
+EngineLink::NoMidiOut::NoMidiOut (int group, int sound, const QString& port)
+{
+    noMidiSound = group * 16 + sound - 1;
+    noMidiPort = port;
+}
+EngineLink::NoMidiOut::~NoMidiOut()
+{
+    noMidiSound = -1;
+    noMidiPort.clear();
+}
+
+void EngineLink::midiQuiet (int channel) const { send (fuzzy::osc::message ("/fuzzy/proto/midi/quiet", { channel })); }
 
 void EngineLink::hit (int sound, int velocity, int note, int group, bool adsr, int releaseMs,
                       int gateMs, int synth, int pan, int poly) const
@@ -180,9 +191,14 @@ void EngineLink::hit (int sound, int velocity, int note, int group, bool adsr, i
     if (const int ch = midiOutChannel (group); ch > 0)   // groupe joue par un instrument MIDI externe
     {
         const int index = group * 16 + sound - 1;
-        if (velocity > 0 && noMidiSound != index)
-            send (fuzzy::osc::message ("/fuzzy/proto/midi/note",
-                                       { ch, midiOutNote (group, sound, note), velocity, gateMs > 0 ? gateMs : adsr ? 0 : 200 }));
+        const bool echo = noMidiSound == index;      // la note vient d'une de nos sorties : pas renvoyee a celle-la
+        if (velocity > 0 && (! echo || ! noMidiPort.isEmpty()))
+        {
+            QVariantList args { ch, midiOutNote (group, sound, note), velocity, gateMs > 0 ? gateMs : adsr ? 0 : 200 };
+            if (echo)
+                args << noMidiPort;
+            send (fuzzy::osc::message ("/fuzzy/proto/midi/note", args));
+        }
         // RC3 : « + App sounds » : le son interne joue aussi, s'il y en a un
         if (! midiPlusAppOn (group) || index < 0 || index >= 256 || ! appSound[(size_t) index])
             return;
@@ -210,8 +226,14 @@ void EngineLink::noteOff (int sound, int note, int group) const
 {
     if (const int ch = midiOutChannel (group); ch > 0)
     {
-        if (noMidiSound != group * 16 + sound - 1)
-            send (fuzzy::osc::message ("/fuzzy/proto/midi/off", { ch, midiOutNote (group, sound, note) }));
+        const bool echo = noMidiSound == group * 16 + sound - 1;
+        if (! echo || ! noMidiPort.isEmpty())
+        {
+            QVariantList args { ch, midiOutNote (group, sound, note) };
+            if (echo)
+                args << noMidiPort;
+            send (fuzzy::osc::message ("/fuzzy/proto/midi/off", args));
+        }
         // (la fin de note va aussi aux sons internes, meme si « + App sounds » vient d'etre decoche)
     }
     send (fuzzy::osc::message ("/fuzzy/proto/off", { sound, note, group }));

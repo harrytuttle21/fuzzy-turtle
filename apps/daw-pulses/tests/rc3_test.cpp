@@ -33,7 +33,8 @@ void run()
     ft::wait (300);
 
     ft::section ("1. + App sounds");
-    w->engine->setMidiOutChannel (0, 3);
+    QSettings().setValue ("midi/outCh0", 3);             // 31/12 : par le reglage, comme Settings > MIDI
+    w->applyGroupMidi();
     w->refreshInstruments();
     const bool empty9 = w->state.effSynth (0, 9) == 0;
     fake.clear();
