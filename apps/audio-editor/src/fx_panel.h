@@ -69,7 +69,7 @@ private:
     std::vector<edit::Effect> list;
     std::vector<std::pair<int, QString>> tracks;      // qui peut commander un side-chain : id, nom
     int slot = 0, track = -2, built = 0;
-    QColor color;
+    int shade = 0;                                    // le numero de sa couleur (-1 : le Master)
     QLabel *title = nullptr, *name = nullptr, *hint = nullptr;
     QWidget* area = nullptr;
     QGridLayout* grid = nullptr;

@@ -8,18 +8,47 @@
 namespace fuzzy::theme
 {
 inline const QColor orange (255, 102, 0);            // la marque : ce qui est choisi, ce qui marche, le bouton principal
-inline const QColor orangeText (255, 133, 51);       // le meme, plus clair, pour un texte sur fond sombre
-inline const QColor onOrange (20, 20, 24);           // un texte pose sur l'orange
+inline QColor orangeText (255, 133, 51);             // le meme, plus clair, pour un texte sur fond sombre
+inline const QColor onOrange (20, 20, 24);           // un texte pose sur l'orange (jamais « bar » : elle change avec le theme)
 inline const QColor red (224, 48, 48);               // attention, trop fort
-inline const QColor bar (20, 20, 24);                // barres du haut et du bas
-inline const QColor back (28, 28, 34);               // le fond d'une fenetre
-inline const QColor panel (36, 36, 44);              // un cadre pose sur le fond
-inline const QColor button (52, 52, 62);
-inline const QColor buttonOver (68, 68, 80);
-inline const QColor line (52, 52, 62);
-inline const QColor text (240, 240, 245);
-inline const QColor soft (180, 180, 192);            // texte secondaire
-inline const QColor dim (160, 160, 172);             // aide, choses pas encore pretes
+inline QColor bar (20, 20, 24);                      // barres du haut et du bas
+inline QColor back (28, 28, 34);                     // le fond d'une fenetre
+inline QColor panel (36, 36, 44);                    // un cadre pose sur le fond
+inline QColor button (52, 52, 62);
+inline QColor buttonOver (68, 68, 80);
+inline QColor idle (36, 36, 44);                     // un bouton grise : toujours moins visible qu'un bouton actif
+inline QColor line (52, 52, 62);
+inline QColor edge (90, 90, 104);                    // un contour qui doit se voir
+inline QColor text (240, 240, 245);
+inline QColor soft (180, 180, 192);                  // texte secondaire
+inline QColor dim (160, 160, 172);                   // aide, choses pas encore pretes
+inline QColor alert (255, 110, 110);                 // un texte rouge
+
+// Les themes (31/12/2026). Une appli qui n'appelle pas apply() reste sombre, comme avant. Pour changer en direct : look.h
+enum class Look { dark, light, contrast };
+inline Look look = Look::dark;
+inline void apply (Look l)
+{
+    struct Row { QColor& now; QColor dark, light, contrast; };
+    static const Row rows[] = {                      // sombre : la valeur ecrite plus haut, lue ici avant tout changement
+        { orangeText, orangeText, { 172, 62, 0 }, { 255, 158, 77 } },
+        { bar, bar, { 226, 226, 233 }, { 0, 0, 0 } },
+        { back, back, { 240, 240, 244 }, { 0, 0, 0 } },
+        { panel, panel, { 251, 251, 253 }, { 18, 18, 22 } },
+        { button, button, { 211, 211, 221 }, { 64, 64, 76 } },
+        { buttonOver, buttonOver, { 195, 195, 207 }, { 84, 84, 98 } },
+        { idle, idle, { 233, 233, 239 }, { 18, 18, 22 } },
+        { line, line, { 205, 205, 215 }, { 120, 120, 136 } },
+        { edge, edge, { 150, 150, 166 }, { 190, 190, 204 } },
+        { text, text, { 26, 26, 32 }, { 255, 255, 255 } },
+        { soft, soft, { 78, 78, 92 }, { 236, 236, 242 } },
+        { dim, dim, { 104, 104, 118 }, { 184, 184, 198 } },
+        { alert, alert, { 192, 26, 32 }, { 255, 140, 140 } } };
+    for (const Row& r : rows) r.now = l == Look::dark ? r.dark : l == Look::light ? r.light : r.contrast;
+    look = l;
+}
+// Une couleur propre a une appli : une valeur par theme
+inline QColor pick (const QColor& dark, const QColor& light, const QColor& contrast) { return look == Look::dark ? dark : look == Look::light ? light : contrast; }
 
 inline QString css (const QColor& c) { return c.name(); }
 

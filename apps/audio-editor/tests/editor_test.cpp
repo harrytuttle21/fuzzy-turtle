@@ -8,6 +8,7 @@
 #include "style.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCryptographicHash>
@@ -101,11 +102,11 @@ int main (int argc, char** argv)
     QApplication app (argc, argv);
     QApplication::setOrganizationName ("Fuzzy Turtle Software");
     QApplication::setApplicationName ("Fuzzy Quick Audio Editor test");
-    app.setStyleSheet (editorStyle());
     audio::Player::silentForTests = true;
     const QString shots = qEnvironmentVariable ("SHOT_DIR", tmp.path()), sounds = QFileInfo (__FILE__).absolutePath() + "/sounds";
     QDir().mkpath (shots);
     QDir (Rescue::root()).removeRecursively();
+    QSettings().setValue ("theme", qEnvironmentVariable ("SHOT_THEME", "dark"));                // SHOT_THEME=light : toutes les captures en clair
 
     section ("Le montage, a l'echantillon pres");
     // Une rampe : chaque echantillon dit sa place dans le fichier
@@ -1680,6 +1681,115 @@ int main (int argc, char** argv)
         QTest::qWait (30);
         w.grab().save (shots + "/icons_small.png");
         w.close();
+    }
+    section ("Les themes (31/12)");
+    {
+        namespace T = fuzzy::theme;
+        const auto light = [] (const QColor& c) { const auto k = [] (double v) { return v <= 0.03928 ? v / 12.92 : std::pow ((v + 0.055) / 1.055, 2.4); }; return 0.2126 * k (c.redF()) + 0.7152 * k (c.greenF()) + 0.0722 * k (c.blueF()); };
+        const auto apart = [&] (const QColor& a, const QColor& b) { const double x = light (a), y = light (b); return (std::max (x, y) + 0.05) / (std::min (x, y) + 0.05); };       // 4,5 : un texte se lit bien
+        T::apply (T::Look::dark);
+        const std::vector<QColor> first { T::orangeText, T::bar, T::back, T::panel, T::button, T::buttonOver, T::line, T::text, T::soft, T::dim };
+        for (const T::Look l : { T::Look::dark, T::Look::light, T::Look::contrast })
+        {
+            T::apply (l);
+            const QString n = l == T::Look::dark ? "sombre" : l == T::Look::light ? "clair" : "tres contraste";
+            double words = 99, quiet = 99, waves = 99;
+            for (const QColor& under : { T::bar, T::back, T::panel })
+            {
+                for (const QColor& c : { T::text, T::soft, T::orangeText, T::alert }) words = std::min (words, apart (c, under));
+                quiet = std::min (quiet, apart (T::dim, under));
+            }
+            words = std::min ({ words, apart (T::text, T::button), apart (T::text, T::buttonOver), apart (T::onOrange, T::orange) });
+            for (int i = 0; i < 8; ++i) waves = std::min (waves, apart (trackColor (i), T::panel));
+            check (words >= (l == T::Look::contrast ? 6 : 4.5), n + QString (" : les textes se lisent (%1)").arg (words, 0, 'f', 1));
+            check (quiet >= 4 && waves >= 3.5, n + QString (" : aide (%1) et couleurs des pistes (%2)").arg (quiet, 0, 'f', 1).arg (waves, 0, 'f', 1));
+            check (apart (T::idle, T::back) < apart (T::button, T::back), n + " : un bouton grise ressort moins qu'un bouton actif");
+        }
+        T::apply (T::Look::dark);
+        check (first == std::vector<QColor> { T::orangeText, T::bar, T::back, T::panel, T::button, T::buttonOver, T::line, T::text, T::soft, T::dim }, "retour au sombre : exactement les couleurs de depart");
+
+        QSettings().remove ("theme");
+        EditorWindow w;
+        w.ask = [&] (const QString&, const QString&, const QStringList& b) { return (int) std::max<qsizetype> (0, b.indexOf ("Discard Edits")); };
+        const auto entry = [&] (const char* n) { QAction* f = nullptr; for (auto* a : w.themeActions->actions()) if (a->text() == n) f = a; return f; };
+        const auto only = [&] (const char* n) { int k = 0; for (auto* a : w.themeActions->actions()) k += a->isChecked(); return k == 1 && entry (n)->isChecked(); };
+        check (w.themeChoice() == T::Choice::dark && T::look == T::Look::dark && only ("Dark"), "rien de choisi : Dark, comme avant");
+        w.show();
+        w.openFile (writeWav (tmp.path() + "/Song/Theme.wav", 96000, 2, 48000, [] (Frames i, int) { return 0.4f * std::sin (0.0003f * (float) i) * std::sin (0.05f * (float) i); }));
+        until ([&] { return w.hasSound(); });
+        w.act.addTrack->trigger();
+        w.insertFiles ({ writeWav (tmp.path() + "/Song/Theme2.wav", 48000, 1, 48000, [] (Frames i, int) { return 0.3f * std::sin (0.02f * (float) i); }) }, 20000, 1);
+        until ([&] { return ! w.job.running() && w.song().tracks[1].sound.length() > 0; });
+        w.act.addTrack->trigger();
+        w.act.marker->trigger();
+        w.chooseTrack (0);
+        w.showFx (EditorWindow::trackFx);
+        pick (w, 20000, 60000);
+        w.act.normalize->trigger();
+        until ([&] { return w.measureText->text().contains ("LUFS") || w.measureText->text().contains ("Gain"); });
+        const auto still = [&] { w.wave->setCursor (0, true); QTest::qWait (60); w.load->clear(); w.status->clear(); return w.grab().toImage(); };
+        const QImage dark = still();
+        dark.save (shots + "/theme_D0.png");
+        // Aucune couleur du theme quitte ne doit rester : ni dans un style, ni dans un texte
+        const auto left = [&] (const QStringList& old)
+        {
+            QStringList bad;
+            for (QWidget* x : QApplication::allWidgets())
+            {
+                const auto* l = qobject_cast<QLabel*> (x);
+                for (const QString& c : old) if (x->styleSheet().contains (c) || (l != nullptr && l->text().contains ("color:" + c))) bad << c + " " + x->styleSheet() + (l != nullptr ? l->text() : QString());
+            }
+            for (const QString& b : bad) std::printf ("  reste : %s\n", qPrintable (b));
+            return bad.isEmpty();
+        };
+        const auto mine = [] { return QStringList { T::css (T::soft), T::css (T::text), T::css (T::orangeText), T::css (T::back) }; };
+        w.act.play->trigger();
+        const size_t steps = w.song().tracks.size();
+        const int icon = w.act.play->property ("on").toInt();
+        QElapsedTimer clock;
+        for (const char* n : { "Light", "High Contrast", "Dark", "Light" })
+        {
+            const QStringList old = mine();
+            clock.restart();
+            entry (n)->trigger();
+            std::printf ("  %s : %d ms\n", n, (int) clock.elapsed());
+            check (only (n) && left (old), QString (n) + " : tout suit, aucune couleur de l'ancien theme");
+        }
+        check (w.act.play->property ("on").toInt() == icon && w.player.playing() && w.song().tracks.size() == steps && w.panel() == EditorWindow::normalize, "la lecture et le reglage ouvert continuent");
+        w.stopPlaying();
+        w.wave->setCursor (0, true);
+        QTest::qWait (60);
+        for (const char* n : { "Light", "High Contrast" }) { entry (n)->trigger(); QTest::qWait (30); w.grab().save (shots + QString ("/theme_%1.png").arg (n[0])); }
+        QPushButton* cut = nullptr;
+        for (auto* b : w.findChildren<QPushButton*>()) if (b->accessibleName() == "Cut") cut = b;
+        const auto ink = [&] { const QImage i = cut->icon().pixmap (20, 20).toImage(); int best = 0; QColor c; for (int y = 0; y < i.height(); ++y) for (int x = 0; x < i.width(); ++x) if (const QColor p = i.pixelColor (x, y); p.alpha() > best) { best = p.alpha(); c = p; } return c; };
+        check (ink().lightness() > 240, "les icones aussi : claires sur fond noir");
+        entry ("Light")->trigger();
+        check (ink().lightness() < 40, "et sombres sur fond clair");
+        {
+            EditorWindow v;
+            check (v.themeChoice() == T::Choice::light && T::look == T::Look::light, "le choix est retenu a l'ouverture suivante");
+        }
+        entry ("System")->trigger();
+        check (only ("System") && T::look != T::Look::contrast && QSettings().value ("theme").toString() == "system", "System : clair ou sombre, selon l'ordinateur");
+        std::printf ("  System : %s\n", T::look == T::Look::light ? "clair" : "sombre");
+#if QT_VERSION >= QT_VERSION_CHECK (6, 8, 0)
+        // L'ordinateur change : l'editeur suit tout seul (« offscreen » ne sait pas changer : rien a controler la)
+        for (const auto s : { Qt::ColorScheme::Dark, Qt::ColorScheme::Light })
+        {
+            QGuiApplication::styleHints()->setColorScheme (s);
+            if (QGuiApplication::styleHints()->colorScheme() == s) check (T::look == (s == Qt::ColorScheme::Dark ? T::Look::dark : T::Look::light) && w.themeChoice() == T::Choice::system, "l'ordinateur change de theme : l'editeur suit");
+        }
+#endif
+        entry ("Dark")->trigger();
+        QTest::qWait (30);
+        const QImage again = still();
+        int other = 0;
+        for (int y = 0; y < dark.height() && dark.size() == again.size(); ++y) for (int x = 0; x < dark.width(); ++x) other += dark.pixel (x, y) != again.pixel (x, y);
+        check (dark.size() == again.size() && other == 0, QString ("retour a Dark : la meme image qu'au depart (%1 points)").arg (other));
+        again.save (shots + "/theme_D.png");
+        w.close();
+        QSettings().remove ("theme");
     }
     section ("Gestes au hasard sur les pistes");
     {

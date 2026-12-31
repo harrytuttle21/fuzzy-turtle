@@ -12,7 +12,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QScrollArea>
-#include <fuzzy/theme.h>
+#include <fuzzy/look.h>
 
 namespace T = fuzzy::theme;
 
@@ -54,7 +54,7 @@ ExportDialog::ExportDialog (const QString& baseName, const QString& folder, doub
     const auto line = [&] (const QString& text, QWidget* w, QWidget* extra = nullptr)
     {
         auto* l = new QLabel (text);
-        l->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
+        T::dress (l, [] { return QString ("color: %1;").arg (T::css (T::soft)); });
         grid->addWidget (l, row, 0);
         auto* h = new QHBoxLayout;
         h->setSpacing (10);
@@ -86,7 +86,7 @@ ExportDialog::ExportDialog (const QString& baseName, const QString& folder, doub
         box->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Fixed);
         connect (box, &QCheckBox::toggled, this, [this] { refresh(); });
         auto* time = new QLabel (clockText (p.b - p.a, rate, false), inside);
-        time->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
+        T::dress (time, [] { return QString ("color: %1;").arg (T::css (T::soft)); });
         r->addWidget (box, 1);
         r->addWidget (time);
         rows->addLayout (r);
@@ -111,7 +111,7 @@ ExportDialog::ExportDialog (const QString& baseName, const QString& folder, doub
     line (tr ("Folder"), where, choose);
     line (tr ("Format"), segments ({ "WAV", "AIFF", "FLAC", "MP3", "OGG" }, kinds, this));
     speed = new QLabel (this);
-    speed->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
+    T::dress (speed, [] { return QString ("color: %1;").arg (T::css (T::soft)); });
     auto* q = new QWidget (this);
     auto* h = new QHBoxLayout (q);
     h->setContentsMargins (0, 0, 0, 0);
@@ -131,13 +131,13 @@ ExportDialog::ExportDialog (const QString& baseName, const QString& folder, doub
     auto* head = new QLabel (tr ("Tags"), tagBox);
     head->setStyleSheet ("font-weight: 600;");
     auto* free = new QLabel (tr ("Optional"), tagBox);
-    free->setStyleSheet (QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)));
+    T::dress (free, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)); });
     t->addWidget (head, 0, 0);
     t->addWidget (free, 0, 1, Qt::AlignRight);
     const auto field = [&] (int r, const QString& words, QLineEdit*& e)
     {
         auto* l = new QLabel (words, tagBox);
-        l->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
+        T::dress (l, [] { return QString ("color: %1;").arg (T::css (T::soft)); });
         e = new QLineEdit (tagBox);
         t->addWidget (l, r, 0);
         t->addWidget (e, r, 1);
@@ -153,17 +153,17 @@ ExportDialog::ExportDialog (const QString& baseName, const QString& folder, doub
 
     soloNote = new QLabel (this);
     soloNote->setWordWrap (true);
-    soloNote->setStyleSheet (QString ("color: %1;").arg (T::css (T::orangeText)));
+    T::dress (soloNote, [] { return QString ("color: %1;").arg (T::css (T::orangeText)); });
     grid->addWidget (soloNote, row++, 0, 1, 2);
     soloNote->hide();
     problem = new QLabel (this);
     problem->setWordWrap (true);
-    problem->setStyleSheet (QString ("color: %1;").arg (T::css (T::orangeText)));
+    T::dress (problem, [] { return QString ("color: %1;").arg (T::css (T::orangeText)); });
     problem->hide();
     grid->addWidget (problem, row++, 0, 1, 2);
     auto* end = new QHBoxLayout;
     size = new QLabel (this);
-    size->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
+    T::dress (size, [] { return QString ("color: %1;").arg (T::css (T::soft)); });
     auto* cancel = new QPushButton (tr ("Cancel"), this);
     cancel->setAutoDefault (false);
     ok = new QPushButton (tr ("Export"), this);

@@ -41,7 +41,7 @@ protected:
 
 private:
     void changed (QSlider*);
-    QColor color;
+    int shade = 0;                                    // le numero de sa couleur
     bool active = false;
 };
 

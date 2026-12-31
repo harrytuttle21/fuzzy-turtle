@@ -10,6 +10,8 @@
 #include "wave_view.h"
 #include "../../daw-pulses/src/system_stats.h"
 
+#include <fuzzy/look.h>
+
 #include <QElapsedTimer>
 #include <QMainWindow>
 
@@ -18,6 +20,7 @@
 
 class ExportDialog;
 class QAction;
+class QActionGroup;
 class QButtonGroup;
 class QDoubleSpinBox;
 class QHBoxLayout;
@@ -90,6 +93,8 @@ public:
     bool recording() const { return player.recording(); }
     const QString& messageNow() const { return message; }
     void audioSettings();
+    fuzzy::theme::Choice themeChoice() const { return theme; }
+    void setTheme (fuzzy::theme::Choice);             // View > Theme : tout de suite, et retenu
     void hearPanel();                                 // Listen : le fondu de fin, 2 s avant qu'il commence
     void stopPlaying();
 
@@ -114,6 +119,7 @@ public:
     FxPanel* fxPanel = nullptr;
     TempoPanel* tempoPanel = nullptr;
     QPushButton *tempoButton = nullptr, *fxButton = nullptr;
+    QActionGroup* themeActions = nullptr;
     QScrollBar* down = nullptr;                       // trop de pistes pour la fenetre
     QWidget *strip = nullptr, *banner = nullptr;
     QDoubleSpinBox *seconds = nullptr, *decibels = nullptr, *lufs = nullptr, *gain = nullptr;
@@ -127,6 +133,9 @@ public:
     Job job;
     Rescue rescue;
 
+signals:
+    void themeChanged();                              // pour ce qui est dessine d'avance : les icones
+
 protected:
     void closeEvent (QCloseEvent*) override;
     void dragEnterEvent (QDragEnterEvent*) override;
@@ -139,6 +148,8 @@ private:
     struct State { edit::Song song; int track = 0, cut = 0;             // cut : change avec les sons, pas avec les volumes
                    edit::Frames a = 0, b = 0, cursor = 0; QString label; int id = 0; };
     void build();
+    void wearTheme();
+    fuzzy::theme::Choice theme = fuzzy::theme::Choice::dark;
     void buildActions();
     QWidget* buildTop();
     QWidget* buildTools();

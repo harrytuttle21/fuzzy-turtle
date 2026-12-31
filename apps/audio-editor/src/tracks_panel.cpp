@@ -10,7 +10,8 @@
 #include <QSlider>
 #include <QToolTip>
 #include <QWheelEvent>
-#include <fuzzy/theme.h>
+#include <fuzzy/look.h>
+#include "style.h"
 
 namespace T = fuzzy::theme;
 
@@ -28,7 +29,7 @@ static QSlider* slider (int low, int high, int wide, QWidget* parent)
 static QLabel* small (const QString& t, QWidget* parent)
 {
     auto* l = new QLabel (t, parent);
-    l->setStyleSheet (QString ("color: %1; font-size: 12px;").arg (T::css (T::soft)));
+    T::dress (l, [] { return QString ("color: %1; font-size: 12px;").arg (T::css (T::soft)); });
     l->setAttribute (Qt::WA_TransparentForMouseEvents);
     return l;
 }
@@ -102,7 +103,7 @@ void TrackHead::show_ (const edit::Track& t, bool chosen_, bool one, bool ready,
     fx->setText (t.fx.empty() ? "FX" : QString ("FX %1").arg (t.fx.size()));
     fx->setChecked (open);
     name = QString::fromStdString (t.name);
-    color = trackColor (t.color);
+    shade = t.color;
     active = chosen_;
     arm->setChecked (ready);
     mute->setChecked (t.mute);
@@ -120,8 +121,8 @@ void TrackHead::show_ (const edit::Track& t, bool chosen_, bool one, bool ready,
 void TrackHead::paintEvent (QPaintEvent*)
 {
     QPainter g (this);
-    g.fillRect (rect().adjusted (0, 0, 0, -2), active ? QColor (42, 42, 53) : T::panel);
-    g.fillRect (QRect (0, 0, 4, height() - 2), color);
+    g.fillRect (rect().adjusted (0, 0, 0, -2), active ? T::pick ({ 42, 42, 53 }, { 226, 226, 236 }, { 48, 48, 60 }) : T::panel);
+    g.fillRect (QRect (0, 0, 4, height() - 2), trackColor (shade));
     QFont f = font();
     f.setPixelSize (14);
     f.setWeight (QFont::DemiBold);
@@ -193,7 +194,7 @@ public:
             const double y = height() / 2.0 - 10 + c * 12, db = 20 * std::log10 (std::max (1e-6, level[c]));
             g.setBrush (T::bar);
             g.drawRoundedRect (QRectF (0, y, width(), 8), 4, 4);
-            g.setBrush (db > 0.02 ? QColor (255, 92, 92) : db > -6 ? QColor (T::orangeText) : QColor (76, 195, 138));
+            g.setBrush (meterColor (db > 0.02 ? 3 : db > -6 ? 2 : 1));
             if (db > -60) g.drawRoundedRect (QRectF (0, y, std::min (1.0, (db + 60) / 60) * width(), 8), 4, 4);
         }
     }
@@ -280,7 +281,7 @@ void MasterStrip::showMeter (float l, float r, double lufs, bool playing)
     if (! playing && top > 0) return;                 // a l'arret : les dernieres valeurs restent
     const double db = 20 * std::log10 (std::max (1e-6, top));
     const auto text = [] (const QString& n, const QString& v, const QColor& c) { return QString ("<span style='color:%1'>%2</span> <b style='color:%3'>%4</b>").arg (T::css (T::soft), n, T::css (c), v); };
-    peak->setText (text (tr ("Peak"), top <= 0 ? "–" : (db > 0.04 ? "+" : "") + QString::number (db, 'f', 1) + " dB", db > 0.02 ? QColor (255, 110, 110) : QColor (T::text)));
+    peak->setText (text (tr ("Peak"), top <= 0 ? "–" : (db > 0.04 ? "+" : "") + QString::number (db, 'f', 1) + " dB", db > 0.02 ? T::alert : T::text));
     loudness->setText (text (tr ("Loudness"), lufs < -100 ? "–" : QString::number (lufs, 'f', 1) + " LUFS", T::text));
 }
 void MasterStrip::paintEvent (QPaintEvent*)

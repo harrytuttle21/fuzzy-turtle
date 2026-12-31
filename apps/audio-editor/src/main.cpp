@@ -9,9 +9,6 @@
 #include <QFileOpenEvent>
 #include <QIcon>
 #include <QTimer>
-#include <fuzzy/theme.h>
-
-#include "style.h"
 
 class App : public QApplication
 {
@@ -36,7 +33,6 @@ int main (int argc, char** argv)
     QApplication::setApplicationName ("Fuzzy Quick Audio Editor");
     QApplication::setApplicationVersion (editorVersion());
     QApplication::setWindowIcon (QIcon (":/icons/editor.png"));
-    app.setStyleSheet (editorStyle());
 
     QCommandLineParser parser;
     parser.addHelpOption();

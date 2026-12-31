@@ -12,8 +12,9 @@
 #include <utility>
 
 namespace T = fuzzy::theme;
-static const QColor violet (165, 107, 255), violetSoft (125, 85, 189);               // la couleur de l'appli (son icone)
-static const QColor markerBlue (92, 200, 255);
+static QColor violet() { return T::pick ({ 165, 107, 255 }, { 124, 58, 220 }, { 200, 160, 255 }); }              // la couleur de l'appli (son icone)
+static QColor violetSoft() { return T::pick ({ 125, 85, 189 }, { 160, 122, 228 }, { 178, 130, 255 }); }
+static const QColor markerBlue (92, 200, 255);                                       // avec un texte sombre, dans tous les themes
 static constexpr int kBand = 36;
 
 QString clockText (edit::Frames at, double rate, bool thousandths)
@@ -69,8 +70,10 @@ int WaveView::scrollMost() const { return mixing ? std::max (0, (int) std::ceil 
 void WaveView::setScroll (int y) { scroll = std::clamp (y, 0, scrollMost()); update(); }
 QColor trackColor (int n)
 {
-    static const QColor list[] = { { 165, 107, 255 }, { 92, 200, 255 }, { 255, 133, 51 }, { 76, 195, 138 }, { 255, 122, 162 }, { 255, 209, 92 }, { 120, 150, 255 }, { 190, 200, 120 } };
-    return list[(size_t) std::max (0, n) % 8];
+    static const QColor light[] = { { 124, 58, 220 }, { 0, 118, 178 }, { 196, 82, 0 }, { 18, 130, 76 }, { 205, 48, 104 }, { 146, 106, 0 }, { 62, 92, 215 }, { 98, 112, 20 } };
+    static const QColor vivid[] = { { 200, 160, 255 }, { 120, 214, 255 }, { 255, 158, 77 }, { 90, 232, 160 }, { 255, 150, 184 }, { 255, 224, 110 }, { 160, 184, 255 }, { 216, 228, 130 } };
+    static const QColor dark[] = { { 165, 107, 255 }, { 92, 200, 255 }, { 255, 133, 51 }, { 76, 195, 138 }, { 255, 122, 162 }, { 255, 209, 92 }, { 120, 150, 255 }, { 190, 200, 120 } };
+    return (T::look == T::Look::light ? light : T::look == T::Look::contrast ? vivid : dark)[(size_t) std::max (0, n) % 8];
 }
 double WaveView::widest() const { return std::max (1.0, (double) total() / std::max (1, width())); }
 void WaveView::setView (double f, double p)
@@ -140,8 +143,8 @@ void WaveView::drawTake (QPainter& g, double h)
         if (takeFrames < 0 || takeLow == nullptr) return;
         const double x1 = xOf (takeAt), x2 = std::max (x1 + 2, xOf (takeAt + takeLong)), mid = 0.5 * h;
         g.setRenderHint (QPainter::Antialiasing, false);
-        g.fillRect (QRectF (x1, 0, x2 - x1, h), QColor (58, 24, 30));
-        g.setPen (QColor (255, 122, 122));
+        g.fillRect (QRectF (x1, 0, x2 - x1, h), T::pick ({ 58, 24, 30 }, { 252, 220, 222 }, { 84, 0, 10 }));
+        g.setPen (T::pick ({ 255, 122, 122 }, { 205, 40, 48 }, { 255, 160, 160 }));
         const double bins = per * takeRate / rate / edit::Peaks::kBin;          // cretes par point d'ecran
         const size_t have = std::min (takeLow->size(), takeHigh->size());
         for (int x = std::max (0, (int) x1); x < std::min ((double) w, x2); ++x)
@@ -189,7 +192,7 @@ void WaveView::drawLanes (QPainter& g)
         const double y = laneTop (i), h = tall - 2;
         if (y + tall < kHead || y > H) continue;
         const bool mine = i == active || all;
-        g.fillRect (QRectF (0, y, w, h), i == active ? QColor (24, 24, 30) : T::bar);
+        g.fillRect (QRectF (0, y, w, h), i == active ? T::pick ({ 24, 24, 30 }, { 234, 234, 241 }, { 0, 0, 0 }) : T::bar);
         if (l.stale) { l.cache = audio::columns (l.sound, from, per, w, l.reader.get()); l.stale = false; }
         QColor c = trackColor (l.color);
         if (l.quiet) c.setAlphaF (0.35f);
@@ -203,7 +206,7 @@ void WaveView::drawLanes (QPainter& g)
             const QRectF box (x1 + 0.5, y + 3.5, std::max (2.0, x2 - x1 - 1.5), h - 7);
             g.setRenderHint (QPainter::Antialiasing);
             g.setPen (Qt::NoPen);
-            g.setBrush (QColor (31, 31, 39));
+            g.setBrush (T::pick ({ 31, 31, 39 }, { 252, 252, 254 }, { 20, 20, 26 }));
             g.drawRoundedRect (box, 5, 5);
             if (hasSelection() && mine) g.fillRect (QRectF (std::max (a, x1), box.top(), std::min (b, x2) - std::max (a, x1), box.height()).intersected (box), QColor (255, 102, 0, 41));
             g.setRenderHint (QPainter::Antialiasing, false);
@@ -231,7 +234,7 @@ void WaveView::drawLanes (QPainter& g)
             {
                 const QString words = g.fontMetrics().elidedText (n, Qt::ElideRight, (int) room - 12);
                 g.setPen (Qt::NoPen);
-                g.setBrush (whole ? QColor (T::orange) : QColor (20, 20, 24, 204));
+                g.setBrush (whole ? QColor (T::orange) : T::pick ({ 20, 20, 24, 204 }, { 236, 236, 243, 225 }, { 0, 0, 0, 225 }));
                 g.drawRoundedRect (QRectF (left, y + 7, g.fontMetrics().horizontalAdvance (words) + 12, 20), 4, 4);
                 g.setPen (whole ? QColor (T::onOrange) : l.quiet ? QColor (T::dim) : QColor (T::text));
                 g.drawText (QRectF (left + 6, y + 7, room, 20), Qt::AlignVCenter | Qt::AlignLeft, words);
@@ -254,7 +257,7 @@ void WaveView::drawLanes (QPainter& g)
         const QRectF f = flag (i);
         g.fillRect (QRectF (f.left(), kHead, 2, f.bottom() - kHead), markerBlue);
         g.fillRect (f, markerBlue);
-        g.setPen (T::bar);
+        g.setPen (T::onOrange);
         g.drawText (f.adjusted (7, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, g.fontMetrics().elidedText (QString::fromStdString (markers[i].name), Qt::ElideRight, (int) f.width() - 10));
     }
     g.fillRect (QRectF (xOf (cursor) - 1, kHead, 2, bottom - kHead), T::text);
@@ -342,7 +345,7 @@ void WaveView::paintEvent (QPaintEvent*)
             const double x = (i * step * rate - from) / per;
             if (x > w || (i * step * rate > (double) total() && takeFrames < 0)) break;
             if (x < -90) continue;
-            g.setPen (QColor (90, 90, 104));
+            g.setPen (T::edge);
             g.drawLine (QPointF (x, 4), QPointF (x, ruler() - 2));
             g.setPen (T::soft);
             g.drawText (QPointF (x + 5, 17), clockText (std::llround (i * step * rate), rate, step < 1));
@@ -392,7 +395,7 @@ void WaveView::paintEvent (QPaintEvent*)
                 (hasSelection() && x >= a && x < b ? chosen : plain) << QLineF (x, top, x, std::max (low, top + 1));
             }
     }
-    g.setPen (violet);
+    g.setPen (violet());
     g.drawLines (plain);
     g.setPen (T::orangeText);
     g.drawLines (chosen);
@@ -415,7 +418,7 @@ void WaveView::paintEvent (QPaintEvent*)
         const QRectF f = flag (i).translated (0, -top());
         g.fillRect (QRectF (f.left(), 0, 2, h), markerBlue);
         g.fillRect (f, markerBlue);
-        g.setPen (T::bar);
+        g.setPen (T::onOrange);
         g.drawText (f.adjusted (7, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, g.fontMetrics().elidedText (QString::fromStdString (markers[i].name), Qt::ElideRight, (int) f.width() - 10));
     }
     g.fillRect (QRectF (xOf (cursor) - 1, 0, 2, h), T::text);
@@ -648,7 +651,7 @@ void OverviewBar::paintEvent (QPaintEvent*)
     if (length <= 0) return;
     if ((int) cache.size() != width()) cache = audio::columns (sound, 0, length / width(), width(), nullptr);
     g.setRenderHint (QPainter::Antialiasing, false);
-    g.setPen (violetSoft);
+    g.setPen (violetSoft());
     for (int x = 0; x < width(); ++x)
         if (const auto& k = cache[(size_t) x]; k.any)
         {
@@ -658,7 +661,7 @@ void OverviewBar::paintEvent (QPaintEvent*)
     g.setRenderHint (QPainter::Antialiasing);
     const double x = wave.viewFrom() / length * width(), w = std::max (8.0, wave.width() * wave.framesPerPixel() / length * width());
     g.setPen (QPen (T::text, 2));
-    g.setBrush (QColor (240, 240, 245, 31));
+    g.setBrush (T::pick ({ 240, 240, 245, 31 }, { 0, 0, 0, 20 }, { 255, 255, 255, 48 }));
     g.drawRoundedRect (QRectF (std::min (x, width() - w) + 1, 1, std::min (w, (double) width()) - 2, 42), 4, 4);
 }
 void OverviewBar::mousePressEvent (QMouseEvent* e)

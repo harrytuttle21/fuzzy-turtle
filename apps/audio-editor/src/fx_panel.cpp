@@ -11,7 +11,7 @@
 #include <QPainter>
 #include <QSlider>
 #include <fuzzy/effects.h>
-#include <fuzzy/theme.h>
+#include <fuzzy/look.h>
 
 namespace T = fuzzy::theme;
 
@@ -48,7 +48,7 @@ void FxSlot::mouseReleaseEvent (QMouseEvent* e)
     emit dropped (e->globalPosition().toPoint());
 }
 
-FxPanel::FxPanel (QWidget* parent) : QWidget (parent), color (T::orange)
+FxPanel::FxPanel (QWidget* parent) : QWidget (parent)
 {
     setFixedHeight (226);
     menu = [] (QWidget* near, const QStringList& names, int current)
@@ -97,7 +97,7 @@ FxPanel::FxPanel (QWidget* parent) : QWidget (parent), color (T::orange)
     auto* head = new QHBoxLayout;
     head->setSpacing (6);
     name = new QLabel (this);
-    name->setStyleSheet (QString ("color: %1; font-weight: 700; font-size: 14px;").arg (T::css (T::orangeText)));
+    T::dress (name, [] { return QString ("color: %1; font-weight: 700; font-size: 14px;").arg (T::css (T::orangeText)); });
     const auto push = [this] (const QString& t, const QString& tip)
     {
         auto* b = new QPushButton (t, this);
@@ -110,7 +110,7 @@ FxPanel::FxPanel (QWidget* parent) : QWidget (parent), color (T::orange)
     preset = push ({}, tr ("Ready-made settings"));
     key = push ({}, tr ("The track that commands this Compressor: when it sounds, this one goes down"));
     hint = new QLabel (this);
-    hint->setStyleSheet (QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)));
+    T::dress (hint, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)); });
     bypass = push (tr ("Bypass"), tr ("Hear without this effect"));
     bypass->setCheckable (true);
     drop = push (tr ("Remove"), tr ("Remove this effect"));
@@ -187,7 +187,7 @@ void FxPanel::show_ (const edit::Song& s, int which)
     list = which < 0 ? s.masterFx : s.tracks[(size_t) which].fx;
     tracks.clear();
     if (s.mixing) for (size_t i = 0; i < s.tracks.size(); ++i) if ((int) i != which) tracks.push_back ({ s.tracks[i].id, QString::fromStdString (s.tracks[i].name) });
-    color = which < 0 ? QColor (T::text) : trackColor (s.tracks[(size_t) which].color);
+    shade = which < 0 ? -1 : s.tracks[(size_t) which].color;
     title->setText (! s.mixing ? tr ("Effects") : fontMetrics().elidedText (tr ("Effects of %1").arg (which < 0 ? tr ("the Master") : QString::fromStdString (s.tracks[(size_t) which].name)), Qt::ElideRight, 210));
     choose (slot);
     update();
@@ -204,7 +204,7 @@ void FxPanel::build()
     if (now() == nullptr)
     {
         auto* l = new QLabel (tr ("Add an effect: you hear it at once. It is written only when you export, never in your sounds."), area);
-        l->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
+        T::dress (l, [] { return QString ("color: %1;").arg (T::css (T::soft)); });
         grid->addWidget (l, 0, 0, Qt::AlignTop);
         return;
     }
@@ -224,7 +224,7 @@ void FxPanel::build()
         auto* words = new QHBoxLayout;
         words->setSpacing (4);
         auto* l = new QLabel (p.name, box);
-        l->setStyleSheet (QString ("color: %1; font-size: %2px;").arg (T::css (T::soft)).arg (text));
+        T::dress (l, [text] { return QString ("color: %1; font-size: %2px;").arg (T::css (T::soft)).arg (text); });
         l->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
         Knob k;
         k.param = seen[(size_t) n];
@@ -278,7 +278,7 @@ void FxPanel::values()
         b->setText (full ? effectName (list[(size_t) i].kind) + (list[(size_t) i].on ? QString() : tr ("  (off)")) : tr ("+ Add effect"));
         b->setEnabled (i <= (int) list.size());
         b->setToolTip (full ? tr ("Drag it onto another one to change the order") : QString());
-        b->setStyleSheet (QString ("text-align: left; padding: 0 13px; background: %1; color: %2;").arg (T::css (full && i == slot ? T::orange : full ? T::button : T::back), T::css (full && i == slot ? T::onOrange : full ? T::text : T::soft)));
+        T::dress (b, [full, here = full && i == slot] { return QString ("text-align: left; padding: 0 13px; background: %1; color: %2;").arg (T::css (here ? T::orange : full ? T::button : T::back), T::css (here ? T::onOrange : full ? T::text : T::soft)); });
     }
     const edit::Effect* e = now();
     for (QWidget* w : { (QWidget*) preset, (QWidget*) bypass, (QWidget*) drop, (QWidget*) name }) w->setVisible (e != nullptr);
@@ -335,7 +335,7 @@ void FxPanel::paintEvent (QPaintEvent*)
 {
     QPainter g (this);
     g.fillRect (rect(), T::panel);
-    g.fillRect (QRect (0, 0, width(), 2), color);
+    g.fillRect (QRect (0, 0, width(), 2), shade < 0 ? T::text : trackColor (shade));
 }
 bool FxPanel::eventFilter (QObject* o, QEvent* e)
 {

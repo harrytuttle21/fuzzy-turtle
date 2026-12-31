@@ -6,6 +6,7 @@
 #include "version.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QDate>
@@ -24,15 +25,16 @@
 #include <QSlider>
 #include <QStackedWidget>
 #include <QTimer>
-#include <fuzzy/theme.h>
+#include <fuzzy/look.h>
 
 namespace T = fuzzy::theme;
 using edit::Frames;
 
+static QLabel* label (const QString& t, const QColor&& c, int px = 14, bool bold = false) = delete;       // une couleur de theme.h : elle suit le theme
 static QLabel* label (const QString& t, const QColor& c, int px = 14, bool bold = false)
 {
     auto* l = new QLabel (t);
-    l->setStyleSheet (QString ("color: %1; font-size: %2px; font-weight: %3;").arg (T::css (c)).arg (px).arg (bold ? 600 : 400));
+    T::dress (l, [&c, px, bold] { return QString ("color: %1; font-size: %2px; font-weight: %3;").arg (T::css (c)).arg (px).arg (bold ? 600 : 400); });
     return l;
 }
 static QHBoxLayout* rowIn (QWidget* w, int spacing = 6)
@@ -67,7 +69,7 @@ static QIcon sign (Sign s, const QColor& c)
     QPixmap pale (p);
     QPainter over (&pale);
     over.setCompositionMode (QPainter::CompositionMode_SourceIn);
-    over.fillRect (pale.rect(), QColor (110, 110, 124));
+    over.fillRect (pale.rect(), T::pick ({ 110, 110, 124 }, { 160, 160, 174 }, { 130, 130, 146 }));
     over.end();
     icon.addPixmap (pale, QIcon::Disabled);
     return icon;
@@ -294,6 +296,19 @@ void EditorWindow::buildActions()
     m->addAction (settings);
     m = menuBar()->addMenu (tr ("View"));
     m->addActions ({ act.zoomIn, act.zoomOut, act.zoomSelection, act.showAll });
+    m->addSeparator();
+    auto* themes = m->addMenu (tr ("Theme"));
+    themeActions = new QActionGroup (this);
+    for (const auto& [text, choice] : { std::pair { tr ("Dark"), T::Choice::dark }, { tr ("Light"), T::Choice::light }, { tr ("High Contrast"), T::Choice::contrast }, { tr ("System"), T::Choice::system } })
+    {
+        if (choice == T::Choice::system) themes->addSeparator();
+        QAction* a = themes->addAction (text);
+        a->setCheckable (true);
+        a->setData (T::choiceName (choice));
+        a->setChecked (choice == theme);
+        themeActions->addAction (a);
+        connect (a, &QAction::triggered, this, [this, c = choice] { setTheme (c); });
+    }
     m = menuBar()->addMenu (tr ("Help"));
     auto* about = make (tr ("About Fuzzy Quick Audio Editor"), {}, {}, [this]
     {
@@ -331,7 +346,9 @@ QWidget* EditorWindow::buildTop()
     middle->setSpacing (8);
     auto* start = button (act.start, " ");
     start->setText ({});
-    start->setIcon (sign (startSign, T::text));
+    const auto startIcon = [start] { start->setIcon (sign (startSign, T::text)); };
+    connect (this, &EditorWindow::themeChanged, start, startIcon);
+    startIcon();
     start->setFixedWidth (42);
     start->setAccessibleName (tr ("Go to start"));
     auto* play = button (act.play, " ");
@@ -349,14 +366,16 @@ QWidget* EditorWindow::buildTop()
     rec->setText ({});
     rec->setFixedWidth (44);
     rec->setObjectName ("record");
-    rec->setIcon (sign (recordSign, QColor (255, 107, 107)));
     rec->setAccessibleName (tr ("Record"));
-    connect (act.record, &QAction::changed, rec, [this, rec]
+    const auto recordIcon = [this, rec]
     {
         const bool live = act.record->property ("on").toBool();
-        rec->setIcon (sign (recordSign, live ? QColor (Qt::white) : QColor (255, 107, 107)));
+        rec->setIcon (sign (recordSign, live ? QColor (Qt::white) : T::pick ({ 255, 107, 107 }, { 214, 40, 44 }, { 255, 107, 107 })));
         rec->setStyleSheet (live ? "background: #e5383b;" : "");
-    });
+    };
+    connect (act.record, &QAction::changed, rec, recordIcon);
+    connect (this, &EditorWindow::themeChanged, rec, recordIcon);
+    recordIcon();
     middle->addWidget (rec);
     middle->addWidget (play);
     middle->addWidget (button (act.loop));
@@ -422,7 +441,9 @@ QWidget* EditorWindow::buildTools()
             b->setProperty ("tool", true);
             if (const auto it = std::find_if (icons.begin(), icons.end(), [a] (const Look& l) { return l.action == a; }); it != icons.end())
             {
-                b->setIcon (toolIcon (it->tool));
+                const auto draw = [b, tool = it->tool] { b->setIcon (toolIcon (tool)); };
+                connect (this, &EditorWindow::themeChanged, b, draw);
+                draw();
                 b->setIconSize ({ 20, 20 });
                 b->setAccessibleName (a->text());
                 if (! it->word) { b->setText ({}); b->setFixedWidth (42); b->setProperty ("bare", true); }
@@ -549,7 +570,8 @@ QWidget* EditorWindow::buildTake()
 {
     takeStrip = band (56, "take");
     auto* row = rowIn (takeStrip, 16);
-    takeTitle = label ({}, QColor (255, 138, 138), 14, true);
+    takeTitle = new QLabel;
+    T::dress (takeTitle, [] { return QString ("color: %1; font-size: 14px; font-weight: 600;").arg (T::css (T::pick ({ 255, 138, 138 }, T::alert, T::alert))); });
     takeTime = label ("0:00.000", T::text, 14, true);
     takeTime->setMinimumWidth (76);
     countLabel = label ({}, T::text, 18, true);
@@ -897,7 +919,7 @@ void EditorWindow::refresh()
     if (! hasSound()) return;
     const edit::Song& whole = heard();
     const edit::Sound& s = whole.tracks[(size_t) active].sound;
-    title->setStyleSheet (QString ("color: %1; font-size: 14px; font-weight: 600;").arg (T::css (T::text)));
+    T::dress (title, [] { return QString ("color: %1; font-size: 14px; font-weight: 600;").arg (T::css (T::text)); });
     title->setText (name);
     title->setToolTip (name);
     details->show();

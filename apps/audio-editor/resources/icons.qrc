@@ -3,5 +3,6 @@
         <file>icons/editor.png</file>
         <file>icons/editor_small.png</file>
         <file>icons/check.png</file>
+        <file>icons/down.png</file>
     </qresource>
 </RCC>

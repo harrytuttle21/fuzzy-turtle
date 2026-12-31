@@ -15,7 +15,8 @@
 #include <QSettings>
 #include <QTimer>
 #include <QUrl>
-#include <fuzzy/theme.h>
+#include <fuzzy/look.h>
+#include "style.h"
 
 namespace T = fuzzy::theme;
 
@@ -31,11 +32,11 @@ void showLevel (QProgressBar* bar, QLabel* words, double peak)
 {
     const double db = 20 * std::log10 (std::max (1e-6, peak));
     bar->setValue ((int) std::clamp (10 * (db + 60), 0.0, 600.0));
-    const char* c = db > -0.3 ? "#ff5c5c" : db > -6 ? "#ff8533" : "#4cc38a";
-    if (bar->property ("shade").toString() != c)
+    const int zone = db > -0.3 ? 3 : db > -6 ? 2 : 1;
+    if (bar->property ("zone").toInt() != zone)
     {
-        bar->setProperty ("shade", c);
-        bar->setStyleSheet (QString ("QProgressBar::chunk { background: %1; border-radius: 4px; }").arg (c));
+        bar->setProperty ("zone", zone);
+        T::dress (bar, [zone] { return QString ("QProgressBar::chunk { background: %1; border-radius: 4px; }").arg (T::css (meterColor (zone))); });
     }
     words->setText (db < -59 ? "-∞ dB" : db > -0.05 ? QObject::tr ("Too loud") : QString::number (db, 'f', 0) + " dB");
 }
@@ -70,13 +71,13 @@ AudioDialog::AudioDialog (audio::Player& p, QWidget* parent) : QDialog (parent),
     const auto head = [&] (const QString& t)
     {
         auto* l = new QLabel (t, this);
-        l->setStyleSheet (QString ("color: %1; font-weight: 700;").arg (T::css (T::orangeText)));
+        T::dress (l, [] { return QString ("color: %1; font-weight: 700;").arg (T::css (T::orangeText)); });
         grid->addWidget (l, row++, 0, 1, 2);
     };
     const auto line = [&] (const QString& t, std::initializer_list<QWidget*> list)
     {
         auto* l = new QLabel (t, this);
-        l->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
+        T::dress (l, [] { return QString ("color: %1;").arg (T::css (T::soft)); });
         grid->addWidget (l, row, 0);
         auto* h = new QHBoxLayout;
         h->setSpacing (10);
@@ -94,7 +95,7 @@ AudioDialog::AudioDialog (audio::Player& p, QWidget* parent) : QDialog (parent),
     decibels->setMinimumWidth (74);
     decibels->setAlignment (Qt::AlignRight | Qt::AlignVCenter);
     card = new QLabel (this);
-    card->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
+    T::dress (card, [] { return QString ("color: %1;").arg (T::css (T::soft)); });
 
     head (tr ("Output"));
     line (tr ("Device"), { output });
@@ -117,7 +118,7 @@ AudioDialog::AudioDialog (audio::Player& p, QWidget* parent) : QDialog (parent),
     measure->setAutoDefault (false);
     measure->setToolTip (tr ("Finds the exact value, with a cable from the output to the input"));
     auto* why = new QLabel (tr ("Moves takes earlier"), this);
-    why->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
+    T::dress (why, [] { return QString ("color: %1;").arg (T::css (T::soft)); });
     line (tr ("Alignment"), { align, measure, why });
     ready = [this] (const QString& t) { return QMessageBox::question (this, tr ("Measure"), t, QMessageBox::Ok | QMessageBox::Cancel) == QMessageBox::Ok; };
     connect (align, &QDoubleSpinBox::valueChanged, this, [this] (double ms) { player.setAlignment (ms); QSettings().setValue (alignKey (player), ms); });

@@ -9,7 +9,7 @@
 #include <QPushButton>
 #include <QSettings>
 #include <QSlider>
-#include <fuzzy/theme.h>
+#include <fuzzy/look.h>
 
 namespace T = fuzzy::theme;
 
@@ -39,7 +39,7 @@ TempoPanel::TempoPanel (QWidget* parent) : QFrame (parent, Qt::Popup)
     const auto line = [&] (const QString& t, QWidget* w, QWidget* more = nullptr)
     {
         auto* l = new QLabel (t, this);
-        l->setStyleSheet (QString ("color: %1;").arg (T::css (T::soft)));
+        T::dress (l, [] { return QString ("color: %1;").arg (T::css (T::soft)); });
         grid->addWidget (l, row, 0);
         auto* h = new QHBoxLayout;
         h->setSpacing (10);
@@ -49,7 +49,7 @@ TempoPanel::TempoPanel (QWidget* parent) : QFrame (parent, Qt::Popup)
         grid->addLayout (h, row++, 1);
     };
     auto* head = new QLabel (tr ("Tempo and metronome"), this);
-    head->setStyleSheet (QString ("color: %1; font-weight: 700;").arg (T::css (T::orangeText)));
+    T::dress (head, [] { return QString ("color: %1; font-weight: 700;").arg (T::css (T::orangeText)); });
     grid->addWidget (head, row++, 0, 1, 2);
     tempo = new QDoubleSpinBox (this);
     tempo->setRange (20, 300);
@@ -68,7 +68,7 @@ TempoPanel::TempoPanel (QWidget* parent) : QFrame (parent, Qt::Popup)
     volume->setRange (0, 100);
     line (tr ("Volume"), volume);
     auto* note = new QLabel (tr ("Beat 1 is at 0:00. The click is only heard:\nit is never recorded nor exported. Use headphones."), this);
-    note->setStyleSheet (QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)));
+    T::dress (note, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)); });
     grid->addWidget (note, row, 0, 1, 2);
     connect (tempo, &QDoubleSpinBox::valueChanged, this, &TempoPanel::tempoChanged);
     connect (times, &QButtonGroup::idToggled, this, [this] (int id, bool set) { if (set) emit timeChanged (id); });

@@ -5,6 +5,7 @@
 #include "export_dialog.h"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QButtonGroup>
 #include <QCloseEvent>
@@ -30,7 +31,8 @@
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QTimer>
-#include <fuzzy/theme.h>
+#include <fuzzy/look.h>
+#include "style.h"
 
 namespace T = fuzzy::theme;
 using edit::Frames;
@@ -76,7 +78,13 @@ EditorWindow::EditorWindow()
         if (QFileInfo (f).size() > 1000) QTimer::singleShot (0, this, [this, f] { say (tr ("The app stopped during a recording. The take is kept: %1").arg (QDir::toNativeSeparators (f)), 60000); });
     }
     clickOf = ClickSettings::load();
+    theme = T::choiceFrom (QSettings().value ("theme").toString());
+    T::tellSystem (theme);
+    wearTheme();
     build();
+#if QT_VERSION >= QT_VERSION_CHECK (6, 5, 0)
+    connect (QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] { if (theme == T::Choice::system) wearTheme(); });
+#endif
     timer = new QTimer (this);
     connect (timer, &QTimer::timeout, this, &EditorWindow::tick);
     timer->start (30);
@@ -87,6 +95,19 @@ EditorWindow::EditorWindow()
     connect (&job, &Job::changed, this, &EditorWindow::refresh);
     fillEmpty();
     refresh();
+}
+void EditorWindow::setTheme (T::Choice c)
+{
+    theme = c;
+    QSettings().setValue ("theme", T::choiceName (c));
+    for (QAction* a : themeActions->actions()) a->setChecked (a->data().toString() == T::choiceName (c));
+    T::tellSystem (c);
+    wearTheme();
+}
+void EditorWindow::wearTheme()
+{
+    T::wear (T::lookOf (theme), editorStyle);
+    emit themeChanged();
 }
 EditorWindow::~EditorWindow()
 {
@@ -874,7 +895,7 @@ void EditorWindow::tick()
         const double ram = stats.memTotalGB() > 0 ? 100 * stats.memUsedGB() / stats.memTotalGB() : 0;
         const auto part = [] (const QString& n, double v)
         {
-            const QColor c = v > 90 ? QColor (255, 110, 110) : v > 70 ? T::orangeText : T::soft;
+            const QColor c = v > 90 ? T::alert : v > 70 ? T::orangeText : T::soft;
             return QString ("<span style='color:%1'>%2 %3%</span>").arg (T::css (c), n).arg (v, 0, 'f', 0);
         };
         load->setText (part ("CPU", stats.cpuPercent()) + " · " + part ("RAM", ram));
@@ -994,7 +1015,7 @@ void EditorWindow::tickTake()
         const double size = beats::beat (tempo(), time(), 1);
         const int per = beats::of (time()).count, togo = std::max (1, (int) std::ceil (left_ / size)), in = (togo - 1) % per + 1;
         QString t;
-        for (int k = per; k > 0; --k) t += k == in ? QString ("<span style='background:#e5383b; color:white'>&nbsp;%1&nbsp;</span> ").arg (k) : QString ("<span style='color:#b98088'>&nbsp;%1&nbsp;</span> ").arg (k);
+        for (int k = per; k > 0; --k) t += k == in ? QString ("<span style='background:#e5383b; color:white'>&nbsp;%1&nbsp;</span> ").arg (k) : QString ("<span style='color:%1'>&nbsp;%2&nbsp;</span> ").arg (T::css (T::pick ({ 185, 128, 136 }, { 150, 80, 88 }, { 255, 200, 200 }))).arg (k);
         countLabel->setText (t);
     }
     if (! takeCut && lead && n > 0)                   // ce qui est entre avant que les pistes partent ne compte pas
