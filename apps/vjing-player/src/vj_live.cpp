@@ -4,6 +4,7 @@
 #include "output_dialog.h"
 #include "shape_panel.h"
 #include "style.h"
+#include "title_panel.h"
 #include "views.h"
 #include "vj_window.h"
 
@@ -27,7 +28,7 @@ static QString bigger()
            "QPushButton#beat { min-height: 42px; min-width: 64px; max-width: 64px; font-size: 14px; padding: 0; }"
            "QPushButton#fxA, QPushButton#fxB, QPushButton#small { min-height: 46px; } QPushButton#fxA, QPushButton#fxB { min-width: 28px; padding: 0 8px; }"
            "QPushButton#topOff { min-height: 44px; min-width: 44px; font-size: 24px; padding: 0; }"
-           "QPushButton#page { min-height: 46px; min-width: 36px; font-size: 14px; padding: 0 7px; } QPushButton#small { padding: 0 10px; }"
+           "QPushButton#page { min-height: 46px; min-width: 36px; font-size: 14px; padding: 0 7px; } QPushButton#small { padding: 0 10px; } QPushButton#tiny { min-height: 38px; padding: 0; font-size: 13px; } QPushButton#update { min-height: 42px; }"
            "QTabBar#banks::tab { min-height: 50px; font-size: 16px; padding: 0 18px; }"
            "QComboBox { font-size: 15px; }"
            "QDoubleSpinBox { font-size: 24px; }"
@@ -77,6 +78,7 @@ void VjWindow::setLive (bool on)
     for (const auto& r : rows) r.amount->setMinimumHeight (on ? 42 : 24);
     pads->setLive (on);
     shapes->setLive (on);
+    titles->setLive (on);
     showPanel();
     viewOut->placeCorner();
     parts->setStretch (0, on ? 4 : 5);                // les clips d'abord : les apercus cedent un peu de place

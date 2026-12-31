@@ -5,6 +5,7 @@
 #include "output_dialog.h"
 #include "project.h"
 #include "shape_panel.h"
+#include "title_panel.h"
 #include "style.h"
 #include "version.h"
 #include "views.h"
@@ -14,6 +15,7 @@
 #include <QButtonGroup>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QFontComboBox>
 #include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -26,6 +28,7 @@
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
+#include <QLineEdit>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QProgressDialog>
@@ -238,7 +241,7 @@ VjWindow::VjWindow() : output (engine, this)
     connect (&bank, &Bank::changed, this, [this] (int i) { if (i == selected) showClip(); });
     connect (&bank, &Bank::banksChanged, this, [this] { showTabs(); showPlaying(); showClip(); });
     connect (&bank, &Bank::touched, this, &VjWindow::touch);
-    connect (&bank, &Bank::touched, this, [this] { if (topId != 0 && ! bank.has (topId)) topOff(); });       // sa place n'est plus la : plus rien pour l'enlever
+    connect (&bank, &Bank::touched, this, [this] { for (int k = 0; k < 2; ++k) if (topId[k] != 0 && ! bank.has (topId[k])) { lower (k); showTop(); } });       // sa place n'est plus la : plus rien pour l'enlever
     connect (&bank, &Bank::loaded, this, [this] (int id)
     {
         if (id != pendingId) return;                  // touche appuyee pendant son chargement : il part des qu'il est pret
@@ -258,7 +261,7 @@ VjWindow::VjWindow() : output (engine, this)
     connect (&output, &Output::lost, this, [this] { say (tr ("The output screen was unplugged. The video goes on here."), true); });
     connect (&output, &Output::back, this, [this] { say (tr ("The output screen is back")); });
     connect (&output, &Output::key, this, [this] (QKeyEvent* e) { keyPressEvent (e); });
-    connect (pads, &Pads::pressed, this, &VjWindow::press);
+    connect (pads, &Pads::pressed, this, [this] (int i) { titles->line->clearFocus(); press (i); });       // un clic ailleurs : fini d'ecrire
     connect (pads, &Pads::menuAsked, this, &VjWindow::slotMenu);
     connect (pads, &Pads::moved, this, &VjWindow::moveSlot);
     connect (pads, &Pads::dropped, this, [this] (int i, const QStringList& files)
@@ -462,7 +465,7 @@ QWidget* VjWindow::buildViews()
     viewB = new Preview (vj::lineB());
     topButton = button (QString::fromUtf8 ("×"));                        // pose sur l'apercu : rien ne bouge quand il apparait
     topButton->setObjectName ("topOff");
-    topButton->setToolTip (tr ("Removes it from the output (Backspace)"));
+    topButton->setToolTip (tr ("Removes the shape and the text from the output (Backspace)"));
     connect (topButton, &QPushButton::clicked, this, &VjWindow::topOff);
     viewOut->setCorner (topButton);
     topButton->hide();
@@ -665,6 +668,8 @@ QWidget* VjWindow::buildClip()
     col->setSpacing (6);
     whole->addWidget (fxBox);
     whole->addWidget (shapes);
+    whole->addWidget (titles);
+    titles->font->view()->installEventFilter (this);
     auto* line = new QHBoxLayout;
     line->setSpacing (8);
     line->addWidget (label ("font-size: 15px; font-weight: 700;", tr ("Effects")), 1);
@@ -756,6 +761,7 @@ void VjWindow::buildMenus()
     file->addSeparator();
     add (file, tr ("Add videos…"), QKeySequence ("Ctrl+Shift+A"), [this] { openFiles (chooseFiles (true)); });
     add (file, tr ("New shape"), {}, [this] { newShape(); });
+    add (file, tr ("New text"), {}, [this] { newTitle(); });
     add (file, tr ("Look for missing videos"), {}, [this] { bank.retryMissing(); });
     file->addSeparator();
     add (file, tr ("Optimize this bank for live…"), {}, [this] { optimizeBank(); });
@@ -813,7 +819,7 @@ void VjWindow::buildMenus()
     auto* help = menuBar()->addMenu (tr ("Help"));
     add (help, tr ("Keys"), {}, [this]
     {
-        auto* m = new QMessageBox (QMessageBox::NoIcon, tr ("Keys"), tr ("<b>Four rows of four keys</b>: play a clip<br><b>← →</b>: crossfader<br><b>↑ ↓</b>: previous and next bank<br><b>T</b>: tap the tempo<br><b>Backspace</b>: remove the shape over the video<br><b>Esc</b>: panic, and back<br><b>Cmd + Return</b>: output on or off<br><b>Shift + Cmd + L</b>: Live mode"), QMessageBox::Ok, this);
+        auto* m = new QMessageBox (QMessageBox::NoIcon, tr ("Keys"), tr ("<b>Four rows of four keys</b>: play a clip<br><b>← →</b>: crossfader<br><b>↑ ↓</b>: previous and next bank<br><b>T</b>: tap the tempo<br><b>Backspace</b>: remove the shape and the text over the video<br><b>Esc</b>: panic, and back<br><b>Cmd + Return</b>: output on or off<br><b>Shift + Cmd + L</b>: Live mode"), QMessageBox::Ok, this);
         m->setAttribute (Qt::WA_DeleteOnClose);
         m->setModal (false);
         m->show();
@@ -837,12 +843,12 @@ void VjWindow::press (int i)
 {
     if (i < 0 || i >= Bank::kSlots) return;
     tempo->clearFocus();
-    select (i);
+    if (! titles->isTyping()) select (i);             // un pad MIDI joue pendant qu'on ecrit : la case reste la
     const Slot& s = bank.at (i);
     const int l = layerFor ((Target) targets->checkedId());
-    if (! s.shape) pendingId = 0;
+    if (! s.own()) pendingId = 0;
     if (s.state == Slot::Loading || s.state == Slot::Resting) { pendingId = s.id; pendingLayer = l; return; }     // il partira des qu'il est pret
-    if (s.shape) return toggleTop (i);
+    if (s.own()) return toggleTop (i);
     if (s.state != Slot::Ready)
     {
         // Jamais de fenetre qui s'ouvre toute seule pendant le jeu : on le dit seulement
@@ -861,7 +867,7 @@ void VjWindow::launch (int i, int l)
     showPlaying();
     showNames();
 }
-void VjWindow::showPlaying() { pads->setPlaying (bank.find (playingId[0]), bank.find (playingId[1]), topSlot()); }
+void VjWindow::showPlaying() { pads->setPlaying (bank.find (playingId[0]), bank.find (playingId[1]), topSlot(), topSlot (1)); }
 void VjWindow::showBank (int b)
 {
     if (applying || b < 0 || b >= bank.count() || b == bank.current()) return;
@@ -1031,7 +1037,7 @@ bool VjWindow::eventFilter (QObject* o, QEvent* e)
             if (k->key() != Qt::Key_Return && k->key() != Qt::Key_Enter && k->key() != Qt::Key_Tab) keyPressEvent (k);
             return true;
         }
-        for (QComboBox* c : { blend, strobeEvery })
+        for (QComboBox* c : { blend, strobeEvery, titles != nullptr ? (QComboBox*) titles->font : nullptr })
             if (c != nullptr && o == c->view() && k->key() == Qt::Key_Escape) { c->hidePopup(); keyPressEvent (k); return true; }
     }
     return QMainWindow::eventFilter (o, e);
@@ -1108,6 +1114,7 @@ void VjWindow::slotMenu (int i, QPoint at)
     QMenu m (this);
     connect (m.addAction (bank.at (i).state == Slot::Empty ? tr ("Choose a video…") : bank.at (i).state == Slot::Missing ? tr ("Find…") : tr ("Replace…")), &QAction::triggered, this, [this, i] { chooseVideo (i); });
     if (bank.at (i).state == Slot::Empty) connect (m.addAction (tr ("New shape")), &QAction::triggered, this, [this, i] { newShape (i); });
+    if (bank.at (i).state == Slot::Empty) connect (m.addAction (tr ("New text")), &QAction::triggered, this, [this, i] { newTitle (i); });
     if (bank.count() > 1 && bank.at (i).state != Slot::Empty)
     {
         auto* copy = m.addMenu (tr ("Copy to"));
@@ -1579,7 +1586,9 @@ void VjWindow::showOutput()
     const bool on = output.isOpen() || output.isWaiting();
     outButton->setChecked (on);
     outButton->setText (output.isWaiting() ? tr ("Unplugged") : on ? tr ("Output on") : tr ("Start output"));
-    outInfo->setText (panic->isChecked() ? tr ("Panic") : topId != 0 ? tr ("Over the video: %1").arg (topName) : output.description());
+    QStringList over;
+    for (int k = 0; k < 2; ++k) if (topId[k] != 0) over << (topName[k].size() > 16 ? topName[k].left (15) + QString::fromUtf8 ("…") : topName[k]);
+    outInfo->setText (panic->isChecked() ? tr ("Panic") : ! over.isEmpty() ? tr ("Over the video: %1").arg (over.join (" + ")) : output.description());
     viewOut->setLine (panic->isChecked() || output.isWaiting() ? T::alert : on ? T::orange : T::buttonOver);
 }
 void VjWindow::say (const QString& text, bool bad)

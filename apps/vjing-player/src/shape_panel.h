@@ -22,6 +22,24 @@ protected:
     void paintEvent (QPaintEvent*) override;
 };
 
+// Huit couleurs, et « Other… »
+class ColorRow : public QWidget
+{
+    Q_OBJECT
+public:
+    ColorRow();
+    void show (const QColor& c);
+    using QWidget::show;
+    void setLive (bool on);                           // plus grand, sans « Other… » qui ouvre une fenetre
+    std::function<QColor (const QColor&)> askColor;
+    QList<Tile*> colors;
+    QPushButton* other = nullptr;
+signals:
+    void picked (const QColor& c);
+private:
+    QColor now;
+};
+
 class ShapePanel : public QWidget
 {
     Q_OBJECT
@@ -29,11 +47,10 @@ public:
     ShapePanel();
     void show (const Shape& s);                       // sans rien annoncer
     using QWidget::show;
-    void setLive (bool on);                           // plus grand, sans « Other… » qui ouvre une fenetre
-    std::function<QColor (const QColor&)> askColor;
+    void setLive (bool on);
+    ColorRow* row = nullptr;
     Tile* kinds[Shape::kKinds] {};
-    QList<Tile*> colors;
-    QPushButton *full = nullptr, *outline = nullptr, *beat = nullptr, *other = nullptr;
+    QPushButton *full = nullptr, *outline = nullptr, *beat = nullptr;
     QSlider *size = nullptr, *count = nullptr, *spin = nullptr;
 signals:
     void changed (const Shape& s);

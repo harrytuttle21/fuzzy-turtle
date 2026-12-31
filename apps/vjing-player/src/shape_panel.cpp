@@ -50,6 +50,43 @@ static QPushButton* button (const QString& text)
     b->setFocusPolicy (Qt::NoFocus);
     return b;
 }
+ColorRow::ColorRow()
+{
+    auto* line = new QHBoxLayout (this);
+    line->setContentsMargins (0, 0, 0, 0);
+    line->setSpacing (4);
+    const std::pair<QString, QColor> all[] { { tr ("White"), { 255, 255, 255 } }, { tr ("Orange"), { 255, 102, 0 } }, { tr ("Yellow"), { 255, 210, 63 } }, { tr ("Green"), { 28, 255, 138 } },
+        { tr ("Blue"), { 24, 160, 255 } }, { tr ("Violet"), { 160, 75, 255 } }, { tr ("Pink"), { 255, 61, 154 } }, { tr ("Red"), { 255, 43, 61 } } };
+    for (const auto& [name, c] : all)
+    {
+        auto* t = new Tile (Tile::Color, 0, c, name);
+        colors << t;
+        line->addWidget (t);
+        connect (t, &Tile::clicked, this, [this, c = c] { show (c); emit picked (c); });
+    }
+    other = button (tr ("Other…"));
+    connect (other, &QPushButton::clicked, this, [this]
+    {
+        const QColor c = askColor ? askColor (now) : QColor();
+        show (c.isValid() ? QColor (c.rgb()) : now);
+        if (c.isValid()) emit picked (now);
+    });
+    line->addWidget (other);
+    setLive (false);
+}
+void ColorRow::show (const QColor& c)
+{
+    now = c;
+    bool known = false;
+    for (Tile* t : colors) { t->setChecked (t->color == c); known |= t->isChecked(); }
+    other->setChecked (! known);
+}
+void ColorRow::setLive (bool on)
+{
+    for (Tile* t : colors) t->setFixedHeight (on ? 40 : 34);
+    other->setVisible (! on);
+}
+
 ShapePanel::ShapePanel()
 {
     auto* col = new QVBoxLayout (this);
@@ -87,25 +124,9 @@ ShapePanel::ShapePanel()
     connect (beat, &QPushButton::clicked, this, [this] (bool on) { change ([on] (Shape& n) { n.beat = on; }); });
     second->addWidget (beat);
     col->addLayout (second);
-    auto* third = new QHBoxLayout;
-    third->setSpacing (4);
-    const std::pair<QString, QColor> all[] { { tr ("White"), { 255, 255, 255 } }, { tr ("Orange"), { 255, 102, 0 } }, { tr ("Yellow"), { 255, 210, 63 } }, { tr ("Green"), { 28, 255, 138 } },
-        { tr ("Blue"), { 24, 160, 255 } }, { tr ("Violet"), { 160, 75, 255 } }, { tr ("Pink"), { 255, 61, 154 } }, { tr ("Red"), { 255, 43, 61 } } };
-    for (const auto& [name, c] : all)
-    {
-        auto* t = new Tile (Tile::Color, 0, c, name);
-        colors << t;
-        third->addWidget (t);
-        connect (t, &Tile::clicked, this, [this, c = c] { change ([c] (Shape& n) { n.color = c; }); });
-    }
-    other = button (tr ("Other…"));
-    connect (other, &QPushButton::clicked, this, [this]
-    {
-        const QColor c = askColor ? askColor (now.color) : QColor();
-        change ([c] (Shape& n) { if (c.isValid()) n.color = QColor (c.rgb()); });
-    });
-    third->addWidget (other);
-    col->addLayout (third);
+    row = new ColorRow;
+    connect (row, &ColorRow::picked, this, [this] (const QColor& c) { change ([c] (Shape& n) { n.color = c; }); });
+    col->addWidget (row);
     const auto line = [&] (const QString& name, int from, int to, QLabel*& text)
     {
         auto* row = new QHBoxLayout;
@@ -138,9 +159,8 @@ ShapePanel::ShapePanel()
 void ShapePanel::setLive (bool on)
 {
     for (Tile* t : kinds) t->setFixedHeight (on ? 44 : 46);
-    for (Tile* t : colors) t->setFixedHeight (on ? 42 : 34);
+    row->setLive (on);
     for (QSlider* s : { size, count, spin }) s->setMinimumHeight (on ? 34 : 26);
-    other->setVisible (! on);
 }
 void ShapePanel::change (const std::function<void (Shape&)>& f)
 {
@@ -157,9 +177,7 @@ void ShapePanel::show (const Shape& s)
     full->setChecked (s.full);
     outline->setChecked (! s.full);
     beat->setChecked (s.beat);
-    bool known = false;
-    for (Tile* t : colors) { t->setChecked (t->color == s.color); known |= t->isChecked(); }
-    other->setChecked (! known);
+    row->show (s.color);
     for (const auto& [slider, v] : { std::pair { size, s.size }, { count, s.count }, { spin, s.spin } }) { const QSignalBlocker quiet (slider); slider->setValue (v); }
     sizeText->setText (QString ("%1%").arg (s.size));
     countText->setText (QString::number (s.count));

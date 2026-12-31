@@ -47,7 +47,7 @@ endforeach()
 
 # Lire les videos et dessiner : sans fenetre ni bouton
 set(VJ_SOURCES
-    src/decoder.cpp src/decoder.h src/player.cpp src/player.h src/beat.h src/pace.h src/midi.cpp src/midi.h src/midi_dialog.cpp src/midi_dialog.h src/vj_midi.cpp src/vj_live.cpp src/vj_shapes.cpp src/effect_names.h src/shape.cpp src/shape.h src/shape_panel.cpp src/shape_panel.h src/maschine.cpp src/maschine.h src/vj_maschine.cpp
+    src/decoder.cpp src/decoder.h src/player.cpp src/player.h src/beat.h src/pace.h src/midi.cpp src/midi.h src/midi_dialog.cpp src/midi_dialog.h src/vj_midi.cpp src/vj_live.cpp src/vj_shapes.cpp src/effect_names.h src/shape.cpp src/shape.h src/shape_panel.cpp src/shape_panel.h src/title.cpp src/title.h src/title_panel.cpp src/title_panel.h src/maschine.cpp src/maschine.h src/vj_maschine.cpp
     ../../libs/third-party/rtmidi/RtMidi.cpp ../../libs/third-party/rtmidi/RtMidi.h src/engine.cpp src/engine.h src/optimize.cpp src/optimize.h src/bank.cpp src/bank.h src/project.cpp src/project.h
     src/output.cpp src/output.h src/output_dialog.cpp src/output_dialog.h src/views.cpp src/views.h src/vj_window.cpp src/vj_window.h
     src/style.h src/version.cpp src/version.h resources/vjing.qrc

@@ -10,5 +10,6 @@
         <file alias="shaders/mix.frag.qsb">../shaders/mix.frag.qsb</file>
         <file alias="shaders/copy.frag.qsb">../shaders/copy.frag.qsb</file>
         <file alias="shaders/shape.frag.qsb">../shaders/shape.frag.qsb</file>
+        <file alias="shaders/title.frag.qsb">../shaders/title.frag.qsb</file>
     </qresource>
 </RCC>

@@ -31,7 +31,7 @@ const QList<VjWindow::Command>& VjWindow::commands()
           << C { "blend", tr ("Blend"), C::List } << C { "strobe", tr ("Strobe"), C::Toggle } << C { "strobeEvery", tr ("Strobe rate"), C::List }
           << C { "tap", tr ("Tap"), C::Button } << C { "panic", tr ("Panic"), C::Toggle }
           << C { "toAuto", tr ("A clip goes to Auto"), C::Button } << C { "toA", tr ("A clip goes to A"), C::Button } << C { "toB", tr ("A clip goes to B"), C::Button }
-          << C { "topOff", tr ("Remove the shape over the video"), C::Button }
+          << C { "topOff", tr ("Remove what is over the video"), C::Button }
           << C { "bankBefore", tr ("Previous bank"), C::Button } << C { "bankAfter", tr ("Next bank"), C::Button };
         for (int i = 1; i <= Bank::kMost; ++i) l << C { QString ("bank%1").arg (i), tr ("Bank number %1").arg (i), C::Button };
         l << C { "loop", tr ("Loop or Once"), C::Toggle } << C { "speed", tr ("Speed"), C::Knob } << C { "reverse", tr ("Reverse"), C::Toggle };
@@ -314,7 +314,7 @@ void VjWindow::setOn (const QString& id, bool on)
     if (id == "strobe") return setStrobe (on);
     if (id == "panic") return setPanic (on);
     const Slot& s = bank.at (selected);
-    if (s.state == Slot::Empty || s.shape) return;
+    if (s.state == Slot::Empty || s.own()) return;
     if (id == "loop") { bank.setLoop (selected, on); return sendOptions(); }
     if (id != "reverse") return;
     if (! s.clip || ! s.clip->reversible()) return say (tr ("Reverse needs a copy optimized for live: right-click the clip, Optimize for live"), true);
@@ -342,5 +342,5 @@ void VjWindow::setValueOf (const QString& id, double v)
         QComboBox* box = id == "blend" ? blend : strobeEvery;
         return box->setCurrentIndex (qRound (v * (box->count() - 1)));
     }
-    if (id == "speed" && bank.at (selected).state != Slot::Empty && ! bank.at (selected).shape) speed->setValue (qRound (v <= 0.5 ? 25 + v * 150 : 100 + (v - 0.5) * 200));
+    if (id == "speed" && bank.at (selected).state != Slot::Empty && ! bank.at (selected).own()) speed->setValue (qRound (v <= 0.5 ? 25 + v * 150 : 100 + (v - 0.5) * 200));
 }

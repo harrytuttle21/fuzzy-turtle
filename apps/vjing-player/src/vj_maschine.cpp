@@ -101,7 +101,7 @@ void VjWindow::onButton (const QString& name, bool down)
     else if (name == "play" && ! shiftDown) { if (selected >= 0 && bank.at (selected).state != Slot::Empty) press (selected); }
     else if (name == "nav_click") { if (selected >= 0) press (selected); }
     else if (name == "plug_in") showPage (1 - fxShown);              // effets 1 a 6, ou 7 a 12
-    else if (name == "mute" && shiftDown) topOff();                // la forme par-dessus la video
+    else if (name == "mute" && shiftDown) topOff();                // ce qui est par-dessus la video
     else if (name == "mute") id = layer == 0 ? "A.off" : "B.off";
     else
     {
@@ -152,10 +152,10 @@ Maschine::Lights VjWindow::maschineLights() const
     {
         const auto state = bank.at (i).state;
         auto& p = l.pads[(size_t) i];
-        if (i == topSlot()) p = { kYellowHue, Shade::Bright };
+        if (i == topSlot() || i == topSlot (1)) p = { kYellowHue, Shade::Bright };
         else if (i == a || i == b) p = { i == a ? kBlueHue : kPinkHue, i == a && i == b ? Shade::Pale : Shade::Bright };
         else if (state == Slot::Missing || state == Slot::Bad) p = { kRedHue, Shade::Dim };
-        else if (bank.at (i).shape) p = { kYellowHue, Shade::Dim };
+        else if (bank.at (i).own()) p = { kYellowHue, Shade::Dim };
         else if (state != Slot::Empty) p = { fc::kWhiteHue, i == selected ? Shade::Bright : Shade::Dim };
     }
     for (int g = 0; g < 8; ++g)
@@ -168,7 +168,7 @@ Maschine::Lights VjWindow::maschineLights() const
     for (int e = 0; e < kRows; ++e) lit (screens[e], shiftDown ? effects[layer][fxShown * kRows + e].beat : effects[layer][fxShown * kRows + e].on);
     lit (screens[6], true);
     lit (screens[7], false);
-    const bool some = selected >= 0 && bank.at (selected).state != Slot::Empty && ! bank.at (selected).shape;
+    const bool some = selected >= 0 && bank.at (selected).state != Slot::Empty && ! bank.at (selected).own();
     lit ("stop", panic->isChecked());
     lit ("note_repeat", strobe->isChecked());
     lit ("tap", litBeat);
@@ -244,7 +244,7 @@ void VjWindow::drawMaschine (fc::Canvas& left, fc::Canvas& right)
         key (e, shiftDown ? std::string (n.brief) + " BEAT" : n.maschine, on ? kOrange : kDark, on ? fc::kBlack : kSoft);
         knob (e, n.maschine, std::to_string ((int) std::lround (f.amount * 100)) + (f.beat ? "%*" : "%"), f.amount, f.on);
     }
-    const bool toB = fader->value() < 50, some = selected >= 0 && bank.at (selected).state != Slot::Empty && ! bank.at (selected).shape;
+    const bool toB = fader->value() < 50, some = selected >= 0 && bank.at (selected).state != Slot::Empty && ! bank.at (selected).own();
     key (6, layer == 0 ? "LAYER A" : "LAYER B", mine, fc::kBlack);
     key (7, toB ? "CUT TO B" : "CUT TO A", kDark, toB ? kPink : kBlue);
     knob (6, "SPEED", some ? std::to_string (bank.at (selected).speed) + "%" : "-", some ? valueOf ("speed") : 0, some);
@@ -265,7 +265,7 @@ void VjWindow::drawMaschine (fc::Canvas& left, fc::Canvas& right)
             left.fillRect (x, y + h - 21, w, 21, lost ? kRed : fc::kBlack);
             left.text (x + 5, y + h - 20, number + " " + plain (s.name, 13 - (int) number.size() - 1), fc::kWhite);
         }
-        const bool top = i == topSlot();
+        const bool top = i == topSlot() || i == topSlot (1);
         if (i != a && i != b && i != selected && ! top) continue;
         const fc::Rgb ink = top ? kYellow : i == a ? kBlue : i == b ? kPink : fc::kWhite;
         left.frameRect (x, y, w, h, ink, 3);
@@ -297,7 +297,7 @@ void VjWindow::drawMaschine (fc::Canvas& left, fc::Canvas& right)
     if (black) info = QSettings().value ("output/panicPicture").toString().isEmpty() ? "PANIC: THE OUTPUT IS BLACK" : "PANIC: YOUR PICTURE IS SHOWN";
     else if (selectDown) info = "PRESS A PAD TO CHOOSE A CLIP";
     else if (tempoDown) info = "TURN THE BIG WHEEL TO CHANGE THE TEMPO";
-    else if (selected >= 0 && bank.at (selected).shape) info = plain (bank.at (selected).name, 26) + (selected == topSlot() ? ", over the video" : ", a shape: press to show it");
+    else if (selected >= 0 && bank.at (selected).own()) info = plain (bank.at (selected).name, 26) + (selected == topSlot() || selected == topSlot (1) ? ", over the video" : bank.at (selected).shape ? ", a shape: press to show it" : ", a text: press to show it");
     else if (! some) info = selected < 0 ? "NO CLIP CHOSEN" : "EMPTY PLACE " + std::to_string (selected + 1);
     else
     {
@@ -319,7 +319,7 @@ void VjWindow::showMaschine()
     QByteArray now;                                   // tout ce que les ecrans montrent : redessines seulement si quelque chose change
     QDataStream d (&now, QIODevice::WriteOnly);
     const int layer = fxLayer->checkedId();
-    d << layer << topId << fxShown << clockShown << shiftDown << selectDown << tempoDown << selected << fader->value() << tempo->value() << strobe->isChecked() << panic->isChecked() << targets->checkedId()
+    d << layer << topId[0] << topId[1] << fxShown << clockShown << shiftDown << selectDown << tempoDown << selected << fader->value() << tempo->value() << strobe->isChecked() << panic->isChecked() << targets->checkedId()
       << bank.current() << bank.nameOf (bank.current()) << playingId[0] << playingId[1] << shownName[0] << shownName[1] << playingPicture[0].cacheKey() << playingPicture[1].cacheKey();
     for (const auto& e : effects[layer]) d << e.on << e.beat << e.amount;
     for (int i = 0; i < Bank::kSlots; ++i) { const Slot& s = bank.at (i); d << int (s.state) << s.id << s.name << s.picture.cacheKey() << s.loop << s.reverse << s.speed; }

@@ -4,6 +4,7 @@
 #pragma once
 #include "player.h"
 #include "shape.h"
+#include "title.h"
 
 #include <QImage>
 #include <QJsonArray>
@@ -19,6 +20,8 @@ struct Slot
     bool loop = true;
     int speed = 100;                                  // en pour cent
     std::optional<Shape> shape;                       // une forme, pas une video : ni fichier, ni clip, toujours prete
+    std::optional<Title> title;                       // ou un texte
+    bool own() const { return shape || title; }
     bool reverse = false;                             // a l'envers : ne joue que sur la copie HAP
     QString optimized;                                // la copie HAP (« Optimize for live »), ou rien
     bool fast = false;                                // c'est elle qui joue ; faux si elle a disparu : l'original prend la suite
@@ -59,6 +62,9 @@ public:
     void putShape (int b, int i, const Shape& s);     // une place neuve
     void putShape (int i, const Shape& s) { putShape (now, i, s); }
     void setShape (int i, const Shape& s);            // ses reglages ; elle garde son numero
+    void putTitle (int b, int i, const Title& t);
+    void putTitle (int i, const Title& t) { putTitle (now, i, t); }
+    void setTitle (int i, const Title& t);
     int firstEmpty() const;                           // -1 si la banque affichee est pleine
     bool has (int id) const;                          // dans n'importe quelle banque
     int add (const QStringList& files, int from = 0); // dans les places vides, a partir de « from » ; rend le nombre ranges
@@ -69,7 +75,7 @@ public:
     void setSpeed (int i, int percent);
     void setReverse (int i, bool on);
     int setOptimized (const QString& path, const QString& copy);          // partout ou est cette video ; rend le nombre de places
-    static bool isStill (const Slot& s) { return s.shape || (s.clip && s.clip->complete && s.clip->first.size() == 1); }
+    static bool isStill (const Slot& s) { return s.own() || (s.clip && s.clip->complete && s.clip->first.size() == 1); }
 
     void setLargest (QSize s);                        // relit les clips si la taille change
     void setSearch (const QStringList& folders) { search = folders; }     // ou chercher un fichier qui a bouge
@@ -96,6 +102,8 @@ private:
     Slot& place (int b, int i) { return sheets[(size_t) b].slots_[(size_t) i]; }
     void load (int b, int i);
     void trim();
+    Slot& fresh (int b, int i);                       // vide, avec un nouveau numero, prete
+    static void dress (Slot& p);                      // son nom et sa vignette, d'apres la forme ou le texte
     std::vector<Sheet> sheets;
     int now = 0, tickets = 0, ids = 0;
     quint64 stamps = 0;

@@ -1,17 +1,21 @@
-// Fuzzy VJing Player — la fenetre et les formes : les ranger, les regler, les montrer par-dessus la video. Licence : GPLv3.
+// Fuzzy VJing Player — la fenetre et les formes, et les textes : les ranger, les regler, les montrer par-dessus la video. Licence : GPLv3.
 #include "shape_panel.h"
 #include "style.h"
+#include "title_panel.h"
 #include "views.h"
 #include "vj_window.h"
 
 #include <QColorDialog>
+#include <QFontDatabase>
+#include <QFontInfo>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QVBoxLayout>
 
 namespace T = fuzzy::theme;
 
-// La tete du panneau de droite quand une forme est choisie : ses reglages, ou les effets des videos
+// La tete du panneau de droite quand une forme ou un texte est choisi : ses reglages, ou les effets des videos
 QWidget* VjWindow::buildShape()
 {
     ownHead = new QWidget;
@@ -43,65 +47,106 @@ QWidget* VjWindow::buildShape()
     tabEffects = tab (tr ("Effects"), false);
     row->addWidget (band);
     shapes = new ShapePanel;
-    shapes->askColor = [this] (const QColor& was) { return QColorDialog::getColor (was, this, tr ("Color of the shape")); };
+    shapes->row->askColor = [this] (const QColor& was) { return QColorDialog::getColor (was, this, tr ("Color of the shape")); };
     connect (shapes, &ShapePanel::changed, this, &VjWindow::changeShape);
+    titles = new TitlePanel;
+    titles->row->askColor = [this] (const QColor& was) { return QColorDialog::getColor (was, this, tr ("Color of the text")); };
+    connect (titles, &TitlePanel::changed, this, &VjWindow::changeTitle);
+    connect (titles, &TitlePanel::panicAsked, this, [this] { setPanic (! panic->isChecked()); });
     return ownHead;
 }
 void VjWindow::showPanel()
 {
     if (shapes == nullptr || fxBox == nullptr) return;
-    const bool here = selected >= 0 && bank.at (selected).shape.has_value(), own = here && ownTab;
+    const Slot* s = selected >= 0 && bank.at (selected).own() ? &bank.at (selected) : nullptr;
+    const bool here = s != nullptr, own = here && ownTab;
     if (here)
     {
-        ownName->setText (bank.at (selected).name);
-        shapes->show (*bank.at (selected).shape);
+        ownName->setText (s->name);
+        if (s->shape) shapes->show (*s->shape);
+        else titles->show (s->id, *s->title, s->id == topId[1]);
+        tabOwn->setText (s->shape ? tr ("Shape") : tr ("Text"));
         tabOwn->setChecked (own);
         tabEffects->setChecked (! own);
     }
+    if (! own || s->shape) titles->line->clearFocus();         // cache : les touches reviennent aux clips
     ownHead->setVisible (here);
     clipCard->setVisible (! here && ! isLive());
     fxBox->setVisible (! own);
-    shapes->setVisible (own);
+    shapes->setVisible (own && s->shape);
+    titles->setVisible (own && s->title);
+}
+int VjWindow::emptyFor (int i)
+{
+    if (locked()) return -1;
+    if (i < 0) i = bank.firstEmpty();
+    if (i < 0) say (tr ("The 16 places are full"), true);
+    return i >= 0 && bank.at (i).state == Slot::Empty ? i : -1;
 }
 void VjWindow::newShape (int i)
 {
-    if (locked()) return;
-    if (i < 0) i = bank.firstEmpty();
-    if (i < 0) return say (tr ("The 16 places are full"), true);
-    if (bank.at (i).state != Slot::Empty) return;
+    if (i = emptyFor (i); i < 0) return;
     bank.putShape (i, {});
     ownTab = true;
     select (i);
     say (tr ("Set it up, then press its key to show it over the video"));
 }
+void VjWindow::newTitle (int i)
+{
+    if (i = emptyFor (i); i < 0) return;
+    Title t;
+    if (! t.fontIsHere()) t.font = QFontInfo (QFontDatabase::systemFont (QFontDatabase::GeneralFont)).family();
+    bank.putTitle (i, t);
+    ownTab = true;
+    select (i);
+    titles->type();
+    say (tr ("Type your text, Enter, then press its key to show it over the video"));
+}
 void VjWindow::changeShape (const Shape& s)
 {
     if (selected < 0 || ! bank.at (selected).shape) return;
     bank.setShape (selected, s);
-    if (bank.at (selected).id == topId) { engine.setShape (s); topName = s.name(); showTop(); }
+    if (bank.at (selected).id == topId[0]) { engine.setShape (s); topName[0] = s.name(); showTop(); }
+}
+void VjWindow::changeTitle (const Title& t)
+{
+    if (selected < 0 || ! bank.at (selected).title) return;
+    const bool words = bank.at (selected).title->text != t.text, seen = bank.at (selected).id == topId[1];
+    bank.setTitle (selected, t);
+    if (seen) { engine.setTitle (t); topName[1] = t.name(); showTop(); }
+    if (words) say (seen ? tr ("The audience now sees the new text") : tr ("Ready: press its key to show it over the video"));
 }
 void VjWindow::toggleTop (int i)
 {
     const Slot& s = bank.at (i);
-    if (! s.shape) return;
-    if (s.id == topId) return topOff();
-    topId = s.id;
-    topName = s.name;
-    engine.setShape (s.shape);
+    if (! s.own()) return;
+    const int k = s.shape ? 0 : 1;
+    if (s.id == topId[k]) lower (k);
+    else
+    {
+        topId[k] = s.id;
+        topName[k] = s.name;
+        if (k == 0) engine.setShape (s.shape); else engine.setTitle (s.title, true);
+    }
     showTop();
+}
+void VjWindow::lower (int k)
+{
+    topId[k] = 0;
+    if (k == 0) engine.setShape ({}); else engine.setTitle ({});
 }
 void VjWindow::topOff()
 {
-    if (topId == 0) return;
-    topId = 0;
-    engine.setShape ({});
+    if (topId[0] == 0 && topId[1] == 0) return;
+    for (int k = 0; k < 2; ++k) lower (k);
     showTop();
 }
 void VjWindow::showTop()
 {
-    topButton->setAccessibleName (tr ("Remove “%1” from the output").arg (topName));
-    topButton->setVisible (topId != 0);
+    topButton->setAccessibleName (tr ("Remove what is over the video"));
+    topButton->setVisible (topId[0] != 0 || topId[1] != 0);
     viewOut->placeCorner();
     showPlaying();
     showOutput();
+    showPanel();                                      // « le public voit ce texte »
 }

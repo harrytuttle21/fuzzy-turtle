@@ -5,6 +5,7 @@
 #include "pace.h"
 #include "project.h"
 #include "shape_panel.h"
+#include "title_panel.h"
 #include "style.h"
 #include "views.h"
 #include "vj_window.h"
@@ -12,6 +13,7 @@
 #include <QAbstractItemView>
 #include <QActionGroup>
 #include <QApplication>
+#include <QLineEdit>
 #include <QButtonGroup>
 #include <QDir>
 #include <QElapsedTimer>
@@ -2209,20 +2211,20 @@ int main (int argc, char** argv)
         w.shapes->show (*w.bank.at (2).shape);
         w.shapes->kinds[Shape::Star]->click();
         w.shapes->outline->click();
-        w.shapes->colors[2]->click();
+        w.shapes->row->colors[2]->click();
         w.shapes->count->setValue (6);
         w.shapes->size->setValue (45);
         settle();
         check (*w.bank.at (2).shape == star && w.bank.at (2).name == "Star" && w.outInfo->text().endsWith ("Star") && w.isUnsaved(), "les boutons du panneau reglent la forme, en direct");
         w.shapes->kinds[Shape::Star]->click();
         check (w.shapes->kinds[Shape::Star]->isChecked() && w.shapes->outline->isChecked(), "   un deuxieme clic sur le meme choix ne l'eteint pas");
-        w.shapes->askColor = [] (const QColor&) { return QColor (1, 2, 200); };
-        w.shapes->other->click();
-        check (w.bank.at (2).shape->color == QColor (1, 2, 200) && w.shapes->other->isChecked(), "   une autre couleur");
-        w.shapes->askColor = [] (const QColor&) { return QColor(); };
-        w.shapes->other->click();
+        w.shapes->row->askColor = [] (const QColor&) { return QColor (1, 2, 200); };
+        w.shapes->row->other->click();
+        check (w.bank.at (2).shape->color == QColor (1, 2, 200) && w.shapes->row->other->isChecked(), "   une autre couleur");
+        w.shapes->row->askColor = [] (const QColor&) { return QColor(); };
+        w.shapes->row->other->click();
         check (w.bank.at (2).shape->color == QColor (1, 2, 200), "   annulee : la meme reste");
-        w.shapes->colors[2]->click();
+        w.shapes->row->colors[2]->click();
         w.grab().save (shots + "/vj6b.png");
 
         // Elle tourne, sans sauter, et bat
@@ -2323,7 +2325,7 @@ int main (int argc, char** argv)
         w.grab().save (shots + "/vj6b_live_small.png");
         const int places = w.bank.firstEmpty();
         w.newShape();
-        check (inside && w.shapes->isVisible() && ! w.shapes->other->isVisible() && w.bank.firstEmpty() == places, "mode Live : ses reglages restent, tout tient ; en ajouter une est bloque");
+        check (inside && w.shapes->isVisible() && ! w.shapes->row->other->isVisible() && w.bank.firstEmpty() == places, "mode Live : ses reglages restent, tout tient ; en ajouter une est bloque");
         w.setLive (false);
         w.resize (1280, 840);
 
@@ -2381,6 +2383,253 @@ int main (int argc, char** argv)
         w.onButton ("mute", false);
         w.onButton ("shift", false);
         check (shownByPad && lights.pads[2] != lights.pads[0] && w.topSlot() == -1, "Maschine : son pad la montre, en jaune ; Shift + MUTE l'enleve");
+        { const std::lock_guard g (fake::lock); fake::plugged = {}; }
+        QSettings().remove ("midi/notes");
+        w.newProject();
+        w.openProject (shows + "/Moved.fuzzy");
+        calm();
+    }
+
+    section ("10 quinquies c. Les textes");
+    {
+        w.newProject();
+        w.resize (1280, 840);
+        w.openFiles ({ tmp.path() + "/dark.png", clip ("corner.mp4") });
+        w.bank.addBank();
+        calm();
+        w.targets->button (VjWindow::ToA)->click();
+        w.press (0);
+        w.setFade (0);
+        w.effectsOff (0);
+        settle();
+        w.newTitle (4);
+        w.activateWindow();
+        wait (100);
+        auto* line = w.titles->line;
+        check (w.bank.at (4).title && w.selected_() == 4 && w.titles->isVisible() && ! w.shapes->isVisible() && ! w.rows[0].on->isVisible() && w.tabOwn->text() == "Text" && w.topSlot (1) == -1, "New text : dans la place choisie, ses reglages a droite, rien sur la sortie");
+        check (w.titles->isTyping() && line->selectedText() == line->text(), "   le curseur est deja dans la case, le texte choisi");
+        const QString font = w.bank.at (4).title->font;
+        // Le clavier ecrit ; il ne joue plus, sauf Panic
+        const int playing = w.pads->playing[0], bankNow = w.bank.current(), fadeNow = w.fader->value();
+        const auto key = [&] (int k, const QString& t, quint32 scan) { QKeyEvent down (QEvent::KeyPress, k, Qt::NoModifier, scan, 0, 0, t), up (QEvent::KeyRelease, k, Qt::NoModifier, scan, 0, 0, t); QApplication::sendEvent (QApplication::focusWidget() ? QApplication::focusWidget() : &w, &down); QApplication::sendEvent (QApplication::focusWidget() ? QApplication::focusWidget() : &w, &up); };
+        key (Qt::Key_X, "X", 53);                                // la touche du clip 2
+        key (Qt::Key_T, "T", 28);
+        for (const int k : { Qt::Key_Left, Qt::Key_Right, Qt::Key_Right, Qt::Key_Up, Qt::Key_Down }) key (k, {}, 0);
+        key (Qt::Key_Z, "Z", 25);
+        key (Qt::Key_Backspace, "\b", 22);
+        key (Qt::Key_Backspace, "\b", 22);
+        check (line->text() == "X" && w.pads->playing[0] == playing && w.bank.current() == bankNow && w.fader->value() == fadeNow && w.titles->isTyping(), "pendant qu'on ecrit, les touches ecrivent : ni clip, ni banque, ni crossfader (" + line->text() + ")");
+        key (Qt::Key_Escape, {}, 9);
+        const bool black = w.panic->isChecked() && w.titles->isTyping();
+        key (Qt::Key_Escape, {}, 9);
+        check (black && ! w.panic->isChecked() && line->text() == "X", "   Echap reste Panic, et le texte n'est pas perdu");
+        check (w.bank.at (4).title->text == "TITLE" && w.titles->send->isEnabled() && w.titles->info->text().contains ("Enter"), "   tant qu'il n'y a pas Entree, rien ne change");
+        line->setText ("  HELLO   WORLD ");
+        key (Qt::Key_Return, "\r", 36);
+        check (w.bank.at (4).title->text == "HELLO WORLD" && w.bank.at (4).name == "HELLO WORLD" && ! w.titles->isTyping() && ! w.titles->send->isEnabled(), "Entree : le texte est garde, et le clavier revient aux clips");
+        key (Qt::Key_X, "x", 53);
+        until ([&] { return w.pads->playing[0] == 1; }, 3000);
+        check (w.pads->playing[0] == 1 && w.bank.at (4).title->text == "HELLO WORLD", "   la meme touche joue de nouveau son clip");
+        w.press (0);
+        settle();
+
+        // Ce que montre la sortie, contre la vignette dessinee par Qt
+        const auto lit = [&] (const QImage& i) { QRect r; int n = 0; for (int y = 0; y < 360; ++y) for (int x = 0; x < 640; ++x) if (i.pixelColor (x, y).lightness() > 128) { r |= QRect (x, y, 1, 1); ++n; } return std::pair { r, n }; };
+        double worst = 1;
+        QString which;
+        for (const auto place : { Title::Top, Title::Middle, Title::Bottom })
+            for (const int size : { 10, 50, 100 })
+                for (const char* words : { "DJ SET", "Écoute la fête, ça gronde à minuit" })
+                {
+                    Title t;
+                    t.font = font;
+                    t.text = QString::fromUtf8 (words);
+                    t.place = place;
+                    t.size = size;
+                    w.engine.setTitle (t);
+                    const QImage want = t.picture ({ 640, 360 });
+                    double m = 0;
+                    until ([&] { int good = 0, all = 0; const QImage got = w.viewOut->image; for (int y = 0; y < 360; y += 2) for (int x = 0; x < 640; x += 2) { const int a = want.pixelColor (x, y).lightness(), b = got.pixelColor (x, y).lightness(); if (a < 60 && b < 60) continue; ++all; good += std::abs (a - b) < 110; } m = all < 20 ? 0 : double (good) / all; return m > 0.93; }, 3000);
+                    if (m <= worst) { worst = m; which = t.text + QString (" %1 %2").arg (size).arg (int (place)); w.viewOut->image.save (shots + "/vj6c_worst.png"); want.save (shots + "/vj6c_want.png"); }
+                }
+        check (worst > 0.9, QString ("18 textes compares a leur vignette, sur les lettres seulement : %1 au pire (%2)").arg (worst, 0, 'f', 3).arg (which));
+        Title t;
+        t.font = font;
+        t.text = QString ("Supercalifragilisticexpialidocious").repeated (3);
+        t.size = 100;
+        const auto wide = t.draw (1.2), small = [&] { Title a = t; a.text = "WWWW WWWW " + QString ("palabra ").repeated (24); return a; }().draw (1.2);
+        check (wide.width < 1600 && small.width < 1600 && small.height < 900, QString ("un mot trop large, une phrase trop longue : reduits, tout tient (%1 ; %2 x %3)").arg (wide.width).arg (small.width).arg (small.height));
+        t.move = Title::Sideways;
+        const auto band = t.draw (1.2);
+        check (band.width > 1600 && band.image.width() <= 4096 && band.image.height() > 1, QString ("   de cote : une seule ligne, sans depasser la carte graphique (%1 points, %2 pixels)").arg (band.width).arg (band.image.width()));
+        w.engine.setTitle ({});
+        settle();
+
+        // La sortie ne change qu'a Entree
+        w.press (4);
+        settle();
+        const int before = lit (w.viewOut->image).second;
+        check (w.topSlot (1) == 4 && w.pads->topText == 4 && w.topButton->isVisible() && w.outInfo->text() == "Over the video: HELLO WORLD" && before > 200 && w.titles->info->text() == "The audience sees this text", "un appui : par-dessus la video (" + w.outInfo->text() + ")");
+        w.titles->type();
+        key (Qt::Key_I, "I", 31);
+        settle();
+        const int during = lit (w.viewOut->image).second;
+        check (during == before && w.titles->info->text().startsWith ("Still on the output"), "on ecrit : le public voit encore l'ancien (" + w.titles->info->text() + ")");
+        w.grab().save (shots + "/vj6c_typing.png");
+        // Un pad MIDI joue un clip pendant ce temps : la case ne bouge pas
+        w.midiIn.setListened ({ "Test" });
+        w.midiMap.notes = true;
+        w.onMidi (msg (0x90, w.midiMap.first + 1, 100));
+        w.onMidi (msg (0x80, w.midiMap.first + 1, 0));
+        until ([&] { return w.pads->playing[0] == 1; }, 3000);
+        check (w.pads->playing[0] == 1 && w.titles->isTyping() && line->text() == "I" && w.selected_() == 4, "   un pad MIDI joue son clip sans deranger ce qu'on ecrit");
+        w.onMidi (msg (0x90, w.midiMap.first, 100));
+        w.onMidi (msg (0x80, w.midiMap.first, 0));
+        w.select (0);
+        const bool gone = ! w.titles->isTyping() && ! w.titles->isVisible();
+        w.select (4);
+        check (gone && line->text() == "I" && w.bank.at (4).title->text == "HELLO WORLD", "   un autre clip choisi, puis retour : le brouillon est la, toujours pas envoye");
+        w.titles->send->click();
+        settle();
+        const int sent = lit (w.viewOut->image).second;
+        check (sent > 20 && sent < before / 3 && w.outInfo->text().endsWith (": I") && w.message->text().contains ("now sees"), "Update : le public voit le nouveau");
+        w.titles->type();
+        line->clear();
+        key (Qt::Key_Return, "\r", 36);
+        settle();
+        check (lit (w.viewOut->image).second == 0 && w.topSlot (1) == 4 && w.bank.at (4).name == "Text", "   un texte vide : rien a l'ecran, sans erreur");
+        w.titles->type();
+        line->setText ("MUNDI RUPTOR");
+        key (Qt::Key_Return, "\r", 36);
+
+        // Les reglages, en direct
+        w.titles->row->colors[2]->click();
+        w.titles->size->setValue (30);
+        w.titles->places[Title::Bottom]->click();
+        settle();
+        const QRect low = lit (w.viewOut->image).first;
+        check (low.top() > 200 && low.bottom() < 350 && w.bank.at (4).title->size == 30 && w.bank.at (4).title->color == QColor (255, 210, 63) && ! w.titles->speed->isVisible(), "couleur, taille, place : en direct");
+        w.titles->moves[Title::Sideways]->click();
+        w.titles->speed->setValue (30);
+        w.press (4);
+        until ([&] { return lit (w.viewOut->image).second == 0; }, 3000);
+        w.press (4);                                             // il repart du bord droit
+        QElapsedTimer going;
+        going.start();
+        const double span = w.bank.at (4).title->draw (1).width;
+        until ([&] { return lit (w.viewOut->image).first.width() > 60; }, 4000);
+        const double left1 = lit (w.viewOut->image).first.left(), t1 = going.elapsed() / 1000.0;
+        wait (1000);
+        const double left2 = lit (w.viewOut->image).first.left(), t2 = going.elapsed() / 1000.0, want = (t2 - t1) * 240 * 0.4;
+        check (w.titles->speed->isVisible() && std::abs ((left1 - left2) - want) < 25, QString ("Sideways : entre a droite et avance vers la gauche (%1 points, attendu %2 ; large de %3)").arg (left1 - left2).arg (want, 0, 'f', 0).arg (span, 0, 'f', 0));
+        w.titles->moves[Title::Up]->click();
+        check (! w.titles->places[0]->isEnabled(), "Up : Top, Middle, Bottom ne servent plus");
+        w.titles->moves[Title::Still]->click();
+        w.titles->places[Title::Middle]->click();
+        w.titles->beat->click();
+        w.tempo->setValue (60);
+        settle();
+        int least = 10000, most = 0;
+        for (int i = 0; i < 40; ++i) { wait (50); const int n = lit (w.viewOut->image).first.width(); least = std::min (least, n); most = std::max (most, n); }
+        check (most > least * 1.06 && most < least * 1.16, QString ("Beat : il grossit sur le temps (%1 a %2 points)").arg (least).arg (most));
+        w.titles->beat->click();
+
+        // Avec une forme : les deux ensemble, le texte devant
+        w.newShape (5);
+        Shape disc;
+        disc.size = 80;
+        disc.color = QColor (24, 160, 255);
+        w.changeShape (disc);
+        w.press (5);
+        settle();
+        const auto both = [&] { int blue = 0, yellow = 0; for (int x = 0; x < 640; ++x) for (int y = 150; y < 210; ++y) { const QColor c = w.viewOut->image.pixelColor (x, y); blue += near (c, 24, 160, 255, 20); yellow += near (c, 255, 210, 63, 20); } return blue > 500 && yellow > 500; };
+        check (both() && w.topSlot() == 5 && w.topSlot (1) == 4 && w.outInfo->text() == "Over the video: Circle + MUNDI RUPTOR", "une forme et un texte ensemble, le texte devant (" + w.outInfo->text() + ")");
+        w.select (4);
+        settle();
+        w.grab().save (shots + "/vj6c.png");
+        w.press (5);
+        const bool textStays = w.topSlot() == -1 && w.topSlot (1) == 4 && w.topButton->isVisible();
+        w.press (5);
+        w.newTitle (6);
+        w.press (6);
+        check (textStays && w.topSlot (1) == 6 && w.topSlot() == 5, "enlever l'un laisse l'autre ; un autre texte remplace le premier");
+        w.setPanic (true);
+        settle();
+        check (near (out (0.5, 0.5), 0, 0, 0), "Panic cache les deux");
+        w.setPanic (false);
+        w.titles->line->clearFocus();
+        QTest::keyClick (&w, Qt::Key_Backspace);
+        settle();
+        check (w.topSlot() == -1 && w.topSlot (1) == -1 && ! w.topButton->isVisible() && near (out (0.5, 0.5), 0, 0, 0), "Retour arriere enleve les deux");
+        w.press (6);
+        w.removeSlot (6);
+        check (w.topSlot (1) == -1, "sa place effacee : il s'en va aussi");
+
+        // Pas un clip ; mode Live ; projet
+        w.select (4);
+        const QJsonObject state = w.state();
+        w.setOn ("loop", false);
+        w.setOn ("reverse", true);
+        w.setValueOf ("speed", 1);
+        w.setReverse (true);
+        w.optimize ({ 4 });
+        w.bank.setLargest ({ 1920, 1080 });
+        w.bank.setLargest ({ 1280, 720 });
+        check (w.state() == state && w.bank.at (4).state == Slot::Ready, "les gestes d'un clip ne lui font rien");
+        w.titles->moves[Title::Sideways]->click();
+        w.press (4);
+        w.setLive (true);
+        w.resize (1080, 720);
+        wait (200);
+        bool inside = true;
+        for (const QWidget* b : w.centralWidget()->findChildren<QWidget*>()) if (b->isVisible() && (qobject_cast<const QAbstractButton*> (b) || qobject_cast<const QSlider*> (b) || qobject_cast<const QLineEdit*> (b) || qobject_cast<const QComboBox*> (b))) inside &= w.rect().contains (QRect (b->mapTo (&w, QPoint()), b->size()));
+        QString cut;                                             // un mot coupe ou une case trop basse
+        for (const auto* list : { w.titles->moves, w.titles->places }) for (int i = 0; i < 3; ++i) if (const QPushButton* b = list[i]; b->fontMetrics().horizontalAdvance (b->text()) > b->width() - 2 || b->height() < 36 || b->mapTo (&w, QPoint (0, b->height())).y() > w.titles->row->mapTo (&w, QPoint()).y()) cut += b->text() + " ";
+        check (cut.isEmpty(), "   aucun mot coupe " + cut);
+        w.titles->type();
+        key (Qt::Key_O, "O", 32);
+        w.grab().save (shots + "/vj6c_live_small.png");
+        key (Qt::Key_Return, "\r", 36);
+        const int places = w.bank.firstEmpty();
+        w.newTitle();
+        check (inside && w.bank.at (4).title->text == "O" && ! w.titles->row->other->isVisible() && w.bank.firstEmpty() == places, "mode Live : on peut changer le texte, tout tient ; en ajouter un est bloque");
+        w.setLive (false);
+        w.resize (1280, 840);
+        w.bank.copyTo (4, 1);
+        const Title kept = *w.bank.at (4).title;
+        const QString titled = shows + "/Titles.fuzzy";
+        w.askSave = [&] (const QString&) { return titled; };
+        check (w.saveProjectAs(), "Save");
+        w.newProject();
+        check (w.topSlot (1) == -1, "New : plus rien par-dessus");
+        w.openProject (titled);
+        calm();
+        check (w.bank.at (4).title && *w.bank.at (4).title == kept && w.bank.at (1, 0).title && w.bank.at (5).shape && w.bank.at (1).name == "corner" && ! w.isUnsaved() && w.topSlot (1) == -1, "Open : il revient, regle pareil, pas montre");
+        Title odd = Title::fromJson ({ { "text", QString (5000, 'x') }, { "size", -4 }, { "speed", 1e9 }, { "move", 12 }, { "color", "no" }, { "font", "Nowhere Sans" } });
+        check (odd.text.size() == Title::kLongest && odd.size == 5 && odd.speed == 100 && odd.move == Title::Still && odd.color == QColor (255, 255, 255), "reglages abimes : ramenes a des valeurs possibles");
+        odd.text = "FAR";
+        w.bank.putTitle (7, odd);
+        w.select (7);
+        w.press (7);
+        settle();
+        check (w.titles->info->text() == "“Nowhere Sans” is not on this computer" && lit (w.viewOut->image).second > 20, "police absente : c'est dit, et le texte s'affiche quand meme");
+        w.titles->moves[Title::Up]->click();
+        check (w.bank.at (7).title->font == "Nowhere Sans", "   et son nom reste dans le projet");
+        w.topOff();
+
+        // La Maschine
+        { const std::lock_guard g (fake::lock); fake::plugged = { 0x1600 }; fake::taken = {}; }
+        w.onPad (5, true);
+        const auto lights = w.maschineLights();
+        fuzzy::control::Canvas left, right;
+        w.drawMaschine (left, right);
+        const bool byPad = w.topSlot (1) == 4;
+        w.onPad (5, false);
+        w.onButton ("shift", true);
+        w.onButton ("mute", true);
+        w.onButton ("mute", false);
+        w.onButton ("shift", false);
+        check (byPad && lights.pads[4] != lights.pads[0] && w.topSlot (1) == -1, "Maschine : son pad le montre, en jaune ; Shift + MUTE l'enleve");
         { const std::lock_guard g (fake::lock); fake::plugged = {}; }
         QSettings().remove ("midi/notes");
         w.newProject();

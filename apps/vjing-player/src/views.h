@@ -35,10 +35,10 @@ public:
     QRect rectOf (int slot) const;
     int slotAt (QPoint p) const;
     void setKeys (const QString& k) { keys = k; update(); }        // 16 lettres, dans l'ordre des emplacements
-    void setPlaying (int a, int b, int over = -1);    // over : la forme par-dessus la video
+    void setPlaying (int a, int b, int over = -1, int words = -1);          // over, words : la forme et le texte par-dessus la video
     void setSelected (int i) { selected = i; update(); }
     void setLive (bool on) { live = on; setAcceptDrops (! on); update(); }         // plus grand, et rien ne se deplace
-    int playing[2] { -1, -1 }, top = -1;
+    int playing[2] { -1, -1 }, top = -1, topText = -1;
     int selected = -1;
 signals:
     void pressed (int slot);

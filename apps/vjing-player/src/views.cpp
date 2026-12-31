@@ -58,7 +58,7 @@ int Pads::slotAt (QPoint p) const
     for (int i = 0; i < Bank::kSlots; ++i) if (rectOf (i).contains (p)) return i;
     return -1;
 }
-void Pads::setPlaying (int a, int b, int over) { playing[0] = a; playing[1] = b; top = over; update(); }
+void Pads::setPlaying (int a, int b, int over, int words) { playing[0] = a; playing[1] = b; top = over; topText = words; update(); }
 
 void Pads::paintEvent (QPaintEvent* e)
 {
@@ -76,18 +76,18 @@ void Pads::paintEvent (QPaintEvent* e)
         const QRect r = rectOf (i);
         if (! e->rect().intersects (r)) continue;
         const Slot& s = bank.at (i);
-        const bool a = playing[0] == i, b = playing[1] == i, wrong = s.state == Slot::Missing || s.state == Slot::Bad;
+        const bool a = playing[0] == i, b = playing[1] == i, over_ = top == i || topText == i, wrong = s.state == Slot::Missing || s.state == Slot::Bad;
         QPainterPath round;
         round.addRoundedRect (QRectF (r).adjusted (1.5, 1.5, -1.5, -1.5), 7, 7);
         p.save();
         p.setClipPath (round);
         p.fillRect (r, over == i ? T::buttonOver : vj::emptyPlace());
-        if (s.shape) p.fillRect (r, QColor (11, 11, 14));
+        if (s.own()) p.fillRect (r, QColor (11, 11, 14));
         const QRect strip (r.left(), r.bottom() - low + 1, r.width(), low);
         if (! s.picture.isNull())
         {
             const QRect room = r.adjusted (0, 0, 0, 1 - low);
-            const QSize z = s.picture.size().scaled (room.size(), s.shape ? Qt::KeepAspectRatio : Qt::KeepAspectRatioByExpanding);         // une forme se voit entiere
+            const QSize z = s.picture.size().scaled (room.size(), s.own() ? Qt::KeepAspectRatio : Qt::KeepAspectRatioByExpanding);         // une forme se voit entiere
             p.setClipRect (room, Qt::IntersectClip);
             p.setOpacity (wrong ? 0.35 : 1);
             p.drawImage (QRect (room.center() - QPoint (z.width() / 2, z.height() / 2), z), s.picture);
@@ -97,7 +97,7 @@ void Pads::paintEvent (QPaintEvent* e)
         if (s.state != Slot::Empty) p.fillRect (strip, T::bar);
         p.setFont (f);
         p.setPen (s.state == Slot::Empty ? T::dim : T::text);
-        const QString mark = s.shape ? tr ("SHAPE") : s.fast || (s.clip && s.clip->reversible()) ? (s.reverse ? "REV" : "HAP") : "";       // une copie optimisee ; REV : a l'envers
+        const QString mark = s.shape ? tr ("SHAPE") : s.title ? tr ("TEXT") : s.fast || (s.clip && s.clip->reversible()) ? (s.reverse ? "REV" : "HAP") : "";       // une copie optimisee ; REV : a l'envers
         const int side = mark.isEmpty() ? 0 : QFontMetrics (tiny).horizontalAdvance (mark) + 8;
         const QString text = s.state != Slot::Empty ? s.name : live ? QString() : tr ("Drop a video");
         p.drawText (strip.adjusted (9, 0, -9, -1), Qt::AlignVCenter | Qt::AlignLeft, p.fontMetrics().elidedText (text, Qt::ElideRight, strip.width() - 18 - side));
@@ -126,10 +126,10 @@ void Pads::paintEvent (QPaintEvent* e)
         };
         if (i < keys.size()) badge (QString (keys[i]), T::bar, T::text, false);
         if (a || b) badge (a && b ? "A B" : a ? "A" : "B", a ? vj::colorA : vj::colorB, T::onOrange, true);
-        if (top == i) badge (tr ("TOP"), vj::colorTop, T::onOrange, true);
+        if (over_) badge (tr ("TOP"), vj::colorTop, T::onOrange, true);
         p.restore();
         p.setBrush (Qt::NoBrush);
-        p.setPen (QPen (top == i ? vj::lineTop() : a ? vj::lineA() : b ? vj::lineB() : selected == i ? T::soft : T::button, a || b || top == i ? 3 : 2));
+        p.setPen (QPen (over_ ? vj::lineTop() : a ? vj::lineA() : b ? vj::lineB() : selected == i ? T::soft : T::button, a || b || over_ ? 3 : 2));
         p.drawPath (round);
     }
 }
@@ -183,7 +183,7 @@ bool Pads::event (QEvent* e)
     {
         auto* h = static_cast<QHelpEvent*> (e);
         const int i = slotAt (h->pos());
-        if (i >= 0 && bank.at (i).state != Slot::Empty) QToolTip::showText (h->globalPos(), bank.at (i).shape ? tr ("Over the video. Press again to remove it.") : bank.at (i).error.isEmpty() ? bank.at (i).path : bank.at (i).error + "\n" + bank.at (i).path, this, rectOf (i));
+        if (i >= 0 && bank.at (i).state != Slot::Empty) QToolTip::showText (h->globalPos(), bank.at (i).own() ? tr ("Over the video. Press again to remove it.") : bank.at (i).error.isEmpty() ? bank.at (i).path : bank.at (i).error + "\n" + bank.at (i).path, this, rectOf (i));
         else QToolTip::hideText();
         return true;
     }

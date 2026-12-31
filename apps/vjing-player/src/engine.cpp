@@ -56,11 +56,13 @@ struct Engine::Gpu
     std::unique_ptr<QRhiSampler> sampler;
     std::unique_ptr<QRhiTexture> blank;
     std::unique_ptr<QRhiRenderPassDescriptor> pass, screenPass;
-    std::unique_ptr<QRhiGraphicsPipeline> layerPipe, effectsPipe, mixPipe, shapePipe, copyPipe, screenPipe;
+    std::unique_ptr<QRhiGraphicsPipeline> layerPipe, effectsPipe, mixPipe, shapePipe, titlePipe, copyPipe, screenPipe;
     Source source[2], still;                                       // still : image de secours ou mire
     int stillNumber = -1;
+    std::unique_ptr<QRhiTexture> words;                            // le texte
+    int wordsNumber = -1;
     Target raw[2], layer[2], trail[2], mix, small[3];              // raw : le clip seul, avant ses effets ; trail : la couche d'avant (Echo)
-    Draw effectsDraw[2], mixDraw, shapeDraw, smallDraw[3], screenDraw;
+    Draw effectsDraw[2], mixDraw, shapeDraw, titleDraw, smallDraw[3], screenDraw;
     std::unique_ptr<QRhiSwapChain> chain;
     QSize size;
     QRhiReadbackResult reads[3];
@@ -141,7 +143,8 @@ struct Engine::Gpu
         mixPipe = pipeline ("mix.frag", source[0].draw, pass.get());
         copyPipe = pipeline ("copy.frag", source[0].draw, pass.get());
         shapePipe = pipeline ("shape.frag", source[0].draw, pass.get(), true);
-        return layerPipe && effectsPipe && mixPipe && copyPipe && shapePipe ? QString() : QString ("The graphics card refused the drawing programs");
+        titlePipe = pipeline ("title.frag", source[0].draw, pass.get(), true);
+        return layerPipe && effectsPipe && mixPipe && copyPipe && shapePipe && titlePipe ? QString() : QString ("The graphics card refused the drawing programs");
     }
     bool setSize (QSize s)
     {
@@ -207,7 +210,7 @@ struct Engine::Gpu
         cb->draw (4);
     }
 
-    struct Order { FramePtr frame[2], still; float effect[2][kEffects] {}, keep[2] {}; double fade = 0, flash = 0, time = 0; Blend blend = Mix; std::optional<Shape> shape; double angle = 0, swell = 1; bool panic = false, toScreen = false, previews = false, refuse = false; };
+    struct Order { FramePtr frame[2], still; float effect[2][kEffects] {}, keep[2] {}; double fade = 0, flash = 0, time = 0; Blend blend = Mix; std::optional<Shape> shape; double angle = 0, swell = 1; Title::Drawn words; int wordsNumber = 0; QPointF wordsAt; double titleSwell = 1; bool panic = false, toScreen = false, previews = false, refuse = false; };
     // Commence a dessiner sur l'ecran. Faux si le systeme n'a pas donne de surface : Qt abandonne alors sans le dire, et tout dessin
     // planterait (0.1.0, M2, 30/12/2026). Seul signe : Metal n'a pas de nouvel « encoder ». Il ne faut alors pas appeler endPass
     bool beginScreen (QRhiCommandBuffer* cb, bool refuse)
@@ -223,6 +226,19 @@ struct Engine::Gpu
         cb->beginPass (chain->currentFrameRenderTarget(), Qt::black, { 1.f, 0 });
         return true;
 #endif
+    }
+    bool write (const Order& o, QRhiResourceUpdateBatch* u)        // le texte, dans la carte graphique, une fois par changement
+    {
+        if (wordsNumber == o.wordsNumber) return words != nullptr;
+        wordsNumber = o.wordsNumber;
+        if (words == nullptr || words->pixelSize() != o.words.image.size())
+        {
+            words.reset (rhi->newTexture (QRhiTexture::RGBA8, o.words.image.size()));
+            if (! words->create()) { words.reset(); return false; }                    // plus de place : pas de texte, mais la video continue
+            bind (titleDraw, words.get(), nullptr, nullptr);
+        }
+        u->uploadTexture (words.get(), o.words.image);
+        return true;
     }
     bool draw (QRhiCommandBuffer* cb, const Order& o)              // faux si l'ecran a ete refuse (le reste est dessine)
     {
@@ -253,6 +269,8 @@ struct Engine::Gpu
             set (shapeDraw, { { 1, 1, up(), 0 }, { float (s.kind), s.full ? 1.f : 0.f, float (s.size / 100.0), float (s.count) }, { float (o.angle), float (o.swell), float (room), float (o.flash) },
                               { float (s.color.redF()), float (s.color.greenF()), float (s.color.blueF()), 0 }, { 900.f / float (size.height()), 0, 0, 0 } });
         }
+        const bool titled = ! o.words.image.isNull() && write (o, u);
+        if (titled) set (titleDraw, { { 1, 1, up(), 0 }, { float (o.wordsAt.x()), float (o.wordsAt.y()), float (o.words.width), float (o.words.height) }, { float (o.titleSwell), float (o.flash), float (room), 0 } });
         for (const Draw& d : smallDraw) set (d, { { 1, 1, up(), 0 }, {}, { 0.25f / float (kPreview.width()), 0.25f / float (kPreview.height()), 0, 0 } });
         const QSize screen = o.toScreen ? chain->currentPixelSize() : QSize();
         if (o.toScreen)
@@ -279,6 +297,7 @@ struct Engine::Gpu
         {
             quad (cb, mixPipe.get(), mixDraw, size);
             if (o.shape) quad (cb, shapePipe.get(), shapeDraw, size);
+            if (titled) quad (cb, titlePipe.get(), titleDraw, size);
         }
         cb->endPass();
         const bool shown = ! o.toScreen || beginScreen (cb, o.refuse);
@@ -503,6 +522,18 @@ Engine::Followed Engine::followed() const
     return { following, locked, follow.isSure(), locked ? follow.bpm() : 0, clockFrom };
 }
 void Engine::setShape (const std::optional<Shape>& s) { const std::lock_guard g (lock); shape = s; }
+void Engine::setTitle (const std::optional<Title>& t, bool fresh)
+{
+    // 1080 pixels de haut pour 900 points : net sur la sortie. Ecrit ici, dans le fil de l'interface : l'image n'attend pas
+    const auto look = [] (Title a) { a.speed = 0; a.place = Title::Middle; a.beat = false; if (a.move == Title::Up) a.move = Title::Still; return a; };      // ce qui ne change pas les lettres
+    bool same = false;
+    { const std::lock_guard g (lock); same = title && t && title->move == t->move && look (*title) == look (*t); }
+    const Title::Drawn d = t && ! same ? t->draw (1080 / 900.0) : Title::Drawn();
+    const std::lock_guard g (lock);
+    title = t;
+    if (! same) { words = d; ++wordsNumber; }
+    if (fresh) ++titleStarts;
+}
 bool Engine::hasClip (int l) const { const std::lock_guard g (lock); return layer[l] != nullptr; }
 void Engine::setPanicPicture (const QImage& image)
 {
@@ -532,7 +563,8 @@ void Engine::run()
     const auto began = last;
     Pace pace;                                                      // compte en secondes depuis « began »
     bool prompt = false, trailing[2] {};
-    double angle = 0;
+    double angle = 0, travelled = 0;
+    int starts = 0;
     while (! quit)
     {
         const Pool pool;
@@ -577,6 +609,15 @@ void Engine::run()
                 }
             o.shape = shape;
             if (shape && shape->beat) o.swell = 1 + 0.25 * beat;
+            if (title)
+            {
+                o.words = words;
+                o.wordsNumber = wordsNumber;
+                if (starts != titleStarts) { starts = titleStarts; travelled = 0; }
+                travelled += std::min (0.25, std::chrono::duration<double> (t - last).count()) * title->velocity();
+                o.wordsAt = title->at (words, travelled);
+                if (title->beat) o.titleSwell = 1 + 0.14 * beat;
+            }
             if (stillNumber != pictureNumber) { newPicture = picture; stillNumber = pictureNumber; changed = true; }
         }
         if (changed) still = frameOf (newPicture);

@@ -4,6 +4,7 @@
 #include "beat.h"
 #include "player.h"
 #include "shape.h"
+#include "title.h"
 
 #include <QImage>
 #include <QObject>
@@ -48,6 +49,7 @@ public:
     void midiClock (const QString& device, int status, int position, double at);
     void setFollow (bool on);
     Followed followed() const;
+    void setTitle (const std::optional<Title>& t, bool fresh = false);      // devant la forme ; fresh : son defilement repart du debut
     void setPanicPicture (const QImage& image);                    // vide = noir
     void setPattern (bool on) { pattern = on; }                    // la mire
     void setPower (Power p) { power = p; }
@@ -98,6 +100,9 @@ private:
     beat::Follow follow;
     bool following = false;
     std::optional<Shape> shape;
+    std::optional<Title> title;
+    Title::Drawn words;                                            // le texte deja ecrit
+    int wordsNumber = 0, titleStarts = 0;
     QString clockFrom;
     int songPosition = -1;                                         // donnee par l'appareil avant de reprendre, en coups
     QImage picture;

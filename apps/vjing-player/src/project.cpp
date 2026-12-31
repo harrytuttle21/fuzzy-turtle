@@ -63,7 +63,7 @@ QString load (const QString& folder, QJsonObject& state)
         for (const QJsonValue v : bank["slots"].toArray())
         {
             QJsonObject one = v.toObject();
-            if (one.contains ("shape")) { list.append (one); continue; }       // une forme n'a pas de fichier
+            if (one.contains ("shape") || one.contains ("text")) { list.append (one); continue; }       // ni une forme, ni un texte n'a de fichier
             const QJsonObject m = media.value (one.take ("media").toString());
             if (m["path"].toString().isEmpty()) continue;
             one["path"] = QDir::cleanPath (QDir (folder).absoluteFilePath (m["path"].toString()));
@@ -103,7 +103,7 @@ QString save (const QString& folder, const QJsonObject& state, bool fresh)
         for (const QJsonValue v : bank["slots"].toArray())
         {
             QJsonObject one = v.toObject();
-            if (one.contains ("shape")) { list.append (one); continue; }
+            if (one.contains ("shape") || one.contains ("text")) { list.append (one); continue; }
             const QString path = one.take ("path").toString();
             const double size = one.take ("size").toDouble();
             const QString copy = one.take ("optimized").toString();

@@ -19,6 +19,7 @@ class OutputDialog;
 class Pads;
 class Preview;
 class ShapePanel;
+class TitlePanel;
 class QButtonGroup;
 class QComboBox;
 class QDoubleSpinBox;
@@ -42,14 +43,17 @@ public:
     void press (int slot);                            // joue ce clip, ou choisit un fichier si la place est vide
     int layerFor (Target t) const;                    // « Auto » : la couche la moins visible
     void setFade (int percent);
-    // Une forme se range dans une place, et se montre par-dessus les deux videos (vj_shapes.cpp)
+    // Une forme ou un texte se range dans une place, et se montre par-dessus les deux videos : une forme et un texte a la fois,
+    // le texte devant (vj_shapes.cpp)
     void newShape (int slot = -1);                    // sans place donnee : la premiere vide
     void toggleTop (int slot);
     void changeShape (const Shape& s);                // celle qui est choisie
-    void topOff();
+    void newTitle (int slot = -1);
+    void changeTitle (const Title& t);
+    void topOff();                                    // les deux
     int selected_() const { return selected; }
     const QWidget* ownHead_() const { return ownHead; }
-    int topSlot() const { return bank.find (topId); }
+    int topSlot (int k = 0) const { return bank.find (topId[k]); }      // 0 : la forme ; 1 : le texte
     void setPanic (bool on);
     void toggleOutput();
     void openFiles (const QStringList& files, int from = 0);
@@ -136,6 +140,7 @@ public:
     QDoubleSpinBox* tempo = nullptr;
     QTabBar* tabs = nullptr;
     ShapePanel* shapes = nullptr;
+    TitlePanel* titles = nullptr;
     QComboBox *blend = nullptr, *strobeEvery = nullptr;
     struct EffectRow { QPushButton* on = nullptr; QSlider* amount = nullptr; QPushButton* beat = nullptr; };
     EffectRow rows[6];                                // une page
@@ -194,9 +199,11 @@ private:
     QTimer* hold = nullptr;
     QList<QWidget*> settings;                         // cache en mode Live
     QList<QAction*> risky;                            // bloque en mode Live
-    int topId = 0;                                    // la forme montree ; elle reste quand on change de banque
-    QString topName;
-    bool ownTab = true;                               // a droite, pour une forme : ses reglages, ou les effets
+    int topId[2] { 0, 0 };                            // la forme et le texte montres ; ils restent quand on change de banque
+    QString topName[2];
+    void lower (int k);                               // l'enlever
+    int emptyFor (int slot);                          // ou ranger une forme ou un texte ; -1, et c'est dit
+    bool ownTab = true;                               // a droite, pour une forme ou un texte : ses reglages, ou les effets
     QWidget* buildShape();
     void showPanel();
     void showTop();
