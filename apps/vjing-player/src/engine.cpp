@@ -210,7 +210,8 @@ struct Engine::Gpu
         cb->draw (4);
     }
 
-    struct Order { FramePtr frame[2], still; float effect[2][kEffects] {}, keep[2] {}; double fade = 0, flash = 0, time = 0; Blend blend = Mix; std::optional<Shape> shape; double angle = 0, swell = 1; Title::Drawn words; int wordsNumber = 0; QPointF wordsAt; double titleSwell = 1; bool panic = false, toScreen = false, previews = false, refuse = false; };
+    struct Order { FramePtr frame[2], still; float effect[2][kEffects] {}, keep[2] {}; double fade = 0, flash = 0, time = 0; Blend blend = Mix; std::optional<Shape> shape; double angle = 0, swell = 1; Title::Drawn words; int wordsNumber = 0; QPointF wordsAt; double titleSwell = 1, titleAngle = 0; int shapeOn = -1, wordsOn = -1; bool panic = false, toScreen = false, previews = false, refuse = false;
+                   bool fills (int l) const { return frame[l] || (shape && shapeOn == l) || (! words.image.isNull() && wordsOn == l); } };          // quelque chose sur cette couche
     // Commence a dessiner sur l'ecran. Faux si le systeme n'a pas donne de surface : Qt abandonne alors sans le dire, et tout dessin
     // planterait (0.1.0, M2, 30/12/2026). Seul signe : Metal n'a pas de nouvel « encoder ». Il ne faut alors pas appeler endPass
     bool beginScreen (QRhiCommandBuffer* cb, bool refuse)
@@ -260,17 +261,22 @@ struct Engine::Gpu
         for (int i = 0; i < 2; ++i)
         {
             const float* e = o.effect[i];
-            busy[i] = o.frame[i] && std::any_of (e, e + kEffects, [] (float v) { return v > 0; });
+            busy[i] = o.fills (i) && std::any_of (e, e + kEffects, [] (float v) { return v > 0; });
             if (busy[i]) set (effectsDraw[i], { { 1, 1, up(), 0 }, { e[Color], e[Negative], e[Mono], e[Grain] }, { e[Vhs], e[Kaleidoscope], float (o.time), float (room) }, { e[Mirror], e[Split], e[Zoom], e[Pixels] }, { e[Posterize], o.keep[i], 0, 0 } });
         }
         if (o.shape)
         {
             const Shape& s = *o.shape;
-            set (shapeDraw, { { 1, 1, up(), 0 }, { float (s.kind), s.full ? 1.f : 0.f, float (s.size / 100.0), float (s.count) }, { float (o.angle), float (o.swell), float (room), float (o.flash) },
+            set (shapeDraw, { { 1, 1, up(), 0 }, { float (s.kind), s.full ? 1.f : 0.f, float (s.size / 100.0), float (s.count) }, { float (o.angle), float (o.swell), float (room), o.shapeOn < 0 ? float (o.flash) : 0.f },
                               { float (s.color.redF()), float (s.color.greenF()), float (s.color.blueF()), 0 }, { 900.f / float (size.height()), 0, 0, 0 } });
         }
         const bool titled = ! o.words.image.isNull() && write (o, u);
-        if (titled) set (titleDraw, { { 1, 1, up(), 0 }, { float (o.wordsAt.x()), float (o.wordsAt.y()), float (o.words.width), float (o.words.height) }, { float (o.titleSwell), float (o.flash), float (room), 0 } });
+        if (titled) set (titleDraw, { { 1, 1, up(), 0 }, { float (o.wordsAt.x()), float (o.wordsAt.y()), float (o.words.width), float (o.words.height) }, { float (o.titleSwell), o.wordsOn < 0 ? float (o.flash) : 0.f, float (room), float (o.titleAngle) } });
+        const auto over = [&] (int where)                          // -1 : devant les deux couches ; la forme, puis le texte
+        {
+            if (o.shape && o.shapeOn == where) quad (cb, shapePipe.get(), shapeDraw, size);
+            if (titled && o.wordsOn == where) quad (cb, titlePipe.get(), titleDraw, size);
+        };
         for (const Draw& d : smallDraw) set (d, { { 1, 1, up(), 0 }, {}, { 0.25f / float (kPreview.width()), 0.25f / float (kPreview.height()), 0, 0 } });
         const QSize screen = o.toScreen ? chain->currentPixelSize() : QSize();
         if (o.toScreen)
@@ -283,6 +289,7 @@ struct Engine::Gpu
         {
             cb->beginPass ((busy[i] ? raw : layer)[i].target.get(), Qt::black, { 1.f, 0 }, i == 0 ? u : nullptr);
             if (o.frame[i]) quad (cb, layerPipe.get(), source[i].draw, size);
+            over (i);
             cb->endPass();
             if (! busy[i]) continue;
             cb->beginPass (layer[i].target.get(), Qt::black, { 1.f, 0 });
@@ -296,8 +303,7 @@ struct Engine::Gpu
         else if (! o.panic)
         {
             quad (cb, mixPipe.get(), mixDraw, size);
-            if (o.shape) quad (cb, shapePipe.get(), shapeDraw, size);
-            if (titled) quad (cb, titlePipe.get(), titleDraw, size);
+            over (-1);
         }
         cb->endPass();
         const bool shown = ! o.toScreen || beginScreen (cb, o.refuse);
@@ -466,6 +472,13 @@ void Engine::play (int l, const video::ClipPtr& clip, bool loop, double speed, b
     layer[l] = std::move (next);
     std::erase_if (old, [&] (auto& p) { if (! p->stopped()) return false; finished.push_back (std::move (p)); return true; });
 }
+void Engine::clear (int l)
+{
+    if (l < 0 || l > 1) return;
+    const std::lock_guard g (lock);
+    if (layer[l]) { layer[l]->askStop(); old.push_back (std::move (layer[l])); }
+    layer[l].reset();
+}
 void Engine::setClipOptions (const QString& path, bool loop, double speed, bool reverse)
 {
     const std::lock_guard g (lock);
@@ -543,9 +556,9 @@ void Engine::setShape (const std::optional<Shape>& s) { const std::lock_guard g 
 void Engine::setTitle (const std::optional<Title>& t, bool fresh)
 {
     // 1080 pixels de haut pour 900 points : net sur la sortie. Ecrit ici, dans le fil de l'interface : l'image n'attend pas
-    const auto look = [] (Title a) { a.speed = 0; a.place = Title::Middle; a.beat = false; if (a.move == Title::Up) a.move = Title::Still; return a; };      // ce qui ne change pas les lettres
+    const auto look = [] (Title a) { a.speed = 0; a.beat = false; a.on = Over::Front; return a; };      // ce qui ne change pas les lettres
     bool same = false;
-    { const std::lock_guard g (lock); same = title && t && title->move == t->move && look (*title) == look (*t); }
+    { const std::lock_guard g (lock); same = title && t && look (*title) == look (*t); }
     const Title::Drawn d = t && ! same ? t->draw (1080 / 900.0) : Title::Drawn();
     const std::lock_guard g (lock);
     title = t;
@@ -627,6 +640,7 @@ void Engine::run()
                     else o.effect[i][e] = float (s.amount * (s.beat ? beat : 1));
                 }
             o.shape = shape;
+            if (shape) o.shapeOn = layerOf (shape->on);
             if (shape && shape->beat) o.swell = 1 + 0.25 * beat;
             if (title)
             {
@@ -635,6 +649,8 @@ void Engine::run()
                 if (starts != titleStarts) { starts = titleStarts; travelled = 0; }
                 travelled += std::min (0.25, std::chrono::duration<double> (t - last).count()) * title->velocity();
                 o.wordsAt = title->at (words, travelled);
+                o.titleAngle = title->angle * M_PI / 180;
+                o.wordsOn = layerOf (title->on);
                 if (title->beat) o.titleSwell = 1 + 0.14 * beat;
             }
             if (stillNumber != pictureNumber) { newPicture = picture; stillNumber = pictureNumber; changed = true; }
@@ -660,7 +676,7 @@ void Engine::run()
         for (int i = 0; i < 2; ++i)
         {
             if (playing[i]) o.frame[i] = playing[i]->advance (passed);
-            const float e = o.frame[i] ? o.effect[i][Echo] : 0;       // la trainee dure pareil a 30 et a 60 images par seconde
+            const float e = o.fills (i) ? o.effect[i][Echo] : 0;       // la trainee dure pareil a 30 et a 60 images par seconde
             if (e > 0 && trailing[i]) o.keep[i] = float (std::exp (-passed / (0.05 + 1.2 * e)));
             trailing[i] = e > 0;
         }

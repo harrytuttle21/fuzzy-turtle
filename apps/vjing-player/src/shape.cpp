@@ -12,7 +12,7 @@ static const char* const kNames[Shape::kKinds] { QT_TRANSLATE_NOOP ("Shape", "Ci
 QString Shape::name() const { return QCoreApplication::translate ("Shape", kNames[kind]); }
 QJsonObject Shape::toJson() const
 {
-    return { { "kind", kIds[kind] }, { "full", full }, { "color", color.name() }, { "size", size }, { "count", count }, { "spin", spin }, { "beat", beat } };
+    return { { "kind", kIds[kind] }, { "full", full }, { "color", color.name() }, { "size", size }, { "count", count }, { "spin", spin }, { "beat", beat }, { "on", idOf (on) } };
 }
 Shape Shape::fromJson (const QJsonObject& o)
 {
@@ -24,6 +24,7 @@ Shape Shape::fromJson (const QJsonObject& o)
     s.count = std::clamp (o["count"].toInt (1), 1, kMost);
     s.spin = std::clamp (o["spin"].toInt (0), -100, 100);
     s.beat = o["beat"].toBool();
+    s.on = overOf (o["on"].toString());
     return s;
 }
 QPainterPath Shape::outlineOf (Kind k)

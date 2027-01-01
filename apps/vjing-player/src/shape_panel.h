@@ -22,6 +22,18 @@ protected:
     void paintEvent (QPaintEvent*) override;
 };
 
+// Des boutons colles, un seul allume. « pick » recoit son rang
+QWidget* segments (const QString& name, const QStringList& texts, QPushButton** into, std::function<void (int)> pick);
+// Devant, ou sur la video de A ou de B
+class OverRow : public QWidget
+{
+public:
+    explicit OverRow (std::function<void (Over)> pick);
+    void show (Over o);
+    using QWidget::show;
+    QPushButton* on[3] {};
+};
+
 // Huit couleurs, et « Other… »
 class ColorRow : public QWidget
 {
@@ -48,6 +60,7 @@ public:
     void show (const Shape& s);                       // sans rien annoncer
     using QWidget::show;
     void setLive (bool on);
+    OverRow* over = nullptr;
     ColorRow* row = nullptr;
     Tile* kinds[Shape::kKinds] {};
     QPushButton *full = nullptr, *outline = nullptr, *beat = nullptr;

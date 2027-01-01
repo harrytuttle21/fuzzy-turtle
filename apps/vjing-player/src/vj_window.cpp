@@ -471,6 +471,20 @@ QWidget* VjWindow::buildViews()
     viewA = new Preview (vj::lineA());
     viewOut = new Preview (T::button);
     viewB = new Preview (vj::lineB());
+    for (int l = 0; l < 2; ++l)
+    {
+        Preview* v = l == 0 ? viewA : viewB;
+        v->setToolTip (tr ("Right-click: take the video off this layer"));
+        v->setContextMenuPolicy (Qt::CustomContextMenu);
+        connect (v, &QWidget::customContextMenuRequested, this, [this, v, l] (QPoint p)
+        {
+            QMenu m (this);
+            auto* a = m.addAction (tr ("Take the video off %1").arg (l == 0 ? "A" : "B"));
+            a->setEnabled (playingId[l] != 0);
+            connect (a, &QAction::triggered, this, [this, l] { emptyLayer (l); });
+            m.exec (v->mapToGlobal (p));
+        });
+    }
     topButton = button (QString::fromUtf8 ("×"));                        // pose sur l'apercu : rien ne bouge quand il apparait
     topButton->setObjectName ("topOff");
     topButton->setToolTip (tr ("Removes the shape and the text from the output (Backspace)"));
@@ -1636,9 +1650,15 @@ void VjWindow::showOutput()
     const bool on = output.isOpen() || output.isWaiting();
     outButton->setChecked (on);
     outButton->setText (output.isWaiting() ? tr ("Unplugged") : on ? tr ("Output on") : tr ("Start output"));
-    QStringList over;
-    for (int k = 0; k < 2; ++k) if (topId[k] != 0) over << (topName[k].size() > 16 ? topName[k].left (15) + QString::fromUtf8 ("…") : topName[k]);
-    outInfo->setText (panic->isChecked() ? tr ("Panic") : ! over.isEmpty() ? tr ("Over the video: %1").arg (over.join (" + ")) : output.description());
+    QStringList over;                                 // « Over the video: Star + DJ SET », ou « Over the video: Star, On A: DJ SET »
+    const QString where[3] { tr ("Over the video: "), tr ("On A: "), tr ("On B: ") };
+    for (int o = 0; o < 3; ++o)
+    {
+        QStringList l;
+        for (int k = 0; k < 2; ++k) if (topId[k] != 0 && (int) topOn[k] == o) l << (topName[k].size() > 16 ? topName[k].left (15) + QString::fromUtf8 ("…") : topName[k]);
+        if (! l.isEmpty()) over << where[o] + l.join (" + ");
+    }
+    outInfo->setText (panic->isChecked() ? tr ("Panic") : ! over.isEmpty() ? over.join (", ") : output.description());
     viewOut->setLine (panic->isChecked() || output.isWaiting() ? T::alert : on ? T::orange : T::buttonOver);
 }
 void VjWindow::say (const QString& text, bool bad)

@@ -29,6 +29,7 @@
 #include <QFile>
 #include <QKeyEvent>
 #include <QComboBox>
+#include <QFontComboBox>
 #include <QDoubleSpinBox>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -2613,7 +2614,8 @@ int main (int argc, char** argv)
         bool inside = true;
         for (const QWidget* b : w.centralWidget()->findChildren<QWidget*>()) if (b->isVisible() && (qobject_cast<const QAbstractButton*> (b) || qobject_cast<const QSlider*> (b) || qobject_cast<const QLineEdit*> (b) || qobject_cast<const QComboBox*> (b))) inside &= w.rect().contains (QRect (b->mapTo (&w, QPoint()), b->size()));
         QString cut;                                             // un mot coupe ou une case trop basse
-        for (const auto* list : { w.titles->moves, w.titles->places }) for (int i = 0; i < 3; ++i) if (const QPushButton* b = list[i]; b->fontMetrics().horizontalAdvance (b->text()) > b->width() - 2 || b->height() < 36 || b->mapTo (&w, QPoint (0, b->height())).y() > w.titles->row->mapTo (&w, QPoint()).y()) cut += b->text() + " ";
+        for (const auto& [list, n] : { std::pair<QPushButton**, int> { w.titles->moves, 3 }, { w.titles->places, 3 }, { w.titles->sides, 3 }, { w.titles->writings, 2 }, { w.titles->over->on, 3 } })
+            for (int i = 0; i < n; ++i) if (const QPushButton* b = list[i]; b->fontMetrics().horizontalAdvance (b->text()) > b->width() - 2 || b->height() < 36 || b->mapTo (&w, QPoint (0, b->height())).y() > w.titles->angle->mapTo (&w, QPoint()).y()) cut += b->text() + " ";
         check (cut.isEmpty(), "   aucun mot coupe " + cut);
         w.titles->type();
         key (Qt::Key_O, "O", 32);
@@ -3065,6 +3067,197 @@ int main (int argc, char** argv)
         w.newProject();
         w.testOrStop();
         check (! w.endurance.isRunning() && w.message->text().contains ("Add clips"), "sans clip : c'est dit");
+        w.openProject (shows + "/Moved.fuzzy");
+        calm();
+    }
+
+    section ("10 quinquies f. Le texte : vertical, tourne, sur A ou sur B");
+    {
+        w.newProject();
+        w.resize (1280, 840);
+        w.openFiles ({ tmp.path() + "/dark.png", tmp.path() + "/dark.png" });
+        calm();
+        w.targets->button (VjWindow::ToA)->click();
+        w.press (0);
+        w.setFade (0);
+        for (int l = 0; l < 2; ++l) w.effectsOff (l);
+        w.targets->button (VjWindow::ToB)->click();
+        w.press (1);
+        settle();
+        const bool was = w.pads->playing[1] == 1;
+        w.emptyLayer (1);
+        settle();
+        check (was && w.pads->playing[1] == -1 && ! w.engine.hasClip (1) && near (w.viewB->image.pixelColor (320, 180), 0, 0, 0) && w.nameB->text() != "corner", "enlever la video de B : couche vide, A joue toujours");
+        w.emptyLayer (1);
+        w.targets->button (VjWindow::ToA)->click();
+        w.newTitle (4);
+        w.titles->type();
+        QTest::keyClicks (w.titles->line, "LIVE");
+        QTest::keyClick (w.titles->line, Qt::Key_Return);
+        const QString font = w.bank.at (4).title->font;
+        const auto isLit = [] (const QColor& c) { return c.lightness() > 128; };
+        const auto box = [&] (const QImage& i) { QRect r; for (int y = 0; y < i.height(); ++y) for (int x = 0; x < i.width(); ++x) if (isLit (i.pixelColor (x, y))) r |= QRect (x, y, 1, 1); return r; };
+
+        // La carte graphique contre Qt, et rien ne sort de l'ecran
+        double worst = 1;
+        QString which;
+        int outside = 0, seen = 0;
+        for (const bool stacked : { false, true })
+            for (const int angle : { 0, 30, 90, -90, 180, -135 })
+                for (const auto side : { Title::Left, Title::Right })
+                {
+                    Title t;
+                    t.font = font;
+                    t.text = QString::fromUtf8 ("Été à DJ");
+                    t.size = 40;
+                    t.stacked = stacked;
+                    t.angle = angle;
+                    t.side = side;
+                    t.place = angle == 30 ? Title::Bottom : Title::Top;
+                    w.engine.setTitle (t);
+                    const QImage want = t.picture ({ 640, 360 });
+                    const QRect r = box (want);
+                    outside += r.left() < 15 || r.right() > 625 || r.top() < 15 || r.bottom() > 345 || (angle % 90 == 0 && (side == Title::Left ? r.left() > 60 : r.right() < 580));
+                    double m = 0;
+                    until ([&] { int good = 0, all = 0; const QImage got = w.viewOut->image; for (int y = 0; y < 360; y += 2) for (int x = 0; x < 640; x += 2) { const int a = want.pixelColor (x, y).lightness(), b = got.pixelColor (x, y).lightness(); if (a < 60 && b < 60) continue; ++all; good += std::abs (a - b) < 110; } m = all < 20 ? 0 : double (good) / all; return m > 0.9; }, 3000);
+                    ++seen;
+                    if (m <= worst) { worst = m; which = QString ("%1 %2 %3").arg (stacked).arg (angle).arg (int (side)); w.viewOut->image.save (shots + "/vj7a_worst.png"); want.save (shots + "/vj7a_want.png"); }
+                }
+        check (worst > 0.88, QString ("%1 textes tournes ou empiles, compares a leur vignette : %2 au pire (%3)").arg (seen).arg (worst, 0, 'f', 3).arg (which));
+        check (outside == 0, "   chacun tient dans l'ecran, contre le bord demande");
+        int tooBig = 0;
+        for (const char* words : { "A", "FUZZY TURTLE", "Supercalifragilisticexpialidocious et encore plus long que ca", "un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize dix-sept dix-huit" })
+            for (int angle = -180; angle <= 180; angle += 15)
+                for (const bool stacked : { false, true })
+                {
+                    Title t;
+                    t.font = font;
+                    t.text = words;
+                    t.size = 100;
+                    t.angle = angle;
+                    t.stacked = stacked;
+                    const auto d = t.draw (0.2);
+                    tooBig += d.wide > 1600 || d.high > 900 || d.image.isNull();
+                }
+        check (tooBig == 0, "   200 autres, a la plus grande taille, sous tous les angles : aucun ne depasse");
+        Title t;
+        t.font = font;
+        t.text = "FUZZY";
+        t.stacked = true;
+        t.size = 20;
+        const auto one = t.draw (1);
+        t.text = "FUZZY TURTLE LIVE TONIGHT";
+        const auto many = t.draw (1);
+        t.move = Title::Up;
+        const auto scroll = t.draw (1);
+        check (one.high > 3 * one.wide && many.wide > 1.5 * one.wide && many.high <= 900 && scroll.high > 1200 && scroll.wide < 1.6 * one.wide, QString ("vertical : une colonne ; trop long, plusieurs colonnes ; en defilant vers le haut, une seule (%1 x %2, %3 x %4, %5 x %6)").arg (one.wide, 0, 'f', 0).arg (one.high, 0, 'f', 0).arg (many.wide, 0, 'f', 0).arg (many.high, 0, 'f', 0).arg (scroll.wide, 0, 'f', 0).arg (scroll.high, 0, 'f', 0));
+        w.engine.setTitle ({});
+
+        // Sur une couche
+        w.press (4);
+        settle();
+        const auto shownIn = [&] (Preview* v) { return box (v->image).isValid(); };
+        check (shownIn (w.viewOut) && ! shownIn (w.viewA) && w.outInfo->text() == "Over the video: LIVE", "devant : sur la sortie, pas sur A");
+        w.setOn ("A.negative.on", true);
+        w.rows[1].amount->setValue (100);
+        until ([&] { return w.viewOut->image.pixelColor (5, 5).lightness() > 240; }, 3000);
+        const QPoint ink = [&] { Title p = *w.bank.at (4).title; const QImage i = p.picture ({ 640, 360 }); for (int y = 0; y < 360; ++y) for (int x = 2; x < 638; ++x) if (i.pixelColor (x - 2, y).lightness() > 250 && i.pixelColor (x + 2, y).lightness() > 250 && i.pixelColor (x, y).lightness() > 250) return QPoint (x, y); return QPoint(); }();
+        const auto at = [&] { return w.viewOut->image.pixelColor (ink).lightness(); };
+        check (at() > 240, "   les effets de A n'y touchent pas");
+        w.titles->over->on[1]->click();
+        until ([&] { return at() < 15; }, 3000);
+        check (at() < 15 && w.viewA->image.pixelColor (5, 5).lightness() > 240 && w.outInfo->text() == "On A: LIVE" && w.titles->info->text().contains ("video of A") && QByteArray (w.bank.at (4).overMark()) == "ON A", "On A : il prend l'effet de A (" + w.outInfo->text() + ")");
+        w.grab().save (shots + "/vj7a.png");
+        w.setFade (100);
+        until ([&] { return w.viewOut->image.pixelColor (ink).lightness() < 15 && w.viewOut->image.pixelColor (5, 5).lightness() < 15; }, 3000);
+        check (w.viewOut->image.pixelColor (5, 5).lightness() < 15 && ! shownIn (w.viewOut), "   crossfader sur B : il part avec A");
+        w.titles->over->on[2]->click();
+        until ([&] { return at() > 240; }, 3000);
+        check (at() > 240 && shownIn (w.viewB) && ! box (w.viewB->image).isNull(), "On B, une couche sans video : le texte seul");
+        check (w.pads->playing[0] == 0 && w.pads->playing[1] == -1, "   rien d'autre n'a bouge");
+        w.setOn ("B.mirror.on", true);
+        w.titles->sides[Title::Left]->click();
+        w.titles->angle->setValue (88);
+        settle();
+        settle();
+        const QRect folded = box (w.viewOut->image);
+        check (w.bank.at (4).title->angle == 90 && folded.left() < 60 && folded.right() > 580, QString ("   les effets de B marchent aussi sans video : Mirror le montre des deux cotes (%1 a %2)").arg (folded.left()).arg (folded.right()));
+        w.setOn ("B.echo.on", true);
+        settle();
+        w.setOn ("B.echo.on", false);
+        w.setOn ("B.mirror.on", false);
+        w.setPanic (true);
+        until ([&] { return ! shownIn (w.viewOut); }, 3000);
+        check (! shownIn (w.viewOut), "   Panic le cache aussi");
+        w.setPanic (false);
+
+        // La forme, sur l'autre couche
+        w.newShape (5);
+        Shape disc;
+        disc.color = QColor (255, 255, 255);
+        w.changeShape (disc);
+        w.shapes->over->on[1]->click();
+        w.press (5);
+        w.setOn ("A.negative.on", false);
+        w.setFade (50);
+        settle();
+        settle();
+        check (w.topSlot() == 5 && w.topSlot (1) == 4 && w.outInfo->text() == "On A: Circle, On B: LIVE" && near (w.viewA->image.pixelColor (320, 180), 255, 255, 255) && near (w.viewOut->image.pixelColor (320, 180), 128, 128, 128, 30), "une forme sur A, le texte sur B : le crossfader les melange (" + w.outInfo->text() + ")");
+        w.topOff();
+        settle();
+        check (! shownIn (w.viewOut) && ! shownIn (w.viewA) && ! shownIn (w.viewB), "Retour arriere : plus rien, sur aucune couche");
+
+        // Le panneau
+        w.select (4);
+        check (w.tabLook->isVisible() && w.titles->angle->isVisible() && ! w.titles->font->isVisible(), "trois onglets : Text d'abord");
+        w.titles->type();
+        w.tabLook->click();
+        check (w.titles->font->isVisible() && w.titles->font->currentText() == font && w.titles->size->isVisible() && ! w.titles->line->isVisible() && ! w.titles->isTyping() && ! w.rows[0].on->isVisible(), "   Look : police, couleur, taille ; le clavier revient aux clips");
+        w.grab().save (shots + "/vj7a_look.png");
+        w.tabEffects->click();
+        const bool effectsSeen = w.rows[0].on->isVisible() && ! w.titles->isVisible();
+        w.select (5);
+        w.tabOwn->click();
+        check (effectsSeen && ! w.tabLook->isVisible() && w.shapes->over->isVisible(), "   Effects ; une forme n'a pas de Look");
+        w.select (4);
+        w.tabOwn->click();
+        w.titles->moves[Title::Sideways]->click();
+        const bool sides = ! w.titles->sides[0]->isEnabled() && w.titles->places[0]->isEnabled();
+        w.titles->moves[Title::Up]->click();
+        check (sides && w.titles->sides[0]->isEnabled() && ! w.titles->places[0]->isEnabled(), "   une place qui ne sert pas est grisee");
+        w.titles->writings[1]->click();
+        w.titles->moves[Title::Still]->click();
+        w.setLive (true);
+        w.resize (1080, 720);
+        w.select (5);
+        w.tabOwn->click();
+        wait (200);
+        const auto fits = [&] { bool ok = true; for (const QWidget* b : w.centralWidget()->findChildren<QWidget*>()) if (b->isVisible() && (qobject_cast<const QAbstractButton*> (b) || qobject_cast<const QSlider*> (b))) ok &= w.rect().contains (QRect (b->mapTo (&w, QPoint()), b->size())); return ok && w.height() <= 720; };
+        const bool shapeFits = fits() && w.shapes->outline->width() > w.shapes->outline->fontMetrics().horizontalAdvance ("Outline") + 10;
+        w.grab().save (shots + "/vj7a_live_shape.png");
+        w.select (4);
+        w.titles->moves[Title::Up]->click();
+        wait (100);
+        w.grab().save (shots + "/vj7a_live.png");
+        check (shapeFits && fits(), QString ("   en mode Live, 1080 x 720 : tout tient (hauteur %1)").arg (w.height()));
+        w.setLive (false);
+        w.resize (1280, 840);
+
+        // Les projets
+        const Title kept = *w.bank.at (4).title;
+        const QString turned = shows + "/Turned.fuzzy";
+        w.askSave = [&] (const QString&) { return turned; };
+        check (w.saveProjectAs(), "Save");
+        w.newProject();
+        w.openProject (turned);
+        calm();
+        check (w.bank.at (4).title && *w.bank.at (4).title == kept && kept.stacked && kept.on == Over::B && kept.side == Title::Left && w.bank.at (5).shape->on == Over::A, "Open : vertical, angle, place et couche reviennent");
+        const Title old = Title::fromJson ({ { "text", "OLD" }, { "place", "top" } });
+        const Title odd = Title::fromJson ({ { "text", "X" }, { "angle", 9999 }, { "on", "z" }, { "side", 3 }, { "writing", "?" } });
+        check (old.on == Over::Front && old.angle == 0 && ! old.stacked && old.side == Title::Center && Shape::fromJson ({}).on == Over::Front, "un projet de la 0.13 : devant, droit, au centre, comme avant");
+        check (odd.angle == 180 && odd.on == Over::Front && odd.side == Title::Center && ! odd.stacked, "   reglages abimes : valeurs possibles");
+        w.askSave = [] (const QString&) { return QString(); };
+        w.newProject();
         w.openProject (shows + "/Moved.fuzzy");
         calm();
     }

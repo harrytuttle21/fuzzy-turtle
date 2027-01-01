@@ -126,7 +126,7 @@ void Pads::paintEvent (QPaintEvent* e)
         };
         if (i < keys.size()) badge (QString (keys[i]), T::bar, T::text, false);
         if (a || b) badge (a && b ? "A B" : a ? "A" : "B", a ? vj::colorA : vj::colorB, T::onOrange, true);
-        if (over_) badge (tr ("TOP"), vj::colorTop, T::onOrange, true);
+        if (over_) badge (s.overMark(), vj::colorTop, T::onOrange, true);
         p.restore();
         p.setBrush (Qt::NoBrush);
         p.setPen (QPen (over_ ? vj::lineTop() : a ? vj::lineA() : b ? vj::lineB() : selected == i ? T::soft : T::button, a || b || over_ ? 3 : 2));
@@ -183,7 +183,7 @@ bool Pads::event (QEvent* e)
     {
         auto* h = static_cast<QHelpEvent*> (e);
         const int i = slotAt (h->pos());
-        if (i >= 0 && bank.at (i).state != Slot::Empty) QToolTip::showText (h->globalPos(), bank.at (i).own() ? tr ("Over the video. Press again to remove it.") : bank.at (i).camera ? tr ("Camera: %1").arg (bank.at (i).camera->name) : bank.at (i).error.isEmpty() ? bank.at (i).path : bank.at (i).error + "\n" + bank.at (i).path, this, rectOf (i));
+        if (i >= 0 && bank.at (i).state != Slot::Empty) QToolTip::showText (h->globalPos(), bank.at (i).own() ? (top == i || topText == i ? tr ("Shown now. Press again to remove it.") : tr ("Press to show it")) : bank.at (i).camera ? tr ("Camera: %1").arg (bank.at (i).camera->name) : bank.at (i).error.isEmpty() ? bank.at (i).path : bank.at (i).error + "\n" + bank.at (i).path, this, rectOf (i));
         else QToolTip::hideText();
         return true;
     }

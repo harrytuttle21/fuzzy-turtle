@@ -18,11 +18,13 @@ public:
     void setLive (bool on);
     bool isTyping() const;                            // le clavier est a la case, pas aux clips
     void type();                                      // y mettre le curseur
+    void setPage (bool look);                         // Text : les mots et leur place ; Look : police, couleur, taille
+    OverRow* over = nullptr;
     ColorRow* row = nullptr;
     QLineEdit* line = nullptr;
-    QPushButton *send = nullptr, *beat = nullptr, *moves[Title::kMoves] {}, *places[Title::kPlaces] {};
+    QPushButton *send = nullptr, *beat = nullptr, *moves[Title::kMoves] {}, *places[Title::kPlaces] {}, *sides[Title::kSides] {}, *writings[2] {};
     QFontComboBox* font = nullptr;
-    QSlider *size = nullptr, *speed = nullptr;
+    QSlider *size = nullptr, *speed = nullptr, *angle = nullptr;
     QLabel* info = nullptr;
 signals:
     void changed (const Title& t);
@@ -37,5 +39,6 @@ private:
     int slot = 0;
     bool seen = false;
     QHash<int, QString> drafts;
-    QLabel *sizeText = nullptr, *speedText = nullptr, *speedName = nullptr;
+    QLabel *sizeText = nullptr, *speedText = nullptr, *speedName = nullptr, *angleText = nullptr;
+    QWidget* pages[2] {};
 };

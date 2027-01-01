@@ -23,6 +23,8 @@ struct Slot
     std::optional<Shape> shape;                       // une forme, pas une video : ni fichier, ni clip, toujours prete
     std::optional<Title> title;                       // ou un texte
     bool own() const { return shape || title; }
+    Over over() const { return shape ? shape->on : title ? title->on : Over::Front; }
+    const char* overMark() const { const char* const l[3] { "TOP", "ON A", "ON B" }; return l[(int) over()]; }      // sur sa place, et sur la Maschine
     std::optional<camera::Device> camera;             // ou une webcam : elle joue sur une couche, mais n'a ni fichier ni clip
     bool file() const { return state != Empty && ! own() && ! camera; }
     bool reverse = false;                             // a l'envers : ne joue que sur la copie HAP

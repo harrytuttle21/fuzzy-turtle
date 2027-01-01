@@ -2,6 +2,8 @@
 // la carte graphique les dessine (shaders/shape.frag), et picture() refait la meme image, fixe, pour les vignettes. Licence : GPLv3.
 // Mesures en « points » : l'image a 900 points de haut, quelle que soit sa taille ; 0,0 au centre.
 #pragma once
+#include "over.h"
+
 #include <QColor>
 #include <QImage>
 #include <QJsonObject>
@@ -15,6 +17,7 @@ struct Shape
     Kind kind = Circle;
     bool full = true, beat = false;                   // beat : grossit sur le temps
     QColor color { 255, 102, 0 };
+    Over on = Over::Front;
     int size = 50, count = 1, spin = 0;               // pour cent ; combien ; vitesse, de -100 a 100 (0 : ne tourne pas)
 
     bool operator== (const Shape&) const = default;

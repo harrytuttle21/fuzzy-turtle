@@ -24,79 +24,32 @@ static QPushButton* button (const QString& text, bool checkable = true)
 }
 TitlePanel::TitlePanel()
 {
-    auto* col = new QVBoxLayout (this);
-    col->setContentsMargins (0, 0, 0, 0);
-    col->setSpacing (6);
-    auto* first = new QHBoxLayout;
-    first->setSpacing (8);
-    line = new QLineEdit;
-    line->setObjectName ("words");
-    line->setMaxLength (Title::kLongest);
-    line->setFocusPolicy (Qt::ClickFocus);
-    line->setAccessibleName (tr ("Text"));
-    line->installEventFilter (this);
-    connect (line, &QLineEdit::textEdited, this, [this] (const QString& t) { drafts[slot] = t; say(); });
-    send = button (tr ("Update"), false);
-    send->setObjectName ("update");
-    connect (send, &QPushButton::clicked, this, &TitlePanel::commit);
-    first->addWidget (line, 1);
-    first->addWidget (send);
-    col->addLayout (first);
-    info = new QLabel;
-    info->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
-    col->addWidget (info);
-    auto* second = new QHBoxLayout;
-    second->setSpacing (8);
-    font = new QFontComboBox;
-    font->setEditable (false);
-    font->setFocusPolicy (Qt::NoFocus);
-    font->setAccessibleName (tr ("Font"));
-    font->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Fixed);
-    connect (font, &QComboBox::activated, this, [this] { const QString f = font->currentFont().family(); change ([f] (Title& t) { t.font = f; }); });
-    beat = button (tr ("Beat"));
-    beat->setObjectName ("beat");
-    beat->setToolTip (tr ("It grows on the beat"));
-    beat->setAccessibleName (tr ("The text on the beat"));
-    connect (beat, &QPushButton::clicked, this, [this] (bool on) { change ([on] (Title& t) { t.beat = on; }); });
-    second->addWidget (font, 1);
-    second->addWidget (beat);
-    col->addLayout (second);
-    auto* third = new QHBoxLayout;
-    third->setSpacing (8);
-    const auto band = [&] (std::initializer_list<QString> names, QPushButton** into, auto pick)
+    auto* all = new QVBoxLayout (this);
+    all->setContentsMargins (0, 0, 0, 0);
+    QVBoxLayout* cols[2];
+    for (int i = 0; i < 2; ++i)
     {
-        auto* w = new QWidget;
-        w->setObjectName ("segments");
-        w->setAttribute (Qt::WA_StyledBackground);
-        auto* l = new QHBoxLayout (w);
-        l->setContentsMargins (0, 0, 0, 0);
-        l->setSpacing (0);
-        int i = 0;
-        for (const QString& n : names)
-        {
-            auto* b = button (n);
-            b->setObjectName ("tiny");
-            b->setProperty ("segment", true);
-            connect (b, &QPushButton::clicked, this, [this, pick, i] { change ([pick, i] (Title& t) { pick (t, i); }); });
-            l->addWidget (b, 3 + (int) n.size());          // un mot long, plus de place
-            into[i++] = b;
-        }
-        third->addWidget (w, 1);
+        all->addWidget (pages[i] = new QWidget);
+        cols[i] = new QVBoxLayout (pages[i]);
+        cols[i]->setContentsMargins (0, 0, 0, 0);
+        cols[i]->setSpacing (6);
+    }
+    const auto line2 = [] (QVBoxLayout* col, QWidget* a, QWidget* b, int wide = 1)
+    {
+        auto* l = new QHBoxLayout;
+        l->setSpacing (8);
+        l->addWidget (a, 1);
+        l->addWidget (b, wide);
+        col->addLayout (l);
     };
-    band ({ tr ("Still"), tr ("Sideways"), tr ("Up") }, moves, [] (Title& t, int i) { t.move = (Title::Move) i; });
-    band ({ tr ("Top"), tr ("Middle"), tr ("Bottom") }, places, [] (Title& t, int i) { t.place = (Title::Place) i; });
-    col->addLayout (third);
-    row = new ColorRow;
-    connect (row, &ColorRow::picked, this, [this] (const QColor& c) { change ([c] (Title& t) { t.color = c; }); });
-    col->addWidget (row);
-    const auto slider = [&] (const QString& name, QLabel*& left, QLabel*& text)
+    const auto slider = [] (QVBoxLayout* col, const QString& name, int from, int to, QLabel*& left, QLabel*& text)
     {
         auto* r = new QHBoxLayout;
         r->setSpacing (10);
         left = new QLabel (name);
         left->setFixedWidth (64);
         auto* s = new QSlider (Qt::Horizontal);
-        s->setRange (5, 100);
+        s->setRange (from, to);
         s->setFocusPolicy (Qt::NoFocus);
         s->setAccessibleName (name);
         text = new QLabel;
@@ -108,20 +61,72 @@ TitlePanel::TitlePanel()
         col->addLayout (r);
         return s;
     };
-    QLabel* sizeName = nullptr;
-    size = slider (tr ("Size"), sizeName, sizeText);
-    speed = slider (tr ("Speed"), speedName, speedText);
-    connect (size, &QSlider::valueChanged, this, [this] (int v) { change ([v] (Title& t) { t.size = v; }); });
+
+    // Text
+    line = new QLineEdit;
+    line->setObjectName ("words");
+    line->setMaxLength (Title::kLongest);
+    line->setFocusPolicy (Qt::ClickFocus);
+    line->setAccessibleName (tr ("Text"));
+    line->installEventFilter (this);
+    connect (line, &QLineEdit::textEdited, this, [this] (const QString& t) { drafts[slot] = t; say(); });
+    send = button (tr ("Update"), false);
+    send->setObjectName ("update");
+    connect (send, &QPushButton::clicked, this, &TitlePanel::commit);
+    line2 (cols[0], line, send, 0);
+    info = new QLabel;
+    info->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+    cols[0]->addWidget (info);
+    over = new OverRow ([this] (Over o) { change ([o] (Title& t) { t.on = o; }); });
+    cols[0]->addWidget (over);
+    line2 (cols[0], segments (tr ("Writing"), { tr ("Horizontal"), tr ("Vertical") }, writings, [this] (int i) { change ([i] (Title& t) { t.stacked = i == 1; }); }),
+           segments (tr ("Movement"), { tr ("Still"), tr ("Sideways"), tr ("Up") }, moves, [this] (int i) { change ([i] (Title& t) { t.move = (Title::Move) i; }); }));
+    line2 (cols[0], segments (tr ("Place, left to right"), { tr ("Left"), tr ("Center"), tr ("Right") }, sides, [this] (int i) { change ([i] (Title& t) { t.side = (Title::Side) i; }); }),
+           segments (tr ("Place, top to bottom"), { tr ("Top"), tr ("Middle"), tr ("Bottom") }, places, [this] (int i) { change ([i] (Title& t) { t.place = (Title::Place) i; }); }));
+    QLabel* name = nullptr;
+    angle = slider (cols[0], tr ("Angle"), -180, 180, name, angleText);
+    speed = slider (cols[0], tr ("Speed"), 5, 100, speedName, speedText);
+    connect (angle, &QSlider::valueChanged, this, [this] (int v)
+    {
+        const int near = qRound (v / 45.0) * 45;      // droit, en biais, debout : faciles a trouver
+        change ([v = std::abs (v - near) < 4 ? near : v] (Title& t) { t.angle = v; });
+    });
     connect (speed, &QSlider::valueChanged, this, [this] (int v) { change ([v] (Title& t) { t.speed = v; }); });
-    col->addStretch (1);
+
+    // Look
+    font = new QFontComboBox;
+    font->setEditable (false);
+    font->setFocusPolicy (Qt::NoFocus);
+    font->setAccessibleName (tr ("Font"));
+    font->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Fixed);
+    connect (font, &QComboBox::activated, this, [this] { const QString f = font->currentFont().family(); change ([f] (Title& t) { t.font = f; }); });
+    beat = button (tr ("Beat"));
+    beat->setObjectName ("beat");
+    beat->setToolTip (tr ("It grows on the beat"));
+    beat->setAccessibleName (tr ("The text on the beat"));
+    connect (beat, &QPushButton::clicked, this, [this] (bool on) { change ([on] (Title& t) { t.beat = on; }); });
+    line2 (cols[1], font, beat, 0);
+    row = new ColorRow;
+    connect (row, &ColorRow::picked, this, [this] (const QColor& c) { change ([c] (Title& t) { t.color = c; }); });
+    cols[1]->addWidget (row);
+    size = slider (cols[1], tr ("Size"), 5, 100, name, sizeText);
+    connect (size, &QSlider::valueChanged, this, [this] (int v) { change ([v] (Title& t) { t.size = v; }); });
+    for (QVBoxLayout* c : cols) c->addStretch (1);
+    setPage (false);
     setLive (false);
+}
+void TitlePanel::setPage (bool look)
+{
+    if (look) line->clearFocus();
+    pages[0]->setVisible (! look);
+    pages[1]->setVisible (look);
 }
 void TitlePanel::setLive (bool on)
 {
     line->setFixedHeight (on ? 42 : 40);
     font->setFixedHeight (on ? 40 : 34);
     row->setLive (on);
-    for (QSlider* s : { size, speed }) s->setMinimumHeight (on ? 30 : 26);
+    for (QSlider* s : { size, speed, angle }) s->setMinimumHeight (on ? 30 : 26);
 }
 bool TitlePanel::isTyping() const { return line->hasFocus(); }
 void TitlePanel::type() { line->setFocus(); line->selectAll(); }
@@ -162,12 +167,17 @@ void TitlePanel::show (int id, const Title& t, bool onScreen)
     seen = onScreen;
     if (const QString want = drafts.value (id, t.text); line->text() != want) line->setText (want);
     if (font->currentFont().family() != t.font) { const QSignalBlocker quiet (font); if (t.fontIsHere()) font->setCurrentFont (QFont (t.font)); else font->setCurrentIndex (-1); }
+    if (font->currentIndex() < 0 && t.fontIsHere()) { const QSignalBlocker quiet (font); font->setCurrentIndex (font->findText (t.font)); }      // apres une police absente, la meme qu'avant
     beat->setChecked (t.beat);
     for (int i = 0; i < Title::kMoves; ++i) moves[i]->setChecked (i == t.move);
     for (int i = 0; i < Title::kPlaces; ++i) { places[i]->setChecked (i == t.place && t.move != Title::Up); places[i]->setEnabled (t.move != Title::Up); }
+    for (int i = 0; i < Title::kSides; ++i) { sides[i]->setChecked (i == t.side && t.move != Title::Sideways); sides[i]->setEnabled (t.move != Title::Sideways); }
+    for (int i = 0; i < 2; ++i) writings[i]->setChecked (i == (int) t.stacked);
+    over->show (t.on);
     row->show (t.color);
-    for (const auto& [slider, v] : { std::pair { size, t.size }, { speed, t.speed } }) { const QSignalBlocker quiet (slider); slider->setValue (v); }
+    for (const auto& [slider, v] : { std::pair { size, t.size }, { speed, t.speed }, { angle, t.angle } }) { const QSignalBlocker quiet (slider); slider->setValue (v); }
     sizeText->setText (QString ("%1%").arg (t.size));
+    angleText->setText (QString::number (t.angle) + QString::fromUtf8 ("°"));
     speedText->setText (QString ("%1%").arg (t.speed));
     for (QWidget* w : std::initializer_list<QWidget*> { speed, speedText, speedName }) w->setVisible (t.move != Title::Still);
     say();
@@ -176,7 +186,7 @@ void TitlePanel::say()
 {
     const bool waiting = Title::clean (line->text()) != now.text;
     QString t = waiting ? (seen ? tr ("Still on the output: “%1”. Press Enter.").arg (now.text.size() > 14 ? now.text.left (13) + "…" : now.text) : tr ("Press Enter to keep this text"))
-              : seen ? tr ("The audience sees this text") : tr ("Not on the output");
+              : seen ? (now.on == Over::Front ? tr ("The audience sees this text") : now.on == Over::A ? tr ("On the video of A, with its effects") : tr ("On the video of B, with its effects")) : tr ("Not on the output");
     if (! waiting && isTyping()) t += tr (". Enter: back to the clips");
     if (! waiting && ! isTyping() && ! now.fontIsHere()) t = tr ("“%1” is not on this computer").arg (now.font);
     info->setText (t);

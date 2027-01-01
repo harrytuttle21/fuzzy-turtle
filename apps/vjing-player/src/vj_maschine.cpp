@@ -270,7 +270,7 @@ void VjWindow::drawMaschine (fc::Canvas& left, fc::Canvas& right)
         const fc::Rgb ink = top ? kYellow : i == a ? kBlue : i == b ? kPink : fc::kWhite;
         left.frameRect (x, y, w, h, ink, 3);
         if (i != a && i != b && ! top) continue;
-        const std::string on = top ? "TOP" : i == a && i == b ? "AB" : i == a ? "A" : "B";
+        const std::string on = top ? bank.at (i).overMark() : i == a && i == b ? "AB" : i == a ? "A" : "B";
         const int wide = fc::Canvas::textWidth (on) + 8;
         left.fillRect (x + w - wide, y, wide, 18, ink);
         left.text (x + w - wide + 4, y + 1, on, fc::kBlack);

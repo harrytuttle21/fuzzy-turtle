@@ -50,6 +50,44 @@ static QPushButton* button (const QString& text)
     b->setFocusPolicy (Qt::NoFocus);
     return b;
 }
+QWidget* segments (const QString& name, const QStringList& texts, QPushButton** into, std::function<void (int)> pick)
+{
+    auto* w = new QWidget;
+    w->setObjectName ("segments");
+    w->setAttribute (Qt::WA_StyledBackground);
+    w->setAccessibleName (name);
+    auto* l = new QHBoxLayout (w);
+    l->setContentsMargins (0, 0, 0, 0);
+    l->setSpacing (0);
+    for (int i = 0; i < (int) texts.size(); ++i)
+    {
+        auto* b = button (texts[i]);
+        b->setObjectName ("tiny");
+        b->setProperty ("segment", true);
+        b->setToolTip (name);
+        QObject::connect (b, &QPushButton::clicked, w, [pick, i] { pick (i); });
+        l->addWidget (b, 3 + (int) texts[i].size());  // un mot long, plus de place
+        into[i] = b;
+    }
+    return w;
+}
+OverRow::OverRow (std::function<void (Over)> pick)
+{
+    auto* l = new QHBoxLayout (this);
+    l->setContentsMargins (0, 0, 0, 0);
+    l->setSpacing (10);
+    auto* name = new QLabel (tr ("Show on"));
+    name->setFixedWidth (64);
+    l->addWidget (name);
+    l->addWidget (segments (tr ("Show on"), { tr ("Front"), tr ("On A"), tr ("On B") }, on, [pick] (int i) { pick ((Over) i); }), 1);
+    const QColor colors[3] { vj::colorTop, vj::colorA, vj::colorB };
+    for (int i = 0; i < 3; ++i) on[i]->setStyleSheet ("QPushButton:checked { background: " + colors[i].name() + "; color: #141418; }");
+    on[0]->setToolTip (tr ("In front of both videos. The effects of A and B do not touch it"));
+    on[1]->setToolTip (tr ("On the video of A: it takes its effects, and follows the crossfader"));
+    on[2]->setToolTip (tr ("On the video of B: it takes its effects, and follows the crossfader"));
+}
+void OverRow::show (Over o) { for (int i = 0; i < 3; ++i) on[i]->setChecked (i == (int) o); }
+
 ColorRow::ColorRow()
 {
     auto* line = new QHBoxLayout (this);
@@ -103,6 +141,8 @@ ShapePanel::ShapePanel()
         connect (kinds[k], &Tile::clicked, this, [this, k] { change ([k] (Shape& n) { n.kind = (Shape::Kind) k; }); });
     }
     col->addLayout (first);
+    over = new OverRow ([this] (Over o) { change ([o] (Shape& n) { n.on = o; }); });
+    col->addWidget (over);
     auto* second = new QHBoxLayout;
     auto* band = new QWidget;
     band->setObjectName ("segments");
@@ -112,7 +152,7 @@ ShapePanel::ShapePanel()
     two->setSpacing (0);
     full = button (tr ("Full"));
     outline = button (tr ("Outline"));
-    for (QPushButton* b : { full, outline }) { b->setProperty ("segment", true); two->addWidget (b); }
+    for (QPushButton* b : { full, outline }) { b->setObjectName ("tiny"); b->setMinimumWidth (b->fontMetrics().horizontalAdvance (b->text()) + 32); b->setProperty ("segment", true); two->addWidget (b); }
     connect (full, &QPushButton::clicked, this, [this] { change ([] (Shape& n) { n.full = true; }); });
     connect (outline, &QPushButton::clicked, this, [this] { change ([] (Shape& n) { n.full = false; }); });
     second->addWidget (band);
@@ -158,9 +198,11 @@ ShapePanel::ShapePanel()
 }
 void ShapePanel::setLive (bool on)
 {
-    for (Tile* t : kinds) t->setFixedHeight (on ? 44 : 46);
+    for (Tile* t : kinds) t->setFixedHeight (on ? 40 : 46);
     row->setLive (on);
-    for (QSlider* s : { size, count, spin }) s->setMinimumHeight (on ? 34 : 26);
+    if (on) for (Tile* t : row->colors) t->setFixedHeight (36);           // une rangee de plus que le texte
+    for (QSlider* s : { size, count, spin }) s->setMinimumHeight (on ? 30 : 26);
+    layout()->setSpacing (on ? 4 : 6);
 }
 void ShapePanel::change (const std::function<void (Shape&)>& f)
 {
@@ -177,6 +219,7 @@ void ShapePanel::show (const Shape& s)
     full->setChecked (s.full);
     outline->setChecked (! s.full);
     beat->setChecked (s.beat);
+    over->show (s.on);
     row->show (s.color);
     for (const auto& [slider, v] : { std::pair { size, s.size }, { count, s.count }, { spin, s.spin } }) { const QSignalBlocker quiet (slider); slider->setValue (v); }
     sizeText->setText (QString ("%1%").arg (s.size));

@@ -53,6 +53,7 @@ public:
     void toggleTop (int slot);
     void changeShape (const Shape& s);                // celle qui est choisie
     void newTitle (int slot = -1);
+    void emptyLayer (int l);                          // enleve la video d'une couche : pour n'y garder qu'une forme ou un texte
     void changeTitle (const Title& t);
     void topOff();                                    // les deux
     // Une webcam se range dans une place et joue sur une couche, comme un clip (vj_camera.cpp)
@@ -152,7 +153,7 @@ public:
     Preview *viewA = nullptr, *viewB = nullptr, *viewOut = nullptr;
     Pads* pads = nullptr;
     QSlider *fader = nullptr, *speed = nullptr;
-    QPushButton *panic = nullptr, *outButton = nullptr, *loop = nullptr, *once = nullptr, *reverse = nullptr, *jobCancel = nullptr, *tap = nullptr, *strobe = nullptr, *allOff = nullptr, *cutA = nullptr, *cutB = nullptr, *clockButton = nullptr, *live = nullptr, *topButton = nullptr, *tabOwn = nullptr, *tabEffects = nullptr;
+    QPushButton *panic = nullptr, *outButton = nullptr, *loop = nullptr, *once = nullptr, *reverse = nullptr, *jobCancel = nullptr, *tap = nullptr, *strobe = nullptr, *allOff = nullptr, *cutA = nullptr, *cutB = nullptr, *clockButton = nullptr, *live = nullptr, *topButton = nullptr, *tabLook = nullptr, *tabOwn = nullptr, *tabEffects = nullptr;
     QButtonGroup *targets = nullptr, *fxLayer = nullptr, *fxPage = nullptr;
     QDoubleSpinBox* tempo = nullptr;
     QTabBar* tabs = nullptr;
@@ -218,6 +219,7 @@ private:
     QList<QAction*> risky;                            // bloque en mode Live
     int topId[2] { 0, 0 };                            // la forme et le texte montres ; ils restent quand on change de banque
     QString topName[2];
+    Over topOn[2] { Over::Front, Over::Front };
     camera::Device playingCamera[2];                  // celle de chaque couche ; vide si c'est un clip
     void buildCameras();
     void buildTest (QMenu* m);
@@ -236,6 +238,7 @@ private:
     void lower (int k);                               // l'enlever
     int emptyFor (int slot);                          // ou ranger une forme ou un texte ; -1, et c'est dit
     bool ownTab = true;                               // a droite, pour une forme ou un texte : ses reglages, ou les effets
+    bool lookTab = false;                             // pour un texte : Look, plutot que Text
     QWidget* buildShape();
     void showPanel();
     void showTop();

@@ -33,10 +33,11 @@ public:
 
     void play (int layer, const video::ClipPtr& clip, bool loop, double speed, bool reverse = false);   // 0 = A, 1 = B ; part tout de suite
     void setClipOptions (const QString& path, bool loop, double speed, bool reverse);          // pour les couches qui le jouent
+    void clear (int layer);                                        // plus de video sur cette couche ; une forme ou un texte y reste
     bool hasClip (int layer) const;
     void setFade (double x) { fade = x; }                          // 0 = A, 1 = B
     void setPanic (bool on) { panic = on; }
-    void setShape (const std::optional<Shape>& s);                 // par-dessus les deux couches et leurs effets ; rien : l'enleve
+    void setShape (const std::optional<Shape>& s);                 // devant, ou sur une couche (Shape::on) ; rien : l'enleve
     void setEffect (int layer, Effect e, EffectState s);           // reste sur la couche quand le clip change
     void setBlend (Blend b) { blend = b; }
     void setTempo (double bpm);

@@ -32,19 +32,20 @@ QWidget* VjWindow::buildShape()
     auto* two = new QHBoxLayout (band);
     two->setContentsMargins (0, 0, 0, 0);
     two->setSpacing (0);
-    const auto tab = [&] (const QString& text, bool own)
+    const auto tab = [&] (const QString& text, bool own, bool look)
     {
         auto* b = new QPushButton (text);
         b->setObjectName ("small");
         b->setProperty ("segment", true);
         b->setCheckable (true);
         b->setFocusPolicy (Qt::NoFocus);
-        connect (b, &QPushButton::clicked, this, [this, own] { ownTab = own; showPanel(); });
+        connect (b, &QPushButton::clicked, this, [this, own, look] { ownTab = own; lookTab = look; showPanel(); });
         two->addWidget (b);
         return b;
     };
-    tabOwn = tab (tr ("Shape"), true);
-    tabEffects = tab (tr ("Effects"), false);
+    tabOwn = tab (tr ("Shape"), true, false);
+    tabLook = tab (tr ("Look"), true, true);
+    tabEffects = tab (tr ("Effects"), false, false);
     row->addWidget (band);
     shapes = new ShapePanel;
     shapes->row->askColor = [this] (const QColor& was) { return QColorDialog::getColor (was, this, tr ("Color of the shape")); };
@@ -66,7 +67,11 @@ void VjWindow::showPanel()
         if (s->shape) shapes->show (*s->shape);
         else titles->show (s->id, *s->title, s->id == topId[1]);
         tabOwn->setText (s->shape ? tr ("Shape") : tr ("Text"));
-        tabOwn->setChecked (own);
+        const bool look = own && s->title && lookTab;
+        tabOwn->setChecked (own && ! look);
+        tabLook->setVisible (s->title.has_value());
+        tabLook->setChecked (look);
+        titles->setPage (look);
         tabEffects->setChecked (! own);
     }
     if (! own || s->shape) titles->line->clearFocus();         // cache : les touches reviennent aux clips
@@ -88,8 +93,9 @@ void VjWindow::newShape (int i)
     if (i = emptyFor (i); i < 0) return;
     bank.putShape (i, {});
     ownTab = true;
+    lookTab = false;
     select (i);
-    say (tr ("Set it up, then press its key to show it over the video"));
+    say (tr ("Set it up, then press its key to show it"));
 }
 void VjWindow::newTitle (int i)
 {
@@ -98,23 +104,37 @@ void VjWindow::newTitle (int i)
     if (! t.fontIsHere()) t.font = QFontInfo (QFontDatabase::systemFont (QFontDatabase::GeneralFont)).family();
     bank.putTitle (i, t);
     ownTab = true;
+    lookTab = false;
     select (i);
     titles->type();
-    say (tr ("Type your text, Enter, then press its key to show it over the video"));
+    say (tr ("Type your text, Enter, then press its key to show it"));
 }
 void VjWindow::changeShape (const Shape& s)
 {
     if (selected < 0 || ! bank.at (selected).shape) return;
     bank.setShape (selected, s);
-    if (bank.at (selected).id == topId[0]) { engine.setShape (s); topName[0] = s.name(); showTop(); }
+    if (bank.at (selected).id == topId[0]) { engine.setShape (s); topName[0] = s.name(); topOn[0] = s.on; showTop(); }
 }
 void VjWindow::changeTitle (const Title& t)
 {
     if (selected < 0 || ! bank.at (selected).title) return;
     const bool words = bank.at (selected).title->text != t.text, seen = bank.at (selected).id == topId[1];
     bank.setTitle (selected, t);
-    if (seen) { engine.setTitle (t); topName[1] = t.name(); showTop(); }
-    if (words) say (seen ? tr ("The audience now sees the new text") : tr ("Ready: press its key to show it over the video"));
+    if (seen) { engine.setTitle (t); topName[1] = t.name(); topOn[1] = t.on; showTop(); }
+    if (words) say (seen ? tr ("The audience now sees the new text") : tr ("Ready: press its key to show it"));
+}
+void VjWindow::emptyLayer (int l)
+{
+    if (pendingLayer == l) pendingId = 0;             // celle qui allait y partir aussi
+    if (playingId[l] == 0) return;
+    engine.clear (l);
+    playingId[l] = 0;
+    playingCamera[l] = {};
+    shownName[l].clear();
+    playingPicture[l] = {};
+    showPlaying();
+    showNames();
+    say (tr ("No video on %1 any more").arg (l == 0 ? "A" : "B"));
 }
 void VjWindow::toggleTop (int i)
 {
@@ -126,6 +146,7 @@ void VjWindow::toggleTop (int i)
     {
         topId[k] = s.id;
         topName[k] = s.name;
+        topOn[k] = s.over();
         if (k == 0) engine.setShape (s.shape); else engine.setTitle (s.title, true);
     }
     showTop();
