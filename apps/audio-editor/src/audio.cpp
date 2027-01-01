@@ -721,6 +721,7 @@ public:
         fifo.finishedRead (n1 + n2);
     }
     std::atomic<float> peak[2] { 0.0f, 0.0f }, click { 0.0f };
+    std::vector<std::pair<float, float>> tracks() { std::vector<std::pair<float, float>> all; for (size_t i = 0; i < desk.size(); ++i) all.push_back (desk.peak (i)); return all; }
 
 private:
     void mix (float* l, float* r, int n, Frames place)
@@ -938,6 +939,7 @@ struct Player::Inside
     std::unique_ptr<MixSource> source;
     std::unique_ptr<Loudness> loud;                   // depuis Play
     float testLevel = 0;
+    std::vector<std::pair<float, float>> testLevels;
     double lufs = -200, measured = 0;
     std::string wanted, opened;
     double rate = 44100;
@@ -1277,6 +1279,8 @@ void Player::setMix (const edit::Song& s)
 {
     if (in->source != nullptr) in->source->set (s);
     in->testLevel = 0;
+    in->testLevels.clear();
+    for (size_t i = 0; i < s.tracks.size(); ++i) { const edit::Sides g = edit::heardLevel (s, i); in->testLevels.push_back ({ 0.25f * g.l, 0.25f * g.r }); }
     for (size_t i = 0; i < s.tracks.size(); ++i) in->testLevel = std::max (in->testLevel, 0.25f * edit::heardLevel (s, i).l * (float) edit::gainOf (s.master));
 }
 Player::Meter Player::meter()
@@ -1286,6 +1290,11 @@ Player::Meter Player::meter()
     in->source->drain (*in->loud);
     if (nowSeconds() - in->measured > 0.4) { in->measured = nowSeconds(); in->lufs = in->loud->lufs(); }
     return { in->source->peak[0].exchange (0), in->source->peak[1].exchange (0), in->lufs };
+}
+std::vector<std::pair<float, float>> Player::trackMeters()
+{
+    if (! in->on || in->source == nullptr) return {};
+    return silentForTests ? in->testLevels : in->source->tracks();
 }
 void Player::stop()
 {

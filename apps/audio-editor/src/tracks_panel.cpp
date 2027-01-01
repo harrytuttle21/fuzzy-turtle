@@ -262,8 +262,14 @@ MasterStrip::MasterStrip (QWidget* parent) : QWidget (parent)
     loudness->setMinimumWidth (160);
     peak->setToolTip (tr ("The loudest instant since Play. Above 0 dB, the export would clip: lower the Master."));
     loudness->setToolTip (tr ("How loud it sounds since Play (-14 LUFS: usual for streaming)"));
+    mixer = new QPushButton (tr ("Mixer"), this);
+    mixer->setFocusPolicy (Qt::NoFocus);
+    mixer->setFixedHeight (26);
+    mixer->setObjectName ("small");
+    mixer->setToolTip (tr ("Mixer: every track side by side  (X)"));
     row->addWidget (n);
     row->addWidget (fx);
+    row->addWidget (mixer);
     row->addWidget (small (tr ("Vol"), this));
     row->addWidget (volume);
     row->addWidget (value);
@@ -318,6 +324,7 @@ void MasterStrip::showMeter (float l, float r, double lufs, bool playing)
     peak->setText (text (tr ("Peak"), top <= 0 ? "–" : (db > 0.04 ? "+" : "") + QString::number (db, 'f', 1) + " dB", db > 0.02 ? T::alert : T::text));
     loudness->setText (text (tr ("Loudness"), lufs < -100 ? "–" : QString::number (lufs, 'f', 1) + " LUFS", T::text));
 }
+QString MasterStrip::words() const { return peak->text() + "&nbsp;&nbsp;&nbsp;&nbsp;" + loudness->text(); }
 void MasterStrip::paintEvent (QPaintEvent*)
 {
     QPainter g (this);

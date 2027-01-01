@@ -50,7 +50,7 @@ target_link_libraries(editor_audio
 # Tout sauf main.cpp : partage avec les tests. system_stats vient de DAW Pulses (une seule copie)
 set(EDITOR_SOURCES
     src/editor_window.cpp src/editor_window.h src/editor_look.cpp src/wave_view.cpp src/wave_view.h src/export_dialog.cpp src/export_dialog.h
-    src/audio_dialog.cpp src/audio_dialog.h src/tracks_panel.cpp src/tracks_panel.h src/fx_panel.cpp src/fx_panel.h src/plugin_list.cpp src/plugin_list.h src/plugin_panel.cpp src/plugin_panel.h src/tempo_panel.cpp src/tempo_panel.h src/rescue.cpp src/rescue.h src/project_file.cpp src/project_file.h src/job.h src/style.h src/tool_icons.h src/version.cpp src/version.h resources/icons.qrc
+    src/audio_dialog.cpp src/audio_dialog.h src/tracks_panel.cpp src/tracks_panel.h src/mixer_view.cpp src/mixer_view.h src/fx_panel.cpp src/fx_panel.h src/plugin_list.cpp src/plugin_list.h src/plugin_panel.cpp src/plugin_panel.h src/tempo_panel.cpp src/tempo_panel.h src/rescue.cpp src/rescue.h src/project_file.cpp src/project_file.h src/job.h src/style.h src/tool_icons.h src/version.cpp src/version.h resources/icons.qrc
     ../daw-pulses/src/system_stats.cpp ../daw-pulses/src/system_stats.h)
 set(EDITOR_INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-ui/include ${CMAKE_CURRENT_SOURCE_DIR}/../../libs/fuzzy-audio/include)
 

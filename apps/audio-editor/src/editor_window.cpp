@@ -262,6 +262,7 @@ void EditorWindow::begin (const edit::Song& s, const QString& n, int edits, cons
     history.clear();
     active = armed = 0;
     fxOpen = noFx;
+    if (! s.mixing) mixerOn = false;
     history.push_back ({ s, 0, ++nextCut, 0, 0, 0, {}, nextId++ });
     act.allTracks->setChecked (false);
     picked.clear();
@@ -321,7 +322,7 @@ void EditorWindow::closeEvent (QCloseEvent* e)
 {
     if (recording()) { e->ignore(); return finishRecording (tr ("The take is finished and kept. Close again to leave.")); }
     if (! closing) freshen();
-    if (closing || ! unsaved()) { stopPlaying(); job.stop(); e->accept(); return; }
+    if (closing || ! unsaved()) { if (mixerPlace == away) QSettings().setValue ("mixer/place", mixerWindow->saveGeometry()); mixerWindow->hide(); stopPlaying(); job.stop(); e->accept(); return; }
     e->ignore();
     closePanel();
     leave ([this] { closing = true; QTimer::singleShot (0, this, &QWidget::close); });
@@ -634,6 +635,14 @@ void EditorWindow::pasteNow()
 }
 bool EditorWindow::eventFilter (QObject* o, QEvent* e)
 {
+    if (o == mixerWindow && e->type() == QEvent::Close && mixerPlace == away)         // fermer la fenetre : le Mixer revient a sa place, les ondes restent devant
+    {
+        mixerAway = false;
+        QSettings().setValue ("mixer/detached", false);
+        showMixer (false);
+        e->ignore();
+        return true;
+    }
     if (o == pan && e->type() == QEvent::MouseButtonDblClick) { pan->setValue (0); return true; }
     return QMainWindow::eventFilter (o, e);
 }
@@ -770,10 +779,14 @@ void EditorWindow::showSound()
     for (QAction* a : { act.shortTracks, act.tallTracks }) a->setEnabled (s.mixing);
     if (s.mixing) { heads->setSong (s, active, armed, fxOpen == trackFx, together); master->setLevel (s.master); master->setEffects ((int) s.masterFx.size(), fxOpen == masterFx); }
     if (fxOpen == masterFx && ! s.mixing) fxOpen = noFx;
+    placeMixer();
+    const bool fxHere = fxOpen != noFx && mixerPlace != away;                         // sinon, dans la fenetre du Mixer
     fxPanel->setVisible (fxOpen != noFx);
     if (fxOpen != noFx) fxPanel->show_ (s, fxOpen == masterFx ? -1 : active);
-    foot->setVisible (! s.mixing || fxOpen == noFx);
-    setMinimumHeight (fxOpen != noFx ? 700 : 560);
+    foot->setVisible (! s.mixing || ! fxHere);
+    setMinimumHeight (fxHere ? 700 : 560);
+    mixerWindow->setMinimumSize (620, fxOpen != noFx ? 560 : 340);
+    tellMixer();
     down->setVisible (s.mixing && wave->scrollMost() > 0);
 }
 
@@ -848,6 +861,7 @@ void EditorWindow::showFx (Fx f)
     if (! hasSound() || recording() || (f == masterFx && ! song().mixing)) return;
     fxOpen = f;
     showSound();
+    if (f != noFx && mixerPlace == away) mixerWindow->raise();                            // c'est la qu'il s'ouvre (6a)
     refresh();
 }
 void EditorWindow::setTempo (double bpm, int time_)
@@ -1041,27 +1055,96 @@ void EditorWindow::trackMenu (QPoint where)
     m.addAction (act.removeTrack);
     m.exec (where);
 }
-void EditorWindow::linkHead (TrackHead* h, int n)
+template <typename Head> void EditorWindow::linkTrack (Head* h, int n)
 {
     const size_t i = (size_t) n;
-    connect (h, &TrackHead::chosen, this, [=, this] (Qt::KeyboardModifiers k) { pickTrack (n, k); });
-    connect (h, &TrackHead::rename, this, [this] { renameTrack(); });
-    connect (h, &TrackHead::menu, this, [=, this] (QPoint p) { if (! recording()) { chooseTrack (n); trackMenu (p); } });
-    connect (h, &TrackHead::armed, this, [=, this] (bool yes) { arm (n, yes); });
-    connect (h, &TrackHead::muted, this, [=, this] (bool yes) { setMix (yes ? tr ("Mute") : tr ("Mute Off"), [=] (edit::Song& s) { s.tracks[i].mute = yes; }); });
-    connect (h, &TrackHead::soloed, this, [=, this] (bool yes) { setMix (yes ? tr ("Solo") : tr ("Solo Off"), [=] (edit::Song& s) { s.tracks[i].solo = yes; }); });
+    connect (h, &Head::chosen, this, [=, this] (Qt::KeyboardModifiers k) { pickTrack (n, k); });
+    connect (h, &Head::rename, this, [this] { renameTrack(); });
+    connect (h, &Head::menu, this, [=, this] (QPoint p) { if (! recording()) { chooseTrack (n); trackMenu (p); } });
+    connect (h, &Head::armed, this, [=, this] (bool yes) { arm (n, yes); });
+    connect (h, &Head::muted, this, [=, this] (bool yes) { setMix (yes ? tr ("Mute") : tr ("Mute Off"), [=] (edit::Song& s) { s.tracks[i].mute = yes; }); });
+    connect (h, &Head::soloed, this, [=, this] (bool yes) { setMix (yes ? tr ("Solo") : tr ("Solo Off"), [=] (edit::Song& s) { s.tracks[i].solo = yes; }); });
+    connect (h, &Head::moving, this, [=, this] (double db, double pan_) { edit::Song s = song(); s.tracks[i].volume = db; s.tracks[i].pan = pan_; player.setMix (s); });
+    connect (h, &Head::moved, this, [=, this] (double db, double pan_)
+    {
+        const bool volume_ = std::abs (song().tracks[i].volume - db) > 1e-9;
+        setMix (volume_ ? tr ("Track Volume") : tr ("Track Pan"), [=] (edit::Song& s) { s.tracks[i].volume = db; s.tracks[i].pan = pan_; });
+    });
+}
+void EditorWindow::linkHead (TrackHead* h, int n)
+{
+    linkTrack (h, n);
     connect (h, &TrackHead::effects, this, [=, this]
     {
         const bool shut = fxOpen == trackFx && active == n;
         chooseTrack (n);
         showFx (shut ? noFx : trackFx);
     });
-    connect (h, &TrackHead::moving, this, [=, this] (double db, double pan_) { edit::Song s = song(); s.tracks[i].volume = db; s.tracks[i].pan = pan_; player.setMix (s); });
-    connect (h, &TrackHead::moved, this, [=, this] (double db, double pan_)
+}
+
+// ------------------------------------------------------------------------------------------------ la vue Mixer (AE7a)
+void EditorWindow::linkStrip (MixerStrip* s, int n)
+{
+    linkTrack (s, n);
+    connect (s, &MixerStrip::slotClicked, this, [=, this] (int slot) { openSlot (n, slot, s->slots_[(size_t) slot]); });
+}
+void EditorWindow::openSlot (int track, int slot, QWidget* near)
+{
+    if (! hasSound() || recording() || job.running()) return;
+    const bool same = fxOpen == (track < 0 ? masterFx : trackFx) && (track < 0 || active == track) && fxPanel->chosen() == slot;
+    if (track >= 0) chooseTrack (track);
+    const auto& list = track < 0 ? song().masterFx : song().tracks[(size_t) track].fx;
+    if (same && slot < (int) list.size()) return showFx (noFx);                          // une seconde fois : ferme
+    showFx (track < 0 ? masterFx : trackFx);
+    if (slot < (int) list.size()) { fxPanel->choose (slot); tellMixer(); }
+    else if (fxPanel->pick) fxPanel->pick (near);
+}
+void EditorWindow::showMixer (bool on_)
+{
+    if (on_ && (! hasSound() || ! song().mixing)) return;
+    if (on_ && shown != none) closePanel();
+    mixerOn = on_;
+    showSound();
+    if (on_ && mixerPlace == away) { mixerWindow->raise(); mixerWindow->activateWindow(); }
+    refresh();
+}
+void EditorWindow::detachMixer (bool out)
+{
+    mixerAway = out;
+    QSettings().setValue ("mixer/detached", out);
+    showMixer (true);
+}
+void EditorWindow::placeMixer()
+{
+    const Place to = ! mixerShown() ? nowhere : mixerAway ? away : inside;
+    if (to == mixerPlace) return;
+    auto* page = static_cast<QVBoxLayout*> (pages->widget (1)->layout());
+    const Place was = std::exchange (mixerPlace, to);
+    if (was == away) QSettings().setValue ("mixer/place", mixerWindow->saveGeometry());
+    mixer->setDetached (to == away);
+    if (to == away)
     {
-        const bool volume_ = std::abs (song().tracks[i].volume - db) > 1e-9;
-        setMix (volume_ ? tr ("Track Volume") : tr ("Track Pan"), [=] (edit::Song& s) { s.tracks[i].volume = db; s.tracks[i].pan = pan_; });
-    });
+        mixerWindow->layout()->addWidget (mixer);
+        mixer->hold (fxPanel);                        // 6a
+        mixer->show();
+        if (! mixerWindow->restoreGeometry (QSettings().value ("mixer/place").toByteArray())) mixerWindow->resize (960, 560);
+        mixerWindow->show();
+    }
+    else
+    {
+        page->insertWidget (1, mixer);
+        page->addWidget (fxPanel);
+        mixer->setVisible (to == inside);
+        mixerWindow->hide();
+    }
+    waves->setVisible (to != inside);
+    tools->setVisible (to != inside);
+}
+void EditorWindow::tellMixer()
+{
+    if (! mixerShown()) return;
+    mixer->setSong (song(), active, armed, several() ? picked : std::set<int>(), fxOpen == noFx ? -2 : fxOpen == masterFx ? -1 : active, fxPanel->chosen());
+    mixerWindow->setWindowTitle (tr ("Mixer") + " · " + name);
 }
 void EditorWindow::saveRescue()
 {
@@ -1074,6 +1157,7 @@ void EditorWindow::saveRescue()
 void EditorWindow::openPanel (Panel p)
 {
     if (! hasSound() || job.running()) return;
+    if (mixerPlace == inside) showMixer (false);      // ces reglages se voient sur les ondes
     { bool any = false; for (size_t i : targets()) any |= song().tracks[i].sound.length() > 0; if (! any) return; }
     if (shown == p) return closePanel();
     if (shown != none) closePanel();
@@ -1309,7 +1393,12 @@ void EditorWindow::stopPlaying()
 void EditorWindow::tick()
 {
     if (recording()) tickTake();
-    if (master->isVisible()) { const auto m = player.meter(); master->showMeter (m.left, m.right, m.lufs, on || recording()); }
+    if (hasSound() && song().mixing)
+    {
+        const auto m = player.meter();
+        master->showMeter (m.left, m.right, m.lufs, on || recording());
+        if (mixerPlace != nowhere) mixer->showMeters (player.trackMeters(), m.left, m.right, master->words());
+    }
     if (on)
     {
         const Frames at = player.position();

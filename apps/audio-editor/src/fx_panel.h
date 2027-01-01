@@ -54,6 +54,7 @@ public:
     std::function<int (QWidget* near, const QStringList&, int now)> menu;                      // rend le rang choisi, -1 : rien (remplace par les tests)
 
 signals:
+    void slotChosen();                                // une autre case est choisie (AE7a)
     void windowWanted (int effect);                   // AE6a : la fenetre du plugin
     void retryWanted (int effect);                    // plante (6a), ou pas ouvert
     void pluginTurned();                              // un de ses reglages a bouge ici

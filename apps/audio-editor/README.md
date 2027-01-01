@@ -4,7 +4,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 
 *Ouvrir un son, le couper, l'exporter, en quelques gestes. Le fichier d'origine n'est jamais modifié : le montage est une liste de morceaux, et on annule sans limite.*
 
-**Status / État:** 0.12.0, AE6a (C++ / Qt 6 / JUCE, macOS and Linux).
+**Status / État:** 0.13.0, AE7a (C++ / Qt 6 / JUCE, macOS and Linux).
 
 - Open and export WAV, AIFF, FLAC, MP3, OGG; optional title, artist and album. / *Ouvre et exporte WAV, AIFF, FLAC, MP3, OGG ; titre, artiste et album facultatifs.*
 - Cut, Copy, Paste, Delete, Trim, Split, Duplicate, Silence, Reverse, Fade In, Fade Out, Volume and pan, Normalize (peak or LUFS), mono / stereo.
@@ -16,6 +16,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 - Record (`R`) from any input, at the cursor: “Take 1”, “Take 2”… written to disk as they come, in the project or in Music/Fuzzy Recordings. / *Enregistrer (`R`) depuis une entrée au choix, au curseur : « Take 1 », « Take 2 »… écrites au fur et à mesure, dans le projet ou dans Musique/Fuzzy Recordings.*
 - Audio Settings: output and input devices, and their channels; the rate of a card is never changed. / *Réglages audio : sortie, entrée et leurs canaux ; la fréquence d'une carte n'est jamais changée.*
 - Tracks (up to 16): volume, pan, Mute, Solo and a Master with peak and LUFS; export the mix, or one file per track. Tools act on the chosen track, or on All Tracks. / *Pistes (16 au plus) : volume, pan, Mute, Solo, et un Master avec crête et LUFS ; export du mix, ou un fichier par piste. Les outils agissent sur la piste choisie, ou sur toutes (All Tracks).*
+- Mixer (`X`): one strip per track, with effects, pan, volume and level, next to the Master; in place of the waves, or in its own window (Detach). / *Mixer (`X`) : une voie par piste, avec effets, pan, volume et vumètre, à côté du Master ; à la place des ondes, ou dans sa fenêtre (Detach).*
 - Record while the other tracks play; the take falls in place, and Alignment (measured with a cable) corrects the rest. Drag a sound by its name to move it. / *Enregistrer pendant que les autres pistes jouent ; la prise tombe en place, et Alignment (mesuré avec un câble) corrige le reste. Glisser un son par son nom pour le déplacer.*
 - Fuzzy effects (`F`): four per track and on the Master, heard at once, written only on export; side-chain on the Compressor. / *Effets Fuzzy (`F`) : quatre par piste et sur le Master, entendus tout de suite, écrits seulement à l'export ; side-chain sur le Compressor.*
 - VST3 and AU effects in the same slots: the plugin list of DAW Pulses, or its own search (Play > Plugin Settings); each plugin in its own process, so one that crashes does not close the app. Instruments are not hosted. / *Effets VST3 et AU dans les mêmes cases : la liste de plugins de DAW Pulses, ou sa propre recherche (Play > Plugin Settings) ; chaque plugin dans son processus : s'il plante, l'appli reste ouverte. Pas d'instruments.*
@@ -43,4 +44,4 @@ No sound card needed, the real settings are not touched. / *Sans carte son, les 
 
 ## Shortcuts / Raccourcis
 
-Space play or stop · R record · F effects · K click · Cmd+, audio settings · Shift+Cmd+T add a track · Shift+Cmd+A all tracks · S split · M marker · V move mode · A select mode · Cmd+S save project · Cmd+X / C / V · Backspace delete · Cmd+T trim · Cmd+D duplicate · Cmd+R reverse · L loop · Home start · Cmd+Z / Shift+Cmd+Z · Cmd+E export · Cmd+0 show all · Cmd+2 zoom to selection · Esc cancel · Return apply
+Space play or stop · R record · F effects · K click · Cmd+, audio settings · Shift+Cmd+T add a track · Shift+Cmd+A all tracks · S split · M marker · V move mode · A select mode · X mixer · Cmd+S save project · Cmd+X / C / V · Backspace delete · Cmd+T trim · Cmd+D duplicate · Cmd+R reverse · L loop · Home start · Cmd+Z / Shift+Cmd+Z · Cmd+E export · Cmd+0 show all · Cmd+2 zoom to selection · Esc cancel · Return apply

@@ -238,6 +238,8 @@ void EditorWindow::buildActions()
     act.shortTracks = make (tr ("Short Tracks"), QKeySequence(), tr ("Every track as low as possible. Again: your heights come back"), [this] { wave->fitHeights (false); });
     act.tallTracks = make (tr ("Tall Tracks"), QKeySequence(), tr ("Every track as tall as possible. Again: your heights come back"), [this] { wave->fitHeights (true); });
     for (QAction* a : { act.shortTracks, act.tallTracks }) a->setCheckable (true);
+    act.mixer = make (tr ("Mixer"), QKeySequence (Qt::Key_X), tr ("Every track side by side: effects, pan, volume, level"), [this] { showMixer (! mixerShown()); });
+    act.mixer->setCheckable (true);
     act.zoomIn = make (tr ("Zoom In"), QKeySequence(), tr ("Zoom in"), [this] { wave->zoom (0.5); });
     act.zoomIn->setShortcuts ({ QKeySequence ("Ctrl++"), QKeySequence ("Ctrl+=") });
     act.zoomOut = make (tr ("Zoom Out"), QKeySequence ("Ctrl+-"), tr ("Zoom out"), [this] { wave->zoom (2); });
@@ -314,6 +316,8 @@ void EditorWindow::buildActions()
     act.plugins->setMenuRole (QAction::NoRole);
     m->addAction (act.plugins);
     m = menuBar()->addMenu (tr ("View"));
+    m->addAction (act.mixer);
+    m->addSeparator();
     m->addActions ({ act.zoomIn, act.zoomOut, act.zoomSelection, act.showAll });
     m->addSeparator();
     m->addActions ({ act.shortTracks, act.tallTracks });
@@ -749,8 +753,13 @@ void EditorWindow::fillEmpty()
 QWidget* EditorWindow::buildSound()
 {
     auto* w = new QWidget;
-    auto* col = new QVBoxLayout (w);
-    col->setContentsMargins (24, 12, 24, 0);
+    auto* page = new QVBoxLayout (w);                 // les ondes (ou le Mixer), puis le panneau des effets
+    page->setContentsMargins (24, 12, 24, 0);
+    page->setSpacing (6);
+    waves = new QWidget;
+    page->addWidget (waves, 1);
+    auto* col = new QVBoxLayout (waves);
+    col->setContentsMargins (0, 0, 0, 0);
     col->setSpacing (6);
     wave = new WaveView;
     wave->setMode (act.range->isChecked() ? WaveView::range : WaveView::move);
@@ -887,7 +896,28 @@ QWidget* EditorWindow::buildSound()
     col->addWidget (foot);
     fxPanel = new FxPanel;
     fxPanel->hide();
-    col->addWidget (fxPanel);
+    page->addWidget (fxPanel);
+    // AE7a
+    mixerAway = QSettings().value ("mixer/detached").toBool();
+    mixerWindow = new QWidget (this, Qt::Window);
+    mixerWindow->setObjectName ("page");
+    mixerWindow->setAttribute (Qt::WA_QuitOnClose, false);
+    mixerWindow->installEventFilter (this);
+    auto* alone = new QVBoxLayout (mixerWindow);
+    alone->setContentsMargins (0, 0, 0, 0);
+    for (QAction* a : findChildren<QAction*>()) if (! a->shortcut().isEmpty()) mixerWindow->addAction (a);      // Espace, Undo, R... marchent aussi dans cette fenetre
+    mixer = new MixerPanel;
+    mixer->hide();
+    page->insertWidget (1, mixer, 1);
+    connect (master->mixer, &QPushButton::clicked, this, [this] { showMixer (! mixerShown()); });
+    connect (mixer, &MixerPanel::made, this, &EditorWindow::linkStrip);
+    connect (mixer, &MixerPanel::wavesWanted, this, [this] { showMixer (false); });
+    connect (mixer, &MixerPanel::addWanted, this, &EditorWindow::addTrack);
+    connect (mixer, &MixerPanel::detachWanted, this, [this] { detachMixer (! mixerAway); });
+    connect (mixer->master, &MixerStrip::slotClicked, this, [this] (int slot) { openSlot (-1, slot, mixer->master->slots_[(size_t) slot]); });
+    connect (mixer->master, &MixerStrip::moving, this, [this] (double db) { edit::Song s = song(); s.master = db; player.setMix (s); });
+    connect (mixer->master, &MixerStrip::moved, this, [this] (double db) { setMix (tr ("Master Volume"), [db] (edit::Song& s) { s.master = db; }); });
+    connect (fxPanel, &FxPanel::slotChosen, this, &EditorWindow::tellMixer);
     connect (fxPanel, &FxPanel::closed, this, [this] { showFx (noFx); });
     picker = new PluginPicker (pluginSearch, this);
     fxPanel->pick = [this] (QWidget* near) { if (! job.running()) picker->open (near); };
@@ -968,7 +998,7 @@ void EditorWindow::build()
     col->setContentsMargins (0, 0, 0, 0);
     col->setSpacing (0);
     col->addWidget (buildTop());
-    col->addWidget (buildTools());
+    col->addWidget (tools = buildTools());
     col->addWidget (buildStrip());
     col->addWidget (buildTake());
     pages = new QStackedWidget;
@@ -1036,6 +1066,10 @@ void EditorWindow::refresh()
     if (act.play->property ("on").toBool() != (on || live)) { act.play->setProperty ("on", on || live); emit act.play->changed(); }
     act.fx->setEnabled (open);
     act.fx->setChecked (fxOpen != noFx);
+    act.mixer->setEnabled (open && mixing);
+    act.mixer->setChecked (mixerShown());
+    mixer->add->setEnabled (act.addTrack->isEnabled());
+    mixer->setEnabled (! busy || live);
     act.click->setEnabled (! busy);
     tempoButton->setEnabled (! busy);
     tempoButton->setText (tr ("%1 BPM ▾").arg (tempo(), 0, 'g', 4));

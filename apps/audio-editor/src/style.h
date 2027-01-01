@@ -22,6 +22,7 @@ inline QString editorStyle()
                    "QPushButton[tool=\"true\"] { padding: 9px 11px; } QPushButton[bare=\"true\"] { padding: 0; }"
                    "QToolTip { background: %12; color: %13; border: none; padding: 5px 8px; font-size: 13px; }"
                    "QSlider::groove:horizontal { height: 4px; background: %5; border-radius: 2px; } QSlider::handle:horizontal { width: 16px; height: 16px; margin: -6px 0; border-radius: 8px; background: %6; }"
+                   "QSlider::groove:vertical { width: 4px; background: %5; border-radius: 2px; } QSlider::handle:vertical { height: 16px; width: 30px; margin: 0 -13px; border-radius: 4px; background: %6; }"
                    "QPushButton:checked { background: %6; color: %10; }"
                    "QPushButton#arm:checked { background: #e5383b; color: white; } QPushButton#arm, QPushButton#mute, QPushButton#solo, QPushButton#fx { padding: 0; font-size: 12px; } QPushButton#mute:checked { background: #ffc83d; color: %10; } QPushButton#solo:checked { background: #4cc38a; color: %10; }"
                    "QPushButton#small { font-size: 12px; padding: 0 11px; } QFrame#popup { background: %2; border: 1px solid %5; }"

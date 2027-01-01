@@ -84,7 +84,7 @@ FxPanel::FxPanel (QWidget* parent) : QWidget (parent)
         b->setFixedSize (220, 36);
         connect (b, &QPushButton::clicked, this, [this, i]
         {
-            if (i < (int) list.size()) return choose (i);
+            if (i < (int) list.size()) { choose (i); emit slotChosen(); return; }
             if (list.size() < edit::kEffects && pick) pick (slots_[list.size()]);
         });
         connect (b, &FxSlot::dropped, this, [this, i] (QPoint p)

@@ -36,6 +36,8 @@
 #include <QTest>
 #include <QCheckBox>
 #include <QListWidget>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QTableWidget>
 
 #include <cstdio>
@@ -2265,6 +2267,155 @@ int main (int argc, char** argv)
         for (const char* k : { "plugins/favorites", "plugins/tab", "plugins/source" }) QSettings().remove (k);
         qunsetenv ("FUZZY_PLUGIN_HELPER");
         qputenv ("FUZZY_DAW_PLUGINS", (tmp.path() + "/none.xml").toUtf8());
+    }
+    section ("La vue Mixer (AE7a)");
+    {
+        bool smooth = true;
+        for (double db = -59.9; db <= 6; db += 0.1) smooth = smooth && near (faderLevel (faderPlace (db)), db, 1e-6) && faderPlace (db) > faderPlace (db - 0.1);
+        check (smooth && near (faderPlace (-60), 0) && near (faderPlace (6), 1) && faderPlace (0) > 0.8, "la course du fader : aller et retour exacts, plus large pres de 0 dB");
+        {
+            // Le vumetre d'une piste, apres son volume et son pan
+            edit::Song s = edit::single ({ { edit::Piece {} }, 48000, 2, {} });
+            s.mixing = true;
+            s.tracks.push_back (s.tracks[0]);
+            s.tracks.push_back (s.tracks[0]);
+            for (int i = 0; i < 3; ++i) s.tracks[(size_t) i].id = i + 1;
+            s.tracks[1].volume = -6;
+            s.tracks[1].pan = 1;
+            s.tracks[2].mute = true;
+            Desk desk (s);
+            float l[kChunk], r[kChunk];
+            desk.run (l, r, kChunk, 0, [] (size_t, float* x, float* y, int n) { for (int i = 0; i < n; ++i) x[i] = y[i] = i == 7 ? -0.5f : 0.1f; });
+            const auto a = desk.peak (0), b = desk.peak (1), c = desk.peak (2);
+            check (near (a.first, 0.5, 1e-6) && near (b.first, 0) && near (b.second, 0.5 * edit::gainOf (-6), 1e-4) && near (c.first, 0), "la crete de chaque piste : volume, pan et Mute compris");
+            check (near (desk.peak (0).first, 0) && near (desk.peak (9).first, 0), "elle repart de zero a chaque lecture");
+        }
+        QSettings().remove ("mixer/detached");
+        QSettings().remove ("mixer/place");
+        const auto tone = [&] (const char* n) { return writeWav (tmp.path() + "/Mixer/" + n + ".wav", 96000, 1, 48000, [] (Frames i, int) { return 0.4f * std::sin (0.02f * (float) i); }); };
+        EditorWindow w;
+        w.ask = [] (const QString&, const QString&, const QStringList& l) { return (int) std::max<qsizetype> (0, l.indexOf ("Discard Edits")); };
+        w.resize (1280, 720);
+        w.show();
+        w.openFile (tone ("1 Voice"));
+        until ([&] { return w.hasSound(); });
+        w.act.mixer->trigger();
+        check (! w.mixerShown() && ! w.act.mixer->isEnabled() && w.waves->isVisible(), "un son seul : pas de Mixer");
+        w.insertTracks ({ tone ("2 Guest"), tone ("3 Music") }, 0);
+        until ([&] { return ! w.job.running() && w.song().tracks.size() == 3; });
+        QTest::qWait (30);
+        check (w.master->mixer->isVisible(), "le bouton Mixer est sur la ligne du Master");
+        w.grab().save (shots + "/mixer_button.png");
+        w.master->mixer->click();
+        QTest::qWait (30);
+        check (w.mixerShown() && w.mixer->isVisible() && ! w.waves->isVisible() && ! w.tools->isVisible() && w.mixer->strips.size() == 3, "le Mixer prend la place des ondes et des outils (1a)");
+        const auto strip = [&] (size_t i) { return w.mixer->strips[i]; };
+        check (strip (1)->name == "2 Guest" && near (strip (1)->volume->value(), 1000 * faderPlace (0), 1), "une voie par piste");
+
+        // Le fader : en direct, puis une etape d'Undo
+        strip (1)->volume->setSliderDown (true);
+        strip (1)->volume->setValue (500);
+        check (strip (1)->value->text() == "-12.0 dB" && near (w.song().tracks[1].volume, 0), "pendant le geste : affiche, pas encore dans l'historique");
+        strip (1)->volume->setSliderDown (false);
+        check (near (w.song().tracks[1].volume, -12) && near (w.heads->heads[1]->volume->value(), -120), "lache : -12 dB, aussi sur la tete de la piste");
+        w.act.undo->trigger();
+        check (near (w.song().tracks[1].volume, 0) && near (strip (1)->volume->value(), 1000 * faderPlace (0), 1), "Undo : le fader revient");
+        w.setMix ("x", [] (edit::Song& s) { s.tracks[1].volume = -7.3; });
+        emit strip (1)->volume->sliderReleased();
+        check (near (w.song().tracks[1].volume, -7.3) && strip (1)->value->text() == "-7.3 dB", "toucher un fader sans le bouger garde la valeur exacte");
+        QTest::mouseDClick (strip (1)->volume, Qt::LeftButton, {}, { strip (1)->volume->width() / 2, 10 });
+        check (near (w.song().tracks[1].volume, 0), "double-clic : 0 dB");
+        strip (2)->pan->setValue (40);
+        check (near (w.song().tracks[2].pan, 0.4), "pan");
+        strip (0)->mute->click();
+        strip (2)->solo->click();
+        strip (1)->arm->click();
+        check (w.song().tracks[0].mute && w.song().tracks[2].solo && strip (1)->arm->isChecked() && w.heads->heads[1]->arm->isChecked(), "M, S et R");
+        strip (0)->mute->click();
+        strip (2)->solo->click();
+        strip (1)->arm->click();
+        w.mixer->master->volume->setValue ((int) std::lround (1000 * faderPlace (-3)));
+        check (near (w.song().master, -3, 0.11), "le fader du Master");
+
+        // Choisir, renommer, plusieurs pistes
+        QTest::mouseClick (strip (0), Qt::LeftButton, {}, { 20, 14 });
+        QTest::mouseClick (strip (2), Qt::LeftButton, Qt::ShiftModifier, { 20, 14 });
+        check (w.several() && w.targets().size() == 3, "Shift + clic sur un nom : plusieurs pistes");
+        QTest::mouseClick (strip (0), Qt::LeftButton, {}, { 20, 14 });
+        w.askName = [] (const QString&, const QString&) { return QString ("Lead"); };
+        QTest::mouseDClick (strip (0), Qt::LeftButton, {}, { 20, 14 });
+        check (w.song().tracks[0].name == "Lead" && strip (0)->name == "Lead", "double-clic : Rename");
+
+        // Les effets, depuis une case
+        strip (1)->slots_[0]->click();
+        check (w.picker->isVisible() && w.fxShown() == EditorWindow::trackFx && w.track() == 1, "une case vide ouvre la liste des effets");
+        w.picker->showTab (PluginPicker::fuzzy);
+        w.picker->take (0);
+        strip (1)->slots_[1]->click();
+        w.picker->showTab (PluginPicker::fuzzy);
+        w.picker->take (4);
+        check (w.song().tracks[1].fx.size() == 2 && strip (1)->slots_[0]->text() == "Compressor" && strip (1)->slots_[1]->text() == "Reverb" && w.fxPanel->chosen() == 1, "deux effets, dans leurs cases");
+        w.mixer->master->slots_[0]->click();
+        w.picker->showTab (PluginPicker::fuzzy);
+        w.picker->take (5);
+        check (w.song().masterFx.size() == 1 && w.fxShown() == EditorWindow::masterFx, "le Master aussi");
+        strip (1)->slots_[0]->click();
+        check (w.fxShown() == EditorWindow::trackFx && w.fxPanel->chosen() == 0 && w.fxPanel->isVisible(), "une case pleine montre ses reglages");
+        w.togglePlay();
+        QTest::qWait (120);
+        check (strip (1)->meter->level (0) > 0.1 && w.mixer->master->meter->level (0) > 0.1, "les vumetres bougent");
+        w.grab().save (shots + "/mixer_fx.png");
+        w.stopPlaying();
+        check (strip (1)->volume->height() > 60, QString ("avec le panneau des effets, il reste %1 points de fader").arg (strip (1)->volume->height()));
+        strip (1)->slots_[0]->click();
+        check (w.fxShown() == EditorWindow::noFx, "une seconde fois : ferme");
+        QTest::qWait (30);
+        w.grab().save (shots + "/mixer.png");
+
+        // Un reglage de fondu : les ondes reviennent
+        w.act.fadeOut->trigger();
+        check (! w.mixerShown() && w.waves->isVisible() && w.tools->isVisible(), "Fade Out revient aux ondes");
+        w.act.fadeOut->trigger();
+
+        // Detache
+        w.showMixer (true);
+        w.mixer->detach->click();
+        QTest::qWait (50);
+        check (w.mixerShown() && w.mixerWindow->isVisible() && w.waves->isVisible() && w.tools->isVisible() && w.mixer->window() == w.mixerWindow, "Detach : sa fenetre, et les ondes reviennent");
+        check (QSettings().value ("mixer/detached").toBool() && ! w.mixer->waves->isVisible() && w.mixer->detach->text() == "Put Back", "c'est retenu");
+        strip (1)->slots_[1]->click();
+        QTest::qWait (50);
+        check (w.fxPanel->isVisible() && w.fxPanel->QWidget::window() == w.mixerWindow, "les effets s'ouvrent dans la fenetre du Mixer (6a)");
+        w.mixerWindow->grab().save (shots + "/mixer_window.png");
+        bool space = false;
+        for (QAction* a : w.mixerWindow->actions()) space |= a == w.act.play;
+        check (space && w.mixerWindow->actions().contains (w.act.undo), "Espace et Undo marchent aussi dans cette fenetre");
+        w.act.mixer->trigger();
+        check (! w.mixerWindow->isVisible() && w.fxPanel->QWidget::window() == &w, "X la cache ; le panneau des effets revient dans la fenetre principale");
+        w.act.mixer->trigger();
+        check (w.mixerWindow->isVisible(), "X : elle revient detachee");
+        w.mixerWindow->close();
+        QTest::qWait (20);
+        check (! w.mixerWindow->isVisible() && ! w.mixerShown() && w.mixer->window() == &w && w.waves->isVisible() && ! QSettings().value ("mixer/detached").toBool(), "fermer la fenetre : le Mixer revient a sa place");
+        w.act.mixer->trigger();
+        check (w.mixerShown() && ! w.waves->isVisible() && ! w.mixerWindow->isVisible(), "et X l'ouvre de nouveau a la place des ondes");
+        w.mixer->detach->click();
+        w.mixer->detach->click();
+        check (w.mixerShown() && ! w.mixerWindow->isVisible() && w.mixer->isVisible() && ! w.waves->isVisible(), "Put Back");
+
+        // Seize pistes : le Master reste visible
+        while (w.song().tracks.size() < 16) w.mixer->add->click();
+        QTest::qWait (50);
+        const QRect m = { w.mixer->master->mapTo (&w, QPoint()), w.mixer->master->size() };
+        check (w.mixer->strips.size() == 16 && w.rect().contains (m) && w.mixer->room->horizontalScrollBar()->maximum() > 0, "16 pistes : elles defilent, le Master reste a droite");
+        const QRect last { strip (15)->mapTo (w.mixer->room->viewport(), QPoint()), strip (15)->size() };
+        check (w.track() == 15 && w.mixer->room->viewport()->rect().contains (last.center()), "la piste choisie est amenee a l'ecran");
+        w.grab().save (shots + "/mixer_16.png");
+        w.wave->select (0, 0);
+        w.openFile (tone ("4 Alone"));
+        until ([&] { return w.song().tracks.size() == 1; });
+        check (! w.mixerShown() && w.waves->isVisible() && w.tools->isVisible(), "un autre son, seul : les ondes");
+        w.close();
     }
     section ("Plusieurs pistes choisies, Open (AE5b)");
     {

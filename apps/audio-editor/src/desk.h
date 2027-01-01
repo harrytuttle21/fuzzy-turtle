@@ -159,6 +159,8 @@ public:
         settle();
     }
     int latency() const { return most + sum (masterUnits); }
+    // AE7a : la crete d'une piste depuis le dernier appel, telle qu'elle entre dans le Master
+    std::pair<float, float> peak (size_t i) { return i < lanes.size() ? std::pair { lanes[i].top[0].exchange (0), lanes[i].top[1].exchange (0) } : std::pair { 0.0f, 0.0f }; }
     bool plain() const { return masterUnits.empty() && std::all_of (lanes.begin(), lanes.end(), [] (const Lane& l) { return l.units.empty(); }); }
     size_t size() const { return lanes.size(); }
 
@@ -177,6 +179,7 @@ public:
             through (lane.units, l.data(), r.data(), n, time);
             const float toL = lane.l, toR = lane.r, byL = (toL - lane.nowL) / (float) n, byR = (toR - lane.nowR) / (float) n;
             const size_t size = lane.wait[0].size();
+            float loud[2] { 0, 0 };
             for (int i = 0; i < n; ++i)
             {
                 lane.wait[0][lane.place] = l[(size_t) i];
@@ -184,9 +187,13 @@ public:
                 const size_t old = (lane.place + 1) % size;
                 const float x = lane.wait[0][old], y = lane.wait[1][old];
                 lane.place = old;
-                outL[i] += x * (byL == 0.0f ? toL : lane.nowL + byL * (float) i);
-                outR[i] += y * (byR == 0.0f ? toR : lane.nowR + byR * (float) i);
+                const float a = x * (byL == 0.0f ? toL : lane.nowL + byL * (float) i), b = y * (byR == 0.0f ? toR : lane.nowR + byR * (float) i);
+                outL[i] += a;
+                outR[i] += b;
+                loud[0] = std::max (loud[0], std::abs (a));
+                loud[1] = std::max (loud[1], std::abs (b));
             }
+            for (int c = 0; c < 2; ++c) for (float before = lane.top[c]; loud[c] > before && ! lane.top[c].compare_exchange_weak (before, loud[c]);) {}
             lane.nowL = toL;
             lane.nowR = toR;
         }
@@ -207,6 +214,7 @@ private:
         std::vector<float> wait[2];
         size_t place = 0;
         std::array<float, kChunk> raw[2] {};
+        std::atomic<float> top[2] { 0.0f, 0.0f };
     };
     static int sum (const Units& u) { int n = 0; for (const auto& x : u) n += x->latency(); return n; }
     void fill (Units& u, const std::vector<edit::Effect>& list) { for (const edit::Effect& e : list) if (e.isPlugin() || fzfx::find (e.kind) != nullptr) u.push_back (std::make_unique<Unit> (e, rate, offline)); }

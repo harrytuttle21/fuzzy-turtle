@@ -105,6 +105,7 @@ public:
     void setClick (bool on, float volume);
     struct Meter { float left = 0, right = 0; double lufs = -200; };    // cretes depuis le dernier appel ; LUFS depuis Play
     Meter meter();
+    std::vector<std::pair<float, float>> trackMeters();                // AE7a : les cretes de chaque piste depuis le dernier appel
     void stop();
     bool playing() const;                             // faux aussi si la carte a disparu
     edit::Frames position() const;

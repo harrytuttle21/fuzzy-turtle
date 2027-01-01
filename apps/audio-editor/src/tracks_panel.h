@@ -85,7 +85,7 @@ public:
     explicit MasterStrip (QWidget* parent = nullptr);
     void setLevel (double db);
     void setEffects (int count, bool open);
-    QPushButton* fx = nullptr;
+    QPushButton *fx = nullptr, *mixer = nullptr;      // mixer : ouvre la vue Mixer (AE7a)
     void showMeter (float left, float right, double lufs, bool playing);
     void restart();                                   // Play : crete et niveau repartent de zero
     QSlider* volume = nullptr;
@@ -98,6 +98,9 @@ signals:
 protected:
     void paintEvent (QPaintEvent*) override;
     bool eventFilter (QObject*, QEvent*) override;
+
+public:
+    QString words() const;                            // crete et niveau percu, pour la vue Mixer
 
 private:
     QWidget* meter = nullptr;

@@ -4,7 +4,7 @@
 #include "job.h"
 #include "project_file.h"
 #include "rescue.h"
-#include "tracks_panel.h"
+#include "mixer_view.h"
 #include "fx_panel.h"
 #include "plugin_dock.h"
 #include "plugin_panel.h"
@@ -70,6 +70,12 @@ public:
     enum Fx { noFx, trackFx, masterFx };
     void showFx (Fx);
     Fx fxShown() const { return fxOpen; }
+    // AE7a : la vue Mixer, a la place des ondes ou dans sa fenetre
+    MixerPanel* mixer = nullptr;
+    QWidget *mixerWindow = nullptr, *waves = nullptr, *tools = nullptr;
+    void showMixer (bool);
+    void detachMixer (bool);                          // retenu pour la prochaine fois
+    bool mixerShown() const { return mixerOn && hasSound() && song().mixing; }
     double tempo() const { return hasSound() ? song().tempo : blankTempo; }
     int time() const { return hasSound() ? song().time : blankTime; }
     void setTempo (double bpm, int time);
@@ -127,7 +133,7 @@ public:
     {
         QAction *open, *save, *saveAs, *marker, *exportIt, *undo, *redo, *cut, *copy, *paste, *del, *trim, *split, *duplicate, *silence, *reverse, *fadeIn, *fadeOut, *normalize, *volume, *channels, *mono, *left, *right, *swap, *stereo,
                 *play, *record, *monitor, *start, *loop, *all, *none, *zoomIn, *zoomOut, *zoomSelection, *showAll, *apply, *move, *range, *shortTracks, *tallTracks,
-                *addTrack, *importTrack, *removeTrack, *renameTrack, *copyTrack, *trackUp, *trackDown, *allTracks, *fx, *click, *copyFx, *plugins;
+                *addTrack, *importTrack, *removeTrack, *renameTrack, *copyTrack, *trackUp, *trackDown, *allTracks, *fx, *click, *copyFx, *plugins, *mixer;
     } act {};
     WaveView* wave = nullptr;
     OverviewBar* overview = nullptr;
@@ -236,6 +242,13 @@ private:
     int nextCut = 1;
     int armed = 0;                                    // AE4b2 : la piste ou vont les prises (son id) ; 0 : celle choisie
     Fx fxOpen = noFx;
+    bool mixerOn = false, mixerAway = false;
+    enum Place { nowhere, inside, away } mixerPlace = nowhere;
+    void placeMixer();
+    void tellMixer();                                 // ce que les voies montrent
+    void linkStrip (MixerStrip*, int index);
+    template <typename Head> void linkTrack (Head*, int index);        // ce qu'une tete de piste et une voie ont en commun
+    void openSlot (int track, int slot, QWidget* near);                // track -1 : le Master
     std::vector<edit::Effect>& effects (edit::Song& s) const { return fxOpen == masterFx ? s.masterFx : s.tracks[(size_t) active].fx; }
     double blankTempo = 120;                          // sans rien d'ouvert : pour la premiere prise
     int blankTime = 0;
