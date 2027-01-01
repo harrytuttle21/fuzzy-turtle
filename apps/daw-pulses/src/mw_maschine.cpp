@@ -104,6 +104,7 @@ void MainWindow::maschineUnplugged()
     eraseHeld = nrPickHeld = holdUsed = tapTurned = false;
     nameEdit = NameNone;                             // RC4a
     fileAsk.clear();                                 // RC4b2e
+    titlesHoldTimer.stop();                             // SL2
     dupGroup = -1;
     dupPad = 0;
     eraseAskGroup = -1;
@@ -343,6 +344,11 @@ void MainWindow::onMaschineButton (const QString& name, bool down)
     if (name == "nav_click" && maschineMode == ModeTracker)   // RC5t : appui et relache (glisser, double appui)
     {
         trackerClick (down);
+        return;
+    }
+    if (name == "screen_6" && ! down && titlesHoldTimer.isActive())   // SL2 : NEXT relache avant la fin
+    {
+        titlesRelease();
         return;
     }
     if (down && ! patternHeld && ! sceneHeld && modeButton (name))   // RC4a : modes PATTERN / SCENE

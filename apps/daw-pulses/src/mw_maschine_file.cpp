@@ -2,32 +2,21 @@
 // projet sans toucher l'ordinateur. Ecran gauche : les lieux (projets recents, dossier Projects, disques externes,
 // dossier personnel), puis le contenu d'un dossier ; ecran droit : le projet ouvert et les boutons.
 // 4D tourne / encodeur 1 : choisir ; clic : LOAD (RC4b2g) ; 4D droite : entrer ; 4D gauche ou < : remonter ; Shift + < : les lieux.
+// SL2 : bouton 1 SETLIST (mw_maschine_setlist.cpp), bouton 2 FILES : cette page.
 // Shift + FILE : enregistrer. Memes gestes que le pilote (mk3_live.py). Licence : GPLv3.
 #include "maschine_draw.h"
+#include "maschine_text.h"
 #include <QStorageInfo>
 #include <filesystem>
 
 using namespace maschinedraw;
+using maschinetext::plain, maschinetext::shortText;
 
 namespace
 {
 constexpr int kRows = 9, kRecents = 5;
 
 QString sameName (const QString& path) { return QDir::cleanPath (path).normalized (QString::NormalizationForm_C); }
-
-// Les ecrans n'ont que l'alphabet simple : « Été » s'affiche « Ete »
-QString plain (const QString& text)
-{
-    QString out;
-    for (const QChar c : text.normalized (QString::NormalizationForm_D))
-        if (c.unicode() >= 32 && c.unicode() < 127)
-            out += c;
-        else if (c.category() != QChar::Mark_NonSpacing)
-            out += c == QChar (0x2019) ? QChar ('\'') : QChar ('?');
-    return out;
-}
-
-QString shortText (const QString& text, int n) { return text.size() <= n ? text : text.left (n - 2) + ".."; }
 
 bool isProject (const QString& folder) { return QFile::exists (folder + "/project.json"); }
 }
@@ -110,6 +99,11 @@ void MainWindow::fileRefresh (const QString& select)
 
 void MainWindow::fileMove (int n)
 {
+    if (titlesPage())                                   // SL2
+    {
+        titlesMove (n);
+        return;
+    }
     if (fileAsk.isEmpty() && ! fileItems.isEmpty() && n != 0)
         fileSel = std::clamp (fileSel + n, 0, (int) fileItems.size() - 1);
     refreshMaschine();
@@ -159,10 +153,9 @@ void MainWindow::filePressed()
     }
     fileAsk.clear();
     fileKnobAcc = 0;
-    if (! fileDir.isEmpty() && ! QFileInfo (fileDir).isDir())   // disque debranche depuis
-        fileDir.clear();
-    fileRefresh (project.file.isEmpty() ? QString() : QFileInfo (project.file).absolutePath());
+    filesPage = filesWanted || setlist.file.isEmpty();   // SL2 : une setlist est ouverte : sa page d'abord
     setMaschineMode (ModeFile);
+    titlesShow (filesPage);
 }
 
 bool MainWindow::fileSave()
@@ -202,16 +195,24 @@ bool MainWindow::fileModeButton (const QString& name)
     if (! fileAsk.isEmpty())                         // projet pas enregistre : 5 SAVE, 6 CANCEL, 8 DON'T SAVE
     {                                                // (6 = la place de LOAD : un double appui ne perd rien)
         const QString folder = fileAsk;
+        const auto go = [this, &folder] { titlesPage() ? titlesOpen (fileAskTitle, true) : fileLoad (folder); };   // SL2
         if (name == "screen_5")
         {
             if (fileSave())
-                fileLoad (folder);
+                go();
         }
         else if (name == "screen_6")
             fileAsk.clear();
         else if (name == "screen_8")
-            fileLoad (folder);
+            go();
     }
+    else if (name == "screen_1" || name == "screen_2")   // SL2
+    {
+        filesWanted = name == "screen_2";
+        titlesShow (filesWanted);
+    }
+    else if (titlesPage())
+        titlesButton (name);
     else if (name == "nav_up" || name == "nav_down")
         fileMove (name == "nav_down" ? 1 : -1);
     else if (name == "nav_click")                    // RC4b2g : clic = LOAD (la question, elle, ignore le clic)
@@ -263,7 +264,14 @@ void MainWindow::paintFileLights (fc::Mk3Lights& l) const
     l.setButton ("file", fc::Shade::Bright);
     l.setButton ("pattern", fc::Shade::Dim);
     l.setButton ("scene", fc::Shade::Dim);
-    l.setButton ("nav_prev", ask || fileDir.isEmpty() ? fc::Shade::Off : fc::Shade::Dim);
+    l.setButton ("screen_1", ask ? fc::Shade::Off : titlesPage() ? fc::Shade::Bright : fc::Shade::Dim);   // SL2
+    l.setButton ("screen_2", ask ? fc::Shade::Off : titlesPage() ? fc::Shade::Dim : fc::Shade::Bright);
+    if (titlesPage() && ! ask)
+    {
+        paintSetLights (l);
+        return;
+    }
+    l.setButton ("nav_prev", ask || titlesPage() || fileDir.isEmpty() ? fc::Shade::Off : fc::Shade::Dim);
     l.setButton ("screen_5", fc::Shade::Dim);
     l.setButton ("screen_6", fc::Shade::Dim);
     l.setButton ("screen_7", ask ? fc::Shade::Off : fc::Shade::Dim);
@@ -272,9 +280,18 @@ void MainWindow::paintFileLights (fc::Mk3Lights& l) const
 
 void MainWindow::paintFileLeft (fc::Canvas& c, const QColor& acc) const
 {
+    if (titlesPage())                                   // SL2
+    {
+        paintSetLeft (c, acc);
+        return;
+    }
     const int projects = (int) std::count_if (fileItems.begin(), fileItems.end(), [] (const FileItem& i) { return i.kind == FileProject; });
-    header (c, "FILE  " + shortText (plain (fileDir.isEmpty() ? QString ("Places") : fileDir == QDir::homePath() ? QString ("My folders") : QDir (fileDir).dirName()), 34),
-            QString ("%1 project%2").arg (projects).arg (projects == 1 ? "" : "s"), acc);
+    const QString place = plain (fileDir.isEmpty() ? QString ("Places") : fileDir == QDir::homePath() ? QString ("My folders") : QDir (fileDir).dirName());
+    const QString count = QString ("%1 project%2").arg (projects).arg (projects == 1 ? "" : "s");
+    if (fileAsk.isEmpty())                           // SL2 : un nom long passe avant le nombre de projets
+        bar (c, shortText (place, 28), place.size() <= 15 ? count : QString(), { "SETLIST", "FILES", "", "" }, 2, acc);
+    else
+        header (c, "FILE  " + shortText (place, 34), count, acc);
     if (! fileError.isEmpty())
         c.text (12, 40, fileError.toStdString(), fc::Rgb { 240, 100, 100 });
     else if (fileItems.isEmpty())
@@ -308,14 +325,19 @@ void MainWindow::paintFileRight (fc::Canvas& c, const QColor& acc) const
 {
     const FileItem item = fileItems.value (fileSel);
     const bool ask = ! fileAsk.isEmpty();
+    if (titlesPage() && ! ask)                          // SL2
+    {
+        paintSetRight (c, acc);
+        return;
+    }
     const QString run = transport->playing() ? "PLAYING" : "STOPPED";
     const QStringList keys = ask ? QStringList { "SAVE", "CANCEL", "", "DON'T SAVE" }
                                  : QStringList { "SAVE", item.kind == FileProject || item.path.isEmpty() ? "LOAD" : "OPEN", "CANCEL", "" };
     statusLine (c, bar (c, "OPEN PROJECT", run, keys, 0, acc), "OPEN PROJECT", run);   // RC5a1
     const QString name = plain (project.name);
     c.text (12, 58, shortText (name, 28).toStdString(), fc::kWhite, 2);
-    c.text (12, 94, project.file.isEmpty() ? "never saved" : projectModified ? "not saved" : "everything is saved",
-            project.file.isEmpty() || projectModified ? kAmber : fc::Rgb { 60, 230, 110 });
+    c.text (12, 94, project.file.isEmpty() ? "never saved" : ask || projectModified ? "not saved" : "everything is saved",
+            project.file.isEmpty() || ask || projectModified ? kAmber : fc::Rgb { 60, 230, 110 });
     if (! project.file.isEmpty())
     {
         QString where = QFileInfo (QFileInfo (project.file).absolutePath()).absolutePath();

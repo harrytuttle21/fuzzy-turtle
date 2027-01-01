@@ -1051,6 +1051,20 @@ private:
     QString fileDir, fileError, fileAsk;             // dossier montre (vide : les lieux), erreur, projet a ouvrir apres la question
     QList<FileItem> fileItems;
     int fileSel = 0, fileKnobAcc = 0;
+    // SL2 (1/01, mw_maschine_setlist.cpp) : deux pages au bouton FILE : SETLIST (bouton 1) et FILES (bouton 2)
+    bool filesPage = true, filesWanted = false;      // page montree ; derniere page choisie (sans setlist : toujours FILES)
+    int titlesSel = -1, fileAskTitle = -1;              // titre surligne (-1 : le titre ouvert) ; titre a ouvrir apres la question
+    QElapsedTimer titlesHold;                           // NEXT tenu, pendant la lecture
+    QTimer titlesHoldTimer;
+    bool titlesPage() const { return maschineMode == ModeFile && ! filesPage; }
+    void titlesShow (bool files);
+    void titlesMove (int n);
+    void titlesOpen (int i, bool asked = false);
+    void titlesButton (const QString& name);
+    void titlesRelease();                           // NEXT relache
+    void paintSetLeft (fuzzy::control::Canvas& c, const QColor& acc) const;
+    void paintSetRight (fuzzy::control::Canvas& c, const QColor& acc) const;
+    void paintSetLights (fuzzy::control::Mk3Lights& l) const;
     qint64 fileLoadedMs = 0;                         // RC4b2g : un double clic 4D n'ajoute pas de note au projet ouvert
     QList<FileItem> filePlaces() const;
     // RC6a : mode BROWSER de la Maschine (mw_maschine_browser.cpp), comme le pilote : samples et instruments
@@ -1271,11 +1285,12 @@ private:
     void buildSetlist();
     void showSetlist();
     void refreshSetlist (const LiveNotes::Now* live = nullptr);
+    std::vector<TitleList::Row> setlistRows (bool editing) const;   // SL2 : les lignes, pour la vue et pour la Maschine
     const Project::Summary& setlistSummary (const QString& file);
     void setlistSay (const QString& text, int ms = 4000);
     void setlistNext();
     void setlistPrevious();
-    bool setlistOpen (int i);
+    bool setlistOpen (int i, bool asked = false);   // asked : la question « enregistrer ? » a deja sa reponse (Maschine)
     void setlistPluginDone (int key, const QString& name, const QString& error);
     void setlistReady();
     bool setlistQuiet (const QString& text);

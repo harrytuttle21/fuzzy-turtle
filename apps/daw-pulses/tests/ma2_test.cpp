@@ -508,6 +508,7 @@ FT_TEST_MAIN ("ma2_test", {
     ft::wait (50);
     finished();
     ft::check (sq.songEnd().kind == End::Audio, "END est toujours la apres");
+    ft::wait (900);                                  // l'attente du moteur de l'export d'avant (4 s) est finie : sinon elle arrete celui-ci
     sq.setSongLoopRange (-1, -1);
     w->moveSongEnd ({});
     fake.clear();

@@ -114,6 +114,8 @@ void MainWindow::setlistSay (const QString& text, int ms)
     setlistRun.messageUntil = QDateTime::currentMSecsSinceEpoch() + ms;
     statusBar()->showMessage (text, ms);
     refreshSetlist();
+    if (titlesPage())                                   // SL2 : et il s'efface de l'ecran de la Maschine
+        QTimer::singleShot (ms + 50, this, [this] { if (titlesPage()) refreshMaschine(); });
 }
 
 const Project::Summary& MainWindow::setlistSummary (const QString& file)
@@ -137,15 +139,11 @@ void MainWindow::refreshSetlist (const LiveNotes::Now* live)
         run.fresh = true;
         run.dirty = true;
         setlist.at = setlist.indexOf (project.file);
+        titlesSel = -1;                                 // SL2
     }
-    if (setlistView->visibleRegion().isEmpty())
+    const bool seen = ! setlistView->visibleRegion().isEmpty(), onMaschine = titlesPage();
+    if (! seen && ! onMaschine)
         return;
-    LiveNotes::Now own;
-    if (! live)
-    {
-        own = liveNotesNow();
-        live = &own;
-    }
     const qint64 ms = QDateTime::currentMSecsSinceEpoch();
     const bool playing = transport->playing();
     // Le disque : seulement quand quelque chose a change, et toutes les 3 s a l'arret (jamais pendant la lecture)
@@ -192,27 +190,17 @@ void MainWindow::refreshSetlist (const LiveNotes::Now* live)
             run.rows.push_back (r);
         }
     }
-    std::vector<TitleList::Row> rows = run.rows;
-    for (int i = 0; i < (int) rows.size() && i < (int) setlist.titles.size(); ++i)
+    if (onMaschine && ! live)                        // SL2 : ses ecrans (pendant la lecture, chaque ligne les redessine deja)
+        refreshMaschine();
+    if (! seen)
+        return;
+    LiveNotes::Now own;
+    if (! live)
     {
-        auto& r = rows[(size_t) i];
-        const bool plain = r.trouble == TitleList::Trouble::None && ! r.changed;
-        if (i == setlist.at)
-        {
-            r.kind = TitleList::Kind::Current;
-            if (! setlistView->editing())
-                r.right = playing ? tr ("Playing") : run.opening ? tr ("Opening...") : run.fresh ? tr ("Ready") : tr ("Stopped");
-        }
-        else if (i == run.next)
-            r.kind = TitleList::Kind::Next;
-        else if (setlist.titles[(size_t) i].played)
-        {
-            r.kind = TitleList::Kind::Played;
-            if (plain)
-                r.right = tr ("Played");
-        }
+        own = liveNotesNow();
+        live = &own;
     }
-    setlistView->setRows (rows);
+    setlistView->setRows (setlistRows (setlistView->editing()));
 
     SetlistView::Now n;
     n.any = ! setlist.file.isEmpty();
@@ -263,6 +251,32 @@ void MainWindow::refreshSetlist (const LiveNotes::Now* live)
         setlistView->notes->setNow (*live);
 }
 
+std::vector<TitleList::Row> MainWindow::setlistRows (bool editing) const
+{
+    const auto& run = setlistRun;
+    std::vector<TitleList::Row> rows = run.rows;
+    for (int i = 0; i < (int) rows.size() && i < (int) setlist.titles.size(); ++i)
+    {
+        auto& r = rows[(size_t) i];
+        const bool plain = r.trouble == TitleList::Trouble::None && ! r.changed;
+        if (i == setlist.at)
+        {
+            r.kind = TitleList::Kind::Current;
+            if (! editing)
+                r.right = transport->playing() ? tr ("Playing") : run.opening ? tr ("Opening...") : run.fresh ? tr ("Ready") : tr ("Stopped");
+        }
+        else if (i == run.next)
+            r.kind = TitleList::Kind::Next;
+        else if (setlist.titles[(size_t) i].played)
+        {
+            r.kind = TitleList::Kind::Played;
+            if (plain)
+                r.right = tr ("Played");
+        }
+    }
+    return rows;
+}
+
 // ------------------------------------------------------------------------------ enchainer
 
 void MainWindow::setlistNext()
@@ -287,7 +301,7 @@ void MainWindow::setlistPrevious()
         setlistOpen (i);
 }
 
-bool MainWindow::setlistOpen (int i)
+bool MainWindow::setlistOpen (int i, bool asked)
 {
     if (setlistRun.busy || i < 0 || i >= (int) setlist.titles.size())
         return false;
@@ -318,7 +332,7 @@ bool MainWindow::setlistOpen (int i)
     QString kept;
     if (setlist.at < 0)
     {
-        if (! maybeSave())
+        if (! asked && ! maybeSave())
             return false;
     }
     else
@@ -327,6 +341,8 @@ bool MainWindow::setlistOpen (int i)
         case Kept::Nothing: break;
         case Kept::Yes: kept = tr ("Changes to %1 kept aside").arg (project.name); break;
         case Kept::Failed:                           // disque plein, cle retiree : on ne perd rien en silence
+            if (titlesPage())                           // SL2 : la question s'ouvre la-bas
+                setlistSay (tr ("Answer on the computer: save %1?").arg (project.name), 12000);
             if (! maybeSave())
                 return false;
             break;
@@ -359,6 +375,7 @@ bool MainWindow::setlistOpen (int i)
             t.played = false;
     setlist.at = i;
     setlist.place = i;
+    titlesSel = -1;                                     // SL2
     run.file = project.file;
     run.fresh = true;
     run.dirty = true;
