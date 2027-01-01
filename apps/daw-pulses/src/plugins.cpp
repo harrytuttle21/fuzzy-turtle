@@ -164,6 +164,15 @@ void setSyncOn (const QString& soundFile, bool on)
 
 void forgetName (const QString& soundFile) { names().remove (soundFile); }
 
+void pathsMoved (const std::function<QString (const QString&)>& moved)
+{
+    const auto old = std::exchange (names(), {});
+    for (auto it = old.cbegin(); it != old.cend(); ++it)
+        names().insert (moved (it.key()), it.value());
+    for (const QString& f : std::exchange (syncOffFiles(), {}))
+        syncOffFiles().insert (moved (f));
+}
+
 QString nameOf (const QString& soundFile)
 {
     auto& cache = names();

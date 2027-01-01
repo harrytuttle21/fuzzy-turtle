@@ -249,6 +249,15 @@ bool MainWindow::saveProject()
     browserUndoTrial();                              // RC6a : un essai du BROWSER n'est pas enregistre
     if (project.file.isEmpty())
         return saveProjectAs();
+    if (followFolder() == Followed::Gone)            // NOM1a : ne plus recreer un dossier sans ses samples
+    {
+        QMessageBox box (QMessageBox::Warning, tr ("Save Project"),
+                         tr ("The folder of %1 is not there any more:\n%2\n\nIt was moved or deleted, or its disk is unplugged. Plug the disk in and save again, or save the project somewhere else.")
+                             .arg (project.name, QDir::toNativeSeparators (QFileInfo (project.file).absolutePath())), QMessageBox::Cancel, this);
+        QAbstractButton* other = box.addButton (tr ("Save As..."), QMessageBox::AcceptRole);
+        box.exec();
+        return box.clickedButton() == other && saveProjectAs();
+    }
     savePluginStates (QFileInfo (project.file).absolutePath());   // reglages des plugins (avant le projet)
     project.fromApp (sequencer, state, bpmBox->value());
     QString error;
@@ -762,6 +771,8 @@ void MainWindow::rememberRecent (const QString& file)
 {
     if (file.isEmpty())
         return;
+    if (file == project.file)
+        noteFolder();                                // NOM1a
     QSettings s;
     s.setValue ("lastProject", file);
     QStringList list = s.value ("recentProjects").toStringList();

@@ -1268,6 +1268,18 @@ private:
     // NOM1 (31/12, mw_rename.cpp) : un titre change de nom : son dossier, les setlists, les recents, et les projets qui utilisent ses fichiers
     void renameTitleDialog (const QString& folder);
     bool renameTitle (const QString& folder, const QString& wanted);
+    QStringList projectsUsing (const QString& folder) const;   // project.json (et stage) des autres projets qui lisent ses fichiers
+    static QStringList titlesOf (const QStringList& jsons);
+    QStringList titleMoved (const QString& from, const QString& to, const QStringList& users);   // setlists, recents, voisins ; erreurs
+    // NOM1a (1/1/2027, choix 1a) : dossier du projet ouvert renomme dans le Finder : reconnu par son numero sur le disque
+    struct FolderSeen { QString path; quint64 disk = 0, number = 0; qint64 size = -1, time = -1; } folderSeen;
+    static FolderSeen lookAtFolder (const QString& folder);
+    void noteFolder() { folderSeen = project.file.isEmpty() ? FolderSeen {} : lookAtFolder (QFileInfo (project.file).absolutePath()); }
+    enum class Followed { Same, Moved, Gone };
+    Followed followFolder();                         // Gone : plus la, et pas retrouve
+    void followFolderSoon();                         // retour dans l'appli, ou Stop : si rien ne joue et qu'aucune fenetre n'attend
+    void movePaths (const QString& from, const QString& to);   // tout ce que l'appli retient ; rien n'est recharge en lecture
+    bool padsToReload = false;                       // au Stop : les samples, relus a leur nouvelle place
     static bool pluginAbsent (const plugins::Info& p, const QList<plugins::Info>& known);   // pas sur cet ordinateur
     class LiveNotes* liveKeysFor = nullptr;          // SL1 : Live Notes, ou les notes de la vue Setlist
     bool liveKeys = false;                           // vue ouverte, ou dernier clic dans cette vue : les fleches font defiler

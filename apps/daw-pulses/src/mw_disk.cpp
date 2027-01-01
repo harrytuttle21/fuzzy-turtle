@@ -18,7 +18,7 @@ void MainWindow::connectDisk()
     {
         if (! on && diskWaits)
             applyDiskStream();
-        if (! on && ! clipsToReload.isEmpty())       // SWS1 : les copies faites pendant la lecture
+        if (! on && (padsToReload || ! clipsToReload.isEmpty()))       // SWS1 : les copies faites pendant la lecture
             reloadCopies();
         if (on && clipAlone >= 0)                    // ED3 : Play pendant l'ecoute d'un bloc
             playClipAlone (clipAlone, -1, {});

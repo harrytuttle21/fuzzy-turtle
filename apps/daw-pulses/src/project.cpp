@@ -1343,6 +1343,30 @@ QJsonObject readObject (const QString& path)
 }
 }
 
+QString Project::movedPath (const QString& path, const QString& from, const QString& to)
+{
+    const QString start = QDir::cleanPath (from) + "/", clean = QDir::cleanPath (path);
+    return clean.startsWith (start, Qt::CaseInsensitive) ? QDir::cleanPath (to) + "/" + clean.mid (start.size()) : path;
+}
+
+void Project::folderMoved (const QString& folder)
+{
+    const QString from = QFileInfo (file).absolutePath();
+    if (QFileInfo (folder).suffix().compare ("fuzzy", Qt::CaseInsensitive) == 0)   // comme a l'ouverture : le nom du dossier
+        name = cleanName (QFileInfo (folder).completeBaseName());
+    const auto moved = [&] (QJsonObject o)
+    {
+        o = mapPaths (o, [&] (const QString& p) { return movedPath (p, from, folder); }).toObject();
+        o["name"] = name;
+        return o;
+    };
+    const QJsonObject now = moved (data);
+    data = saved = moved (saved);                    // la reference « enregistre » suit : renommer n'est pas modifier
+    savedText = text();
+    data = now;
+    file = QDir::cleanPath (folder) + "/project.json";
+}
+
 int Project::filesFrom (const QString& path, const QString& folder)
 {
     // D'abord une recherche rapide : la plupart des projets n'ont aucun fichier d'un autre
@@ -1357,12 +1381,7 @@ int Project::filesFrom (const QString& path, const QString& folder)
 
 bool Project::repoint (const QString& path, const QString& folder, const QString& to, QString& error)
 {
-    const QString start = QDir::cleanPath (folder) + "/";
-    const QJsonObject now = mapPaths (readObject (path), [&] (const QString& p)
-    {
-        const QString clean = QDir::cleanPath (p);
-        return clean.startsWith (start, Qt::CaseInsensitive) ? QDir::cleanPath (to) + "/" + clean.mid (start.size()) : p;
-    }).toObject();
+    const QJsonObject now = mapPaths (readObject (path), [&] (const QString& p) { return movedPath (p, folder, to); }).toObject();
     QSaveFile out (path);
     if (now.isEmpty() || ! out.open (QIODevice::WriteOnly) || out.write (QJsonDocument (now).toJson (QJsonDocument::Indented)) < 0 || ! out.commit())
     {

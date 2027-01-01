@@ -238,6 +238,14 @@ void MainWindow::useCopies (const SampleCopies& copies, bool back)
 
 void MainWindow::reloadCopies()                      // au Stop
 {
+    if (std::exchange (padsToReload, false))         // NOM1a : dossier renomme dans le Finder
+    {
+        const QString folder = QFileInfo (project.file).absolutePath();
+        for (size_t i = 0; i < state.samples.size(); ++i)
+            if (! plugins::isPluginSound (state.samples[i]) && Project::movedPath (state.samples[i], folder, "/") != state.samples[i])
+                sentSamples[i] = "?";
+        syncSamples();
+    }
     for (const int slot : std::exchange (clipsToReload, {}))
         sentClips[(size_t) slot].clear();
     syncClips();

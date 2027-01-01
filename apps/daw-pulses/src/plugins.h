@@ -5,6 +5,8 @@
 
 #include <QList>
 #include <QString>
+
+#include <functional>
 #include <QSysInfo>
 
 namespace plugins
@@ -33,7 +35,8 @@ QString keyOf (const QString& soundFile);         // identifiant du plugin d'un 
 QStringList scanCrashed();                        // fichiers qui ont plante pendant la recherche
 // --- RC4b3 : plugins qui ne s'ouvrent pas
 bool forgetCrash (const QString& id);              // « Try Again » : enleve un plugin de la liste noire
-void forgetName (const QString& soundFile);        // le fichier a change : nameOf le relira
+void forgetName (const QString& soundFile);
+void pathsMoved (const std::function<QString (const QString&)>& moved);   // NOM1a : noms connus et reglage Sync        // le fichier a change : nameOf le relira
 // P2 (23/12), bouton Sync : ce plugin suit le tempo et la lecture du morceau (par defaut). Garde par fichier de reglages,
 // donc il suit le plugin partout (deplacer, annuler) ; enregistre dans le projet (cle « sync » : false)
 bool syncOn (const QString& soundFile);

@@ -285,6 +285,8 @@ void MainWindow::buildLayout()
     buildLiveFx();                                   // PF1
     buildLiveNotes();                                // N1 : apres Songs (bandeau) et le bouton Play
     buildSetlist();                                  // SL1
+    connect (qApp, &QGuiApplication::applicationStateChanged, this, [this] (Qt::ApplicationState s) { if (s == Qt::ApplicationActive) followFolderSoon(); });   // NOM1a
+    connect (transport, &Transport::playingChanged, this, [this] (bool on) { if (! on) followFolderSoon(); });
     padsDock = makeDock (tr ("Pads"), "padsDock", padsPanel);
     addDockWidget (Qt::BottomDockWidgetArea, groupsDock);
     addDockWidget (Qt::BottomDockWidgetArea, keysTabDock);

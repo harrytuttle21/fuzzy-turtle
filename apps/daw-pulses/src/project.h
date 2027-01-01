@@ -25,6 +25,9 @@ public:
     bool load (const QString& path, QString& error);  // lit le fichier (sans toucher a l'app)
     bool save (const QString& projectsDir, QString& error);   // ecrit NOM.fuzzy/project.json (+ .bak)
     bool saveIn (const QString& folder, QString& error);      // NOM1 : dans ce dossier, quel que soit son nom
+    // NOM1a : le dossier de ce projet ouvert s'appelle maintenant `folder` ; rien n'est ecrit, ce qui n'est pas enregistre le reste
+    void folderMoved (const QString& folder);
+    static QString movedPath (const QString& path, const QString& from, const QString& to);   // inchange s'il n'est pas dans `from`
     // NOM1 : fichiers de `folder` utilises par le projet `path` (chemins complets) ; repoint : les memes, dans `to`
     static int filesFrom (const QString& path, const QString& folder);
     static bool repoint (const QString& path, const QString& folder, const QString& to, QString& error);

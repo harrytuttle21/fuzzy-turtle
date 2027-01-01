@@ -291,6 +291,7 @@ bool MainWindow::setlistOpen (int i)
 {
     if (setlistRun.busy || i < 0 || i >= (int) setlist.titles.size())
         return false;
+    followFolder();                                  // NOM1a : le titre qu'on quitte, renomme dans le Finder
     const Setlist::Title title = setlist.titles[(size_t) i];
     if (! title.found())
     {
@@ -421,6 +422,8 @@ void MainWindow::setlistReady()
 MainWindow::Kept MainWindow::setlistKeepChanges()
 {
     using session::State;
+    if (! QFileInfo::exists (QFileInfo (project.file).absolutePath()))   // NOM1a : dossier parti : la question, si quelque chose a change
+        return project.changedOnStage (sequencer, state, bpmBox->value()) ? Kept::Failed : Kept::Nothing;
     browserUndoTrial();                              // comme un enregistrement : un essai du BROWSER n'est pas garde
     const QString folder = QFileInfo (project.file).absolutePath(), fresh = folder + "/stage-new", stage = Setlist::stageDir (folder);
     QHash<QString, QString> files;                   // fichier du plugin -> « plugins/A-05.fzplugin »
