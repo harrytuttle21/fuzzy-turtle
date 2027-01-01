@@ -4,6 +4,8 @@
 
 #include <QWidget>
 
+#include <set>
+
 class QLabel;
 class QPushButton;
 class QSlider;
@@ -16,13 +18,13 @@ class TrackHead : public QWidget
     Q_OBJECT
 public:
     explicit TrackHead (QWidget* parent);
-    void show_ (const edit::Track&, bool active, bool one, bool armed, bool open);            // open : ses effets sont montres ; one : la seule piste
+    void show_ (const edit::Track&, bool active, bool one, bool armed, bool open, bool picked = false);            // open : ses effets sont montres ; one : la seule piste
     QPushButton *arm = nullptr, *mute = nullptr, *solo = nullptr, *fx = nullptr;
     QSlider *volume = nullptr, *pan = nullptr;
     QString name;
 
 signals:
-    void chosen();
+    void chosen (Qt::KeyboardModifiers);              // Cmd ou Shift : plusieurs pistes (AE5b)
     void rename();
     void menu (QPoint);
     void armed (bool);
@@ -47,7 +49,7 @@ protected:
 private:
     void changed (QSlider*);
     int shade = 0;                                    // le numero de sa couleur
-    bool active = false, edge = false, pulling = false;
+    bool active = false, picked = false, edge = false, pulling = false;
     std::vector<QWidget*> below;                      // volume et pan : caches quand la piste est trop basse
     void setEdge (bool);
 };
@@ -58,7 +60,7 @@ class TrackHeads : public QWidget
     Q_OBJECT
 public:
     TrackHeads (WaveView&, QWidget* top, QWidget* parent = nullptr);   // top : « + Track » et « All Tracks », a hauteur de la regle
-    void setSong (const edit::Song&, int active, int armed, bool open);                // armed : le numero (id) de la piste armee, 0 = aucune
+    void setSong (const edit::Song&, int active, int armed, bool open, const std::set<int>& picked = {});                // armed : le numero (id) de la piste armee, 0 = aucune
     std::vector<TrackHead*> heads;
 
 signals:

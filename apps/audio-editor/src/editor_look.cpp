@@ -114,23 +114,20 @@ void EditorWindow::buildActions()
         if (! wave->hasSelection()) return;
         const Frames a = wave->selectionStart(), b = wave->selectionEnd();
         edit::Song s = song();
-        edit::remove (s, (size_t) active, everywhere(), a, b);
+        for (size_t i : targets()) edit::remove (s, i, everywhere(), a, b);
         commit (name_, std::move (s), 0, 0, a);
     };
     const auto keep = [this]
     {
         if (! wave->hasSelection()) return;
-        clipboard = edit::copy (song(), (size_t) active, everywhere(), wave->selectionStart(), wave->selectionEnd());
+        clipboard.clear();
+        for (size_t i : targets()) for (edit::Copied& c : edit::copy (song(), i, everywhere(), wave->selectionStart(), wave->selectionEnd())) clipboard.push_back (std::move (c));
         clipboardRate = song().rate();
         refresh();
     };
-    act.open = make (tr ("Open…"), QKeySequence::Open, tr ("Open a sound or a project"), [this]
+    act.open = make (tr ("Open…"), QKeySequence::Open, tr ("Open sounds or a project"), [this]
     {
-        const QString last = QSettings().value ("openFolder").toString();
-        const QString f = QFileDialog::getOpenFileName (this, tr ("Open a sound, or the project.json of a .fuzzy folder"), last, tr ("Sounds and projects (project.json *.wav *.aif *.aiff *.mp3 *.flac *.ogg *.m4a *.aac *.caf);;All files (*)"));
-        if (f.isEmpty()) return;
-        QSettings().setValue ("openFolder", QFileInfo (projectfile::folderOf (f)).absolutePath());
-        openFile (f);
+        openFiles (askSounds (tr ("Open sounds (several: one track each), or the project.json of a .fuzzy folder"), true));
     });
     act.exportIt = make (tr ("Export…"), QKeySequence ("Ctrl+E"), tr ("Write a new sound file"), [this] { exportSound(); });
     act.save = make (tr ("Save"), QKeySequence::Save, tr ("Save the project: the edits, not the sound itself"), [this] { saveProject(); });
@@ -150,7 +147,7 @@ void EditorWindow::buildActions()
         edit::Song s = song();
         const bool stays = s.mixing && ! everywhere();
         const Frames a = wave->selectionStart();
-        edit::trim (s, (size_t) active, everywhere(), a, wave->selectionEnd());
+        for (size_t i : targets()) edit::trim (s, i, everywhere(), a, wave->selectionEnd());
         commit (tr ("Trim"), std::move (s), 0, 0, stays ? a : 0);
         if (! stays) wave->showAll();
     });
@@ -159,7 +156,9 @@ void EditorWindow::buildActions()
         closePanel();
         const Frames at = on ? player.position() : wave->cursorAt();
         edit::Song s = song();
-        if (! edit::split (s, (size_t) active, everywhere(), at)) return say (tr ("Nothing to split here: place the cursor inside the sound"));
+        bool cut = false;
+        for (size_t i : targets()) cut |= edit::split (s, i, everywhere(), at);
+        if (! cut) return say (tr ("Nothing to split here: place the cursor inside the sound"));
         commit (tr ("Split"), std::move (s), wave->selectionStart(), wave->selectionEnd(), at);
     });
     act.duplicate = make (tr ("Duplicate"), QKeySequence ("Ctrl+D"), tr ("Repeat the selection just after itself"), [this]
@@ -168,7 +167,7 @@ void EditorWindow::buildActions()
         if (! wave->hasSelection()) return;
         const Frames a = wave->selectionStart(), b = wave->selectionEnd();
         edit::Song s = song();
-        edit::duplicate (s, (size_t) active, everywhere(), a, b);
+        for (size_t i : targets()) edit::duplicate (s, i, everywhere(), a, b);
         commit (tr ("Duplicate"), std::move (s), b, b + (b - a), b);
     });
     act.silence = make (tr ("Silence"), QKeySequence(), tr ("Mute the selection, same length"), [this]
@@ -177,15 +176,14 @@ void EditorWindow::buildActions()
         if (! wave->hasSelection()) return;
         const Frames a = wave->selectionStart(), b = wave->selectionEnd();
         edit::Song s = song();
-        edit::silence (s, (size_t) active, everywhere(), a, b);
+        for (size_t i : targets()) edit::silence (s, i, everywhere(), a, b);
         commit (tr ("Silence"), std::move (s), a, b, a);
     });
     act.reverse = make (tr ("Reverse"), QKeySequence ("Ctrl+R"), tr ("Play the selection backwards (or the whole sound)"), [this]
     {
         closePanel();
-        const auto [a, b] = range();
         edit::Song s = song();
-        edit::reverse (s, (size_t) active, everywhere(), a, b);
+        for (size_t i : targets()) if (const auto [a, b] = rangeOf (i); b > a) edit::reverse (s, i, everywhere(), a, b);
         commit (tr ("Reverse"), std::move (s), wave->selectionStart(), wave->selectionEnd(), wave->cursorAt());
     });
     act.fadeIn = make (tr ("Fade In"), QKeySequence(), tr ("Start softly"), [this] { openPanel (fadeIn); });
@@ -194,11 +192,11 @@ void EditorWindow::buildActions()
     act.volume = make (tr ("Volume"), QKeySequence(), tr ("Louder, softer, left or right"), [this] { openPanel (volume); });
     for (auto* a : { act.fadeIn, act.fadeOut, act.volume, act.normalize }) a->setCheckable (true);
     // Mono, stereo : toujours tout le son
-    act.mono = make (tr ("Mix to Mono"), QKeySequence(), {}, [this] { change (tr ("Mix to Mono"), [] (edit::Sound& s) { edit::toMono (s, edit::kMono); }); });
-    act.left = make (tr ("Keep Left Only"), QKeySequence(), {}, [this] { change (tr ("Keep Left Only"), [] (edit::Sound& s) { edit::toMono (s, edit::kLeft); }); });
-    act.right = make (tr ("Keep Right Only"), QKeySequence(), {}, [this] { change (tr ("Keep Right Only"), [] (edit::Sound& s) { edit::toMono (s, edit::kRight); }); });
-    act.swap = make (tr ("Swap Left and Right"), QKeySequence(), {}, [this] { change (tr ("Swap Left and Right"), [] (edit::Sound& s) { edit::mixAll (s.pieces, edit::kSwap); }); });
-    act.stereo = make (tr ("Mono to Stereo"), QKeySequence(), {}, [this] { change (tr ("Mono to Stereo"), [] (edit::Sound& s) { edit::toStereo (s); }); });
+    act.mono = make (tr ("Mix to Mono"), QKeySequence(), {}, [this] { changeEach (tr ("Mix to Mono"), [] (edit::Sound& s) { edit::toMono (s, edit::kMono); }); });
+    act.left = make (tr ("Keep Left Only"), QKeySequence(), {}, [this] { changeEach (tr ("Keep Left Only"), [] (edit::Sound& s) { edit::toMono (s, edit::kLeft); }); });
+    act.right = make (tr ("Keep Right Only"), QKeySequence(), {}, [this] { changeEach (tr ("Keep Right Only"), [] (edit::Sound& s) { edit::toMono (s, edit::kRight); }); });
+    act.swap = make (tr ("Swap Left and Right"), QKeySequence(), {}, [this] { changeEach (tr ("Swap Left and Right"), [] (edit::Sound& s) { edit::mixAll (s.pieces, edit::kSwap); }); });
+    act.stereo = make (tr ("Mono to Stereo"), QKeySequence(), {}, [this] { changeEach (tr ("Mono to Stereo"), [] (edit::Sound& s) { edit::toStereo (s); }); });
     auto* sides = new QMenu (tr ("Channels"), this);
     sides->addSection (tr ("Whole sound"));
     sides->addActions ({ act.mono, act.left, act.right, act.swap, act.stereo });
@@ -227,6 +225,7 @@ void EditorWindow::buildActions()
     act.none = make (tr ("Select Nothing"), QKeySequence (Qt::Key_Escape), {}, [this]
     {
         if (shown != none) return closePanel();
+        if (! wave->hasSelection() && ! picked.empty()) { picked.clear(); showSound(); }                      // puis les pistes choisies
         wave->select (0, 0);
         selectionChanged();
     });
@@ -255,9 +254,10 @@ void EditorWindow::buildActions()
     act.addTrack = make (tr ("+ Track"), QKeySequence ("Ctrl+Shift+T"), tr ("Add an empty track"), [this] { addTrack(); });
     act.importTrack = make (tr ("Add a Sound as a Track…"), QKeySequence(), {}, [this]
     {
-        const QStringList f = QFileDialog::getOpenFileNames (this, tr ("Sounds to add, each on its own track"), QSettings().value ("openFolder").toString(), tr ("Sounds (*.wav *.aif *.aiff *.mp3 *.flac *.ogg *.m4a *.aac *.caf);;All files (*)"));
+        const QStringList f = askSounds (tr ("Sounds to add, each on its own track"), false);
         f.size() == 1 ? insertFiles (f, 0, edit::kTracks) : insertTracks (f, 0);
     });
+    act.copyFx = make (tr ("Copy Effects to Selected Tracks"), QKeySequence(), tr ("The effects of this track, on the other selected ones, in place of theirs. To select several: Cmd + click or Shift + click their names"), [this] { copyEffects(); });
     act.removeTrack = make (tr ("Delete Track"), QKeySequence(), {}, [this] { removeTrack(); });
     act.renameTrack = make (tr ("Rename Track…"), QKeySequence(), {}, [this] { renameTrack(); });
     act.copyTrack = make (tr ("Duplicate Track"), QKeySequence(), {}, [this] { copyTrack(); });
@@ -300,6 +300,8 @@ void EditorWindow::buildActions()
     m->addActions ({ act.addTrack, act.importTrack });
     m->addSeparator();
     m->addActions ({ act.renameTrack, act.copyTrack, act.trackUp, act.trackDown, act.removeTrack });
+    m->addSeparator();
+    m->addAction (act.copyFx);
     m->addSeparator();
     m->addAction (act.allTracks);
     m = menuBar()->addMenu (tr ("Play"));
@@ -533,6 +535,9 @@ QWidget* EditorWindow::buildStrip()
     f->addWidget (label (tr ("Curve"), T::soft));
     f->addWidget (segments ({ tr ("Smooth"), tr ("Linear"), tr ("S-curve") }, curves, fadeBox));
     for (auto* b : curves->buttons()) b->setFocusPolicy (Qt::NoFocus);
+    fadeWhere = label ({}, T::soft);
+    f->addSpacing (12);
+    f->addWidget (fadeWhere);
     normalBox = new QWidget;
     auto* n = new QHBoxLayout (normalBox);
     n->setContentsMargins (0, 0, 0, 0);
@@ -921,6 +926,7 @@ QWidget* EditorWindow::buildSound()
     connect (wave, &WaveView::renameMarker, this, &EditorWindow::renameMarker);
     connect (wave, &WaveView::partMenu, this, &EditorWindow::partMenu);
     connect (wave, &WaveView::markerMenu, this, &EditorWindow::markerMenu);
+    connect (wave, &WaveView::emptyMenu, this, &EditorWindow::emptyMenu);
     return w;
 }
 QWidget* EditorWindow::buildStatus()
@@ -996,7 +1002,11 @@ void EditorWindow::refresh()
     act.importTrack->setEnabled (act.addTrack->isEnabled());
     for (auto* a : { act.renameTrack, act.allTracks }) a->setEnabled (open && mixing);
     act.copyTrack->setEnabled (open && mixing && act.addTrack->isEnabled());
-    act.removeTrack->setEnabled (open && mixing && song().tracks.size() > 1);
+    const bool many = several();
+    const auto these = hasSound() ? targets() : std::vector<size_t>();
+    act.removeTrack->setEnabled (open && mixing && song().tracks.size() > these.size());
+    act.removeTrack->setText (many ? tr ("Delete %1 Tracks").arg (these.size()) : tr ("Delete Track"));
+    act.copyFx->setEnabled (open && many && ! song().tracks[(size_t) active].fx.empty());
     act.trackUp->setEnabled (open && mixing && active > 0);
     act.trackDown->setEnabled (open && mixing && active + 1 < (int) song().tracks.size());
     act.play->setEnabled (any);
@@ -1011,9 +1021,10 @@ void EditorWindow::refresh()
     act.fadeOut->setChecked (shown == fadeOut);
     act.normalize->setChecked (shown == normalize);
     act.volume->setChecked (shown == volume);
-    const bool two = any && ! every && sound().channels > 1;     // ce qui ne sert a rien est grise
+    bool two = false, mono_ = false;
+    if (any && ! every) for (size_t i : these) (song().tracks[i].sound.channels > 1 ? two : mono_) = true;     // ce qui ne sert a rien est grise
     for (auto* a : { act.mono, act.left, act.right, act.swap }) a->setEnabled (two);
-    act.stereo->setEnabled (any && ! every && ! two);
+    act.stereo->setEnabled (mono_);
     if (shown == none) act.apply->setEnabled (false);
     if (act.play->property ("on").toBool() != (on || live)) { act.play->setProperty ("on", on || live); emit act.play->changed(); }
     act.fx->setEnabled (open);
@@ -1044,6 +1055,7 @@ void EditorWindow::refresh()
     const auto bold = [&] (Frames at) { return QString ("<b style='color:%1'>%2</b>").arg (T::css (T::text), clockText (at, s.rate)); };
     QString chosenName = tr ("Selection");
     if (every) chosenName = tr ("All Tracks");
+    else if (many) chosenName = tr ("%1 tracks").arg (these.size());
     else if (const auto all = edit::parts (s); all.size() > 1)
         for (size_t i = 0; i < all.size(); ++i)
             if (all[i].a == wave->selectionStart() && all[i].b == wave->selectionEnd()) chosenName = fontMetrics().elidedText (mixing && all[i].name.empty() ? QString::fromStdString (whole.tracks[(size_t) active].name) : partName (all[i], i), Qt::ElideRight, 220);
@@ -1053,6 +1065,8 @@ void EditorWindow::refresh()
                                     .arg (bold (wave->selectionStart()), bold (wave->selectionEnd()), bold (wave->selectionEnd() - wave->selectionStart())));
     else
         selectionText->setText (song().length() == 0 ? (mixing ? tr ("Record (R), or drop a sound on a track") : tr ("Nothing left: Undo brings the sound back"))
+                                : many ? (shown == none ? tr ("%1 tracks selected: the tools act on each of them. Esc: only one.") : shown == fadeIn ? tr ("No selection: at the start of each of the %1 tracks") : shown == fadeOut ? tr ("No selection: at the end of each of the %1 tracks") : tr ("No selection: applies to the whole of the %1 tracks")).arg (these.size())
+                                : shown == none && mixing && ! every && song().tracks[(size_t) active].sound.length() == 0 ? tr ("“%1” is empty: drop a sound, or right-click to open one").arg (QString::fromStdString (song().tracks[(size_t) active].name))
                                 : shown != none ? (mixing && ! every ? tr ("No selection: applies to the whole track “%1”").arg (QString::fromStdString (whole.tracks[(size_t) active].name)) : tr ("No selection: applies to the whole sound"))
                                 : mixing ? (wave->mode() == WaveView::move ? tr ("The tools act on “%1”. Drag a sound to move it, Shift + drag to select a part.") : tr ("The tools act on “%1”. Drag to select a part, V to move sounds.")).arg (fontMetrics().elidedText (QString::fromStdString (whole.tracks[(size_t) active].name), Qt::ElideRight, 200)) : wave->mode() == WaveView::move ? tr ("Shift + drag, or Select Mode (A): select a part") : tr ("Drag on the sound to select a part"));
 }

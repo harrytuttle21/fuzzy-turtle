@@ -45,7 +45,11 @@ public:
     const edit::Sound& sound() const { return song().tracks[(size_t) active].sound; }                  // celui de la piste choisie
     // AE4b1 : les pistes
     int track() const { return active; }
-    void chooseTrack (int);
+    void chooseTrack (int);                           // elle est parmi celles choisies ensemble : elles le restent ; sinon, elle seule
+    void pickTrack (int, Qt::KeyboardModifiers);      // AE5b : un clic sur un nom ; Cmd : ajoute ou retire ; Shift : jusque-la
+    bool several() const { return hasSound() && song().mixing && ! everywhere() && picked.size() > 1; }
+    std::vector<size_t> targets() const;              // les pistes sur lesquelles agit un outil
+    void copyEffects();                               // ceux de la piste choisie, sur les autres choisies ; 6a : ils remplacent les leurs
     void addTrack();
     void removeTrack();
     void renameTrack();
@@ -72,7 +76,9 @@ public:
     void saveProjectAs (std::function<void()> then = {});
     void addMarker();
     void insertFiles (const QStringList&, edit::Frames at, int track = -1);              // AE2b : chacun devient une partie a son nom
-    void insertTracks (QStringList files, edit::Frames at);              // AE4f : chacun sa piste, neuve ; ouvre un montage si rien n'est ouvert
+    void openFiles (const QStringList&);              // AE5b : Open avec plusieurs fichiers
+    void openHere (int lane, edit::Frames at);        // choisir un son, et le poser la
+    void insertTracks (QStringList files, edit::Frames at, int onto = -1, bool fresh = false);              // AE4f : chacun sa piste, neuve ; ouvre un montage si rien n'est ouvert
     void paste();
 
     enum Panel { none, fadeIn, fadeOut, normalize, volume };
@@ -103,6 +109,7 @@ public:
     std::function<int (const QString& title, const QString& text, const QStringList& buttons)> ask;
     std::function<bool (ExportDialog&)> runExport;
     std::function<QString (const QString& title, const QString& now)> askName;          // nul : annule
+    std::function<QStringList (const QString& title, bool projects)> askSounds;             // ouvrir, un ou plusieurs
     std::function<QString (const QString& proposed)> askProject;       // ou enregistrer
     std::function<QString (const QString& lost)> askSound;              // retrouver un son
 
@@ -110,7 +117,7 @@ public:
     {
         QAction *open, *save, *saveAs, *marker, *exportIt, *undo, *redo, *cut, *copy, *paste, *del, *trim, *split, *duplicate, *silence, *reverse, *fadeIn, *fadeOut, *normalize, *volume, *channels, *mono, *left, *right, *swap, *stereo,
                 *play, *record, *monitor, *start, *loop, *all, *none, *zoomIn, *zoomOut, *zoomSelection, *showAll, *apply, *move, *range, *shortTracks, *tallTracks,
-                *addTrack, *importTrack, *removeTrack, *renameTrack, *copyTrack, *trackUp, *trackDown, *allTracks, *fx, *click;
+                *addTrack, *importTrack, *removeTrack, *renameTrack, *copyTrack, *trackUp, *trackDown, *allTracks, *fx, *click, *copyFx;
     } act {};
     WaveView* wave = nullptr;
     OverviewBar* overview = nullptr;
@@ -131,7 +138,7 @@ public:
     QSlider* pan = nullptr;
     QButtonGroup* ways = nullptr;                     // Normalize : 0 Peak, 1 Loudness
     QButtonGroup* curves = nullptr;
-    QLabel *title = nullptr, *details = nullptr, *clock = nullptr, *stripName = nullptr, *measureText = nullptr, *panText = nullptr, *afterText = nullptr, *selectionText = nullptr, *status = nullptr, *load = nullptr;
+    QLabel *title = nullptr, *details = nullptr, *clock = nullptr, *stripName = nullptr, *measureText = nullptr, *fadeWhere = nullptr, *panText = nullptr, *afterText = nullptr, *selectionText = nullptr, *status = nullptr, *load = nullptr;
     QPushButton *listen = nullptr, *applyButton = nullptr, *outputButton = nullptr, *newTrack = nullptr;
     QProgressBar* bar = nullptr;
     audio::Player player;
@@ -192,7 +199,12 @@ private:
     bool measures() const { return shown == normalize || shown == volume; }
     void pasteNow();
     struct Loaded;
-    void loadSounds (const QStringList& files, int room, std::function<void (const Loaded&)> done);
+    void loadSounds (const QStringList& files, int room, std::function<void (const Loaded&)> done, bool fresh = false);
+    std::set<int> picked;                             // par numero (id) ; vide, ou deux au moins
+    int pickAnchor = 0;
+    std::pair<edit::Frames, edit::Frames> rangeOf (size_t track) const;
+    void changeEach (const QString& label, const std::function<void (edit::Sound&)>&);                // chaque piste choisie
+    void emptyMenu (int lane, edit::Frames at, QPoint where);
     void sayLoaded (const Loaded&);
     void tick();
     void tickTake();
@@ -231,8 +243,10 @@ private:
 
     Panel shown = none;
     edit::Song preview;
+    QString stripTitle;
     bool known = false;                               // la zone est mesuree
-    audio::Level level;
+    audio::Level level;                               // de la piste choisie
+    std::map<size_t, audio::Level> levels;            // de chaque piste visee
 
     bool on = false;                                  // la lecture tourne
     edit::Frames startedAt = 0, playEnd = 0;

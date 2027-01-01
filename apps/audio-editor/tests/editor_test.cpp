@@ -30,6 +30,9 @@
 #include <QStackedWidget>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#include <QMenu>
+#include <QTimer>
+#include <set>
 #include <QTest>
 
 #include <cstdio>
@@ -1967,6 +1970,238 @@ int main (int argc, char** argv)
         check (v.wave->commonHeight() == 90 && v.wave->mode() == WaveView::move, "hauteur et mode retenus a l'ouverture suivante");
         QSettings().remove ("trackHeight");
         QSettings().setValue ("mouseMode", "select");
+    }
+    section ("Plusieurs pistes choisies, Open (AE5b)");
+    {
+        QSettings().remove ("mouseMode");
+        const auto tone = [&] (const char* n, Frames frames, float loud = 0.4f) { return writeWav (tmp.path() + "/Group/" + n + ".wav", frames, 1, 48000, [loud] (Frames i, int) { return loud * std::sin (0.02f * (float) i); }); };
+        const QString a = tone ("1 Voice", 96000), b = tone ("2 Guest", 144000, 0.2f), c = tone ("3 Music", 192000, 0.1f), d = tone ("4 Noise", 48000);
+        const auto names = [] (const EditorWindow& x) { QStringList l; for (const auto& t : x.song().tracks) l << QString::fromStdString (t.name); return l.join (" | "); };
+        QString asked;
+        QStringList buttons, chosen;
+        int answer = 0;
+        EditorWindow w;
+        w.ask = [&] (const QString& t, const QString& text, const QStringList& l) { asked = t + " / " + text; buttons = l; const auto lost = l.indexOf ("Discard Edits"); return lost >= 0 ? (int) lost : answer; };
+        w.askSounds = [&] (const QString&, bool) { return chosen; };
+        w.resize (1280, 720);
+        w.show();
+        const auto open = [&] (const QStringList& f) { chosen = f; w.act.open->trigger(); return until ([&] { return ! w.job.running(); }); };
+        open ({ c, a, b });
+        check (names (w) == "1 Voice | 2 Guest | 3 Music" && asked.isEmpty() && ! w.unsaved(), "Open, trois sons, rien d'ouvert : une piste chacun, sans question");
+        QTest::qWait (30);
+
+        // Choisir : un vrai clic sur les noms
+        const auto click = [&] (int n, Qt::KeyboardModifiers keys = {}) { QTest::mouseClick (w.heads->heads[(size_t) n], Qt::LeftButton, keys, { 12, 12 }); };
+        const auto group = [&] { QString l; for (size_t i : w.targets()) l += QString::number (i); return l; };
+        click (0);
+        check (! w.several() && group() == "0", "un clic : cette piste seule");
+        click (2, Qt::ControlModifier);
+        check (w.several() && group() == "02" && w.track() == 2, "Cmd + clic : ajoutee");
+        click (1, Qt::ControlModifier);
+        check (group() == "012", "et une autre");
+        click (1, Qt::ControlModifier);
+        check (group() == "02" && w.track() == 0, "Cmd + clic encore : retiree");
+        click (0, Qt::ControlModifier);
+        check (! w.several() && w.track() == 2, "la piste choisie retiree : il reste l'autre");
+        click (0);
+        click (2, Qt::ShiftModifier);
+        check (group() == "012", "Shift + clic : toutes celles entre les deux");
+        click (1, Qt::ShiftModifier);
+        check (group() == "01", "Shift + clic plus pres : depuis la meme piste");
+        QTest::keyClick (&w, Qt::Key_Escape);
+        w.act.allTracks->setChecked (true);
+        click (0);
+        click (2, Qt::ShiftModifier);
+        check (group() == "012" && ! w.act.allTracks->isChecked(), "All Tracks s'eteint quand on en choisit plusieurs");
+
+        // Le fondu : chacune a sa fin
+        const auto sums = [&] { std::vector<std::vector<float>> l; for (const auto& t : w.song().tracks) l.push_back (samples (t.sound)); return l; };
+        const auto plain = sums();
+        w.seconds->setValue (0.5);
+        w.act.fadeOut->trigger();
+        w.seconds->setValue (0.5);
+        check (w.stripName->text() == "Fade Out · 3 tracks" && w.fadeWhere->text() == "At the end of each track", "la bande le dit : " + w.stripName->text());
+        QTest::qWait (30);
+        w.grab().save (shots + "/group_fade.png");
+        w.act.apply->trigger();
+        const auto faded = sums();
+        bool good = true;
+        for (size_t i = 0; i < 3; ++i)
+        {
+            const size_t n = plain[i].size(), from = n - 24000;
+            good &= faded[i].size() == n && std::equal (plain[i].begin(), plain[i].begin() + (std::ptrdiff_t) from, faded[i].begin());
+            float end = 0, start = 0;
+            for (size_t k = n - 400; k < n; ++k) end = std::max (end, std::abs (faded[i][k]));
+            for (size_t k = from; k < from + 400; ++k) start = std::max (start, std::abs (faded[i][k]));
+            good &= end < 0.01f && start > 0.08f;
+        }
+        check (good, "Fade Out : chaque piste finit en douceur a sa propre fin, le reste est intact");
+        check (group() == "012", "elles restent choisies apres l'outil");
+        w.act.undo->trigger();
+        check (sums() == plain && ! w.unsaved(), "un seul Undo pour les trois");
+
+        // Une zone : la meme sur chacune, meme au-dela de la fin de l'une
+        pick (w, 72000, 120000);
+        w.act.fadeIn->trigger();
+        w.seconds->setValue (1);
+        w.act.apply->trigger();
+        const auto zone = sums();
+        const auto quiet = [&] (size_t k) { float m = 0, n = 0; for (size_t x = 72500; x < 73000; ++x) { m = std::max (m, std::abs (zone[k][x])); n = std::max (n, std::abs (plain[k][x])); } return m < n * 0.05f; };   // passe le fondu anti-clic de la coupe
+        check (zone[0].size() == 96000 && zone[1].size() == 144000 && std::equal (plain[2].begin(), plain[2].begin() + 72000, zone[2].begin()) && std::equal (plain[2].begin() + 120000, plain[2].end(), zone[2].begin() + 120000)
+               && quiet (0) && quiet (1) && quiet (2) && zone[2] != plain[2], "avec une zone : la meme sur chacune, la piste courte garde sa longueur");
+        w.act.undo->trigger();
+        check (sums() == plain, "Undo");
+
+        // Normalize et Volume : chacune est mesuree
+        pick (w, 0, 0);
+        w.ways->button (0)->click();
+        w.act.normalize->trigger();
+        until ([&] { return ! w.job.running(); });
+        w.decibels->setValue (-1);
+        QTest::qWait (20);
+        check (w.measureText->text().contains ("Each track on its own") && w.applyButton->isEnabled(), "Normalize : " + w.measureText->text());
+        w.grab().save (shots + "/group_normalize.png");
+        w.act.apply->trigger();
+        const auto top = [] (const std::vector<float>& l) { float m = 0; for (float x : l) m = std::max (m, std::abs (x)); return 20 * std::log10 (m); };
+        const auto even = sums();
+        check (std::abs (top (even[0]) + 1) < 0.02 && std::abs (top (even[1]) + 1) < 0.02 && std::abs (top (even[2]) + 1) < 0.02, "les trois pistes arrivent a -1 dB, chacune avec son gain");
+        w.act.undo->trigger();
+        w.act.volume->trigger();
+        until ([&] { return ! w.job.running(); });
+        w.gain->setValue (-6);
+        QTest::qWait (20);
+        check (w.afterText->text().contains ("-14.0 dB"), "Volume : la crete de la plus forte, " + w.afterText->text());
+        w.act.apply->trigger();
+        const auto low = sums();
+        check (std::abs (top (low[0]) - top (plain[0]) + 6) < 0.01 && std::abs (top (low[1]) - top (plain[1]) + 6) < 0.01 && std::abs (top (low[2]) - top (plain[2]) + 6) < 0.01, "Volume : -6 dB sur chacune");
+        w.act.undo->trigger();
+        w.act.reverse->trigger();
+        const auto back = sums();
+        good = true;
+        for (size_t i = 0; i < 3; ++i) good &= std::equal (plain[i].rbegin(), plain[i].rend(), back[i].begin(), back[i].end());
+        check (good, "Reverse : chacune sur sa longueur");
+        w.act.undo->trigger();
+        w.act.stereo->trigger();
+        check (w.song().tracks[0].sound.channels == 2 && w.song().tracks[2].sound.channels == 2, "Mono to Stereo : les trois");
+        w.act.undo->trigger();
+        check (sums() == plain && ! w.unsaved(), "tout est revenu");
+
+        // Copier, couper, coller : chacune sur la sienne
+        click (0);
+        click (1, Qt::ControlModifier);
+        pick (w, 0, 24000);
+        w.act.cut->trigger();
+        check (w.song().tracks[0].sound.length() == 96000 && edit::inHole (w.song().tracks[0].sound, 100) && edit::inHole (w.song().tracks[1].sound, 100) && ! edit::inHole (w.song().tracks[2].sound, 100), "Cut : un vide sur les deux, la troisieme n'a pas change");
+        pick (w, 0, 0);
+        w.wave->setCursor (0);
+        w.act.paste->trigger();
+        check (sums() == plain, "Paste : chacune retrouve le sien");
+        while (w.act.undo->isEnabled()) w.act.undo->trigger();
+
+        // 6a : les effets
+        edit::Song s = w.song();
+        click (1);
+        emit w.fxPanel->added ("fuzzy.eq");
+        click (0);
+        emit w.fxPanel->added ("fuzzy.reverb");
+        emit w.fxPanel->added ("fuzzy.compressor");
+        const int key = w.song().tracks[2].id;
+        w.setMix ("Key", [&] (edit::Song& x) { x.tracks[0].fx[1].key = key; });
+        click (1, Qt::ControlModifier);
+        click (2, Qt::ControlModifier);
+        click (0, Qt::ControlModifier);
+        click (0, Qt::ControlModifier);                                     // la derniere cliquee commande
+        check (group() == "012", "trois pistes");
+        w.chooseTrack (0);
+        check (group() == "012" && w.track() == 0, "cliquer dans une piste choisie : les trois le restent");
+        QTest::qWait (60);
+        w.grab().save (shots + "/group_picked.png");
+        check (w.act.copyFx->isEnabled(), "Copy Effects possible");
+        w.act.copyFx->trigger();
+        const auto& g = w.song().tracks;
+        std::set<int> ids;
+        for (const auto& t : g) for (const auto& e : t.fx) ids.insert (e.id);
+        check (g[1].fx.size() == 2 && g[1].fx[0].kind == g[0].fx[0].kind && g[1].fx[1].kind == g[0].fx[1].kind && g[2].fx.size() == 2 && ids.size() == 6, "les effets de la premiere remplacent ceux des autres (6a), chacun a son numero");
+        check (g[1].fx[1].key == key && g[2].fx[1].key == 0, "une piste ne se commande pas elle-meme");
+        w.act.undo->trigger();
+        check (w.song().tracks[1].fx.size() == 1 && w.song().tracks[1].fx[0].kind == "fuzzy.eq" && w.song().tracks[2].fx.empty(), "Undo remet les leurs");
+
+        // Les menus, avec de vrais clics droits
+        QString menu;
+        const auto popup = [&] (QWidget* on, QPoint p, const QString& pick, const char* shot)
+        {
+            menu.clear();
+            QTimer::singleShot (60, &w, [&, pick, shot]
+            {
+                auto* m = qobject_cast<QMenu*> (QApplication::activePopupWidget());
+                if (m == nullptr) return;
+                QStringList l;
+                QAction* hit = nullptr;
+                for (QAction* x : m->actions()) if (! x->isSeparator()) { l << x->text() + (x->isEnabled() ? "" : " (off)"); if (x->text() == pick) hit = x; }
+                menu = l.join (" | ");
+                m->grab().save (shots + "/" + shot);
+                m->close();
+                if (hit != nullptr) hit->trigger();
+            });
+            QContextMenuEvent e (QContextMenuEvent::Mouse, p, on->mapToGlobal (p));
+            QApplication::sendEvent (on, &e);
+            QTest::qWait (100);
+            return until ([&] { return ! w.job.running(); });
+        };
+        popup (w.heads->heads[1], { 12, 12 }, {}, "menu_group.png");
+        check (menu.startsWith ("Fade In | Fade Out | ") && menu.contains ("Copy Effects to Selected Tracks") && menu.contains ("Rename") && menu.contains ("Duplicate Track") && menu.contains ("Delete 3 Tracks (off)") && group() == "012", "clic droit sur une piste choisie : " + menu);
+        w.act.addTrack->trigger();
+        check (! w.several(), "une piste ajoutee : elle seule");
+        popup (w.heads->heads[1], { 12, 12 }, {}, "menu_one.png");
+        check (group() == "1" && ! menu.contains ("Fade") && menu.contains ("Delete Track") && menu.contains ("Copy Effects to Selected Tracks (off)"), "sur une piste pas choisie : elle seule");
+
+        // Dans le vide : Open Sound Here
+        chosen = { d };
+        const QPoint empty ((int) w.wave->xOf (96000), (int) (w.wave->laneTop (3) + w.wave->laneHeight (3) / 2));
+        popup (w.wave, empty, "Open Sound Here…", "menu_empty.png");
+        const auto start = [&] (size_t t) { return edit::content (w.song().tracks[t].sound).first; };
+        check (menu.startsWith ("Open Sound Here… | Paste") && menu.endsWith ("Record on This Track") && w.song().tracks.size() == 4 && std::abs (start (3) - 96000) < 2 * w.wave->framesPerPixel() && w.song().tracks[3].sound.length() == start (3) + 48000, "le son commence a l'endroit du clic : " + menu);
+        QTest::qWait (30);
+        w.grab().save (shots + "/open_here.png");
+        w.act.undo->trigger();
+        chosen = { d, a };
+        popup (w.wave, empty, "Open Sound Here…", "menu_empty.png");
+        check (w.song().tracks.size() == 5 && std::abs (start (3) - 96000) < 2 * w.wave->framesPerPixel() && start (4) == start (3) && edit::parts (w.song().tracks[3].sound).back().name == "1 Voice" && w.song().tracks[4].name == "4 Noise", "deux sons : le premier ici, l'autre sur une piste neuve");
+        w.act.undo->trigger();
+        check (w.song().tracks.size() == 4 && w.song().tracks[3].sound.length() == 0, "un seul Undo");
+        popup (w.wave, { (int) w.wave->xOf (150000), (int) w.wave->laneTop (0) + 30 }, "Paste", "menu_after.png");
+        check (std::abs (edit::clips (w.song().tracks[0].sound).back().part.a - 150000) < 2 * w.wave->framesPerPixel() || w.song().tracks[0].sound.length() > 150000, "Paste apres la fin d'une piste : a l'endroit du clic");
+        w.act.undo->trigger();
+        popup (w.wave, { (int) w.wave->xOf (1000), (int) w.wave->laneTop (0) + 30 }, {}, "menu_part.png");
+        check (menu.contains ("Rename Part") && ! menu.contains ("Open Sound"), "sur un son : le menu d'avant");
+
+        // Supprimer plusieurs pistes
+        click (1);
+        click (2, Qt::ControlModifier);
+        check (w.act.removeTrack->text() == "Delete 2 Tracks", "le menu compte");
+        w.act.removeTrack->trigger();
+        check (w.song().tracks.size() == 2 && w.song().tracks[0].fx[1].key == 0 && w.messageNow().contains ("2 tracks are deleted"), "Delete 2 Tracks ; un effet qui ecoutait une des deux est libere");
+        w.act.undo->trigger();
+        check (w.song().tracks.size() == 4 && w.song().tracks[0].fx[1].key == key, "un seul Undo");
+
+        // Open a plusieurs sons, un montage ouvert : 3a
+        answer = 2;
+        open ({ a, d });
+        check (asked.startsWith ("Open 2 sounds") && buttons == QStringList ({ "Add as Tracks", "Open New", "Cancel" }) && w.song().tracks.size() == 4, "la question ; Cancel ne change rien");
+        answer = 0;
+        open ({ a, d });
+        check (w.song().tracks.size() == 6 && w.song().tracks[5].name == "4 Noise", "Add as Tracks : deux pistes de plus");
+        w.act.undo->trigger();
+        answer = 1;
+        open ({ d, a });
+        check (names (w) == "1 Voice | 4 Noise" && ! w.act.undo->isEnabled(), "Open New : un nouveau montage, deux pistes");
+        asked.clear();
+        open ({ b });
+        check (! w.song().mixing && w.windowTitle().contains ("2 Guest"), "un seul son : comme avant");
+        w.act.addTrack->trigger();
+        QTest::qWait (50);
+        check (w.selectionText->text().contains ("is empty"), "une piste vide : le bas dit quoi faire : " + w.selectionText->text());
+        w.close();
     }
     section ("Les themes (31/12)");
     {

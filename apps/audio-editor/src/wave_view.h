@@ -6,6 +6,7 @@
 #include <QWidget>
 
 #include <map>
+#include <set>
 
 QString clockText (edit::Frames at, double rate, bool thousandths = true);
 
@@ -20,7 +21,7 @@ class WaveView : public QWidget
 public:
     explicit WaveView (QWidget* parent = nullptr);
     // Garde la vue et la selection. active : la piste choisie ; all : « All Tracks » (AE4b1)
-    void setSong (const edit::Song&, int active = 0, bool all = false);
+    void setSong (const edit::Song&, int active = 0, bool all = false, const std::set<int>& picked = {});       // picked : les pistes choisies ensemble (id, AE5b)
     int laneCount() const { return (int) lanes.size(); }
     double laneTop (int i) const;
     double laneHeight (int i = 0) const;              // la sienne, ou la hauteur commune ; 0 = les pistes se partagent la place, entre 72 et 98 points
@@ -42,7 +43,8 @@ public:
     int scrollNow() const { return scroll; }
     int scrollMost() const;
     static constexpr int kHead = 40;                  // la regle, avec plusieurs pistes
-    void setFade (const FadeLine& f) { fadeLine = f; update(); }
+    void setFade (const FadeLine& f) { fadeLine = f; fades.clear(); update(); }
+    void setFades (const std::map<int, FadeLine>& f) { fadeLine = {}; fades = f; update(); }               // une par piste (rang)
     void select (edit::Frames a, edit::Frames b);     // a == b : plus de selection
     void setCursor (edit::Frames at, bool follow = false);
     bool hasSelection() const { return selB > selA; }
@@ -88,6 +90,7 @@ signals:
     void renameMarker (int index);
     void partMenu (int index, edit::Frames split, QPoint where);        // split : la separation visee, 0 = aucune
     void markerMenu (int index, QPoint where);
+    void emptyMenu (int lane, edit::Frames at, QPoint where);           // clic droit dans un vide ; lane == laneCount() : sous les pistes
 
 protected:
     void contextMenuEvent (QContextMenuEvent*) override;
@@ -116,7 +119,7 @@ private:
         std::vector<edit::Clip> clips;
         std::unique_ptr<audio::Reader> reader;
         std::vector<audio::Column> cache;
-        bool stale = true, quiet = false;
+        bool stale = true, quiet = false, picked = false;
         QString name;
         int color = 0, id = 0;
     };
@@ -131,7 +134,7 @@ private:
     edit::Frames limit() const { return mixing ? total() : length; }  // plusieurs pistes : on peut poser un son apres la fin
     void refreshLanes() { for (Lane& l : lanes) l.stale = true; }
     void drawTake (QPainter&, double h);
-    void drawFade (QPainter&, double h);
+    void drawFade (QPainter&, double h, const FadeLine&);
     void drawLanes (QPainter&);
     edit::Frames snapped (edit::Frames start, edit::Frames size) const; // colle aux bords voisins, au curseur, aux reperes
     int dragClip = -1, clipLane = 0;
@@ -151,6 +154,7 @@ private:
     bool fitted = true;                               // tout est affiche : le reste si la fenetre grandit
     edit::Frames selA = 0, selB = 0, cursor = 0, anchor = 0;
     FadeLine fadeLine;
+    std::map<int, FadeLine> fades;
     edit::Frames total() const { const edit::Frames most = mixing ? length + std::max (length / 20, (edit::Frames) (rate * 5)) : length; return takeFrames < 0 ? most : std::max (most, takeAt + takeLong + (edit::Frames) (rate * 2)); }
     edit::Frames takeAt = 0, takeFrames = -1, takeLong = 0;           // takeLong : a la frequence du montage
     double takeRate = 44100;

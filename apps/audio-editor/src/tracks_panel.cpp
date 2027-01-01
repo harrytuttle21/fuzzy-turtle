@@ -101,8 +101,9 @@ void TrackHead::changed (QSlider* s)
     QToolTip::showText (s->mapToGlobal (QPoint (s->width() / 2 - 20, -38)), s == volume ? decibelText (db) : panName (side), s);
     emit moving (db, side);
 }
-void TrackHead::show_ (const edit::Track& t, bool chosen_, bool one, bool ready, bool open)
+void TrackHead::show_ (const edit::Track& t, bool chosen_, bool one, bool ready, bool open, bool together)
 {
+    picked = together;
     fx->setText (t.fx.empty() ? "FX" : QString ("FX %1").arg (t.fx.size()));
     fx->setChecked (open);
     name = QString::fromStdString (t.name);
@@ -126,6 +127,12 @@ void TrackHead::paintEvent (QPaintEvent*)
     QPainter g (this);
     g.fillRect (rect().adjusted (0, 0, 0, -2), active ? T::pick ({ 42, 42, 53 }, { 226, 226, 236 }, { 48, 48, 60 }) : T::panel);
     g.fillRect (QRect (0, 0, 4, height() - 2), trackColor (shade));
+    if (picked)
+    {
+        g.setPen (QPen (T::orange, 2));
+        g.setBrush (Qt::NoBrush);
+        g.drawRect (QRect (1, 1, width() - 2, height() - 4));
+    }
     if (edge) g.fillRect (QRect (width() / 2 - 40, height() - 5, 80, 3), T::orange);
     QFont f = font();
     f.setPixelSize (14);
@@ -148,7 +155,7 @@ void TrackHead::setEdge (bool on)
 void TrackHead::mousePressEvent (QMouseEvent* e)
 {
     if (e->button() == Qt::LeftButton && e->position().y() >= height() - 8) { pulling = edge = true; return; }
-    emit chosen();
+    if (e->button() == Qt::LeftButton) emit chosen (e->modifiers());
 }
 void TrackHead::mouseMoveEvent (QMouseEvent* e)
 {
@@ -157,7 +164,7 @@ void TrackHead::mouseMoveEvent (QMouseEvent* e)
 }
 void TrackHead::mouseReleaseEvent (QMouseEvent* e) { pulling = false; setEdge (e->position().y() >= height() - 8 && rect().contains (e->position().toPoint())); }
 void TrackHead::mouseDoubleClickEvent (QMouseEvent* e) { if (e->position().y() < height() - 8) emit rename(); }
-void TrackHead::contextMenuEvent (QContextMenuEvent* e) { emit chosen(); emit menu (e->globalPos()); }
+void TrackHead::contextMenuEvent (QContextMenuEvent* e) { emit menu (e->globalPos()); }
 bool TrackHead::eventFilter (QObject* o, QEvent* e)
 {
     if (e->type() == QEvent::Wheel) { e->ignore(); return true; }                    // faire defiler les pistes ne regle rien
@@ -172,7 +179,7 @@ TrackHeads::TrackHeads (WaveView& w, QWidget* t, QWidget* parent) : QWidget (par
     top->setParent (this);
     connect (&w, &WaveView::viewChanged, this, &TrackHeads::place);
 }
-void TrackHeads::setSong (const edit::Song& s, int active, int armed, bool open)
+void TrackHeads::setSong (const edit::Song& s, int active, int armed, bool open, const std::set<int>& picked)
 {
     while (heads.size() > s.tracks.size()) { heads.back()->hide(); heads.back()->deleteLater(); heads.pop_back(); }
     while (heads.size() < s.tracks.size())
@@ -182,7 +189,7 @@ void TrackHeads::setSong (const edit::Song& s, int active, int armed, bool open)
         connect (heads.back(), &TrackHead::resized, this, [this, n = (int) heads.size() - 1] (int h) { wave.setHeight (n, h); });
         emit made (heads.back(), (int) heads.size() - 1);
     }
-    for (size_t i = 0; i < heads.size(); ++i) heads[i]->show_ (s.tracks[i], (int) i == active, s.tracks.size() == 1, armed != 0 && s.tracks[i].id == armed, open && (int) i == active);
+    for (size_t i = 0; i < heads.size(); ++i) heads[i]->show_ (s.tracks[i], (int) i == active, s.tracks.size() == 1, armed != 0 && s.tracks[i].id == armed, open && (int) i == active, picked.contains (s.tracks[i].id));
     place();
 }
 void TrackHeads::place()

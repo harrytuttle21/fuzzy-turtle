@@ -34,7 +34,7 @@ WaveView::WaveView (QWidget* parent) : QWidget (parent)
     setFocusPolicy (Qt::ClickFocus);
     setAccessibleName (tr ("Waveform"));
 }
-void WaveView::setSong (const edit::Song& s, int which, bool every)
+void WaveView::setSong (const edit::Song& s, int which, bool every, const std::set<int>& picked)
 {
     lanes.clear();
     lanes.resize (std::max<size_t> (1, s.tracks.size()));
@@ -49,6 +49,7 @@ void WaveView::setSong (const edit::Song& s, int which, bool every)
         l.name = QString::fromStdString (s.tracks[i].name);
         l.color = s.tracks[i].color;
         l.id = s.tracks[i].id;
+        l.picked = s.mixing && picked.contains (l.id);
     }
     mixing = s.mixing;
     all = every && mixing;
@@ -225,7 +226,7 @@ void WaveView::drawTake (QPainter& g, double h)
         g.fillRect (QRectF (x1 - 1, 0, 2, h), QColor (229, 56, 59));
         g.fillRect (QRectF (x2 - 1, 0, 2, h), T::text);
 }
-void WaveView::drawFade (QPainter& g, double h)
+void WaveView::drawFade (QPainter& g, double h, const FadeLine& fadeLine)
 {
     if (fadeLine.b > fadeLine.a)
     {
@@ -258,7 +259,7 @@ void WaveView::drawLanes (QPainter& g)
         Lane& l = lanes[(size_t) i];
         const double y = laneTop (i), tall = laneHeight (i), h = tall - 2;
         if (y + tall < kHead || y > H) continue;
-        const bool mine = i == active || all;
+        const bool mine = i == active || all || l.picked;
         g.fillRect (QRectF (0, y, w, h), i == active ? T::pick ({ 24, 24, 30 }, { 234, 234, 241 }, { 0, 0, 0 }) : T::bar);
         if (l.stale) { l.cache = audio::columns (l.sound, from, per, w, l.reader.get()); l.stale = false; }
         QColor c = trackColor (l.color);
@@ -314,7 +315,7 @@ void WaveView::drawLanes (QPainter& g)
             g.fillRect (QRectF (a, y, b - a, h), QColor (255, 102, 0, 20));
             for (double x : { a, b }) g.fillRect (QRectF (x - 1, y, 2, h), T::orange);
         }
-        if (mine) { g.save(); g.translate (0, y); drawFade (g, h); g.restore(); }
+        if (const auto f = fades.find (i); mine || f != fades.end()) { g.save(); g.translate (0, y); drawFade (g, h, f != fades.end() ? f->second : fadeLine); g.restore(); }
         if (i == active && takeFrames >= 0) { g.save(); g.translate (0, y); drawTake (g, h); g.restore(); }
     }
     g.setRenderHint (QPainter::Antialiasing, false);
@@ -479,7 +480,7 @@ void WaveView::paintEvent (QPaintEvent*)
         g.setPen (QPen (T::orange, 2));
         for (double x : { a, b }) g.drawLine (QPointF (x, 0), QPointF (x, h));
     }
-    drawFade (g, h);
+    drawFade (g, h, fadeLine);
     for (size_t i = 0; i < markers.size(); ++i)
     {
         const QRectF f = flag (i).translated (0, -top());
@@ -538,14 +539,14 @@ int WaveView::markerAt (QPointF p) const
 }
 void WaveView::contextMenuEvent (QContextMenuEvent* e)
 {
-    if (length <= 0 || pressed || takeFrames >= 0) return;
+    if ((length <= 0 && ! mixing) || pressed || takeFrames >= 0) return;
     if (const int m = markerAt (e->pos()); m >= 0) { emit markerMenu (m, e->globalPos()); return; }
     if (mixing)
     {
         const int l = laneAt (e->pos().y());
-        if (l < 0 || l >= laneCount()) return;
-        if (l != active) emit laneChosen (l);
-        if (edit::inHole (sound(), at (e->pos().x()))) return;
+        if (l < 0) return;
+        if (l < laneCount() && l != active) emit laneChosen (l);
+        if (l >= laneCount() || edit::inHole (sound(), at (e->pos().x()))) { emit emptyMenu (l, at (e->pos().x()), e->globalPos()); return; }
     }
     if (const int s = splitAt (e->pos().x()); s > 0) emit partMenu (s, parts()[(size_t) s].a, e->globalPos());
     else { const int p = partAt (e->pos().x()); emit partMenu (p, parts()[(size_t) p].a, e->globalPos()); }

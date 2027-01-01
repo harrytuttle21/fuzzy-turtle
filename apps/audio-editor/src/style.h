@@ -13,7 +13,7 @@ inline QString editorStyle()
     namespace T = fuzzy::theme;
     return T::sheet()
         + QString ("QWidget#bar { background: %1; } QWidget#strip, QWidget#card { background: %2; } QWidget#card { border-radius: 8px; }"
-                   "QWidget#take { background: %9; } QPushButton#record { padding: 0; }"
+                   "QMenu::item:disabled { color: %5; } QWidget#take { background: %9; } QPushButton#record { padding: 0; }"
                    "QWidget#tools { border-bottom: 1px solid %3; }"
                    "QWidget#drop { border: 2px dashed %5; border-radius: 10px; }"
                    "QWidget#tags { background: %2; border-radius: 8px; } QWidget#list { background: %1; border-radius: 8px; } QScrollArea { background: transparent; }"
