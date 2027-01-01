@@ -266,7 +266,7 @@ void WaveView::drawLanes (QPainter& g)
         for (size_t k = 0; k < l.clips.size(); ++k)
         {
             const edit::Part& p = l.clips[k].part;
-            const double x1 = (int) k == dragSplit && i == active && moved ? dragX : xOf (p.a), x2 = (int) k + 1 == dragSplit && i == active && moved ? dragX : xOf (p.b);
+            const double x1 = dragSplit > 0 && (int) k == dragSplit && i == active && moved ? dragX : xOf (p.a), x2 = (int) k + 1 == dragSplit && i == active && moved ? dragX : xOf (p.b);
             if (l.clips[k].empty || x2 < 0 || x1 > w) continue;
             const bool leaving = i == active && (int) k == dragClip && moved;
             g.setOpacity (leaving ? 0.35 : 1);

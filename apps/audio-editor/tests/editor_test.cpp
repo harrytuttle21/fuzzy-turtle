@@ -1936,6 +1936,23 @@ int main (int argc, char** argv)
         check (w.wave->viewFrom() > place && w.wave->scrollNow() == low + 40 && w.song().tracks.size() == 8, "glisser dans le vide : la vue suit la main, dans les deux sens");
         check (w.wave->cursorAt() != w.wave->at (900), "sans bouger le curseur");
 
+        // Vu par lui le 1er janvier : une partie choisie sur un son qui commence a 0:00 cachait tout ce qui est avant
+        w.act.showAll->trigger();
+        w.wave->setScroll (0);
+        w.heads->place();
+        w.act.none->trigger();
+        for (const bool range : { true, false })
+        {
+            (range ? w.act.range : w.act.move)->trigger();
+            const auto start = [&] { QTest::qWait (20); return w.wave->grab (QRect ((int) w.wave->xOf (20000), (int) w.wave->laneTop (0) + 30, (int) (w.wave->xOf (180000) - w.wave->xOf (20000)), (int) w.wave->laneHeight (0) - 40)).toImage(); };
+            drag (spot (0, 440000), spot (0, 440000));
+            const QImage whole = start();
+            const auto kept = samples (w.song().tracks[0].sound);
+            drag (spot (0, 200000), spot (0, 300000), range ? Qt::NoModifier : Qt::ShiftModifier);
+            check (w.wave->hasSelection() && start() == whole, QString (range ? "Select" : "Shift + glisser") + " sur la premiere piste : le debut du son reste affiche");
+            check (samples (w.song().tracks[0].sound) == kept, "et le son n'a pas change");
+            w.act.none->trigger();
+        }
         w.resize (w.minimumSize());
         QTest::qWait (40);
         w.grab().save (shots + "/mouse_small.png");
