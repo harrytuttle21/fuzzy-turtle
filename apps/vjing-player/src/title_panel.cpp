@@ -4,6 +4,7 @@
 
 #include <QEvent>
 #include <QFontComboBox>
+#include <QGridLayout>
 #include <QKeyEvent>
 #include <QLabel>
 #include <QLineEdit>
@@ -106,9 +107,26 @@ TitlePanel::TitlePanel()
     beat->setAccessibleName (tr ("The text on the beat"));
     connect (beat, &QPushButton::clicked, this, [this] (bool on) { change ([on] (Title& t) { t.beat = on; }); });
     line2 (cols[1], font, beat, 0);
+    auto* grid = new QGridLayout;
+    grid->setSpacing (6);
+    const QString names[Title::kStyles] { tr ("None"), tr ("Outline"), tr ("Shadow"), tr ("Neon"), tr ("Wave"), tr ("Glitch"), tr ("Typewriter") };
+    const QString tips[Title::kStyles] { tr ("No text effect"), tr ("Only the edge of the letters"), tr ("A dark shadow: to read it on a busy video"), tr ("A glow in the chosen color"), tr ("The letters move like water, with the tempo"),
+                                         tr ("Shifted colors, and jumps with the tempo. It never flashes"), tr ("It writes itself, stays 6 seconds, and starts again") };
+    for (int i = 0; i < Title::kStyles; ++i)
+    {
+        auto* b = button (names[i]);
+        b->setObjectName ("tiny");
+        b->setToolTip (tips[i]);
+        b->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Fixed);
+        connect (b, &QPushButton::clicked, this, [this, i] { change ([i] (Title& t) { t.style = (Title::Style) i; }); });
+        grid->addWidget (styles[i] = b, i / 4, i % 4);
+    }
+    cols[1]->addLayout (grid);
     row = new ColorRow;
     connect (row, &ColorRow::picked, this, [this] (const QColor& c) { change ([c] (Title& t) { t.color = c; }); });
     cols[1]->addWidget (row);
+    amount = slider (cols[1], tr ("Strength"), 0, 100, amountName, amountText);
+    connect (amount, &QSlider::valueChanged, this, [this] (int v) { change ([v] (Title& t) { t.amount = v; }); });
     size = slider (cols[1], tr ("Size"), 5, 100, name, sizeText);
     connect (size, &QSlider::valueChanged, this, [this] (int v) { change ([v] (Title& t) { t.size = v; }); });
     for (QVBoxLayout* c : cols) c->addStretch (1);
@@ -126,7 +144,7 @@ void TitlePanel::setLive (bool on)
     line->setFixedHeight (on ? 42 : 40);
     font->setFixedHeight (on ? 40 : 34);
     row->setLive (on);
-    for (QSlider* s : { size, speed, angle }) s->setMinimumHeight (on ? 30 : 26);
+    for (QSlider* s : { size, speed, angle, amount }) s->setMinimumHeight (on ? 30 : 26);
 }
 bool TitlePanel::isTyping() const { return line->hasFocus(); }
 void TitlePanel::type() { line->setFocus(); line->selectAll(); }
@@ -175,8 +193,14 @@ void TitlePanel::show (int id, const Title& t, bool onScreen)
     for (int i = 0; i < 2; ++i) writings[i]->setChecked (i == (int) t.stacked);
     over->show (t.on);
     row->show (t.color);
-    for (const auto& [slider, v] : { std::pair { size, t.size }, { speed, t.speed }, { angle, t.angle } }) { const QSignalBlocker quiet (slider); slider->setValue (v); }
+    for (const auto& [slider, v] : { std::pair { size, t.size }, { speed, t.speed }, { angle, t.angle }, { amount, t.amount } }) { const QSignalBlocker quiet (slider); slider->setValue (v); }
     sizeText->setText (QString ("%1%").arg (t.size));
+    for (int i = 0; i < Title::kStyles; ++i) styles[i]->setChecked (i == t.style);
+    const QString what[Title::kStyles] { {}, tr ("Width"), tr ("Distance"), tr ("Glow"), tr ("Height"), tr ("Strength"), tr ("Speed") };
+    amountName->setText (what[t.style]);
+    amount->setAccessibleName (what[t.style]);
+    amountText->setText (QString ("%1%").arg (t.amount));
+    for (QWidget* w : std::initializer_list<QWidget*> { amount, amountText, amountName }) w->setVisible (t.style != Title::Plain);
     angleText->setText (QString::number (t.angle) + QString::fromUtf8 ("°"));
     speedText->setText (QString ("%1%").arg (t.speed));
     for (QWidget* w : std::initializer_list<QWidget*> { speed, speedText, speedName }) w->setVisible (t.move != Title::Still);

@@ -210,7 +210,7 @@ struct Engine::Gpu
         cb->draw (4);
     }
 
-    struct Order { FramePtr frame[2], still; float effect[2][kEffects] {}, keep[2] {}; double fade = 0, flash = 0, time = 0; Blend blend = Mix; std::optional<Shape> shape; double angle = 0, swell = 1; Title::Drawn words; int wordsNumber = 0; QPointF wordsAt; double titleSwell = 1, titleAngle = 0; int shapeOn = -1, wordsOn = -1; bool panic = false, toScreen = false, previews = false, refuse = false;
+    struct Order { FramePtr frame[2], still; float effect[2][kEffects] {}, keep[2] {}; double fade = 0, flash = 0, time = 0; Blend blend = Mix; std::optional<Shape> shape; double angle = 0, swell = 1; Title::Drawn words; int wordsNumber = 0; QPointF wordsAt; double titleSwell = 1, titleAngle = 0; int shapeOn = -1, wordsOn = -1; float moving[8] {}; bool panic = false, toScreen = false, previews = false, refuse = false;
                    bool fills (int l) const { return frame[l] || (shape && shapeOn == l) || (! words.image.isNull() && wordsOn == l); } };          // quelque chose sur cette couche
     // Commence a dessiner sur l'ecran. Faux si le systeme n'a pas donne de surface : Qt abandonne alors sans le dire, et tout dessin
     // planterait (0.1.0, M2, 30/12/2026). Seul signe : Metal n'a pas de nouvel « encoder ». Il ne faut alors pas appeler endPass
@@ -271,7 +271,8 @@ struct Engine::Gpu
                               { float (s.color.redF()), float (s.color.greenF()), float (s.color.blueF()), 0 }, { 900.f / float (size.height()), 0, 0, 0 } });
         }
         const bool titled = ! o.words.image.isNull() && write (o, u);
-        if (titled) set (titleDraw, { { 1, 1, up(), 0 }, { float (o.wordsAt.x()), float (o.wordsAt.y()), float (o.words.width), float (o.words.height) }, { float (o.titleSwell), o.wordsOn < 0 ? float (o.flash) : 0.f, float (room), float (o.titleAngle) } });
+        if (titled) set (titleDraw, { { 1, 1, up(), 0 }, { float (o.wordsAt.x()), float (o.wordsAt.y()), float (o.words.width), float (o.words.height) }, { float (o.titleSwell), o.wordsOn < 0 ? float (o.flash) : 0.f, float (room), float (o.titleAngle) },
+                                            { o.moving[0], o.moving[1], o.moving[2], o.moving[3] }, { o.moving[4], o.moving[5], o.moving[6], o.moving[7] } });
         const auto over = [&] (int where)                          // -1 : devant les deux couches ; la forme, puis le texte
         {
             if (o.shape && o.shapeOn == where) quad (cb, shapePipe.get(), shapeDraw, size);
@@ -561,6 +562,7 @@ void Engine::setTitle (const std::optional<Title>& t, bool fresh)
     { const std::lock_guard g (lock); same = title && t && look (*title) == look (*t); }
     const Title::Drawn d = t && ! same ? t->draw (1080 / 900.0) : Title::Drawn();
     const std::lock_guard g (lock);
+    if (t && (fresh || ! title || title->text != t->text || title->style != t->style)) ++titleTexts;
     title = t;
     if (! same) { words = d; ++wordsNumber; }
     if (fresh) ++titleStarts;
@@ -594,8 +596,8 @@ void Engine::run()
     const auto began = last;
     Pace pace;                                                      // compte en secondes depuis « began »
     bool prompt = false, trailing[2] {};
-    double angle = 0, travelled = 0;
-    int starts = 0;
+    double angle = 0, travelled = 0, age = 0;
+    int starts = 0, texts = 0;
     while (! quit)
     {
         const Pool pool;
@@ -647,8 +649,37 @@ void Engine::run()
                 o.words = words;
                 o.wordsNumber = wordsNumber;
                 if (starts != titleStarts) { starts = titleStarts; travelled = 0; }
+                if (texts != titleTexts) { texts = titleTexts; age = 0; }          // un nouveau texte s'ecrit depuis le debut
+                age += std::min (0.25, std::chrono::duration<double> (t - last).count());
                 travelled += std::min (0.25, std::chrono::duration<double> (t - last).count()) * title->velocity();
                 o.wordsAt = title->at (words, travelled);
+                const double beats = clock.beats (at);
+                const auto& [w, h, size] = std::tuple { words.width, words.height, words.points };
+                o.moving[7] = title->stacked;
+                if (w <= 0 || h <= 0) {}
+                else if (title->style == Title::Wave)              // une vague passe en deux temps
+                {
+                    o.moving[0] = 1;
+                    o.moving[1] = float (title->waveHigh() * size / (title->stacked ? w : h));
+                    o.moving[2] = float (std::fmod (beats, 2) * M_PI);
+                    o.moving[3] = float ((title->stacked ? h : w) / (size * 5));
+                }
+                else if (title->style == Title::Glitch)            // il saute un temps sur deux, en trois tirages ; il ne clignote jamais
+                {
+                    const double where = std::fmod (std::fmod (beats, 2) + 2, 2);
+                    o.moving[0] = 2;
+                    o.moving[1] = float (title->shift() * size / w);
+                    o.moving[2] = float (std::fmod (std::floor (beats / 2) * 3 + std::floor (where * 6), 997));
+                    o.moving[3] = where < 0.5;
+                }
+                else if (title->style == Title::Typewriter)
+                {
+                    const auto cell = title->written (words, age);
+                    o.moving[0] = 3;
+                    o.moving[4] = cell.from;
+                    o.moving[5] = cell.to;
+                    o.moving[6] = cell.end;
+                }
                 o.titleAngle = title->angle * M_PI / 180;
                 o.wordsOn = layerOf (title->on);
                 if (title->beat) o.titleSwell = 1 + 0.14 * beat;

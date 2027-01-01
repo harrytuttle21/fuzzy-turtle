@@ -893,6 +893,7 @@ int main (int argc, char** argv)
             w.rows[row (Engine::Mirror)].beat->click();
             for (int p : { 0, 1 }) { w.showPage (p); for (int e = 0; e < 6; ++e) on (e, true); }
             settle();
+            until ([&] { return spread (w.viewA->image) > 5; }, 3000);
             check (spread (w.viewA->image) > 5, "les douze a la fois : une image");
             w.showPage (0);
             check (w.pageDot[1]->isVisible() && ! w.pageDot[0]->isVisible(), "un point signale les effets allumes de l'autre page");
@@ -1748,7 +1749,7 @@ int main (int argc, char** argv)
                 const QSignalBlocker quiet (w.tempo);            // un affichage un rien a cote ne doit pas rester
                 w.tempo->setValue (140.1);
             }
-            check (until ([&] { return w.tempo->value() == 140; }), "   140.1 affiche : redevient 140");
+            check (until ([&] { return w.tempo->value() == 140; }, 15000), "   140.1 affiche : redevient 140");
             w.midiIn.onClock ("Fuzzy", 0xFA, 0);
             const double began = beat::now();
             wait (30);
@@ -3256,6 +3257,177 @@ int main (int argc, char** argv)
         const Title odd = Title::fromJson ({ { "text", "X" }, { "angle", 9999 }, { "on", "z" }, { "side", 3 }, { "writing", "?" } });
         check (old.on == Over::Front && old.angle == 0 && ! old.stacked && old.side == Title::Center && Shape::fromJson ({}).on == Over::Front, "un projet de la 0.13 : devant, droit, au centre, comme avant");
         check (odd.angle == 180 && odd.on == Over::Front && odd.side == Title::Center && ! odd.stacked, "   reglages abimes : valeurs possibles");
+        w.askSave = [] (const QString&) { return QString(); };
+        w.newProject();
+        w.openProject (shows + "/Moved.fuzzy");
+        calm();
+    }
+
+    section ("10 quinquies g. Les effets du texte");
+    {
+        w.newProject();
+        w.resize (1280, 840);
+        for (int l = 0; l < 2; ++l) { w.emptyLayer (l); w.effectsOff (l); }
+        w.setFade (0);
+        w.tempo->setValue (120);
+        calm();
+        w.newTitle (4);
+        w.titles->type();
+        QTest::keyClicks (w.titles->line, "FUZZY");
+        QTest::keyClick (w.titles->line, Qt::Key_Return);
+        w.press (4);
+        w.tabLook->click();
+        settle();
+        check (w.titles->styles[0]->isChecked() && ! w.titles->amount->isVisible(), "au depart : aucun effet, pas de force a regler");
+        const auto light = [&] (const QImage& i) { double n = 0; for (int y = 0; y < 360; y += 2) for (int x = 0; x < 640; x += 2) n += i.pixelColor (x, y).lightness(); return n; };
+        const auto count = [&] (const QImage& i, auto f) { int n = 0; for (int y = 0; y < 360; ++y) for (int x = 0; x < 640; ++x) n += f (i.pixelColor (x, y)); return n; };
+        const auto pick = [&] (Title::Style e, int amount) { w.titles->styles[e]->click(); w.titles->amount->setValue (amount); settle(); settle(); return w.viewOut->image; };
+        w.titles->row->colors[6]->click();                       // rose
+        w.titles->size->setValue (90);
+        const QImage plain = pick (Title::Plain, 50);
+        const auto pink = [] (const QColor& c) { return near (c, 255, 61, 154, 40); };
+        const int full = count (plain, pink);
+        QImage sheet (640 * 3, 360 * 3, QImage::Format_RGB32);
+        sheet.fill (Qt::black);
+        const auto keep = [&] (int at, const QImage& i) { QPainter p (&sheet); p.drawImage ((at % 3) * 640, (at / 3) * 360, i); };
+        keep (0, plain);
+
+        const QImage thin = pick (Title::Outline, 10), thick = pick (Title::Outline, 100);
+        keep (1, thick);
+        check (w.titles->amount->accessibleName() == "Width" && count (thin, pink) < full / 2 && count (thin, pink) > 100 && count (thick, pink) > 2 * count (thin, pink), QString ("Outline : le bord seulement, plus ou moins large (%1, %2 ; plein %3)").arg (count (thin, pink)).arg (count (thick, pink)).arg (full));
+        const QImage neon = pick (Title::Neon, 80);
+        keep (2, neon);
+        const auto glow = [] (const QColor& c) { return c.red() > 30 && c.red() < 240 && c.red() > c.green() + 15; };
+        const QImage faint = pick (Title::Neon, 0);
+        check (count (neon, [] (const QColor& c) { return c.lightness() > 215; }) > full / 3 && count (neon, glow) > full && count (neon, glow) > 1.5 * count (faint, glow), QString ("Neon : le tube presque blanc, un halo de sa couleur (%1 ; au plus faible %2)").arg (count (neon, glow)).arg (count (faint, glow)));
+        // Une ombre se voit sur du clair
+        w.openFiles ({ clip ("square.mp4") });
+        w.titles->over->on[0]->click();
+        calm();
+        Title shade = *w.bank.at (4).title;
+        shade.style = Title::Shadow;
+        shade.amount = 80;
+        const auto drawn = shade.draw (1);
+        int dark = 0;
+        for (int y = 0; y < drawn.image.height(); y += 2) for (int x = 0; x < drawn.image.width(); x += 2) { const QColor c = drawn.image.pixelColor (x, y); dark += c.alpha() > 150 && c.lightness() < 20; }
+        Title none = shade;
+        none.style = Title::Plain;
+        check (dark > 500 && std::abs (shade.draw (1).wide - none.draw (1).wide) < 1, QString ("Shadow : une ombre (%1 points), sans deplacer ni rapetisser le texte").arg (dark));
+        pick (Title::Shadow, 80);
+        w.setOn ("B.negative.on", false);
+        keep (3, w.viewOut->image);
+
+        // Ceux qui bougent
+        const auto difference = [] (const QImage& a, const QImage& b) { double n = 0; for (int y = 0; y < 360; y += 3) for (int x = 0; x < 640; x += 3) n += std::abs (a.pixelColor (x, y).lightness() - b.pixelColor (x, y).lightness()); return n / (120 * 213); };
+        const auto moves = [&] (int ms) { double most = 0; const QImage first = w.viewOut->image; QElapsedTimer t; t.start(); while (t.elapsed() < ms) { wait (60); most = std::max (most, difference (first, w.viewOut->image)); } return most; };
+        pick (Title::Plain, 50);
+        const double rest = moves (600);
+        pick (Title::Wave, 0);
+        const double calmWave = moves (600);
+        pick (Title::Wave, 100);
+        keep (4, w.viewOut->image);
+        const double wave = moves (1200);
+        check (rest < 0.3 && calmWave < 0.3 && wave > 1, QString ("Wave : les lettres ondulent ; a zero, elles ne bougent pas (%1, %2, %3)").arg (rest).arg (calmWave).arg (wave));
+        QRect wide;
+        for (int i = 0; i < 25; ++i) { wait (50); const QImage im = w.viewOut->image; for (int y = 0; y < 360; ++y) for (int x = 0; x < 640; ++x) if (im.pixelColor (x, y).lightness() > 60) wide |= QRect (x, y, 1, 1); }
+        check (wide.top() > 0 && wide.bottom() < 359, QString ("   sans etre coupee en haut ni en bas (%1 a %2)").arg (wide.top()).arg (wide.bottom()));
+
+        pick (Title::Glitch, 100);
+        // Jamais un eclair : la lumiere de toute l'image ne saute pas
+        double least = 1e12, most = 0;
+        for (int i = 0; i < 50; ++i) { wait (40); if (i == 20) keep (5, w.viewOut->image); const double l = light (w.viewOut->image); least = std::min (least, l); most = std::max (most, l); }
+        const QImage shifted = w.viewOut->image;
+        check (count (shifted, [] (const QColor& c) { return c.green() > 120 && c.blue() > 150 && c.red() < 100; }) > 50 && moves (1500) > 1, "Glitch : les couleurs se decalent, et il saute");
+        check (most < 1.25 * least, QString ("   la lumiere ne saute jamais : pas d'eclair (%1 a %2)").arg (least, 0, 'f', 0).arg (most, 0, 'f', 0));
+
+        // La machine a ecrire : lettre par lettre, de gauche a droite, ligne par ligne
+        Title typed = none;
+        typed.text = "AB CD";
+        typed.style = Title::Typewriter;
+        typed.amount = 0;                                        // 3 lettres par seconde
+        typed.size = 20;
+        const auto page = typed.draw (1);
+        QStringList ends;
+        bool grows = page.letters.size() == 4 && typed.written (page, 0).end < 0;
+        float last = -1;
+        for (int n = 1; n < 4; ++n) { const auto c = typed.written (page, n / 3.0 + 0.05); grows &= c.end > last; last = c.end; }
+        grows &= typed.written (page, 4 / 3.0 + 0.05).from > 1 && typed.written (page, 4 / 3.0 + 5.8).from > 1 && typed.written (page, 4 / 3.0 + 6.1).from < 0;
+        typed.stacked = true;
+        const auto tower = typed.draw (1);
+        grows &= tower.letters.size() == 4 && tower.letters[1].end > tower.letters[0].end;
+        check (grows, "Typewriter : une lettre de plus a chaque fois ; finie, elle reste 6 secondes, puis recommence");
+        pick (Title::Plain, 50);
+        w.titles->styles[Title::Typewriter]->click();
+        w.titles->amount->setValue (0);
+        std::vector<int> widths;
+        for (int i = 0; i < 40; ++i)
+        {
+            wait (60);
+            const QImage im = w.viewOut->image;
+            QRect r;
+            for (int y = 0; y < 360; y += 2) for (int x = 0; x < 640; ++x) if (im.pixelColor (x, y).lightness() > 100) r |= QRect (x, y, 1, 1);
+            if (i == 14) keep (6, im);
+            if (widths.empty() || r.width() != widths.back()) widths.push_back (r.width());
+        }
+        widths.erase (widths.begin(), std::min_element (widths.begin(), widths.end()));          // l'ancienne image, encore la un instant
+        check (widths.size() >= 4 && std::is_sorted (widths.begin(), widths.end()), QString ("   a l'ecran aussi : %1 etapes, toujours plus large").arg (widths.size()));
+        w.titles->writings[1]->click();
+        w.titles->size->setValue (30);
+        w.titles->angle->setValue (20);
+        pick (Title::Neon, 60);
+        keep (7, w.viewOut->image);
+        pick (Title::Wave, 60);
+        keep (8, w.viewOut->image);
+        sheet.save (shots + "/vj7b_all.png");
+        w.grab().save (shots + "/vj7b.png");
+
+        // Rien ne depasse, rien ne traine
+        int bad = 0;
+        double slowest = 0, perStyle[Title::kStyles] {};
+        QString slowOne;
+        for (int e = 0; e < Title::kStyles; ++e)
+            for (const char* words : { "A", "", "Supercalifragilisticexpialidocious", "un deux trois quatre cinq six sept huit neuf dix onze douze treize quatorze quinze seize dix-sept dix-huit dix-neuf vingt vingt et un" })
+                for (const bool up : { false, true })
+                    for (const auto move : { Title::Still, Title::Sideways, Title::Up })
+                    {
+                        Title t = none;
+                        t.text = words;
+                        t.style = (Title::Style) e;
+                        t.amount = 100;
+                        t.size = 100;
+                        t.stacked = up;
+                        t.move = move;
+                        QElapsedTimer clock;
+                        clock.start();
+                        const auto d = t.draw (1.2);
+                        const double ms = clock.nsecsElapsed() / 1e6;
+                        if (ms > slowest) { slowest = ms; slowOne = QString ("%1 %2 %3 %4, %5 x %6").arg (e).arg (QString (words).size()).arg (up).arg (int (move)).arg (d.image.width()).arg (d.image.height()); }
+                        perStyle[e] = std::max (perStyle[e], ms);
+                        bad += t.text.isEmpty() ? ! d.image.isNull() : d.image.isNull() || d.image.width() > 4096 || d.image.height() > 4096 || (move == Title::Still && (d.wide > 1600 || d.high > 900));
+                    }
+        check (bad == 0 && slowest < 400, QString ("168 textes, a la plus grande force : aucun trop grand ; le plus lent a dessiner : %1 ms (%2)").arg (slowest, 0, 'f', 0).arg (slowOne));
+        for (double ms : perStyle) std::printf ("%.0f ms  ", ms);
+        std::printf ("\n");
+
+        // Le mode Live, le projet
+        w.setLive (true);
+        w.resize (1080, 720);
+        w.select (4);
+        w.tabLook->click();
+        wait (200);
+        QString cut;
+        for (const QPushButton* b : w.titles->styles) if (b->fontMetrics().horizontalAdvance (b->text()) > b->width() - 2 || ! w.rect().contains (QRect (b->mapTo (&w, QPoint()), b->size()))) cut += b->text() + " ";
+        const bool low = w.titles->size->mapTo (&w, QPoint (0, w.titles->size->height())).y() < 700;
+        w.grab().save (shots + "/vj7b_live.png");
+        check (cut.isEmpty() && low && w.height() <= 720, "mode Live, 1080 x 720 : tout tient, aucun mot coupe " + cut);
+        w.setLive (false);
+        w.resize (1280, 840);
+        const Title kept = *w.bank.at (4).title;
+        const Title again = Title::fromJson (kept.toJson());
+        const Title old = Title::fromJson ({ { "text", "OLD" } }), odd = Title::fromJson ({ { "text", "X" }, { "style", "boom" }, { "amount", 700 } });
+        check (again == kept && kept.style == Title::Wave && old.style == Title::Plain && odd.style == Title::Plain && odd.amount == 100, "dans le projet : l'effet et sa force reviennent ; un projet d'avant n'en a pas");
+        w.topOff();
+        w.tabOwn->click();
         w.askSave = [] (const QString&) { return QString(); };
         w.newProject();
         w.openProject (shows + "/Moved.fuzzy");

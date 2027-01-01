@@ -109,7 +109,7 @@ private:
     std::optional<Shape> shape;
     std::optional<Title> title;
     Title::Drawn words;                                            // le texte deja ecrit
-    int wordsNumber = 0, titleStarts = 0;
+    int wordsNumber = 0, titleStarts = 0, titleTexts = 0;
     QString clockFrom;
     int songPosition = -1;                                         // donnee par l'appareil avant de reprendre, en coups
     QImage picture;

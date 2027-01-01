@@ -24,7 +24,8 @@ public:
     QLineEdit* line = nullptr;
     QPushButton *send = nullptr, *beat = nullptr, *moves[Title::kMoves] {}, *places[Title::kPlaces] {}, *sides[Title::kSides] {}, *writings[2] {};
     QFontComboBox* font = nullptr;
-    QSlider *size = nullptr, *speed = nullptr, *angle = nullptr;
+    QPushButton* styles[Title::kStyles] {};
+    QSlider *size = nullptr, *speed = nullptr, *angle = nullptr, *amount = nullptr;
     QLabel* info = nullptr;
 signals:
     void changed (const Title& t);
@@ -39,6 +40,6 @@ private:
     int slot = 0;
     bool seen = false;
     QHash<int, QString> drafts;
-    QLabel *sizeText = nullptr, *speedText = nullptr, *speedName = nullptr, *angleText = nullptr;
+    QLabel *sizeText = nullptr, *speedText = nullptr, *speedName = nullptr, *angleText = nullptr, *amountName = nullptr, *amountText = nullptr;
     QWidget* pages[2] {};
 };
