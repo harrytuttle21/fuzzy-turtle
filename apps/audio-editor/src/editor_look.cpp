@@ -310,6 +310,9 @@ void EditorWindow::buildActions()
     auto* settings = make (tr ("Audio Settings…"), QKeySequence ("Ctrl+,"), {}, [this] { audioSettings(); });
     settings->setMenuRole (QAction::PreferencesRole);
     m->addAction (settings);
+    act.plugins = make (tr ("Plugin Settings…"), QKeySequence(), tr ("Where the list of plugins comes from, and how they run"), [this] { pluginSettings(); });
+    act.plugins->setMenuRole (QAction::NoRole);
+    m->addAction (act.plugins);
     m = menuBar()->addMenu (tr ("View"));
     m->addActions ({ act.zoomIn, act.zoomOut, act.zoomSelection, act.showAll });
     m->addSeparator();
@@ -886,10 +889,14 @@ QWidget* EditorWindow::buildSound()
     fxPanel->hide();
     col->addWidget (fxPanel);
     connect (fxPanel, &FxPanel::closed, this, [this] { showFx (noFx); });
-    connect (fxPanel, &FxPanel::added, this, [this] (const QString& kind)
-    {
-        changeSong (tr ("Add %1").arg (effectName (kind.toStdString())), [&] (edit::Song& s) { if (auto& list = effects (s); list.size() < edit::kEffects) list.push_back (freshEffect (kind.toStdString(), edit::newEffect (s))); });
-    });
+    picker = new PluginPicker (pluginSearch, this);
+    fxPanel->pick = [this] (QWidget* near) { if (! job.running()) picker->open (near); };
+    connect (picker, &PluginPicker::fuzzyChosen, this, [this] (const QString& kind) { addEffect (effectName (kind.toStdString()), [&] (int id) { return freshEffect (kind.toStdString(), id); }); });
+    connect (picker, &PluginPicker::pluginChosen, this, &EditorWindow::addPlugin);
+    connect (picker, &PluginPicker::settingsWanted, this, &EditorWindow::pluginSettings);
+    connect (fxPanel, &FxPanel::windowWanted, this, [this] (int id) { audio::PluginDock::get().showWindow (id, windowTitle_ (id)); });
+    connect (fxPanel, &FxPanel::retryWanted, this, [this] (int id) { audio::PluginDock::get().again (id); showSound(); });
+    connect (fxPanel, &FxPanel::pluginTurned, this, [this] { if (! pluginsTurned) { pluginsTurned = true; refresh(); } rescueTimer->start(); });
     connect (fxPanel, &FxPanel::removed, this, [this] (int n)
     {
         changeSong (tr ("Remove Effect"), [&] (edit::Song& s) { auto& list = effects (s); if (n < (int) list.size()) list.erase (list.begin() + n); });

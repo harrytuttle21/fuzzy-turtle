@@ -1,5 +1,6 @@
 // Fuzzy Quick Audio Editor — le panneau des effets (voir fx_panel.h). Licence : GPLv3.
 #include "fx_panel.h"
+#include "plugin_dock.h"
 #include "wave_view.h"
 
 #include <QAction>
@@ -10,6 +11,9 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QSlider>
+#include <QFileInfo>
+#include <QTimer>
+#include <QXmlStreamReader>
 #include <fuzzy/effects.h>
 #include <fuzzy/look.h>
 
@@ -20,16 +24,17 @@ QString effectName (const std::string& kind)
     const fzfx::Spec* s = fzfx::find (kind);
     return s == nullptr ? QString() : QString (s->name).remove ("Fuzzy ");
 }
+QString effectName (const edit::Effect& e) { return e.isPlugin() ? QString::fromStdString (e.plug->name) : effectName (e.kind); }
 edit::Effect freshEffect (const std::string& kind, int id)
 {
-    edit::Effect e { id, kind, {}, true, 0 };
+    edit::Effect e { id, kind, {}, true, 0, nullptr, nullptr };
     if (const fzfx::Spec* s = fzfx::find (kind)) for (const fzfx::Param& p : s->params) e.values.push_back (p.start);
     return e;
 }
-static std::vector<const fzfx::Spec*> kinds()
+std::vector<std::string> fuzzyEffects()
 {
-    std::vector<const fzfx::Spec*> list;
-    for (const fzfx::Spec& s : fzfx::all()) if (! s.instrument) list.push_back (&s);
+    std::vector<std::string> list;
+    for (const fzfx::Spec& s : fzfx::all()) if (! s.instrument) list.push_back (s.id);
     return list;
 }
 
@@ -80,7 +85,7 @@ FxPanel::FxPanel (QWidget* parent) : QWidget (parent)
         connect (b, &QPushButton::clicked, this, [this, i]
         {
             if (i < (int) list.size()) return choose (i);
-            addMenu ({});
+            if (list.size() < edit::kEffects && pick) pick (slots_[list.size()]);
         });
         connect (b, &FxSlot::dropped, this, [this, i] (QPoint p)
         {
@@ -109,6 +114,8 @@ FxPanel::FxPanel (QWidget* parent) : QWidget (parent)
     };
     preset = push ({}, tr ("Ready-made settings"));
     key = push ({}, tr ("The track that commands this Compressor: when it sounds, this one goes down"));
+    window = push (tr ("Open Window"), tr ("The window of this plugin"));
+    window->setProperty ("main", true);
     hint = new QLabel (this);
     T::dress (hint, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)); });
     bypass = push (tr ("Bypass"), tr ("Hear without this effect"));
@@ -119,6 +126,7 @@ FxPanel::FxPanel (QWidget* parent) : QWidget (parent)
     head->addSpacing (10);
     head->addWidget (preset);
     head->addWidget (key);
+    head->addWidget (window);
     head->addSpacing (6);
     head->addWidget (hint, 1);
     for (auto* b : { bypass, drop, close }) head->addWidget (b);
@@ -127,13 +135,18 @@ FxPanel::FxPanel (QWidget* parent) : QWidget (parent)
     right->addWidget (area, 1);
     row->addLayout (right, 1);
     connect (close, &QPushButton::clicked, this, &FxPanel::closed);
+    connect (window, &QPushButton::clicked, this, [this] { if (now() != nullptr) emit windowWanted (now()->id); });
+    follow = new QTimer (this);
+    follow->setInterval (250);
+    connect (follow, &QTimer::timeout, this, [this] { if (isVisible() && now() != nullptr && now()->isPlugin()) { if (partial || builtState != (int) audio::PluginDock::get().state (now()->id)) { built = -1; values(); } else pluginValues(); } });
+    follow->start();
     connect (drop, &QPushButton::clicked, this, [this] { if (now() != nullptr) emit removed (slot); });
     connect (bypass, &QPushButton::clicked, this, [this] (bool off)
     {
         if (now() == nullptr) return;
         edit::Effect e = *now();
         e.on = ! off;
-        emit changed (slot, e, off ? tr ("Bypass %1").arg (effectName (e.kind)) : tr ("%1 On").arg (effectName (e.kind)));
+        emit changed (slot, e, off ? tr ("Bypass %1").arg (effectName (e)) : tr ("%1 On").arg (effectName (e)));
     });
     connect (preset, &QPushButton::clicked, this, [this]
     {
@@ -155,19 +168,10 @@ FxPanel::FxPanel (QWidget* parent) : QWidget (parent)
         emit changed (slot, e, tr ("Side-chain"));
     });
 }
-void FxPanel::addMenu (QPoint)
-{
-    if (list.size() >= edit::kEffects) return;
-    QStringList names;
-    for (const auto* s : kinds()) names << effectName (s->id);
-    const int got = menu (slots_[list.size()], names, -1);
-    if (got < 0 || got >= names.size()) return;
-    slot = (int) list.size();
-    emit added (kinds()[(size_t) got]->id);
-}
+void FxPanel::adding() { slot = (int) list.size(); }
 void FxPanel::pickPreset (int n)
 {
-    if (now() == nullptr) return;
+    if (now() == nullptr || now()->isPlugin()) return;
     const fzfx::Spec& s = *fzfx::find (now()->kind);
     if (n < 0 || n >= (int) s.presets.size()) return;
     edit::Effect e = *now();
@@ -201,6 +205,7 @@ void FxPanel::build()
     grid->setContentsMargins (0, 0, 0, 0);
     grid->setVerticalSpacing (14);
     built = now() == nullptr ? 0 : now()->id;
+    builtState = -1;
     if (now() == nullptr)
     {
         auto* l = new QLabel (tr ("Add an effect: you hear it at once. It is written only when you export, never in your sounds."), area);
@@ -208,6 +213,7 @@ void FxPanel::build()
         grid->addWidget (l, 0, 0, Qt::AlignTop);
         return;
     }
+    if (now()->isPlugin()) return pluginArea();
     const fzfx::Spec& s = *fzfx::find (now()->kind);
     std::vector<int> seen;
     for (int i = 0; i < (int) s.params.size(); ++i) if (! s.params[(size_t) i].place && ! s.params[(size_t) i].listening) seen.push_back (i);
@@ -268,20 +274,156 @@ void FxPanel::build()
     for (int i = 0; i < across; ++i) { grid->setColumnStretch (i, 1); grid->setColumnMinimumWidth (i, 80); }
     grid->setRowStretch (2, 1);
 }
+// Ou est le fichier d'un plugin ; "" : un AU, macOS le retrouve par son nom
+static QString fileOf (const edit::Plug& p)
+{
+    QXmlStreamReader xml (QString::fromStdString (p.xml));
+    return p.format == "VST3" && xml.readNextStartElement() ? xml.attributes().value ("file").toString() : QString();
+}
+void FxPanel::pluginArea()
+{
+    auto& dock = audio::PluginDock::get();
+    const int id = now()->id;
+    const auto how = dock.state (id);
+    builtState = (int) how;
+    partial = false;
+    window->setEnabled (how == audio::PluginDock::ready || how == audio::PluginDock::opening);
+    if (how != audio::PluginDock::ready)
+    {
+        const QString file = fileOf (*now()->plug);
+        const bool away = how == audio::PluginDock::failed && ! file.isEmpty() && ! QFileInfo::exists (file);
+        auto* box = new QWidget (area);
+        box->setObjectName ("trouble");
+        box->setAttribute (Qt::WA_StyledBackground);
+        const bool bad = how != audio::PluginDock::opening;
+        T::dress (box, [bad] { return bad ? QString ("QWidget#trouble { background: %1; border-radius: 8px; }").arg (T::css (T::pick ({ 58, 28, 32 }, { 251, 220, 220 }, { 90, 0, 8 }))) : QString(); });
+        auto* h = new QHBoxLayout (box);
+        h->setContentsMargins (bad ? 16 : 0, bad ? 12 : 0, 16, bad ? 12 : 0);
+        auto* l = new QLabel (box);
+        l->setWordWrap (true);
+        l->setTextFormat (Qt::PlainText);
+        l->setText (how == audio::PluginDock::opening ? tr ("This plugin is opening…")
+                  : how == audio::PluginDock::crashed ? tr ("This plugin stopped working. The sound goes on without it, and your edits are safe.\nRestart brings back its last known settings.")
+                  : away ? tr ("This plugin is not on this computer. The sound goes on without it.\nIts settings stay in the project, and come back with the plugin.")
+                         : tr ("This plugin did not open: %1. The sound goes on without it.\nIts settings stay in the project.").arg (QString::fromStdString (dock.error (id))));
+        h->addWidget (l, 1);
+        retry = nullptr;
+        if (bad)
+        {
+            retry = new QPushButton (how == audio::PluginDock::crashed ? tr ("Restart") : tr ("Try Again"), box);
+            retry->setProperty ("main", true);
+            retry->setFocusPolicy (Qt::NoFocus);
+            connect (retry, &QPushButton::clicked, this, [this, id] { emit retryWanted (id); });
+            h->addWidget (retry);
+        }
+        grid->addWidget (box, 0, 0, Qt::AlignTop);
+        box->show();
+        return;
+    }
+    grid->setHorizontalSpacing (24);
+    const int many = dock.params (id);
+    partial = false;
+    for (int i = 0, n = 0; i < std::min (many, 64) && n < 8; ++i)
+    {
+        audio::PluginDock::Param p;
+        if (! dock.param (id, i, p)) { partial = true; break; }
+        if (p.name.empty()) continue;
+        auto* box = new QWidget (area);
+        auto* col = new QVBoxLayout (box);
+        col->setContentsMargins (0, 0, 0, 0);
+        col->setSpacing (4);
+        auto* words = new QHBoxLayout;
+        auto* l = new QLabel (QString::fromStdString (p.name), box);
+        T::dress (l, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)); });
+        l->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
+        words->addWidget (l, 1);
+        Knob k;
+        k.param = i;
+        const int at = (int) knobs.size();
+        if (p.steps == 2)
+        {
+            auto* b = new QPushButton (box);
+            b->setCheckable (true);
+            b->setFocusPolicy (Qt::NoFocus);
+            b->setObjectName ("small");
+            b->setFixedHeight (28);
+            b->setAccessibleName (l->text());
+            connect (b, &QPushButton::clicked, this, [this, at] { turn (at); });
+            k.set = b;
+        }
+        else
+        {
+            k.value = new QLabel (box);
+            k.value->setStyleSheet ("font-weight: 600; font-size: 13px;");
+            words->addWidget (k.value);
+            auto* q = new QSlider (Qt::Horizontal, box);
+            q->setRange (0, p.steps > 2 ? p.steps - 1 : 1000);
+            q->setFocusPolicy (Qt::NoFocus);
+            q->setFixedHeight (22);
+            q->setAccessibleName (l->text());
+            q->installEventFilter (this);
+            connect (q, &QSlider::valueChanged, this, [this, at] { turn (at); });
+            k.set = q;
+        }
+        col->addLayout (words);
+        col->addWidget (k.set);
+        knobs.push_back (k);
+        grid->addWidget (box, n / 4, n % 4, Qt::AlignTop);
+        box->show();
+        ++n;
+    }
+    for (int i = 0; i < 4; ++i) { grid->setColumnStretch (i, 1); grid->setColumnMinimumWidth (i, 80); }
+    if (knobs.empty()) grid->addWidget (new QLabel (partial ? tr ("Reading its settings…") : tr ("This plugin shows its settings in its window only."), area), 0, 0, Qt::AlignTop);
+    grid->setRowStretch (2, 1);
+}
+void FxPanel::pluginValues()
+{
+    if (now() == nullptr || ! now()->isPlugin()) return;
+    for (const Knob& k : knobs)
+    {
+        audio::PluginDock::Param p;
+        if (! audio::PluginDock::get().param (now()->id, k.param, p)) continue;
+        const QSignalBlocker quiet (k.set);
+        const QString words = QString::fromStdString (p.text);
+        if (k.value == nullptr) { auto* b = static_cast<QPushButton*> (k.set); b->setChecked (p.value >= 0.5f); b->setText (words); continue; }
+        auto* q = static_cast<QSlider*> (k.set);
+        if (! q->isSliderDown()) q->setValue ((int) std::lround (p.value * (float) q->maximum()));
+        k.value->setText (fontMetrics().elidedText (words, Qt::ElideRight, 110));
+    }
+}
 void FxPanel::values()
 {
-    if (built != (now() == nullptr ? 0 : now()->id) || (now() == nullptr && area->layout() == nullptr)) build();
+    const int state_ = now() != nullptr && now()->isPlugin() ? (int) audio::PluginDock::get().state (now()->id) : -1;
+    if (built != (now() == nullptr ? 0 : now()->id) || builtState != state_ || (now() == nullptr && area->layout() == nullptr)) build();
     for (int i = 0; i < (int) slots_.size(); ++i)
     {
         FxSlot* b = slots_[(size_t) i];
         const bool full = i < (int) list.size();
-        b->setText (full ? effectName (list[(size_t) i].kind) + (list[(size_t) i].on ? QString() : tr ("  (off)")) : tr ("+ Add effect"));
+        QString words = full ? effectName (list[(size_t) i]) : tr ("+ Add effect"), side = full && ! list[(size_t) i].on ? tr ("off") : QString();
+        if (full && list[(size_t) i].isPlugin())
+        {
+            const auto how = audio::PluginDock::get().state (list[(size_t) i].id);
+            if (how == audio::PluginDock::opening) side = tr ("opening…");
+            else if (how == audio::PluginDock::crashed) side = tr ("stopped");
+            else if (how != audio::PluginDock::ready) side = tr ("not open");
+        }
+        b->setText (fontMetrics().elidedText (words, Qt::ElideRight, side.isEmpty() ? 190 : 125) + (side.isEmpty() ? QString() : "  (" + side + ")"));
         b->setEnabled (i <= (int) list.size());
         b->setToolTip (full ? tr ("Drag it onto another one to change the order") : QString());
         T::dress (b, [full, here = full && i == slot] { return QString ("text-align: left; padding: 0 13px; background: %1; color: %2;").arg (T::css (here ? T::orange : full ? T::button : T::back), T::css (here ? T::onOrange : full ? T::text : T::soft)); });
     }
     const edit::Effect* e = now();
     for (QWidget* w : { (QWidget*) preset, (QWidget*) bypass, (QWidget*) drop, (QWidget*) name }) w->setVisible (e != nullptr);
+    window->setVisible (e != nullptr && e->isPlugin());
+    if (e != nullptr && e->isPlugin())
+    {
+        preset->hide();
+        key->hide();
+        name->setText (fontMetrics().elidedText (effectName (*e), Qt::ElideRight, 260));
+        hint->setText (QString::fromStdString (e->plug->maker + (e->plug->maker.empty() ? "" : " · ") + (e->plug->format == "AudioUnit" ? "AU" : e->plug->format)));
+        bypass->setChecked (! e->on);
+        return pluginValues();
+    }
     key->setVisible (e != nullptr && e->kind == "fuzzy.compressor" && ! tracks.empty());
     hint->clear();
     if (e == nullptr) return;
@@ -315,6 +457,15 @@ void FxPanel::turn (int n)
 {
     if (now() == nullptr || n >= (int) knobs.size()) return;
     const Knob& k = knobs[(size_t) n];
+    if (now()->isPlugin())
+    {
+        auto& dock = audio::PluginDock::get();
+        const auto* q = qobject_cast<QSlider*> (k.set);
+        dock.setParam (now()->id, k.param, q != nullptr ? (float) q->value() / (float) q->maximum() : static_cast<QPushButton*> (k.set)->isChecked() ? 1.0f : 0.0f);
+        pluginValues();
+        emit pluginTurned();
+        return;
+    }
     const fzfx::Spec& s = *fzfx::find (now()->kind);
     edit::Effect e = *now();
     bool held = false;
@@ -343,6 +494,7 @@ bool FxPanel::eventFilter (QObject* o, QEvent* e)
     if (e->type() == QEvent::MouseButtonDblClick)
     {
         auto* q = static_cast<QSlider*> (o);
+        if (! q->property ("start").isValid()) return false;            // un plugin : on ne connait pas sa valeur de depart
         q->setSliderDown (false);
         q->setValue ((int) std::lround (q->property ("start").toFloat() * (float) q->maximum()));
         return true;

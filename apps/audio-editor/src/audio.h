@@ -39,8 +39,10 @@ public:
     explicit SongReader (const edit::Song&);
     ~SongReader();
     bool read (float* left, float* right, edit::Frames start, int count);
+    const std::string& trouble() const { return wrong; }               // AE6a : un plugin n'a pas suivi
 
 private:
+    std::string wrong;
     struct One { std::unique_ptr<Reader> reader; edit::Sides level; };
     std::unique_ptr<Desk> desk;                       // avec des effets : se lit dans l'ordre ; ailleurs, on repart de zero
     edit::Frames next = -1;

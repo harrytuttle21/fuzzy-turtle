@@ -57,6 +57,13 @@ static QJsonArray effectsToJson (const std::vector<edit::Effect>& list, const ed
     QJsonArray all;
     for (const edit::Effect& e : list)
     {
+        if (e.isPlugin())                             // AE6a : de quoi le retrouver, et ses reglages
+        {
+            const auto words = [] (const std::string& t) { return QString::fromStdString (t); };
+            all.append (QJsonObject { { "kind", edit::kPlugin }, { "on", e.on }, { "state", e.state != nullptr ? words (*e.state) : QString() },
+                                      { "plugin", QJsonObject { { "name", words (e.plug->name) }, { "maker", words (e.plug->maker) }, { "format", words (e.plug->format) }, { "description", words (e.plug->xml) } } } });
+            continue;
+        }
         const fzfx::Spec* spec = fzfx::find (e.kind);
         if (spec == nullptr) continue;
         QJsonObject values, o { { "kind", QString::fromStdString (e.kind) }, { "on", e.on } };
@@ -73,9 +80,18 @@ static std::vector<edit::Effect> effectsFromJson (const QJsonArray& all, int& id
     for (const QJsonValue v : all)
     {
         const std::string kind = v["kind"].toString().toStdString();
+        if (kind == edit::kPlugin && list.size() < edit::kEffects)
+        {
+            const QJsonValue p = v["plugin"];
+            const auto words = [] (const QJsonValue& x) { return x.toString().toStdString(); };
+            edit::Effect e { ++id, kind, {}, v["on"].toBool (true), 0, std::make_shared<const edit::Plug> (edit::Plug { words (p["name"]), words (p["maker"]), words (p["format"]), words (p["description"]) }), nullptr };
+            if (const auto s = words (v["state"]); ! s.empty()) e.state = std::make_shared<const std::string> (s);
+            list.push_back (e);
+            continue;
+        }
         const fzfx::Spec* spec = fzfx::find (kind);
         if (spec == nullptr || spec->instrument || list.size() >= edit::kEffects) continue;
-        edit::Effect e { ++id, kind, {}, v["on"].toBool (true), std::max (0, v["sidechain"].toInt()) };                 // les pistes relues ont leur rang pour id
+        edit::Effect e { ++id, kind, {}, v["on"].toBool (true), std::max (0, v["sidechain"].toInt()), nullptr, nullptr };                 // les pistes relues ont leur rang pour id
         for (const fzfx::Param& p : spec->params) e.values.push_back (std::clamp ((float) v["values"][p.id].toDouble (p.start), 0.0f, 1.0f));
         list.push_back (e);
     }
@@ -87,6 +103,7 @@ QJsonObject songToJson (const edit::Song& s, std::vector<edit::SourcePtr>& sourc
     QJsonObject o = plainSongToJson (s, sources);
     if (std::abs (s.tempo - 120) > 1e-9) o["tempo"] = s.tempo;
     if (s.time != 0) o["time"] = s.time;
+    if (edit::hasPlugins (s)) return { { "montage", o } };                           // de meme, une 0.11.0 refuse : elle perdrait les plugins
     return edit::hasEffects (s) ? QJsonObject { { "song", o } } : o;                 // une 0.6.0 n'y trouve rien et refuse : elle perdrait les effets
 }
 static QJsonObject plainSongToJson (const edit::Song& s, std::vector<edit::SourcePtr>& sources)
@@ -118,7 +135,7 @@ static QJsonObject plainSongToJson (const edit::Song& s, std::vector<edit::Sourc
     if (! s.masterFx.empty()) master["effects"] = effectsToJson (s.masterFx, s);
     return { { "rate", s.rate() }, { "tracks", tracks }, { "master", master }, { "markers", markersToJson (s.loose) } };
 }
-bool empty (const QJsonObject& m) { return m["song"].isObject() ? empty (m["song"].toObject()) : m["pieces"].toArray().isEmpty() && m["tracks"].toArray().isEmpty(); }
+bool empty (const QJsonObject& m) { return m["montage"].isObject() ? empty (m["montage"].toObject()) : m["song"].isObject() ? empty (m["song"].toObject()) : m["pieces"].toArray().isEmpty() && m["tracks"].toArray().isEmpty(); }
 
 static bool soundFromJson (const QJsonObject& o, const std::vector<edit::SourcePtr>& sources, edit::Sound& s)
 {
@@ -150,6 +167,7 @@ static bool soundFromJson (const QJsonObject& o, const std::vector<edit::SourceP
 }
 bool songFromJson (const QJsonObject& o, const std::vector<edit::SourcePtr>& sources, edit::Song& s)
 {
+    if (o["montage"].isObject()) return songFromJson (o["montage"].toObject(), sources, s);
     if (o["song"].isObject()) return songFromJson (o["song"].toObject(), sources, s);
     s = {};
     int effect = 0;

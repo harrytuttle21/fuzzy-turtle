@@ -53,6 +53,7 @@ EditorWindow::EditorWindow()
         box.exec();
         return (int) list.indexOf (static_cast<QPushButton*> (box.clickedButton()));
     };
+    runPlugins = [] (PluginDialog& d) { d.exec(); return d.rulesChanged; };
     runExport = [] (ExportDialog& d) { return d.exec() == QDialog::Accepted; };
     askName = [this] (const QString& t, const QString& was) -> QString
     {
@@ -80,6 +81,10 @@ EditorWindow::EditorWindow()
         return QFileDialog::getOpenFileName (this, tr ("Where is “%1”?").arg (QFileInfo (lost).fileName()), QFileInfo (lost).absolutePath(), tr ("All files (*)"));
     };
     AudioDialog::load (player);
+    pluginRules();
+    auto* pluginTimer = new QTimer (this);
+    connect (pluginTimer, &QTimer::timeout, this, &EditorWindow::pluginTick);
+    pluginTimer->start (40);
     if (const QString f = QSettings().value ("takeRunning").toString(); ! f.isEmpty())
     {
         QSettings().remove ("takeRunning");
@@ -128,13 +133,15 @@ EditorWindow::~EditorWindow()
     job.disconnect (this);
     job.stop();
     player.stop();
+    audio::PluginDock::get().shutDown();
 }
 
 // ------------------------------------------------------------------------------------------------ ouvrir, quitter
 void EditorWindow::leave (std::function<void()> then)
 {
+    freshen();
     if (! unsaved()) return then();
-    const auto drop = [&] { savedId = history[now].id; rescueTimer->stop(); rescue.clear(); then(); };
+    const auto drop = [&] { pluginsTurned = false; savedId = history[now].id; rescueTimer->stop(); rescue.clear(); then(); };
     if (! projectFolder.isEmpty())
     {
         const int answer = ask (tr ("Save the project?"), tr ("“%1” has edits that are not saved. Leaving loses them.").arg (name),
@@ -260,6 +267,9 @@ void EditorWindow::begin (const edit::Song& s, const QString& n, int edits, cons
     picked.clear();
     wave->forgetHeights();
     now = 0;
+    pluginsTurned = false;
+    audio::PluginDock::get().closeAll();
+    audio::PluginDock::get().follow (s);
     editsBefore = edits;
     savedId = edits > 0 ? 0 : history[0].id;          // restaure : pas encore exporte
     for (const edit::Track& t : s.tracks) for (const edit::Piece& p : t.sound.pieces)
@@ -310,6 +320,7 @@ void EditorWindow::restore (const QString& folder)
 void EditorWindow::closeEvent (QCloseEvent* e)
 {
     if (recording()) { e->ignore(); return finishRecording (tr ("The take is finished and kept. Close again to leave.")); }
+    if (! closing) freshen();
     if (closing || ! unsaved()) { stopPlaying(); job.stop(); e->accept(); return; }
     e->ignore();
     closePanel();
@@ -659,6 +670,8 @@ void EditorWindow::changeEach (const QString& what, const std::function<void (ed
 }
 void EditorWindow::commit (const QString& label, edit::Song s, Frames a, Frames b, Frames cursor)
 {
+    freshen();
+    audio::PluginDock::get().capture (s);             // elle a ete copiee juste avant
     State& before = history[now];
     before.a = wave->selectionStart();
     before.b = wave->selectionEnd();
@@ -689,6 +702,8 @@ void EditorWindow::setMix (const QString& label, const std::function<void (edit:
     }
     if (same) return player.setMix (s);
     closePanel();
+    freshen();
+    audio::PluginDock::get().capture (s);
     State next = history[now];
     next.song = std::move (s);
     next.track = active;
@@ -707,6 +722,7 @@ void EditorWindow::go (size_t to)
     if (playing) { player.stop(); on = false; }
     now = to;
     const State& s = history[now];
+    audio::PluginDock::get().follow (s.song);
     active = std::clamp (s.track, 0, (int) s.song.tracks.size() - 1);
     std::erase_if (picked, [&s] (int id) { return std::none_of (s.song.tracks.begin(), s.song.tracks.end(), [id] (const edit::Track& t) { return t.id == id; }); });
     if (picked.size() < 2 || ! picked.contains (s.song.tracks[(size_t) active].id)) picked.clear();
@@ -808,6 +824,7 @@ void EditorWindow::pickTrack (int n, Qt::KeyboardModifiers keys)
 void EditorWindow::copyEffects()
 {
     if (! several() || job.running()) return;
+    freshen();
     const size_t from = (size_t) active;
     const auto to = targets();
     changeSong (tr ("Copy Effects"), [&] (edit::Song& s)
@@ -870,6 +887,91 @@ void EditorWindow::addTrack()
     down->setValue (down->maximum());
     if (song().tracks.size() == 2) wave->showAll();
 }
+// ------------------------------------------------------------------------------------------------ les plugins (AE6a)
+void EditorWindow::pluginRules()
+{
+    std::vector<std::string> inside;
+    for (const QString& n : QSettings().value (plugins::kInside).toStringList()) inside.push_back (n.toStdString());
+    const QString helper = plugins::helper();
+    audio::PluginDock::get().setRules (helper.toStdString(), plugins::ownProcess() && ! helper.isEmpty(), inside);
+}
+void EditorWindow::freshen()
+{
+    if (hasSound() && audio::PluginDock::get().capture (history[now].song)) pluginsTurned = true;
+}
+std::string EditorWindow::windowTitle_ (int effect) const
+{
+    for (const edit::Track& t : song().tracks) for (const edit::Effect& e : t.fx) if (e.id == effect) return song().mixing ? t.name : baseName().toStdString();
+    return "Master";
+}
+void EditorWindow::addEffect (const QString& label, const std::function<edit::Effect (int)>& make)
+{
+    if (! hasSound() || job.running()) return;
+    fxPanel->adding();
+    changeSong (tr ("Add %1").arg (label), [&] (edit::Song& s) { if (auto& list = effects (s); list.size() < edit::kEffects) list.push_back (make (edit::newEffect (s))); });
+}
+void EditorWindow::addPlugin (const plugins::Info& p)
+{
+    int id_ = 0;
+    addEffect (p.name, [&] (int id)
+    {
+        id_ = id;
+        return edit::Effect { id, edit::kPlugin, {}, true, 0, std::make_shared<const edit::Plug> (edit::Plug { p.name.toStdString(), p.maker.toStdString(), p.format.toStdString(), p.xml.toStdString() }), nullptr };
+    });
+    if (id_ != 0) audio::PluginDock::get().showWindow (id_, windowTitle_ (id_));                   // 5a : des qu'il est ouvert
+}
+void EditorWindow::pluginSettings()
+{
+    if (recording() || job.running()) return;
+    stopPlaying();
+    PluginDialog d (pluginSearch, this);
+    if (! runPlugins (d)) return;
+    freshen();
+    pluginRules();
+    audio::PluginDock::get().openAgain();
+    if (fxOpen != noFx) showSound();
+}
+void EditorWindow::pluginTick()
+{
+    using Dock = audio::PluginDock;
+    bool again = false, shown_ = false;
+    for (const auto& n : Dock::get().tick())
+    {
+        again |= n.what == Dock::opened || n.what == Dock::moved;
+        shown_ |= n.what != Dock::touched && n.what != Dock::moved;
+        if (n.what == Dock::touched && ! pluginsTurned) { pluginsTurned = true; refresh(); }
+        if (n.what == Dock::touched) rescueTimer->start();
+        QString who;
+        if (hasSound())
+        {
+            for (const edit::Track& t : song().tracks) for (const edit::Effect& e : t.fx) if (e.id == n.effect) who = effectName (e);
+            for (const edit::Effect& e : song().masterFx) if (e.id == n.effect) who = effectName (e);
+        }
+        if (n.what == Dock::stopped && ! who.isEmpty()) say (tr ("“%1” stopped working. The sound goes on without it. FX > Restart brings it back.").arg (who), 20000);
+        if (n.what == Dock::notOpened && ! who.isEmpty()) say (tr ("“%1” did not open. The sound goes on without it.").arg (who), 15000);
+    }
+    if (shown_ && fxOpen != noFx) showSound();
+    if (again && on && ! recording() && ! job.running()) { const Frames at = player.position(); player.stop(); on = false; playFrom (at); }              // il entre dans le son, son retard compte
+}
+void EditorWindow::withPlugins (std::function<void()> then)
+{
+    using Dock = audio::PluginDock;
+    if (! hasSound() || ! edit::hasPlugins (song())) return then();
+    if (Dock::get().opening_())
+    {
+        say (tr ("Waiting for the plugins to open…"), 60000);
+        QTimer::singleShot (100, this, [this, then] { withPlugins (then); });
+        return;
+    }
+    message.clear();
+    QStringList out;
+    const auto look = [&] (const std::vector<edit::Effect>& l) { for (const edit::Effect& e : l) if (e.isPlugin() && e.on && Dock::get().state (e.id) != Dock::ready) out << tr ("“%1”").arg (effectName (e)); };
+    for (const edit::Track& t : song().tracks) look (t.fx);
+    look (song().masterFx);
+    out.removeDuplicates();
+    if (! out.isEmpty() && ask (tr ("Export without a plugin?"), tr ("%1 is not working here: the file will not have its effect.").arg (out.join (", ")), { tr ("Export Anyway"), tr ("Cancel") }) != 0) return refresh();
+    then();
+}
 void EditorWindow::removeTrack()
 {
     if (! hasSound() || ! song().mixing || song().tracks.size() < 2 || job.running()) return;
@@ -901,6 +1003,7 @@ void EditorWindow::copyTrack()
 {
     if (! hasSound() || ! song().mixing || job.running()) return;
     if ((int) song().tracks.size() >= edit::kTracks) return say (tr ("%1 tracks at most").arg (edit::kTracks));
+    freshen();
     changeSong (tr ("Duplicate Track"), [this] (edit::Song& s)
     {
         const size_t from = (size_t) active;
@@ -962,6 +1065,7 @@ void EditorWindow::linkHead (TrackHead* h, int n)
 }
 void EditorWindow::saveRescue()
 {
+    freshen();
     if (! unsaved()) return;
     if (! rescue.write (song(), name, editsBefore + (int) now, projectFolder)) say (tr ("The rescue copy cannot be written: is the disk full?"), 15000);
 }
@@ -1581,12 +1685,14 @@ void EditorWindow::writeProject (const QString& folder, bool fresh, std::functio
     {
         QJsonObject data = projectData;
         if (fresh) data.remove ("meta");              // un autre projet : son propre numero
+        freshen();
         const QString error = projectfile::save (folder, data, song(), [this] (const QString& f) { return hashes[f]; }, *copies);
         if (! error.isEmpty()) return say (tr ("Not saved: %1").arg (error), 20000);
         projectData = data;
         projectFolder = folder;
         name = QFileInfo (folder).fileName();
         savedId = history[now].id;
+        pluginsTurned = false;
         rescueTimer->stop();
         rescue.clear();
         remember (folder, (double) song().length() / song().rate());
@@ -1667,7 +1773,7 @@ void EditorWindow::exportWith (int part, std::function<void()> then)
     if (d.chosen() == ExportDialog::eachPart) for (const auto& t : d.targets()) files.push_back ({ t.file, t.a, t.b, t.title, t.track, mixing ? t.track - 1 : -1, mixing });
     else if (d.chosen() == ExportDialog::selectionOnly) files.push_back ({ d.file(), wave->selectionStart(), wave->selectionEnd(), {}, 0 });
     else files.push_back ({ d.file(), 0, song().length(), {}, 0, -1, true });
-    startExport (std::move (files), d.format(), d.chosen() == ExportDialog::wholeSound, std::move (then));
+    withPlugins ([this, files, format = d.format(), everything = d.chosen() == ExportDialog::wholeSound, then] { startExport (files, format, everything, then); });
 }
 void EditorWindow::startExport (std::vector<Out> files, audio::Format format, bool everything, std::function<void()> then)
 {
@@ -1724,6 +1830,7 @@ void EditorWindow::startExport (std::vector<Out> files, audio::Format format, bo
         if (everything && projectFolder.isEmpty())    // des parties seulement : le reste n'est pas a l'abri. Un projet : c'est lui qui compte
         {
             savedId = id;
+            pluginsTurned = false;
             if (! unsaved()) { rescueTimer->stop(); rescue.clear(); }
         }
         const QString what = count == 1 ? tr ("“%1” is exported").arg (first) : tr ("%1 files are exported").arg (count);

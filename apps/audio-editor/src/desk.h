@@ -8,26 +8,43 @@
 
 #include <array>
 #include <atomic>
+#include <functional>
+#include <string>
+
+// AE6a : un plugin VST3 ou AU ouvert, vu de la table (plugin_dock.cpp)
+struct Moment { fzfx::SongTime time; edit::Frames place = 0; int meter = 0; double until = 0; };      // until : l'heure limite (ms) ; 0 : on attend (export)
+struct Plugged
+{
+    virtual ~Plugged() = default;
+    virtual void restart (bool offline) = 0;          // plus d'echo ; offline : pour un export
+    virtual int latency() const = 0;
+    // l, r : a l'entree, le son sans lui, retarde comme lui ; il reste tel quel si le plugin n'est pas ouvert, ou pas pret a temps
+    virtual void run (const float* inL, const float* inR, float* l, float* r, int n, const Moment&) = 0;
+    virtual std::string trouble() const = 0;          // pendant l'export : il a manque quelque chose
+};
+inline std::function<std::shared_ptr<Plugged> (const edit::Effect&)> findPlugged;
 
 constexpr int kChunk = 256;                           // jamais plus d'un coup : lecture et export calculent pareil
 
 class Unit                                            // un effet
 {
 public:
-    Unit (const edit::Effect& e, double r) : id (e.id), kind (e.kind), spec (fzfx::find (e.kind)), core (spec->make()), rate (r)
+    Unit (const edit::Effect& e, double r, bool offline_) : id (e.id), kind (e.kind), spec (fzfx::find (e.kind)), core (spec != nullptr ? spec->make() : nullptr),
+        plugged (e.isPlugin() && findPlugged ? findPlugged (e) : nullptr), rate (r), offline (offline_)
     {
         step = (float) (1 / (0.01 * rate));
         set (e, true);
-        reset();
+        reset (false);
         amount = on ? 1.0f : 0.0f;
     }
-    void reset()
+    void reset (bool plugins = true)
     {
-        core->prepare (rate);
-        late = core->latency();
+        if (plugged != nullptr && plugins) plugged->restart (offline);
+        if (core != nullptr) core->prepare (rate);
+        late = core != nullptr ? core->latency() : plugged != nullptr ? plugged->latency() : 0;
         for (auto& d : line) d.assign ((size_t) late + 1, 0.0f);
         place = 0;
-        if (late == 0) return;                        // Maximizer : il passe du son direct au sien en 10 ms ; que ce soit fait avant le debut
+        if (late == 0 || core == nullptr) return;                        // Maximizer : il passe du son direct au sien en 10 ms ; que ce soit fait avant le debut
         std::array<float, fzfx::kMaxParams> v {};
         for (size_t i = 0; i < v.size(); ++i) v[i] = values[i];
         for (int done = 0; (double) done < 0.05 * rate; done += kChunk) { std::array<float, kChunk> l {}, r {}; core->process (l.data(), r.data(), kChunk, v.data(), {}); }
@@ -40,8 +57,9 @@ public:
         keyed = e.key != 0;
     }
     int latency() const { return late; }
+    std::string trouble() const { return plugged != nullptr ? plugged->trouble() : std::string(); }
     // Tourne aussi quand il est coupe (Bypass) : le rallumer ne reveille pas un vieil echo
-    void run (float* l, float* r, int n, const fzfx::SongTime& time, const float* keyL, const float* keyR)
+    void run (float* l, float* r, int n, const Moment& now, const float* keyL, const float* keyR)
     {
         std::array<float, kChunk> dl, dr;
         for (int i = 0; i < n; ++i)                   // le son direct, retarde comme l'effet
@@ -52,12 +70,16 @@ public:
             dl[(size_t) i] = late == 0 ? l[i] : line[0][place];
             dr[(size_t) i] = late == 0 ? r[i] : line[1][place];
         }
-        std::array<float, fzfx::kMaxParams> v {};
-        for (size_t i = 0; i < v.size(); ++i) v[i] = values[i];
-        if (kind == "fuzzy.compressor") v[fzfx::comp::Key] = keyed ? fzfx::comp::keyValue (1) : 0.0f;
-        core->keyLeft = keyL;
-        core->keyRight = keyR;
-        core->process (l, r, n, v.data(), time);
+        if (core == nullptr)
+        {
+            std::array<float, kChunk> x, y;
+            std::copy_n (l, n, x.begin());
+            std::copy_n (r, n, y.begin());
+            std::copy_n (dl.begin(), n, l);
+            std::copy_n (dr.begin(), n, r);
+            if (plugged != nullptr) plugged->run (x.data(), y.data(), l, r, n, now);
+        }
+        else sound (l, r, n, now.time, keyL, keyR);
         const float to = on ? 1.0f : 0.0f;
         if (amount >= 1 && to >= 1) return;
         for (int i = 0; i < n; ++i)
@@ -72,9 +94,20 @@ public:
     std::atomic<int> key { 0 };                       // la piste qui commande (son id), 0 : aucune
 
 private:
+    void sound (float* l, float* r, int n, const fzfx::SongTime& time, const float* keyL, const float* keyR)
+    {
+        std::array<float, fzfx::kMaxParams> v {};
+        for (size_t i = 0; i < v.size(); ++i) v[i] = values[i];
+        if (kind == "fuzzy.compressor") v[fzfx::comp::Key] = keyed ? fzfx::comp::keyValue (1) : 0.0f;
+        core->keyLeft = keyL;
+        core->keyRight = keyR;
+        core->process (l, r, n, v.data(), time);
+    }
     const fzfx::Spec* spec;
     std::unique_ptr<fzfx::Core> core;
+    std::shared_ptr<Plugged> plugged;
     double rate;
+    const bool offline;
     std::array<std::atomic<float>, fzfx::kMaxParams> values {};
     std::atomic<bool> on { true }, keyed { false };
     float amount = 1, step = 0;
@@ -86,7 +119,7 @@ private:
 class Desk
 {
 public:
-    explicit Desk (const edit::Song& s) : rate (s.rate()), lanes (s.tracks.size())
+    explicit Desk (const edit::Song& s, bool offline_ = false) : rate (s.rate()), offline (offline_), lanes (s.tracks.size())
     {
         for (size_t i = 0; i < lanes.size(); ++i) { lanes[i].id = s.tracks[i].id; fill (lanes[i].units, s.tracks[i].fx); }
         if (s.mixing) fill (masterUnits, s.masterFx);
@@ -110,6 +143,14 @@ public:
         if (s.mixing) each (masterUnits, s.masterFx);
         master = s.mixing ? (float) edit::gainOf (s.master) : 1.0f;
         bpm = s.tempo;
+        meter = s.time;
+    }
+    double until = 0;                                 // fil audio : l'heure limite pour les plugins (0 : on attend)
+    std::string trouble() const
+    {
+        for (const Lane& l : lanes) for (const auto& u : l.units) if (auto t = u->trouble(); ! t.empty()) return t;
+        for (const auto& u : masterUnits) if (auto t = u->trouble(); ! t.empty()) return t;
+        return {};
     }
     void reset()                                      // un autre endroit : les echos s'arretent
     {
@@ -124,7 +165,7 @@ public:
     // n <= kChunk. pull (piste, gauche, droite, n) donne le son brut ; `place` : celle de ce son, dans le morceau
     template <typename Pull> void run (float* outL, float* outR, int n, edit::Frames place, Pull&& pull)
     {
-        const fzfx::SongTime time { bpm, (double) place / rate * bpm / 60, true };
+        const Moment time { { bpm, (double) place / rate * bpm / 60, true }, place, meter, until };
         for (size_t i = 0; i < lanes.size(); ++i) pull (i, lanes[i].raw[0].data(), lanes[i].raw[1].data(), n);
         std::fill (outL, outL + n, 0.0f);
         std::fill (outR, outR + n, 0.0f);
@@ -168,10 +209,10 @@ private:
         std::array<float, kChunk> raw[2] {};
     };
     static int sum (const Units& u) { int n = 0; for (const auto& x : u) n += x->latency(); return n; }
-    void fill (Units& u, const std::vector<edit::Effect>& list) { for (const edit::Effect& e : list) if (fzfx::find (e.kind) != nullptr) u.push_back (std::make_unique<Unit> (e, rate)); }
+    void fill (Units& u, const std::vector<edit::Effect>& list) { for (const edit::Effect& e : list) if (e.isPlugin() || fzfx::find (e.kind) != nullptr) u.push_back (std::make_unique<Unit> (e, rate, offline)); }
     void settle() { for (Lane& l : lanes) { l.nowL = l.l; l.nowR = l.r; } nowMaster = master; }
     // Le son qui commande un side-chain est pris avant les effets et le volume de sa piste
-    void through (Units& units, float* l, float* r, int n, const fzfx::SongTime& time)
+    void through (Units& units, float* l, float* r, int n, const Moment& time)
     {
         for (auto& u : units)
         {
@@ -181,11 +222,13 @@ private:
         }
     }
     double rate;
+    const bool offline;
     std::vector<Lane> lanes;
     Units masterUnits;
     int most = 0;
     std::atomic<float> master { 1 };
     std::atomic<double> bpm { 120 };
+    std::atomic<int> meter { 0 };
     float nowMaster = 1;
 };
 

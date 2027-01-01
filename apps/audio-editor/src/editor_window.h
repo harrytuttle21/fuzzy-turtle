@@ -6,6 +6,8 @@
 #include "rescue.h"
 #include "tracks_panel.h"
 #include "fx_panel.h"
+#include "plugin_dock.h"
+#include "plugin_panel.h"
 #include "tempo_panel.h"
 #include "wave_view.h"
 #include "../../daw-pulses/src/system_stats.h"
@@ -50,6 +52,14 @@ public:
     bool several() const { return hasSound() && song().mixing && ! everywhere() && picked.size() > 1; }
     std::vector<size_t> targets() const;              // les pistes sur lesquelles agit un outil
     void copyEffects();                               // ceux de la piste choisie, sur les autres choisies ; 6a : ils remplacent les leurs
+    // AE6a : les plugins
+    PluginPicker* picker = nullptr;
+    void addPlugin (const plugins::Info&);
+    void pluginSettings();
+    void pluginTick();
+    void freshen();                                   // leurs reglages du moment, dans le montage
+    void withPlugins (std::function<void()> then);    // avant un export : attend ceux qui s'ouvrent, previent pour les absents
+    std::function<bool (PluginDialog&)> runPlugins;   // (remplace par les tests)
     void addTrack();
     void removeTrack();
     void renameTrack();
@@ -69,7 +79,7 @@ public:
     void arm (int track, bool);
     int armedTrack() const { return armed; }
     void setMix (const QString& label, const std::function<void (edit::Song&)>&);       // volume, pan, Mute, Solo : sans couper la lecture
-    bool unsaved() const { return hasSound() && history[now].id != savedId; }     // ni dans le projet, ni (sans projet) exporte
+    bool unsaved() const { return hasSound() && (history[now].id != savedId || pluginsTurned); }     // ni dans le projet, ni (sans projet) exporte
     const QString& project() const { return projectFolder; }           // "" : pas encore de projet
 
     void saveProject (std::function<void()> then = {});                 // Cmd + S ; demande ou, la premiere fois
@@ -117,7 +127,7 @@ public:
     {
         QAction *open, *save, *saveAs, *marker, *exportIt, *undo, *redo, *cut, *copy, *paste, *del, *trim, *split, *duplicate, *silence, *reverse, *fadeIn, *fadeOut, *normalize, *volume, *channels, *mono, *left, *right, *swap, *stereo,
                 *play, *record, *monitor, *start, *loop, *all, *none, *zoomIn, *zoomOut, *zoomSelection, *showAll, *apply, *move, *range, *shortTracks, *tallTracks,
-                *addTrack, *importTrack, *removeTrack, *renameTrack, *copyTrack, *trackUp, *trackDown, *allTracks, *fx, *click, *copyFx;
+                *addTrack, *importTrack, *removeTrack, *renameTrack, *copyTrack, *trackUp, *trackDown, *allTracks, *fx, *click, *copyFx, *plugins;
     } act {};
     WaveView* wave = nullptr;
     OverviewBar* overview = nullptr;
@@ -157,6 +167,11 @@ protected:
     bool eventFilter (QObject*, QEvent*) override;    // double-clic sur Pan : au centre
 
 private:
+    plugins::Search pluginSearch;
+    bool pluginsTurned = false;                       // un reglage a bouge dans un plugin, depuis le dernier enregistrement
+    void pluginRules();
+    void addEffect (const QString& label, const std::function<edit::Effect (int id)>&);
+    std::string windowTitle_ (int effect) const;
     struct State { edit::Song song; int track = 0, cut = 0;             // cut : change avec les sons, pas avec les volumes
                    edit::Frames a = 0, b = 0, cursor = 0; QString label; int id = 0; };
     void build();

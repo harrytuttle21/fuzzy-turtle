@@ -8,7 +8,10 @@
 #include <QCommandLineParser>
 #include <QFileOpenEvent>
 #include <QIcon>
+#include <QSettings>
 #include <QTimer>
+
+#include <cstdlib>
 
 class App : public QApplication
 {
@@ -41,6 +44,8 @@ int main (int argc, char** argv)
     parser.addOption ({ "screenshot", "Save a picture of the window, then quit.", "file" });
     parser.process (app);
 
+    int code = 0;
+    {
     EditorWindow window;
     app.window = &window;
     window.show();
@@ -49,5 +54,13 @@ int main (int argc, char** argv)
         QTimer::singleShot (0, &window, [&window, first] { window.openFile (first); });
     if (parser.isSet ("screenshot"))
         QTimer::singleShot (files.isEmpty() ? 600 : 2500, &window, [&] { window.grab().save (parser.value ("screenshot")); window.close(); });
-    return app.exec();
+    code = app.exec();
+    app.window = nullptr;
+    }
+    if (audio::PluginDock::get().anyInside())         // des plugins ont tourne dans l'appli : certains plantent en se dechargeant
+    {
+        QSettings().sync();
+        std::_Exit (code);
+    }
+    return code;
 }

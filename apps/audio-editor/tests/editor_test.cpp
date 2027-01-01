@@ -34,6 +34,9 @@
 #include <QTimer>
 #include <set>
 #include <QTest>
+#include <QCheckBox>
+#include <QListWidget>
+#include <QTableWidget>
 
 #include <cstdio>
 #include <cstring>
@@ -93,6 +96,8 @@ void pick (EditorWindow& w, Frames a, Frames b) { w.wave->select (a, b); emit w.
 bool until (const std::function<bool()>& f, int ms = 8000) { return QTest::qWaitFor (f, ms); }
 }
 
+void fakePlugins();                                   // fake_plugins.cpp
+
 int main (int argc, char** argv)
 {
     QTemporaryDir tmp;
@@ -111,6 +116,7 @@ int main (int argc, char** argv)
     QDir().mkpath (shots);
     QDir (Rescue::root()).removeRecursively();
     QSettings().setValue ("mouseMode", "select");     // les anciens controles de souris sont ceux du mode Select ; Move a les siens (AE5a)
+    qputenv ("FUZZY_DAW_PLUGINS", "/nowhere/plugins.xml");              // jamais la vraie liste de cet ordinateur
     QSettings().setValue ("theme", qEnvironmentVariable ("SHOT_THEME", "dark"));                // SHOT_THEME=light : toutes les captures en clair
 
     section ("Le montage, a l'echantillon pres");
@@ -1547,12 +1553,12 @@ int main (int argc, char** argv)
         until ([&] { return w.hasSound(); });
         check (! w.fxPanel->isVisible() && w.act.fx->isEnabled(), "FX marche sans les pistes");
         w.act.fx->trigger();
-        int pickNext = 4;
+        int pickNext = 0;
         QStringList seen;
         w.fxPanel->menu = [&] (QWidget*, const QStringList& n, int) { seen = n; return pickNext; };
         check (w.fxPanel->isVisible() && w.fxPanel->slots_[0]->isEnabled() && ! w.fxPanel->slots_[1]->isEnabled(), "le panneau s'ouvre, quatre emplacements");
-        w.fxPanel->slots_[0]->click();
-        check (seen.size() == 7 && w.song().tracks[0].fx.size() == 1 && w.song().tracks[0].fx[0].kind == "fuzzy.reverb" && w.fxButton->text() == "FX 1", "7 effets ; Reverb ajoutee");
+        const auto add = [&] (int slot, int row) { w.fxPanel->slots_[(size_t) slot]->click(); w.picker->showTab (PluginPicker::fuzzy); const int n = w.picker->count(); w.picker->take (row); return n; };
+        check (add (0, 4) == 7 && w.song().tracks[0].fx.size() == 1 && w.song().tracks[0].fx[0].kind == "fuzzy.reverb" && w.fxButton->text() == "FX 1", "7 effets ; Reverb ajoutee");
         QTest::qWait (30);
         w.grab().save (shots + "/fx_one.png");
         auto* mixKnob = static_cast<QSlider*> (w.fxPanel->knobs[7].set);
@@ -1568,8 +1574,7 @@ int main (int argc, char** argv)
         w.fxPanel->bypass->click();
         w.fxPanel->pickPreset (3);
         check (w.fxPanel->preset->text().contains ("Bright Plate"), "preset");
-        pickNext = 6;
-        w.fxPanel->slots_[1]->click();
+        add (1, 6);
         check (w.song().tracks[0].fx.size() == 2 && w.fxPanel->chosen() == 1 && w.fxPanel->knobs.size() == 13, "EQ : ses 13 reglages");
         QTest::qWait (30);
         w.grab().save (shots + "/fx_eq.png");
@@ -1579,8 +1584,7 @@ int main (int argc, char** argv)
         // pistes, Master, side-chain
         w.act.addTrack->trigger();
         check (w.song().tracks[0].fx.size() == 2 && w.song().tracks[1].fx.empty() && w.fxShown() == EditorWindow::trackFx, "+ Track : les effets restent sur la premiere piste");
-        pickNext = 0;
-        w.fxPanel->slots_[0]->click();
+        add (0, 0);
         check (w.fxPanel->key->isVisible() && w.song().tracks[1].fx[0].kind == "fuzzy.compressor", "Compressor sur la seconde");
         pickNext = 1;
         w.fxPanel->key->click();
@@ -1592,8 +1596,7 @@ int main (int argc, char** argv)
         check (w.song().tracks[0].fx[0].key == 0, "la piste qui commande est effacee : le side-chain s'arrete");
         w.act.undo->trigger();
         w.master->fx->click();
-        pickNext = 5;
-        w.fxPanel->slots_[0]->click();
+        add (0, 5);
         check (w.fxShown() == EditorWindow::masterFx && w.song().masterFx.size() == 1 && w.master->fx->text() == "FX 1", "un Maximizer sur le Master");
         w.fxPanel->drop->click();
         check (w.song().masterFx.empty(), "Remove");
@@ -1971,6 +1974,298 @@ int main (int argc, char** argv)
         QSettings().remove ("trackHeight");
         QSettings().setValue ("mouseMode", "select");
     }
+    section ("Les plugins VST3 et AU (AE6a), avec de faux plugins");
+    {
+        using Dock = audio::PluginDock;
+        auto& dock = Dock::get();
+        fakePlugins();
+        qputenv ("FUZZY_PLUGIN_HELPER", (QCoreApplication::applicationDirPath() + "/fake_helper").toUtf8());
+        const auto line = [] (const QString& n, const QString& m, const QString& f = "Fake", int instrument = 0)
+        { return QString ("<PLUGIN name=\"%1\" descriptiveName=\"%1\" format=\"%3\" category=\"Fx\" manufacturer=\"%2\" version=\"1.0\" file=\"%1\" uniqueId=\"1\" uid=\"1\" isInstrument=\"%4\" numInputs=\"2\" numOutputs=\"2\"/>").arg (n, m, f).arg (instrument); };
+        QString fakes = "<KNOWNPLUGINS>";
+        for (const char* n : { "Gain", "Late", "Echo", "Beat", "Bomb", "Mono", "Broken", "Slow", "Locked" }) fakes += line (n, n[0] < 'F' ? "North Audio" : "Old Mill");
+        fakes += line ("Big Synth", "North Audio", "Fake", 1) + "</KNOWNPLUGINS>";
+        const QString dawList = tmp.path() + "/daw/plugins.xml";
+        const auto put = [] (const QString& f, const QString& text) { QDir().mkpath (QFileInfo (f).absolutePath()); QFile o (f); if (o.open (QIODevice::WriteOnly)) o.write (text.toUtf8()); };
+        qputenv ("FUZZY_DAW_PLUGINS", dawList.toUtf8());
+
+        // D'ou vient la liste (3)
+        check (plugins::inUse() == plugins::own && ! plugins::known() && plugins::usable().isEmpty(), "pas de liste de DAW Pulses : la notre, vide");
+        {
+            put (tmp.path() + "/scan.xml", "<KNOWNPLUGINS>" + line ("Echo", "Old Mill") + line ("Late", "Old Mill", "VST3") + "<BLACKLISTED id=\"/Library/Old Flanger.vst3\"/></KNOWNPLUGINS>");
+            qputenv ("FUZZY_FAKE_SCAN", (tmp.path() + "/scan.xml").toUtf8());
+            plugins::Search s;
+            QStringList said;
+            QString error = "?";
+            QObject::connect (&s, &plugins::Search::progress, &s, [&] (const QString& x) { said << x; });
+            QObject::connect (&s, &plugins::Search::done, &s, [&] (const QString& e) { error = e; });
+            s.start();
+            check (until ([&] { return ! s.running(); }) && error.isEmpty() && said.join (" ").contains ("Old Flanger") && said.join (" ").contains ("crashed"), "un plugin plante pendant la recherche : elle continue");
+            check (plugins::usable().size() == 2 && plugins::crashed().size() == 1, "deux effets, un mis de cote");
+            check (plugins::forgetCrash ("/Library/Old Flanger.vst3") && plugins::crashed().isEmpty() && plugins::usable().size() == 2, "Try Again l'enleve de la liste noire, rien d'autre");
+            qunsetenv ("FUZZY_FAKE_SCAN");
+        }
+        put (dawList, fakes);
+        const auto before = hashOf (dawList);
+        check (plugins::inUse() == plugins::daw && plugins::usable().size() == 9, "Automatic : la liste de DAW Pulses, sans l'instrument (2a)");
+        plugins::setSource (plugins::own);
+        check (plugins::usable().size() == 2, "Own search : force la notre");
+        plugins::put (plugins::kFormatsOff, "VST3", true);
+        check (plugins::usable().size() == 1, "VST3 decoche");
+        plugins::put (plugins::kFormatsOff, "VST3", false);
+        plugins::setSource (plugins::automatic);
+
+        // Le son, sans la fenetre
+        const auto info = [] (const QString& n) { for (const auto& p : plugins::usable()) if (p.name == n) return p; return plugins::Info(); };
+        const auto plug = [&] (const QString& n, int id)
+        {
+            const auto p = info (n);
+            return edit::Effect { id, edit::kPlugin, {}, true, 0, std::make_shared<const edit::Plug> (edit::Plug { p.name.toStdString(), p.maker.toStdString(), p.format.toStdString(), p.xml.toStdString() }), nullptr };
+        };
+        const auto wait = [&] { return until ([&] { dock.tick(); return ! dock.opening_(); }); };
+        const auto render = [] (const edit::Song& s, Frames a, Frames n)
+        {
+            audio::SongReader r (s);
+            std::vector<float> l ((size_t) n), y ((size_t) n);
+            bool good = true;
+            for (Frames at = 0; at < n; at += 1000) good &= r.read (l.data() + at, y.data() + at, a + at, (int) std::min<Frames> (1000, n - at));
+            if (! good) l.clear();
+            return std::pair { l, y };
+        };
+        const auto far = [] (const std::vector<float>& a, const std::vector<float>& b, float by = 1) { float m = a.size() == b.size() && ! a.empty() ? 0.0f : 9.0f; for (size_t i = 0; i < a.size() && m < 9; ++i) m = std::max (m, std::abs (a[i] - b[i] * by)); return m; };
+        edit::Song dry = edit::single ({ { edit::Piece {} }, 48000, 2, {} });
+        {
+            const auto src = source (writeWav (tmp.path() + "/plug.wav", 48000, 2, 48000, [] (Frames i, int c) { return 0.3f * std::sin ((c == 0 ? 0.031f : 0.017f) * (float) i); }));
+            edit::Piece p;
+            p.source = src;
+            p.length = src->frames;
+            dry = edit::single ({ { p }, 48000, 2, {} });
+        }
+        const auto [dl, dr] = render (dry, 0, 20000);
+        for (const bool own : { true, false })
+        {
+            const QString how = own ? " (a part)" : " (dans l'appli)";
+            dock.shutDown();
+            dock.setRules (plugins::helper().toStdString(), own, {});
+            edit::Song s = dry;
+            const auto with = [&] (std::vector<edit::Effect> fx) { s.tracks[0].fx = std::move (fx); dock.follow (s); wait(); return render (s, 0, 20000); };
+            auto [l, r] = with ({ plug ("Gain", 101) });
+            check (dock.state (101) == Dock::ready && far (l, dl) < 1e-6f && far (r, dr) < 1e-6f, "Gain a 50 % : le son sort pareil, des le premier echantillon" + how);
+            dock.setParam (101, 0, 1.0f);
+            check (far (render (s, 0, 20000).first, dl, 2) < 1e-6f, "son reglage a 100 % : deux fois plus fort" + how);
+            Dock::Param p;
+            check (dock.params (101) == 10 && dock.param (101, 1, p) && p.name == "Warm" && p.text == "On" && p.steps == 2, "ses reglages se lisent" + how);
+            check (dock.capture (s) && s.tracks[0].fx[0].state != nullptr && ! dock.capture (s), "ses reglages vont dans le montage, une fois" + how);
+            s.tracks[0].fx.push_back (plug ("Late", 102));
+            dock.follow (s);
+            wait();
+            check (far (render (s, 0, 20000).first, dl, 2) < 1e-6f, "un plugin qui retarde de 300 : compense, a l'echantillon pres" + how);
+            edit::Song two = s;
+            two.mixing = true;
+            two.tracks.push_back (dry.tracks[0]);
+            two.tracks[1].id = 7;
+            check (far (render (two, 0, 20000).first, dl, 3) < 1e-5f, "une autre piste reste en place" + how);
+            const auto e1 = with ({ plug ("Echo", 103) }).first;
+            check (far (e1, dl) > 0.1f && far (render (s, 0, 20000).first, e1) < 1e-6f, "Echo : deux exports pareils, le premier ne laisse rien dans le second" + how);
+            s.tempo = 90;
+            const auto [b1, b2] = with ({ plug ("Beat", 104) });
+            check (near (b1[5000], 0.09, 1e-4) && near (b2[19999] * 100, 19968 / 48000.0 * 1.5, 0.01), "il connait le tempo et la place" + how);
+            s.tempo = 120;
+            const auto m1 = with ({ plug ("Mono", 105) });
+            check (far (m1.first, m1.second) < 1e-6f && far (m1.first, dl) < 0.5f, "un plugin mono sort des deux cotes" + how);
+            const auto n1 = with ({ plug ("Broken", 106) }).first;
+            check (! n1.empty() && far (n1, std::vector<float> (20000, 0.0f)) < 1e-9f, "un plugin qui rend n'importe quoi : silence, pas de bruit" + how);
+            const auto lock = with ({ plug ("Locked", 107) }).first;
+            check (dock.state (107) == Dock::failed && dock.error (107) == "no licence" && far (lock, dl) < 1e-6f, "un plugin qui ne s'ouvre pas : on sait pourquoi, et le son passe" + how);
+            s.tracks[0].fx = { plug ("Gain", 101) };
+            dock.follow (s);
+            check (dock.state (101) == Dock::ready && far (render (s, 0, 20000).first, dl, 2) < 1e-6f, "retire puis remis (Undo) : il est encore ouvert, avec son reglage" + how);
+            // Une autre frequence
+            edit::Song slow = s;
+            for (auto& x : slow.tracks) x.sound.rate = 44100;
+            dock.follow (slow);
+            check (! render (slow, 0, 5000).first.empty(), "une autre frequence" + how);
+            dock.closeAll();
+        }
+        dock.setRules (plugins::helper().toStdString(), true, { "Fake|Gain" });
+        {
+            edit::Song s = dry;
+            s.tracks[0].fx = { plug ("Gain", 201), plug ("Bomb", 202) };
+            dock.follow (s);
+            wait();
+            check (far (render (s, 0, 20000).first, dl) < 1e-6f, "l'un dans l'appli, l'autre a part");
+            dock.crashForTests (202);
+            check (until ([&] { dock.tick(); return dock.state (202) == Dock::crashed; }) && dock.state (201) == Dock::ready, "un plugin plante : les autres continuent");
+            check (far (render (s, 0, 20000).first, dl) < 1e-6f, "le son passe sans lui");
+            dock.again (202);
+            wait();
+            check (dock.state (202) == Dock::ready, "Restart");
+            edit::Song loud = s;
+            loud.tracks[0].volume = 0;
+            dock.setParam (201, 0, 1.0f);                                       // 0,6 : pas encore
+            audio::Format f;
+            float peak = 0;
+            check (audio::save (loud, 0, 48000, (tmp.path() + "/calm.wav").toStdString(), f, peak, [] (double) { return true; }).empty(), "l'export passe");
+            loud.tracks[0].fx = { plug ("Gain", 201), plug ("Gain", 203), plug ("Bomb", 202) };
+            dock.follow (loud);
+            wait();
+            dock.setParam (203, 0, 1.0f);                                       // 1,2 : Bomb plante
+            const auto error = audio::save (loud, 0, 48000, (tmp.path() + "/boom.wav").toStdString(), f, peak, [] (double) { return true; });
+            check (QString::fromStdString (error).contains ("Bomb") && ! QFile::exists (tmp.path() + "/boom.wav"), "il plante pendant l'export : pas de fichier faux, et on dit qui : " + QString::fromStdString (error));
+            until ([&] { dock.tick(); return dock.state (202) == Dock::crashed; });
+            dock.closeAll();
+        }
+        check (hashOf (dawList) == before, "la liste de DAW Pulses n'a pas change");
+
+        // La fenetre
+        QSettings().remove ("plugins/ownProcess");
+        const QString folder = tmp.path() + "/Plug.fuzzy";
+        int id = 0;
+#ifdef Q_OS_MACOS
+        const bool screen = true;
+#else
+        const bool screen = qEnvironmentVariableIsSet ("DISPLAY");
+#endif
+        {
+            EditorWindow w;
+            QString asked;
+            int answer = 0;
+            w.ask = [&] (const QString& t, const QString& x, const QStringList& l) { asked = t + " / " + x; const auto lost = l.indexOf ("Discard Edits"); return lost >= 0 ? (int) lost : answer; };
+            w.resize (1280, 720);
+            w.show();
+            w.openFile (tmp.path() + "/plug.wav");
+            until ([&] { return w.hasSound(); });
+            w.act.fx->trigger();
+            w.fxPanel->slots_[0]->click();
+            w.picker->showTab (PluginPicker::others);
+            check (w.picker->isVisible() && w.picker->count() == 9 && w.picker->from->text().contains ("DAW Pulses"), "la liste : " + w.picker->from->text());
+            w.picker->search->setText ("mill ga");
+            check (w.picker->count() == 1, "chercher par nom et par marque");
+            const auto row = w.picker->list->visualItemRect (w.picker->list->currentItem());
+            QTest::mouseClick (w.picker->list->viewport(), Qt::LeftButton, {}, { row.left() + 18, row.center().y() });
+            check (w.picker->isVisible() && plugins::has (plugins::kFavorites, info ("Gain").key()), "l'etoile : un favori, la liste reste ouverte");
+            w.picker->search->clear();
+            QTest::qWait (30);
+            w.picker->grab().save (shots + "/plugin_pick.png");
+            w.picker->showTab (PluginPicker::favorites);
+            check (w.picker->count() == 1, "Favorites");
+            w.picker->take (0);
+            id = w.song().tracks[0].fx.empty() ? 0 : w.song().tracks[0].fx[0].id;
+            check (id != 0 && w.fxButton->text() == "FX 1" && w.act.undo->isEnabled(), "ajoute, avec Undo");
+            check (until ([&] { return dock.state (id) == Dock::ready; }) && until ([&] { return w.fxPanel->knobs.size() == 8; }), "ouvert ; ses 8 premiers reglages (4a)");
+            if (screen) check (until ([&] { return dock.windowOpen (id); }, 3000), "sa fenetre s'ouvre toute seule (5a)");
+            QTest::qWait (300);
+            w.grab().save (shots + "/plugin_panel.png");
+            auto* gain = static_cast<QSlider*> (w.fxPanel->knobs[0].set);
+            gain->setValue (800);
+            Dock::Param p;
+            check (dock.param (id, 0, p) && near (p.value, 0.8, 1e-3) && w.fxPanel->knobs[0].value->text() == "80 %", "un curseur regle le plugin");
+            static_cast<QPushButton*> (w.fxPanel->knobs[1].set)->click();
+            check (dock.param (id, 1, p) && p.value < 0.5f, "un bouton aussi");
+            w.fxPanel->bypass->click();
+            check (! w.song().tracks[0].fx[0].on && dock.state (id) == Dock::ready, "Bypass : il reste ouvert");
+            w.fxPanel->bypass->click();
+            check (w.song().tracks[0].fx[0].state != nullptr && QString::fromStdString (*w.song().tracks[0].fx[0].state).size() > 3, "chaque geste emporte ses reglages");
+            w.fxPanel->drop->click();
+            w.act.undo->trigger();
+            check (w.song().tracks[0].fx.size() == 1 && dock.state (id) == Dock::ready && dock.param (id, 0, p) && near (p.value, 0.8, 1e-3), "Remove puis Undo : il revient tel quel");
+
+            // Dupliquer la piste, copier les effets
+            w.act.addTrack->trigger();
+            w.chooseTrack (0);
+            w.act.copyTrack->trigger();
+            const int twin = w.song().tracks[1].fx.empty() ? 0 : w.song().tracks[1].fx[0].id;
+            until ([&] { return dock.state (twin) == Dock::ready; });
+            check (twin != 0 && twin != id && dock.param (twin, 0, p) && near (p.value, 0.8, 1e-3), "Duplicate Track : un autre plugin, memes reglages");
+            w.act.undo->trigger();
+            w.act.undo->trigger();
+
+            // Enregistrer
+            w.askProject = [&] (const QString&) { return folder; };
+            w.saveProject();
+            until ([&] { return ! w.job.running() && ! w.unsaved(); });
+            check (QFile::exists (folder + "/project.json") && ! w.unsaved(), "enregistre");
+            QTest::qWait (150);
+            check (! w.unsaved(), "et il le reste");
+            until ([&] { return w.fxPanel->knobs.size() == 8; });
+            static_cast<QSlider*> (w.fxPanel->knobs[0].set)->setValue (600);
+            check (w.unsaved() && w.windowTitle().contains ("not saved"), "un reglage du plugin compte comme une modification");
+            w.saveProject();
+            until ([&] { return ! w.job.running() && ! w.unsaved(); });
+
+            // Plante, pendant que la fenetre est ouverte
+            dock.crashForTests (id);
+            check (until ([&] { return w.fxPanel->retry != nullptr && dock.state (id) == Dock::crashed; }) && w.messageNow().contains ("“Gain” stopped working"), "plante : " + w.messageNow());
+            QTest::qWait (30);
+            w.grab().save (shots + "/plugin_stopped.png");
+            check (w.fxPanel->slots_[0]->text().contains ("stopped"), "la case le dit");
+            answer = 1;
+            w.runExport = [&] (ExportDialog& d) { d.setFolder (tmp.path() + "/plugout"); d.accept(); return true; };
+            QDir().mkpath (tmp.path() + "/plugout");
+            w.exportSound();
+            check (asked.contains ("“Gain” is not working") && ! w.job.running() && QDir (tmp.path() + "/plugout").entryList (QDir::Files).isEmpty(), "exporter sans lui : demande d'abord");
+            w.fxPanel->retry->click();
+            check (until ([&] { return dock.state (id) == Dock::ready; }) && dock.param (id, 0, p) && near (p.value, 0.6, 1e-3), "Restart : ses derniers reglages");
+            w.exportSound();
+            check (until ([&] { return ! w.job.running() && QDir (tmp.path() + "/plugout").entryList (QDir::Files).size() == 1; }), "l'export, avec lui");
+            const auto made = source (tmp.path() + "/plugout/" + QDir (tmp.path() + "/plugout").entryList (QDir::Files).value (0));
+            edit::Song again = dry;
+            if (made) again.tracks[0].sound.pieces[0].source = made;
+            check (made && far (render (again, 0, 20000).first, dl, 1.2f) < 1e-4f, "et c'est bien son son dans le fichier");
+
+            // Plugin Settings
+            w.runPlugins = [&] (PluginDialog& d)
+            {
+                d.show();
+                QTest::qWait (30);
+                d.grab().save (shots + "/plugin_settings.png");
+                check (d.table->rowCount() == 9 && d.now->text().contains ("The list of DAW Pulses: 9 effects") && ! d.find->isEnabled(), "Plugin Settings : " + d.now->text());
+                auto* use = d.table->cellWidget (0, 0)->findChild<QCheckBox*>();
+                use->click();
+                check (plugins::usable().size() == 8, "decoche : il sort de la liste");
+                use->click();
+                d.source->button (plugins::own)->click();
+                check (d.find->isEnabled() && d.table->rowCount() == 2, "Own search : notre liste");
+                d.source->button (plugins::automatic)->click();
+                d.own->click();
+                return d.rulesChanged;
+            };
+            w.act.plugins->trigger();
+            check (! plugins::ownProcess() && until ([&] { return dock.state (id) == Dock::ready; }) && dock.anyInside() && dock.param (id, 0, p) && near (p.value, 0.6, 1e-3), "« Each in its own process » eteint : il passe dans l'appli, memes reglages");
+            plugins::setOwnProcess (true);
+            w.close();
+        }
+        // Rouvrir ; puis sur un ordinateur ou il n'est pas
+        {
+            EditorWindow w;
+            w.ask = [] (const QString&, const QString&, const QStringList& l) { return (int) std::max<qsizetype> (0, l.indexOf ("Discard Edits")); };
+            w.resize (1280, 720);
+            w.show();
+            w.openFile (folder);
+            until ([&] { return w.hasSound() && ! w.song().tracks[0].fx.empty() && dock.state (w.song().tracks[0].fx[0].id) == Dock::ready; });
+            Dock::Param p;
+            check (w.hasSound() && dock.param (w.song().tracks[0].fx[0].id, 0, p) && near (p.value, 0.6, 1e-3) && ! w.unsaved(), "le projet rouvert : le plugin revient avec ses reglages");
+            QFile f (folder + "/project.json");
+            f.open (QIODevice::ReadOnly);
+            QByteArray text = f.readAll();
+            f.close();
+            check (text.contains ("\"montage\"") && ! text.contains ("\"song\""), "une 0.11.0 refuse ce projet au lieu de perdre le plugin");
+            text.replace ("name=\\\"Gain", "name=\\\"Gone").replace ("format=\\\"Fake", "format=\\\"VST3").replace ("file=\\\"Gain", "file=\\\"/nowhere/Gain.vst3").replace ("\"format\": \"Fake\"", "\"format\": \"VST3\"");
+            put (folder + "/project.json", QString::fromUtf8 (text));
+            w.openFile (folder);
+            until ([&] { return ! w.job.running() && w.hasSound() && dock.state (w.song().tracks[0].fx[0].id) == Dock::failed; });
+            w.act.fx->trigger();
+            QTest::qWait (350);
+            w.grab().save (shots + "/plugin_missing.png");
+            QString words;
+            for (auto* l : w.fxPanel->findChildren<QLabel*>()) if (l->isVisible()) words += l->text() + " ";
+            check (words.contains ("is not on this computer") && w.song().tracks[0].fx[0].state != nullptr, "absent : c'est dit, et ses reglages restent dans le projet");
+            w.close();
+        }
+        for (const char* k : { "plugins/favorites", "plugins/tab", "plugins/source" }) QSettings().remove (k);
+        qunsetenv ("FUZZY_PLUGIN_HELPER");
+        qputenv ("FUZZY_DAW_PLUGINS", (tmp.path() + "/none.xml").toUtf8());
+    }
     section ("Plusieurs pistes choisies, Open (AE5b)");
     {
         QSettings().remove ("mouseMode");
@@ -2101,10 +2396,10 @@ int main (int argc, char** argv)
         // 6a : les effets
         edit::Song s = w.song();
         click (1);
-        emit w.fxPanel->added ("fuzzy.eq");
+        emit w.picker->fuzzyChosen ("fuzzy.eq");
         click (0);
-        emit w.fxPanel->added ("fuzzy.reverb");
-        emit w.fxPanel->added ("fuzzy.compressor");
+        emit w.picker->fuzzyChosen ("fuzzy.reverb");
+        emit w.picker->fuzzyChosen ("fuzzy.compressor");
         const int key = w.song().tracks[2].id;
         w.setMix ("Key", [&] (edit::Song& x) { x.tracks[0].fx[1].key = key; });
         click (1, Qt::ControlModifier);

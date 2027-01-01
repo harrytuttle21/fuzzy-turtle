@@ -9,8 +9,11 @@
 
 class QGridLayout;
 class QLabel;
+class QTimer;
 
 QString effectName (const std::string& kind);         // « Reverb »
+QString effectName (const edit::Effect&);              // ou le nom du plugin
+std::vector<std::string> fuzzyEffects();
 edit::Effect freshEffect (const std::string& kind, int id);
 
 class FxSlot : public QPushButton                     // se glisse sur un autre pour changer l'ordre
@@ -41,16 +44,19 @@ public:
     void show_ (const edit::Song&, int track);
     int chosen() const { return slot; }
     void choose (int);
-    void addMenu (QPoint);
+    std::function<void (QWidget* near)> pick;         // ouvre la liste des effets
+    void adding();                                    // le prochain ajoute sera choisi
     std::vector<FxSlot*> slots_;
-    QPushButton *preset = nullptr, *key = nullptr, *bypass = nullptr, *drop = nullptr, *close = nullptr;
+    QPushButton *preset = nullptr, *key = nullptr, *bypass = nullptr, *drop = nullptr, *close = nullptr, *window = nullptr, *retry = nullptr;
     struct Knob { int param = 0; QWidget* set = nullptr; QLabel* value = nullptr; };           // set : un curseur, ou un bouton a deux etats
     std::vector<Knob> knobs;
     void pickPreset (int);
     std::function<int (QWidget* near, const QStringList&, int now)> menu;                      // rend le rang choisi, -1 : rien (remplace par les tests)
 
 signals:
-    void added (const QString& kind);
+    void windowWanted (int effect);                   // AE6a : la fenetre du plugin
+    void retryWanted (int effect);                    // plante (6a), ou pas ouvert
+    void pluginTurned();                              // un de ses reglages a bouge ici
     void removed (int slot);
     void moved (int from, int to);
     void moving (int slot, const edit::Effect&);      // pendant le geste : s'entend, sans etre dans l'historique
@@ -64,6 +70,11 @@ protected:
 private:
     void build();                                     // les reglages de l'effet choisi
     void values();
+    void pluginArea();                                // 4a : ses 8 premiers reglages, ou ce qui ne va pas
+    void pluginValues();
+    QTimer* follow = nullptr;
+    int builtState = -1;
+    bool partial = false;                             // le plugin etait occupe (sa fenetre s'ouvre) : on redemandera
     const edit::Effect* now() const { return slot >= 0 && slot < (int) list.size() ? &list[(size_t) slot] : nullptr; }
     void turn (int knob);
     std::vector<edit::Effect> list;

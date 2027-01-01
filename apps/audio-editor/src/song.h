@@ -11,13 +11,18 @@ namespace edit
 constexpr int kTracks = 16;
 constexpr double kQuiet = -60, kLoudest = 6;          // dB ; kQuiet : silence
 constexpr size_t kEffects = 4;                        // par piste, et sur le Master
-struct Effect                                         // AE4c : un effet Fuzzy, et ses reglages
+struct Plug { std::string name, maker, format, xml; };  // AE6a : un plugin VST3 ou AU ; xml : de quoi le retrouver (JUCE)
+inline const char* const kPlugin = "plugin";
+struct Effect                                         // AE4c : un effet Fuzzy, et ses reglages ; ou un plugin (kind : kPlugin)
 {
     int id = 0;                                       // le meme tant que l'effet existe
     std::string kind;                                 // « fuzzy.reverb »
     std::vector<float> values;
     bool on = true;
     int key = 0;                                      // Compressor, side-chain : la piste qui commande (son id), 0 : aucune
+    std::shared_ptr<const Plug> plug;                 // AE6a
+    std::shared_ptr<const std::string> state;         // ses reglages, en texte : ceux de la derniere fois qu'on les lui a demandes
+    bool isPlugin() const { return plug != nullptr; }
     bool operator== (const Effect&) const = default;
 };
 struct Track
@@ -55,7 +60,9 @@ inline bool audible (const Song& s, size_t i) { return ! s.mixing || (! s.tracks
 inline Sides level (const Track& t) { const Mix m = panOf (t.pan); const double g = gainOf (t.volume); return { (float) (g * m.ll), (float) (g * m.rr) }; }
 inline bool commands (const Song& s, size_t i) { return s.only >= 0 ? ! s.tracks[i].mute : audible (s, i); }                    // side-chain : une piste muette ne commande rien
 inline bool hasEffects (const Song& s) { return (s.mixing && ! s.masterFx.empty()) || std::any_of (s.tracks.begin(), s.tracks.end(), [] (const Track& t) { return ! t.fx.empty(); }); }
-inline int newEffect (const Song& s) { int n = 0; for (const Track& t : s.tracks) for (const Effect& e : t.fx) n = std::max (n, e.id); for (const Effect& e : s.masterFx) n = std::max (n, e.id); return n + 1; }
+// Jamais deux fois le meme numero : un plugin retire peut revenir avec Undo
+inline int newEffect (const Song& s) { static int last = 0; int n = last; for (const Track& t : s.tracks) for (const Effect& e : t.fx) n = std::max (n, e.id); for (const Effect& e : s.masterFx) n = std::max (n, e.id); return last = n + 1; }
+inline bool hasPlugins (const Song& s) { const auto any = [] (const std::vector<Effect>& l) { return std::any_of (l.begin(), l.end(), [] (const Effect& e) { return e.isPlugin(); }); }; return any (s.masterFx) || std::any_of (s.tracks.begin(), s.tracks.end(), [&] (const Track& t) { return any (t.fx); }); }
 inline Sides heardLevel (const Song& s, size_t i) { return s.only >= 0 ? ((int) i == s.only ? level (s.tracks[i]) : Sides { 0, 0 }) : ! s.mixing ? Sides {} : audible (s, i) ? level (s.tracks[i]) : Sides { 0, 0 }; }
 
 // ------------------------------------------------------------------------------------------------ les vides

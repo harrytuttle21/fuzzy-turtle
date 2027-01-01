@@ -312,7 +312,7 @@ SongReader::SongReader (const edit::Song& s)
 {
     if (edit::hasEffects (s))
     {
-        desk = std::make_unique<Desk> (s);
+        desk = std::make_unique<Desk> (s, true);
         for (const edit::Track& t : s.tracks) list.push_back ({ std::make_unique<Reader> (t.sound), {} });
         return;
     }
@@ -336,7 +336,8 @@ bool SongReader::read (float* left, float* right, Frames start, int count)
         }
         for (int done = 0; done < count; done += kChunk) { const int n = std::min (kChunk, count - done); desk->run (left + done, right + done, n, start + late + done, pull (start + late + done)); }
         next = start + count;
-        return good;
+        wrong = desk->trouble();
+        return good && wrong.empty();
     }
     if (list.size() == 1 && isOne (master) && isOne (list[0].level.l) && isOne (list[0].level.r)) return list[0].reader->read (left, right, start, count);           // au bit pres
     std::fill (left, left + count, 0.0f);
@@ -494,7 +495,7 @@ std::string save (const edit::Song& whole, Frames a, Frames b, const std::string
         {
             const int n = (int) std::min<Frames> (kBlock, length - at);
             if (! goOn ((double) at / (double) length)) error = kStopped;
-            else if (! reader.read (block.getWritePointer (0), block.getWritePointer (1), at, n)) error = "cannot read the sound file";
+            else if (! reader.read (block.getWritePointer (0), block.getWritePointer (1), at, n)) error = reader.trouble().empty() ? "cannot read the sound file" : reader.trouble();
             else
             {
                 if (at + n > length - fade)           // un echo sans fin s'eteint quand meme
@@ -679,6 +680,7 @@ public:
         const juce::ScopedNoDenormals fast;
         if (firstAt < 0 && clock != nullptr) firstAt = *clock + (double) wait / rate;
         info.clearActiveBufferRegion();
+        desk.until = juce::Time::getMillisecondCounterHiRes() + 650.0 * info.numSamples / rate;     // les plugins : au plus deux tiers du bloc, ensemble
         for (int done = 0; done < info.numSamples;)
         {
             float l[kChunk], r[kChunk];
