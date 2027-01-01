@@ -488,13 +488,13 @@ LiveNotes::Now MainWindow::liveNotesNow() const
             const seq::Scene sc = sequencer.scene (scene);
             if (! at.playing && sc.used && sc.pattern[(size_t) state.group] >= 0)   // a l'arret : le pattern qu'il jouera
                 pattern = sc.pattern[(size_t) state.group];
-            n.part = double (at.row) / at.rows;
+            n.part = at.tail ? 0.999 : double (at.row) / at.rows;   // MA2 : l'audio seul : les notes restent a leur derniere ligne
             n.block = double (at.playing ? at.row + 1 : at.row) / at.rows;
             whole = at.total > 0 ? double (at.at) / at.total : 0;
             n.total = whole;
             const auto grid = sequencer.songBars();
             const int bar = grid.plain || at.entry >= (int) grid.meters.size() ? seq::kRowsPerBar : grid.steps (at.entry);
-            n.bars = tr ("bar %1 of %2").arg (at.row / bar + 1).arg ((int) std::ceil (at.rows / double (bar) - 0.001));
+            n.bars = at.tail ? tr ("audio only") : tr ("bar %1 of %2").arg (at.row / bar + 1).arg ((int) std::ceil (at.rows / double (bar) - 0.001));
             n.time = songView->timeOf (at.at) + " / " + songView->timeOf (at.total);
             if (at.next >= 0 && at.next < count)
                 next = song[(size_t) at.next].scene;

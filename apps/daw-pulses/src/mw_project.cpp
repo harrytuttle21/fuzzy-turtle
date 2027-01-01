@@ -640,6 +640,7 @@ void MainWindow::undo (bool redoIt)
             const bool mode = sequencer.songMode();
             sequencer.setAllSongs (step.songs, step.songIndex);
             sequencer.setSongMode (mode);
+            multiChanged();                          // MA2 : END suit l'audio d'aujourd'hui
         }
         if (songView)
             songView->update();

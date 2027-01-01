@@ -74,7 +74,7 @@ FT_TEST_MAIN ("ex1_test", {
     ft::check (s.song && ! s.aloneOn && ! s.cut, "avec une Song : elle est choisie ; l'audio finit avant, rien a dire");
     st.multi[0].clips.append (clip (10, 4));
     s = look();
-    ft::check (s.cut && s.cutText.contains ("0:12") && s.cutText.contains ("empty scene"), "l'audio depasse : " + s.cutText);
+    ft::check (s.cut && s.cutText.contains ("0:12") && s.cutText.contains ("to the end of the audio"), "l'audio depasse : " + s.cutText);
     st.multi[0].clips.removeLast();
 
     ft::section ("2. L'export, Song vide");

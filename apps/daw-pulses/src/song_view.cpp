@@ -158,7 +158,7 @@ void SongView::followPlayhead()
         return;
     }
     const auto rows = startRows();
-    if (e < 0 || e >= (int) rows.size() - 1)
+    if (e < 0 || e >= (int) rows.size() || (e == (int) rows.size() - 1 && sequencer.songTail() == 0))   // MA2 : aussi jusqu'a END
         return;
     const double x = xOfRow (rows[(size_t) e] + r);
     if (x > width() - 60 || x < labelW + 4)         // hors de vue : la page suit
@@ -414,6 +414,7 @@ void SongView::paintAll (QPainter& p)
         for (const auto& t : state.multi)
             for (const auto& c : t.clips)
                 lastRow = std::max (lastRow, (int) std::ceil ((c.start + c.shown()) / rowSeconds()));
+    lastRow = std::max (lastRow, totalRows + sequencer.songTail());   // MA2
     const std::vector<int> lines = grid.lines (std::max (8, (int) std::ceil (lastRow / double (seq::kRowsPerBar)) + 4) * seq::kRowsPerBar);
     paintBeats (p, grid);                            // S2b
     double freeX = -1e9;                             // autres signatures : un numero s'il y a la place
@@ -440,7 +441,7 @@ void SongView::paintAll (QPainter& p)
     }
     if (! song.empty())                              // depart de la lecture (choisi par la regle)
     {
-        const double x = xOfRow (std::min (sequencer.songCursorRow(), rows.back()));   // le curseur (libre)
+        const double x = xOfRow (std::min (sequencer.songCursorRow(), rows.back() + sequencer.songTail()));   // le curseur (libre)
         if (x >= labelW)
         {
             p.setPen (Qt::NoPen);
@@ -598,7 +599,7 @@ void SongView::paintAll (QPainter& p)
     }
 
     // Tete de lecture
-    if (playing && playEntry >= 0 && playEntry < (int) song.size())
+    if (playing && playEntry >= 0 && (playEntry < (int) song.size() || (playEntry == (int) song.size() && sequencer.songTail() > 0)))   // MA2
     {
         const double x = xOfRow (rows[(size_t) playEntry] + playRow);
         p.setPen (QPen (QColor (252, 140, 40), 2));
@@ -612,6 +613,7 @@ void SongView::paintAll (QPainter& p)
         p.drawLine (QPointF (x, kRulerH), QPointF (x, kRulerH + songH()));
     }
     p.restore();
+    paintEnd (p);                                    // MA2
     paintGuide (p);                                  // S2a : aussi sur la regle
     if (headOnly)                                    // F2
         return;
@@ -626,6 +628,38 @@ void SongView::paintAll (QPainter& p)
         p.drawText (QRectF (labelW + 10, kRulerH, width() - labelW - 20, songH() + (audioShown() ? 0 : 2 * laneH)), Qt::AlignCenter,
                     tr ("Empty song: drag a scene from the list on the left, or \"+ Scene\", or right-click here"));
     }
+}
+
+// ------------------------------------------------------------ MA2 : END, et la boucle de l'audio seul
+
+QRectF SongView::endFlagRect() const
+{
+    const double at = ! columns && songEnd ? songEnd() : -1;
+    return at < 0 || xOfSec (at) < labelW - 4 ? QRectF() : audio::endFlag (xOfSec (at), kTop, kRulerH - kTop);
+}
+
+void SongView::paintEnd (QPainter& p)
+{
+    const double at = drag == Drag::End ? endNow : songEnd ? songEnd() : -1, scenes = startRows().back() * rowSeconds();
+    p.save();
+    p.setClipRect (QRectF (labelW, kTop, width() - labelW, height() - kTop), Qt::IntersectClip);
+    if (double from = 0, to = 0; audioLoop && audioLoop (from, to))
+        audio::paintAudioLoop (p, xOfSec (from), xOfSec (to), kTop, kRulerH - kTop, lanesTop(), to - from, sequencer.songLoop());
+    if (at >= 0)
+    {
+        if (at > scenes + 1e-3)
+        {
+            const QRectF r (xOfSec (scenes) + 1, kRulerH + 3, std::max (1.0, xOfSec (at) - xOfSec (scenes) - 3), songH() - 6);
+            p.setPen (QPen (QColor (255, 133, 51), 1, Qt::DashLine));
+            p.setBrush (QColor (14, 14, 18));
+            p.drawRoundedRect (r, 5, 5);
+            p.setPen (QColor (255, 176, 102));
+            if (r.width() > 30)
+                p.drawText (r.adjusted (6, 0, -4, 0), Qt::AlignVCenter | Qt::AlignLeft, p.fontMetrics().elidedText (tr ("audio only"), Qt::ElideRight, (int) r.width() - 10));
+        }
+        audio::paintEnd (p, xOfSec (at), kTop, kRulerH - kTop, height(), at, drag == Drag::End);
+    }
+    p.restore();
 }
 
 void SongView::mousePressEvent (QMouseEvent* e)
@@ -645,9 +679,17 @@ void SongView::mousePressEvent (QMouseEvent* e)
         labelGrab = labelW - pressPos.x();
         return;
     }
+    if (endFlagRect().adjusted (-3, 0, 2, 0).contains (pressPos))   // MA2
+    {
+        drag = Drag::End;
+        endNow = songEnd();
+        endAtSound = false;
+        update();
+        return;
+    }
     if (pressPos.y() < kRulerH && pressPos.x() > labelW)   // regle : clic = jouer d'ici ; glisser = zone de boucle
     {
-        if (sequencer.song().empty() || (pressPos.x() > xOfRow (bars().rows.back()) + 6 && audioShown() && audioAlone()))
+        if (sequencer.song().empty() || (pressPos.x() > xOfRow (bars().rows.back() + sequencer.songTail()) + 6 && audioShown() && audioAlone()))
         {                                            // F2 : hors du morceau : la tete de l'audio seul
             if (audioShown() && audioAlone())
                 emit audioCursorAt (std::floor (std::max (0.0, rowOfX (pressPos.x()))) * rowSeconds());
@@ -768,6 +810,11 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
             hoverLane = over;
             update();
         }
+        if (endFlagRect().adjusted (-3, 0, 2, 0).contains (pos))   // MA2
+        {
+            setCursor (Qt::SizeHorCursor);
+            return;
+        }
         if (inAudio (pos) && ! onLabelEdge (pos))    // S2a
         {
             audioHover (pos);
@@ -796,6 +843,14 @@ void SongView::mouseMoveEvent (QMouseEvent* e)
     if (headTrack >= 0 || drag == Drag::AudioPending || drag == Drag::AudioMove || drag == Drag::AudioTrim || drag == Drag::AudioFade || drag == Drag::AudioMain)
     {
         audioDrag (e);
+        return;
+    }
+    if (drag == Drag::End)                           // MA2 : jamais avant la fin des scenes ; colle a la fin de l'audio
+    {
+        const double low = startRows().back() * rowSeconds(), sound = lastSound ? lastSound() : 0;
+        endAtSound = sound > low && std::abs (xOfSec (sound) - pos.x()) < 8;
+        endNow = std::max (low, endAtSound ? sound : e->modifiers() & Qt::ControlModifier ? secOfX (pos.x()) : snapSec (secOfX (pos.x())));
+        update();
         return;
     }
     if (drag == Drag::Label)
@@ -859,11 +914,16 @@ void SongView::mouseReleaseEvent (QMouseEvent* e)
     {
         // Au step pres (une ligne) ; Shift + clic : cale sur le temps (1/4 de mesure), comme le Piano Roll
         const auto grid = bars();
-        int row = (int) std::clamp (std::floor (rowOfX (pressPos.x())), 0.0, (double) std::max (0, grid.rows.back() - 1));
+        int row = (int) std::clamp (std::floor (rowOfX (pressPos.x())), 0.0, (double) std::max (0, grid.rows.back() + sequencer.songTail() - 1));   // MA2 : ou avant END
         if (e->modifiers() & Qt::ShiftModifier)      // Song 3 : le temps de la signature du bloc (4/4 : 4 lignes, comme avant)
             for (const int beat = grid.at (row).beat; grid.at (row).inBar > 0 && grid.at (row - 1).beat == beat && grid.at (row - 1).inBar < grid.at (row).inBar;)
                 --row;
         emit cursorAt (row);
+    }
+    else if (drag == Drag::End)                      // MA2
+    {
+        if (std::abs (e->position().x() - pressPos.x()) > 2)
+            emit songEndMoved (endNow, endAtSound);
     }
     else if (drag == Drag::Label)
         emit labelWidthChanged (labelW);

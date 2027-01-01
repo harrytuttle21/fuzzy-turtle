@@ -227,6 +227,16 @@ inline QColor sceneColor (int index, int hue)
 }
 constexpr int kSongMax = 64;                          // entrees au plus (comme le pilote)
 constexpr int kSongsMax = 16;                         // songs (versions) par projet
+// MA2 (01/01/2027) : le repere END : la song continue apres ses scenes, sans patterns, pour laisser finir l'audio. Audio : il suit
+// la fin du dernier son ; Fixed : pose la. row : depuis le debut du morceau, pas forcement juste sur une ligne
+struct SongEnd
+{
+    enum Kind { None = 0, Audio = 1, Fixed = 2 };
+    int kind = None;
+    double row = 0;
+    bool operator== (const SongEnd&) const = default;
+};
+
 // Une song (version du morceau) : la song choisie est celle qui joue
 struct SongSlot
 {
@@ -234,6 +244,7 @@ struct SongSlot
     std::vector<SongEntry> entries;
     bool loop = true;
     int loopFrom = -1, loopTo = -1;
+    SongEnd end {};                                  // MA2
 };
 constexpr int kRowsPerBar = 16;
 
@@ -411,6 +422,11 @@ public:
     bool songMode() const;                               // la lecture suit le morceau
     void setSongMode (bool on);
     bool songLoop() const;
+    // MA2 : le repere END. songTail : les lignes jouees apres les scenes (0 : aucune)
+    SongEnd songEnd() const;
+    void setSongEnd (const SongEnd& end);
+    void setAudioEnd (double row, bool sure);            // fin du dernier son : pour les songs dont END le suit ; sure : tous les sons sont lus
+    int songTail() const;
     void setSongLoop (bool on);
     int entryRows (const SongEntry& e) const;            // duree d'une entree, en lignes
     int sceneRows (int scene) const;                     // le plus long pattern de la scene (16 sinon)
@@ -427,7 +443,7 @@ public:
     int lastSongRow() const;
     // Piano Roll / Tracker : la premiere ligne (a partir de fromRow) ou le pattern du groupe est a localRow
     int alignRow (int group, int fromRow, int localRow) const;
-    void songPosition (int& entry, int& rowInEntry) const;   // ou en est la lecture
+    void songPosition (int& entry, int& rowInEntry) const;   // ou en est la lecture ; MA2 : apres les scenes, entry = leur nombre
     bool takeSongEnd();                                  // fin du morceau (sans boucle) : l'horloge s'arrete
     void setSongLoopRange (int from, int to);            // Loop sur les blocs from..to (-1 : tout le morceau)
     void songLoopRange (int& from, int& to) const;
@@ -474,6 +490,11 @@ private:
     bool plainSong() const;                              // tous les blocs en 4/4
     int waitInBar (int row) const;                       // ou en est la mesure (0 : un saut demande peut partir)
     int rowsBefore (int entry) const;                    // lignes des blocs avant celui-ci (verrou pris)
+    SongEnd songEndAt {};                                // MA2 : END de la song choisie
+    int tailRow = 0;                                     // MA2 : lignes deja jouees apres les scenes
+    int tailLocked() const;
+    void seekTailLocked();
+    void fixCursorLocked();
     std::vector<SongSlot> songList { SongSlot() };       // les songs ; songList[songIndex] = la choisie
     int songIndex = 0;
     void storeSong();                                    // la song en cours -> songList (sans verrou)

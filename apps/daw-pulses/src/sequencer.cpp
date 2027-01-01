@@ -33,6 +33,8 @@ void Sequencer::reset()
     scenes.fill (Scene());
     entries.clear();                                 // morceau vide
     loopA = loopB = -1;
+    songEndAt = {};                                  // MA2
+    tailRow = 0;
     songList = { SongSlot() };
     songIndex = 0;
     songJump = -1;
@@ -73,14 +75,18 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
     // SONG allume (ou saut demande) pendant la lecture : on attend le debut de la mesure
     const bool waiting = songOn && songJump >= 0 && waitInBar (row) != 0;   // Song 3 : une vraie mesure (avant : toujours 16 lignes)
     const bool songPlays = songOn && ! entries.empty() && ! waiting;
+    if (waiting && tailRow > 0 && ! entries.empty() && songPos >= (int) entries.size())   // MA2 : apres les scenes : toujours pas de patterns
+        return out;
     if (songPlays && songJump >= 0)                  // saut demande : en debut de mesure
     {
+        tailRow = 0;
         songPos = std::clamp (songJump, 0, (int) entries.size() - 1);
         songRows = 0;
         songJump = -1;
         songSeek = songJumpSeek;                     // curseur libre : au milieu du bloc
         songJumpSeek = 0;
         gridShift = ((row % kRowsPerBar) + kRowsPerBar) % kRowsPerBar;   // toujours 0 si tout etait en 4/4
+        seekTailLocked();                            // MA2
     }
     if (songPlays)                                   // morceau : debut d'une entree ?
     {
@@ -88,6 +94,18 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
         {
             if (songPos >= (int) entries.size())
             {
+                if (tailRow < tailLocked())          // MA2 : les scenes sont finies, l'audio continue jusqu'a END
+                {
+                    const int scenesEnd = rowsBefore (songPos);
+                    if (anchorRow < 0)               // depart au milieu : la mesure du dernier bloc continue
+                    {
+                        anchorMeter = sceneMeterLocked (entries.back().scene);
+                        anchorRow = std::max (0, row - tailRow - (scenesEnd - rowsBefore (songPos - 1)));
+                    }
+                    playedSongRow = scenesEnd + tailRow++;
+                    return out;
+                }
+                tailRow = 0;
                 if (! loopOn)
                 {
                     songEnded = true;                // fin : l'horloge s'arrete
@@ -97,6 +115,7 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
                 }
                 songPos = 0;
             }
+            tailRow = 0;
             startEntry (row);
         }
         playedSongRow = rowsBefore (songPos) + songRows;   // V6h : ou en est le morceau a cette ligne
@@ -331,7 +350,8 @@ void Sequencer::setSong (const std::vector<SongEntry>& list)
     // suivant, alors que Play partait de la fin de son bloc).
     const auto blockRows = [this] (int e)
     {
-        return e >= 0 && e < (int) entries.size() ? std::max (1, entryRowsLocked (entries[(size_t) e])) : 1;
+        return (e >= 0 && e < (int) entries.size() ? std::max (1, entryRowsLocked (entries[(size_t) e])) : 1)
+             + (e + 1 == (int) entries.size() ? tailLocked() : 0);   // MA2 : ou apres les scenes, avant END
     };
     if (songStart != oldStart || songStartOff >= blockRows (songStart))
         songStartOff = 0;
@@ -360,11 +380,75 @@ void Sequencer::setSongMode (bool on)
     if (! on)
     {
         songJump = -1;
+        tailRow = 0;                                 // MA2
         if (anchorRow >= 0 && ! (plainSong() && anchorMeter == kMeter44))   // Song 3 : les patterns continuent sur la mesure du bloc
             gridShift = anchorRow % kRowsPerBar;
         anchorRow = -1;
     }
     songOn = on;
+}
+
+// ------------------------------------------------------------ MA2 : le repere END
+
+int Sequencer::tailLocked() const
+{
+    return songEndAt.kind == SongEnd::None || entries.empty() ? 0
+         : std::max (0, (int) std::ceil (std::min (songEndAt.row, 1.0e6) - 1e-3) - rowsBefore ((int) entries.size()));
+}
+
+// Le curseur est apres les scenes : pas de bloc a jouer, seulement ce qui reste avant END
+void Sequencer::seekTailLocked()
+{
+    if (songPos < 0 || songPos + 1 != (int) entries.size())
+        return;
+    const int len = std::max (1, entryRowsLocked (entries[(size_t) songPos]));
+    if (songSeek < len)
+        return;
+    tailRow = songSeek - len;
+    songSeek = songRows = 0;
+    ++songPos;
+}
+
+SongEnd Sequencer::songEnd() const
+{
+    std::lock_guard<std::mutex> g (lock);
+    return songEndAt;
+}
+
+void Sequencer::setSongEnd (const SongEnd& end)
+{
+    std::lock_guard<std::mutex> g (lock);
+    songEndAt = end;
+    fixCursorLocked();
+}
+
+void Sequencer::setAudioEnd (double row, bool sure)
+{
+    std::lock_guard<std::mutex> g (lock);
+    const auto to = [&] (double was) { return sure ? row : std::max (was, row); };   // un disque debranche ne raccourcit pas le morceau
+    for (SongSlot& s : songList)
+        if (s.end.kind == SongEnd::Audio)
+            s.end.row = to (s.end.row);
+    if (songEndAt.kind == SongEnd::Audio && songEndAt.row != to (songEndAt.row))
+    {
+        songEndAt.row = to (songEndAt.row);
+        fixCursorLocked();
+    }
+}
+
+int Sequencer::songTail() const
+{
+    std::lock_guard<std::mutex> g (lock);
+    return tailLocked();
+}
+
+void Sequencer::fixCursorLocked()                    // END a recule : le curseur ne reste pas apres lui
+{
+    if (entries.empty())
+        return;
+    const int len = std::max (1, entryRowsLocked (entries[(size_t) std::clamp (songStart, 0, (int) entries.size() - 1)]));
+    if (songStart + 1 == (int) entries.size() && songStartOff >= len + tailLocked())
+        songStartOff = 0;
 }
 
 bool Sequencer::songLoop() const
@@ -422,9 +506,10 @@ void Sequencer::songSeekRow (int absRow, bool atBar)
     }
     if (e >= (int) entries.size())                   // apres la fin : debut du dernier bloc
     {
+        const bool inTail = absRow < before + tailLocked();   // MA2 : sauf avant END
         e = (int) entries.size() - 1;
         before -= std::max (1, entryRowsLocked (entries[(size_t) e]));
-        absRow = before;
+        absRow = inTail ? absRow : before;
     }
     songStart = e;
     songStartOff = absRow - before;
@@ -441,6 +526,8 @@ void Sequencer::songSeekRow (int absRow, bool atBar)
     seekRow = absRow;
     anchorRow = -1;                                  // Song 3
     gridShift = 0;
+    tailRow = 0;
+    seekTailLocked();                                // MA2
 }
 
 int Sequencer::songCursorRow() const
@@ -452,7 +539,7 @@ int Sequencer::songCursorRow() const
 int Sequencer::songPlayRow() const
 {
     std::lock_guard<std::mutex> g (lock);
-    return rowsBefore (songPos) + songRows;
+    return rowsBefore (songPos) + (songPos >= (int) entries.size() ? tailRow : songRows);   // MA2
 }
 
 int Sequencer::alignRow (int group, int fromRow, int localRow) const
@@ -490,6 +577,7 @@ void Sequencer::storeSong()
     s.loop = loopOn;
     s.loopFrom = loopA;
     s.loopTo = loopB;
+    s.end = songEndAt;                               // MA2
 }
 
 void Sequencer::loadSong (int index)
@@ -500,6 +588,8 @@ void Sequencer::loadSong (int index)
     loopOn = s.loop;
     loopA = s.loopFrom;
     loopB = s.loopTo;
+    songEndAt = s.end;                               // MA2
+    tailRow = 0;
     songStart = songPos = songRows = 0;
     songStartOff = songSeek = songJumpSeek = 0;
     songJump = -1;
@@ -515,6 +605,7 @@ std::vector<SongSlot> Sequencer::allSongs() const
     s.loop = loopOn;
     s.loopFrom = loopA;
     s.loopTo = loopB;
+    s.end = songEndAt;                               // MA2
     return out;
 }
 
@@ -551,8 +642,8 @@ int Sequencer::songFrom() const
 void Sequencer::songPosition (int& entry, int& rowInEntry) const
 {
     std::lock_guard<std::mutex> g (lock);
-    entry = songPos;
-    rowInEntry = songRows;
+    entry = songPos;                                 // MA2 : apres les scenes : leur nombre, et les lignes jouees depuis
+    rowInEntry = songPos >= (int) entries.size() ? tailRow : songRows;
 }
 
 void Sequencer::setSongLoopRange (int from, int to)
@@ -1084,6 +1175,9 @@ void Sequencer::resetPlayback()
     seekRow = songOn ? rowsBefore (songStart) + songStartOff : -1;
     anchorRow = -1;                                  // Song 3
     gridShift = 0;
+    tailRow = 0;
+    if (! entries.empty())
+        seekTailLocked();                            // MA2
     for (int grp = 0; grp < session::kGroups; ++grp)
     {
         const size_t gi = (size_t) grp;

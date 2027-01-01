@@ -25,7 +25,7 @@
 //   /fuzzy/proto/plugin/copy   i 0 instrument / 1 effet, i groupe / chaine, i son / effet, s fichier : copie de ses reglages (P3e)
 //     -> /fuzzy/proto/plugin/copied : pareil, puis i 1 = ok ; /fuzzy/proto/plugin/window i, i, i, i 1 = ouverte, 0 = fermee
 //   /fuzzy/proto/plugin/sync   i 0 instrument / 1 effet, i groupe / chaine, i son / effet, i 1 = suit tempo et lecture
-//   /fuzzy/proto/export/start i bits, 37 x s chemin (mix, groupes, pistes, bus), i 1 = normaliser (NOR1) ; /export/stop ; /export/cancel
+//   /fuzzy/proto/export/start i bits, 37 x s chemin (mix, groupes, pistes, bus), i 1 = normaliser (NOR1), i 1 = un tour exact de la boucle audio (MA2) ; /export/stop ; /export/cancel
 //     -> /fuzzy/proto/export/ready f frequence ; /export/done i ok, f crete du mix (avant l'arrondi de la sortie), i perdus, f secondes, s fichiers...
 //     -> /fuzzy/proto/export/normalize f avancement, f gain du mix, f gain des autres fichiers (toutes les 200 ms, apres /export/stop)
 // et renvoie son etat a l'interface (port 57391) : /fuzzy/proto/audio/state, /midi/state,
@@ -1119,6 +1119,11 @@ public:
         int bits = 24;                              // le format demande
         std::atomic<int> dropped { 0 };             // blocs perdus (disque trop lent)
         bool groups = false, multi = false, buses = false;
+        // MA2 : un tour exact de la boucle audio : rien n'est ecrit avant qu'elle reparte a son debut (les queues des effets du
+        // tour d'avant y sont donc, comme a l'oreille), puis juste sa duree. Fil audio : left < 0 : on attend
+        bool turn = false;
+        long long left = -1;
+        int from = 0, count = 0;                    // ce qui s'ecrit dans ce bloc de calcul
     };
     std::atomic<ExportSet*> exportSet { nullptr };
     std::atomic<unsigned long long> callbacks { 0 };   // blocs de calcul faits (pour liberer l'export)
@@ -1449,7 +1454,9 @@ public:
         // seul passage par bloc, jamais echantillon par echantillon sur les 16 x 32 places.
         struct ClipRead { const Sample* smp; double pos; double step; float gain; int track; double first, last;
                           double fadeIn, fadeOut;      // V6f : fondus, en echantillons du fichier
-                          float ramp, rampStep; };     // T2 : fondu d'un saut, par echantillon de sortie
+                          float ramp, rampStep;        // T2 : fondu d'un saut, par echantillon de sortie
+                          int from, until;             // MA2 : boucle : il ne sonne qu'entre ces deux echantillons
+                          double slack; };             // MA2 : au raccord, une place a moins d'un demi-echantillon compte
         std::array<ClipRead, ClipTimeline::kReads> reads {};
         int readCount = 0;
         std::array<bool, kMultiTracks> fxMulti {};
@@ -1468,6 +1475,22 @@ public:
             const Sample* smp = clipBank != nullptr ? clipBank->playing (slot) : nullptr;
             return smp != nullptr && smp->rate > 0 ? (smp->size() - 1) / smp->rate : 0.0;
         });
+        if (ex != nullptr)
+        {
+            ex->from = 0;
+            ex->count = numSamples;
+            if (ex->turn)                                // MA2
+            {
+                if (const double at = timeline.wrappedAt(); ex->left < 0 && at >= 0)
+                {
+                    ex->left = std::llround (timeline.turn() * sampleRate);
+                    ex->from = std::min (numSamples, (int) std::lround (at * sampleRate));
+                }
+                ex->count = (int) std::min<long long> (numSamples - ex->from, std::max (0LL, ex->left));
+                if (ex->left >= 0)
+                    ex->left -= ex->count;
+            }
+        }
         if (passageCount > 0 && fxReady)
         {
             bool anySolo = false;
@@ -1481,13 +1504,16 @@ public:
                     continue;                         // coupee : elle avance quand meme, sans son
                 // V6f : fondus (2 ms au moins, contre le clic d'un bloc coupe net), jamais plus que le bloc
                 constexpr double kAntiClick = 0.002;
-                double fadeOut = std::min (c.length, std::max (kAntiClick, c.fadeOut));
-                double fadeIn = std::min (c.length - fadeOut, std::max (kAntiClick, c.fadeIn));
+                double fadeOut = std::min (c.length, std::max (c.openOut ? 0.0 : kAntiClick, c.fadeOut));   // MA2 : rien au raccord d'une boucle
+                double fadeIn = std::min (c.length - fadeOut, std::max (c.openIn ? 0.0 : kAntiClick, c.fadeIn));
                 if (fadeIn < 0) { fadeIn = c.length / 2; fadeOut = c.length / 2; }
                 reads[(size_t) readCount++] = { smp, c.at * smp->rate, smp->rate / sampleRate, trackGain[(size_t) c.track].load(), c.track,
                                                 c.first * smp->rate, (c.first + c.length) * smp->rate,
                                                 fadeIn * smp->rate, fadeOut * smp->rate,
-                                                (float) c.ramp, (float) (c.rampStep / sampleRate) };
+                                                (float) c.ramp, (float) (c.rampStep / sampleRate),
+                                                std::min (numSamples, (int) std::lround (c.from * sampleRate)),
+                                                c.until < blockSeconds ? std::min (numSamples, (int) std::lround (c.until * sampleRate)) : numSamples,
+                                                c.openIn || c.openOut ? 0.501 * smp->rate / sampleRate : 0.0 };
             }
         }
         // Les blocs passent par les bus, comme les effets : le master doit donc exister
@@ -1653,10 +1679,14 @@ public:
                 const float* d1 = data.getReadPointer (data.getNumChannels() > 1 ? 1 : 0);
                 float* dl = multiBus[(size_t) c.track].getWritePointer (0);   // V6g : toujours le bus de la piste
                 float* dr = multiBus[(size_t) c.track].getWritePointer (1);
-                double pos = c.pos;                      // avant le point d'entree tant que le bloc n'a pas commence
-                for (int i = 0; i < numSamples; ++i, pos += c.step)
+                const int end = c.smp->size() - 2;       // MA2 : le dernier echantillon du fichier (apres, une image de silence)
+                double next = c.pos + c.step * c.from;   // avant le point d'entree tant que le bloc n'a pas commence
+                for (int i = c.from; i < c.until; ++i)
                 {
-                    if (pos < c.first || pos > last) continue;
+                    const double at = next;
+                    next += c.step;
+                    if (at < c.first - c.slack || at > last + c.slack) continue;
+                    const double pos = std::clamp (at, c.first, std::max (c.first, last));
                     const int whole = (int) pos, i0 = whole - base;
                     const float f = (float) (pos - whole);
                     float g = c.gain * (late + lateStep * (float) (i + 1));
@@ -1668,8 +1698,9 @@ public:
                         g *= (float) std::sin (juce::MathConstants<double>::halfPi * std::max (0.0, toEnd) / c.fadeOut);
                     if (c.rampStep != 0.0f)              // T2 : saut : l'ancien passage s'eteint, le nouveau monte
                         g *= std::clamp (c.ramp + c.rampStep * (float) i, 0.0f, 1.0f);
-                    dl[i] += (d0[i0] + (d0[i0 + 1] - d0[i0]) * f) * g;
-                    dr[i] += (d1[i0] + (d1[i0 + 1] - d1[i0]) * f) * g;
+                    const int i1 = whole < end ? i0 + 1 : i0;
+                    dl[i] += (d0[i0] + (d0[i1] - d0[i0]) * f) * g;
+                    dr[i] += (d1[i0] + (d1[i1] - d1[i0]) * f) * g;
                 }
             }
             // BUS1 : la copie vers les bus, le niveau glisse sur ce bloc (pas de clic)
@@ -1876,7 +1907,8 @@ public:
                 {
                     xl[i] = rawMix ? ml : lastRound (ml);
                     xr[i] = rawMix ? mr : lastRound (mr);
-                    rawPeak = std::max (rawPeak, std::max (std::abs (ml), std::abs (mr)));
+                    if (i >= ex->from && i < ex->from + ex->count)   // MA2
+                        rawPeak = std::max (rawPeak, std::max (std::abs (ml), std::abs (mr)));
                 }
                 const float left = lastRound (ml + postL[i]);
                 const float right = lastRound (mr + postR[i]);
@@ -1921,7 +1953,7 @@ public:
                 const int n = std::min (numSamples, exportSilence.getNumSamples());
                 writeStem (ex, 0, exportSilence.getReadPointer (0), exportSilence.getReadPointer (1), n);
             }
-            ex->frames.fetch_add (numSamples);
+            ex->frames.fetch_add (ex->count);
         }
         callbacks.fetch_add (1, std::memory_order_release);
         for (size_t k = 0; k < voices.size(); ++k)      // V5f : le fichier est arrive a sa fin
@@ -2067,6 +2099,10 @@ private:
     {
         auto& w = ex->writers[(size_t) k];
         if (! w) return;
+        l += ex->from;                                   // MA2
+        r += ex->from;
+        n = std::min (n - ex->from, ex->count);
+        if (n <= 0) return;
         const float* ch[2] { l, r };
         if (! w->write (ch, n))
             ex->dropped.fetch_add (1);
@@ -2203,7 +2239,7 @@ struct AudioRequestMode { int tag = 0, pad = 1; bool on = false; };   // V5f : m
 struct MuteRequest { int tag = 0, pad = 1; bool on = false; };        // V5i : son coupe (Mute / Solo)
 struct ClipRequest { int slot = 0; juce::String path; };              // V6a : bloc de l'onglet Multi
 
-struct ExportAsk { int bits = 24; std::vector<juce::String> paths; bool normalize = false; };   // V6j, NOR1 : un export demande
+struct ExportAsk { int bits = 24; std::vector<juce::String> paths; bool normalize = false, turn = false; };   // V6j, NOR1, MA2 : un export demande
 
 struct Requests
 {
@@ -2333,12 +2369,13 @@ private:
         // "" = pas de fichier). stop : fin (les fichiers restent) ; cancel : annule (effaces).
         if (address == "/fuzzy/proto/export/start")
         {
-            ExportAsk ask { num (0), {}, false };
+            ExportAsk ask { num (0), {}, false, false };
+            int flags = 0;                             // apres les chemins : NOR1 normaliser, MA2 un tour exact de la boucle audio
             for (int i = 1; i < m.size(); ++i)
                 if (m[i].isString())
                     ask.paths.push_back (str (i));
                 else
-                    ask.normalize = num (i) != 0;      // NOR1 : apres les chemins
+                    (flags++ == 0 ? ask.normalize : ask.turn) = num (i) != 0;
             std::lock_guard<std::mutex> g (requests.lock);
             requests.exportStart = std::move (ask);
             return;
@@ -2696,12 +2733,13 @@ juce::String joinInts (const juce::Array<int>& values)
 // V6j : prepare un export (fil principal) : un fichier WAV par chemin non vide. nullptr + error si rate.
 // NOR1 : normalize : des fichiers de travail (« .part », 32 bits) a la place, voir export_normalize.h
 static std::unique_ptr<Engine::ExportSet> openExport (Engine& engine, juce::TimeSliceThread& thread, int bits,
-                                                      const std::vector<juce::String>& paths, juce::String& error, bool normalize = false)
+                                                      const std::vector<juce::String>& paths, juce::String& error, bool normalize = false, bool turn = false)
 {
     auto ex = std::make_unique<Engine::ExportSet>();
     bits = bits == 16 || bits == 32 ? bits : 24;
     ex->bits = bits;
     ex->normalize = normalize;
+    ex->turn = turn;
     if (normalize)
         bits = 32;
     juce::WavAudioFormat wav;
@@ -3182,7 +3220,7 @@ int main (int argc, char* argv[])
         if (pendingExport && closing == nullptr)
         {
             juce::String error;
-            auto ex = openExport (engine, exportThread, pendingExport->bits, pendingExport->paths, error, pendingExport->normalize);
+            auto ex = openExport (engine, exportThread, pendingExport->bits, pendingExport->paths, error, pendingExport->normalize, pendingExport->turn);
             if (ex == nullptr)
             {
                 sendUi (exportFailed (error));

@@ -183,6 +183,52 @@ void TrackHeader::paint (QPainter& g, const session::MultiTrack& tr, const Look&
     g.setFont (f);
 }
 
+QString fineTime (double seconds)
+{
+    const long long cents = std::llround (std::max (0.0, seconds) * 100);
+    return QString ("%1:%2.%3").arg (cents / 6000).arg (cents / 100 % 60, 2, 10, QChar ('0')).arg (cents % 100, 2, 10, QChar ('0'));
+}
+
+QRectF endFlag (double x, double top, double height) { return { x, top + 1, 36, height - 2 }; }
+
+void paintEnd (QPainter& g, double x, double top, double height, double bottom, double seconds, bool held)
+{
+    const QColor c = held ? QColor (255, 150, 70) : QColor (255, 102, 0);
+    g.save();
+    g.fillRect (QRectF (x - 1, top, 2, bottom - top), c);
+    QFont f = g.font();
+    f.setPixelSize (11);
+    f.setBold (true);
+    g.setFont (f);
+    const QRectF flag = endFlag (x, top, height);
+    const QString text = held ? "END " + fineTime (seconds) : QStringLiteral ("END");   // l'heure pendant qu'on le tire
+    g.fillRect (held ? QRectF (flag.left(), flag.top(), g.fontMetrics().horizontalAdvance (text) + 12, flag.height()) : flag, c);
+    g.setPen (QColor (20, 20, 24));
+    g.drawText (flag.adjusted (6, 0, 100, 0), Qt::AlignVCenter | Qt::AlignLeft, text);
+    g.restore();
+}
+
+void paintAudioLoop (QPainter& g, double x0, double x1, double top, double height, double bottom, double seconds, bool on)
+{
+    const QColor c = on ? QColor (143, 216, 255) : QColor (109, 127, 140);
+    g.save();
+    QColor veil = c;
+    veil.setAlpha (on ? 30 : 12);
+    g.fillRect (QRectF (x0, top + height, x1 - x0, bottom - top - height), veil);
+    g.fillRect (QRectF (x0, top + 1, x1 - x0, height - 2), c);
+    g.fillRect (QRectF (x0 - 1, top, 2, bottom - top), c);
+    g.fillRect (QRectF (x1 - 1, top, 2, bottom - top), c);
+    QFont f = g.font();
+    f.setPixelSize (11);
+    f.setBold (true);
+    g.setFont (f);
+    g.setPen (QColor (16, 16, 20));
+    const QString text = "LOOP " + fineTime (seconds);
+    if (x1 - x0 > 20)
+        g.drawText (QRectF (x0 + 4, top, x1 - x0 - 8, height), Qt::AlignCenter, g.fontMetrics().horizontalAdvance (text) < x1 - x0 - 8 ? text : QStringLiteral ("LOOP"));
+    g.restore();
+}
+
 void paintPicked (QPainter& g, const QRectF& box)
 {
     g.save();

@@ -109,7 +109,8 @@ QWidget* MainWindow::buildMulti()
     multiLoopButton->setCheckable (true);
     multiLoopButton->setFocusPolicy (Qt::NoFocus);
     multiLoopButton->setToolTip (tr ("Same switch as the Song Loop: the audio timeline starts again at the end of the\n"
-                                     "Song loop zone (no zone: the whole Song), even when Multi Audio plays alone"));
+                                     "Song loop zone (no zone: the whole Song), even when Multi Audio plays alone.\n"
+                                     "To loop one sound, exactly: PLAY SONG off, right-click it, Loop This Block"));
     multiLoopButton->setChecked (sequencer.songLoop());
     connect (multiLoopButton, &QPushButton::clicked, this, [this] (bool on) { setLoopOn (on); });
     head->addWidget (multiLoopButton);
@@ -235,6 +236,10 @@ void MainWindow::connectMulti()
         band.active = sequencer.songMode();
         band.loop = sequencer.songLoop();
         sequencer.songLoopRange (band.loopFrom, band.loopTo);
+        band.end = songEndSeconds();                 // MA2
+        band.sound = lastSound();
+        band.alone = transport->audioAlone();
+        audioLoop (band.audioFrom, band.audioTo);
         return band;
     };
     multiView->songBars = [this] { return sequencer.songBars(); };   // Song 3
@@ -446,6 +451,16 @@ void MainWindow::connectMulti()
         menu.addAction (tr ("Remove Track"), this, [this, track] { removeMultiTrack (track); });
         menu.exec (where);
     });
+    connect (multiView, &MultiView::rulerMenuRequested, this, [this] (const QPoint& where)   // MA2
+    {
+        QMenu menu (this);
+        addRulerItems (menu);
+        menu.exec (where);
+    });
+    connect (multiView, &MultiView::songEndMoved, this, [this] (double seconds, bool audio)
+    {
+        moveSongEnd ({ audio ? seq::SongEnd::Audio : seq::SongEnd::Fixed, seconds / transport->rowSeconds() });
+    });
     // Clic droit sur un bloc (ou sur une piste vide) : copier, couper, coller, enlever
     connect (multiView, &MultiView::clipMenuRequested, this, [this] (int track, int index, const QPoint& where, double seconds)
     {
@@ -498,6 +513,8 @@ void MainWindow::connectMulti()
                 });
                 other->setToolTip (tr ("The tempo at which this audio was played"));
             }
+            menu.addSeparator();
+            addBlockLoop (menu, track, index);       // MA2
             menu.addSeparator();
             menu.addAction (tr ("Remove"), this, [this, track, index] { emit multiView->clipRemoved (track, index); });
         }
@@ -569,6 +586,7 @@ void MainWindow::connectMulti()
         int songRows = 0;
         for (const seq::SongEntry& e : sequencer.song())
             songRows += std::max (1, sequencer.entryRows (e));
+        songRows += sequencer.songTail();            // MA2
         const double rowSec = transport->rowSeconds();
         const int row = (int) std::floor (seconds / rowSec + 1e-6);
         if (sequencer.songMode() && row < songRows)
@@ -979,6 +997,7 @@ void MainWindow::setClipTempo (int track, int index, double bpm)
 
 void MainWindow::syncMultiTimeline()
 {
+    syncSongEnd();                                   // MA2
     // V6b : le moteur garde en permanence la liste des blocs et leur position, pour que le Play
     // parte juste. On n'efface que les places qui servaient avant : pendant la lecture, un bloc
     // deja en train de sonner n'est jamais coupe une fraction de seconde pour etre repose.

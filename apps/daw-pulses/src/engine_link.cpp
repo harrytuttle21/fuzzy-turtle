@@ -261,12 +261,14 @@ void EngineLink::panic() const
     send (fuzzy::osc::message ("/fuzzy/proto/panic"));
 }
 
-void EngineLink::exportStart (int bits, const QStringList& paths, bool normalize) const
+void EngineLink::exportStart (int bits, const QStringList& paths, bool normalize, bool turn) const
 {
     QVariantList args { bits };
     for (int k = 0; k < std::max (33, (int) paths.size()); ++k)   // mix, groupes, pistes, bus
         args << (k < paths.size() ? paths[k] : QString());
-    if (normalize)                                   // NOR1 : apres les chemins
+    if (normalize || turn)                           // NOR1 : apres les chemins
+        args << (normalize ? 1 : 0);
+    if (turn)                                        // MA2 : un tour exact de la boucle audio
         args << 1;
     send (fuzzy::osc::message ("/fuzzy/proto/export/start", args));
 }

@@ -335,6 +335,17 @@ private:
     void addMultiTrack (bool remember = true);        // V6m : remember = Cmd+Z possible
     void rememberMulti (const QString& label);       // V6m : photo du Multi avant un changement
 
+    // MA2 (mw_song_end.cpp) : le repere END (la song finit avec l'audio) et la boucle de l'audio, sans arrondi a la mesure
+    double lastSound (bool* sure = nullptr) const;   // fin du dernier son des 16 pistes (s), coupees ou non
+    double scenesSeconds() const;
+    double songEndSeconds() const;                   // END (s) ; -1 : pas pose
+    void syncSongEnd();                              // END et la boucle suivent les sons, au sequenceur et au transport
+    void moveSongEnd (const seq::SongEnd& end);      // une etape de Cmd+Z
+    void addRulerItems (QMenu& menu);
+    void addBlockLoop (QMenu& menu, int track, int index);
+    void loopAudio (int track, int index);           // index -1 : tout l'audio ; track -1 : plus de boucle
+    bool audioLoop (double& from, double& to) const;
+
     // MA1 (mw_tracks.cpp) : plusieurs pistes audio choisies, dans Multi Audio et dans Songs
     void pickTrack (int track, bool add, bool range);   // track -1 : plus aucune
     QList<int> pickedWith (int track) const;
@@ -984,6 +995,8 @@ private:
         double songSeconds = 0;                      // duree du morceau exporte (sans la queue)
         int tailMs = 2000, bits = 24, startRow = 0;
         bool metro = true, songMode = false, songLoop = true, follow = true;
+        bool turn = false;                           // MA2 : un tour de la boucle audio
+        seq::SongEnd end {};                         // MA2 : END avant l'export
         std::chrono::steady_clock::time_point started, news;   // news : dernier signe du moteur pendant la fermeture
         bool normalize = false;                      // NOR1
         double normalizing = 0, mixGain = 1, othersGain = 1;
@@ -992,7 +1005,8 @@ private:
         QTimer* ticker = nullptr;
     } exportRun;
     void exportAudio();                              // la fenetre de reglages, puis le depart
-    void startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses = false, bool audioOnly = false, bool normalize = false);   // BUS2 : un fichier par bus ; EX1 : les pistes audio seules ; NOR1
+    void startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses = false, bool audioOnly = false, bool normalize = false,
+                      double toEnd = 0, bool audioTurn = false);   // BUS2 : un fichier par bus ; EX1 : les pistes audio seules ; NOR1 ; MA2 : la song jusqu'a cette heure (s), un tour de la boucle audio
     bool askOverwrite (QStringList& paths, QStringList& old);   // EXN1 : faux = Cancel
     QString exportBase() const;                      // le dossier qui recoit les exports
     static double exportSpace (double seconds, double rate, int files, int bits);   // NOR1 : octets pris au plus fort, avec Normalize

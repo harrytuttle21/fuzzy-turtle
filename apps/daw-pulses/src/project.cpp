@@ -196,6 +196,26 @@ session::SoundEdit editFrom (const QJsonObject& e)
              std::clamp (e["new_bpm"].toDouble(), 0.0, 1000.0), std::clamp (e["tune"].toDouble(), -24.0, 24.0) };
 }
 
+// MA2 : le repere END : « song_end » = sa ligne ; « song_end_audio » : il suit la fin de l'audio (sa ligne sert en attendant que le
+// moteur ait lu les fichiers)
+void writeEnd (QJsonObject& o, const QString& key, const seq::SongEnd& end)
+{
+    o.remove (key);
+    o.remove (key + "_audio");
+    if (end.kind == seq::SongEnd::None)
+        return;
+    o[key] = end.row;
+    if (end.kind == seq::SongEnd::Audio)
+        o[key + "_audio"] = true;
+}
+
+seq::SongEnd readEnd (const QJsonObject& o, const QString& key)
+{
+    if (! o.contains (key))
+        return {};
+    return { o[key + "_audio"].toBool (false) ? seq::SongEnd::Audio : seq::SongEnd::Fixed, std::clamp (o[key].toDouble(), 0.0, 1.0e6) };
+}
+
 // Onglet Multi (V6a) : les pistes audio et leurs blocs. La duree et la forme d'onde ne sont pas
 // enregistrees : le moteur les redonne au chargement, a partir des fichiers.
 void writeMulti (QJsonObject& d, const session::State& state, double bpm)
@@ -220,6 +240,8 @@ void writeMulti (QJsonObject& d, const session::State& state, double bpm)
                     co["fadeOut"] = c.fadeOut;
                 if (c.bpm > 0 && c.bpm != bpm)            // T2 : tempo du bloc (absent = celui du projet)
                     co["bpm"] = c.bpm;
+                if (c.loop)                               // MA2 : boucle de l'audio sur ce bloc
+                    co["loop"] = true;
                 if (c.edited())                           // ED3
                     co["edit"] = editToJson (c.edit);
                 clips.append (co);
@@ -240,12 +262,14 @@ void writeMulti (QJsonObject& d, const session::State& state, double bpm)
         d.remove ("multi");
     else
         d["multi"] = tracks;
+    state.loopAllAudio ? (void) (d["audio_loop_all"] = true) : d.remove ("audio_loop_all");   // MA2
 }
 
 void readMulti (const QJsonObject& d, session::State& state, double bpm)
 {
     state.multi.clear();
     state.multiBpm = bpm;
+    state.loopAllAudio = d["audio_loop_all"].toBool (false);   // MA2
     // B1 (26/12) : les 16 voies d'effets aussi. Avant, celles des pistes absentes du fichier gardaient les effets du projet
     // ouvert juste avant : une nouvelle piste les recuperait
     for (int t = 0; t < session::State::kMultiFxTracks; ++t)
@@ -279,6 +303,7 @@ void readMulti (const QJsonObject& d, session::State& state, double bpm)
             c.fadeOut = std::max (0.0, co["fadeOut"].toDouble (0));
             c.bpm = std::clamp (co["bpm"].toDouble (bpm), 20.0, 400.0);   // T2
             c.edit = editFrom (co["edit"].toObject());    // ED3
+            c.loop = co["loop"].toBool (false);           // MA2
             t.clips.append (c);
         }
         state.multi.append (t);
@@ -740,8 +765,10 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
                     eo["width"] = e.width;
                 ea.append (eo);
             }
-            list.append (QJsonObject { { "name", QString::fromStdString (sl.name) }, { "arrangement", ea }, { "arr_loop", sl.loop },
-                                       { "loop_from", sl.loopFrom }, { "loop_to", sl.loopTo } });
+            QJsonObject so { { "name", QString::fromStdString (sl.name) }, { "arrangement", ea }, { "arr_loop", sl.loop },
+                             { "loop_from", sl.loopFrom }, { "loop_to", sl.loopTo } };
+            writeEnd (so, "end", sl.end);                // MA2
+            list.append (so);
         }
         d["songs"] = list;
         d["song_current"] = sequencer.currentSong();
@@ -753,6 +780,7 @@ QJsonObject build (QJsonObject d, const QString& name, const seq::Sequencer& seq
         d["song_loop_from"] = la;
         d["song_loop_to"] = lb;
     }
+    writeEnd (d, "song_end", sequencer.songEnd());    // MA2
     return d;
 }
 
@@ -1136,6 +1164,7 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             sl.loop = so["arr_loop"].toBool (true);
             sl.loopFrom = so["loop_from"].toInt (-1);
             sl.loopTo = so["loop_to"].toInt (-1);
+            sl.end = readEnd (so, "end");              // MA2
             list.push_back (sl);
         }
         const int cur = std::clamp (data["song_current"].toInt (0), 0, std::max (0, (int) list.size() - 1));
@@ -1145,12 +1174,13 @@ void Project::toApp (seq::Sequencer& sequencer, session::State& state, int& bpm)
             list[(size_t) cur].loop = data["arr_loop"].toBool (true);
             list[(size_t) cur].loopFrom = data["song_loop_from"].toInt (-1);
             list[(size_t) cur].loopTo = data["song_loop_to"].toInt (-1);
+            list[(size_t) cur].end = readEnd (data, "song_end");
             sequencer.setAllSongs (list, cur);
         }
     }
     else
         sequencer.setAllSongs ({ seq::SongSlot { "Main", song, data["arr_loop"].toBool (true),
-                                                 data["song_loop_from"].toInt (-1), data["song_loop_to"].toInt (-1) } }, 0);
+                                                 data["song_loop_from"].toInt (-1), data["song_loop_to"].toInt (-1), readEnd (data, "song_end") } }, 0);
 }
 
 void Project::fromApp (const seq::Sequencer& sequencer, const session::State& state, int bpm)
@@ -1328,6 +1358,8 @@ Project::Summary Project::summary (const QString& path)
         total += bars > 0 ? std::lround (bars * seq::kRowsPerBar)
                           : std::max (1L, std::lround ((scene >= 0 && scene < seq::kPatternSlots ? rows[(size_t) scene] : seq::kRowsPerBar) * e["repeats"].toDouble (1)));
     }
+    if (total > 0)                                   // MA2 : jusqu'a END
+        total = std::max (total, std::ceil (readEnd (d, "song_end").row - 1e-3));
     if (total > 0)
         s.seconds = total / 4.0 * 60.0 / s.bpm;
     collectFiles (d, s.files);

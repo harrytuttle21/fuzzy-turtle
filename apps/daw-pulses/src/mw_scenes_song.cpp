@@ -1052,6 +1052,7 @@ QWidget* MainWindow::buildSong()
             return;
         rememberPatterns (-1, tr ("Choose song"));
         sequencer.switchSong (i);
+        multiChanged();                              // MA2 : chaque version a son END
         songsRefresh();
         toast (QString ("SONG: %1").arg (QString::fromStdString (sequencer.allSongs()[(size_t) i].name)));
         refreshMaschine();
@@ -1128,6 +1129,9 @@ QWidget* MainWindow::buildSong()
         sequencer.songLoopRange (la, lb);
         auto* clear = menu.addAction (tr ("Clear loop zone"));
         clear->setEnabled (la >= 0);
+        menu.addSeparator();
+        addRulerItems (menu);                        // MA2
+        menu.addSeparator();
         auto* notes = menu.addAction (tr ("Pattern Notes in Songs"));   // F1a : aussi dans View
         notes->setCheckable (true);
         notes->setChecked (songView->showNotes);
@@ -2380,6 +2384,7 @@ void MainWindow::refreshCounter (int row)
                 before += len;
             total += len;
         }
+        total += sequencer.songTail();               // MA2
         const auto songs = sequencer.allSongs();
         const int cs = sequencer.currentSong();
         const QString songName = cs >= 0 && cs < (int) songs.size() ? QString::fromStdString (songs[(size_t) cs].name) : QString();
@@ -2417,6 +2422,7 @@ void MainWindow::refreshCounter (int row)
             total += sequencer.entryRows (e);
             longest = std::max (longest, std::min (16, (int) sequencer.scene (e.scene).name.size()));
         }
+        total += sequencer.songTail();               // MA2
         const QString plain = QTextDocumentFragment::fromHtml (text).toPlainText();
         const int now = std::min (16, (int) sequencer.scene (song[(size_t) entry].scene).name.size());
         if (((int) plain.size() + longest - now) * one > room)

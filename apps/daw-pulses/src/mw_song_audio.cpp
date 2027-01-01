@@ -53,6 +53,7 @@ void MainWindow::fitTrackHeights (int height)
 
 void MainWindow::multiChanged()
 {
+    syncSongEnd();                                   // MA2
     for (auto* b : { multiShortest, multiTallest })   // AH1 : allume quand toutes les pistes y sont
         if (b)
             b->setChecked (! state.multi.isEmpty() && std::all_of (state.multi.begin(), state.multi.end(),
@@ -273,6 +274,10 @@ void MainWindow::connectSongAudio()
     connect (songView, &SongView::audioTrackMenu, this, [this] (int track, const QPoint& at) { emit multiView->trackMenuRequested (track, at); });
     connect (songView, &SongView::audioClipMenu, this, [this] (int track, int index, const QPoint& at, double seconds) { emit multiView->clipMenuRequested (track, index, at, seconds); });
     connect (songView, &SongView::audioTrackPicked, this, &MainWindow::pickTrack);   // MA1
+    connect (songView, &SongView::songEndMoved, this, [this] (double seconds, bool audio) { emit multiView->songEndMoved (seconds, audio); });   // MA2
+    songView->songEnd = [this] { return songEndSeconds(); };
+    songView->lastSound = [this] { return lastSound(); };
+    songView->audioLoop = [this] (double& from, double& to) { return transport->audioAlone() && audioLoop (from, to); };
     connect (multiView, &MultiView::trackPicked, this, &MainWindow::pickTrack);
     connect (songView, &SongView::audioShow, this, [this] (int track, int index, double seconds)
     {

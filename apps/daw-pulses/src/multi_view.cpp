@@ -618,6 +618,19 @@ void MultiView::paintEvent (QPaintEvent*)
         g.drawText (QRectF (x + 3, 2, 60, kRuler - 3), Qt::AlignVCenter | Qt::AlignLeft, QString::number (b + 1));
     }
 
+    if (sceneBand)                                           // MA2 : END (PLAY SONG allume), ou la boucle de l'audio seul
+    {
+        const SceneBand band = sceneBand();
+        const double bottom = std::min (laneBottom(), totalHeight());
+        g.save();
+        g.setClipRect (QRectF (kHeader - 1, 0, width() - kHeader + 1, height()));
+        if (band.alone && band.audioTo > band.audioFrom && band.audioFrom >= 0)
+            audio::paintAudioLoop (g, xOf (band.audioFrom), xOf (band.audioTo), 0, kRuler, bottom, band.audioTo - band.audioFrom, band.loop);
+        if (band.active && (band.end >= 0 || endHeld))
+            audio::paintEnd (g, xOf (endHeld ? endNow : band.end), 0, kRuler, bottom, endHeld ? endNow : band.end, endHeld);
+        g.restore();
+    }
+
     // Tete de lecture
     if (playheadSeconds)
     {
@@ -630,9 +643,35 @@ void MultiView::paintEvent (QPaintEvent*)
     }
 }
 
+double MultiView::scenesEnd (const SceneBand& band, double rowSeconds)
+{
+    double rows = 0;
+    for (const SceneBlock& b : band.blocks)
+        rows += b.rows;
+    return rows * rowSeconds;
+}
+
 void MultiView::mousePressEvent (QMouseEvent* e)
 {
     setFocus();
+    if (e->position().y() < kTop && e->position().x() >= kHeader && sceneBand)   // MA2
+    {
+        if (e->button() == Qt::RightButton)
+        {
+            emit rulerMenuRequested (e->globalPosition().toPoint());
+            return;
+        }
+        if (const SceneBand band = sceneBand(); e->button() == Qt::LeftButton && band.active && band.end >= 0
+            && audio::endFlag (xOf (band.end), 0, kRuler).adjusted (-3, 0, 2, 0).contains (e->position()))
+        {
+            endHeld = true;
+            endNow = band.end;
+            endAtSound = false;
+            pressPos = e->position();
+            update();
+            return;
+        }
+    }
     // V6b : clic sur la regle (la bande des mesures, tout en haut) : la tete de lecture s'y pose
     if (e->button() == Qt::LeftButton && e->position().y() < kRuler && e->position().x() >= kHeader)
     {
@@ -803,9 +842,24 @@ void MultiView::mouseMoveEvent (QMouseEvent* e)
             for (int k = 0; k < 4 && grab; ++k)
                 grab = ! buttonRect (ht, k).contains (e->position());
         }
+        if (e->position().y() < kRuler && e->position().x() >= kHeader && sceneBand)   // MA2
+            if (const SceneBand band = sceneBand(); band.active && band.end >= 0 && audio::endFlag (xOf (band.end), 0, kRuler).adjusted (-3, 0, 2, 0).contains (e->position()))
+            {
+                setCursor (Qt::SizeHorCursor);
+                return;
+            }
         setCursor (resizeBandAt (e->position()) >= 0 ? Qt::SizeVerCursor
                    : fadeHandleAt (e->position(), t, i) >= 0 || trimEdgeAt (e->position(), t, i) >= 0
                      ? Qt::SizeHorCursor : grab ? Qt::OpenHandCursor : Qt::ArrowCursor);
+    }
+    if (endHeld)                                             // MA2 : END : jamais avant la fin des scenes ; colle a la fin de l'audio
+    {
+        const SceneBand band = sceneBand();
+        const double at = timeAt (e->position().x()), low = scenesEnd (band, barSeconds() / 16.0);
+        endAtSound = band.sound > low && std::abs (xOf (band.sound) - e->position().x()) < 8;
+        endNow = std::max (low, endAtSound ? band.sound : e->modifiers() & Qt::ControlModifier ? at : snapped (at));
+        update();
+        return;
     }
     if (volumeTrack >= 0)                                    // V6g : fader tire
     {
@@ -876,8 +930,16 @@ int MultiView::moveTargetAt (double y) const
     return t >= 0 ? t : n - 1;                               // sous la derniere : a la fin
 }
 
-void MultiView::mouseReleaseEvent (QMouseEvent*)
+void MultiView::mouseReleaseEvent (QMouseEvent* e)
 {
+    if (endHeld)                                             // MA2
+    {
+        endHeld = false;
+        if (std::abs (e->position().x() - pressPos.x()) > 2)
+            emit songEndMoved (endNow, endAtSound);
+        update();
+        return;
+    }
     if (moveTrack >= 0)                                      // V6l : piste lachee a sa nouvelle place
     {
         const int from = moveTrack, to = moveTo;
@@ -1154,6 +1216,16 @@ void MultiView::drawSceneBand (QPainter& g) const
         }
     }
     starts.push_back (rows);
+    if (const double to = endHeld ? endNow : band.end; band.active && to > rows * rowSec + 1e-3)   // MA2 : l'audio seul, jusqu'a END
+    {
+        const QRectF r (xOf (rows * rowSec) + 1, kRuler + 3, std::max (1.0, (to - rows * rowSec) * pxPerSecond - 3), kBand - 6);
+        g.setPen (QPen (QColor (255, 133, 51), 1, Qt::DashLine));
+        g.setBrush (Qt::NoBrush);
+        g.drawRoundedRect (r, 3, 3);
+        g.setPen (QColor (255, 176, 102));
+        if (r.width() > 30)
+            g.drawText (r.adjusted (5, 0, -3, 0), Qt::AlignVCenter | Qt::AlignLeft, g.fontMetrics().elidedText (tr ("audio only"), Qt::ElideRight, (int) r.width() - 8));
+    }
     // Zone de boucle de la Song : un voile orange pale (plus marque si Loop est allume)
     int la = band.loopFrom, lb = band.loopTo;
     if ((la < 0 || lb < la) && band.loop)

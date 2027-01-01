@@ -54,6 +54,11 @@ QRectF fadeHandle (const QRectF& block, double in, double out, int side);      /
 void paintFades (QPainter& g, const QRectF& block, double in, double out);     // la zone attenuee, et la courbe
 void paintFadeHandles (QPainter& g, const QRectF& block, double in, double out);
 
+QString fineTime (double seconds);                    // MA2 : « 4:12.40 »
+// MA2 : le repere END (un drapeau dans la regle, un trait dessous) et la zone de la boucle audio, les memes dans les deux vues
+QRectF endFlag (double x, double top, double height);
+void paintEnd (QPainter& g, double x, double top, double height, double bottom, double seconds, bool held);
+void paintAudioLoop (QPainter& g, double x0, double x1, double top, double height, double bottom, double seconds, bool on);
 void paintPicked (QPainter& g, const QRectF& box);   // MA1 : contour orange d'une piste choisie
 
 // AH1 : pistes au plus court (deux fleches vers un trait) ou au plus haut (deux fleches qui s'en ecartent)

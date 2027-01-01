@@ -174,7 +174,7 @@ void SongView::paintOverview (QPainter& p, const std::vector<int>& rows)
     // Duree totale, a gauche
     p.setPen (QColor (200, 200, 210));
     p.drawText (QRectF (6, 0, labelW - 8, kTop), Qt::AlignVCenter | Qt::AlignLeft,
-                QString ("%1 bars · %2").arg (sequencer.songBars().plain ? rows.back() / double (seq::kRowsPerBar) : seq::round2 (bars().total())).arg (timeOf (rows.back())));
+                QString ("%1 bars · %2").arg (sequencer.songBars().plain ? rows.back() / double (seq::kRowsPerBar) : seq::round2 (bars().total())).arg (timeOf (rows.back() + sequencer.songTail())));
 }
 
 void SongView::paintLabels (QPainter& p, const std::vector<int>& groups)
@@ -439,13 +439,25 @@ SongBanner::Now SongBanner::now() const
     std::vector<int> start { 0 };
     for (const auto& e : song)
         start.push_back (start.back() + sequencer.entryRows (e));
-    out.total = start.back();
+    const int tail = sequencer.songTail();           // MA2 : apres les scenes, l'audio seul jusqu'a END
+    out.total = start.back() + tail;
     out.playing = sequencer.songMode() && view->isPlaying && view->isPlaying();
     if (out.playing)
         sequencer.songPosition (out.entry, out.row);
+    const int cursorRow = sequencer.songCursorRow();
+    if (const int into = out.playing ? (out.entry == n ? out.row : -1) : cursorRow - start.back(); tail > 0 && into >= 0)
+    {
+        out.tail = true;
+        out.entry = n - 1;
+        out.rows = tail;
+        out.row = std::min (into, tail - 1);
+        out.at = start.back() + out.row;
+        out.next = sequencer.songLoop() ? 0 : -1;
+        return out;
+    }
     if (! out.playing || out.entry < 0 || out.entry >= n)   // arrete (ou tout juste fini) : le curseur
     {
-        const int cursor = std::clamp (sequencer.songCursorRow(), 0, std::max (0, out.total - 1));
+        const int cursor = std::clamp (cursorRow, 0, std::max (0, start.back() - 1));
         out.entry = 0;
         while (out.entry + 1 < n && cursor >= start[(size_t) out.entry + 1])
             ++out.entry;
@@ -566,7 +578,7 @@ void SongBanner::paintEvent (QPaintEvent*)
     int perBar = 0;
     const int bars = barsOf (at.entry, at.rows, perBar);
     const double barTextX = x;
-    text (tr ("bar %1 of %2").arg (at.row / perBar + 1).arg (bars), barFont, white, std::max (0.0, right - x));
+    text (at.tail ? tr ("audio only") : tr ("bar %1 of %2").arg (at.row / perBar + 1).arg (bars), barFont, white, std::max (0.0, right - x));
     x = barTextX + barTextW + 20;
     barX = barW >= 60 ? x : -1;                      // (lu par les tests)
     if (barW >= 60)

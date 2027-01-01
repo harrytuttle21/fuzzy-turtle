@@ -61,7 +61,8 @@ public:
     bool reachedSongEnd() const { return reachedEnd; }
     // EX1 : export du Multi Audio seul : les pistes audio jouent, aucune note des patterns ; la lecture s'arrete toute seule a
     // cette heure de la timeline (s). -1 : lecture normale
-    void setAudioOnlyUntil (double seconds) { audioUntil = seconds; reachedEnd = false; }
+    // MA2 : turns : sans compter les retours de la boucle audio (export d'un tour : `seconds` = fin de la boucle + ce tour)
+    void setAudioOnlyUntil (double seconds, bool turns = false) { audioUntil = seconds; untilTurns = turns; reachedEnd = false; }
     bool multiFollowsSong() const { return multiFollow; }
     // lot 3 (08/12) : boucle du Multi quand il joue seul (pas cale sur la Song) : meme interrupteur
     // Loop et meme zone que la Song (sans zone : toute la Song). Recalculee au Play et a chaque ligne ;
@@ -69,6 +70,10 @@ public:
     void resendMultiLoop() const;                    // ED3 : apres l'ecoute d'un bloc seul
     void updateMultiLoop();
     void multiLoop (double& from, double& to) const { from = loopFrom; to = loopTo; }
+    // MA2 : la boucle de l'audio (« Loop This Block »), en secondes, sans arrondi a la mesure ; to <= from : aucune. Elle compte
+    // quand Loop est allume et que l'audio ne suit pas la Song ; elle passe alors avant la zone de la Song
+    void setAudioLoop (double from, double to);
+    bool audioAlone() const;                         // l'audio ne suit pas la Song (PLAY SONG eteint, Song vide ou Free run)
 
 signals:
     void beat (int beatInBar);                   // 0-3, dans la tache de l'interface
@@ -105,6 +110,8 @@ private:
     std::mutex loopLock;                         // lot 3 : updateMultiLoop depuis 2 taches
     std::atomic<int> stopSongRow { -1 };         // V6j
     std::atomic<double> audioUntil { -1 };       // EX1
+    std::atomic<bool> untilTurns { false };      // MA2
+    std::atomic<double> audioLoopFrom { -1 }, audioLoopTo { -1 };   // MA2
     std::atomic<bool> reachedEnd { false };
     std::atomic<long long> currentRowStartNs { 0 };   // heure de la ligne en cours (steady_clock)
 };

@@ -105,6 +105,7 @@ signals:
     void audioFilesDropped (int track, const QStringList& files, double startSeconds);   // track -1 : nouvelle piste
     void audioTrackMenu (int track, const QPoint& globalPos);
     void audioClipMenu (int track, int index, const QPoint& globalPos, double seconds = -1);
+    void songEndMoved (double seconds, bool audio);  // MA2 : END tire (audio : sur la fin du dernier son)
     void audioTrackPicked (int track, bool add, bool range);   // MA1 : clic sur un nom (-1 : ailleurs)
     void audioShow (int track, int index, double seconds);   // double-clic : dans Multi Audio
     void selectedChanged (int entry);
@@ -224,6 +225,14 @@ private:
     double pxPerSec() const { return barPx / seq::kRowsPerBar / rowSeconds(); }
     // F2 : tete de lecture de l'audio quand il ne suit pas la Song (PLAY SONG eteint, Free run, Song vide)
     bool audioAlone() const;
+public:                                              // MA2 (mw_song_end.cpp)
+    std::function<double()> songEnd, lastSound;      // END (s ; -1 : pas pose) ; fin du dernier son
+    std::function<bool (double&, double&)> audioLoop;   // la boucle de l'audio, quand il joue seul
+private:
+    QRectF endFlagRect() const;
+    void paintEnd (QPainter& p);
+    bool endAtSound = false;
+    double endNow = 0;
     double audioHeadX() const;                       // -1 : rien a montrer
     void refreshAudioHead();
     double lastHeadX = -1;
@@ -253,7 +262,7 @@ private:
     const seq::Sequencer& sequencer;
     const session::State& state;
     double barPx = 64, scrollPx = 0;
-    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label, Column, AudioPending, AudioMove, AudioTrim, AudioVolume, AudioPan, AudioHeight, AudioOrder, AudioFade, AudioMain } drag = Drag::None;
+    enum class Drag { None, Pending, Move, Resize, Ruler, Region, Overview, Label, Column, AudioPending, AudioMove, AudioTrim, AudioVolume, AudioPan, AudioHeight, AudioOrder, AudioFade, AudioMain, End } drag = Drag::None;
     int regionA = -1, regionB = -1;                  // zone en cours de glisser
     QPointF pressPos;
     int pressEntry = -1, dropIndex = -1;
@@ -267,7 +276,7 @@ class SongBanner : public QWidget
 {
 public:
     SongBanner (const seq::Sequencer& sequencer, SongView* view, QWidget* parent = nullptr);
-    struct Now { int entry = -1, next = -1, row = 0, rows = 1, at = 0, total = 0; bool playing = false; };
+    struct Now { int entry = -1, next = -1, row = 0, rows = 1, at = 0, total = 0; bool playing = false, tail = false; };   // MA2 : tail : apres les scenes, l'audio seul
     Now now() const;                                 // next -1 : fin du morceau
     double barX = -1;                                // R1 : debut de la barre au dernier dessin (-1 : pas la place)
 

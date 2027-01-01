@@ -273,6 +273,108 @@ int main()
         osc.oscMessageReceived (play);
         check (! b.eng.timeline.held && std::abs (b.eng.timeline.jumpWithin - 0.02) < 1e-6, "message play (ecart accepte)");
     }
+    std::printf ("\n-- 8. MA2 : une boucle exactement de la longueur d'un son\n");
+    {
+        juce::AudioFormatManager formats;
+        formats.registerBasicFormats();
+        constexpr int kSamples = 480 * 73;            // un son tenu dont la fin se raccorde au debut ; pas un multiple du bloc de calcul
+        const auto value = [] (long long i) { return 0.02f * (float) std::cos (juce::MathConstants<double>::twoPi * (double) (i % 480) / 480 + 0.3); };
+        const auto wav = juce::File::createTempFile (".wav");
+        {
+            juce::AudioBuffer<float> sine (1, kSamples);
+            for (int i = 0; i < kSamples; ++i)
+                sine.setSample (0, i, value (i));
+            juce::WavAudioFormat format;
+            std::unique_ptr<juce::AudioFormatWriter> w (format.createWriterFor (new juce::FileOutputStream (wav), kRate, 1, 24, {}, 0));
+            w->writeFromAudioSampleBuffer (sine, 0, kSamples);
+        }
+        check (b.clips.load (formats, 2, wav.getFullPathName()).isEmpty(), "son charge");
+        for (int t = 0; t < 16; ++t) b.eng.clearSpots (t);
+        b.eng.setClipLoop (-1, -1);
+        b.eng.stopClips();
+        b.run (0.1);
+        const double start = 2.0, length = (double) kSamples / kRate;
+        const auto worstFrom = [&] (size_t from)      // ecart avec le son repete sans fin
+        {
+            float most = 0;
+            for (size_t i = from; i < b.all.size(); ++i)
+                most = std::max (most, std::abs (b.all[i] / b.unit - value ((long long) i)));
+            return most;
+        };
+        const auto sixTurns = [&] (const juce::String& how)
+        {
+            b.eng.setSpot (3, 0, 2, start);
+            b.eng.setClipLoop (start, start + (float) length);   // la duree annoncee a l'appli est arrondie
+            b.eng.playClips (start);
+            b.run (length * 6.3);
+            const float most = worstFrom (kRate / 100);
+            check (most < 1e-4f, how + "six tours : chaque echantillon est le bon (plus grand ecart : " + juce::String (most, 6) + ")");
+        };
+        sixTurns ("");
+
+        b.eng.setSpot (3, 0, 2, start, 0.1, 0.25);    // un bloc rogne : 0,25 s, qui ne se raccorde pas : pas de trou non plus
+        b.eng.setClipLoop (start, start + 0.25);
+        b.eng.playClips (start);
+        b.run (1.2);
+        int silent = 0, now = 0;
+        for (size_t i = 500; i < b.all.size(); ++i)
+        {
+            now = std::abs (b.all[i] / b.unit) < 1e-5f ? now + 1 : 0;
+            silent = std::max (silent, now);
+        }
+        check (silent < 3, "bloc rogne : pas de blanc au raccord (" + juce::String (silent) + " echantillon(s))");
+        float drift = 0;
+        for (size_t i = 24000; i < 24000 + 2000; ++i) // 2 tours de 12000 echantillons : le bloc repart de 0,1 s du fichier
+            drift = std::max (drift, std::abs (b.all[i] / b.unit - value (4800 + (long long) (i - 24000))));
+        check (drift < 1e-4f, "et le tour dure exactement 0,25 s (" + juce::String (drift, 6) + ")");
+
+        b.eng.setSpot (3, 0, 2, start, 0, 0, 0.1, 0.1);   // ses fondus a lui restent
+        b.eng.setClipLoop (start, start + length);
+        b.eng.playClips (start);
+        b.run (length * 2.5);
+        check (std::abs (b.all[(size_t) kSamples + 20] / b.unit) < 0.05f * 0.02f, "les fondus du bloc restent au raccord");
+
+#ifndef OLD_ENGINE
+        std::printf ("\n-- 9. MA2 : export d'un tour exact\n");
+        b.eng.setSpot (3, 0, 2, start);
+        for (const bool normalize : { false, true })
+        {
+            b.eng.stopClips();
+            b.run (0.1);
+            juce::TimeSliceThread thread ("disk");
+            thread.startThread();
+            const auto file = juce::File::createTempFile (".wav");
+            juce::String error;
+            auto* set = openExport (b.eng, thread, 32, { file.getFullPathName() }, error, normalize, true).release();
+            b.eng.exportSet.store (set);
+            b.run (0.3);                              // l'appli met un moment a lancer la lecture
+            b.eng.playClips (start + length - 0.5);
+            for (int k = 0; k < 40; ++k)              // (les fichiers s'ecrivent dans une autre tache)
+            {
+                b.run ((length + 1.2) / 40);
+                juce::Thread::sleep (2);
+            }
+            b.eng.exportSet.store (nullptr);
+            b.run (0.05);
+            for (auto& w : set->writers) w.reset();
+            check (set->frames.load() == kSamples && set->dropped.load() == 0, "duree : " + juce::String (set->frames.load()) + " echantillons sur " + juce::String (kSamples));
+            std::unique_ptr<juce::AudioFormatReader> r (juce::WavAudioFormat().createReaderFor (set->files[0].createInputStream().release(), true));
+            check (r != nullptr && r->lengthInSamples == kSamples, "le fichier aussi");
+            if (r != nullptr)
+            {
+                juce::AudioBuffer<float> a (2, kSamples);
+                r->read (&a, 0, kSamples, 0, true, true);
+                float most = 0;
+                for (int i = 0; i < kSamples; ++i)
+                    most = std::max (most, std::abs (a.getSample (0, i) / b.unit - value (i)));
+                check (most < 1e-4f, juce::String (normalize ? "(a normaliser) " : "") + "du premier au dernier echantillon, sans fondu ni decalage (" + juce::String (most, 6) + ")");
+            }
+            set->files[0].deleteFile();
+            delete set;
+        }
+#endif
+        wav.deleteFile();
+    }
     std::printf ("\nclip_timeline_tests : %d controles, %d echec(s)\n", count, bad);
     return bad == 0 ? 0 : 1;
 }

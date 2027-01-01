@@ -82,15 +82,21 @@ void Transport::updateMultiLoop()
     if (sequencer.songLoop())
     {
         const std::vector<seq::SongEntry> song = sequencer.song();
-        const bool alone = ! (multiFollow && sequencer.songMode() && ! song.empty());
-        if (alone && ! song.empty())
+        const bool alone = audioAlone();
+        if (const double af = audioLoopFrom, at = audioLoopTo; alone && at > af && af >= 0)   // MA2
         {
-            int a = -1, b = -1;
+            lf = af;
+            lt = at;
+        }
+        else if (alone && ! song.empty())
+        {
+            int a = -1, b = -1, tail = 0;
             sequencer.songLoopRange (a, b);
             if (a < 0 || b < a || b >= (int) song.size())    // pas de zone : toute la Song
             {
                 a = 0;
                 b = (int) song.size() - 1;
+                tail = sequencer.songTail();             // MA2 : jusqu'a END
             }
             int rows = 0, ra = 0, rb = 0;
             for (int i = 0; i < (int) song.size(); ++i)
@@ -103,7 +109,7 @@ void Transport::updateMultiLoop()
             }
             const double rowSec = isPlaying ? lineSec.load() : rowSeconds();   // T2
             lf = ra * rowSec;
-            lt = rb * rowSec;
+            lt = tail > 0 ? std::max ((double) rb, sequencer.songEnd().row) * rowSec : rb * rowSec;
         }
     }
     if (std::abs (lf - loopFrom.load()) < 1e-9 && std::abs (lt - loopTo.load()) < 1e-9)
@@ -118,6 +124,17 @@ void Transport::updateMultiLoop()
     loopFrom.store (lf);
     loopTo.store (lt);
     engine.setClipLoop (lf, lt);
+}
+
+bool Transport::audioAlone() const { return ! (multiFollow && sequencer.songMode() && ! sequencer.song().empty()); }
+
+void Transport::setAudioLoop (double from, double to)
+{
+    if (from == audioLoopFrom && to == audioLoopTo)
+        return;
+    audioLoopFrom = from;
+    audioLoopTo = to;
+    updateMultiLoop();
 }
 
 void Transport::setMultiSeconds (double seconds)
@@ -161,6 +178,9 @@ void Transport::play()
     }
     lineSec = rowSeconds();                      // T2
     updateMultiLoop();                           // lot 3 : avant le depart
+    if (const double af = audioLoopFrom, at = audioLoopTo; at > af && af >= 0 && loopFrom == af && loopTo == at && audioUntil < 0
+        && (multiBase < af - 1e-6 || multiBase >= at - 1e-6))   // MA2 : Play part du debut de la boucle audio
+        multiBase.store (af);
     isPlaying = true;
     multiStartNs.store (std::chrono::duration_cast<std::chrono::nanoseconds> (
                             Clock::now().time_since_epoch()).count());
@@ -332,7 +352,8 @@ void Transport::run()
             barsWaited = 0;
         }
         const int stopAt = stopSongRow.load();       // V6j : export : fin demandee a cette ligne
-        const bool stopHere = (stopAt >= 0 && sequencer.lastSongRow() >= stopAt) || (until >= 0 && lineAt (atNs) >= until - 1e-6);   // EX1
+        const bool stopHere = (stopAt >= 0 && sequencer.lastSongRow() >= stopAt)
+                              || (until >= 0 && (untilTurns ? multiBase.load() + double (atNs - multiStartNs.load()) * 1e-9 : lineAt (atNs)) >= until - 1e-6);   // EX1, MA2
         if (sequencer.takeSongEnd() || stopHere)     // fin du morceau (sans boucle) : STOP
         {
             reachedEnd = true;                       // V6j

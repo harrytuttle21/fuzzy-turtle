@@ -64,6 +64,9 @@ public:
         bool active = false;
         bool loop = false;                                  // Loop allume
         int loopFrom = -1, loopTo = -1;                     // zone de boucle (blocs ; -1 : tout)
+        // MA2 : en secondes : END (-1 : pas pose), fin du dernier son, boucle de l'audio (from < 0 : aucune ; alone : elle compte)
+        double end = -1, sound = 0, audioFrom = -1, audioTo = -1;
+        bool alone = false;
     };
     std::function<SceneBand()> sceneBand;
     std::function<seq::SongBars()> songBars;                // Song 3 : les mesures du morceau (vide : 4/4)
@@ -87,6 +90,8 @@ signals:
     void trackMenuRequested (int track, const QPoint& global);   // clic droit sur l'en-tete
     void trackMoved (int from, int to);                     // V6l : en-tete glisse a une autre place
     void clipMenuRequested (int track, int index, const QPoint& global, double seconds = -1);   // MA1 : seconds : l'endroit du clic ; track -1 : sous les pistes
+    void rulerMenuRequested (const QPoint& global);         // MA2 : clic droit sur la regle ou la bande des scenes
+    void songEndMoved (double seconds, bool audio);         // MA2 : END tire (audio : sur la fin du dernier son)
     void trackPicked (int track, bool add, bool range);     // MA1 : clic sur un nom (-1 : ailleurs)
     void trackSendsRequested (int track, const QPoint& global);  // BUS2 : bouton aux 4 barres
     void trackFxRequested (int track, const QPoint& global);     // bouton FX de la piste
@@ -199,6 +204,9 @@ private:
     int panTrack = -1;                                      // lot 3 : bouton de pan en cours de reglage
     double panPressY = 0;
     int panPressValue = 64;
+    bool endHeld = false, endAtSound = false;               // MA2 : END qu'on tire
+    double endNow = 0;
+    static double scenesEnd (const SceneBand& band, double rowSeconds);
     audio::Meters meters;                                   // F1 : les memes que dans Songs
     audio::TrackHeader header (int track) const { return { headerRect (track), true, 8, audio::showSends (st, track) }; }
     QTimer meterTimer;                                      // le vumetre redescend doucement

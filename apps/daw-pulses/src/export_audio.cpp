@@ -127,7 +127,19 @@ void MainWindow::exportAudio()
     QDialog d (this);
     d.setWindowTitle (tr ("Export Audio"));
     auto* form = new QFormLayout;
-    auto* whole = new QRadioButton (tr ("Song: start to end (%1)").arg (clock (totalRows * transport->rowSeconds())));
+    // MA2 : la song jusqu'a END ; pas de repere : jusqu'au bout de l'audio
+    const double scenes = totalRows * transport->rowSeconds(), marked = songEndSeconds();
+    const double finish = song.empty() ? 0 : marked > scenes + 1e-3 ? marked : marked < 0 && audio > scenes + 0.05 ? audio : 0;
+    double turnFrom = -1, turnTo = -1;
+    const bool hasTurn = audioLoop (turnFrom, turnTo);
+    auto* whole = new QRadioButton ((finish > 0 ? tr ("Song: scenes only (%1)") : tr ("Song: start to end (%1)")).arg (clock (scenes)));
+    auto* toEnd = new QRadioButton (finish <= 0 ? QString() : (marked > 0 ? tr ("Song, to END (%1)") : tr ("Song, to the end of the audio (%1)")).arg (audio::fineTime (finish)));
+    toEnd->setObjectName ("exportToEnd");
+    toEnd->setToolTip (tr ("After the last scene, the patterns stop and the audio goes on"));
+    auto* turn = new QRadioButton (hasTurn ? tr ("Audio loop (%1)").arg (audio::fineTime (turnTo - turnFrom)) : tr ("Audio loop (Multi Audio: right-click a sound, Loop This Block)"));
+    turn->setObjectName ("exportTurn");
+    turn->setToolTip (tr ("The audio tracks alone. The file has exactly the length of the loop, to go round without a gap in a sampler"));
+    turn->setEnabled (hasTurn);
     auto* loop = new QRadioButton (hasLoop ? tr ("Song loop: blocks %1 to %2 (%3)").arg (la + 1).arg (lb + 1).arg (clock (loopRows * transport->rowSeconds()))
                                            : tr ("Song loop (no loop zone set in the Song view)"));
     loop->setEnabled (hasLoop);
@@ -139,13 +151,16 @@ void MainWindow::exportAudio()
     if (song.empty())
         whole->setText (tr ("Song (empty)"));
     whole->setEnabled (! song.empty());
-    (song.empty() ? alone : whole)->setChecked (true);
+    (song.empty() ? alone : marked > 0 && finish > 0 ? toEnd : whole)->setChecked (true);   // MA2 : END pose : jusqu'a lui
     auto* what = new QVBoxLayout;
     what->addWidget (whole);
+    if (finish > 0)
+        what->addWidget (toEnd);
     what->addWidget (loop);
+    what->addWidget (turn);
     what->addWidget (alone);
     // EX1 (2a) : l'export de la Song s'arrete avec elle : le dire si l'audio va plus loin
-    auto* cut = new QLabel (tr ("The audio goes on %1 after the end of the Song: it will be cut. To keep it, add an empty scene at the end of the Song.")
+    auto* cut = new QLabel (tr ("The audio goes on %1 after the end of the Song: it will be cut. To keep it, choose \"Song, to the end of the audio\".")
                                 .arg (clock (std::max (1.0, audio - totalRows * transport->rowSeconds()))));
     cut->setObjectName ("exportCut");
     cut->setWordWrap (true);
@@ -165,16 +180,19 @@ void MainWindow::exportAudio()
     buses->setToolTip (tr ("The effect alone: with the files of the groups, of the audio tracks and of the buses, you have the whole mix\n(except the effects of the master)."));
     buses->setChecked (set.value ("exportBuses", false).toBool());
     stems->addWidget (buses);
+    auto* tail = new QSpinBox;
     const auto choose = [=, this]                    // EX1 : ce qui va avec chaque choix
     {
+        tail->setEnabled (! turn->isChecked());      // MA2 : un tour exact
         cut->setVisible (whole->isChecked() && audio > totalRows * transport->rowSeconds() + 0.05);
-        groups->setEnabled (! alone->isChecked());   // aucun pattern : pas de fichier par groupe
+        groups->setEnabled (! alone->isChecked() && ! turn->isChecked());   // aucun pattern : pas de fichier par groupe
     };
     connect (whole, &QRadioButton::toggled, &d, choose);
     connect (alone, &QRadioButton::toggled, &d, choose);
+    connect (toEnd, &QRadioButton::toggled, &d, choose);
+    connect (turn, &QRadioButton::toggled, &d, choose);
     choose();
     form->addRow (tr ("Stems"), stems);
-    auto* tail = new QSpinBox;
     tail->setRange (0, 10);
     tail->setSuffix (tr (" s"));
     tail->setValue (set.value ("exportTail", 2).toInt());
@@ -222,7 +240,7 @@ void MainWindow::exportAudio()
     set.setValue ("exportNormalize", level->isChecked());
     if (level->isChecked())                          // NOR1 : la place des fichiers de travail
     {
-        const double seconds = (alone->isChecked() ? audio : (loop->isChecked() ? loopRows : totalRows) * transport->rowSeconds()) + tail->value();
+        const double seconds = (turn->isChecked() ? turnTo - turnFrom : toEnd->isChecked() ? finish : alone->isChecked() ? audio : (loop->isChecked() ? loopRows : totalRows) * transport->rowSeconds()) + tail->value();
         const int files = 1 + (groups->isChecked() && groups->isEnabled() ? session::kGroups : 0)
                         + (tracks->isChecked() && tracks->isEnabled() ? std::min ((int) state.multi.size(), 16) : 0)
                         + (buses->isChecked() ? session::State::kBuses : 0);
@@ -246,7 +264,8 @@ void MainWindow::exportAudio()
         }
     }
     startExport (loop->isChecked(), groups->isChecked(), tracks->isChecked() && tracks->isEnabled(),
-                 tail->value() * 1000, format->currentData().toInt(), buses->isChecked(), alone->isChecked(), level->isChecked());
+                 tail->value() * 1000, format->currentData().toInt(), buses->isChecked(), alone->isChecked() || turn->isChecked(), level->isChecked(),
+                 toEnd->isChecked() ? finish : 0, turn->isChecked());
 }
 
 // EXN1 : des fichiers de ce nom sont deja la (choix 2a) : Replace (« old » = ceux a remplacer), Keep Both (tous les nouveaux prennent
@@ -295,10 +314,18 @@ bool MainWindow::askOverwrite (QStringList& paths, QStringList& old)
     }
 }
 
-void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses, bool audioOnly, bool normalize)
+void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses, bool audioOnly, bool normalize, double toEnd, bool audioTurn)
 {
+    double turnFrom = -1, turnTo = -1;               // MA2 : un tour de la boucle audio
+    if (audioTurn && ! audioLoop (turnFrom, turnTo))
+        return;
+    if (audioTurn)
+    {
+        audioOnly = true;
+        tailMs = 0;
+    }
     const std::vector<seq::SongEntry> song = sequencer.song();
-    const double audio = audioOnly ? audioEnd() : 0;   // EX1
+    const double audio = audioTurn ? turnTo - turnFrom : audioOnly ? audioEnd() : 0;   // EX1
     if ((audioOnly ? audio <= 0 : song.empty()) || exportRun.phase > 0)
         return;
     if (audioOnly)
@@ -318,15 +345,18 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
         endRow += rows;
     }
 
+    if (toEnd > 0 && ! loopOnly && ! audioOnly)      // MA2 : les lignes apres les scenes
+        endRow = std::max (endRow, (int) std::ceil (toEnd / transport->rowSeconds() - 1e-3));
+
     const QString base = exportBase();               // puis /<nom> <date>
     const QString stamp = QDateTime::currentDateTime().toString ("yyyy-MM-dd HH'h'mm'm'ss");
     const QString folder = QDir (base).filePath (fileSafe (QString ("%1 %2%3").arg (project.name, stamp,
-                                                                                     audioOnly ? QString (" audio") : loopOnly ? QString (" loop") : QString())));
+                                                                                     audioTurn ? QString (" audio loop") : audioOnly ? QString (" audio") : loopOnly ? QString (" loop") : QString())));
     QStringList paths;
     for (int k = 0; k < 33 + session::State::kBuses; ++k)   // mix, 16 groupes, 16 pistes, 4 bus (BUS2)
         paths << QString();
     // EXN1 (28/12) : ce qui a ete exporte, apres le nom et avant « .wav »
-    const QString end = (loopOnly ? QString ("_loop") : QString()) + (normalize ? "_norm" : "") + ".wav";
+    const QString end = (loopOnly || audioTurn ? QString ("_loop") : QString()) + (normalize ? "_norm" : "") + ".wav";
     const QString stemEnd = (audioOnly ? "_audio" : "") + end;
     paths[0] = QDir (folder).filePath (fileSafe (project.name + (audioOnly ? " - Audio" : " - Mix") + end));
     if (groups)
@@ -367,19 +397,29 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
     exportRun.songMode = sequencer.songMode();
     exportRun.songLoop = sequencer.songLoop();
     exportRun.follow = transport->multiFollowsSong();
+    exportRun.turn = audioTurn;                      // MA2
+    exportRun.end = sequencer.songEnd();
 
     cancelCountIn();
     transport->stop();
     transport->setMetronome (false);                 // (le moteur l'ecarte aussi du fichier)
     transport->setMultiFollowsSong (! audioOnly);    // le Multi part avec la Song, quoi qu'il arrive (EX1 : ou tout seul)
-    sequencer.setSongLoop (false);
+    sequencer.setSongLoop (audioTurn);               // MA2 : l'audio tourne ; le moteur ecrit un tour, quand il repart a son debut
+    sequencer.setSongEnd (toEnd > 0 && ! loopOnly && ! audioOnly ? seq::SongEnd { seq::SongEnd::Fixed, (double) endRow } : seq::SongEnd {});
     if (sequencer.songMode() == audioOnly)
         setSongMode (! audioOnly);
     if (! audioOnly)
         sequencer.songSeekRow (startRow);
     transport->setMultiSeconds (startRow * transport->rowSeconds());
     transport->setStopAtSongRow (audioOnly ? -1 : endRow);
-    transport->setAudioOnlyUntil (audioOnly ? audio + 0.1 : -1);   // une petite marge : la fin du dernier bloc n'est jamais coupee
+    if (audioTurn)                                   // MA2 : 10 secondes avant la fin de la boucle au plus : les effets ont le temps de sonner
+    {
+        transport->setMultiSeconds (std::max (turnFrom, turnTo - 10));
+        transport->setAudioOnlyUntil (turnTo + audio + 0.2, true);
+        exportRun.songSeconds = audio + std::min (audio, 10.0) + 0.2;
+    }
+    else
+        transport->setAudioOnlyUntil (audioOnly ? audio + 0.1 : -1);   // une petite marge : la fin du dernier bloc n'est jamais coupee
 
     exportRun.dialog = new QProgressDialog (tr ("Waiting for the audio engine..."), tr ("Cancel"), 0, 1000, this);
     exportRun.dialog->setWindowTitle (tr ("Export Audio"));
@@ -417,7 +457,7 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
     });
     exportRun.ticker->start();
     statusBar()->showMessage (tr ("Export: starting..."));
-    engine->exportStart (bits, paths, normalize);
+    engine->exportStart (bits, paths, normalize, audioTurn);
     // Le moteur ne repond pas : on abandonne proprement
     QTimer::singleShot (4000, this, [this]
     {
@@ -470,6 +510,13 @@ void MainWindow::connectExport()
         if (ok && exportRun.cancelled)               // Cancel est arrive trop tard au moteur : les fichiers sont deja la
             for (const QString& f : files)
                 QFile::remove (f);
+        if (ok && ! exportRun.cancelled && exportRun.turn && seconds <= 0)   // MA2 : la boucle n'est pas repartie
+        {
+            for (const QString& f : files)
+                QFile::remove (f);
+            finishExport (false, 0, 0, 0, { "error: the audio loop did not play" });
+            return;
+        }
         finishExport (ok && ! exportRun.cancelled, peak, dropped, seconds, files);
     });
     connect (engine, &EngineLink::exportNormalizing, this, [this] (double progress, double mixGain, double othersGain)   // NOR1
@@ -531,6 +578,8 @@ void MainWindow::finishExport (bool ok, double peak, int dropped, double seconds
     transport->setMetronome (run.metro);
     transport->setMultiFollowsSong (run.follow);
     sequencer.setSongLoop (run.songLoop);
+    sequencer.setSongEnd (run.end);                  // MA2
+    syncSongEnd();
     if (sequencer.songMode() != run.songMode)
         setSongMode (run.songMode);
     sequencer.songSeekRow (run.startRow);

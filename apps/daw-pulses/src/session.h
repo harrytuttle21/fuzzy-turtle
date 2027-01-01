@@ -183,6 +183,8 @@ struct Clip
     int slot = -1;                                   // emplacement dans le moteur (-1 = pas charge)
     QString error;                                   // fichier illisible : la raison
     QVector<float> peaks;                            // 256 crêtes, pour le dessin
+    bool loop = false;                               // MA2 : « Loop This Block » : l'audio seul tourne sur ce bloc
+    bool known() const { return ! peaks.isEmpty() && error.isEmpty(); }   // MA2 : le moteur a lu le fichier : sa duree est la vraie
     // ED3 (28/12) : Edit Sound sur un bloc : ne compte que si le bloc joue ce fichier-la (comme pour un pad)
     SoundEdit edit;
     bool edited() const { return ! file.isEmpty() && ! edit.original.isEmpty() && edit.file == file; }
@@ -298,6 +300,7 @@ struct State
 
     // Onglet Multi (V6a) : pistes ajoutees a la demande. Lu et ecrit par la tache de l'interface.
     QVector<MultiTrack> multi;
+    bool loopAllAudio = false;                       // MA2 : « Loop All the Audio »
     double multiBpm = 120;                           // T2 : tempo pour lequel les debuts des blocs sont donnes
 
     // Effets en insert (V5b) : 4 par groupe (chaines 0-15) et 4 sur le master (chaine 16).
