@@ -107,6 +107,7 @@ int main (int argc, char** argv)
     const QString shots = qEnvironmentVariable ("SHOT_DIR", tmp.path()), sounds = QFileInfo (__FILE__).absolutePath() + "/sounds";
     QDir().mkpath (shots);
     QDir (Rescue::root()).removeRecursively();
+    QSettings().setValue ("mouseMode", "select");     // les anciens controles de souris sont ceux du mode Select ; Move a les siens (AE5a)
     QSettings().setValue ("theme", qEnvironmentVariable ("SHOT_THEME", "dark"));                // SHOT_THEME=light : toutes les captures en clair
 
     section ("Le montage, a l'echantillon pres");
@@ -1784,6 +1785,171 @@ int main (int argc, char** argv)
         check (! bad.hasSound() && bad.pages->currentIndex() == 0 && bad.messageNow().contains ("Not added"), "que des fichiers illisibles : dit, la page de depart reste");
         bad.close();
         QSettings().remove ("projectPlace");
+    }
+    section ("La souris et les tailles (AE5a)");
+    {
+        QSettings().remove ("mouseMode");
+        QSettings().remove ("trackHeight");
+        const auto tone = [&] (const char* n, Frames frames) { return writeWav (tmp.path() + "/Mouse/" + n + ".wav", frames, 1, 48000, [] (Frames i, int) { return 0.4f * std::sin (0.02f * (float) i) * std::sin (0.0001f * (float) i); }); };
+        EditorWindow w;
+        w.ask = [&] (const QString&, const QString&, const QStringList& b) { return (int) std::max<qsizetype> (0, b.indexOf ("Discard Edits")); };
+        w.resize (1280, 720);
+        w.show();
+        check (w.act.move->isChecked() && w.wave->mode() == WaveView::move, "au depart : le mode Move");
+        w.openFile (tone ("Solo", 480000));
+        until ([&] { return w.hasSound(); });
+        QTest::qWait (30);
+        const auto drag = [&] (QPoint a, QPoint b, Qt::KeyboardModifiers keys = {})
+        {
+            const auto send = [&] (QEvent::Type t, QPoint p, Qt::MouseButton one, Qt::MouseButtons held) { QMouseEvent e (t, p, w.wave->mapToGlobal (p), one, held, keys); QApplication::sendEvent (w.wave, &e); };
+            send (QEvent::MouseButtonPress, a, Qt::LeftButton, Qt::LeftButton);
+            if (b != a) for (int i = 1; i <= 4; ++i) send (QEvent::MouseMove, a + (b - a) * i / 4, Qt::NoButton, Qt::LeftButton);
+            send (QEvent::MouseButtonRelease, b, Qt::LeftButton, {});
+            QTest::qWait (10);
+        };
+        const auto wheel = [&] (QWidget* to, QPoint p, QPoint turn, Qt::KeyboardModifiers keys = {})
+        {
+            QWheelEvent e (p, to->mapToGlobal (p), {}, turn, {}, keys, Qt::NoScrollPhase, false);
+            QApplication::sendEvent (to, &e);
+            QTest::qWait (5);
+        };
+
+        // Un son seul
+        drag ({ 300, 200 }, { 600, 200 });
+        check (! w.wave->hasSelection() && w.wave->cursorAt() == 0, "un son seul, glisser : rien n'est choisi");
+        drag ({ 300, 200 }, { 300, 200 });
+        check (! w.wave->hasSelection() && std::abs (w.wave->cursorAt() - w.wave->at (300)) < 2, "un clic : le curseur");
+        drag ({ 400, 200 }, { 700, 200 }, Qt::ShiftModifier);
+        check (std::abs (w.wave->selectionStart() - w.wave->at (400)) < 2 && std::abs (w.wave->selectionEnd() - w.wave->at (700)) < 2, "Shift + glisser : une partie, depuis l'endroit du clic");
+        drag ({ 900, 200 }, { 900, 200 }, Qt::ShiftModifier);
+        check (std::abs (w.wave->selectionStart() - w.wave->at (400)) < 2 && std::abs (w.wave->selectionEnd() - w.wave->at (900)) < 2, "Shift + clic : la selection va jusque-la");
+        drag ({ 200, 200 }, { 200, 200 });
+        const double wide = w.wave->framesPerPixel();
+        wheel (w.wave, { 600, 200 }, { 0, 240 });
+        check (w.wave->framesPerPixel() == wide, "la molette ne change plus la largeur");
+        const double under = w.wave->at (600);
+        wheel (w.wave, { 600, 200 }, { 0, 480 }, Qt::ControlModifier);
+        check (std::abs (w.wave->framesPerPixel() - wide / 4) < 0.01 && std::abs (w.wave->at (600) - under) < 2 * wide, "Cmd + molette : la largeur, autour de la souris");
+        check (w.zoomH->value() > 0 && std::abs (w.zoomH->value() / 1000.0 - w.wave->zoomed()) < 0.002, "le curseur Zoom H suit");
+        double place = w.wave->viewFrom();
+        wheel (w.wave, { 600, 200 }, { 0, -120 });
+        check (w.wave->viewFrom() > place, "un son seul : la molette avance dans le temps");
+        place = w.wave->viewFrom();
+        drag ({ 600, 200 }, { 500, 200 });
+        check (std::abs (w.wave->viewFrom() - place - 100 * w.wave->framesPerPixel()) < 2 * w.wave->framesPerPixel() && ! w.wave->hasSelection(), "glisser : la vue suit la main");
+        w.zoomH->setValue (0);
+        check (std::abs (w.wave->framesPerPixel() - wide) < 0.01 && ! w.heightBox->isVisible() && ! w.acrossRow->isVisible(), "Zoom H a gauche : tout se voit ; pas de hauteur sans piste");
+        w.zoomH->setValue (1000);
+        check (w.wave->framesPerPixel() < 1.01, "a droite : au plus pres");
+        w.act.showAll->trigger();
+        w.grab().save (shots + "/mouse_one.png");
+        QTest::keyClick (&w, Qt::Key_A);
+        check (w.act.range->isChecked() && w.wave->mode() == WaveView::range && QSettings().value ("mouseMode").toString() == "select", "A : le mode Select, retenu");
+        drag ({ 400, 200 }, { 700, 200 });
+        check (std::abs (w.wave->selectionStart() - w.wave->at (400)) < 2 && std::abs (w.wave->selectionEnd() - w.wave->at (700)) < 2, "glisser choisit une partie, comme avant");
+        QTest::keyClick (&w, Qt::Key_V);
+        check (w.act.move->isChecked() && w.wave->mode() == WaveView::move, "V : le mode Move");
+        w.act.none->trigger();
+
+        // Plusieurs pistes
+        QStringList more;
+        for (int i = 1; i <= 7; ++i) more << tone (qPrintable (QString ("Part %1").arg (i)), 96000);
+        w.insertTracks (more, 48000);
+        until ([&] { return ! w.job.running() && w.song().tracks.size() == 8; });
+        QTest::qWait (30);
+        check (w.acrossRow->isVisible() && w.heightBox->isVisible() && w.down->isVisible(), "avec des pistes : la barre du temps, la hauteur, la barre de droite");
+        const double tall = w.wave->laneHeight();
+        check (w.zoomV->value() == (int) std::lround (tall) && w.wave->commonHeight() == 0, "la hauteur automatique, montree par Zoom V");
+        wheel (w.wave, { 500, 200 }, { 0, -120 });
+        check (w.wave->scrollNow() == 60 && w.down->value() == 60 && w.wave->framesPerPixel() > 1, "la molette descend dans les pistes");
+        check (std::abs (w.heads->heads[1]->y() + WaveView::kHead - w.wave->laneTop (1)) <= 1, "les tetes suivent");
+        wheel (w.heads, { 100, 200 }, { 0, 1200 });
+        check (w.wave->scrollNow() == 0, "sur les noms aussi");
+        wheel (w.wave, { 500, 200 }, { 0, 480 }, Qt::ControlModifier);
+        place = w.wave->viewFrom();
+        wheel (w.wave, { 500, 200 }, { 0, -120 }, Qt::ShiftModifier);
+        check (w.wave->viewFrom() > place && w.wave->scrollNow() == 0 && w.across->value() == w.wave->timePlace(), "Shift + molette : le temps, et la barre du bas suit");
+        place = w.wave->viewFrom();
+        wheel (w.wave, { 500, 200 }, { -120, 0 });
+        check (w.wave->viewFrom() > place, "deux doigts de cote : le temps");
+        w.across->setValue (0);
+        check (w.wave->viewFrom() == 0, "la barre du bas deplace la vue");
+        w.across->setValue (w.across->maximum());
+        check (w.wave->at (w.wave->width()) >= w.song().length(), "jusqu'au bout");
+        w.act.showAll->trigger();
+        check (w.across->maximum() == 0, "tout se voit : rien a faire defiler");
+        const double before = (200 - w.wave->laneTop (1)) / w.wave->laneHeight (1);
+        wheel (w.wave, { 500, 200 }, { 0, 240 }, Qt::AltModifier);
+        check (w.wave->laneHeight() > tall * 1.3 && std::abs ((200 - w.wave->laneTop (1)) / w.wave->laneHeight (1) - before) < 0.03, "Option + molette : la hauteur, autour de la souris");
+        wheel (w.wave, { 500, 200 }, { 240, 0 }, Qt::AltModifier);
+        check (w.wave->laneHeight() > tall * 1.8, "meme si le systeme echange les axes");
+        w.zoomV->setValue (90);
+        check (w.wave->laneHeight (0) == 90 && w.wave->laneHeight (7) == 90 && QSettings().value ("trackHeight").toInt() == 90, "Zoom V : toutes les pistes, retenu");
+        {
+            TrackHead* h = w.heads->heads[1];
+            const int x = h->width() / 2, y = h->height() - 3;
+            QTest::mousePress (h, Qt::LeftButton, {}, { x, y });
+            QMouseEvent m (QEvent::MouseMove, QPointF (x, y + 60), h->mapToGlobal (QPointF (x, y + 60)), Qt::NoButton, Qt::LeftButton, {});
+            QApplication::sendEvent (h, &m);
+            QTest::mouseRelease (h, Qt::LeftButton, {}, { x, y + 60 });
+            check (std::abs (w.wave->laneHeight (1) - 150) <= 2 && w.wave->laneHeight (0) == 90 && w.wave->laneHeight (2) == 90 && std::abs (h->height() - 150) <= 2, "tirer le bas d'un nom : cette piste seule");
+        }
+        const double mine = w.wave->laneHeight (1);
+        w.grab().save (shots + "/mouse_heights.png");
+        w.chooseTrack (1);
+        w.act.trackDown->trigger();
+        check (w.wave->laneHeight (2) == mine && w.wave->laneHeight (1) == 90, "deplacee, elle garde sa hauteur");
+        w.act.undo->trigger();
+        w.act.shortTracks->trigger();
+        QTest::qWait (20);
+        check (w.wave->laneHeight (1) == WaveView::kShortest && w.act.shortTracks->isChecked() && ! w.heads->heads[0]->volume->isVisible() && w.heads->heads[0]->mute->isVisible() && QSettings().value ("trackHeight").toInt() == 90, "toutes petites : nom, R, M, S et FX");
+        w.grab().save (shots + "/mouse_short.png");
+        w.act.tallTracks->trigger();
+        check (w.wave->laneHeight (0) == WaveView::kTallest && w.act.tallTracks->isChecked() && ! w.act.shortTracks->isChecked(), "toutes grandes");
+        w.act.tallTracks->trigger();
+        check (w.wave->laneHeight (1) == mine && w.wave->laneHeight (0) == 90 && ! w.act.tallTracks->isChecked() && w.heads->heads[0]->volume->isVisibleTo (w.heads->heads[0]), "une deuxieme fois : les hauteurs d'avant");
+
+        // Deplacer un son en le tenant n'importe ou
+        w.wave->setScroll (0);
+        w.heads->place();
+        w.act.showAll->trigger();
+        w.wave->setCursor (24000);
+        const auto spot = [&] (int lane, Frames a) { return QPoint ((int) w.wave->xOf (a), (int) (w.wave->laneTop (lane) + w.wave->laneHeight (lane) - 20)); };
+        const auto startOf = [&] (size_t i) { const auto c = edit::clips (w.song().tracks[i].sound); return c.front().empty ? c[1].part.a : (Frames) 0; };
+        drag (spot (2, 90000), spot (2, 90000));
+        check (w.track() == 2 && ! w.wave->hasSelection() && std::abs (w.wave->cursorAt() - 90000) < 2 * w.wave->framesPerPixel(), "un clic sur un son : sa piste, le curseur, aucune partie choisie");
+        const Frames here = w.wave->cursorAt();
+        drag (spot (2, 90000), spot (2, 250000));
+        check (std::abs (startOf (2) - (48000 + 160000)) < 3 * w.wave->framesPerPixel() && ! w.wave->hasSelection() && w.wave->cursorAt() == here, "glisser par le milieu : le son bouge, rien n'est choisi, le curseur reste");
+        w.act.undo->trigger();
+        check (startOf (2) == 48000, "Undo");
+        drag (spot (1, 90000), spot (3, 400000));
+        check (edit::clips (w.song().tracks[3].sound).size() >= 4 && w.track() == 3, "vers une autre piste");
+        w.act.undo->trigger();
+        drag (spot (2, 90000), spot (2, 130000), Qt::ShiftModifier);
+        check (w.wave->hasSelection() && std::abs (w.wave->selectionStart() - 90000) < 2 * w.wave->framesPerPixel() && startOf (2) == 48000, "Shift + glisser : une partie du son");
+        drag (spot (2, 300000), spot (2, 300000));
+        wheel (w.wave, { 500, 200 }, { 0, 480 }, Qt::ControlModifier);
+        place = w.wave->viewFrom();
+        const int low = w.wave->scrollNow();
+        drag ({ 900, 300 }, { 800, 260 });
+        check (w.wave->viewFrom() > place && w.wave->scrollNow() == low + 40 && w.song().tracks.size() == 8, "glisser dans le vide : la vue suit la main, dans les deux sens");
+        check (w.wave->cursorAt() != w.wave->at (900), "sans bouger le curseur");
+
+        w.resize (w.minimumSize());
+        QTest::qWait (40);
+        w.grab().save (shots + "/mouse_small.png");
+        {
+            bool cut = false;
+            int words = 0;
+            for (auto* b : w.findChildren<QPushButton*>()) if (b->property ("tool").toBool() && b->isVisible() && ! b->text().isEmpty()) { cut = cut || b->width() < b->sizeHint().width(); words += b->text() == "Reverse" || b->text() == "Normalize"; }
+            check (! cut && words == 1, "fenetre etroite : un outil perd son mot, aucun n'est coupe");
+        }
+        w.close();
+        EditorWindow v;
+        check (v.wave->commonHeight() == 90 && v.wave->mode() == WaveView::move, "hauteur et mode retenus a l'ouverture suivante");
+        QSettings().remove ("trackHeight");
+        QSettings().setValue ("mouseMode", "select");
     }
     section ("Les themes (31/12)");
     {

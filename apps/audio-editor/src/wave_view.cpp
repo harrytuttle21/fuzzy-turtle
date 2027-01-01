@@ -48,6 +48,7 @@ void WaveView::setSong (const edit::Song& s, int which, bool every)
         l.quiet = ! edit::audible (s, i);
         l.name = QString::fromStdString (s.tracks[i].name);
         l.color = s.tracks[i].color;
+        l.id = s.tracks[i].id;
     }
     mixing = s.mixing;
     all = every && mixing;
@@ -64,9 +65,76 @@ void WaveView::setSong (const edit::Song& s, int which, bool every)
     if (fitted) per = widest();
     setView (from, per);
 }
-double WaveView::laneHeight() const { return std::clamp ((double) (height() - kHead) / std::max (1, laneCount()), 72.0, 98.0); }
-int WaveView::laneAt (double y) const { return y < kHead ? -1 : std::min (laneCount(), (int) ((y - kHead + scroll) / laneHeight())); }
-int WaveView::scrollMost() const { return mixing ? std::max (0, (int) std::ceil (laneCount() * laneHeight()) - (height() - kHead)) : 0; }
+double WaveView::base() const { return common > 0 ? common : std::clamp ((double) (height() - kHead) / std::max (1, laneCount()), 72.0, 98.0); }
+double WaveView::laneHeight (int i) const
+{
+    if (i >= 0 && i < laneCount()) if (const auto it = own.find (lanes[(size_t) i].id); it != own.end()) return it->second;
+    return base();
+}
+double WaveView::laneTop (int i) const
+{
+    double y = kHead - scroll;
+    for (int k = 0; k < i; ++k) y += laneHeight (k);
+    return y;
+}
+int WaveView::laneAt (double y) const
+{
+    if (y < kHead) return -1;
+    for (int i = 0; i < laneCount(); ++i) if (y < laneTop (i + 1)) return i;
+    return laneCount();
+}
+int WaveView::scrollMost() const { return mixing ? std::max (0, (int) std::ceil (laneTop (laneCount()) + scroll) - height()) : 0; }
+void WaveView::heightsDone()
+{
+    setScroll (scroll);
+    setView (from, per);                              // les tetes et la barre suivent
+    emit heightsChanged();
+}
+void WaveView::setHeights (int h)
+{
+    common = h <= 0 ? 0 : std::clamp (h, kShortest, kTallest);
+    own.clear();
+    squeezed = 0;
+    heightsDone();
+}
+void WaveView::setHeight (int lane, int h)
+{
+    if (lane < 0 || lane >= laneCount()) return;
+    own[lanes[(size_t) lane].id] = std::clamp (h, kShortest, kTallest);
+    squeezed = 0;
+    heightsDone();
+}
+void WaveView::stretch (double by, double y)
+{
+    if (! mixing) return;
+    const int lane = std::clamp (laneAt (y < 0 ? kHead : y), 0, laneCount() - 1);
+    const double inside = y < 0 ? 0 : (y - laneTop (lane)) / laneHeight (lane);
+    common = (int) std::clamp (std::lround (base() * by + (by > 1 ? 0.5 : -0.5)), (long) kShortest, (long) kTallest);
+    for (auto& [id, h] : own) h = (int) std::clamp (std::lround (h * by), (long) kShortest, (long) kTallest);
+    squeezed = 0;
+    if (y >= 0) setScroll ((int) std::lround (laneTop (lane) + scroll + inside * laneHeight (lane) - y));
+    heightsDone();
+}
+void WaveView::fitHeights (bool tall)
+{
+    const int want = tall ? 2 : 1;
+    if (squeezed == want) { common = commonBefore; own = ownBefore; squeezed = 0; }
+    else
+    {
+        if (squeezed == 0) { commonBefore = common; ownBefore = own; }
+        common = tall ? kTallest : kShortest;
+        own.clear();
+        squeezed = want;
+    }
+    heightsDone();
+}
+double WaveView::zoomed() const
+{
+    const double most = std::log (widest());
+    return most < 1e-6 ? 0 : std::clamp ((most - std::log (std::max (1.0, per))) / most, 0.0, 1.0);
+}
+void WaveView::setZoomed (double z) { zoom (std::pow (widest(), 1 - std::clamp (z, 0.0, 1.0)) / per); }
+int WaveView::timeRoom() const { return (int) std::min (1e9, std::max (0.0, std::ceil ((double) total() / per - width() - 0.5))); }
 void WaveView::setScroll (int y) { scroll = std::clamp (y, 0, scrollMost()); update(); }
 QColor trackColor (int n)
 {
@@ -179,7 +247,6 @@ void WaveView::drawLanes (QPainter& g)
 {
     g.resetTransform();
     const int w = width(), H = height();
-    const double tall = laneHeight();
     QFont strong = font();
     strong.setPixelSize (12);
     strong.setWeight (QFont::DemiBold);
@@ -189,7 +256,7 @@ void WaveView::drawLanes (QPainter& g)
     for (int i = 0; i < laneCount(); ++i)
     {
         Lane& l = lanes[(size_t) i];
-        const double y = laneTop (i), h = tall - 2;
+        const double y = laneTop (i), tall = laneHeight (i), h = tall - 2;
         if (y + tall < kHead || y > H) continue;
         const bool mine = i == active || all;
         g.fillRect (QRectF (0, y, w, h), i == active ? T::pick ({ 24, 24, 30 }, { 234, 234, 241 }, { 0, 0, 0 }) : T::bar);
@@ -265,7 +332,7 @@ void WaveView::drawLanes (QPainter& g)
     {
         const Lane& l = lanes[(size_t) active];
         const edit::Part& p = parts()[(size_t) dragClip];
-        const double x = xOf (clipTo), y = laneTop (clipLane), wide = std::max (4.0, (double) (p.b - p.a) / per), high = std::min (tall, H - y);
+        const double x = xOf (clipTo), y = laneTop (clipLane), tall = laneHeight (clipLane), wide = std::max (4.0, (double) (p.b - p.a) / per), high = std::min (tall, H - y);
         g.setRenderHint (QPainter::Antialiasing);
         g.setPen (QPen (T::orange, 2));
         g.setBrush (QColor (255, 102, 0, 60));
@@ -280,7 +347,7 @@ void WaveView::drawLanes (QPainter& g)
     }
     if (dropPlace >= 0)
     {
-        const double x = xOf (dropPlace), y = dropTo >= laneCount() ? std::min (laneTop (dropTo), H - 38.0) : laneTop (dropTo);       // une piste neuve : toujours en vue
+        const double x = xOf (dropPlace), tall = laneHeight (dropTo), y = dropTo >= laneCount() ? std::min (laneTop (dropTo), H - 38.0) : laneTop (dropTo);       // une piste neuve : toujours en vue
         if (dropTo >= laneCount()) { g.setPen (QPen (T::orange, 2, Qt::DashLine)); g.drawRect (QRectF (1, y + 2, w - 2, std::max (30.0, std::min (tall, H - y) - 4))); }
         g.fillRect (QRectF (x - 2, y, 4, tall), T::orange);
         g.setRenderHint (QPainter::Antialiasing);
@@ -490,6 +557,13 @@ int WaveView::edgeAt (double x) const
     const double a = std::abs (x - xOf (selA)), b = std::abs (x - xOf (selB));
     return std::min (a, b) > 6 ? 0 : a < b ? 1 : 2;
 }
+// Jusqu'ici : depuis le bord le plus loin de la selection, ou depuis le curseur
+void WaveView::extend (edit::Frames p)
+{
+    anchor = ! hasSelection() ? cursor : p < (selA + selB) / 2 ? selB : selA;
+    select (anchor, p);
+    moved = true;
+}
 void WaveView::mousePressEvent (QMouseEvent* e)
 {
     if (e->button() != Qt::LeftButton || limit() <= 0 || takeFrames >= 0) return;
@@ -500,6 +574,8 @@ void WaveView::mousePressEvent (QMouseEvent* e)
     dragMarker = markerAt (e->position());
     if (dragMarker >= 0) return;
     if (const int l = laneAt (e->position().y()); mixing && l >= 0 && l < laneCount() && l != active) emit laneChosen (l);     // les outils agissent sur elle
+    body = panning = shifted = false;
+    if (mode_ == move && (e->modifiers() & Qt::ShiftModifier)) { shifted = true; dragClip = -1; dragSplit = 0; anchor = at (pressedX); return; }
     const int tag = tagAt (e->position());
     const bool inBand = mixing ? tag >= 0 : e->position().y() < top() && top() > ruler() && e->position().y() >= ruler();
     dragClip = -1;
@@ -523,15 +599,20 @@ void WaveView::mousePressEvent (QMouseEvent* e)
         emit selected();
         return;
     }
-    if (e->modifiers() & Qt::ShiftModifier)           // etendre : depuis le bord le plus loin, ou le curseur
-    {
-        const edit::Frames p = at (pressedX);
-        anchor = ! hasSelection() ? cursor : p < (selA + selB) / 2 ? selB : selA;
-        select (anchor, p);
-        moved = true;
-        emit selecting();
-    }
+    if (e->modifiers() & Qt::ShiftModifier) { extend (at (pressedX)); emit selecting(); }
     else if (edge != 0) { anchor = edge == 1 ? selB : selA; moved = true; }
+    else if (mode_ == move)
+    {
+        anchor = at (pressedX);
+        panned = e->position();
+        if (mixing && laneAt (e->position().y()) == active && ! edit::inHole (sound(), anchor))               // n'importe ou sur le son
+        {
+            body = true;
+            dragClip = partAt (pressedX);
+            clipGrab = anchor - parts()[(size_t) dragClip].a;
+        }
+        else panning = true;
+    }
     else anchor = at (pressedX);
 }
 void WaveView::mouseMoveEvent (QMouseEvent* e)
@@ -539,12 +620,24 @@ void WaveView::mouseMoveEvent (QMouseEvent* e)
     const double x = e->position().x();
     if (! pressed)
     {
+        const int l = laneAt (e->position().y());
+        const Qt::CursorShape plain = e->position().y() < top() ? Qt::ArrowCursor : mode_ == range ? Qt::IBeamCursor
+                                    : mixing ? (l >= 0 && l < laneCount() && ! edit::inHole (lanes[(size_t) l].sound, at (x)) ? Qt::OpenHandCursor : Qt::ArrowCursor) : fitted ? Qt::ArrowCursor : Qt::OpenHandCursor;
         QWidget::setCursor (tagAt (e->position()) >= 0 ? Qt::OpenHandCursor : markerAt (e->position()) >= 0 ? Qt::PointingHandCursor : e->position().y() >= top() && edgeAt (x) != 0 ? Qt::SizeHorCursor
-                            : e->position().y() >= ruler() && splitAt (x) > 0 ? Qt::SplitHCursor : Qt::ArrowCursor);
+                            : e->position().y() >= ruler() && splitAt (x) > 0 ? Qt::SplitHCursor : plain);
         return;
     }
     if (! moved && std::abs (x - pressedX) < 4 && (dragClip < 0 || laneAt (e->position().y()) == active)) return;                               // une main qui tremble ne selectionne pas
     moved = true;
+    if (panning)                                      // la vue suit la main
+    {
+        QWidget::setCursor (Qt::ClosedHandCursor);
+        const QPointF by = e->position() - panned;
+        panned = e->position();
+        if (by.x() != 0) setView (from - by.x() * per, per);
+        if (const int y = (int) std::lround (by.y()); y != 0) emit laneScroll (-y);
+        return;
+    }
     if (dragClip >= 0)
     {
         if (x < 0 || x > width()) setView (from + (x < 0 ? x : x - width()) * per * 0.2, per);
@@ -572,6 +665,14 @@ void WaveView::mouseReleaseEvent (QMouseEvent* e)
         const bool gone = std::exchange (moved, false);
         update();
         if (gone) { if (clipLane != active || clipTo != p.a) emit clipMoved (k, clipLane, clipTo); return; }
+        if (body)                                     // un simple clic sur le son : le curseur, rien n'est choisi
+        {
+            select (0, 0);
+            setCursor (anchor);
+            emit cursorMoved();
+            emit selected();
+            return;
+        }
         select (p.a, p.b);
         setCursor (p.a);
         emit cursorMoved();
@@ -587,6 +688,10 @@ void WaveView::mouseReleaseEvent (QMouseEvent* e)
         if (drop) { emit splitMoved (parts()[(size_t) s].a, at (dragX)); return; }
         if (m >= 0) anchor = markers[(size_t) m].at;                            // un simple clic : le curseur y va
     }
+    if (panning && moved) { panning = false; return; }
+    panning = false;
+    if (shifted && ! moved) extend (at (pressedX));
+    shifted = false;
     if (! moved) { select (0, 0); setCursor (anchor); }
     else if (hasSelection()) setCursor (selA);
     emit cursorMoved();
@@ -608,18 +713,18 @@ void WaveView::mouseDoubleClickEvent (QMouseEvent* e)
     emit cursorMoved();
     emit selected();
 }
+// AE5a : la molette parcourt les pistes ; Shift, ou de cote : le temps ; Cmd : la largeur ; Option : la hauteur
 void WaveView::wheelEvent (QWheelEvent* e)
 {
-    if (limit() <= 0) return;
-    const QPoint px = e->pixelDelta(), step = e->angleDelta();
-    const bool side = std::abs (step.x()) > std::abs (step.y()) || (e->modifiers() & Qt::ShiftModifier);
-    if (side)
-    {
-        const double d = ! px.isNull() ? (px.x() != 0 ? px.x() : px.y()) : 0.5 * (step.x() != 0 ? step.x() : step.y());
-        setView (from - d * per, per);
-    }
-    else zoom (std::pow (2.0, -step.y() / 240.0), e->position().x());
     e->accept();
+    if (limit() <= 0) return;
+    const QPointF step = e->angleDelta(), px = e->pixelDelta().isNull() ? 0.5 * step : QPointF (e->pixelDelta());
+    const bool side = std::abs (step.x()) > std::abs (step.y());
+    const double turn = side ? step.x() : step.y();   // Shift ou Option : certains systemes echangent les deux axes
+    if (e->modifiers() & Qt::ControlModifier) return zoom (std::pow (2.0, -turn / 240.0), e->position().x());
+    if (e->modifiers() & Qt::AltModifier) return stretch (std::pow (2.0, turn / 480.0), e->position().y());
+    if (side || (e->modifiers() & Qt::ShiftModifier) || ! mixing) return setView (from - (side ? px.x() : px.y()) * per, per);
+    emit laneScroll ((int) -std::lround (px.y()));
 }
 bool WaveView::event (QEvent* e)
 {

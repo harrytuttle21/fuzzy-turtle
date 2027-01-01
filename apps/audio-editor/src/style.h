@@ -33,6 +33,8 @@ inline QString editorStyle()
                    "QPushButton#zoom { font-size: 18px; padding: 0; }"
                    "QPushButton#play { padding: 0; }"
                    "QPushButton#flat { background: transparent; color: %8; font-size: 12px; font-weight: 400; padding: 4px 8px; } QPushButton#flat:hover { background: %4; }"
+                   "QScrollBar:horizontal { background: transparent; height: 14px; } QScrollBar::handle:horizontal { background: %5; border-radius: 4px; min-width: 40px; margin: 3px 0; }"
+                   "QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal { width: 0; }"
                    "QComboBox::drop-down { border: none; width: 28px; } QComboBox::down-arrow { image: url(:/icons/down.png); width: 14px; height: 14px; }"
                    "QLineEdit, QDoubleSpinBox { background: %14; border: 1px solid %5; border-radius: 6px; padding: 7px 10px; font-weight: 600; selection-background-color: %6; selection-color: %10; }"
                    "QDoubleSpinBox::up-button, QDoubleSpinBox::down-button { width: 0; }"

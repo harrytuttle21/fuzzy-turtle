@@ -94,6 +94,14 @@ EditorWindow::EditorWindow()
     fillEmpty();
     refresh();
 }
+// AE5a : deplacer, ou choisir une partie. Retenu
+void EditorWindow::setMouse (WaveView::Mode m)
+{
+    (m == WaveView::move ? act.move : act.range)->setChecked (true);
+    wave->setMode (m);
+    QSettings().setValue ("mouseMode", m == WaveView::move ? "move" : "select");
+    refresh();
+}
 void EditorWindow::setTheme (T::Choice c)
 {
     theme = c;
@@ -240,6 +248,7 @@ void EditorWindow::begin (const edit::Song& s, const QString& n, int edits, cons
     fxOpen = noFx;
     history.push_back ({ s, 0, ++nextCut, 0, 0, 0, {}, nextId++ });
     act.allTracks->setChecked (false);
+    wave->forgetHeights();
     now = 0;
     editsBefore = edits;
     savedId = edits > 0 ? 0 : history[0].id;          // restaure : pas encore exporte
@@ -697,6 +706,9 @@ void EditorWindow::showSound()
     foot->layout()->setContentsMargins (s.mixing ? 24 : 0, 0, s.mixing ? 24 : 0, 0);
     heads->setVisible (s.mixing);
     master->setVisible (s.mixing);
+    acrossRow->setVisible (s.mixing);
+    heightBox->setVisible (s.mixing);
+    for (QAction* a : { act.shortTracks, act.tallTracks }) a->setEnabled (s.mixing);
     if (s.mixing) { heads->setSong (s, active, armed, fxOpen == trackFx); master->setLevel (s.master); master->setEffects ((int) s.masterFx.size(), fxOpen == masterFx); }
     if (fxOpen == masterFx && ! s.mixing) fxOpen = noFx;
     fxPanel->setVisible (fxOpen != noFx);

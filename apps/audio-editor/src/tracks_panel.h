@@ -29,12 +29,17 @@ signals:
     void muted (bool);
     void soloed (bool);
     void effects();
+    void resized (int height);                        // tire par le bas
     void moving (double db, double pan);              // pendant le geste : s'entend, sans etre dans l'historique
     void moved (double db, double pan);               // le geste est fini
 
 protected:
     void paintEvent (QPaintEvent*) override;
     void mousePressEvent (QMouseEvent*) override;
+    void mouseMoveEvent (QMouseEvent*) override;
+    void mouseReleaseEvent (QMouseEvent*) override;
+    void leaveEvent (QEvent*) override { setEdge (false); }
+    void resizeEvent (QResizeEvent*) override;
     void mouseDoubleClickEvent (QMouseEvent*) override;
     void contextMenuEvent (QContextMenuEvent*) override;
     bool eventFilter (QObject*, QEvent*) override;
@@ -42,7 +47,9 @@ protected:
 private:
     void changed (QSlider*);
     int shade = 0;                                    // le numero de sa couleur
-    bool active = false;
+    bool active = false, edge = false, pulling = false;
+    std::vector<QWidget*> below;                      // volume et pan : caches quand la piste est trop basse
+    void setEdge (bool);
 };
 
 // Les tetes, a la meme hauteur que les pistes de l'onde

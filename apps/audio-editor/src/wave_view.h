@@ -5,6 +5,8 @@
 #include <QImage>
 #include <QWidget>
 
+#include <map>
+
 QString clockText (edit::Frames at, double rate, bool thousandths = true);
 
 QColor trackColor (int);
@@ -20,8 +22,21 @@ public:
     // Garde la vue et la selection. active : la piste choisie ; all : « All Tracks » (AE4b1)
     void setSong (const edit::Song&, int active = 0, bool all = false);
     int laneCount() const { return (int) lanes.size(); }
-    double laneTop (int i) const { return kHead + i * laneHeight() - scroll; }
-    double laneHeight() const;                        // les pistes se partagent la hauteur, entre 72 et 98 points
+    double laneTop (int i) const;
+    double laneHeight (int i = 0) const;              // la sienne, ou la hauteur commune ; 0 = les pistes se partagent la place, entre 72 et 98 points
+    // AE5a : les hauteurs. Un reglage de l'affichage : ni dans l'historique, ni dans le projet
+    static constexpr int kShortest = 44, kTallest = 240;
+    void setHeights (int common);                     // toutes les pistes ; 0 : automatique
+    void setHeight (int lane, int height);            // celle-la seulement ; elle la garde si elle change de place
+    void stretch (double by, double y = -1);          // y : le point qui ne bouge pas
+    void fitHeights (bool tall);                      // toutes au plus bas, ou au plus haut ; une deuxieme fois : comme avant
+    int heightsFitted() const { return squeezed; }    // 0 ; 1 : au plus bas ; 2 : au plus haut
+    int commonHeight() const { return common; }
+    void forgetHeights() { own.clear(); squeezed = 0; }                  // un autre montage
+    // AE5a : ce que fait la souris sur le son
+    enum Mode { move, range };                        // move : deplacer un son, ou la vue ; range : choisir une partie
+    void setMode (Mode m) { mode_ = m; unsetCursor(); }
+    Mode mode() const { return mode_; }
     int laneAt (double y) const;                      // laneCount() : sous la derniere ; -1 : au-dessus
     void setScroll (int y);                           // vers le bas, s'il y a trop de pistes
     int scrollNow() const { return scroll; }
@@ -45,6 +60,11 @@ public:
 
     double viewFrom() const { return from; }
     double framesPerPixel() const { return per; }
+    double zoomed() const;                            // 0 : tout se voit ; 1 : au plus pres
+    void setZoomed (double);
+    int timeRoom() const;                             // ce qui depasse, en points : la barre du bas
+    int timePlace() const { return (int) std::min (1e9, from / per); }
+    void setTimePlace (int x) { setView (x * per, per); }
     void setView (double from, double per);
     void showAll();
     void zoomToSelection();
@@ -59,6 +79,7 @@ signals:
     void viewChanged();
     void laneChosen (int);                            // un clic sur une autre piste
     void laneScroll (int by);
+    void heightsChanged();
     void clipMoved (int part, int lane, edit::Frames at);               // glisse par son nom ; lane == laneCount() : une piste neuve
     // AE2a : les parties (bande au-dessus de l'onde) et les reperes
     void splitMoved (edit::Frames from, edit::Frames to);
@@ -81,6 +102,7 @@ protected:
 
 private:
     double widest() const;
+    void extend (edit::Frames to);
     int edgeAt (double x) const;                      // 1 : debut de la selection, 2 : fin
     int top() const;                                  // ou commence l'onde : sous la regle, et sous la bande des parties s'il y en a
     int partAt (double x) const;
@@ -96,7 +118,7 @@ private:
         std::vector<audio::Column> cache;
         bool stale = true, quiet = false;
         QString name;
-        int color = 0;
+        int color = 0, id = 0;
     };
     std::vector<Lane> lanes = std::vector<Lane> (1);
     int active = 0, scroll = 0, dropTo = 0;
@@ -113,6 +135,13 @@ private:
     void drawLanes (QPainter&);
     edit::Frames snapped (edit::Frames start, edit::Frames size) const; // colle aux bords voisins, au curseur, aux reperes
     int dragClip = -1, clipLane = 0;
+    Mode mode_ = move;
+    bool body = false, panning = false, shifted = false;                // tenu par le son et pas par son nom ; la vue glisse ; Shift : une partie, meme en mode move
+    QPointF panned;
+    std::map<int, int> own, ownBefore;                // par numero (id) de piste
+    int common = 0, commonBefore = 0, squeezed = 0;
+    double base() const;
+    void heightsDone();
     edit::Frames clipGrab = 0, clipTo = 0;
     int tagAt (QPointF) const;                        // le nom d'un son, dans la piste choisie : numero de la partie, ou -1
     int dragSplit = 0, dragMarker = -1;               // ce qu'on tient

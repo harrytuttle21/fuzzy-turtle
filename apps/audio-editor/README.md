@@ -4,7 +4,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 
 *Ouvrir un son, le couper, l'exporter, en quelques gestes. Le fichier d'origine n'est jamais modifié : le montage est une liste de morceaux, et on annule sans limite.*
 
-**Status / État:** 0.9.0, AE4f (C++ / Qt 6 / JUCE, macOS and Linux).
+**Status / État:** 0.10.0, AE5a (C++ / Qt 6 / JUCE, macOS and Linux).
 
 - Open and export WAV, AIFF, FLAC, MP3, OGG; optional title, artist and album. / *Ouvre et exporte WAV, AIFF, FLAC, MP3, OGG ; titre, artiste et album facultatifs.*
 - Cut, Copy, Paste, Delete, Trim, Split, Duplicate, Silence, Reverse, Fade In, Fade Out, Volume and pan, Normalize (peak or LUFS), mono / stereo.
@@ -19,6 +19,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 - Record while the other tracks play; the take falls in place, and Alignment (measured with a cable) corrects the rest. Drag a sound by its name to move it. / *Enregistrer pendant que les autres pistes jouent ; la prise tombe en place, et Alignment (mesuré avec un câble) corrige le reste. Glisser un son par son nom pour le déplacer.*
 - Fuzzy effects (`F`): four per track and on the Master, heard at once, written only on export; side-chain on the Compressor. / *Effets Fuzzy (`F`) : quatre par piste et sur le Master, entendus tout de suite, écrits seulement à l'export ; side-chain sur le Compressor.*
 - Tempo, metronome (`K`) and count-in; the click is never recorded nor exported. / *Tempo, métronome (`K`) et décompte ; le clic n'est ni enregistré ni exporté.*
+- Two mouse modes: Move (`V`), drag a sound or the view; Select (`A`), drag to choose a part. Shift + drag chooses a part in both. Wheel: the tracks; Shift + wheel: time; Cmd + wheel: width; Option + wheel: height. / *Deux modes de souris : Move (`V`), glisser un son ou la vue ; Select (`A`), glisser pour choisir une partie. Shift + glisser la choisit dans les deux. Molette : les pistes ; Shift + molette : le temps ; Cmd + molette : la largeur ; Option + molette : la hauteur.*
 - Themes (View > Theme): Dark, Light, High Contrast, System, which follows the computer, or Same as Fuzzy Hub; changed at once, even while playing. / *Thèmes (View > Theme) : Dark, Light, High Contrast, System, qui suit l'ordinateur, ou Same as Fuzzy Hub ; changés tout de suite, même pendant la lecture.*
 - A rescue copy is offered after a crash. / *Une copie de secours est proposée après un plantage.*
 
@@ -39,4 +40,4 @@ No sound card needed, the real settings are not touched. / *Sans carte son, les 
 
 ## Shortcuts / Raccourcis
 
-Space play or stop · R record · F effects · K click · Cmd+, audio settings · Shift+Cmd+T add a track · Shift+Cmd+A all tracks · S split · M marker · Cmd+S save project · Cmd+X / C / V · Backspace delete · Cmd+T trim · Cmd+D duplicate · Cmd+R reverse · L loop · Home start · Cmd+Z / Shift+Cmd+Z · Cmd+E export · Cmd+0 show all · Cmd+2 zoom to selection · Esc cancel · Return apply
+Space play or stop · R record · F effects · K click · Cmd+, audio settings · Shift+Cmd+T add a track · Shift+Cmd+A all tracks · S split · M marker · V move mode · A select mode · Cmd+S save project · Cmd+X / C / V · Backspace delete · Cmd+T trim · Cmd+D duplicate · Cmd+R reverse · L loop · Home start · Cmd+Z / Shift+Cmd+Z · Cmd+E export · Cmd+0 show all · Cmd+2 zoom to selection · Esc cancel · Return apply

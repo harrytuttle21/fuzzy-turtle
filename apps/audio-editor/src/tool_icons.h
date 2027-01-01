@@ -5,7 +5,7 @@
 #include <QPainterPath>
 #include <fuzzy/theme.h>
 
-enum class Tool { cut, copy, paste, remove, trim, split, marker, duplicate, silence, reverse, channels, fadeIn, fadeOut, volume, normalize };
+enum class Tool { cut, copy, paste, remove, trim, split, marker, duplicate, silence, reverse, channels, fadeIn, fadeOut, volume, normalize, hand, range, lower, taller };
 
 inline void drawTool (QPainter& g, Tool t)
 {
@@ -78,6 +78,44 @@ inline void drawTool (QPainter& g, Tool t)
             g.drawPolygon (QPolygonF ({ { 4, 9 }, { 8, 9 }, { 13, 5 }, { 13, 19 }, { 8, 15 }, { 4, 15 } }));
             g.drawArc (QRectF (12, 8, 8, 8), -50 * 16, 100 * 16);
             g.drawArc (QRectF (9, 4.5, 15, 15), -50 * 16, 100 * 16);
+            break;
+        case Tool::hand:
+        {
+            QPainterPath p (QPointF (8, 13));
+            for (const auto& [x, y] : { std::pair { 8.0, 6.0 }, { 11.0, 4.0 }, { 14.0, 5.0 }, { 17.0, 7.5 } })       // quatre doigts
+            {
+                p.lineTo (x, y);
+                p.cubicTo (x, y - 2, x + 3, y - 2, x + 3, y);
+                p.lineTo (x + 3, x < 17 ? 11.5 : 15);
+            }
+            p.cubicTo (20, 19, 17.5, 21.5, 14, 21.5);
+            p.cubicTo (10.5, 21.5, 9, 20, 7.5, 17.5);
+            p.lineTo (4.6, 13.6);
+            p.cubicTo (3.6, 12, 5.8, 10.6, 7, 12);
+            p.lineTo (8, 13.2);
+            g.drawPath (p);
+            break;
+        }
+        case Tool::range:                             // un curseur de texte entre deux bords
+            line ({ { 9, 4 }, { 15, 4 } });
+            line ({ { 9, 20 }, { 15, 20 } });
+            line ({ { 12, 4 }, { 12, 20 } });
+            for (double x : { 4.0, 20.0 }) for (double y : { 7.0, 11.0, 15.0 }) line ({ { x, y }, { x, y + 2 } });
+            break;
+        case Tool::lower:                             // deux lignes qui se rapprochent
+            line ({ { 4, 9.5 }, { 20, 9.5 } });
+            line ({ { 4, 14.5 }, { 20, 14.5 } });
+            line ({ { 12, 2 }, { 12, 6 } });
+            line ({ { 9.8, 4.2 }, { 12, 6.4 }, { 14.2, 4.2 } });
+            line ({ { 12, 22 }, { 12, 18 } });
+            line ({ { 9.8, 19.8 }, { 12, 17.6 }, { 14.2, 19.8 } });
+            break;
+        case Tool::taller:                            // deux lignes qui s'ecartent
+            line ({ { 4, 4 }, { 20, 4 } });
+            line ({ { 4, 20 }, { 20, 20 } });
+            line ({ { 12, 7.5 }, { 12, 16.5 } });
+            line ({ { 9.8, 9.7 }, { 12, 7.5 }, { 14.2, 9.7 } });
+            line ({ { 9.8, 14.3 }, { 12, 16.5 }, { 14.2, 14.3 } });
             break;
         case Tool::normalize:                         // des barres sous une limite
             line ({ { 3, 4 }, { 21, 4 } });

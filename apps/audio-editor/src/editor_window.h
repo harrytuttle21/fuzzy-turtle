@@ -109,7 +109,7 @@ public:
     struct Actions
     {
         QAction *open, *save, *saveAs, *marker, *exportIt, *undo, *redo, *cut, *copy, *paste, *del, *trim, *split, *duplicate, *silence, *reverse, *fadeIn, *fadeOut, *normalize, *volume, *channels, *mono, *left, *right, *swap, *stereo,
-                *play, *record, *monitor, *start, *loop, *all, *none, *zoomIn, *zoomOut, *zoomSelection, *showAll, *apply,
+                *play, *record, *monitor, *start, *loop, *all, *none, *zoomIn, *zoomOut, *zoomSelection, *showAll, *apply, *move, *range, *shortTracks, *tallTracks,
                 *addTrack, *importTrack, *removeTrack, *renameTrack, *copyTrack, *trackUp, *trackDown, *allTracks, *fx, *click;
     } act {};
     WaveView* wave = nullptr;
@@ -121,6 +121,10 @@ public:
     TempoPanel* tempoPanel = nullptr;
     QPushButton *tempoButton = nullptr, *fxButton = nullptr;
     QActionGroup* themeActions = nullptr;
+    QSlider *zoomH = nullptr, *zoomV = nullptr;       // AE5a : largeur, hauteur des pistes
+    QWidget *heightBox = nullptr, *acrossRow = nullptr;
+    QScrollBar* across = nullptr;                     // le temps, sous les pistes
+    void setMouse (WaveView::Mode);
     QScrollBar* down = nullptr;                       // trop de pistes pour la fenetre
     QWidget *strip = nullptr, *banner = nullptr;
     QDoubleSpinBox *seconds = nullptr, *decibels = nullptr, *lufs = nullptr, *gain = nullptr;

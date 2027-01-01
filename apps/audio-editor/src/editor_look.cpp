@@ -24,8 +24,11 @@
 #include <QScrollBar>
 #include <QSlider>
 #include <QStackedWidget>
+#include <QStyle>
 #include <QTimer>
 #include <fuzzy/look.h>
+
+#include <map>
 
 namespace T = fuzzy::theme;
 using edit::Frames;
@@ -227,6 +230,15 @@ void EditorWindow::buildActions()
         wave->select (0, 0);
         selectionChanged();
     });
+    // AE5a : ce que fait la souris sur le son
+    act.move = make (tr ("Move Mode"), QKeySequence (Qt::Key_V), tr ("Drag a sound to move it, or the view. Shift + drag: select a part"), [this] { setMouse (WaveView::move); });
+    act.range = make (tr ("Select Mode"), QKeySequence (Qt::Key_A), tr ("Drag on a sound to select a part of it"), [this] { setMouse (WaveView::range); });
+    auto* mouse = new QActionGroup (this);
+    for (QAction* a : { act.move, act.range }) { a->setCheckable (true); mouse->addAction (a); }
+    (QSettings().value ("mouseMode").toString() == "select" ? act.range : act.move)->setChecked (true);
+    act.shortTracks = make (tr ("Short Tracks"), QKeySequence(), tr ("Every track as low as possible. Again: your heights come back"), [this] { wave->fitHeights (false); });
+    act.tallTracks = make (tr ("Tall Tracks"), QKeySequence(), tr ("Every track as tall as possible. Again: your heights come back"), [this] { wave->fitHeights (true); });
+    for (QAction* a : { act.shortTracks, act.tallTracks }) a->setCheckable (true);
     act.zoomIn = make (tr ("Zoom In"), QKeySequence(), tr ("Zoom in"), [this] { wave->zoom (0.5); });
     act.zoomIn->setShortcuts ({ QKeySequence ("Ctrl++"), QKeySequence ("Ctrl+=") });
     act.zoomOut = make (tr ("Zoom Out"), QKeySequence ("Ctrl+-"), tr ("Zoom out"), [this] { wave->zoom (2); });
@@ -276,6 +288,8 @@ void EditorWindow::buildActions()
     m->addActions ({ act.trim, act.split, act.marker, act.duplicate });
     m->addSeparator();
     m->addActions ({ act.all, act.none });
+    m->addSeparator();
+    m->addActions ({ act.move, act.range });
     m = menuBar()->addMenu (tr ("Sound"));
     m->addActions ({ act.silence, act.reverse, act.channels });
     m->addSeparator();
@@ -296,6 +310,8 @@ void EditorWindow::buildActions()
     m->addAction (settings);
     m = menuBar()->addMenu (tr ("View"));
     m->addActions ({ act.zoomIn, act.zoomOut, act.zoomSelection, act.showAll });
+    m->addSeparator();
+    m->addActions ({ act.shortTracks, act.tallTracks });
     m->addSeparator();
     auto* themes = m->addMenu (tr ("Theme"));
     themeActions = new QActionGroup (this);
@@ -419,18 +435,50 @@ QWidget* EditorWindow::buildTop()
     details->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);
     return w;
 }
+// Pas assez large : des mots s'en vont, un par un ; l'icone et l'info-bulle restent (la police du Mac n'a pas la meme largeur que la notre)
+class ToolWords : public QObject
+{
+public:
+    ToolWords (QWidget* band_) : QObject (band_), band (band_) { band->installEventFilter (this); }
+    std::vector<std::pair<QPushButton*, QString>> words;                 // le premier part le premier
+    bool eventFilter (QObject* o, QEvent* e) override
+    {
+        if (e->type() == QEvent::Resize || e->type() == QEvent::Show) fit();
+        return QObject::eventFilter (o, e);
+    }
+
+private:
+    QWidget* band;
+    static void say (QPushButton* b, const QString& text)
+    {
+        if (b->text() == text) return;
+        b->setText (text);
+        b->setProperty ("bare", text.isEmpty());
+        b->style()->unpolish (b);
+        b->style()->polish (b);
+        text.isEmpty() ? b->setFixedWidth (42) : (b->setMinimumWidth (0), b->setMaximumWidth (QWIDGETSIZE_MAX));
+    }
+    void fit()
+    {
+        const auto needed = [this] { int n = band->layout()->contentsMargins().left() * 2; for (int i = 0; i < band->layout()->count(); ++i) if (auto* w = band->layout()->itemAt (i)->widget()) n += (w->minimumWidth() == w->maximumWidth() ? w->minimumWidth() : w->sizeHint().width()) + band->layout()->spacing(); return n + 10; };
+        for (const auto& [b, text] : words) say (b, text);
+        for (const auto& [b, text] : words) { if (needed() <= band->width()) break; say (b, {}); }
+    }
+};
 QWidget* EditorWindow::buildTools()
 {
     auto* w = band (56, "tools");
     auto* row = rowIn (w);
-    const std::vector<std::vector<QAction*>> groups { { act.cut, act.copy, act.paste, act.del }, { act.trim, act.split, act.marker, act.duplicate },
+    const std::vector<std::vector<QAction*>> groups { { act.move, act.range }, { act.cut, act.copy, act.paste, act.del }, { act.trim, act.split, act.marker, act.duplicate },
                                                       { act.silence, act.reverse, act.channels }, { act.fadeIn, act.fadeOut, act.volume, act.normalize, act.fx } };
     // Une icone seule pour les gestes connus ; l'icone et le mot pour les autres (choix du 31/12)
     struct Look { QAction* action; Tool tool; bool word; };
-    const std::vector<Look> icons { { act.cut, Tool::cut, false }, { act.copy, Tool::copy, false }, { act.paste, Tool::paste, false }, { act.del, Tool::remove, false },
+    const std::vector<Look> icons { { act.move, Tool::hand, false }, { act.range, Tool::range, false }, { act.cut, Tool::cut, false }, { act.copy, Tool::copy, false }, { act.paste, Tool::paste, false }, { act.del, Tool::remove, false },
                                     { act.trim, Tool::trim, true }, { act.split, Tool::split, true }, { act.marker, Tool::marker, true }, { act.duplicate, Tool::duplicate, false },
                                     { act.silence, Tool::silence, true }, { act.reverse, Tool::reverse, true }, { act.channels, Tool::channels, true },
                                     { act.fadeIn, Tool::fadeIn, false }, { act.fadeOut, Tool::fadeOut, false }, { act.volume, Tool::volume, false }, { act.normalize, Tool::normalize, true } };
+    auto* fitting = new ToolWords (w);
+    std::map<QAction*, QPushButton*> worded;
     for (size_t i = 0; i < groups.size(); ++i)
     {
         if (i > 0) row->addStretch();
@@ -447,6 +495,7 @@ QWidget* EditorWindow::buildTools()
                 b->setIconSize ({ 20, 20 });
                 b->setAccessibleName (a->text());
                 if (! it->word) { b->setText ({}); b->setFixedWidth (42); b->setProperty ("bare", true); }
+                else worded[a] = b;
                 // L'info-bulle commence par le nom : l'icone seule ne le dit pas
                 const auto say_ = [a, b]
                 {
@@ -460,6 +509,7 @@ QWidget* EditorWindow::buildTools()
             row->addWidget (b);
         }
     }
+    for (QAction* a : { act.reverse, act.silence, act.trim, act.split, act.marker, act.channels, act.normalize }) fitting->words.emplace_back (worded[a], worded[a]->text());
     return w;
 }
 QWidget* EditorWindow::buildStrip()
@@ -695,6 +745,8 @@ QWidget* EditorWindow::buildSound()
     col->setContentsMargins (24, 12, 24, 0);
     col->setSpacing (6);
     wave = new WaveView;
+    wave->setMode (act.range->isChecked() ? WaveView::range : WaveView::move);
+    wave->setHeights (QSettings().value ("trackHeight").toInt());
     overview = new OverviewBar (*wave);
     col->addWidget (overview);
     auto* top = new QWidget;
@@ -712,6 +764,17 @@ QWidget* EditorWindow::buildSound()
     lanes->addWidget (wave, 1);
     lanes->addWidget (down);
     col->addLayout (lanes, 1);
+    // AE5a : le temps, sous les pistes
+    acrossRow = new QWidget;
+    auto* under = new QHBoxLayout (acrossRow);
+    under->setContentsMargins (heads->width(), 0, 0, 0);
+    across = new QScrollBar (Qt::Horizontal);
+    across->setFocusPolicy (Qt::NoFocus);
+    across->setAccessibleName (tr ("Time"));
+    under->addWidget (across);
+    col->addWidget (acrossRow);
+    acrossRow->hide();
+    connect (across, &QScrollBar::valueChanged, this, [this] (int x) { wave->setTimePlace (x); });
     master = new MasterStrip;
     col->addWidget (master);
     heads->hide();
@@ -727,6 +790,19 @@ QWidget* EditorWindow::buildSound()
         down->setRange (0, wave->scrollMost());
         down->setValue (wave->scrollNow());
         down->setVisible (wave->scrollMost() > 0);
+        const QSignalBlocker q2 (across), q3 (zoomH), q4 (zoomV);
+        across->setPageStep (wave->width());
+        across->setSingleStep (std::max (1, wave->width() / 20));
+        across->setRange (0, wave->timeRoom());
+        across->setValue (wave->timePlace());
+        zoomH->setValue ((int) std::lround (1000 * wave->zoomed()));
+        zoomV->setValue ((int) std::lround (wave->laneHeight (-1)));
+    });
+    connect (wave, &WaveView::heightsChanged, this, [this]
+    {
+        act.shortTracks->setChecked (wave->heightsFitted() == 1);
+        act.tallTracks->setChecked (wave->heightsFitted() == 2);
+        if (wave->heightsFitted() == 0) QSettings().setValue ("trackHeight", wave->commonHeight());
     });
     connect (wave, &WaveView::clipMoved, this, [this] (int part, int lane, Frames at)
     {
@@ -737,7 +813,8 @@ QWidget* EditorWindow::buildSound()
         if (lane >= (int) s.tracks.size()) lane = edit::addTrack (s, p.name.empty() ? s.tracks[from].name : p.name, {});
         edit::moveClip (s, from, (size_t) part, (size_t) lane, at);
         active = lane;
-        commit (tr ("Move Sound"), std::move (s), at, at + (p.b - p.a), on ? player.position() : at);
+        const bool quiet = wave->mode() == WaveView::move;                  // rien n'est choisi, le curseur reste : Play joue tout
+        commit (tr ("Move Sound"), std::move (s), quiet ? 0 : at, quiet ? 0 : at + (p.b - p.a), on ? player.position() : quiet ? wave->cursorAt() : at);
         history[now - 1].track = (int) from;
         refresh();
     });
@@ -752,13 +829,51 @@ QWidget* EditorWindow::buildSound()
     row->setSpacing (6);
     selectionText = label ({}, T::soft);
     row->addWidget (selectionText, 1);
-    auto *less = button (act.zoomOut, "−"), *more = button (act.zoomIn, "+");
-    for (auto* b : { less, more }) { b->setFixedWidth (40); b->setObjectName ("zoom"); }
+    // AE5a : largeur et hauteur, comme dans DAW Pulses (5a : a la place de - et +)
+    const auto size = [&] (QSlider*& s, int a, int b, int wide, const QString& name, const QString& tip)
+    {
+        s = new QSlider (Qt::Horizontal);
+        s->setRange (a, b);
+        s->setFixedWidth (wide);
+        s->setFocusPolicy (Qt::NoFocus);
+        s->setAccessibleName (name);
+        s->setToolTip (tip);
+    };
+    size (zoomH, 0, 1000, 104, tr ("Width"), tr ("Width: %1 + wheel, or pinch").arg (QKeySequence (Qt::ControlModifier).toString (QKeySequence::NativeText).remove ('+')));
+#ifdef Q_OS_MACOS
+    size (zoomV, WaveView::kShortest, WaveView::kTallest, 80, tr ("Height"), tr ("Height of every track: Option + wheel. Drag the bottom of a name for one track"));
+#else
+    size (zoomV, WaveView::kShortest, WaveView::kTallest, 80, tr ("Height"), tr ("Height of every track: Alt + wheel. Drag the bottom of a name for one track"));
+#endif
+    connect (zoomH, &QSlider::valueChanged, this, [this] (int v) { wave->setZoomed (v / 1000.0); });
+    connect (zoomV, &QSlider::valueChanged, this, [this] (int v) { wave->setHeights (v); });
+    heightBox = new QWidget;
+    auto* tallRow = new QHBoxLayout (heightBox);
+    tallRow->setContentsMargins (6, 0, 0, 0);
+    tallRow->setSpacing (6);
+    tallRow->addWidget (label (tr ("V"), T::soft, 13));
+    tallRow->addWidget (zoomV);
+    for (const auto& [a, tool] : { std::pair { act.shortTracks, Tool::lower }, { act.tallTracks, Tool::taller } })
+    {
+        auto* b = button (a);
+        b->setText ({});
+        b->setFixedWidth (40);
+        b->setProperty ("bare", true);
+        b->setIconSize ({ 20, 20 });
+        b->setAccessibleName (a->text());
+        b->setToolTip ("<b>" + a->text() + "</b><br>" + a->toolTip().toHtmlEscaped());
+        const auto draw = [b, tool = tool] { b->setIcon (toolIcon (tool)); };
+        connect (this, &EditorWindow::themeChanged, b, draw);
+        draw();
+        tallRow->addWidget (b);
+    }
     newTrack = button (act.addTrack);
     row->addWidget (newTrack);
     row->addSpacing (10);
-    row->addWidget (less);
-    row->addWidget (more);
+    row->addWidget (label (tr ("Zoom  H"), T::soft, 13));
+    row->addWidget (zoomH);
+    row->addWidget (heightBox);
+    row->addSpacing (6);
     row->addWidget (button (act.zoomSelection));
     row->addWidget (button (act.showAll));
     col->addWidget (foot);
@@ -939,5 +1054,5 @@ void EditorWindow::refresh()
     else
         selectionText->setText (song().length() == 0 ? (mixing ? tr ("Record (R), or drop a sound on a track") : tr ("Nothing left: Undo brings the sound back"))
                                 : shown != none ? (mixing && ! every ? tr ("No selection: applies to the whole track “%1”").arg (QString::fromStdString (whole.tracks[(size_t) active].name)) : tr ("No selection: applies to the whole sound"))
-                                : mixing ? tr ("The tools act on “%1”. Drop a sound under the last track to add one.").arg (fontMetrics().elidedText (QString::fromStdString (whole.tracks[(size_t) active].name), Qt::ElideRight, 200)) : tr ("Drag on the sound to select a part"));
+                                : mixing ? (wave->mode() == WaveView::move ? tr ("The tools act on “%1”. Drag a sound to move it, Shift + drag to select a part.") : tr ("The tools act on “%1”. Drag to select a part, V to move sounds.")).arg (fontMetrics().elidedText (QString::fromStdString (whole.tracks[(size_t) active].name), Qt::ElideRight, 200)) : wave->mode() == WaveView::move ? tr ("Shift + drag, or Select Mode (A): select a part") : tr ("Drag on the sound to select a part"));
 }

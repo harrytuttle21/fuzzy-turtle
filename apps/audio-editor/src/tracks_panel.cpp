@@ -79,16 +79,19 @@ TrackHead::TrackHead (QWidget* parent) : QWidget (parent)
     up->addWidget (fx);
     auto* low = new QHBoxLayout;
     low->setSpacing (8);
-    low->addWidget (small (tr ("Vol"), this));
+    auto *v = small (tr ("Vol"), this), *p = small (tr ("Pan"), this);
+    low->addWidget (v);
     low->addWidget (volume);
     low->addSpacing (4);
-    low->addWidget (small (tr ("Pan"), this));
+    low->addWidget (p);
     low->addWidget (pan);
     low->addStretch();
     col->addStretch();
     col->addLayout (up);
     col->addLayout (low);
     col->addStretch();
+    below = { v, volume, p, pan };
+    setMouseTracking (true);
 }
 void TrackHead::changed (QSlider* s)
 {
@@ -123,6 +126,7 @@ void TrackHead::paintEvent (QPaintEvent*)
     QPainter g (this);
     g.fillRect (rect().adjusted (0, 0, 0, -2), active ? T::pick ({ 42, 42, 53 }, { 226, 226, 236 }, { 48, 48, 60 }) : T::panel);
     g.fillRect (QRect (0, 0, 4, height() - 2), trackColor (shade));
+    if (edge) g.fillRect (QRect (width() / 2 - 40, height() - 5, 80, 3), T::orange);
     QFont f = font();
     f.setPixelSize (14);
     f.setWeight (QFont::DemiBold);
@@ -131,8 +135,28 @@ void TrackHead::paintEvent (QPaintEvent*)
     const QRect r (16, arm->y(), arm->x() - 24, arm->height());
     g.drawText (r, Qt::AlignVCenter | Qt::AlignLeft, g.fontMetrics().elidedText (name, Qt::ElideRight, r.width()));
 }
-void TrackHead::mousePressEvent (QMouseEvent*) { emit chosen(); }
-void TrackHead::mouseDoubleClickEvent (QMouseEvent*) { emit rename(); }
+void TrackHead::resizeEvent (QResizeEvent*) { for (QWidget* w : below) w->setVisible (height() >= 66); }
+// Le bas d'une tete se tire : la hauteur de cette piste
+void TrackHead::setEdge (bool on)
+{
+    if (edge == on || pulling) return;
+    edge = on;
+    setCursor (on ? Qt::SizeVerCursor : Qt::ArrowCursor);
+    setToolTip (on ? tr ("Drag: the height of this track") : QString());
+    update();
+}
+void TrackHead::mousePressEvent (QMouseEvent* e)
+{
+    if (e->button() == Qt::LeftButton && e->position().y() >= height() - 8) { pulling = edge = true; return; }
+    emit chosen();
+}
+void TrackHead::mouseMoveEvent (QMouseEvent* e)
+{
+    if (pulling) emit resized ((int) std::lround (e->position().y()) + 4);
+    else setEdge (e->position().y() >= height() - 8);
+}
+void TrackHead::mouseReleaseEvent (QMouseEvent* e) { pulling = false; setEdge (e->position().y() >= height() - 8 && rect().contains (e->position().toPoint())); }
+void TrackHead::mouseDoubleClickEvent (QMouseEvent* e) { if (e->position().y() < height() - 8) emit rename(); }
 void TrackHead::contextMenuEvent (QContextMenuEvent* e) { emit chosen(); emit menu (e->globalPos()); }
 bool TrackHead::eventFilter (QObject* o, QEvent* e)
 {
@@ -155,6 +179,7 @@ void TrackHeads::setSong (const edit::Song& s, int active, int armed, bool open)
     {
         heads.push_back (new TrackHead (area));
         heads.back()->show();
+        connect (heads.back(), &TrackHead::resized, this, [this, n = (int) heads.size() - 1] (int h) { wave.setHeight (n, h); });
         emit made (heads.back(), (int) heads.size() - 1);
     }
     for (size_t i = 0; i < heads.size(); ++i) heads[i]->show_ (s.tracks[i], (int) i == active, s.tracks.size() == 1, armed != 0 && s.tracks[i].id == armed, open && (int) i == active);
@@ -172,8 +197,10 @@ void TrackHeads::place()
 }
 void TrackHeads::wheelEvent (QWheelEvent* e)
 {
-    emit wave.laneScroll (e->pixelDelta().isNull() ? -e->angleDelta().y() / 2 : -e->pixelDelta().y());
     e->accept();
+    const QPoint a = e->angleDelta();
+    if (e->modifiers() & Qt::AltModifier) return wave.stretch (std::pow (2.0, (std::abs (a.x()) > std::abs (a.y()) ? a.x() : a.y()) / 480.0), e->position().y());
+    emit wave.laneScroll (e->pixelDelta().isNull() ? -a.y() / 2 : -e->pixelDelta().y());
 }
 
 // ------------------------------------------------------------------------------------------------ le Master
