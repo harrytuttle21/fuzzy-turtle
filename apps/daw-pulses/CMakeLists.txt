@@ -60,7 +60,7 @@ qt_add_executable(fuzzy-daw-pulses MACOSX_BUNDLE
     src/piano_roll.cpp src/piano_roll.h
     src/generate_dialog.cpp src/generate_dialog.h
     src/midi_import.cpp src/midi_import.h
-    src/keyboard_view.cpp src/keyboard_view.h src/chord_field.h src/elided_label.h src/pattern_list.cpp src/pattern_list.h src/live_notes.cpp src/live_notes.h src/live_fx.cpp src/live_fx.h src/song_audio.cpp src/mw_song_audio.cpp src/mw_buses.cpp src/mw_disk.cpp src/mw_convert.cpp src/mw_sound_edit.cpp src/mw_stretch_all.cpp src/mw_save_copies.cpp src/audio_main.cpp src/send_panel.cpp src/send_panel.h src/version.cpp src/version.h src/audio_blocks.h src/track_header.cpp src/track_header.h src/wave_loader.cpp src/wave_loader.h src/music_tables.h
+    src/keyboard_view.cpp src/keyboard_view.h src/chord_field.h src/elided_label.h src/pattern_list.cpp src/pattern_list.h src/live_notes.cpp src/live_notes.h src/live_fx.cpp src/live_fx.h src/song_audio.cpp src/mw_song_audio.cpp src/mw_tracks.cpp src/mw_buses.cpp src/mw_disk.cpp src/mw_convert.cpp src/mw_sound_edit.cpp src/mw_stretch_all.cpp src/mw_save_copies.cpp src/audio_main.cpp src/send_panel.cpp src/send_panel.h src/version.cpp src/version.h src/audio_blocks.h src/track_header.cpp src/track_header.h src/wave_loader.cpp src/wave_loader.h src/music_tables.h
     src/arp_view.cpp src/arp_view.h
     src/note_dialog.cpp src/note_dialog.h
     src/scale_menu.cpp src/scale_menu.h

@@ -157,7 +157,10 @@ void SongView::audioPress (QMouseEvent* e)
     }
     int t = -1, i = -1;
     if (! audioClipAt (p, t, i))
+    {
+        emit audioTrackPicked (-1, false, false);    // MA1
         return;
+    }
     audioTrack = t;
     audioClip = i;
     const Clip& c = state.multi[t].clips[i];
@@ -297,7 +300,7 @@ void SongView::audioMenuAt (const QPointF& p, const QPoint& global)
             audioClip = index;
             update();
         }
-        emit audioClipMenu (t, index, global);
+        emit audioClipMenu (t, index, global, secOfX (p.x()));
     }
     else if (t >= 0)
         emit audioTrackMenu (t, global);
@@ -381,7 +384,7 @@ QString SongView::audioTip (const QPointF& p) const
                         names << QString ("%1. %2").arg (n + 1).arg (name.toHtmlEscaped());
                 return names.isEmpty() ? tr ("Effects of this track: none") : tr ("Effects of this track:") + "<br>" + names.join ("<br>");
             }
-            default: return tr ("<b>%1</b><br>Drag: move the track. Bottom edge: its height. Right-click: menu. Double-click: Multi Audio").arg (m.name.toHtmlEscaped());
+            default: return tr ("<b>%1</b><br>Drag: move the track. Bottom edge: its height. Cmd + click or Shift + click: select several tracks. Right-click: menu. Double-click: Multi Audio").arg (m.name.toHtmlEscaped());
         }
     }
     if (! audioOpen && state.multi.size() > 1)
@@ -602,6 +605,8 @@ void SongView::paintAudioLabels (QPainter& p)
         const QRectF head = audioHeadRect (t);
         p.fillRect (head, QColor (18, 18, 23));
         audioHeader (t).paint (p, state.multi[t], look);
+        if (state.multi[t].picked)                   // MA1
+            audio::paintPicked (p, head);
         p.setPen (drag == Drag::AudioHeight && t == headTrack ? QPen (QColor (240, 170, 60), 2) : QPen (QColor (48, 48, 58)));
         p.drawLine (head.bottomLeft(), head.bottomRight());
     }
@@ -836,6 +841,11 @@ bool SongView::audioLabelPress (QMouseEvent* e, int track)
             emit audioVolume (track, head.volumeAt (p.x()), false);
             break;
         default:                                     // ailleurs : la piste se deplace
+            if (e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))   // MA1 : choisir plusieurs pistes
+            {
+                emit audioTrackPicked (track, e->modifiers() & Qt::ControlModifier, e->modifiers() & Qt::ShiftModifier);
+                return true;
+            }
             drag = Drag::AudioOrder;
             orderTo = -1;
             break;
@@ -887,6 +897,8 @@ void SongView::audioLabelRelease()
         emit audioHeight (t, state.multi[t].height, true);
     else if (was == Drag::AudioOrder && to >= 0 && to != t)
         emit audioOrder (t, to);
+    else if (was == Drag::AudioOrder && to < 0)      // MA1 : simple clic : cette piste seule
+        emit audioTrackPicked (t, false, false);
 }
 
 bool SongView::audioLabelWheel (QWheelEvent* e)      // Cmd + molette sur un fader : cran par cran, comme dans Multi Audio

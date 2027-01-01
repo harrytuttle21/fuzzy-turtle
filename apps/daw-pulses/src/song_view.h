@@ -104,7 +104,8 @@ signals:
     void audioCursorAt (double seconds);             // F2 : regle, hors du morceau : la tete de l'audio seul
     void audioFilesDropped (int track, const QStringList& files, double startSeconds);   // track -1 : nouvelle piste
     void audioTrackMenu (int track, const QPoint& globalPos);
-    void audioClipMenu (int track, int index, const QPoint& globalPos);
+    void audioClipMenu (int track, int index, const QPoint& globalPos, double seconds = -1);
+    void audioTrackPicked (int track, bool add, bool range);   // MA1 : clic sur un nom (-1 : ailleurs)
     void audioShow (int track, int index, double seconds);   // double-clic : dans Multi Audio
     void selectedChanged (int entry);
     void moveEntries (const QList<int>& entries, int before, bool copy);   // glisser des blocs (Option = copie)

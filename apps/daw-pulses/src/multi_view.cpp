@@ -522,7 +522,7 @@ void MultiView::paintEvent (QPaintEvent*)
     {
         g.setPen (QColor (120, 120, 132));
         g.drawText (rect(), Qt::AlignCenter,
-                    tr ("No track yet — drop audio files here (one track per file), or press « + Track »"));
+                    tr ("No track yet — drop audio files here (one track per file), right-click to open one, or press « + Track »"));
         return;
     }
 
@@ -578,6 +578,8 @@ void MultiView::paintEvent (QPaintEvent*)
             look.hold = meters.hold[(size_t) t];
         }
         header (t).paint (g, tr, look);
+        if (tr.picked)                                       // MA1
+            audio::paintPicked (g, h);
         if (t == resizeTrack)                                // on regle la hauteur de cette piste
         {
             g.setPen (QPen (QColor (240, 170, 60), 2));
@@ -698,6 +700,12 @@ void MultiView::mousePressEvent (QMouseEvent* e)
                 update();
                 return;
             }
+        if (e->button() == Qt::LeftButton && e->modifiers() & (Qt::ControlModifier | Qt::ShiftModifier))   // MA1 : choisir plusieurs pistes
+        {
+            selTrack = selClip = -1;                         // Suppr ne retire plus un bloc choisi avant
+            emit trackPicked (t, e->modifiers() & Qt::ControlModifier, e->modifiers() & Qt::ShiftModifier);
+            return;
+        }
         if (e->button() == Qt::LeftButton)                   // V6l : ailleurs dans l'en-tete : on peut la deplacer
         {
             moveTrack = t;
@@ -716,8 +724,10 @@ void MultiView::mousePressEvent (QMouseEvent* e)
             selTrack = t;
             selClip = onClip ? ci : -1;
             update();
-            emit clipMenuRequested (t, onClip ? ci : -1, e->globalPosition().toPoint());
+            emit clipMenuRequested (t, onClip ? ci : -1, e->globalPosition().toPoint(), timeAt (e->position().x()));
         }
+        else if (e->position().x() >= kHeader || trackCount() == 0)
+            emit clipMenuRequested (-1, -1, e->globalPosition().toPoint(), 0);   // MA1 : sous les pistes
         return;
     }
     if (const int side = fadeHandleAt (e->position(), ct, ci); side >= 0 && e->button() == Qt::LeftButton)
@@ -763,6 +773,7 @@ void MultiView::mousePressEvent (QMouseEvent* e)
         return;
     }
     selTrack = selClip = -1;
+    emit trackPicked (-1, false, false);                     // MA1 : a cote : plus aucune piste choisie
     update();
 }
 
@@ -879,6 +890,11 @@ void MultiView::mouseReleaseEvent (QMouseEvent*)
         {
             emit trackMoved (from, to);
             emit changed();
+        }
+        else if (! wasMoving)                                // MA1 : simple clic : cette piste seule
+        {
+            selTrack = selClip = -1;
+            emit trackPicked (from, false, false);
         }
         return;
     }

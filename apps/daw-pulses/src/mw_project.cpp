@@ -490,6 +490,17 @@ MainWindow::UndoStep MainWindow::capture (const UndoStep& like) const
             now.clip.tempo = state.multiBpm;
         }
     }
+    for (UndoStep::ClipPlace p : like.clips)                    // MA1
+    {
+        if (p.track < state.multi.size() && p.index < state.multi[p.track].clips.size())
+        {
+            const session::Clip& c = state.multi[p.track].clips[p.index];
+            p = { p.track, p.index, p.file, c.start, c.fileIn, c.keep, c.fadeIn, c.fadeOut, c.bpm, state.multiBpm };
+        }
+        now.clips.push_back (p);
+    }
+    for (const auto& row : like.fxRows)               // MA1
+        now.fxRows.push_back ({ row.first, takeChain (row.first) });
     if (like.hasScenes)
     {
         now.hasScenes = true;
@@ -696,6 +707,35 @@ void MainWindow::undo (bool redoIt)
     if (step.trackFrom >= 0)                          // V6l : piste du Multi deplacee : on la remet
     {
         moveMultiTrack (step.trackTo, step.trackFrom, false);
+        statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
+        return;
+    }
+    if (! step.clips.empty())                         // MA1 : les fondus de plusieurs pistes (le son n'est pas recharge)
+    {
+        for (const auto& p : step.clips)
+            if (p.track < state.multi.size() && p.index < state.multi[p.track].clips.size() && state.multi[p.track].clips[p.index].file == p.file)
+            {
+                session::Clip& c = state.multi[p.track].clips[p.index];
+                c.fadeIn = p.fadeIn;
+                c.fadeOut = p.fadeOut;
+                c.clampFades();
+            }
+        syncMultiTimeline();
+        multiChanged();
+        statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
+        return;
+    }
+    if (! step.fxRows.empty())                        // MA1 : les effets copies sur plusieurs pistes
+    {
+        std::vector<int> chains;
+        for (const auto& row : step.fxRows)
+            chains.push_back (row.first);
+        refreshFxFiles (chains);                      // un Redo les retrouve comme ils sont
+        for (const auto& row : step.fxRows)
+            putChain (row.first, row.second, false);
+        syncFx();
+        updateMixers();
+        multiChanged();
         statusBar()->showMessage (QString ("%1 (%2)").arg (redoIt ? tr ("Redo") : tr ("Undo"), step.label), 1500);
         return;
     }

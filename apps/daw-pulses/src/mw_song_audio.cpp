@@ -271,7 +271,9 @@ void MainWindow::connectSongAudio()
         emit multiView->changed();
     });
     connect (songView, &SongView::audioTrackMenu, this, [this] (int track, const QPoint& at) { emit multiView->trackMenuRequested (track, at); });
-    connect (songView, &SongView::audioClipMenu, this, [this] (int track, int index, const QPoint& at) { emit multiView->clipMenuRequested (track, index, at); });
+    connect (songView, &SongView::audioClipMenu, this, [this] (int track, int index, const QPoint& at, double seconds) { emit multiView->clipMenuRequested (track, index, at, seconds); });
+    connect (songView, &SongView::audioTrackPicked, this, &MainWindow::pickTrack);   // MA1
+    connect (multiView, &MultiView::trackPicked, this, &MainWindow::pickTrack);
     connect (songView, &SongView::audioShow, this, [this] (int track, int index, double seconds)
     {
         multiDock->show();

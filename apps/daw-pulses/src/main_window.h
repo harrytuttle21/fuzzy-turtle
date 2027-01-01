@@ -335,6 +335,17 @@ private:
     void addMultiTrack (bool remember = true);        // V6m : remember = Cmd+Z possible
     void rememberMulti (const QString& label);       // V6m : photo du Multi avant un changement
 
+    // MA1 (mw_tracks.cpp) : plusieurs pistes audio choisies, dans Multi Audio et dans Songs
+    void pickTrack (int track, bool add, bool range);   // track -1 : plus aucune
+    QList<int> pickedWith (int track) const;
+    void addTrackChoices (QMenu& menu, int track);
+    void fadeTracksDialog (int track, bool out);
+    void fadeTracks (const QList<int>& tracks, double seconds, bool out);
+    void copyTrackFx (int track);
+    double openPlace (int track, double seconds) const;
+    void openAudioFiles (int track, double seconds);
+    int trackAnchor = -1;                            // d'ou part un Shift + clic
+
     void addClip (int track, const QString& file, double start);
     void removeMultiTrack (int track);
     void copyClip (int track, int index, bool cut);
@@ -1694,6 +1705,8 @@ private:
         struct ClipPlace { int track = -1, index = -1; QString file; double start = 0, fileIn = 0, keep = 0, fadeIn = 0, fadeOut = 0;
                            double bpm = 0, tempo = 0; };   // T2 : tempo du bloc ; tempo du projet quand start a ete pris
         ClipPlace clip;
+        std::vector<ClipPlace> clips;                // MA1 : le meme fondu sur plusieurs pistes
+        std::vector<std::pair<int, FxChainCopy>> fxRows;   // MA1 : les effets de plusieurs pistes
         int trackFrom = -1, trackTo = -1;            // V6l : piste du Multi deplacee de from a to
         // F2 : volume et pan d'une piste audio
         struct TrackMix { int track = -1, volume = 100, pan = 64; session::BusSends sends {}; };   // BUS2 : + envois

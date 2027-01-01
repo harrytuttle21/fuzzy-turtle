@@ -681,6 +681,7 @@ void SongView::mousePressEvent (QMouseEvent* e)
         return;
     }
     audioTrack = audioClip = -1;
+    emit audioTrackPicked (-1, false, false);        // MA1 : une scene ou un pattern : Suppr agit sur eux, pas de doute
     if (pressPos.y() >= lanesTop())                  // lignes des groupes
     {
         const auto groups = lanes();

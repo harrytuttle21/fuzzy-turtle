@@ -86,7 +86,8 @@ signals:
     void trackMuteSoloChanged();
     void trackMenuRequested (int track, const QPoint& global);   // clic droit sur l'en-tete
     void trackMoved (int from, int to);                     // V6l : en-tete glisse a une autre place
-    void clipMenuRequested (int track, int index, const QPoint& global);
+    void clipMenuRequested (int track, int index, const QPoint& global, double seconds = -1);   // MA1 : seconds : l'endroit du clic ; track -1 : sous les pistes
+    void trackPicked (int track, bool add, bool range);     // MA1 : clic sur un nom (-1 : ailleurs)
     void trackSendsRequested (int track, const QPoint& global);  // BUS2 : bouton aux 4 barres
     void trackFxRequested (int track, const QPoint& global);     // bouton FX de la piste
     void changed();                                         // le projet a bougé

@@ -54,6 +54,8 @@ QRectF fadeHandle (const QRectF& block, double in, double out, int side);      /
 void paintFades (QPainter& g, const QRectF& block, double in, double out);     // la zone attenuee, et la courbe
 void paintFadeHandles (QPainter& g, const QRectF& block, double in, double out);
 
+void paintPicked (QPainter& g, const QRectF& box);   // MA1 : contour orange d'une piste choisie
+
 // AH1 : pistes au plus court (deux fleches vers un trait) ou au plus haut (deux fleches qui s'en ecartent)
 void paintHeightIcon (QPainter& g, const QRectF& box, bool tall, const QColor& color);
 

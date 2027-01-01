@@ -77,7 +77,7 @@ QWidget* MainWindow::buildMulti()
         multiSnap->addItem (tr ("Snap: %1").arg (audio::snapNames()[mode]), mode);
     multiSnap->setFocusPolicy (Qt::NoFocus);
     multiSnap->setToolTip (tr ("Where the audio blocks stick when you move or shorten them (same choice in Songs)"));
-    auto* hint = new QLabel (tr ("Drop an audio file · drag a block to move it · Delete removes it "
+    auto* hint = new QLabel (tr ("Drop an audio file, or right-click a track · Cmd + click the names: several tracks · drag a block to move it · Delete removes it "
                                  "· Cmd + wheel zooms · wheel scrolls"));
     hint->setStyleSheet ("color:#8a8a96");
     hint->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Preferred);   // peut retrecir
@@ -395,7 +395,15 @@ void MainWindow::connectMulti()
     {
         if (track < 0 || track >= state.multi.size())
             return;
+        if (! state.multi[track].picked)             // MA1 : le contour orange dit toujours sur quoi le menu agit
+            pickTrack (track, false, false);
         QMenu menu (this);
+        menu.addAction (tr ("Open Audio File..."), this, [this, track] { openAudioFiles (track, -1); });
+        menu.addSeparator();
+        addTrackChoices (menu, track);
+        menu.addSeparator();
+        if (pickedWith (track).size() > 1)           // la suite : cette piste seulement
+            menu.addAction (tr ("Only %1:").arg (state.multi[track].name))->setEnabled (false);
         menu.addAction (tr ("Rename..."), this, [this, track]
         {
             bool ok = false;
@@ -439,12 +447,24 @@ void MainWindow::connectMulti()
         menu.exec (where);
     });
     // Clic droit sur un bloc (ou sur une piste vide) : copier, couper, coller, enlever
-    connect (multiView, &MultiView::clipMenuRequested, this, [this] (int track, int index, const QPoint& where)
+    connect (multiView, &MultiView::clipMenuRequested, this, [this] (int track, int index, const QPoint& where, double seconds)
     {
-        if (track < 0 || track >= state.multi.size())
+        if (track >= state.multi.size())
             return;
         QMenu menu (this);
+        if (track < 0)                               // MA1 : sous les pistes : une piste neuve
+        {
+            menu.addAction (tr ("Open Audio File..."), this, [this] { openAudioFiles (-1, 0); });
+            menu.addAction (tr ("Add Track"), this, [this] { addMultiTrack(); });
+            menu.exec (where);
+            return;
+        }
         const bool onClip = index >= 0 && index < state.multi[track].clips.size();
+        if (! onClip)                                // MA1
+        {
+            menu.addAction (tr ("Open Audio File..."), this, [this, track, seconds] { openAudioFiles (track, seconds); });
+            menu.addSeparator();
+        }
         if (onClip)
         {
             menu.addAction (tr ("Copy"), this, [this, track, index] { copyClip (track, index, false); });
@@ -480,6 +500,11 @@ void MainWindow::connectMulti()
             }
             menu.addSeparator();
             menu.addAction (tr ("Remove"), this, [this, track, index] { emit multiView->clipRemoved (track, index); });
+        }
+        if (pickedWith (track).size() > 1)           // MA1
+        {
+            menu.addSeparator();
+            addTrackChoices (menu, track);
         }
         menu.addSeparator();
         addStretchAll (menu);                        // ED3b

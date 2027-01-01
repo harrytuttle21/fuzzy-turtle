@@ -204,6 +204,7 @@ struct MultiTrack
     int out = 0;                                     // E3 : sortie : 0 = Main (1-2), 1 = 3-4... ; 101 : Main et 3-4
     BusSends sends {};                               // BUS2
     QVector<Clip> clips;
+    bool picked = false;                             // MA1 : choisie (Cmd / Shift + clic sur son nom) ; pas enregistre
 };
 
 // V6p : un pas de l'arpege (mini sequenceur), et le motif d'un groupe

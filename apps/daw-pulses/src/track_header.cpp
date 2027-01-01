@@ -183,6 +183,15 @@ void TrackHeader::paint (QPainter& g, const session::MultiTrack& tr, const Look&
     g.setFont (f);
 }
 
+void paintPicked (QPainter& g, const QRectF& box)
+{
+    g.save();
+    g.setPen (QPen (QColor (252, 140, 40), 2));
+    g.setBrush (Qt::NoBrush);
+    g.drawRect (box.adjusted (1, 1, -2, -2));
+    g.restore();
+}
+
 void paintHeightIcon (QPainter& g, const QRectF& box, bool tall, const QColor& color)
 {
     const QPointF c = box.center();

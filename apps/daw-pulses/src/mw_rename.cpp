@@ -264,6 +264,11 @@ void MainWindow::movePaths (const QString& from, const QString& to)
                 for (auto& s : step.sounds)
                     sound (s.second);
                 change (step.clip.file);
+                for (auto& clip : step.clips)        // MA1
+                    change (clip.file);
+                for (auto& row : step.fxRows)
+                    for (QString& f : row.second.path)
+                        change (f);
                 multi (step.multi);
                 for (auto& chain : step.multiFxPath)
                     for (QString& f : chain)

@@ -1820,6 +1820,11 @@ void MainWindow::songDeleteBlocks()
 {
     if (songView->audioPicked())                     // S2a
         return songAudioDelete();
+    if (std::any_of (state.multi.begin(), state.multi.end(), [] (const session::MultiTrack& t) { return t.picked; }))   // MA1 : jamais une scene a la place
+    {
+        statusBar()->showMessage (tr ("To remove an audio track: right-click its name, Remove Track"), 4000);
+        return;
+    }
     const QList<int> list = songView->chosenList();
     if (list.isEmpty())
         return;
