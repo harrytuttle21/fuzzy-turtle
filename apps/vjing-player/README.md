@@ -4,7 +4,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 
 *Mélanger des vidéos en direct : 16 clips, deux couches, un crossfader, une sortie plein écran sur un second écran.*
 
-**Status / État:** 0.15.0, VJ7b: text effects (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Effets du texte.*
+**Status / État:** 0.15.1, VJ7c: less work for the same picture (C++ / Qt 6 / FFmpeg, macOS and Linux). / *Moins de travail pour la même image.*
 
 - Reads H.264, HEVC, ProRes, HAP, DXV, MJPEG, VP8, VP9, MPEG-2, MPEG-4, GIF, PNG, JPEG. Sound is not played. / *Le son n'est pas joué.*
 - The first pictures of every clip wait in memory: a clip starts at once. / *Les premières images de chaque clip attendent en mémoire : le départ est immédiat.*
@@ -32,7 +32,7 @@ Mix videos live: 16 clips, two layers, a crossfader, a full-screen output on a s
 - **Themes** (View > Theme): Dark, Light, High Contrast, System, or Same as Fuzzy Hub. They change at once, even while playing; the output, the previews and the Maschine keep their colours. / *Thèmes : ils changent aussitôt, même pendant qu'on joue ; la sortie, les aperçus et la Maschine gardent leurs couleurs.*
 - Panic (`Esc`): black, or a picture of yours (Output settings); the app keeps its own copy. / *Panic (`Échap`) : noir, ou une image à toi (Output settings) ; l'appli en garde une copie.*
 - Projector unplugged: the app goes on, and the output comes back with the cable. / *Projecteur débranché : l'appli continue, et la sortie revient avec le câble.*
-- Power: 720p at 30 fps next to DAW Pulses, 1080p at 30, or 1080p at 60.
+- Power: 720p at 30 fps next to DAW Pulses, 1080p at 30, or 1080p at 60 (30 while the output is off). / *Puissance : 720p à 30 images par seconde à côté de DAW Pulses, 1080p à 30, ou 1080p à 60 (30 quand la sortie est éteinte).*
 
 Not yet / *Pas encore* : several cameras at once, scenes, tempo found from the sound.
 

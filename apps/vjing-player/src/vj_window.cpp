@@ -219,7 +219,8 @@ VjWindow::VjWindow() : output (engine, this)
     connect (&engine, &Engine::measured, this, [this] (double f, bool lateA, bool lateB, bool failedA, bool failedB)
     {
         fps->setText (tr ("%1 fps").arg (qRound (f)));
-        T::dress (fps, f < 0.85 * Engine::rateOf ((Engine::Power) QSettings().value ("output/power", 0).toInt()) ? warning (12, 700) : soft (12));
+        T::dress (fps, f < 0.85 * engine.wanted() ? warning (12, 700) : soft (12));
+        if (! endurance.isRunning()) fps->setToolTip (output.isOpen() ? tr ("Pictures per second sent to the output") : tr ("Pictures per second. The output is off: 30 are enough for the previews"));
         const bool late[2] { lateA, lateB }, broken[2] { failedA, failedB };
         bool newLate = false, newBroken = false;
         for (int i = 0; i < 2; ++i)

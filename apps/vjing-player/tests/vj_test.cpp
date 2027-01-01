@@ -588,6 +588,96 @@ int main (int argc, char** argv)
         check (std::abs (calmRate - 30) < 1.2 && std::abs (lateRate - 30) < 1.2, QString ("30 images par seconde : %1, et avec 8 ms de retard a chaque reveil : %2").arg (calmRate, 0, 'f', 1).arg (lateRate, 0, 'f', 1));
     }
 
+    section ("2 quinquies. Ne pas travailler pour rien (VJ7c)");
+    {
+        const QByteArray was = qgetenv ("FUZZY_VJ_RENDER");
+        qputenv ("FUZZY_VJ_RENDER", "null");                        // sans dessin : la cadence seule, meme sur une machine lente
+        QWindow to;
+        to.resize (320, 180);
+        to.show();
+        Engine e;
+        double fps = 0;
+        QObject::connect (&e, &Engine::measured, &app, [&fps] (double f) { fps = f; });
+        struct Seen { double fps = 0, wanted = 0, a = 0, b = 0; };
+        const auto measure = [&]                                    // la meilleure de trois secondes, apres une seconde de changement
+        {
+            Seen r;
+            for (int i = 0; i < 4; ++i)
+            {
+                const int a = e.drawnOf (0), b = e.drawnOf (1);
+                fps = 0;
+                until ([&] { return fps > 0; });
+                if (i > 0 && fps > r.fps) r = { fps, e.wanted(), double (e.drawnOf (0) - a), double (e.drawnOf (1) - b) };
+            }
+            return r;
+        };
+        const auto say = [] (const Seen& r) { return QString ("%1 images par seconde (attendues %2), A dessinee %3 fois, B %4").arg (r.fps, 0, 'f', 1).arg (r.wanted, 0, 'f', 1).arg (r.a).arg (r.b); };
+        const auto is = [] (double v, double want) { return std::abs (v - want) < 0.07 * want; };
+        e.start (Engine::Full);
+        e.setFade (0.5);
+        const Seen off = measure();
+        check (is (off.fps, 30) && is (off.wanted, 30), "Full, sortie eteinte : " + say (off));
+        const bool open = e.attach (&to);
+        e.setVisible (true);
+        const Seen on = measure();
+        check (open && is (on.fps, 60) && is (on.wanted, 60) && is (on.a, 60) && is (on.b, 60), "sortie allumee : " + say (on));
+        e.setFade (0);
+        const Seen left = measure();
+        check (is (left.fps, 60) && is (left.a, 60) && is (left.b, 30), "crossfader sur A : " + say (left));
+        e.setFade (1);
+        const Seen right = measure();
+        check (is (right.fps, 60) && is (right.a, 30) && is (right.b, 60), "crossfader sur B : " + say (right));
+        e.setFade (0.001);
+        const Seen almost = measure();
+        check (is (almost.a, 60) && is (almost.b, 60), "crossfader a peine bouge, les deux : " + say (almost));
+        e.setVisible (false);
+        const Seen hidden = measure();
+        check (is (hidden.fps, 30) && is (hidden.wanted, 30), "fenetre de sortie cachee : " + say (hidden));
+        e.setVisible (true);
+        for (const auto p : { Engine::Share, Engine::Standard })
+        {
+            e.setPower (p);
+            e.setFade (0);
+            const Seen r = measure();
+            check (is (r.fps, 30) && is (r.wanted, 30) && is (r.a, 30) && is (r.b, 30), QString (p == Engine::Share ? "Share" : "Standard") + " ne change pas : " + say (r));
+        }
+        e.detach();
+        e.stop();
+        if (was.isEmpty()) qunsetenv ("FUZZY_VJ_RENDER"); else qputenv ("FUZZY_VJ_RENDER", was);
+
+        // L'apercu, dessine plus vite : le meme, coins ronds compris, qu'avec la decoupe ronde sur toute l'image
+        int worst = 0;
+        QImage noise (640, 360, QImage::Format_RGBA8888);
+        for (int y = 0; y < 360; ++y) for (int x = 0; x < 640; ++x) noise.setPixelColor (x, y, QColor::fromHsv ((x * 3 + y) % 360, 120 + y % 130, 120 + x % 130));
+        for (const double scale : { 1.0, 2.0 })
+            for (const QSize size : { QSize (320, 180), QSize (333, 200), QSize (611, 340) })
+                for (const bool empty : { false, true })
+                {
+                    Preview v (QColor (255, 140, 0));
+                    v.resize (size);
+                    if (! empty) v.image = noise;
+                    const auto blank = [&] { QImage i (size * scale, QImage::Format_ARGB32_Premultiplied); i.setDevicePixelRatio (scale); i.fill (QColor (40, 44, 52)); return i; };
+                    QImage got = blank(), want = blank();
+                    v.render (&got, {}, {}, QWidget::DrawChildren);
+                    {
+                        QPainter p (&want);
+                        p.setRenderHints (QPainter::Antialiasing | QPainter::SmoothPixmapTransform);
+                        const QSize s = QSize (16, 9).scaled (size, Qt::KeepAspectRatio);
+                        const QRect r ({ (size.width() - s.width()) / 2, size.height() - s.height() }, s);
+                        QPainterPath round;
+                        round.addRoundedRect (QRectF (r).adjusted (1, 1, -1, -1), 6, 6);
+                        p.setClipPath (round);
+                        p.fillRect (r, Qt::black);
+                        if (! empty) p.drawImage (r, noise);
+                        p.setClipping (false);
+                        p.setPen (QPen (QColor (255, 140, 0), 2));
+                        p.drawPath (round);
+                    }
+                    for (int y = 0; y < got.height(); ++y) for (int x = 0; x < got.width(); ++x) { const QColor a = got.pixelColor (x, y), b = want.pixelColor (x, y); worst = std::max ({ worst, std::abs (a.red() - b.red()), std::abs (a.green() - b.green()), std::abs (a.blue() - b.blue()) }); }
+                }
+        check (worst <= 6, QString ("apercus : les memes images qu'avant, coins ronds compris (ecart le plus grand %1 sur 255)").arg (worst));
+    }
+
     section ("2 c. MIDI : les messages et les touches");
     const auto msg = [] (int a, int b, int c, const char* device = "Test") { const unsigned char bytes[3] { (unsigned char) a, (unsigned char) b, (unsigned char) c }; return *midi::parse (device, bytes, 3); };
     {
@@ -1126,6 +1216,35 @@ int main (int argc, char** argv)
         screen = window();
         check (screen && w.engine.shown() > before + 5 && w.engine.screenSize() == screen->size() * screen->devicePixelRatio(), QString ("taille connue en retard : relue, puis %1 images a l'ecran").arg (w.engine.shown() - before));
         if (shot && screen) check (near (seen (0.2, 0.2), 0, 0, 255, 25) && near (seen (0.8, 0.8), 255, 0, 0, 25), "et la video se voit");
+        if (shot && screen)                                        // VJ7c : la couche cachee est dessinee moins souvent, mais elle arrive a jour
+        {
+            const double fade = w.fader->value() / 100.0;
+            const auto start = [&] (int slot, int layer) { w.engine.play (layer, w.bank.at (slot).clip, true, 1); };
+            const int was[2] { w.pads->playing[0], w.pads->playing[1] };
+            w.engine.setPower (Engine::Full);
+            w.engine.setFade (0);
+            start (1, 0);
+            wait (600);
+            start (0, 1);                                        // sur la couche cachee
+            wait (600);
+            const QColor a = seen (0.2, 0.2);
+            w.engine.setFade (1);
+            wait (400);
+            const QColor b = seen (0.2, 0.2);
+            start (1, 0);
+            start (0, 0);
+            start (1, 1);
+            wait (600);
+            const QColor c = seen (0.2, 0.2);
+            w.engine.setFade (0);
+            wait (400);
+            const QColor d = seen (0.2, 0.2);
+            for (int k = 0; k < 2; ++k) if (was[k] >= 0) start (was[k], k);
+            w.engine.setFade (fade);
+            w.engine.setPower (Engine::Share);
+            wait (600);
+            check (near (a, 0, 0, 255, 25) && near (b, 0, 255, 0, 25) && near (c, 0, 0, 255, 25) && near (d, 0, 255, 0, 25) && near (seen (0.2, 0.2), 0, 0, 255, 25), QString ("en Full, un clip lance sur la couche cachee : il est la des que le crossfader y va (%1 %2 %3 %4)").arg (a.name(), b.name(), c.name(), d.name()));
+        }
         w.engine.refuseForTest = true;
         check (until ([&] { return w.message->text().contains ("receives no picture"); }), "si rien n'arrive a l'ecran, l'appli le dit : " + w.message->text());
         w.engine.refuseForTest = false;

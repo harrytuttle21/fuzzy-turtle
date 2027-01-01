@@ -78,7 +78,7 @@ void VjWindow::showTest()
 void VjWindow::testSecond (double f, bool late)       // a chaque mesure du moteur, une fois par seconde
 {
     if (! endurance.isRunning()) return;
-    endurance.second (f, Engine::rateOf ((Engine::Power) QSettings().value ("output/power", 0).toInt()), stats.cpuPercent(), stats.appMB(), Endurance::heatNow(), output.isOpen(), late);
+    endurance.second (f, engine.wanted(), stats.cpuPercent(), stats.appMB(), Endurance::heatNow(), output.isOpen(), late);
     const int s = endurance.elapsed();
     fps->setText (tr ("%1 fps\ntest %2:%3").arg (qRound (f)).arg (s / 3600).arg (s / 60 % 60, 2, 10, QChar ('0')));
     if (endurance.isOver()) endTest();

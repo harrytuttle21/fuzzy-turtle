@@ -58,6 +58,7 @@ public:
     void setPanicPicture (const QImage& image);                    // vide = noir
     void setPattern (bool on) { pattern = on; }                    // la mire
     void setPower (Power p) { power = p; }
+    double wanted() const { return wantedRate; }                   // images par seconde attendues dans la derniere mesure : 30 au plus quand la sortie est eteinte ou cachee
 
     // La fenetre de sortie. Les trois attendent que le fil de l'image ait fini : la fenetre peut ensuite etre changee ou detruite
     bool attach (QWindow* window);
@@ -76,6 +77,7 @@ public:
 
     QString backend() const { return backendName; }
     int compressedUploads() const { return direct; }              // images HAP donnees telles quelles a la carte graphique (tests)
+    int drawnOf (int layer) const { return drawnLayers[layer]; }   // dessins de cette couche (tests)
     std::atomic<bool> noCompressedForTest { false };               // tests : comme une carte graphique qui ne lit pas le HAP
 signals:
     void previews (const QImage& a, const QImage& b, const QImage& out);
@@ -93,6 +95,8 @@ private:
     std::vector<std::function<void()>> jobs;
     std::atomic<double> fade { 0 };
     std::atomic<bool> panic { false }, pattern { false }, quit { false }, onScreen { false }, running { false }, visible { false };
+    std::atomic<double> wantedRate { 30 };
+    std::atomic<int> drawnLayers[2] { 0, 0 };
     std::atomic<int> direct { 0 }, refusals { 0 }, onScreenFrames { 0 }, screenWidth { 0 }, screenHeight { 0 };
     std::atomic<Power> power { Share };
     std::atomic<Blend> blend { Mix };

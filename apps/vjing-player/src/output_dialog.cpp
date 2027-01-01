@@ -172,7 +172,7 @@ OutputDialog::OutputDialog (Output& o, Engine& e, QWidget* parent) : QDialog (pa
 void OutputDialog::showPower (int p)
 {
     help->setText (p == 0 ? tr ("For a computer that also runs DAW Pulses: 1280 × 720 at 30 fps. The sound comes first.")
-                 : p == 1 ? tr ("1920 × 1080 at 30 fps.") : tr ("1920 × 1080 at 60 fps. For a computer that only plays the video."));
+                 : p == 1 ? tr ("1920 × 1080 at 30 fps.") : tr ("1920 × 1080 at 60 fps (30 while the output is off). For a computer that only plays the video."));
 }
 void OutputDialog::listScreens()
 {

@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 // Mac : un fil a nous doit vider lui-meme les objets temporaires de Metal a chaque image, sinon la memoire monte sans fin
 #if defined(__APPLE__)
@@ -68,6 +69,7 @@ struct Engine::Gpu
     QRhiReadbackResult reads[3];
     bool noCompressed = false;
     int directs = 0;
+    int drawn[2] {};                                                // dessins de chaque couche
     int waiting = 0;                                               // lectures pas encore revenues
     std::function<void (const QImage&, const QImage&, const QImage&)> ready;
 
@@ -210,7 +212,7 @@ struct Engine::Gpu
         cb->draw (4);
     }
 
-    struct Order { FramePtr frame[2], still; float effect[2][kEffects] {}, keep[2] {}; double fade = 0, flash = 0, time = 0; Blend blend = Mix; std::optional<Shape> shape; double angle = 0, swell = 1; Title::Drawn words; int wordsNumber = 0; QPointF wordsAt; double titleSwell = 1, titleAngle = 0; int shapeOn = -1, wordsOn = -1; float moving[8] {}; bool panic = false, toScreen = false, previews = false, refuse = false;
+    struct Order { FramePtr frame[2], still; float effect[2][kEffects] {}, keep[2] {}; double fade = 0, flash = 0, time = 0; Blend blend = Mix; std::optional<Shape> shape; double angle = 0, swell = 1; Title::Drawn words; int wordsNumber = 0; QPointF wordsAt; double titleSwell = 1, titleAngle = 0; int shapeOn = -1, wordsOn = -1; float moving[8] {}; bool panic = false, toScreen = false, previews = false, refuse = false, asleep[2] {};          // asleep : couche cachee par le crossfader, cette fois on ne la dessine pas
                    bool fills (int l) const { return frame[l] || (shape && shapeOn == l) || (! words.image.isNull() && wordsOn == l); } };          // quelque chose sur cette couche
     // Commence a dessiner sur l'ecran. Faux si le systeme n'a pas donne de surface : Qt abandonne alors sans le dire, et tout dessin
     // planterait (0.1.0, M2, 30/12/2026). Seul signe : Metal n'a pas de nouvel « encoder ». Il ne faut alors pas appeler endPass
@@ -254,14 +256,14 @@ struct Engine::Gpu
             fit (v, f->aspect(), room);
             set (s.draw, v);
         };
-        for (int i = 0; i < 2; ++i) picture (source[i], o.frame[i]);
+        for (int i = 0; i < 2; ++i) if (! o.asleep[i]) picture (source[i], o.frame[i]);
         picture (still, o.still);
         set (mixDraw, { { 1, 1, up(), 0 }, {}, { float (o.fade), float (o.blend), float (o.flash), 0 } });
         bool busy[2] {};                                           // sans effet : le clip va droit dans sa couche, sans passe en plus
         for (int i = 0; i < 2; ++i)
         {
             const float* e = o.effect[i];
-            busy[i] = o.fills (i) && std::any_of (e, e + kEffects, [] (float v) { return v > 0; });
+            busy[i] = ! o.asleep[i] && o.fills (i) && std::any_of (e, e + kEffects, [] (float v) { return v > 0; });
             if (busy[i]) set (effectsDraw[i], { { 1, 1, up(), 0 }, { e[Color], e[Negative], e[Mono], e[Grain] }, { e[Vhs], e[Kaleidoscope], float (o.time), float (room) }, { e[Mirror], e[Split], e[Zoom], e[Pixels] }, { e[Posterize], o.keep[i], 0, 0 } });
         }
         if (o.shape)
@@ -288,7 +290,9 @@ struct Engine::Gpu
         }
         for (int i = 0; i < 2; ++i)
         {
-            cb->beginPass ((busy[i] ? raw : layer)[i].target.get(), Qt::black, { 1.f, 0 }, i == 0 ? u : nullptr);
+            if (o.asleep[i]) continue;
+            ++drawn[i];
+            cb->beginPass ((busy[i] ? raw : layer)[i].target.get(), Qt::black, { 1.f, 0 }, std::exchange (u, nullptr));          // les envois partent avec la premiere passe
             if (o.frame[i]) quad (cb, layerPipe.get(), source[i].draw, size);
             over (i);
             cb->endPass();
@@ -299,7 +303,7 @@ struct Engine::Gpu
             if (o.effect[i][Echo] > 0) (after = rhi->nextResourceUpdateBatch())->copyTexture (trail[i].texture.get(), layer[i].texture.get());
             cb->endPass (after);
         }
-        cb->beginPass (mix.target.get(), Qt::black, { 1.f, 0 });
+        cb->beginPass (mix.target.get(), Qt::black, { 1.f, 0 }, std::exchange (u, nullptr));
         if (o.still) quad (cb, layerPipe.get(), still.draw, size);
         else if (! o.panic)
         {
@@ -596,6 +600,8 @@ void Engine::run()
     const auto began = last;
     Pace pace;                                                      // compte en secondes depuis « began »
     bool prompt = false, trailing[2] {};
+    double since[2] {}, planned = 0;                                // depuis le dernier dessin de chaque couche ; images attendues depuis la derniere mesure
+    int rate = rateOf (power);
     double angle = 0, travelled = 0, age = 0;
     int starts = 0, texts = 0;
     while (! quit)
@@ -697,31 +703,40 @@ void Engine::run()
             emit outputNeedsResize();
         }
         // Vers un ecran a 60 : un rien plus vite que lui, c'est sa synchro verticale qui donne l'heure exacte
-        pace.next (std::chrono::duration<double> (t - began).count(), (toScreen && p == Full ? 0.995 : 1.0) / rateOf (p));
+        // Sortie eteinte ou cachee : les apercus en montrent 30 par seconde, en calculer 60 ne sert a personne
+        const double real = std::chrono::duration<double> (t - last).count();
+        planned += real * rate;                                    // avec la cadence d'avant : c'est elle qui a fixe l'heure de cette image
+        rate = gpu->chain != nullptr && visible ? rateOf (p) : std::min (rateOf (p), 30);
+        pace.next (std::chrono::duration<double> (t - began).count(), (toScreen && p == Full ? 0.995 : 1.0) / rate);
         due = began + std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> (pace.due));
         // Pas en « Share with sound » : a cote de DAW Pulses, la video reste au second rang
         if (const bool want = toScreen && p != Share; want != prompt) { prompt = want; wakeOnTime (want); }
-        const double passed = std::min (0.25, std::chrono::duration<double> (t - last).count());
+        const double passed = std::min (0.25, real);
         last = t;
 
+        o.fade = std::clamp (fade.load(), 0.0, 1.0);
+        o.previews = t - shown >= std::chrono::milliseconds (25);         // 30 par seconde, meme si un reveil a un peu de retard
         for (int i = 0; i < 2; ++i)
         {
             if (playing[i]) o.frame[i] = playing[i]->advance (passed);
+            // Le crossfader a fond de l'autre cote : seul l'apercu montre cette couche. Elle revient dans l'image meme ou il bouge
+            o.asleep[i] = ! o.previews && (i == 0 ? o.fade >= 1 : o.fade <= 0);
+            since[i] = std::min (0.25, since[i] + passed);
+            if (o.asleep[i]) continue;
             const float e = o.fills (i) ? o.effect[i][Echo] : 0;       // la trainee dure pareil a 30 et a 60 images par seconde
-            if (e > 0 && trailing[i]) o.keep[i] = float (std::exp (-passed / (0.05 + 1.2 * e)));
+            if (e > 0 && trailing[i]) o.keep[i] = float (std::exp (-since[i] / (0.05 + 1.2 * e)));
             trailing[i] = e > 0;
+            since[i] = 0;
         }
         if (! o.shape || o.shape->spin == 0) angle = 0;             // arretee : bien droite
         else angle = std::fmod (angle + passed * o.shape->turns() * 2 * M_PI, 2 * M_PI);         // changer la vitesse ne la fait pas sauter
         o.angle = angle;
         gpu->noCompressed = noCompressedForTest;
         direct = gpu->directs;
-        o.fade = std::clamp (fade.load(), 0.0, 1.0);
         o.blend = blend;
         o.panic = panic;                                            // Panic et la mire cachent aussi le strobe
         if (o.panic) o.still = still;
         else if (pattern) { if (! mire) mire = frameOf (testPattern()); o.still = mire; }
-        o.previews = t - shown >= std::chrono::milliseconds (25);         // 30 par seconde, meme si un reveil a un peu de retard
         if (! gpu->setSize (sizeOf (p))) return giveUp ("The graphics card has no memory left");
 
         QRhi* rhi = gpu->rhi.get();
@@ -751,11 +766,14 @@ void Engine::run()
             if (r == QRhi::FrameOpSuccess) { gpu->draw (cb, o); r = rhi->endOffscreenFrame(); }
         }
         if (r == QRhi::FrameOpDeviceLost || (r != QRhi::FrameOpSuccess && ++errors > 120)) return giveUp ("The graphics card stopped answering");
+        for (int i = 0; i < 2; ++i) drawnLayers[i] = gpu->drawn[i];
         if (r == QRhi::FrameOpSuccess) { errors = 0; ++frames; if (o.previews) shown = t; }
         if (const double s = std::chrono::duration<double> (t - counted).count(); s >= 1)
         {
             const auto late = [&] (int i) { return playing[i] && playing[i]->late(); };
             const auto broken = [&] (int i) { return playing[i] && playing[i]->failed(); };
+            wantedRate = planned / s;
+            planned = 0;
             emit measured (frames / s, late (0), late (1), broken (0), broken (1));
             frames = 0;
             counted = t;

@@ -33,9 +33,22 @@ void Preview::paintEvent (QPaintEvent*)
     const QRect r = place();
     QPainterPath round;
     round.addRoundedRect (QRectF (r).adjusted (1, 1, -1, -1), 6, 6);
-    p.setClipPath (round);
-    p.fillRect (r, Qt::black);
-    if (! image.isNull()) p.drawImage (r, image);
+    // 30 fois par seconde : la decoupe ronde coute cher, on la garde pour les quatre coins. Le reste est un simple rectangle
+    const auto picture = [&] { if (image.isNull()) p.fillRect (r, Qt::black); else p.drawImage (r, image); };
+    const QRect in = r.adjusted (1, 1, -1, -1);
+    const int c = 8;
+    const QRect corners[4] { { in.left(), in.top(), c, c }, { in.right() + 1 - c, in.top(), c, c }, { in.left(), in.bottom() + 1 - c, c, c }, { in.right() + 1 - c, in.bottom() + 1 - c, c, c } };
+    QRegion rest (in);
+    for (const QRect& k : corners) rest -= k;
+    p.setClipRegion (rest);
+    picture();
+    for (const QRect& k : corners)
+    {
+        QPainterPath square;
+        square.addRect (k);
+        p.setClipPath (round.intersected (square));
+        picture();
+    }
     p.setClipping (false);
     p.setPen (QPen (line, 2));
     p.drawPath (round);
