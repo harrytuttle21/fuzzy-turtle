@@ -1235,7 +1235,8 @@ void MultiView::drawSceneBand (QPainter& g) const
     }
     if (band.active && la >= 0 && lb >= la && lb < (int) band.blocks.size())   // Song eteinte : pas de voile
     {
-        const double x0 = xOf (starts[(size_t) la] * rowSec), x1 = xOf (starts[(size_t) lb + 1] * rowSec);
+        const double x0 = xOf (starts[(size_t) la] * rowSec), last = endHeld ? endNow : band.end;
+        const double x1 = xOf (lb + 1 == (int) band.blocks.size() ? std::max (rows * rowSec, last) : starts[(size_t) lb + 1] * rowSec);   // MA2a : jusqu'a END
         g.fillRect (QRectF (x0, kRuler + 1, x1 - x0, kBand - 2), QColor (245, 201, 160, band.loop ? 55 : 22));
         g.fillRect (QRectF (x0, kRuler + 1, x1 - x0, 2), QColor (245, 201, 160, band.loop ? 200 : 90));
     }

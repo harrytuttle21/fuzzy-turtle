@@ -427,6 +427,8 @@ public:
     void setSongEnd (const SongEnd& end);
     void setAudioEnd (double row, bool sure);            // fin du dernier son : pour les songs dont END le suit ; sure : tous les sons sont lus
     int songTail() const;
+    // MA2a : avec Loop, la derniere ligne avant END s'arrete juste a lui : sa part d'une ligne (1 : une ligne entiere)
+    double rowPart() const;
     void setSongLoop (bool on);
     int entryRows (const SongEntry& e) const;            // duree d'une entree, en lignes
     int sceneRows (int scene) const;                     // le plus long pattern de la scene (16 sinon)
@@ -491,6 +493,7 @@ private:
     int waitInBar (int row) const;                       // ou en est la mesure (0 : un saut demande peut partir)
     int rowsBefore (int entry) const;                    // lignes des blocs avant celui-ci (verrou pris)
     SongEnd songEndAt {};                                // MA2 : END de la song choisie
+    double playedPart = 1;                               // MA2a
     int tailRow = 0;                                     // MA2 : lignes deja jouees apres les scenes
     int tailLocked() const;
     void seekTailLocked();

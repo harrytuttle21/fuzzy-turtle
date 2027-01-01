@@ -123,6 +123,9 @@ void MainWindow::exportAudio()
     for (int i = std::max (0, la); hasLoop && i <= lb; ++i)
         loopRows += std::max (1, sequencer.entryRows (song[(size_t) i]));
 
+    if (hasLoop && lb + 1 == (int) song.size())      // MA2a : jusqu'a END
+        loopRows += sequencer.songTail();
+
     QSettings set;
     QDialog d (this);
     d.setWindowTitle (tr ("Export Audio"));
@@ -345,7 +348,10 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
         endRow += rows;
     }
 
-    if (toEnd > 0 && ! loopOnly && ! audioOnly)      // MA2 : les lignes apres les scenes
+    const int scenesEnd = endRow;
+    if (loopOnly && lb + 1 == (int) song.size())     // MA2a : la zone contient la derniere scene : jusqu'a END
+        endRow += sequencer.songTail();
+    else if (toEnd > 0 && ! loopOnly && ! audioOnly)   // MA2 : les lignes apres les scenes
         endRow = std::max (endRow, (int) std::ceil (toEnd / transport->rowSeconds() - 1e-3));
 
     const QString base = exportBase();               // puis /<nom> <date>
@@ -405,7 +411,7 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
     transport->setMetronome (false);                 // (le moteur l'ecarte aussi du fichier)
     transport->setMultiFollowsSong (! audioOnly);    // le Multi part avec la Song, quoi qu'il arrive (EX1 : ou tout seul)
     sequencer.setSongLoop (audioTurn);               // MA2 : l'audio tourne ; le moteur ecrit un tour, quand il repart a son debut
-    sequencer.setSongEnd (toEnd > 0 && ! loopOnly && ! audioOnly ? seq::SongEnd { seq::SongEnd::Fixed, (double) endRow } : seq::SongEnd {});
+    sequencer.setSongEnd (endRow > scenesEnd ? seq::SongEnd { seq::SongEnd::Fixed, (double) endRow } : seq::SongEnd {});
     if (sequencer.songMode() == audioOnly)
         setSongMode (! audioOnly);
     if (! audioOnly)

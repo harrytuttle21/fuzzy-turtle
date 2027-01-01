@@ -230,6 +230,8 @@ public:                                              // MA2 (mw_song_end.cpp)
     std::function<bool (double&, double&)> audioLoop;   // la boucle de l'audio, quand il joue seul
 private:
     QRectF endFlagRect() const;
+    bool zoneToEnd (int lb) const;                   // MA2a : la zone de boucle contient la derniere scene : elle va jusqu'a END
+    double zoneEndX (int lb) const;
     void paintEnd (QPainter& p);
     bool endAtSound = false;
     double endNow = 0;

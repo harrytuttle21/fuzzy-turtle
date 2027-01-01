@@ -452,7 +452,9 @@ SongBanner::Now SongBanner::now() const
         out.rows = tail;
         out.row = std::min (into, tail - 1);
         out.at = start.back() + out.row;
-        out.next = sequencer.songLoop() ? 0 : -1;
+        int la = -1, lb = -1;                        // MA2a : la zone de boucle, si elle va jusqu'ici
+        sequencer.songLoopRange (la, lb);
+        out.next = ! sequencer.songLoop() ? -1 : la >= 0 && lb + 1 == n ? la : 0;
         return out;
     }
     if (! out.playing || out.entry < 0 || out.entry >= n)   // arrete (ou tout juste fini) : le curseur

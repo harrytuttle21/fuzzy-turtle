@@ -141,8 +141,23 @@ FT_TEST_MAIN ("ma2_test", {
         ft::check (back.song == 0 && back.hits > 0 && ! back.ended, "avec Loop : retour au debut");
         fresh (true);
         q->setSongLoopRange (0, 0);
-        for (int r = 0; r < 32; ++r) step (*q, r);
-        ft::check (step (*q, 32).song == 0, "une zone de boucle passe avant END");
+        for (int r = 0; r < 42; ++r) step (*q, r);
+        ft::check (q->rowPart() == 1 && step (*q, 42).song == 42 && std::abs (q->rowPart() - 0.3) < 1e-9 && step (*q, 43).song == 0 && q->rowPart() == 1,
+                   "MA2a : zone de boucle avec la derniere scene : jusqu'a END, et la derniere ligne s'arrete juste a lui");
+        fresh (true);
+        q->setSong ({ { 0, 1, 1 }, { 0, 1, 1 }, { 0, 1, 1 } });
+        q->setSongEnd ({ End::Fixed, 53.25 });
+        q->setSongLoopRange (1, 2);
+        for (int r = 0; r < 54; ++r) step (*q, r);
+        ft::check (step (*q, 54).song == 16, "zone de deux scenes : retour a la premiere des deux");
+        fresh (true);
+        q->setSong ({ { 0, 1, 1 }, { 0, 1, 1 } });
+        q->setSongLoopRange (0, 0);
+        for (int r = 0; r < 16; ++r) step (*q, r);
+        ft::check (step (*q, 16).song == 0, "zone sans la derniere scene : END ne compte pas");
+        fresh (false);
+        for (int r = 0; r < 43; ++r) step (*q, r);
+        ft::check (q->rowPart() == 1, "sans Loop : la ligne reste entiere");
         fresh (false);
         for (int r = 0; r < 36; ++r) step (*q, r);
         q->songStartFrom (0, true);                  // saut demande apres les scenes
@@ -315,11 +330,48 @@ FT_TEST_MAIN ("ma2_test", {
     ft::wait (1400);
     ft::check (w->transport->playing() && fake.count ("/fuzzy/proto/clip/play") == 2 && ! fake.hits().empty(), "Loop : l'audio et les scenes repartent ensemble au debut");
     w->transport->stop();
+    for (const bool zone : { true, false })          // MA2a : sa capture du 1er janvier, 14 h 19 : la boucle repartait avant ou apres la fin de l'audio
+    {
+        sq.setSongLoopRange (zone ? 1 : -1, zone ? 1 : -1);
+        sq.songSeekRow (32);                         // l'audio finit a 5,3 s : 1,3 s plus loin
+        ft::wait (40);
+        fake.clear();
+        w->transport->play();
+        ft::wait (zone ? 4800 : 1700);
+        const auto plays = fake.only ("/fuzzy/proto/clip/play");
+        const auto firstHit = fake.hits().empty() ? 0 : fake.hits()[0].ms;
+        w->transport->stop();
+        const auto gap = [&] (size_t i) { return plays.size() > i ? (double) (plays[i].ms - plays[i - 1].ms) : -1.0; };
+        ft::check (std::abs (gap (1) - 1300) < 12 && plays.size() > 1 && std::abs (plays[1].args[0].toDouble() - (zone ? 2 : 0)) < 1e-6
+                   && std::abs ((double) (firstHit - plays[1].ms)) < 12, QString (zone ? "zone sur la derniere scene : retour a la fin de l'audio (%1 ms, attendu 1300), les notes avec lui" : "sans zone : pareil, au debut du morceau (%1 ms)").arg (gap (1)));
+        if (zone)
+            ft::check (std::abs (gap (2) - 3300) < 12, QString ("et le tour d'apres aussi (%1 ms, attendu 3300)").arg (gap (2)));
+    }
+    sq.setSongLoopRange (1, 1);
     sq.songSeekRow (0);
     w->setSongMode (false);
     w->transport->updateMultiLoop();
     double lf = 0;
     double lt = 0;
+    w->transport->multiLoop (lf, lt);
+    ft::check (lf == 2 && std::abs (lt - 5.3) < 1e-3, "PLAY SONG eteint, avec la zone : pareil");
+    w->setSongMode (true);
+    w->songDock->raise();
+    ft::wait (30);
+    shot ("ma2a-songs.png", w->songDock);
+    ft::check (std::abs (v->zoneEndX (1) - v->xOfSec (5.3)) < 0.01, "la bande de la zone va jusqu'a END");
+    drag (v, { v->xOfSec (5.3) - 8, 30 }, { v->xOfSec (1), 30 });
+    sq.songLoopRange (a, b);
+    ft::check (a == 1 && b == 1 && std::abs (w->songEndSeconds() - 5.3) < 1e-3, QString ("son bord se tire a cote du drapeau, END ne bouge pas (%1 %2)").arg (a).arg (b));
+    drag (v, { v->xOfSec (2), 30 }, { v->xOfSec (0.5), 30 });
+    sq.songLoopRange (a, b);
+    ft::check (a == 0 && b == 1, "le bord gauche aussi");
+    w->multiDock->raise();
+    ft::wait (30);
+    shot ("ma2a-multi.png", w->multiDock);
+    sq.setSongLoopRange (-1, -1);
+    w->setSongMode (false);
+    w->transport->updateMultiLoop();
     w->transport->multiLoop (lf, lt);
     ft::check (lf == 0 && std::abs (lt - 5.3) < 1e-3, "PLAY SONG eteint : la boucle du Multi va jusqu'a END, sans arrondi");
     w->setSongMode (true);
@@ -445,6 +497,19 @@ FT_TEST_MAIN ("ma2_test", {
     ft::wait (50);
     finished();
     ft::check (w->exportRun.phase == 0 && sq.songEnd().kind == End::None && sq.songLoop() && sq.songMode(), "apres : pas de END, Loop et PLAY SONG comme avant");
+    w->moveSongEnd ({ End::Audio, 42.4 });
+    sq.setSongLoopRange (1, 1);
+    w->startExport (true, false, false, 0, 24, false, false, false);
+    ft::wait (40);
+    time.restart();
+    emit w->engine->exportReady (48000);
+    while (w->transport->playing() && time.elapsed() < 8000) ft::wait (5);
+    ft::check (std::abs (time.elapsed() - 3375) < 150, QString ("MA2a : Song loop, zone avec la derniere scene : jusqu'a END (%1 ms)").arg (time.elapsed()));
+    ft::wait (50);
+    finished();
+    ft::check (sq.songEnd().kind == End::Audio, "END est toujours la apres");
+    sq.setSongLoopRange (-1, -1);
+    w->moveSongEnd ({});
     fake.clear();
     w->startExport (false, true, false, 2000, 24, false, true, false, 0, true);
     ft::wait (40);

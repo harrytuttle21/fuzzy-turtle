@@ -400,7 +400,7 @@ void SongView::paintAll (QPainter& p)
         }
         if (la >= 0 && lb + 1 < (int) rows.size())
         {
-            const double x0 = std::max<double> (labelW, xOfRow (rows[(size_t) la])), x1 = xOfRow (rows[(size_t) lb + 1]);
+            const double x0 = std::max<double> (labelW, xOfRow (rows[(size_t) la])), x1 = zoneEndX (lb);   // MA2a
             p.fillRect (QRectF (x0, kTop + 2, x1 - x0, kRulerH - kTop - 4), QColor (245, 201, 160, sequencer.songLoop() ? 150 : 70));
             p.fillRect (QRectF (x0, kRulerH, x1 - x0, height() - kRulerH), QColor (245, 201, 160, 18));
         }
@@ -632,6 +632,16 @@ void SongView::paintAll (QPainter& p)
 
 // ------------------------------------------------------------ MA2 : END, et la boucle de l'audio seul
 
+bool SongView::zoneToEnd (int lb) const { return ! columns && lb + 1 == (int) sequencer.song().size() && sequencer.songTail() > 0; }
+
+double SongView::zoneEndX (int lb) const
+{
+    if (zoneToEnd (lb) && songEnd)
+        return xOfSec (drag == Drag::End ? endNow : songEnd());
+    const auto rows = startRows();
+    return xOfRow (rows[(size_t) std::clamp (lb + 1, 0, (int) rows.size() - 1)]);
+}
+
 QRectF SongView::endFlagRect() const
 {
     const double at = ! columns && songEnd ? songEnd() : -1;
@@ -703,7 +713,7 @@ void SongView::mousePressEvent (QMouseEvent* e)
         {
             if (std::abs (pressPos.x() - xOfRow (rows[(size_t) la])) <= 6)
                 edge = Edge::Left;
-            else if (std::abs (pressPos.x() - xOfRow (rows[(size_t) lb + 1])) <= 6)
+            else if (std::abs (pressPos.x() - zoneEndX (lb)) <= (zoneToEnd (lb) ? 12 : 6))   // (a cote du drapeau END)
                 edge = Edge::Right;
         }
         if (edge != Edge::None)

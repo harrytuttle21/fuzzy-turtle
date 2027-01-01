@@ -96,8 +96,9 @@ void Transport::updateMultiLoop()
             {
                 a = 0;
                 b = (int) song.size() - 1;
-                tail = sequencer.songTail();             // MA2 : jusqu'a END
             }
+            if (b + 1 == (int) song.size())              // MA2a : jusqu'a END, que la zone soit choisie ou non
+                tail = sequencer.songTail();
             int rows = 0, ra = 0, rb = 0;
             for (int i = 0; i < (int) song.size(); ++i)
             {
@@ -292,7 +293,9 @@ void Transport::run()
         const double rowSec = rowSeconds();
         currentRow = r;
         currentRowStartNs = std::chrono::duration_cast<std::chrono::nanoseconds> (at.time_since_epoch()).count();
-        std::vector<seq::Hit> hits = sequencer.hitsForRow (r, rowSec * 1000.0);   // Song 3 : avant le metronome (un bloc commence ici)
+        std::vector<seq::Hit> hits = sequencer.hitsForRow (r, rowSec * 1000.0);
+        const double part = sequencer.rowPart();     // MA2a : 1, sauf la derniere ligne avant un retour a END
+        // Song 3 : avant le metronome (un bloc commence ici)
         const double until = audioUntil;
         if (until >= 0)                              // EX1 : les pistes audio seules
             hits.clear();
@@ -397,6 +400,6 @@ void Transport::run()
             QMetaObject::invokeMethod (this, [this, beatNow] { emit beat (beatNow); }, Qt::QueuedConnection);
         QMetaObject::invokeMethod (this, [this, r] { emit row (r); }, Qt::QueuedConnection);
         rowIndex = r + 1;
-        at += std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> (rowSec));
+        at += std::chrono::duration_cast<Clock::duration> (std::chrono::duration<double> (rowSec * part));
     }
 }

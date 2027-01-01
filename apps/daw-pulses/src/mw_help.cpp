@@ -290,7 +290,7 @@ QString MainWindow::howToText() const
         "<li>The export of the <b>Song</b> stops at the end of the Song. If an audio track goes on longer, the window says so: choose <b>Song, to the end of the audio</b> to keep it all.</li></ul>"
 
         "<h3>End the song with the audio, loop one sound</h3>"
-        "<ul><li><b>END</b>: in Songs or Multi Audio, right-click the ruler, <b>END at the End of the Audio</b>. After the last scene, the patterns stop and the audio goes on to END. Then Stop, or back to the start with Loop (on the next 1/16). "
+        "<ul><li><b>END</b>: in Songs or Multi Audio, right-click the ruler, <b>END at the End of the Audio</b>. After the last scene, the patterns stop and the audio goes on to END. Then Stop, or back to the start with Loop, exactly at END. A loop zone that holds the last scene goes on to END too. "
         "END follows the audio; drag its flag to put it somewhere else (<b>Cmd</b>: free). Without END, the song stops with its last scene. Each song version has its own END.</li>"
         "<li><b>Loop This Block</b>: turn <b>PLAY SONG</b> off, right-click a sound. The audio goes round on the exact length of this sound, in light blue on the ruler. The Loop button turns it on and off. "
         "<b>Loop All the Audio</b>: right-click the ruler. The patterns that play keep their own length.</li>"

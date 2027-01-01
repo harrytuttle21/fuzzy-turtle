@@ -54,6 +54,7 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
     std::vector<Hit> out;
     std::lock_guard<std::mutex> g (lock);
     playedSongRow = -1;                              // V6h
+    playedPart = 1;                                  // MA2a
     // Toutes les notes de la case (accord compris)
     // early : la case est celle de la ligne suivante : seulement ses notes en avance ; sinon celles a l'heure ou en retard
     // (E2 : chaque note a sa force ; E2c : et son decalage, donc un accord peut etre a cheval sur les deux)
@@ -103,9 +104,12 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
                         anchorRow = std::max (0, row - tailRow - (scenesEnd - rowsBefore (songPos - 1)));
                     }
                     playedSongRow = scenesEnd + tailRow++;
+                    if (loopOn && tailRow == tailLocked())   // MA2a : le retour tombe juste a END, pas au 1/16 suivant
+                        playedPart = std::clamp (songEndAt.row - playedSongRow, 0.0, 1.0);
                     return out;
                 }
                 tailRow = 0;
+                const bool toZone = loopOn && loopA >= 0 && loopB + 1 == (int) entries.size();   // MA2a
                 if (! loopOn)
                 {
                     songEnded = true;                // fin : l'horloge s'arrete
@@ -113,7 +117,7 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
                     songRows = 0;
                     return out;
                 }
-                songPos = 0;
+                songPos = toZone ? loopA : 0;
             }
             tailRow = 0;
             startEntry (row);
@@ -189,7 +193,8 @@ std::vector<Hit> Sequencer::hitsForRow (int row, double rowMs)
     {
         ++songPos;
         songRows = 0;
-        if (loopOn && loopA >= 0 && loopB < (int) entries.size() && songPos > loopB)
+        if (loopOn && loopA >= 0 && loopB < (int) entries.size() && songPos > loopB
+            && (songPos < (int) entries.size() || tailLocked() == 0))   // MA2a : la zone contient la derniere scene : d'abord jusqu'a END
             songPos = loopA;                         // Loop sur la zone choisie
     }
     return out;
@@ -434,6 +439,12 @@ void Sequencer::setAudioEnd (double row, bool sure)
         songEndAt.row = to (songEndAt.row);
         fixCursorLocked();
     }
+}
+
+double Sequencer::rowPart() const
+{
+    std::lock_guard<std::mutex> g (lock);
+    return playedPart;
 }
 
 int Sequencer::songTail() const
