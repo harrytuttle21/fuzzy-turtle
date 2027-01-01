@@ -45,7 +45,7 @@ int TrackerView::visibleTracks() const { return single ? 1 : std::max (1, (width
 int TrackerView::firstRow() const
 {
     // Comme les trackers : la ligne active reste au milieu de la vue
-    const int length = sequencer.pattern (state.group).length;
+    const int length = sequencer.patternLength (state.group);
     const int active = playing && follow ? playRow % std::max (1, length) : cursor.selectedRow();   // chaque tour
     const int vis = visibleRows();
     if (length <= vis)
@@ -55,7 +55,7 @@ int TrackerView::firstRow() const
 
 void TrackerView::moveCursor (int rows, int fields)
 {
-    const int length = sequencer.pattern (state.group).length;
+    const int length = sequencer.patternLength (state.group);
     int track = single ? soundTrack() : cursor.selectedTrack(), row = cursor.selectedRow();
     if (fields)
     {
@@ -86,15 +86,36 @@ bool TrackerView::hit (const QPointF& p, int& row, int& track, int& f) const
         return true;
     }
     row = firstRow() + int ((p.y() - headerH()) / rowH());
-    return row < sequencer.pattern (state.group).length;
+    return row < sequencer.patternLength (state.group);
 }
+
+TrackerView::Look TrackerView::look() const
+{
+    Look l;
+    l.group = state.group;
+    l.sound = state.sound;
+    l.row = cursor.selectedRow();
+    l.track = cursor.selectedTrack();
+    l.color = groupColor (l.group);
+    for (int t = 0; t < seq::kTracks; ++t)
+        l.tags[(size_t) t] = state.soundTag (l.group, t + 1);
+    l.chosen = cursor.selection();
+    return l;
+}
+
+bool TrackerView::stale() const { return ! shown || look() != drawn || ! sequencer.samePattern (drawn.group, *shown); }
 
 void TrackerView::paintEvent (QPaintEvent*)
 {
+    ++paints;
+    drawn = look();
+    if (! shown)
+        shown = std::make_unique<seq::Pattern>();
+    sequencer.copyPattern (drawn.group, *shown);
+    const seq::Pattern& pat = *shown;
     QPainter g (this);
     g.fillRect (rect(), QColor (14, 14, 18));
     g.setFont (mono());
-    const seq::Pattern pat = sequencer.pattern (state.group);
     const QColor color = groupColor (state.group);
     const int cw = charW(), rh = rowH(), tw = trackW(), nw = numW(), hh = headerH();
     const int curRow = cursor.selectedRow(), curTrack = single ? soundTrack() : cursor.selectedTrack();
@@ -114,7 +135,7 @@ void TrackerView::paintEvent (QPaintEvent*)
     const int lastTrack = single ? firstTrack + 1 : std::min (seq::kTracks, firstTrack + vt + 1);
 
     QSet<int> chosen;
-    for (const QPoint& c : cursor.selection())
+    for (const QPoint& c : drawn.chosen)
         chosen.insert (c.y() * seq::kTracks + c.x());
 
     // En-tete : numero et nom du son ; Mute en bleu, Solo en jaune, inaudible en gris
@@ -226,7 +247,7 @@ void TrackerView::mousePressEvent (QMouseEvent* e)
     if (e->button() == Qt::LeftButton && e->position().x() < numW() && e->position().y() >= headerH())
     {
         const int r = firstRow() + int ((e->position().y() - headerH()) / rowH());   // numeros de ligne
-        if (r < sequencer.pattern (state.group).length)
+        if (r < sequencer.patternLength (state.group))
             emit cursorAt (r);
         return;
     }

@@ -352,21 +352,18 @@ QString chordLabel (const KeySettings& k)
 KeyboardView::KeyboardView (const session::State& st, const music::KeySettings& k, QWidget* parent)
     : QWidget (parent), state (st), keys (k)
 {
+    setAttribute (Qt::WA_OpaquePaintEvent);          // OPT1 : il remplit tout son cadre : rien a redessiner derriere
     tick.setInterval (40);
     connect (&tick, &QTimer::timeout, this, [this]
     {
         // Allumages du pattern termines : on rafraichit
         const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        bool changed = false;
         for (auto it = flashes.begin(); it != flashes.end();)
             if (it.value() <= now)
-            {
                 it = flashes.erase (it);
-                changed = true;
-            }
             else
                 ++it;
-        if (changed || isVisible())
+        if (isVisible() && look() != drawn)          // OPT1
             update();
     });
     tick.start();
@@ -435,12 +432,13 @@ namespace music {
 bool isBlackKey (int n) { return isBlack (n); }
 }
 
-void KeyboardView::paintEvent (QPaintEvent*)
+KeyboardView::Look KeyboardView::look() const
 {
-    QPainter g (this);
-    g.setRenderHint (QPainter::Antialiasing);
-    const QColor color = session::groupColor (state.group);
-    QList<int> active = activeNotes(), soft, named;
+    Look l;
+    l.color = session::groupColor (state.group);
+    l.active = activeNotes();
+    QList<int>& active = l.active;
+    QList<int>& soft = l.soft;
     const ArpLights arp = arpLights ? arpLights() : ArpLights();
     for (int n : arp.keys)                           // touche MIDI donnee a l'Arp : tenue, mais c'est lui qui joue
         if (! flashes.contains (n))
@@ -451,10 +449,36 @@ void KeyboardView::paintEvent (QPaintEvent*)
     for (int n : arp.held)
         if (! active.contains (n) && ! soft.contains (n))
             soft << n;
-    named = arp.held.isEmpty() ? active : arp.held;  // les notes tenues : le nom ne change pas a chaque pas de l'Arp
+    std::sort (active.begin(), active.end());        // (l'ordre d'un QSet change tout seul)
+    std::sort (soft.begin(), soft.end());
+    l.named = arp.held.isEmpty() ? active : arp.held;   // les notes tenues : le nom ne change pas a chaque pas de l'Arp
+    l.arp = arp.on;
+    l.colorScale = colorScale;
+    l.first = firstNote();
+    l.sound = state.sound;
+    l.root = keys.root;
+    for (int n = 0; n < 12 && keys.scale != 0; ++n)
+        if (music::inScale (n, keys))
+            l.scale |= 1u << n;
+    static const char* roots[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
+    l.keys = QString ("%1 %2   |   %3").arg (roots[keys.root]).arg (music::scaleLabel (keys.scale)).arg (music::chordLabel (keys));
+    l.labels = keyLabels;
+    return l;
+}
+
+void KeyboardView::paintEvent (QPaintEvent*)
+{
+    ++paints;
+    drawn = look();
+    const QColor color = drawn.color;
+    const QList<int>& active = drawn.active;
+    const QList<int>& soft = drawn.soft;
+    const QList<int>& named = drawn.named;
+    QPainter g (this);
+    g.setRenderHint (QPainter::Antialiasing);
     g.fillRect (rect(), QColor (16, 16, 20));
     double nameX = 10;
-    if (arp.on)
+    if (drawn.arp)
     {
         const QRectF badge (10, (kTop - 4) / 2.0 - 10, 40, 20);
         g.setPen (Qt::NoPen);
@@ -481,21 +505,18 @@ void KeyboardView::paintEvent (QPaintEvent*)
     small.setPixelSize (12);
     g.setFont (small);
     g.setPen (QColor (150, 150, 160));
-    static const char* roots[12] { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" };
-    const QString chordText = music::chordLabel (keys);
     // E1 (24/12) : le numero du son a une place fixe (les chiffres n'ont pas tous la meme largeur) : rien ne bouge en le changeant
     const QString before = "   |   SND ";
     int digits = 0;
     for (int d = 0; d < 10; ++d)
         digits = std::max (digits, g.fontMetrics().horizontalAdvance (QString (2, QChar ('0' + d))));
     const double numberX = width() - 10 - digits, beforeX = numberX - g.fontMetrics().horizontalAdvance (before);
-    g.drawText (QRectF (numberX, 0, digits + 4, kTop - 4), Qt::AlignVCenter | Qt::AlignLeft, QString ("%1").arg (state.sound.load(), 2, 10, QChar ('0')));
+    g.drawText (QRectF (numberX, 0, digits + 4, kTop - 4), Qt::AlignVCenter | Qt::AlignLeft, QString ("%1").arg (drawn.sound, 2, 10, QChar ('0')));
     g.drawText (QRectF (beforeX, 0, numberX - beforeX + 4, kTop - 4), Qt::AlignVCenter | Qt::AlignLeft, before);
-    g.drawText (QRectF (width() * 0.35, 0, beforeX - width() * 0.35, kTop - 4), Qt::AlignVCenter | Qt::AlignRight,
-                QString ("%1 %2   |   %3").arg (roots[keys.root]).arg (music::scaleLabel (keys.scale)).arg (chordText));
+    g.drawText (QRectF (width() * 0.35, 0, beforeX - width() * 0.35, kTop - 4), Qt::AlignVCenter | Qt::AlignRight, drawn.keys);
 
     // Touches : blanches puis noires ; gamme teintee, tonique marquee, notes jouees allumees
-    const int first = firstNote(), last = first + 12 * kOctaves;
+    const int first = drawn.first, last = first + 12 * kOctaves;
     for (const bool black : { false, true })
         for (int n = first; n <= last; ++n)
         {
@@ -503,7 +524,7 @@ void KeyboardView::paintEvent (QPaintEvent*)
                 continue;
             const QRectF r = keyRect (n).adjusted (1, 0, -1, -1);
             QColor fill = black ? QColor (34, 34, 40) : QColor (232, 232, 236);
-            const bool scaleNote = keys.scale != 0 && music::inScale (n, keys);
+            const bool scaleNote = (drawn.scale >> (n % 12)) & 1u;
             if (scaleNote && colorScale)
                 fill = black ? color.darker (220) : color.lighter (185);   // dans la gamme (Color)
             if (active.contains (n))

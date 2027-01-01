@@ -990,6 +990,7 @@ private:
     struct ExportRun
     {
         int phase = 0;                               // 0 rien, 1 attend le moteur, 2 lecture, 3 queue, 4 fermeture
+        int id = 0;                                  // OPT1 : numero de cet export
         bool cancelled = false;
         QString folder;
         double songSeconds = 0;                      // duree du morceau exporte (sans la queue)
@@ -1004,6 +1005,7 @@ private:
         class QProgressDialog* dialog = nullptr;
         QTimer* ticker = nullptr;
     } exportRun;
+    int exportCount = 0;
     void exportAudio();                              // la fenetre de reglages, puis le depart
     void startExport (bool loopOnly, bool groups, bool tracks, int tailMs, int bits, bool buses = false, bool audioOnly = false, bool normalize = false,
                       double toEnd = 0, bool audioTurn = false);   // BUS2 : un fichier par bus ; EX1 : les pistes audio seules ; NOR1 ; MA2 : la song jusqu'a cette heure (s), un tour de la boucle audio

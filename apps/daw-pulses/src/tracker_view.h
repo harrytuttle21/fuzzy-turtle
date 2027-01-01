@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <QWidget>
 #include <functional>
+#include <memory>
 
 class PatternView;
 
@@ -32,6 +33,9 @@ public:
     void setTrackNames (const QStringList& n, const QStringList& t = {}) { names = n; tips = t; update(); }
     void setSingleTrack (bool on) { single = on; update(); }   // la piste du son choisi seule (Piano Roll)
     bool singleTrack() const { return single; }
+
+    bool stale() const;                              // OPT1 : ce qui est a l'ecran n'est plus juste (enregistrement, Maschine, autre vue...)
+    int paints = 0;                                  // (tests)
 
     static QString noteText (int note);               // « C-4 », « C#4 »
     QSize minimumSizeHint() const override { return { 300, 150 }; }
@@ -81,6 +85,18 @@ private:
     QStringList names, tips;                         // TP1 : tips = le nom entier, en info-bulle
     bool single = false;
     int soundTrack() const { return std::clamp (state.sound - 1, 0, seq::kTracks - 1); }                                // noms des 16 sons (en-tete)
+    // OPT1 : ce que le dessin lit ailleurs que dans cette vue (le reste passe par update())
+    struct Look
+    {
+        int group = -1, sound = 0, row = 0, track = 0;
+        QColor color;
+        std::array<char, seq::kTracks> tags {};      // Mute, Solo
+        QList<QPoint> chosen;
+        bool operator== (const Look&) const = default;
+    };
+    Look look() const;
+    Look drawn;
+    std::unique_ptr<seq::Pattern> shown;             // le pattern dessine
     // Cadre de selection a la souris
     bool banding = false;
     int bandRow = -1, bandTrack = -1;

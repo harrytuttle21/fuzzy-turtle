@@ -198,7 +198,7 @@ QWidget* MainWindow::buildTracker()
         else if (field == TrackerView::Velocity)
             c.velocity = std::clamp (c.velocity + steps * 4, 1, 127);
         else
-            c.length = std::clamp (c.length + steps, 1, sequencer.pattern (state.group).length);
+            c.length = std::clamp (c.length + steps, 1, sequencer.patternLength (state.group));
         sequencer.setCell (state.group, row, track, c);
         patternView->update();
         tracker->update();
@@ -207,9 +207,13 @@ QWidget* MainWindow::buildTracker()
     auto* timer = new QTimer (tracker);
     connect (timer, &QTimer::timeout, this, [this]
     {
-        for (QWidget* v : { (QWidget*) rollTracker, (QWidget*) stepView, (QWidget*) sceneView })   // Piano Roll, Scenes
-            if (v && ! v->visibleRegion().isEmpty())
-                v->update();
+        // OPT1 (1/01) : seulement si ce qu'elles montrent a change (avant : 15 fois par seconde, meme a l'arret)
+        if (rollTracker && ! rollTracker->visibleRegion().isEmpty() && rollTracker->stale())   // Piano Roll
+            rollTracker->update();
+        if (stepView && ! stepView->visibleRegion().isEmpty() && stepView->stale())
+            stepView->update();
+        if (sceneView && ! sceneView->visibleRegion().isEmpty())
+            sceneView->update();
         if (rollLength && ! rollLength->hasFocus() && rollLength->value() != sequencer.patternLength (state.group))
         {
             const QSignalBlocker block (rollLength);  // longueur changee ailleurs
@@ -217,7 +221,8 @@ QWidget* MainWindow::buildTracker()
         }
         if (trackerShown())
         {
-            tracker->update();
+            if (tracker->stale())
+                tracker->update();
             if (! trackerLength->hasFocus() && trackerLength->value() != sequencer.patternLength (state.group))
             {
                 const QSignalBlocker block (trackerLength);   // longueur changee ailleurs (Pattern, Maschine)
@@ -293,7 +298,7 @@ bool MainWindow::trackerKey (QKeyEvent* e)
     if (tracker->singleTrack() && patternView->selectedTrack() != state.sound - 1)
         patternView->setCurrentCell (patternView->selectedRow(), state.sound - 1);
     const int key = e->key();
-    const int length = sequencer.pattern (state.group).length;
+    const int length = sequencer.patternLength (state.group);
     auto follow = [this, tracker]                             // la piste du curseur = le son choisi
     {
         typedDigits.clear();

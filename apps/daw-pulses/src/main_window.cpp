@@ -4404,5 +4404,5 @@ void MainWindow::backToPatternCursor()
 {
     // Patterns (pas la Song) : apres Stop, Play repart du curseur du Piano Roll
     if (patternCursor > 0 && ! sequencer.songMode())
-        transport->jumpTo (sequencer.alignRow (state.group, 0, std::min (patternCursor, std::max (0, sequencer.pattern (state.group).length - 1))));
+        transport->jumpTo (sequencer.alignRow (state.group, 0, std::min (patternCursor, std::max (0, sequencer.patternLength (state.group) - 1))));
 }

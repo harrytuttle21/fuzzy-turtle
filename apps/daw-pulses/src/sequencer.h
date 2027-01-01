@@ -347,6 +347,7 @@ public:
     // principale (Arp, pads de la Maschine, lecture), utiliser copyPattern
     Pattern pattern (int group) const;
     void copyPattern (int group, Pattern& to) const;
+    bool samePattern (int group, const Pattern& p) const;   // OPT1 : ce qui se voit (lignes jusqu'a la longueur), sans copier
     void setPattern (int group, const Pattern& p);        // remet un pattern entier (annuler)
     void setCell (int group, int row, int track, const Cell& c);
     void setPatternLength (int group, int length);

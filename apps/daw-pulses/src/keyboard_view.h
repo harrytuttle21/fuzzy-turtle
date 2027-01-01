@@ -77,6 +77,7 @@ public:
     // C1 (22/12) : pour le clavier de l'ecran droit de la Maschine
     const QSet<int>& heldNotes() const { return held; }
     QList<int> flashNotes() const { return flashes.keys(); }
+    int paints = 0;                                  // (tests)
 
 signals:
     void keyPressed (int note);
@@ -92,6 +93,20 @@ private:
     QRectF keyRect (int note) const;
     int noteAt (const QPointF& p) const;
     QList<int> activeNotes() const;
+    // OPT1 (1/01) : tout ce que le dessin montre. Il se redessine quand l'un d'eux change (avant : 25 fois par seconde, tout le temps)
+    struct Look
+    {
+        QColor color;
+        QList<int> active, soft, named;              // jouees ; tenues par l'Arp ; celles dont on ecrit le nom
+        bool arp = false, colorScale = true;
+        int first = 0, sound = 0, root = 0;
+        quint32 scale = 0;                           // les 12 notes de la gamme (0 : Chromatic, rien a marquer)
+        QString keys;                                // « D Minor | Harmonizer 1-3-5 »
+        QMap<int, QString> labels;
+        bool operator== (const Look&) const = default;
+    };
+    Look look() const;
+    Look drawn;
 
     const session::State& state;
     const music::KeySettings& keys;

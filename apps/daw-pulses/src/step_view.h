@@ -3,6 +3,7 @@
 
 #include <QWidget>
 #include <functional>
+#include <memory>
 
 class PatternView;
 
@@ -22,7 +23,9 @@ public:
     bool isLocked() const { return locked; }
     QSize minimumSizeHint() const override { return { 300, 120 }; }
 
-    void setFollow (bool on) { follow = on; }        // K1
+    void setFollow (bool on) { follow = on; update(); }   // K1
+    bool stale() const;                              // OPT1 : comme TrackerView
+    int paints = 0;                                  // (tests)
     std::function<void (const seq::Cell&, bool playing)> chordSeen;   // K1 : comme TrackerView
 
 signals:
@@ -53,6 +56,16 @@ private:
     const seq::Sequencer& sequencer;
     const session::State& state;
     PatternView& cursor;
+    struct Look                                      // OPT1 : ce que le dessin lit ailleurs que dans cette vue
+    {
+        int group = -1, sound = 0, row = 0, track = 0;
+        QColor color;
+        QList<QPoint> chosen;
+        bool operator== (const Look&) const = default;
+    };
+    Look look() const;
+    Look drawn;
+    std::unique_ptr<seq::Pattern> shown;
     int playRow = 0;
     bool follow = true;                              // K1
     // Souris : clic dans le vide = note ; glisser dans le vide = cadre ; glisser une note = deplacer

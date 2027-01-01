@@ -785,6 +785,14 @@ void Sequencer::setPatternLength (int group, int length)
     cur (group).length = std::clamp (length, 1, kMaxRows);
 }
 
+bool Sequencer::samePattern (int group, const Pattern& p) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    const Pattern& now = cur (group);
+    return now.length == p.length && now.meter == p.meter
+           && std::equal (now.rows.begin(), now.rows.begin() + std::clamp (now.length, 0, kMaxRows), p.rows.begin());
+}
+
 int Sequencer::patternLength (int group) const
 {
     std::lock_guard<std::mutex> g (lock);

@@ -24,7 +24,7 @@ int StepView::track() const { return std::clamp (state.sound - 1, 0, seq::kTrack
 
 QRectF StepView::cellRect (int row) const
 {
-    const int length = std::max (1, sequencer.pattern (state.group).length);
+    const int length = std::max (1, sequencer.patternLength (state.group));
     const int lines = (length + kPerLine - 1) / kPerLine;
     const double numW = 34;
     const double w = (width() - numW - 4) / kPerLine;
@@ -34,19 +34,31 @@ QRectF StepView::cellRect (int row) const
 
 int StepView::rowAt (const QPointF& p) const
 {
-    const int length = sequencer.pattern (state.group).length;
+    const int length = sequencer.patternLength (state.group);
     for (int r = 0; r < length; ++r)
         if (cellRect (r).adjusted (-1, -1, 2, 2).contains (p))
             return r;
     return -1;
 }
 
+StepView::Look StepView::look() const
+{
+    return { state.group, state.sound, cursor.selectedRow(), cursor.selectedTrack(), groupColor (state.group), cursor.selection() };
+}
+
+bool StepView::stale() const { return ! shown || look() != drawn || ! sequencer.samePattern (drawn.group, *shown); }
+
 void StepView::paintEvent (QPaintEvent*)
 {
+    ++paints;
+    drawn = look();
+    if (! shown)
+        shown = std::make_unique<seq::Pattern>();
+    sequencer.copyPattern (drawn.group, *shown);
+    const seq::Pattern& pat = *shown;
     QPainter g (this);
     g.setRenderHint (QPainter::Antialiasing);
     g.fillRect (rect(), QColor (14, 14, 18));
-    const seq::Pattern pat = sequencer.pattern (state.group);
     const QColor color = groupColor (state.group);
     const int t = track();
     QSet<int> chosen;

@@ -390,6 +390,7 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
     exportLate = engine->diskState().lateMs;         // D1
     exportRun = ExportRun {};
     exportRun.phase = 1;
+    exportRun.id = ++exportCount;                    // (ses attentes ne touchent pas au suivant)
     exportRun.folder = folder;
     exportRun.tailMs = tailMs;
     exportRun.bits = bits;
@@ -465,9 +466,9 @@ void MainWindow::startExport (bool loopOnly, bool groups, bool tracks, int tailM
     statusBar()->showMessage (tr ("Export: starting..."));
     engine->exportStart (bits, paths, normalize, audioTurn);
     // Le moteur ne repond pas : on abandonne proprement
-    QTimer::singleShot (4000, this, [this]
+    QTimer::singleShot (4000, this, [this, id = exportRun.id]
     {
-        if (exportRun.phase == 1 && ! exportRun.cancelled)
+        if (exportRun.id == id && exportRun.phase == 1 && ! exportRun.cancelled)
         {
             engine->exportCancel();
             finishExport (false, 0, 0, 0, { "error: the audio engine did not answer" });
@@ -500,9 +501,9 @@ void MainWindow::connectExport()
             return;
         }
         exportRun.phase = 3;                         // fin du morceau : la queue sonne encore
-        QTimer::singleShot (exportRun.tailMs, this, [this]
+        QTimer::singleShot (exportRun.tailMs, this, [this, id = exportRun.id]
         {
-            if (exportRun.phase != 3)
+            if (exportRun.id != id || exportRun.phase != 3)
                 return;
             exportRun.phase = 4;
             exportRun.news = std::chrono::steady_clock::now();
@@ -549,9 +550,9 @@ void MainWindow::cancelExport()
     statusBar()->showMessage (tr ("Export cancelled"), 3000);
     const int was = exportRun.phase;
     exportRun.phase = 4;
-    QTimer::singleShot (was == 1 ? 1500 : 6000, this, [this]   // le moteur confirme (ou pas)
+    QTimer::singleShot (was == 1 ? 1500 : 6000, this, [this, id = exportRun.id]   // le moteur confirme (ou pas)
     {
-        if (exportRun.phase == 4 && exportRun.cancelled)
+        if (exportRun.id == id && exportRun.phase == 4 && exportRun.cancelled)
             finishExport (false, 0, 0, 0, {});
     });
 }
