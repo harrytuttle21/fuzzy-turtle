@@ -1265,6 +1265,9 @@ private:
     void setlistAddDialog();
     void setlistCheck();
     void setlistRowButton (int i, int button);
+    // NOM1 (31/12, mw_rename.cpp) : un titre change de nom : son dossier, les setlists, les recents, et les projets qui utilisent ses fichiers
+    void renameTitleDialog (const QString& folder);
+    bool renameTitle (const QString& folder, const QString& wanted);
     static bool pluginAbsent (const plugins::Info& p, const QList<plugins::Info>& known);   // pas sur cet ordinateur
     class LiveNotes* liveKeysFor = nullptr;          // SL1 : Live Notes, ou les notes de la vue Setlist
     bool liveKeys = false;                           // vue ouverte, ou dernier clic dans cette vue : les fleches font defiler

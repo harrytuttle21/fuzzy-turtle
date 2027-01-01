@@ -88,6 +88,7 @@ FT_TEST_MAIN ("n3_test", {
     w->state.notes.chords[2] = "A A# C# D oud";
 
     ft::section ("A- / A+, comme dans l'onglet Notes");
+    ft::wait (400);                                  // le champ long est parti de la vue
     {
         const auto px = [v] (double p) { return v->sized (p, true).pixelSize(); };
         const int text = px (v->bodyPx), part = px (v->partsPx), amber = v->amber.height();

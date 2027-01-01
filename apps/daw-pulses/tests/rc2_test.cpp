@@ -181,9 +181,9 @@ FT_TEST_MAIN ("rc2_test", {
     a->project.reset();
     ft::check (a->saveAsStart() == d.path() + "/UNTITLED", "projet neuf : UNTITLED");
     QDir().mkpath (d.path() + "/UNTITLED.fuzzy");
-    ft::check (a->saveAsStart() == d.path() + "/UNTITLE2", "UNTITLED existe : UNTITLE2");
-    QDir().mkpath (d.path() + "/UNTITLE2.fuzzy");
-    ft::check (a->saveAsStart() == d.path() + "/UNTITLE3", "puis UNTITLE3");
+    ft::check (a->saveAsStart() == d.path() + "/UNTITLED2", "UNTITLED existe : UNTITLED2");
+    QDir().mkpath (d.path() + "/UNTITLED2.fuzzy");
+    ft::check (a->saveAsStart() == d.path() + "/UNTITLED3", "puis UNTITLED3");
     a->project.name = "BEESB2";
     a->project.file = d.path() + "/BEESB2.fuzzy/project.json";
     QDir().mkpath (d.path() + "/BEESB2.fuzzy");

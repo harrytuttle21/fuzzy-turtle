@@ -62,6 +62,11 @@ void MainWindow::buildSetlist()
         setlist.move (from, to);
         setlistChanged();
     };
+    v->list->rename = [this] (int i)                 // NOM1
+    {
+        if (i >= 0 && i < (int) setlist.titles.size())
+            renameTitleDialog (setlist.titles[(size_t) i].folder);
+    };
     v->list->press = [this] (int i, TitleList::Button b) { setlistRowButton (i, b); };
     // (liaisons vers `this` : le destructeur de la fenetre les coupe avant ses membres)
     // Avancement de l'ouverture : chaque plugin attendu repond, ouvert ou non
@@ -157,7 +162,7 @@ void MainWindow::refreshSetlist (const LiveNotes::Now* live)
         {
             TitleList::Row r;
             r.name = t.name;
-            r.tip = QDir::toNativeSeparators (t.folder);
+            r.tip = QDir::toNativeSeparators (t.folder) + "\n" + tr ("Edit: double-click = rename");
             if (! t.found())
             {
                 r.trouble = TitleList::Trouble::NotFound;

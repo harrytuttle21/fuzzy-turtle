@@ -64,6 +64,7 @@ public:
     std::function<void (int)> pick;
     std::function<void (int, Button)> press;
     std::function<void (int from, int to)> moved;
+    std::function<void (int)> rename;                // NOM1 : Edit : double-clic, ou clic droit
     std::vector<Row> rows;
 
 protected:
@@ -72,6 +73,8 @@ protected:
     void mouseMoveEvent (QMouseEvent*) override;
     void mouseReleaseEvent (QMouseEvent*) override;
     void leaveEvent (QEvent*) override;
+    void mouseDoubleClickEvent (QMouseEvent*) override;
+    void contextMenuEvent (QContextMenuEvent*) override;
     bool event (QEvent*) override;
 
 private:

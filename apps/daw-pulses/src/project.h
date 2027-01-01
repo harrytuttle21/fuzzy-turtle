@@ -16,7 +16,7 @@
 class Project
 {
 public:
-    static constexpr int kNameLength = 8;             // noms courts, comme sur la Maschine
+    static constexpr int kNameLength = 24;            // NOM1 (31/12) ; avant : 8, comme les noms saisis sur la Maschine
 
     QString name = "UNTITLED";
     QString file;                                     // .../NOM.fuzzy/project.json (vide = jamais enregistre)
@@ -24,6 +24,10 @@ public:
     void reset();                                     // projet vide
     bool load (const QString& path, QString& error);  // lit le fichier (sans toucher a l'app)
     bool save (const QString& projectsDir, QString& error);   // ecrit NOM.fuzzy/project.json (+ .bak)
+    bool saveIn (const QString& folder, QString& error);      // NOM1 : dans ce dossier, quel que soit son nom
+    // NOM1 : fichiers de `folder` utilises par le projet `path` (chemins complets) ; repoint : les memes, dans `to`
+    static int filesFrom (const QString& path, const QString& folder);
+    static bool repoint (const QString& path, const QString& folder, const QString& to, QString& error);
 
     // Echanges avec l'app
     void toApp (seq::Sequencer& sequencer, session::State& state, int& bpm) const;
@@ -55,7 +59,7 @@ public:
     static QJsonObject pcChordsToJson (const session::State::ChordChoice& c);   // C3 : vide : jamais choisis
     static session::State::ChordChoice pcChordsFromJson (const QJsonObject& o);
     static QStringList roleNamesFromJson (const QJsonValue& v);   // Drums 2c1 : 16 roles, ou rien (roles fixes)
-    static QString cleanName (const QString& name);   // A-Z 0-9 - _, 8 caracteres
+    static QString cleanName (const QString& name);   // A-Z 0-9 - _, kNameLength caracteres ; accents enleves
     // 08/12 : chemin d'un fichier du projet, relatif au dossier du projet (s'il y est rangé) / complet
     static QString relativePath (const QString& path, const QString& folder);
     static QString absolutePath (const QString& path, const QString& folder);

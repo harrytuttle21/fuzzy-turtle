@@ -43,4 +43,8 @@ public:
     static QDateTime stageDate (const QString& folder);   // invalide : rien de garde
     static bool keepStage (const QString& folder, QString& error);   // Keep : ils deviennent le projet (l'ancien : project.bak.json)
     static bool dropStage (const QString& folder);        // Discard
+
+    // NOM1 : un projet a change de dossier : cette liste (vrai : elle le contenait), et tous les fichiers du dossier Setlists
+    bool folderMoved (const QString& from, const QString& to);
+    static void folderMovedEverywhere (const QString& projectsDir, const QString& from, const QString& to);
 };

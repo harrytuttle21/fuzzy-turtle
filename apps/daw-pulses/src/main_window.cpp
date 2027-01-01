@@ -385,6 +385,10 @@ void MainWindow::buildMenus()
     addFile (tr ("Save"), QKeySequence::Save, [this] { saveProject(); });
     addFile (tr ("Save As..."), QKeySequence::SaveAs, [this] { saveProjectAs(); });
     fileMenu->addAction (tr ("Save With Samples..."), this, [this] { saveProjectAs (true); });
+    fileMenu->addAction (tr ("Rename Project..."), this, [this]   // NOM1
+    {
+        project.file.isEmpty() ? void (saveProjectAs()) : renameTitleDialog (QFileInfo (project.file).absolutePath());
+    });
     fileMenu->addAction (tr ("Find Missing Files..."), this, [this] { offerMissingFiles (true); });   // RC4b
     fileMenu->addSeparator();
     fileMenu->addAction (tr ("Export Group..."), this, [this] { exportGroup(); });   // un groupe entier dans un fichier

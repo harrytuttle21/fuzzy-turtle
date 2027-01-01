@@ -302,6 +302,8 @@ QString MainWindow::howToText() const
         "<ul><li><b>File &gt; Save With Samples...</b> copies every sound file of the project, pads and audio tracks, into its <b>samples</b> folder. "
         "Then copy the whole <b>.fuzzy</b> folder. Your original files are not moved or changed.</li>"
         "<li>The instruments (SFZ, SoundFont) and the plugins are not copied: a window gives their names at the end. Install them on the other computer. The settings of the plugins are in the project.</li>"
+        "<li><b>Rename Project...</b>: a new name for this title, up to 24 characters (A-Z, 0-9, - and _). Its folder, your setlists and Open Recent follow. "
+        "In the Setlist: Edit, then double-click a title.</li>"
         "<li><b>Save As...</b>: if some sound files are inside the folder of the old project, you choose: copy them into the new one, or leave them there (then do not delete the old folder).</li></ul>"
 
         "<h3>A plugin of the project does not open</h3>"

@@ -253,8 +253,7 @@ bool MainWindow::saveProject()
     project.fromApp (sequencer, state, bpmBox->value());
     QString error;
     // Enregistre dans le dossier du projet ouvert (meme s'il n'est pas dans le dossier par defaut)
-    const QString dir = QFileInfo (QFileInfo (project.file).absolutePath()).absolutePath();
-    if (! project.save (dir, error))
+    if (! project.saveIn (QFileInfo (project.file).absolutePath(), error))
     {
         QMessageBox::warning (this, tr ("Save Project"), error);
         return false;
@@ -354,6 +353,8 @@ bool MainWindow::saveProjectAs (bool withSamples)
         tellCopies (copies, failed);
     else
         statusBar()->showMessage (tr ("Saved %1").arg (project.file), 3000);
+    if (base.simplified().size() > Project::kNameLength)   // NOM1 : un nom coupe ne passe plus inapercu
+        QMessageBox::information (this, tr ("Save Project As"), tr ("A title has %1 characters at most. Saved as:\n%2").arg (Project::kNameLength).arg (project.name));
     if (! withSamples && ! failed.isEmpty())
         QMessageBox::warning (this, tr ("Save Project As"), tr ("Not copied, the new project still uses the old folder:") + "\n" + failed.join ("\n"));
     return true;

@@ -868,6 +868,9 @@ bool Project::load (const QString& path, QString& error)
     // Nom : celui du fichier, sinon celui du dossier NOM.fuzzy
     const QString folder = QFileInfo (QFileInfo (path).absolutePath()).completeBaseName();
     name = cleanName (data["name"].toString (folder));
+    // NOM1 : dossier renomme (ici, ou dans le Finder) : c'est lui qui compte. Avant, le projet s'enregistrait a cote, sous l'ancien nom
+    if (QFileInfo (projectFolder).suffix().compare ("fuzzy", Qt::CaseInsensitive) == 0)
+        name = cleanName (folder);
     file = QFileInfo (path).absoluteFilePath();
     return true;
 }
@@ -1331,9 +1334,51 @@ Project::Summary Project::summary (const QString& path)
     return s;
 }
 
+namespace
+{
+QJsonObject readObject (const QString& path)
+{
+    QFile f (path);
+    return f.open (QIODevice::ReadOnly) ? QJsonDocument::fromJson (f.readAll()).object() : QJsonObject();
+}
+}
+
+int Project::filesFrom (const QString& path, const QString& folder)
+{
+    // D'abord une recherche rapide : la plupart des projets n'ont aucun fichier d'un autre
+    QFile f (path);
+    if (! f.open (QIODevice::ReadOnly) || ! f.readAll().contains ((QFileInfo (folder).fileName() + "/").toUtf8()))
+        return 0;
+    int n = 0;
+    const QString start = QDir::cleanPath (folder) + "/";
+    mapPaths (readObject (path), [&] (const QString& p) { n += QDir::cleanPath (p).startsWith (start, Qt::CaseInsensitive); return p; });
+    return n;
+}
+
+bool Project::repoint (const QString& path, const QString& folder, const QString& to, QString& error)
+{
+    const QString start = QDir::cleanPath (folder) + "/";
+    const QJsonObject now = mapPaths (readObject (path), [&] (const QString& p)
+    {
+        const QString clean = QDir::cleanPath (p);
+        return clean.startsWith (start, Qt::CaseInsensitive) ? QDir::cleanPath (to) + "/" + clean.mid (start.size()) : p;
+    }).toObject();
+    QSaveFile out (path);
+    if (now.isEmpty() || ! out.open (QIODevice::WriteOnly) || out.write (QJsonDocument (now).toJson (QJsonDocument::Indented)) < 0 || ! out.commit())
+    {
+        error = QCoreApplication::translate ("Project", "Cannot write %1").arg (path);
+        return false;
+    }
+    return true;
+}
+
 bool Project::save (const QString& projectsDir, QString& error)
 {
-    const QString folder = folderFor (projectsDir, name);
+    return saveIn (folderFor (projectsDir, name), error);
+}
+
+bool Project::saveIn (const QString& folder, QString& error)
+{
     if (! QDir().mkpath (folder))
     {
         error = QCoreApplication::translate ("Project", "Cannot create folder %1").arg (folder);
@@ -1411,8 +1456,10 @@ QStringList Project::roleNamesFromJson (const QJsonValue& v)
 QString Project::cleanName (const QString& raw)
 {
     QString out;
-    for (const QChar c : raw.trimmed().toUpper())
+    for (const QChar c : raw.trimmed().toUpper().normalized (QString::NormalizationForm_D))
     {
+        if (c.category() == QChar::Mark_NonSpacing)     // NOM1 : « É » donne E (avant : _)
+            continue;
         if (out.size() >= kNameLength)
             break;
         out += (c.isLetterOrNumber() && c.unicode() < 128) || c == '-' || c == '_' ? c : QChar ('_');

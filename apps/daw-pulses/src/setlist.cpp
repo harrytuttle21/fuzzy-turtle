@@ -205,3 +205,53 @@ bool Setlist::dropStage (const QString& folder)
     const QString stage = stageDir (folder);
     return folder.endsWith (".fuzzy", Qt::CaseInsensitive) && QFileInfo::exists (stage) && QDir (stage).removeRecursively();
 }
+
+// ------------------------------------------------------------------------------ un projet change de nom (NOM1)
+
+namespace
+{
+bool samePlace (const QString& a, const QString& b) { return QDir::cleanPath (a).compare (QDir::cleanPath (b), Qt::CaseInsensitive) == 0; }
+}
+
+bool Setlist::folderMoved (const QString& from, const QString& to)
+{
+    bool any = false;
+    for (Title& t : titles)
+        if (samePlace (t.folder, from))
+        {
+            t.folder = QDir::cleanPath (to);
+            t.name = QFileInfo (to).completeBaseName();
+            any = true;
+        }
+    return any;
+}
+
+void Setlist::folderMovedEverywhere (const QString& projectsDir, const QString& from, const QString& to)
+{
+    for (const QString& n : names (projectsDir))
+    {
+        QFile f (fileFor (projectsDir, n));
+        if (! f.open (QIODevice::ReadOnly))
+            continue;
+        QJsonObject o = QJsonDocument::fromJson (f.readAll()).object();
+        f.close();
+        QJsonArray list = o["titles"].toArray();
+        bool any = false;
+        for (int i = 0; i < list.size(); ++i)        // les autres titres restent ecrits comme ils etaient
+        {
+            QJsonObject t = list[i].toObject();
+            if (! samePlace (QDir (projectsDir).filePath (t["path"].toString()), from))
+                continue;
+            t["path"] = inside (to, projectsDir) ? QDir (projectsDir).relativeFilePath (to) : to;
+            t["name"] = QFileInfo (to).completeBaseName();
+            list[i] = t;
+            any = true;
+        }
+        if (! any)
+            continue;
+        o["titles"] = list;
+        QSaveFile out (f.fileName());
+        if (out.open (QIODevice::WriteOnly) && out.write (QJsonDocument (o).toJson()) >= 0)
+            out.commit();
+    }
+}

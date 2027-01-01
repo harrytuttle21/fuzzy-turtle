@@ -2,7 +2,9 @@
 #include "setlist_view.h"
 #include "live_notes.h"
 
+#include <QContextMenuEvent>
 #include <QHelpEvent>
+#include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -247,6 +249,8 @@ void TitleList::paintEvent (QPaintEvent* e)
         p.setPen (ink);
         p.setFont (withPx (font(), px, true));
         const double room = right - shown - 10 - x;
+        if (const double wide = p.fontMetrics().horizontalAdvance (row.name) + 2.0; wide > room)   // NOM1 : nom long : plus petit, puis coupe
+            p.setFont (withPx (font(), px * std::max (0.68, 0.97 * room / wide), true));
         p.drawText (QRectF (x, r.top(), room, r.height()), Qt::AlignVCenter | Qt::AlignLeft, p.fontMetrics().elidedText (row.name, Qt::ElideRight, (int) room));
         p.setOpacity (1);
     }
@@ -306,6 +310,30 @@ void TitleList::mouseReleaseEvent (QMouseEvent* e)
     }
     else if (! editing && rowAt (e->position().y()) == row && pick)
         pick (row);
+}
+
+void TitleList::mouseDoubleClickEvent (QMouseEvent* e)
+{
+    const int row = rowAt (e->position().y());
+    for (const Button b : { Keep, Discard, Fix, Remove })
+        if (buttonRect (row, b).contains (e->position()))
+        {
+            mousePressEvent (e);                     // deux clics rapides sur un bouton : le bouton
+            return;
+        }
+    pressed = -1;
+    if (editing && row >= 0 && rename)
+        QTimer::singleShot (0, this, [this, row] { if (rename) rename (row); });   // apres le clic : la fenetre bloque
+}
+
+void TitleList::contextMenuEvent (QContextMenuEvent* e)
+{
+    const int row = rowAt (e->pos().y());
+    if (! editing || row < 0 || ! rename)
+        return;
+    QMenu menu (this);
+    menu.addAction (tr ("Rename..."), this, [this, row] { rename (row); });
+    menu.exec (e->globalPos());
 }
 
 void TitleList::leaveEvent (QEvent*)
@@ -657,7 +685,7 @@ void SetlistView::paintEvent (QPaintEvent*)
         const QString shown = now.title;
         const double w = QFontMetricsF (withPx (font(), px, true)).horizontalAdvance (shown);
         if (w > r.width())
-            px = std::max (18.0, px * r.width() / w);
+            px = std::max (14.0, 0.97 * px * r.width() / w);
         return text (r, shown, withPx (font(), px, true), kInk);
     };
     const bool withNotes = notesShown();
