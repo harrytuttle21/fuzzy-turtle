@@ -26,6 +26,10 @@ QString fileInUse();
 bool known();                                         // une recherche a deja ete faite pour cette liste
 QList<Info> all();                                    // les effets trouves (2a : pas les instruments)
 QList<Info> usable();                                 // formats coches, sans ceux qu'on a decoches
+// AE6b, 2a. Le fichier d'un plugin n'est pas ou le projet le dit : le meme, range ailleurs (rend sa description ; sinon, celle donnee)
+QString locate (const QString& xml, const QString& maker);
+// Le meme plugin dans l'autre format (VST3, AU) ; un nom vide : aucun
+Info twin (const QString& name, const QString& maker, const QString& format);
 QStringList crashed();                                // ceux qui ont plante pendant la recherche
 bool forgetCrash (const QString& id);                 // « Try Again » : seulement dans notre liste
 

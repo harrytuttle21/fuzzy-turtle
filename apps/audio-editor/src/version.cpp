@@ -1,8 +1,8 @@
 // Fuzzy Quick Audio Editor — le numero de version : a changer a chaque livraison (CMakeLists.txt le lit ici). Licence : GPLv3.
 #include "version.h"
 
-static const char kVersion[] = "0.14.0";
-static const char kName[] = "AE7b";
+static const char kVersion[] = "0.15.0";
+static const char kName[] = "AE6b";
 static const char kDate[] = "2 January 2027";
 
 QString editorVersion() { return QString (kVersion); }

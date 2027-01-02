@@ -111,6 +111,7 @@ struct FakeFormat : juce::AudioPluginFormat
     void createPluginInstance (const juce::PluginDescription& d, double, int, PluginCreationCallback done) override
     {
         if (d.name == "Slow") juce::Thread::sleep (600);
+        if (juce::File::isAbsolutePath (d.fileOrIdentifier) && ! juce::File (d.fileOrIdentifier).exists()) { done (nullptr, "no such file"); return; }
         if (d.name == "Locked") { done (nullptr, "no licence"); return; }
         done (std::make_unique<Fake> (d.name), {});
     }

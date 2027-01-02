@@ -58,7 +58,8 @@ public:
     void addPlugin (const plugins::Info&);
     void pluginSettings();
     void pluginTick();
-    void freshen();                                   // leurs reglages du moment, dans le montage
+    void freshen();                                   // leurs reglages du moment, dans le montage ; une etape d'Undo si on y a touche (AE6b)
+    void useTwin (int effect);                        // l'autre format
     void withPlugins (std::function<void()> then);    // avant un export : attend ceux qui s'ouvrent, previent pour les absents
     std::function<bool (PluginDialog&)> runPlugins;   // (remplace par les tests)
     void addTrack();
@@ -190,12 +191,17 @@ protected:
 
 private:
     plugins::Search pluginSearch;
-    bool pluginsTurned = false;                       // un reglage a bouge dans un plugin, depuis le dernier enregistrement
+    bool pluginsTurned = false;                       // un reglage a bouge dans un plugin, pas encore dans l'historique
+    QTimer* turnTimer = nullptr;                      // 1a : une seconde sans bouger
+    QElapsedTimer turning;
+    void pluginTurned();
+    void bringBack (size_t to);                       // leurs reglages suivent l'historique
     void pluginRules();
     void addEffect (const QString& label, const std::function<edit::Effect (int id)>&);
     std::string windowTitle_ (int effect) const;
     struct State { edit::Song song; int track = 0, cut = 0;             // cut : change avec les sons, pas avec les volumes
-                   edit::Frames a = 0, b = 0, cursor = 0; QString label; int id = 0; };
+                   edit::Frames a = 0, b = 0, cursor = 0; QString label; int id = 0;
+                   std::set<int> turned; };           // AE6b : les plugins dont cette etape a change les reglages
     void build();
     void wearTheme();
     fuzzy::theme::Choice theme = fuzzy::theme::Choice::dark;

@@ -4,7 +4,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 
 *Ouvrir un son, le couper, l'exporter, en quelques gestes. Le fichier d'origine n'est jamais modifié : le montage est une liste de morceaux, et on annule sans limite.*
 
-**Status / État:** 0.14.0, AE7b (C++ / Qt 6 / JUCE, macOS and Linux).
+**Status / État:** 0.15.0, AE6b (C++ / Qt 6 / JUCE, macOS and Linux).
 
 - Open and export WAV, AIFF, FLAC, MP3, OGG; optional title, artist and album. / *Ouvre et exporte WAV, AIFF, FLAC, MP3, OGG ; titre, artiste et album facultatifs.*
 - Cut, Copy, Paste, Delete, Trim, Split, Duplicate, Silence, Reverse, Fade In, Fade Out, Volume and pan, Normalize (peak or LUFS), mono / stereo.
@@ -23,6 +23,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 - Record while the other tracks play; the take falls in place, and Alignment (measured with a cable) corrects the rest. Drag a sound by its name to move it. / *Enregistrer pendant que les autres pistes jouent ; la prise tombe en place, et Alignment (mesuré avec un câble) corrige le reste. Glisser un son par son nom pour le déplacer.*
 - Fuzzy effects (`F`): four per track and on the Master, heard at once, written only on export; side-chain on the Compressor. / *Effets Fuzzy (`F`) : quatre par piste et sur le Master, entendus tout de suite, écrits seulement à l'export ; side-chain sur le Compressor.*
 - VST3 and AU effects in the same slots: the plugin list of DAW Pulses, or its own search (Play > Plugin Settings); each plugin in its own process, so one that crashes does not close the app. Instruments are not hosted. / *Effets VST3 et AU dans les mêmes cases : la liste de plugins de DAW Pulses, ou sa propre recherche (Play > Plugin Settings) ; chaque plugin dans son processus : s'il plante, l'appli reste ouverte. Pas d'instruments.*
+- Undo also for the settings of a plugin; a plugin in another folder is found again, and its other format (VST3, AU) is offered. / *Undo aussi pour les réglages d'un plugin ; un plugin rangé ailleurs est retrouvé, et son autre format (VST3, AU) est proposé.*
 - Tempo, metronome (`K`) and count-in; the click is never recorded nor exported. / *Tempo, métronome (`K`) et décompte ; le clic n'est ni enregistré ni exporté.*
 - Several tracks at once: Cmd + click or Shift + click their names, then any tool acts on each of them (a fade goes at the end of each one), one Undo; Copy Effects to Selected Tracks. / *Plusieurs pistes à la fois : Cmd + clic ou Shift + clic sur leurs noms, puis chaque outil agit sur chacune (un fondu va à la fin de chacune), un seul Undo ; Copy Effects to Selected Tracks.*
 - Open takes several sounds: one track each. Right-click in the empty part of a track: Open Sound Here. / *Open accepte plusieurs sons : une piste chacun. Clic droit dans le vide d'une piste : Open Sound Here.*

@@ -2,6 +2,7 @@
 #include "fx_panel.h"
 #include "mixer_view.h"
 #include "plugin_dock.h"
+#include "plugin_list.h"
 #include "wave_view.h"
 
 #include <QAction>
@@ -309,7 +310,16 @@ void FxPanel::pluginArea()
                   : away ? tr ("This plugin is not on this computer. The sound goes on without it.\nIts settings stay in the project, and come back with the plugin.")
                          : tr ("This plugin did not open: %1. The sound goes on without it.\nIts settings stay in the project.").arg (QString::fromStdString (dock.error (id))));
         h->addWidget (l, 1);
-        retry = nullptr;
+        retry = other = nullptr;
+        const edit::Plug& plug = *now()->plug;
+        if (const auto twin = how == audio::PluginDock::failed ? plugins::twin (QString::fromStdString (plug.name), QString::fromStdString (plug.maker), QString::fromStdString (plug.format)) : plugins::Info(); ! twin.name.isEmpty())
+        {
+            l->setText (l->text() + "\n" + tr ("Its %1 version is here, but it cannot read these settings: it starts with its own.").arg (twin.short_()));
+            other = new QPushButton (tr ("Use the %1 Version").arg (twin.short_()), box);
+            other->setFocusPolicy (Qt::NoFocus);
+            connect (other, &QPushButton::clicked, this, [this, id] { emit twinWanted (id); });
+            h->addWidget (other);
+        }
         if (bad)
         {
             retry = new QPushButton (how == audio::PluginDock::crashed ? tr ("Restart") : tr ("Try Again"), box);

@@ -104,6 +104,11 @@ EditorWindow::EditorWindow()
     rescueTimer->setSingleShot (true);
     rescueTimer->setInterval (1000);
     connect (rescueTimer, &QTimer::timeout, this, &EditorWindow::saveRescue);
+    turnTimer = new QTimer (this);
+    turnTimer->setSingleShot (true);
+    turnTimer->setInterval (1000);
+    connect (turnTimer, &QTimer::timeout, this, [this] { freshen(); refresh(); });
+    audio::PluginDock::get().locate = [] (const edit::Plug& p) { return plugins::locate (QString::fromStdString (p.xml), QString::fromStdString (p.maker)).toStdString(); };
     connect (&job, &Job::changed, this, &EditorWindow::refresh);
     fillEmpty();
     refresh();
@@ -264,7 +269,7 @@ void EditorWindow::begin (const edit::Song& s, const QString& n, int edits, cons
     active = armed = 0;
     fxOpen = noFx;
     if (! s.mixing) mixerOn = false;
-    history.push_back ({ s, 0, ++nextCut, 0, 0, 0, {}, nextId++ });
+    history.push_back ({ s, 0, ++nextCut, 0, 0, 0, {}, nextId++, {} });
     act.allTracks->setChecked (false);
     picked.clear();
     aimed = false;
@@ -707,7 +712,7 @@ void EditorWindow::commit (const QString& label, edit::Song s, Frames a, Frames 
     before.cursor = wave->cursorAt();
     if (before.song.tracks.size() == s.tracks.size()) before.track = active;
     history.resize (now + 1);
-    history.push_back ({ std::move (s), active, ++nextCut, a, b, cursor, label, nextId++ });
+    history.push_back ({ std::move (s), active, ++nextCut, a, b, cursor, label, nextId++, {} });
     go (now + 1);
 }
 void EditorWindow::commit (const QString& label, edit::Sound one, Frames a, Frames b, Frames cursor)
@@ -741,6 +746,7 @@ void EditorWindow::setMix (const QString& label, const std::function<void (edit:
 }
 void EditorWindow::go (size_t to)
 {
+    bringBack (to);
     const bool same = history[to].cut == history[now].cut, playing = on && ! same;                   // seul le mixage change : rien ne s'arrete
     if (playing) { player.stop(); on = false; }
     now = to;
@@ -957,11 +963,94 @@ void EditorWindow::pluginRules()
 }
 void EditorWindow::freshen()
 {
-    if (hasSound() && audio::PluginDock::get().capture (history[now].song)) pluginsTurned = true;
+    if (! hasSound()) return;
+    turnTimer->stop();
+    turning.invalidate();
+    auto& dock = audio::PluginDock::get();
+    edit::Song s = song();
+    std::map<int, std::shared_ptr<const std::string>> before;
+    edit::eachChain (std::as_const (s), [&] (const std::vector<edit::Effect>& l) { for (const edit::Effect& e : l) if (e.isPlugin()) before[e.id] = e.state; });
+    if (before.empty()) { pluginsTurned = false; return; }
+    const bool any = dock.capture (s);
+    std::set<int> turned;
+    QString who;
+    bool quiet = false;
+    edit::Song& here = history[now].song;
+    edit::eachChain (std::as_const (s), [&] (const std::vector<edit::Effect>& l)
+    {
+        for (const edit::Effect& e : l)
+        {
+            if (! e.isPlugin()) continue;
+            const auto& was = before[e.id];
+            const bool mine = dock.takeTurned (e.id), other = any && e.state != nullptr && (was == nullptr || *was != *e.state);
+            if (! other) continue;
+            if (mine && was != nullptr && ! recording()) { turned.insert (e.id); who = effectName (e); continue; }
+            quiet = true;                             // il n'a rien annonce (un preset, sa page ouverte...) : garde, sans etape
+            edit::eachChain (here, [&] (std::vector<edit::Effect>& x) { for (edit::Effect& y : x) if (y.id == e.id) y.state = e.state; });
+        }
+    });
+    if (quiet) history[now].id = nextId++;            // plus ce qui est enregistre
+    pluginsTurned = false;
+    if (turned.empty()) return;
+    State next = history[now];
+    next.song = std::move (s);
+    next.track = active;
+    next.a = wave->selectionStart();
+    next.b = wave->selectionEnd();
+    next.cursor = wave->cursorAt();
+    next.label = turned.size() > 1 ? tr ("Settings of %1 Plugins").arg (turned.size()) : tr ("Settings of “%1”").arg (who);
+    next.id = nextId++;
+    next.turned = turned;
+    history.resize (now + 1);
+    history.push_back (std::move (next));
+    ++now;
+}
+// Un reglage vient de bouger. Sans fin (un plugin qui annonce sans cesse) : toutes les dix secondes
+void EditorWindow::pluginTurned()
+{
+    if (! turning.isValid()) turning.start();
+    if (turning.elapsed() < 10000) turnTimer->start();
+    rescueTimer->start();
+    if (! pluginsTurned) { pluginsTurned = true; refresh(); }
+}
+// Undo ou Redo d'un reglage : le plugin le recoit, sans se fermer. Pour les autres etapes, il garde ceux qu'il a
+void EditorWindow::bringBack (size_t to)
+{
+    std::set<int> turned;
+    for (size_t k = std::min (now, to) + 1; k <= std::max (now, to); ++k) turned.insert (history[k].turned.begin(), history[k].turned.end());
+    std::map<int, std::shared_ptr<const std::string>> live;
+    edit::eachChain (song(), [&] (const std::vector<edit::Effect>& l) { for (const edit::Effect& e : l) if (e.isPlugin()) live[e.id] = e.state; });
+    auto& dock = audio::PluginDock::get();
+    edit::eachChain (history[to].song, [&] (std::vector<edit::Effect>& l)
+    {
+        for (edit::Effect& e : l)
+        {
+            if (! e.isPlugin()) continue;
+            if (turned.contains (e.id)) dock.setState (e.id, e.state);
+            else if (const auto i = live.find (e.id); i != live.end() && i->second != nullptr) e.state = i->second;
+        }
+    });
+}
+void EditorWindow::useTwin (int effect)
+{
+    if (! hasSound() || recording() || job.running()) return;
+    plugins::Info twin;
+    edit::eachChain (song(), [&] (const std::vector<edit::Effect>& l) { for (const edit::Effect& e : l) if (e.id == effect && e.isPlugin()) twin = plugins::twin (QString::fromStdString (e.plug->name), QString::fromStdString (e.plug->maker), QString::fromStdString (e.plug->format)); });
+    if (twin.name.isEmpty()) return;
+    changeSong (tr ("Use the %1 Version").arg (twin.short_()), [&] (edit::Song& s)
+    {
+        const int id = edit::newEffect (s);
+        edit::eachChain (s, [&] (std::vector<edit::Effect>& l)
+        {
+            for (edit::Effect& e : l)
+                if (e.id == effect) e = { id, edit::kPlugin, {}, e.on, 0, std::make_shared<const edit::Plug> (edit::Plug { twin.name.toStdString(), twin.maker.toStdString(), twin.format.toStdString(), twin.xml.toStdString() }), nullptr };
+        });
+    });
 }
 std::string EditorWindow::windowTitle_ (int effect) const
 {
     for (const edit::Track& t : song().tracks) for (const edit::Effect& e : t.fx) if (e.id == effect) return song().mixing ? t.name : baseName().toStdString();
+    for (size_t b = 0; b < edit::kBuses; ++b) for (const edit::Effect& e : song().buses[b].fx) if (e.id == effect) return edit::busTitle (song().buses[b].name, b);
     return "Master";
 }
 void EditorWindow::addEffect (const QString& label, const std::function<edit::Effect (int)>& make)
@@ -1006,9 +1095,9 @@ void EditorWindow::pluginTick()
     for (const auto& n : Dock::get().tick())
     {
         again |= n.what == Dock::opened || n.what == Dock::moved;
-        shown_ |= n.what != Dock::touched && n.what != Dock::moved;
-        if (n.what == Dock::touched && ! pluginsTurned) { pluginsTurned = true; refresh(); }
-        if (n.what == Dock::touched) rescueTimer->start();
+        shown_ |= n.what != Dock::touched && n.what != Dock::moved && n.what != Dock::settled;
+        if (n.what == Dock::touched) pluginTurned();
+        if (n.what == Dock::settled) for (State& h : history) Dock::get().settle (h.song);
         QString who;
         if (hasSound())
         {

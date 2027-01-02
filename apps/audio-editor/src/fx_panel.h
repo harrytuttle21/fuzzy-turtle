@@ -47,7 +47,7 @@ public:
     std::function<void (QWidget* near)> pick;         // ouvre la liste des effets
     void adding();                                    // le prochain ajoute sera choisi
     std::vector<FxSlot*> slots_;
-    QPushButton *preset = nullptr, *key = nullptr, *bypass = nullptr, *drop = nullptr, *close = nullptr, *window = nullptr, *retry = nullptr;
+    QPushButton *preset = nullptr, *key = nullptr, *bypass = nullptr, *drop = nullptr, *close = nullptr, *window = nullptr, *retry = nullptr, *other = nullptr;
     struct Knob { int param = 0; QWidget* set = nullptr; QLabel* value = nullptr; };           // set : un curseur, ou un bouton a deux etats
     std::vector<Knob> knobs;
     void pickPreset (int);
@@ -56,6 +56,7 @@ public:
 signals:
     void slotChosen();                                // une autre case est choisie (AE7a)
     void windowWanted (int effect);                   // AE6a : la fenetre du plugin
+    void twinWanted (int effect);                     // AE6b : le meme, dans l'autre format
     void retryWanted (int effect);                    // plante (6a), ou pas ouvert
     void pluginTurned();                              // un de ses reglages a bouge ici
     void removed (int slot);

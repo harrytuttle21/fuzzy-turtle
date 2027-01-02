@@ -2058,6 +2058,14 @@ int main (int argc, char** argv)
             Dock::Param p;
             check (dock.params (101) == 10 && dock.param (101, 1, p) && p.name == "Warm" && p.text == "On" && p.steps == 2, "ses reglages se lisent" + how);
             check (dock.capture (s) && s.tracks[0].fx[0].state != nullptr && ! dock.capture (s), "ses reglages vont dans le montage, une fois" + how);
+            const auto full = s.tracks[0].fx[0].state;
+            dock.setParam (101, 0, 0.25f);
+            dock.capture (s);
+            const bool less = far (render (s, 0, 20000).first, dl, 0.5f) < 1e-6f;
+            dock.takeTurned (101);
+            dock.setState (101, full);
+            for (int k = 0; k < 5; ++k) { dock.tick(); QTest::qWait (20); }
+            check (less && dock.state (101) == Dock::ready && dock.param (101, 0, p) && near (p.value, 1, 1e-3) && far (render (s, 0, 20000).first, dl, 2) < 1e-6f && ! dock.takeTurned (101), "des reglages d'avant, sans le fermer ; ce n'est pas un geste" + how);
             s.tracks[0].fx.push_back (plug ("Late", 102));
             dock.follow (s);
             wait();
@@ -2172,6 +2180,58 @@ int main (int argc, char** argv)
             w.act.undo->trigger();
             check (w.song().tracks[0].fx.size() == 1 && dock.state (id) == Dock::ready && dock.param (id, 0, p) && near (p.value, 0.8, 1e-3), "Remove puis Undo : il revient tel quel");
 
+            // AE6b : chaque reglage a son Undo (1a), et le plugin ne se ferme pas
+            const auto gainNow = [&] { Dock::Param q; return dock.param (id, 0, q) ? std::round (q.value * 1000) / 1000 : -1.0; };
+            const auto tip = [&] { return w.act.undo->toolTip(); };
+            auto* turn = [&] { until ([&] { return w.fxPanel->knobs.size() == 8; }); return static_cast<QSlider*> (w.fxPanel->knobs[0].set); }();
+            QTest::qWait (1100);
+            turn->setValue (700);
+            QTest::qWait (300);
+            turn->setValue (650);
+            check (w.unsaved() && ! tip().contains ("Settings of"), "pendant qu'on tourne : pas encore d'etape");
+            check (until ([&] { return tip().contains (QString::fromUtf8 ("Settings of “Gain”")); }, 3000), "une seconde sans bouger : une etape : " + tip());
+            turn->setValue (400);
+            until ([&] { return ! w.act.redo->isEnabled() && tip().contains ("Settings of"); });
+            QTest::qWait (1300);
+            turn->setValue (300);
+            w.act.undo->trigger();
+            check (near (gainNow(), 0.4) && dock.state (id) == Dock::ready, QString ("Undo juste apres le geste : il compte deja (%1)").arg (gainNow()));
+            w.act.undo->trigger();
+            check (near (gainNow(), 0.65), QString ("encore (%1)").arg (gainNow()));
+            w.act.undo->trigger();
+            check (near (gainNow(), 0.8), QString ("et avant (%1)").arg (gainNow()));
+            QTest::qWait (1500);
+            check (w.act.redo->isEnabled(), "Undo n'est pas pris pour un geste");
+            w.act.redo->trigger();
+            w.act.redo->trigger();
+            check (near (gainNow(), 0.4), QString ("Redo (%1)").arg (gainNow()));
+            w.act.undo->trigger();
+            w.act.undo->trigger();
+            check (near (gainNow(), 0.8), "retour");
+            {
+                // Annuler autre chose ne touche pas aux reglages du plugin
+                until ([&] { return w.fxPanel->knobs.size() == 8; });
+                w.fxPanel->bypass->click();
+                static_cast<QSlider*> (w.fxPanel->knobs[0].set)->setValue (500);
+                QTest::qWait (1200);
+                w.act.undo->trigger();
+                check (near (gainNow(), 0.8) && ! w.song().tracks[0].fx[0].on, "Undo : d'abord le reglage");
+                w.act.undo->trigger();
+                check (near (gainNow(), 0.8) && w.song().tracks[0].fx[0].on, "puis Bypass");
+                // Les deux d'un coup : le reglage en attente a son etape, avant l'autre
+                static_cast<QSlider*> (w.fxPanel->knobs[0].set)->setValue (500);
+                w.fxPanel->bypass->click();
+                w.act.undo->trigger();
+                check (near (gainNow(), 0.5) && w.song().tracks[0].fx[0].on && tip().contains ("Settings of"), "un reglage puis Bypass aussitot : deux etapes");
+                w.act.undo->trigger();
+                check (near (gainNow(), 0.8), "dans le bon ordre");
+            }
+            {
+                // Et le son suit
+                edit::Song g = w.song();
+                check (far (render (g, 0, 20000).first, dl, 1.6f) < 1e-3f, "le son est bien celui du reglage retrouve");
+            }
+
             // Dupliquer la piste, copier les effets
             w.act.addTrack->trigger();
             w.chooseTrack (0);
@@ -2262,7 +2322,48 @@ int main (int argc, char** argv)
             QString words;
             for (auto* l : w.fxPanel->findChildren<QLabel*>()) if (l->isVisible()) words += l->text() + " ";
             check (words.contains ("is not on this computer") && w.song().tracks[0].fx[0].state != nullptr, "absent : c'est dit, et ses reglages restent dans le projet");
+
+            // AE6b, 2a : pas de VST3 ici (il a change de nom), mais l'autre format
+            text.replace ("name=\\\"Gone", "name=\\\"Gain");
+            put (folder + "/project.json", QString::fromUtf8 (text));
+            w.openFile (folder);
+            until ([&] { return ! w.job.running() && w.hasSound() && dock.state (w.song().tracks[0].fx[0].id) == Dock::failed; });
+            w.showFx (EditorWindow::trackFx);
+            QTest::qWait (350);
+            w.grab().save (shots + "/plugin_twin.png");
+            const int old = w.song().tracks[0].fx[0].id;
+            check (w.fxPanel->other != nullptr && w.fxPanel->other->text() == "Use the Fake Version" && w.song().tracks[0].fx[0].plug->format == "VST3", "le meme dans l'autre format : un bouton, rien tout seul");
+            if (w.fxPanel->other != nullptr) w.fxPanel->other->click();
+            const int fresh = w.song().tracks[0].fx[0].id;
+            check (fresh != old && w.song().tracks[0].fx[0].plug->format == "Fake" && until ([&] { return dock.state (fresh) == Dock::ready; }), "un clic : il s'ouvre");
+            w.act.undo->trigger();
+            check (w.song().tracks[0].fx[0].id == old && w.song().tracks[0].fx[0].plug->format == "VST3" && w.song().tracks[0].fx[0].state != nullptr, "Undo : l'ancien, avec ses reglages");
             w.close();
+        }
+        {
+            // Le meme format, range ailleurs
+            const QString real = tmp.path() + "/Plug-Ins/Gain.vst3";
+            put (real, "x");
+            const auto at = [] (const QString& n, const QString& file, const QString& uid, const QString& maker) { return QString ("<PLUGIN name=\"%1\" format=\"Fake\" manufacturer=\"%4\" file=\"%2\" uniqueId=\"%3\" isInstrument=\"0\"/>").arg (n, file, uid, maker); };
+            put (dawList, "<KNOWNPLUGINS>" + at ("Gain", tmp.path() + "/gone/Gain.vst3", "7a", "North Audio") + at ("Gain", real, "7a", "North Audio") + at ("Warm", real, "1", "Old Mill") + "</KNOWNPLUGINS>");
+            const QString lost = at ("Gain", "/nowhere/Gain.vst3", "7a", "North Audio");
+            check (plugins::locate (lost, "North Audio").contains (real), "un plugin range ailleurs est retrouve");
+            check (plugins::locate (at ("Warm", "/nowhere/Warm.vst3", "99", "Old Mill"), "Old Mill").contains (real), "une autre version : par son nom et sa marque");
+            const QString other = at ("Warm", "/nowhere/Warm.vst3", "99", "Zed");
+            check (plugins::locate (other, "Zed") == other, "le meme nom d'une autre marque : non");
+            const QString here = at ("Gain", real, "55", "North Audio"), unit = at ("Gain", "AudioUnit:Effects/aufx,gain,nrth", "55", "North Audio");
+            check (plugins::locate (here, "North Audio") == here && plugins::locate (unit, "North Audio") == unit, "s'il est la, ou un AU : rien ne change");
+            put (dawList, "<KNOWNPLUGINS><PLUGIN name=\"FabFilter Pro-Q 3\" format=\"VST3\" manufacturer=\"FabFilter\" file=\"/a\" isInstrument=\"0\"/><PLUGIN name=\"Pro-Q 2\" format=\"AudioUnit\" manufacturer=\"FabFilter\" file=\"/b\" isInstrument=\"0\"/></KNOWNPLUGINS>");
+            check (plugins::twin ("Pro-Q 3", "FabFilter", "AudioUnit").format == "VST3" && plugins::twin ("Pro-Q 3", "FabFilter", "VST3").name.isEmpty() && plugins::twin ("Pro-Q 4", "FabFilter", "AudioUnit").name.isEmpty(), "l'autre format : meme nom, a la marque pres");
+            put (dawList, "<KNOWNPLUGINS>" + at ("Gain", real, "7a", "North Audio") + "</KNOWNPLUGINS>");
+            edit::Song s = dry;
+            s.tracks[0].fx = { { 900, edit::kPlugin, {}, true, 0, std::make_shared<const edit::Plug> (edit::Plug { "Gain", "North Audio", "Fake", lost.toStdString() }), nullptr } };
+            EditorWindow keeper;                      // c'est la fenetre qui dit ou chercher
+            dock.follow (s);
+            wait();
+            check (dock.state (900) == Dock::ready && s.tracks[0].fx[0].plug->xml == lost.toStdString(), "il s'ouvre, et le projet ne change pas");
+            edit::Song none = dry;
+            dock.follow (none);
         }
         for (const char* k : { "plugins/favorites", "plugins/tab", "plugins/source" }) QSettings().remove (k);
         qunsetenv ("FUZZY_PLUGIN_HELPER");

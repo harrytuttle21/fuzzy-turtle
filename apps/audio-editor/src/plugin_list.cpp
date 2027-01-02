@@ -65,6 +65,30 @@ QList<Info> usable()
     list.removeIf ([&] (const Info& i) { return off.contains (i.key()) || formats.contains (i.format); });
     return list;
 }
+static QXmlStreamAttributes wordsOf (const QString& xml) { QXmlStreamReader r (xml); return r.readNextStartElement() ? r.attributes() : QXmlStreamAttributes(); }
+static QString plain (const QString& t) { QString out; for (const QChar c : t.toLower()) if (c.isLetterOrNumber()) out += c; return out; }
+static bool sameMaker (const QString& a, const QString& b) { const QString x = plain (a), y = plain (b); return x.isEmpty() || y.isEmpty() || x.contains (y) || y.contains (x); }
+QString locate (const QString& xml, const QString& maker)
+{
+    const auto a = wordsOf (xml);
+    const QString file = a.value ("file").toString(), name = a.value ("name").toString(), id = a.value ("uniqueId").toString();
+    if (! QDir::isAbsolutePath (file) || QFileInfo::exists (file)) return xml;         // un AU : macOS le retrouve par son nom
+    QString second;
+    for (const Info& i : all())
+    {
+        if (i.format != a.value ("format").toString() || i.name != name || ! QFileInfo::exists (i.file)) continue;
+        if (const QString other = wordsOf (i.xml).value ("uniqueId").toString(); ! id.isEmpty() && other == id) return i.xml;
+        if (second.isEmpty() && sameMaker (i.maker, maker)) second = i.xml;
+    }
+    return second.isEmpty() ? xml : second;
+}
+Info twin (const QString& name, const QString& maker, const QString& format)
+{
+    const auto bare = [] (const QString& n, const QString& m) { const QString x = plain (n), y = plain (m); return ! y.isEmpty() && x.startsWith (y) && x != y ? x.mid (y.size()) : x; };            // « FabFilter Pro-Q 3 », « Pro-Q 3 »
+    for (const Info& i : usable())
+        if (i.format != format && sameMaker (i.maker, maker) && bare (i.name, i.maker.isEmpty() ? maker : i.maker) == bare (name, maker.isEmpty() ? i.maker : maker)) return i;
+    return {};
+}
 QStringList crashed() { QStringList dead; read (fileInUse(), &dead); return dead; }
 bool forgetCrash (const QString& id)
 {

@@ -25,7 +25,7 @@ struct Link
     std::uint32_t magic = fzproc::kMagic;
     alignas (64) fzproc::Word asked { 0 };            // une demande : couper les echos, avec `offline`
     alignas (64) fzproc::Word done { 0 };
-    std::atomic<bool> offline { false };
+    std::atomic<bool> offline { false }, restore { false };              // restore : ses reglages sont a relire, dans le fichier a cote du sien
     std::atomic<int> latency { 0 };
 };
 
@@ -79,12 +79,16 @@ struct PluginDock::Inside
 struct PluginDock::One : Plugged
 {
     explicit One (Inside& i) : in (i) {}
-    ~One() override { file.deleteFile(); }
+    ~One() override { file.deleteFile(); beside().deleteFile(); }
+    juce::File beside() const { return file.withFileExtension ("state"); }
     Inside& in;
     int id = 0, slot = -1;
     std::shared_ptr<const edit::Plug> plug;
     std::shared_ptr<const std::string> given;         // les reglages deja dans le montage
+    std::shared_ptr<const std::string> asked;         // ceux avec lesquels on l'a ouvert (rien : neuf)
     bool changed = false;                             // ils ont pu changer depuis
+    bool turned = false, settling = false, known = false, fixed = false;                       // known : `given` vient de lui ; fixed : un Undo les a choisis
+    double deaf = 0;                                  // apres un Undo, ce qu'il annonce n'est pas un geste
     State state = opening;
     std::string error;
     double gone = 0;                                  // plus dans le montage depuis...
@@ -113,23 +117,53 @@ struct PluginDock::One : Plugged
             late = s->plugin->getLatencySamples();
             return;
         }
-        // Un bloc muet ou deux : il rattrape un retard, et ne commencera pas par un fondu
+        catchUp (*s);
+        if (link.data == nullptr) return;
+        link.data->offline = offline;
+        call (1000);
+        late = link.data->latency.load();
+    }
+    // Un bloc muet ou deux : il rattrape un retard, et ne commencera pas par un fondu
+    void catchUp (PluginSlot& s)
+    {
         float l[64] {}, r[64] {};
         for (int k = 0; k < 2; ++k)
         {
             const PluginRack::Block block (*in.rack);
-            s->remote->begin (in.noNotes, 64, l, r);
-            s->remote->finishFx (l, r, 64, nowMs() + 500);
+            s.remote->begin (in.noNotes, 64, l, r);
+            s.remote->finishFx (l, r, 64, nowMs() + 500);
             std::fill (l, l + 64, 0.0f);
             std::fill (r, r + 64, 0.0f);
         }
-        if (link.data == nullptr) return;
-        link.data->offline = offline;
+    }
+    bool call (double patience)                       // a notre petit programme ; vrai : il l'a fait
+    {
         const auto want = link.data->asked.fetch_add (1) + 1;
         fzproc::wake (link.data->asked);
-        for (const double end = nowMs() + 1000; link.data->done.load() != want && nowMs() < end;)
+        for (const double end = nowMs() + patience; link.data->done.load() != want && nowMs() < end;)
             fzproc::waitChange (link.data->done, link.data->done.load(), 20);
-        late = link.data->latency.load();
+        return link.data->done.load() == want;
+    }
+    // Ses reglages, sans le fermer. Pendant ce temps le son passe sans lui, et les autres ne s'arretent pas
+    bool restore (const juce::MemoryBlock& data)
+    {
+        PluginSlot* s = mine();
+        if (s == nullptr || s->plugin == nullptr) return false;
+        live = false;
+        bool done = false;
+        {
+            const Mine t (in.turn);                   // plus personne ne lui parle
+            if (s->remote == nullptr) { s->plugin->setStateInformation (data.getData(), (int) data.getSize()); done = true; }
+            else if (link.data != nullptr) catchUp (*s);
+        }
+        if (! done && link.data != nullptr && beside().replaceWithData (data.getData(), data.getSize()))
+        {
+            link.data->restore = true;
+            done = call (5000);
+            link.data->restore = false;
+        }
+        live = true;
+        return done;
     }
 
     void run (const float* inL, const float* inR, float* l, float* r, int n, const Moment& now) override
@@ -210,7 +244,7 @@ void PluginDock::open (const edit::Effect& e, double rate)
     auto one = std::make_shared<One> (*in);
     one->id = e.id;
     one->plug = e.plug;
-    one->given = e.state;
+    one->given = one->asked = e.state;
     in->all[e.id] = one;
     in->ready_();
     const auto fail = [&] (const juce::String& why) { one->state = failed; one->error = write (why); };
@@ -219,7 +253,7 @@ void PluginDock::open (const edit::Effect& e, double rate)
     for (int s = PluginRack::kSounds; s < PluginRack::kSlots && one->slot < 0; ++s) if (! taken.contains (s) && ! in->rack->has (s)) one->slot = s;
     if (one->slot < 0) return fail ("too many plugins");
 
-    auto what = juce::XmlDocument::parse (read (e.plug->xml));
+    auto what = juce::XmlDocument::parse (read (locate ? locate (*e.plug) : e.plug->xml));
     juce::PluginDescription d;
     if (what == nullptr || ! d.loadFromXml (*what)) return fail ("its description cannot be read");
     juce::XmlElement root ("FUZZYPLUGIN");
@@ -251,6 +285,7 @@ void PluginDock::open (const edit::Effect& e, double rate)
     one->state = ready;
     one->late = s->plugin->getLatencySamples();
     one->live = true;
+    one->settling = true;
 }
 
 void PluginDock::follow (const edit::Song& song)
@@ -299,7 +334,7 @@ void PluginDock::again (int effect)
     e.kind = edit::kPlugin;
     e.plug = one->plug;
     e.state = one->given;
-    if (auto* r = in->rack->remoteAt (one->slot); r != nullptr && r->lastSettings().getSize() > 0)                 // plus recents que ceux du montage
+    if (auto* r = in->rack->remoteAt (one->slot); ! one->fixed && r != nullptr && r->lastSettings().getSize() > 0)                 // plus recents que ceux du montage
         e.state = std::make_shared<const std::string> (write (r->lastSettings().toBase64Encoding()));
     one->live = false;
     in->rack->clear (one->slot);
@@ -336,16 +371,38 @@ std::vector<PluginDock::News> PluginDock::tick()
         s->remote->saveMs = 5000;
         one->state = ready;
         one->live = true;
+        one->settling = s->remote->copySoon();        // sans attendre : il ouvre peut-etre sa fenetre
         one->restart (false);
         news.push_back ({ one->id, opened });
     }
     while (rack.takeCrashed (slot, name))
         if (One* one = at (slot)) { one->live = false; one->state = crashed; one->error = "stopped working"; news.push_back ({ one->id, stopped }); }
     while (rack.takeTouched (slot, index))
-        if (One* one = at (slot)) { one->changed = true; news.push_back ({ one->id, touched }); }
+        if (One* one = at (slot)) 
+        {
+            one->changed = true;
+            if (nowMs() < one->deaf) continue;
+            one->turned = true;
+            news.push_back ({ one->id, touched });
+        }
     for (const auto& [id, one] : in->all)
     {
         if (! one->live) continue;
+        if (one->settling)
+        {
+            PluginSlot* mine = rack.get (one->slot);
+            bool ok = true, over = mine == nullptr || mine->plugin == nullptr;
+            juce::MemoryBlock data;
+            if (! over && mine->remote == nullptr) { mine->plugin->getStateInformation (data); over = true; }
+            else if (! over && (over = mine->remote->takeCopy (ok))) data = mine->remote->lastSettings();
+            if (over) one->settling = false;
+            if (over && ok && data.getSize() > 0 && ! one->turned)
+            {
+                one->given = std::make_shared<const std::string> (write (data.toBase64Encoding()));
+                one->known = true;
+                news.push_back ({ id, settled });
+            }
+        }
         if (windowOpen (id)) one->changed = true;     // un preset choisi dans sa fenetre ne previent pas toujours
         const PluginSlot* s = rack.get (one->slot);
         const int late = one->link.data != nullptr ? one->link.data->latency.load() : s != nullptr && s->plugin != nullptr ? s->plugin->getLatencySamples() : 0;
@@ -371,6 +428,12 @@ bool PluginDock::capture (edit::Song& song)
             const auto one = e.isPlugin() ? find (e.id) : nullptr;
             if (one == nullptr || one->state != ready) continue;
             if (! one->changed && e.state == one->given) continue;
+            if (! one->changed && one->known)         // rien n'a bouge depuis qu'il les a donnes
+            {
+                any |= e.state == nullptr || *e.state != *one->given;
+                e.state = one->given;
+                continue;
+            }
             PluginSlot* s = in->rack->get (one->slot);
             if (s == nullptr || s->plugin == nullptr) continue;
             juce::MemoryBlock data;
@@ -378,6 +441,7 @@ bool PluginDock::capture (edit::Song& song)
             else if (! s->remote->fetchState (data)) continue;                          // il ne repond pas : on garde les derniers connus
             auto text = write (data.toBase64Encoding());
             one->changed = false;
+            one->known = true;
             if (one->given == nullptr || *one->given != text) one->given = std::make_shared<const std::string> (std::move (text));
             if (e.state == nullptr || *e.state != *one->given) any = true;
             e.state = one->given;
@@ -385,6 +449,32 @@ bool PluginDock::capture (edit::Song& song)
     };
     edit::eachChain (song, look);
     return any;
+}
+
+bool PluginDock::takeTurned (int effect) { const auto one = find (effect); return one != nullptr && std::exchange (one->turned, false); }
+void PluginDock::settle (edit::Song& song) const
+{
+    edit::eachChain (song, [this] (std::vector<edit::Effect>& list)
+    {
+        for (edit::Effect& e : list)
+            if (const auto one = e.isPlugin() ? find (e.id) : nullptr; one != nullptr && one->known && (e.state == nullptr || (one->asked != nullptr && *e.state == *one->asked))) e.state = one->given;
+    });
+}
+void PluginDock::setState (int effect, const std::shared_ptr<const std::string>& state)
+{
+    const auto one = find (effect);
+    if (one == nullptr || state == nullptr || (! one->changed && one->given != nullptr && *one->given == *state)) return;
+    const bool ready_ = one->state == ready;
+    one->given = state;
+    one->changed = one->turned = one->settling = false;
+    one->known = ready_;
+    one->fixed = true;
+    if (! ready_) return;                             // « Restart » l'ouvrira avec ceux-la
+    juce::MemoryBlock data;
+    const bool good = data.fromBase64Encoding (read (*state)) && one->restore (data);
+    one->deaf = nowMs() + 700;
+    if (! good) return again (effect);                // il n'a pas repondu : on le rouvre avec
+    one->fixed = false;
 }
 
 void PluginDock::showWindow (int effect, const std::string& title)
@@ -414,7 +504,7 @@ bool PluginDock::setParam (int effect, int index, float value)
 {
     const auto one = find (effect);
     if (one == nullptr || one->state != ready) return false;
-    one->changed = true;
+    one->changed = one->turned = true;
     return in->rack->setParam (one->slot, index, value);
 }
 void PluginDock::crashForTests (int effect) { if (const auto one = find (effect)) in->rack->crashNow (one->slot); }
@@ -425,7 +515,7 @@ namespace
 // Dans le processus du plugin : repond a Link, sur le fil principal, entre deux blocs
 struct Answer : juce::Thread, juce::Timer
 {
-    Answer (PluginRack& r, const std::string& name) : juce::Thread ("Fuzzy plugin link"), rack (r)
+    Answer (PluginRack& r, const std::string& name, const juce::File& f) : juce::Thread ("Fuzzy plugin link"), rack (r), state (f)
     {
         if (! link.open (name)) return;
         startThread();
@@ -445,6 +535,7 @@ struct Answer : juce::Thread, juce::Timer
     {
         if (auto* s = rack.get (0))
         {
+            if (juce::MemoryBlock data; link.data->restore.exchange (false) && state.loadFileAsData (data)) s->plugin->setStateInformation (data.getData(), (int) data.getSize());
             s->plugin->setNonRealtime (link.data->offline);
             s->plugin->reset();
             link.data->latency = s->plugin->getLatencySamples();
@@ -453,6 +544,7 @@ struct Answer : juce::Thread, juce::Timer
         fzproc::wake (link.data->done);
     }
     PluginRack& rack;
+    const juce::File state;
     fzproc::RegionOf<Link> link;
 };
 }
@@ -480,7 +572,7 @@ int pluginHelper (int argc, char** argv)
         PluginProcess::run (memory, file, [file] (PluginRack& rack)
         {
             if (extraFormats) extraFormats (rack.formats);
-            if (const auto xml = juce::XmlDocument::parse (file); xml != nullptr && xml->hasAttribute ("link")) new Answer (rack, xml->getStringAttribute ("link").toStdString());
+            if (const auto xml = juce::XmlDocument::parse (file); xml != nullptr && xml->hasAttribute ("link")) new Answer (rack, xml->getStringAttribute ("link").toStdString(), file.withFileExtension ("state"));
         });
     }
     return 2;

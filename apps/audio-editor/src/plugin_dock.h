@@ -31,12 +31,17 @@ public:
     void again (int effect);                          // plante ou pas ouvert : on reessaie, avec ses derniers reglages
     void openAgain();                                 // tous : le reglage a change
 
-    enum What { opened, notOpened, stopped, touched, moved };            // moved : son retard a change
+    enum What { opened, notOpened, stopped, touched, moved, settled };   // moved : son retard a change ; settled : voir settle()
     struct News { int effect; What what; };
     std::vector<News> tick();                         // a appeler souvent
 
     // Les reglages des plugins dans ce montage, tels qu'ils sont maintenant. Vrai : quelque chose a change
     bool capture (edit::Song&);
+    // AE6b : l'historique. takeTurned : on a bouge un de ses reglages depuis la derniere fois (il l'a dit)
+    bool takeTurned (int effect);
+    void setState (int effect, const std::shared_ptr<const std::string>&);               // Undo : sans le fermer
+    void settle (edit::Song&) const;                  // a l'ouverture, un plugin ecrit ses reglages a sa facon : ceux-la servent de depart
+    std::function<std::string (const edit::Plug&)> locate;              // rend sa description, avec le fichier de cet ordinateur
 
     void showWindow (int effect, const std::string& title);
     bool windowOpen (int effect) const;

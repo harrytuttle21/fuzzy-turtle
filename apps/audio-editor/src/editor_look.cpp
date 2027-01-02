@@ -133,8 +133,8 @@ void EditorWindow::buildActions()
     act.save = make (tr ("Save"), QKeySequence::Save, tr ("Save the project: the edits, not the sound itself"), [this] { saveProject(); });
     act.saveAs = make (tr ("Save As…"), QKeySequence ("Ctrl+Shift+S"), {}, [this] { saveProjectAs(); });
     act.marker = make (tr ("Marker"), QKeySequence (Qt::Key_M), tr ("Put a named flag here. It separates nothing."), [this] { addMarker(); });
-    act.undo = make (tr ("Undo"), QKeySequence::Undo, tr ("Undo"), [this] { if (shown != none) closePanel(); else if (now > 0) go (now - 1); });
-    act.redo = make (tr ("Redo"), QKeySequence ("Ctrl+Shift+Z"), tr ("Redo"), [this] { closePanel(); if (now + 1 < history.size()) go (now + 1); });
+    act.undo = make (tr ("Undo"), QKeySequence::Undo, tr ("Undo"), [this] { if (shown != none) return closePanel(); freshen(); if (now > 0) go (now - 1); });
+    act.redo = make (tr ("Redo"), QKeySequence ("Ctrl+Shift+Z"), tr ("Redo"), [this] { closePanel(); freshen(); if (now + 1 < history.size()) go (now + 1); });
     act.cut = make (tr ("Cut"), QKeySequence::Cut, tr ("Remove the selection and keep it for Paste"), [=] { keep(); cutOut (tr ("Cut")); });
     act.copy = make (tr ("Copy"), QKeySequence::Copy, tr ("Keep the selection for Paste"), keep);
     act.paste = make (tr ("Paste"), QKeySequence::Paste, tr ("Insert at the cursor, or replace the selection"), [this] { paste(); });
@@ -945,7 +945,8 @@ QWidget* EditorWindow::buildSound()
     connect (picker, &PluginPicker::settingsWanted, this, &EditorWindow::pluginSettings);
     connect (fxPanel, &FxPanel::windowWanted, this, [this] (int id) { audio::PluginDock::get().showWindow (id, windowTitle_ (id)); });
     connect (fxPanel, &FxPanel::retryWanted, this, [this] (int id) { audio::PluginDock::get().again (id); showSound(); });
-    connect (fxPanel, &FxPanel::pluginTurned, this, [this] { if (! pluginsTurned) { pluginsTurned = true; refresh(); } rescueTimer->start(); });
+    connect (fxPanel, &FxPanel::pluginTurned, this, &EditorWindow::pluginTurned);
+    connect (fxPanel, &FxPanel::twinWanted, this, &EditorWindow::useTwin);
     connect (fxPanel, &FxPanel::removed, this, [this] (int n)
     {
         changeSong (tr ("Remove Effect"), [&] (edit::Song& s) { auto& list = effects (s); if (n < (int) list.size()) list.erase (list.begin() + n); });
@@ -1074,7 +1075,7 @@ void EditorWindow::refresh()
     newTrack->setVisible (! mixing);
     if (heads != nullptr) { heads->setEnabled (! busy); master->setEnabled (! busy); }
     act.paste->setEnabled (open && ! clipboard.empty());
-    act.undo->setEnabled (open && (now > 0 || shown != none));
+    act.undo->setEnabled (open && (now > 0 || shown != none || pluginsTurned));
     act.redo->setEnabled (open && shown == none && now + 1 < history.size());
     act.undo->setToolTip (open && now > 0 && shown == none ? tr ("Undo %1").arg (history[now].label) : tr ("Undo"));
     act.redo->setToolTip (act.redo->isEnabled() ? tr ("Redo %1").arg (history[now + 1].label) : tr ("Redo"));
