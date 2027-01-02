@@ -266,6 +266,7 @@ void EditorWindow::begin (const edit::Song& s, const QString& n, int edits, cons
     history.push_back ({ s, 0, ++nextCut, 0, 0, 0, {}, nextId++ });
     act.allTracks->setChecked (false);
     picked.clear();
+    aimed = false;
     wave->forgetHeights();
     now = 0;
     pluginsTurned = false;
@@ -652,6 +653,24 @@ void EditorWindow::remember (const QString& file, double length)
     list.removeIf ([&] (const QString& l) { return l.section ('\t', 0, 0) == file; });
     list.prepend (file + '\t' + QString::number (length) + '\t' + QDate::currentDate().toString (Qt::ISODate));
     QSettings().setValue ("recent", QStringList (list.mid (0, 12)));
+    fillRecent();
+}
+// File > Open Recent (AE7a1) : la liste de la page de depart. Un fichier absent (disque debranche) n'est pas montre, mais reste retenu
+void EditorWindow::fillRecent()
+{
+    recentMenu->clear();
+    QStringList files, names;
+    for (const QString& l : QSettings().value ("recent").toStringList())
+        if (const QString file = l.section ('\t', 0, 0); files.size() < 10 && QFileInfo::exists (file)) { files << file; names << QFileInfo (file).fileName(); }
+    for (qsizetype i = 0; i < files.size(); ++i)
+    {
+        QString words = names[i];
+        if (names.count (words) > 1) words += " — " + QFileInfo (QFileInfo (files[i]).absolutePath()).fileName();             // deux fois le meme nom : avec le dossier
+        recentMenu->addAction (words.replace ('&', "&&"), this, [this, file = files[i]] { openFile (file); })->setToolTip (QDir::toNativeSeparators (files[i]));
+    }
+    if (files.isEmpty()) recentMenu->addAction (tr ("(nothing yet)"))->setEnabled (false);
+    recentMenu->addSeparator();
+    recentMenu->addAction (tr ("Clear Menu"), this, [this] { QSettings().remove ("recent"); fillEmpty(); QTimer::singleShot (0, this, &EditorWindow::fillRecent); })->setEnabled (! files.isEmpty());
 }
 
 // ------------------------------------------------------------------------------------------------ l'historique
@@ -777,7 +796,7 @@ void EditorWindow::showSound()
     acrossRow->setVisible (s.mixing);
     heightBox->setVisible (s.mixing);
     for (QAction* a : { act.shortTracks, act.tallTracks }) a->setEnabled (s.mixing);
-    if (s.mixing) { heads->setSong (s, active, armed, fxOpen == trackFx, together); master->setLevel (s.master); master->setEffects ((int) s.masterFx.size(), fxOpen == masterFx); }
+    if (s.mixing) { heads->setSong (s, active, armed, fxOpen == trackFx, together, aimed); master->setLevel (s.master); master->setEffects ((int) s.masterFx.size(), fxOpen == masterFx); }
     if (fxOpen == masterFx && ! s.mixing) fxOpen = noFx;
     placeMixer();
     const bool fxHere = fxOpen != noFx && mixerPlace != away;                         // sinon, dans la fenetre du Mixer
@@ -796,6 +815,7 @@ void EditorWindow::chooseTrack (int n)
     if (! hasSound() || recording() || n == active || n < 0 || n >= (int) song().tracks.size()) return;
     if (shown != none && ! everywhere()) closePanel();
     active = n;
+    aimed = false;
     if (! picked.contains (song().tracks[(size_t) n].id)) picked.clear();
     showSound();
     refresh();
@@ -831,8 +851,33 @@ void EditorWindow::pickTrack (int n, Qt::KeyboardModifiers keys)
     }
     if (picked.size() < 2) picked.clear();
     if (next != active) { if (shown != none && ! everywhere()) closePanel(); active = next; }
+    aimed = true;
     showSound();
     refresh();
+}
+// AE7a1, son choix 1a : le dernier clic decide de ce que supprime Backspace. Un nom de piste ou sa voie : la piste ; les ondes : le son choisi
+void EditorWindow::aim (bool tracks)
+{
+    if (aimed == tracks) return;
+    aimed = tracks;
+    if (hasSound()) showSound();
+    refresh();
+}
+void EditorWindow::eraseTracks()
+{
+    if (! aimed || ! hasSound() || ! song().mixing || job.running() || recording()) return;
+    const auto list_ = targets();
+    const auto& all = song().tracks;
+    if (list_.size() >= all.size()) return say (tr ("One track at least has to stay"));
+    const auto full = std::count_if (list_.begin(), list_.end(), [&all] (size_t i) { const auto c = edit::clips (all[i].sound); return std::any_of (c.begin(), c.end(), [] (const edit::Clip& k) { return ! k.empty; }); });
+    if (full > 0)                                     // 2b : seulement s'il y a du son dessus
+    {
+        const QString n = QString::fromStdString (all[list_.front()].name);
+        if (ask (list_.size() > 1 ? tr ("Delete %1 tracks?").arg (list_.size()) : tr ("Delete “%1”?").arg (n),
+                 list_.size() > 1 ? tr ("Delete these %1 tracks? %2 of them have sounds. Undo brings them back.").arg (list_.size()).arg (full) : tr ("Delete the track “%1” and its sounds? Undo brings them back.").arg (n),
+                 { list_.size() > 1 ? tr ("Delete %1 Tracks").arg (list_.size()) : tr ("Delete Track"), tr ("Cancel") }) != 0) return;
+    }
+    removeTrack();
 }
 void EditorWindow::copyEffects()
 {
@@ -1000,6 +1045,7 @@ void EditorWindow::removeTrack()
     for (edit::Track& t : s.tracks) free (t.fx);
     free (s.masterFx);
     active = std::min ((int) list_.front(), (int) s.tracks.size() - 1);
+    aimed = false;                                    // un second appui ne supprime pas la suivante
     const QString n = QString::fromStdString (song().tracks[(size_t) was].name);
     closePanel();
     commit (list_.size() > 1 ? tr ("Delete Tracks") : tr ("Delete Track"), std::move (s), wave->selectionStart(), wave->selectionEnd(), on ? player.position() : wave->cursorAt());
@@ -1060,7 +1106,7 @@ template <typename Head> void EditorWindow::linkTrack (Head* h, int n)
     const size_t i = (size_t) n;
     connect (h, &Head::chosen, this, [=, this] (Qt::KeyboardModifiers k) { pickTrack (n, k); });
     connect (h, &Head::rename, this, [this] { renameTrack(); });
-    connect (h, &Head::menu, this, [=, this] (QPoint p) { if (! recording()) { chooseTrack (n); trackMenu (p); } });
+    connect (h, &Head::menu, this, [=, this] (QPoint p) { if (! recording()) { chooseTrack (n); aim (true); trackMenu (p); } });
     connect (h, &Head::armed, this, [=, this] (bool yes) { arm (n, yes); });
     connect (h, &Head::muted, this, [=, this] (bool yes) { setMix (yes ? tr ("Mute") : tr ("Mute Off"), [=] (edit::Song& s) { s.tracks[i].mute = yes; }); });
     connect (h, &Head::soloed, this, [=, this] (bool yes) { setMix (yes ? tr ("Solo") : tr ("Solo Off"), [=] (edit::Song& s) { s.tracks[i].solo = yes; }); });
@@ -1078,6 +1124,7 @@ void EditorWindow::linkHead (TrackHead* h, int n)
     {
         const bool shut = fxOpen == trackFx && active == n;
         chooseTrack (n);
+        aim (false);
         showFx (shut ? noFx : trackFx);
     });
 }
@@ -1093,6 +1140,7 @@ void EditorWindow::openSlot (int track, int slot, QWidget* near)
     if (! hasSound() || recording() || job.running()) return;
     const bool same = fxOpen == (track < 0 ? masterFx : trackFx) && (track < 0 || active == track) && fxPanel->chosen() == slot;
     if (track >= 0) chooseTrack (track);
+    aim (false);                                      // le clic etait pour un effet
     const auto& list = track < 0 ? song().masterFx : song().tracks[(size_t) track].fx;
     if (same && slot < (int) list.size()) return showFx (noFx);                          // une seconde fois : ferme
     showFx (track < 0 ? masterFx : trackFx);
@@ -1143,7 +1191,7 @@ void EditorWindow::placeMixer()
 void EditorWindow::tellMixer()
 {
     if (! mixerShown()) return;
-    mixer->setSong (song(), active, armed, several() ? picked : std::set<int>(), fxOpen == noFx ? -2 : fxOpen == masterFx ? -1 : active, fxPanel->chosen());
+    mixer->setSong (song(), active, armed, several() ? picked : std::set<int>(), aimed, fxOpen == noFx ? -2 : fxOpen == masterFx ? -1 : active, fxPanel->chosen());
     mixerWindow->setWindowTitle (tr ("Mixer") + " · " + name);
 }
 void EditorWindow::saveRescue()

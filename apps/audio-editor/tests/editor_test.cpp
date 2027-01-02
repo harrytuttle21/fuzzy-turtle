@@ -2304,12 +2304,13 @@ int main (int argc, char** argv)
         w.insertTracks ({ tone ("2 Guest"), tone ("3 Music") }, 0);
         until ([&] { return ! w.job.running() && w.song().tracks.size() == 3; });
         QTest::qWait (30);
-        check (w.master->mixer->isVisible(), "le bouton Mixer est sur la ligne du Master");
+        check (w.mixerButton->isVisible() && w.mixerButton->y() < 10 && w.mixerButton->x() > 150 && w.mixerButton->mapTo (w.heads, QPoint (w.mixerButton->width(), 0)).x() <= w.heads->width(), "le bouton Mixer est a cote de + Track et All Tracks");
         w.grab().save (shots + "/mixer_button.png");
-        w.master->mixer->click();
+        w.mixerButton->click();
         QTest::qWait (30);
         check (w.mixerShown() && w.mixer->isVisible() && ! w.waves->isVisible() && ! w.tools->isVisible() && w.mixer->strips.size() == 3, "le Mixer prend la place des ondes et des outils (1a)");
         const auto strip = [&] (size_t i) { return w.mixer->strips[i]; };
+        check (w.mixer->waves->x() < w.mixer->here->x() && w.mixer->here->x() < w.mixer->detach->x() && w.mixer->detach->x() < w.mixer->add->x(), "Waves, Mixer, Detach, puis + Track");
         check (strip (1)->name == "2 Guest" && near (strip (1)->volume->value(), 1000 * faderPlace (0), 1), "une voie par piste");
 
         // Le fader : en direct, puis une etape d'Undo
@@ -2415,6 +2416,153 @@ int main (int argc, char** argv)
         w.openFile (tone ("4 Alone"));
         until ([&] { return w.song().tracks.size() == 1; });
         check (! w.mixerShown() && w.waves->isVisible() && w.tools->isVisible(), "un autre son, seul : les ondes");
+        w.close();
+    }
+    section ("Backspace sur les pistes, Open Recent (AE7a1)");
+    {
+        QSettings().remove ("mixer/detached");
+        QSettings().remove ("recent");
+        const auto tone = [&] (const QString& n) { return writeWav (tmp.path() + "/Erase/" + n + ".wav", 96000, 1, 48000, [] (Frames i, int) { return 0.4f * std::sin (0.02f * (float) i); }); };
+        EditorWindow w;
+        QString asked, text;
+        QStringList buttons;
+        int answer = 1, times = 0;
+        const auto question = [&] (const QString& t, const QString& x, const QStringList& l) { asked = t; text = x; buttons = l; ++times; return answer; };
+        w.ask = question;
+        w.resize (1280, 720);
+        w.show();
+        w.activateWindow();
+        const auto recent = [&] { w.fillRecent(); QStringList l; for (QAction* a : w.recentMenu->actions()) if (! a->isSeparator()) l << a->text(); return l; };
+        check (recent() == QStringList ({ "(nothing yet)", "Clear Menu" }) && ! w.recentMenu->actions().last()->isEnabled(), "Open Recent, vide");
+        w.openFile (tone ("1 Voice"));
+        until ([&] { return w.hasSound(); });
+        const auto back = [&] { QTest::keyClick (&w, Qt::Key_Backspace); QTest::qWait (5); };
+        back();
+        check (w.song().length() == 96000, "un son seul, rien de choisi : Backspace ne fait rien");
+        w.insertTracks ({ tone ("2 Guest"), tone ("3 Music"), tone ("4 Noise") }, 0);
+        until ([&] { return ! w.job.running() && w.song().tracks.size() == 4; });
+        QTest::qWait (30);
+        const auto names = [&] { QString n; for (const auto& t : w.song().tracks) n += QString::fromStdString (t.name).left (1); return n; };
+        const auto head = [&] (size_t i, Qt::KeyboardModifiers k = {}) { QTest::mouseClick (w.heads->heads[i], Qt::LeftButton, k, { 20, 12 }); };
+        const auto inWave = [&] (int lane, double at) { return QPoint ((int) w.wave->xOf (at), (int) (w.wave->laneTop (lane) + w.wave->laneHeight (lane) * 0.7)); };
+        back();
+        check (names() == "1234" && ! w.act.del->isEnabled() && times == 0, "aucun nom clique : rien");
+
+        // Une piste avec du son : une question
+        head (1);
+        check (w.aimsAtTracks() && w.act.del->isEnabled() && w.act.del->text() == "Delete Track", "un clic sur le nom : Backspace vise la piste");
+        w.grab().save (shots + "/erase_one.png");
+        back();
+        check (names() == "1234" && times == 1 && asked == QString::fromUtf8 ("Delete “2 Guest”?") && buttons == QStringList ({ "Delete Track", "Cancel" }), "du son dessus : une question, Cancel ne change rien (2b)");
+        answer = 0;
+        back();
+        check (names() == "134" && times == 2 && ! w.aimsAtTracks(), "Delete Track : supprimee");
+        back();
+        check (names() == "134" && times == 2, "un second appui ne supprime pas la suivante");
+        w.act.undo->trigger();
+        check (names() == "1234", "Undo la ramene");
+
+        // Plusieurs
+        head (1);
+        head (3, Qt::ControlModifier);
+        w.grab().save (shots + "/erase_two.png");
+        back();
+        check (names() == "13" && asked == "Delete 2 tracks?" && times == 3, "deux pistes choisies : une seule question, les deux partent");
+        w.act.undo->trigger();
+        check (names() == "1234", "un seul Undo");
+
+        // Le dernier clic decide (1a)
+        w.act.range->trigger();
+        head (2);
+        QTest::mousePress (w.wave, Qt::LeftButton, {}, inWave (2, 20000));
+        QTest::mouseMove (w.wave, inWave (2, 50000));
+        QTest::mouseRelease (w.wave, Qt::LeftButton, {}, inWave (2, 50000));
+        check (! w.aimsAtTracks() && w.wave->hasSelection() && w.act.del->text() == "Delete", "une partie choisie dans les ondes : Backspace la vise");
+        const int before = times;
+        back();
+        check (names() == "1234" && times == before && edit::clips (w.song().tracks[2].sound).size() == 3, "elle seule est effacee, sans question");
+        back();
+        check (names() == "1234" && times == before, "encore Backspace : jamais la piste");
+        w.act.undo->trigger();
+        check (w.wave->hasSelection(), "la partie est de nouveau choisie");
+        head (2);
+        check (w.aimsAtTracks(), "puis un clic sur le nom : la piste");
+        QTest::mouseClick (w.wave, Qt::LeftButton, {}, inWave (2, 70000));
+        check (! w.aimsAtTracks(), "un clic dans les ondes : plus la piste");
+        head (2);
+        w.act.none->trigger();
+        check (! w.aimsAtTracks(), "Esc aussi");
+        w.act.range->setChecked (false);
+        w.act.move->trigger();
+
+        // Une piste vide : sans question ; toutes : refuse
+        w.addTrack();
+        check (! w.aimsAtTracks(), "une piste ajoutee n'est pas visee");
+        head (4);
+        const int quiet = times;
+        QTest::keyClick (&w, Qt::Key_Delete);
+        check (names() == "1234" && times == quiet, "une piste vide : sans question, la touche Suppr aussi");
+        head (0);
+        head (3, Qt::ShiftModifier);
+        back();
+        check (names() == "1234" && times == quiet && w.messageNow().contains ("One track at least"), "toutes : il en reste toujours une");
+        w.act.none->trigger();
+
+        // Dans le Mixer
+        head (0);
+        w.wave->select (1000, 9000);
+        w.aim (false);
+        w.showMixer (true);
+        QTest::qWait (20);
+        check (! w.act.del->isEnabled(), "dans le Mixer, Backspace n'efface pas un son qu'on ne voit pas");
+        QTest::mouseClick (w.mixer->strips[1], Qt::LeftButton, {}, { 20, 14 });
+        check (w.aimsAtTracks() && w.act.del->isEnabled(), "un clic sur une voie");
+        w.grab().save (shots + "/erase_mixer.png");
+        w.mixer->strips[1]->slots_[0]->click();
+        w.picker->hide();
+        w.activateWindow();
+        QTest::qWait (30);
+        check (! w.aimsAtTracks(), "un clic sur une case d'effet : plus la piste");
+        QTest::mouseClick (w.mixer->strips[1], Qt::LeftButton, {}, { 20, 14 });
+        QTest::mouseClick (w.mixer->master, Qt::LeftButton, {}, { 20, 14 });
+        back();
+        check (names() == "1234", "le Master ne se supprime pas, et ne supprime rien");
+        w.showFx (EditorWindow::noFx);
+        QTest::mouseClick (w.mixer->strips[1], Qt::LeftButton, {}, { 20, 14 });
+        back();
+        check (names() == "134" && w.mixer->strips.size() == 3, QString ("Backspace dans le Mixer : %1, visee %2, fenetre active %3").arg (names()).arg (w.aimsAtTracks()).arg (w.isActiveWindow()));
+        w.act.undo->trigger();
+        w.detachMixer (true);
+        QTest::qWait (50);
+        w.mixerWindow->activateWindow();
+        QTest::mouseClick (w.mixer->strips[2], Qt::LeftButton, {}, { 20, 14 });
+        QTest::keyClick (w.mixerWindow, Qt::Key_Backspace);
+        QTest::qWait (5);
+        check (names() == "124", "et dans sa fenetre, detache : " + names());
+        w.detachMixer (false);
+        w.showMixer (false);
+
+        // Open Recent
+        w.ask = [] (const QString&, const QString&, const QStringList& l) { return (int) std::max<qsizetype> (0, l.indexOf ("Discard Edits")); };
+        const QString first = tone ("1 Voice"), same = tone ("other/1 Voice"), amp = tone ("Drum & Bass");
+        for (const QString& f : { amp, same })
+        {
+            w.openFile (f);
+            until ([&] { return ! w.job.running() && w.hasSound() && w.windowTitle().contains (QFileInfo (f).fileName()); });
+        }
+        check (recent() == QStringList ({ QString::fromUtf8 ("1 Voice.wav — other"), "Drum && Bass.wav", QString::fromUtf8 ("1 Voice.wav — Erase"), "Clear Menu" }), "les derniers d'abord ; deux fois le meme nom : avec le dossier : " + recent().join (" | "));
+        QFile::rename (amp, amp + ".away");
+        check (! recent().join ("|").contains ("Drum"), "un fichier absent n'est pas montre");
+        QFile::rename (amp + ".away", amp);
+        recent();
+        w.recentMenu->actions()[1]->trigger();
+        until ([&] { return ! w.job.running() && w.windowTitle().contains ("Drum"); });
+        check (w.windowTitle().startsWith ("Drum & Bass.wav") && recent().front() == "Drum && Bass.wav", "il s'ouvre, et passe en tete");
+        for (int i = 0; i < 12; ++i) QSettings().setValue ("recent", QStringList (QSettings().value ("recent").toStringList()) + QStringList (tone (QString ("n%1").arg (i)) + "\t2\t2027-01-01"));
+        check (recent().size() == 11, "dix au plus");
+        w.recentMenu->actions().last()->trigger();
+        QTest::qWait (20);
+        check (recent().front() == "(nothing yet)", "Clear Menu");
         w.close();
     }
     section ("Plusieurs pistes choisies, Open (AE5b)");

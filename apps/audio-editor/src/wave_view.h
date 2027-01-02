@@ -79,6 +79,7 @@ signals:
     void selecting();                                 // pendant le geste
     void cursorMoved();
     void viewChanged();
+    void touched();                                   // tout clic dans les ondes (AE7a1 : Backspace efface alors le son choisi)
     void laneChosen (int);                            // un clic sur une autre piste
     void laneScroll (int by);
     void heightsChanged();

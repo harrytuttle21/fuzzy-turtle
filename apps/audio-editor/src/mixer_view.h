@@ -32,7 +32,7 @@ class MixerStrip : public QWidget
     Q_OBJECT
 public:
     MixerStrip (bool master, QWidget* parent);
-    void show_ (const edit::Track&, bool active, bool one, bool armed, int open, bool picked);                   // open : la case dont les reglages sont montres, -1 : aucune
+    void show_ (const edit::Track&, bool active, bool one, bool armed, int open, bool picked, bool aimed);                   // aimed : Backspace la supprime ; open : la case dont les reglages sont montres, -1 : aucune
     void showMaster (const edit::Song&, int open);
     void showEffects (const std::vector<edit::Effect>&, int open);
     QPushButton *arm = nullptr, *mute = nullptr, *solo = nullptr;
@@ -66,7 +66,7 @@ private:
     void setLevel (double db, double side);
     const bool whole;                                 // le Master
     int shade = 0;
-    bool active = false, picked = false;
+    bool active = false, picked = false, aimed = false;
     double db = 0, side = 0;                          // les valeurs exactes ; le curseur arrondit
 };
 
@@ -76,7 +76,7 @@ class MixerPanel : public QWidget
 public:
     explicit MixerPanel (QWidget* parent = nullptr);
     // fx : la piste dont les effets sont montres (-1 : le Master, -2 : aucune), slot : la case
-    void setSong (const edit::Song&, int active, int armed, const std::set<int>& picked, int fx, int slot);
+    void setSong (const edit::Song&, int active, int armed, const std::set<int>& picked, bool aimed, int fx, int slot);
     void showMeters (const std::vector<std::pair<float, float>>& tracks, float left, float right, const QString& words);
     void setDetached (bool);
     void hold (QWidget*);                             // le panneau des effets, en bas (6a)

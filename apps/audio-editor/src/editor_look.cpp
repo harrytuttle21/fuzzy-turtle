@@ -138,7 +138,7 @@ void EditorWindow::buildActions()
     act.cut = make (tr ("Cut"), QKeySequence::Cut, tr ("Remove the selection and keep it for Paste"), [=] { keep(); cutOut (tr ("Cut")); });
     act.copy = make (tr ("Copy"), QKeySequence::Copy, tr ("Keep the selection for Paste"), keep);
     act.paste = make (tr ("Paste"), QKeySequence::Paste, tr ("Insert at the cursor, or replace the selection"), [this] { paste(); });
-    act.del = make (tr ("Delete"), QKeySequence(), tr ("Remove the selection"), [=] { cutOut (tr ("Delete")); });
+    act.del = make (tr ("Delete"), QKeySequence(), tr ("Remove the selection"), [=, this] { if (aimed) eraseTracks(); else cutOut (tr ("Delete")); });
     act.del->setShortcuts ({ QKeySequence (Qt::Key_Backspace), QKeySequence (Qt::Key_Delete) });
     act.trim = make (tr ("Trim"), QKeySequence ("Ctrl+T"), tr ("Keep only the selection"), [this]
     {
@@ -221,10 +221,11 @@ void EditorWindow::buildActions()
         if (on) { const Frames at = player.position(); player.stop(); on = false; playFrom (at); }
     });
     act.loop->setCheckable (true);
-    act.all = make (tr ("Select All"), QKeySequence::SelectAll, {}, [this] { wave->select (0, heard().length()); selectionChanged(); });
+    act.all = make (tr ("Select All"), QKeySequence::SelectAll, {}, [this] { aim (false); wave->select (0, heard().length()); selectionChanged(); });
     act.none = make (tr ("Select Nothing"), QKeySequence (Qt::Key_Escape), {}, [this]
     {
         if (shown != none) return closePanel();
+        aim (false);
         if (! wave->hasSelection() && ! picked.empty()) { picked.clear(); showSound(); }                      // puis les pistes choisies
         wave->select (0, 0);
         selectionChanged();
@@ -275,7 +276,12 @@ void EditorWindow::buildActions()
     act.allTracks->setCheckable (true);
 
     QMenu* m = menuBar()->addMenu (tr ("File"));
-    m->addActions ({ act.open, act.save, act.saveAs });
+    m->addAction (act.open);
+    recentMenu = m->addMenu (tr ("Open Recent"));
+    recentMenu->setToolTipsVisible (true);
+    connect (recentMenu, &QMenu::aboutToShow, this, &EditorWindow::fillRecent);
+    fillRecent();
+    m->addActions ({ act.save, act.saveAs });
     m->addSeparator();
     m->addAction (act.exportIt);
     m->addSeparator();
@@ -770,7 +776,7 @@ QWidget* EditorWindow::buildSound()
     auto* t = new QHBoxLayout (top);
     t->setContentsMargins (12, 2, 8, 6);
     t->setSpacing (6);
-    for (QAction* a : { act.addTrack, act.allTracks }) { auto* b = button (a); b->setFixedHeight (32); b->setProperty ("tool", true); t->addWidget (b); }
+    for (QAction* a : { act.addTrack, act.allTracks, act.mixer }) { auto* b = button (a); b->setFixedHeight (32); b->setProperty ("tool", true); t->addWidget (b); if (a == act.mixer) mixerButton = b; }
     t->addStretch();
     heads = new TrackHeads (*wave, top);
     down = new QScrollBar (Qt::Vertical);
@@ -835,6 +841,7 @@ QWidget* EditorWindow::buildSound()
         history[now - 1].track = (int) from;
         refresh();
     });
+    connect (wave, &WaveView::touched, this, [this] { aim (false); });
     connect (wave, &WaveView::laneChosen, this, &EditorWindow::chooseTrack);
     connect (master->fx, &QPushButton::clicked, this, [this] { showFx (fxOpen == masterFx ? noFx : masterFx); });
     connect (master, &MasterStrip::moving, this, [this] (double db) { edit::Song s = song(); s.master = db; player.setMix (s); });
@@ -909,7 +916,7 @@ QWidget* EditorWindow::buildSound()
     mixer = new MixerPanel;
     mixer->hide();
     page->insertWidget (1, mixer, 1);
-    connect (master->mixer, &QPushButton::clicked, this, [this] { showMixer (! mixerShown()); });
+    connect (mixer->master, &MixerStrip::chosen, this, [this] { aim (false); });
     connect (mixer, &MixerPanel::made, this, &EditorWindow::linkStrip);
     connect (mixer, &MixerPanel::wavesWanted, this, [this] { showMixer (false); });
     connect (mixer, &MixerPanel::addWanted, this, &EditorWindow::addTrack);
@@ -1031,7 +1038,7 @@ void EditorWindow::refresh()
     const bool live = recording(), busy = live || (job.running() && ! measures()), open = hasSound() && ! busy && pages->currentIndex() == 1;
     const bool any = open && song().length() > 0, mixing = hasSound() && song().mixing, every = everywhere(), chosen = any && wave->hasSelection();
     act.open->setEnabled (! busy);
-    for (auto* a : { act.cut, act.copy, act.del, act.trim, act.duplicate, act.silence, act.zoomSelection }) a->setEnabled (chosen);
+    for (auto* a : { act.cut, act.copy, act.trim, act.duplicate, act.silence, act.zoomSelection }) a->setEnabled (chosen);
     for (auto* a : { act.save, act.saveAs, act.marker, act.exportIt, act.split, act.reverse, act.fadeIn, act.fadeOut, act.volume, act.channels, act.normalize, act.play, act.start, act.loop, act.all, act.none, act.zoomIn, act.zoomOut, act.showAll })
         a->setEnabled (any);
     for (auto* a : { act.volume, act.normalize, act.channels }) if (every) a->setEnabled (false);       // une piste a la fois
@@ -1043,6 +1050,11 @@ void EditorWindow::refresh()
     const auto these = hasSound() ? targets() : std::vector<size_t>();
     act.removeTrack->setEnabled (open && mixing && song().tracks.size() > these.size());
     act.removeTrack->setText (many ? tr ("Delete %1 Tracks").arg (these.size()) : tr ("Delete Track"));
+    const bool onTracks = aimed && open && mixing;
+    act.del->setEnabled (onTracks || (chosen && mixerPlace != inside));                   // jamais un son qu'on ne voit pas
+    act.del->setText (onTracks ? act.removeTrack->text() : tr ("Delete"));
+    act.del->setToolTip (! onTracks ? tr ("Remove the selection") : many ? tr ("Delete the %1 tracks with an orange outline").arg (these.size()) : tr ("Delete the track with an orange outline"));
+    recentMenu->setEnabled (! busy);
     act.copyFx->setEnabled (open && many && ! song().tracks[(size_t) active].fx.empty());
     act.trackUp->setEnabled (open && mixing && active > 0);
     act.trackDown->setEnabled (open && mixing && active + 1 < (int) song().tracks.size());
@@ -1101,6 +1113,9 @@ void EditorWindow::refresh()
         for (size_t i = 0; i < all.size(); ++i)
             if (all[i].a == wave->selectionStart() && all[i].b == wave->selectionEnd()) chosenName = fontMetrics().elidedText (mixing && all[i].name.empty() ? QString::fromStdString (whole.tracks[(size_t) active].name) : partName (all[i], i), Qt::ElideRight, 220);
     if (live) return;                                 // tickTake ecrit cette ligne
+    if (onTracks && shown == none && ! wave->hasSelection())
+        return selectionText->setText (QString ("<b style='color:%1'>%2</b>").arg (T::css (T::orangeText), many ? chosenName : fontMetrics().elidedText (QString::fromStdString (whole.tracks[(size_t) active].name), Qt::ElideRight, 200).toHtmlEscaped())
+                                       + "&nbsp;&nbsp;&nbsp; " + (many ? tr ("The tools act on each of them. Backspace deletes them.") : tr ("The tools act on this track. Backspace deletes it.")));
     if (wave->hasSelection())
         selectionText->setText (QString ("<b style='color:%1'>%2</b>").arg (T::css (T::orangeText), chosenName.toHtmlEscaped()) + tr ("&nbsp;&nbsp;&nbsp; Start %1&nbsp;&nbsp;&nbsp; End %2&nbsp;&nbsp;&nbsp; Length %3")
                                     .arg (bold (wave->selectionStart()), bold (wave->selectionEnd()), bold (wave->selectionEnd() - wave->selectionStart())));

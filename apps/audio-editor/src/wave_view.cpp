@@ -540,6 +540,7 @@ int WaveView::markerAt (QPointF p) const
 void WaveView::contextMenuEvent (QContextMenuEvent* e)
 {
     if ((length <= 0 && ! mixing) || pressed || takeFrames >= 0) return;
+    emit touched();
     if (const int m = markerAt (e->pos()); m >= 0) { emit markerMenu (m, e->globalPos()); return; }
     if (mixing)
     {
@@ -568,6 +569,7 @@ void WaveView::extend (edit::Frames p)
 void WaveView::mousePressEvent (QMouseEvent* e)
 {
     if (e->button() != Qt::LeftButton || limit() <= 0 || takeFrames >= 0) return;
+    emit touched();
     pressedX = e->position().x();
     pressed = true;
     moved = false;

@@ -11,6 +11,7 @@ class QPushButton;
 class QSlider;
 
 QString decibelText (double db);                      // « -3.5 dB », « Silent »
+QColor aimColor();                                    // le fond des pistes que Backspace supprime
 QString panName (double pan);                         // « Center », « 30 L »
 
 class TrackHead : public QWidget
@@ -18,7 +19,7 @@ class TrackHead : public QWidget
     Q_OBJECT
 public:
     explicit TrackHead (QWidget* parent);
-    void show_ (const edit::Track&, bool active, bool one, bool armed, bool open, bool picked = false);            // open : ses effets sont montres ; one : la seule piste
+    void show_ (const edit::Track&, bool active, bool one, bool armed, bool open, bool picked = false, bool aimed = false);            // aimed : Backspace la supprime (AE7a1) ; open : ses effets sont montres ; one : la seule piste
     QPushButton *arm = nullptr, *mute = nullptr, *solo = nullptr, *fx = nullptr;
     QSlider *volume = nullptr, *pan = nullptr;
     QString name;
@@ -49,7 +50,7 @@ protected:
 private:
     void changed (QSlider*);
     int shade = 0;                                    // le numero de sa couleur
-    bool active = false, picked = false, edge = false, pulling = false;
+    bool active = false, picked = false, aimed = false, edge = false, pulling = false;
     std::vector<QWidget*> below;                      // volume et pan : caches quand la piste est trop basse
     void setEdge (bool);
 };
@@ -60,7 +61,7 @@ class TrackHeads : public QWidget
     Q_OBJECT
 public:
     TrackHeads (WaveView&, QWidget* top, QWidget* parent = nullptr);   // top : « + Track » et « All Tracks », a hauteur de la regle
-    void setSong (const edit::Song&, int active, int armed, bool open, const std::set<int>& picked = {});                // armed : le numero (id) de la piste armee, 0 = aucune
+    void setSong (const edit::Song&, int active, int armed, bool open, const std::set<int>& picked = {}, bool aimed = false);                // armed : le numero (id) de la piste armee, 0 = aucune
     std::vector<TrackHead*> heads;
 
 signals:
@@ -85,7 +86,7 @@ public:
     explicit MasterStrip (QWidget* parent = nullptr);
     void setLevel (double db);
     void setEffects (int count, bool open);
-    QPushButton *fx = nullptr, *mixer = nullptr;      // mixer : ouvre la vue Mixer (AE7a)
+    QPushButton* fx = nullptr;
     void showMeter (float left, float right, double lufs, bool playing);
     void restart();                                   // Play : crete et niveau repartent de zero
     QSlider* volume = nullptr;

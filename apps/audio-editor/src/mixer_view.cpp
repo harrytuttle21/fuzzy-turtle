@@ -200,12 +200,13 @@ void MixerStrip::showEffects (const std::vector<edit::Effect>& list, int open)
                                                   .arg (T::css (here ? T::orange : full ? T::button : T::back), T::css (here ? T::onOrange : bad ? T::alert : ! full || off ? T::dim : T::text), full && ! off ? "600" : "400"); });
     }
 }
-void MixerStrip::show_ (const edit::Track& t, bool chosen_, bool one, bool ready, int open, bool together)
+void MixerStrip::show_ (const edit::Track& t, bool chosen_, bool one, bool ready, int open, bool together, bool aimed_)
 {
     name = QString::fromStdString (t.name);
     shade = t.color;
     active = chosen_;
     picked = together;
+    aimed = aimed_;
     arm->setChecked (ready);
     mute->setChecked (t.mute);
     solo->setChecked (t.solo);
@@ -228,8 +229,9 @@ void MixerStrip::paintEvent (QPaintEvent*)
 {
     QPainter g (this);
     g.fillRect (rect(), active && ! whole ? T::pick ({ 42, 42, 53 }, { 226, 226, 236 }, { 48, 48, 60 }) : T::panel);
+    if (aimed) g.fillRect (rect(), aimColor());
     g.fillRect (QRect (0, 0, width(), 4), whole ? T::text : trackColor (shade));
-    if (picked)
+    if (picked || aimed)
     {
         g.setPen (QPen (T::orange, 2));
         g.setBrush (Qt::NoBrush);
@@ -295,12 +297,11 @@ MixerPanel::MixerPanel (QWidget* parent) : QWidget (parent)
     loud = new QLabel (this);
     t->addWidget (waves);
     t->addWidget (here);
+    t->addWidget (detach);
     t->addSpacing (12);
     t->addWidget (add);
     t->addStretch();
     t->addWidget (loud);
-    t->addSpacing (16);
-    t->addWidget (detach);
     col->addWidget (top);
     auto* both = new QHBoxLayout;
     both->setSpacing (0);
@@ -335,7 +336,7 @@ void MixerPanel::setDetached (bool on)
     detach->setToolTip (on ? tr ("Back in the main window, in place of the sounds") : tr ("In its own window: see the sounds too, or use a second screen"));
 }
 void MixerPanel::hold (QWidget* w) { col->addWidget (w); }
-void MixerPanel::setSong (const edit::Song& s, int active, int armed, const std::set<int>& picked, int fx, int slot)
+void MixerPanel::setSong (const edit::Song& s, int active, int armed, const std::set<int>& picked, bool aimed, int fx, int slot)
 {
     while (strips.size() > s.tracks.size()) { strips.back()->hide(); strips.back()->deleteLater(); strips.pop_back(); }
     while (strips.size() < s.tracks.size())
@@ -346,7 +347,7 @@ void MixerPanel::setSong (const edit::Song& s, int active, int armed, const std:
         emit made (strips.back(), (int) strips.size() - 1);
     }
     for (size_t i = 0; i < strips.size(); ++i)
-        strips[i]->show_ (s.tracks[i], (int) i == active, s.tracks.size() == 1, armed != 0 && s.tracks[i].id == armed, fx == (int) i ? slot : -1, picked.contains (s.tracks[i].id));
+        strips[i]->show_ (s.tracks[i], (int) i == active, s.tracks.size() == 1, armed != 0 && s.tracks[i].id == armed, fx == (int) i ? slot : -1, picked.contains (s.tracks[i].id), aimed && ((int) i == active || picked.contains (s.tracks[i].id)));
     master->showMaster (s, fx == -1 ? slot : -1);
     if (seen != active && active >= 0 && active < (int) strips.size())
     {

@@ -18,6 +18,8 @@ namespace T = fuzzy::theme;
 QString decibelText (double db) { return db <= edit::kQuiet ? QObject::tr ("Silent") : (db > 0.04 ? "+" : "") + QString::number (std::abs (db) < 0.05 ? 0.0 : db, 'f', 1) + " dB"; }
 QString panName (double p) { const int n = (int) std::lround (p * 100); return n == 0 ? QObject::tr ("Center") : QString ("%1 %2").arg (std::abs (n)).arg (n < 0 ? "L" : "R"); }
 
+QColor aimColor() { QColor c = T::orange; c.setAlpha (26); return c; }
+
 static QSlider* slider (int low, int high, int wide, QWidget* parent)
 {
     auto* s = new QSlider (Qt::Horizontal, parent);
@@ -101,9 +103,10 @@ void TrackHead::changed (QSlider* s)
     QToolTip::showText (s->mapToGlobal (QPoint (s->width() / 2 - 20, -38)), s == volume ? decibelText (db) : panName (side), s);
     emit moving (db, side);
 }
-void TrackHead::show_ (const edit::Track& t, bool chosen_, bool one, bool ready, bool open, bool together)
+void TrackHead::show_ (const edit::Track& t, bool chosen_, bool one, bool ready, bool open, bool together, bool aimed_)
 {
     picked = together;
+    aimed = aimed_;
     fx->setText (t.fx.empty() ? "FX" : QString ("FX %1").arg (t.fx.size()));
     fx->setChecked (open);
     name = QString::fromStdString (t.name);
@@ -126,8 +129,9 @@ void TrackHead::paintEvent (QPaintEvent*)
 {
     QPainter g (this);
     g.fillRect (rect().adjusted (0, 0, 0, -2), active ? T::pick ({ 42, 42, 53 }, { 226, 226, 236 }, { 48, 48, 60 }) : T::panel);
+    if (aimed) g.fillRect (rect().adjusted (0, 0, 0, -2), aimColor());
     g.fillRect (QRect (0, 0, 4, height() - 2), trackColor (shade));
-    if (picked)
+    if (picked || aimed)
     {
         g.setPen (QPen (T::orange, 2));
         g.setBrush (Qt::NoBrush);
@@ -179,7 +183,7 @@ TrackHeads::TrackHeads (WaveView& w, QWidget* t, QWidget* parent) : QWidget (par
     top->setParent (this);
     connect (&w, &WaveView::viewChanged, this, &TrackHeads::place);
 }
-void TrackHeads::setSong (const edit::Song& s, int active, int armed, bool open, const std::set<int>& picked)
+void TrackHeads::setSong (const edit::Song& s, int active, int armed, bool open, const std::set<int>& picked, bool aimed)
 {
     while (heads.size() > s.tracks.size()) { heads.back()->hide(); heads.back()->deleteLater(); heads.pop_back(); }
     while (heads.size() < s.tracks.size())
@@ -189,7 +193,7 @@ void TrackHeads::setSong (const edit::Song& s, int active, int armed, bool open,
         connect (heads.back(), &TrackHead::resized, this, [this, n = (int) heads.size() - 1] (int h) { wave.setHeight (n, h); });
         emit made (heads.back(), (int) heads.size() - 1);
     }
-    for (size_t i = 0; i < heads.size(); ++i) heads[i]->show_ (s.tracks[i], (int) i == active, s.tracks.size() == 1, armed != 0 && s.tracks[i].id == armed, open && (int) i == active, picked.contains (s.tracks[i].id));
+    for (size_t i = 0; i < heads.size(); ++i) heads[i]->show_ (s.tracks[i], (int) i == active, s.tracks.size() == 1, armed != 0 && s.tracks[i].id == armed, open && (int) i == active, picked.contains (s.tracks[i].id), aimed && ((int) i == active || picked.contains (s.tracks[i].id)));
     place();
 }
 void TrackHeads::place()
@@ -262,14 +266,8 @@ MasterStrip::MasterStrip (QWidget* parent) : QWidget (parent)
     loudness->setMinimumWidth (160);
     peak->setToolTip (tr ("The loudest instant since Play. Above 0 dB, the export would clip: lower the Master."));
     loudness->setToolTip (tr ("How loud it sounds since Play (-14 LUFS: usual for streaming)"));
-    mixer = new QPushButton (tr ("Mixer"), this);
-    mixer->setFocusPolicy (Qt::NoFocus);
-    mixer->setFixedHeight (26);
-    mixer->setObjectName ("small");
-    mixer->setToolTip (tr ("Mixer: every track side by side  (X)"));
     row->addWidget (n);
     row->addWidget (fx);
-    row->addWidget (mixer);
     row->addWidget (small (tr ("Vol"), this));
     row->addWidget (volume);
     row->addWidget (value);

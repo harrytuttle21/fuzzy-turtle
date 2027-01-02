@@ -27,6 +27,7 @@ class QButtonGroup;
 class QDoubleSpinBox;
 class QHBoxLayout;
 class QLabel;
+class QMenu;
 class QProgressBar;
 class QPushButton;
 class QSlider;
@@ -62,6 +63,12 @@ public:
     std::function<bool (PluginDialog&)> runPlugins;   // (remplace par les tests)
     void addTrack();
     void removeTrack();
+    void aim (bool tracks);                           // AE7a1 : Backspace supprime les pistes choisies, et non le son choisi
+    bool aimsAtTracks() const { return aimed; }
+    void eraseTracks();                               // demande d'abord, s'il y a du son dessus (2b)
+    QMenu* recentMenu = nullptr;                      // File > Open Recent
+    void fillRecent();
+    QPushButton* mixerButton = nullptr;               // a cote de « + Track » et « All Tracks »
     void renameTrack();
     void copyTrack();
     void moveTrack (int by);
@@ -221,6 +228,7 @@ private:
     void pasteNow();
     struct Loaded;
     void loadSounds (const QStringList& files, int room, std::function<void (const Loaded&)> done, bool fresh = false);
+    bool aimed = false;
     std::set<int> picked;                             // par numero (id) ; vide, ou deux au moins
     int pickAnchor = 0;
     std::pair<edit::Frames, edit::Frames> rangeOf (size_t track) const;
