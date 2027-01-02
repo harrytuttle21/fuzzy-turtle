@@ -425,6 +425,13 @@ QWidget* EditorWindow::buildTop()
     });
     connect (tempoPanel, &TempoPanel::tempoChanged, this, [this] (double bpm) { setTempo (bpm, time()); });
     connect (tempoPanel, &TempoPanel::timeChanged, this, [this] (int t) { setTempo (tempo(), t); });
+    tempoPanel->outName = [this] (int out) { const auto o = outName (out, false); return o.other ? o.words : tr ("Master (%1)").arg (outName (0, true).words.section (' ', -1)); };
+    connect (tempoPanel, &TempoPanel::outWanted, this, [this] (QPoint p)
+    {
+        QMenu m (this);
+        outMenu (m, clickOf.out, [this] (int out) { ClickSettings c = clickOf; c.out = out; setClick (c); });
+        m.exec (p);
+    });
     connect (tempoPanel, &TempoPanel::clickChanged, this, [this] (int bars, bool always, double volume_) { ClickSettings c = clickOf; c.bars = bars; c.always = always; c.volume = volume_; setClick (c); });
     middle->addWidget (tempoButton);
     middle->addSpacing (8);
@@ -920,6 +927,11 @@ QWidget* EditorWindow::buildSound()
     connect (mixer, &MixerPanel::made, this, &EditorWindow::linkStrip);
     connect (mixer, &MixerPanel::wavesWanted, this, [this] { showMixer (false); });
     connect (mixer, &MixerPanel::addWanted, this, &EditorWindow::addTrack);
+    mixer->outName = [this] (int out, bool all) { return outName (out, all); };
+    mixer->setBuses (QSettings().value ("mixer/buses", true).toBool());
+    connect (mixer, &MixerPanel::busesWanted, this, [this] (bool yes) { QSettings().setValue ("mixer/buses", yes); mixer->setBuses (yes); showSound(); });
+    for (size_t b = 0; b < mixer->buses.size(); ++b) linkBus (mixer->buses[b], (int) b);
+    connect (mixer->master, &MixerStrip::outWanted, this, [this] { if (recording() || job.running()) return; QMenu m (this); mainOutMenu (m); m.exec (mixer->master->out->mapToGlobal (QPoint (0, mixer->master->out->height() + 2))); });
     connect (mixer, &MixerPanel::detachWanted, this, [this] { detachMixer (! mixerAway); });
     connect (mixer->master, &MixerStrip::slotClicked, this, [this] (int slot) { openSlot (-1, slot, mixer->master->slots_[(size_t) slot]); });
     connect (mixer->master, &MixerStrip::moving, this, [this] (double db) { edit::Song s = song(); s.master = db; player.setMix (s); });

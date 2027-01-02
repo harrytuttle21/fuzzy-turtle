@@ -100,6 +100,15 @@ ExportDialog::ExportDialog (const QString& baseName, const QString& folder, doub
     list = area;
     grid->addWidget (area, row++, 0, 1, 2);
     area->hide();
+    busBox = new QCheckBox (tr ("Also one file per bus"), this);
+    busBox->hide();
+    connect (busBox, &QCheckBox::toggled, this, [this] { refresh(); });
+    grid->addWidget (busBox, row++, 0, 1, 2);
+    busNote = new QLabel (this);
+    busNote->setWordWrap (true);
+    busNote->hide();
+    T::dress (busNote, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)); });
+    grid->addWidget (busNote, row++, 0, 1, 2);
     where = new QLabel (this);
     where->setMinimumWidth (240);
     auto* choose = new QPushButton (tr ("Choose…"), this);
@@ -233,6 +242,16 @@ void ExportDialog::setTracks (const std::vector<bool>& ready, const QString& not
     soloNote->setText (note);
     refresh();
 }
+void ExportDialog::setBuses (const std::vector<std::pair<int, QString>>& full, const QStringList& dry, bool yes)
+{
+    buses = full;
+    busBox->setChecked (yes && ! full.empty());
+    QStringList names;
+    for (const auto& [b, n] : full) names << (n.isEmpty() ? tr ("Bus %1").arg (b + 1) : n);
+    busNote->setText (tr ("%1. %2All files have the same length: placed together, they give back the mix, without the volume and effects of the Master.")
+                          .arg (names.join (", "), dry.isEmpty() ? QString() : tr ("No file for %1: nothing is sent there. ").arg (dry.join (", "))));
+    refresh();
+}
 QString ExportDialog::soloText() const { return soloNote->text(); }
 ExportDialog::What ExportDialog::chosen() const { return (What) what->checkedId(); }
 void ExportDialog::pickPart (int n)
@@ -248,7 +267,13 @@ QString ExportDialog::partFile (size_t i) const
 std::vector<ExportDialog::Target> ExportDialog::targets() const
 {
     std::vector<Target> t;
-    for (size_t i = 0; i < parts.size(); ++i) if (boxes[i]->isChecked()) t.push_back ({ place + "/" + partFile (i), parts[i].a, parts[i].b, parts[i].name, (int) i + 1 });
+    for (size_t i = 0; i < parts.size(); ++i) if (boxes[i]->isChecked()) t.push_back ({ place + "/" + partFile (i), parts[i].a, parts[i].b, parts[i].name, (int) i + 1, -1 });
+    if (busBox->isChecked() && ! parts.empty())
+        for (const auto& [b, n] : buses)
+        {
+            const QString shown = n.trimmed().isEmpty() ? tr ("Bus %1").arg (b + 1) : tr ("Bus %1 %2").arg (b + 1).arg (n.trimmed());
+            t.push_back ({ place + "/" + QString ("%1 - %2").arg (base, shown).replace ('/', '-').replace (':', '-') + audio::extensionOf ((audio::Kind) kinds->checkedId()), 0, whole, n.trimmed().isEmpty() ? shown : n.trimmed(), (int) parts.size() + b + 1, b });
+        }
     return t;
 }
 QString ExportDialog::file() const
@@ -276,6 +301,8 @@ void ExportDialog::refresh()
     soloNote->setVisible (tracks && ! each && ! soloNote->text().isEmpty());
     for (QWidget* w : { (QWidget*) name, nameLabel }) w->setVisible (! each);
     list->setVisible (each);
+    busBox->setVisible (each && ! buses.empty());
+    busNote->setVisible (each && ! buses.empty() && busBox->isChecked());
     for (size_t i = 0; i < parts.size(); ++i) boxes[i]->setText (partFile (i).replace ('&', "&&"));
     ok->setText (! each || files.empty() ? tr ("Export") : files.size() == 1 ? tr ("Export 1 File") : tr ("Export %1 Files").arg (files.size()));
     ok->setEnabled (! each || ! files.empty());

@@ -16,7 +16,7 @@ namespace T = fuzzy::theme;
 ClickSettings ClickSettings::load()
 {
     QSettings s;
-    return { s.value ("click").toBool(), s.value ("clickAlways").toBool(), std::clamp (s.value ("clickBars", 1).toInt(), 0, 2), std::clamp (s.value ("clickVolume", 0.6).toDouble(), 0.0, 1.0) };
+    return { s.value ("click").toBool(), s.value ("clickAlways").toBool(), std::clamp (s.value ("clickBars", 1).toInt(), 0, 2), std::clamp (s.value ("clickVolume", 0.6).toDouble(), 0.0, 1.0), edit::validOut (s.value ("clickOut").toInt()) };
 }
 void ClickSettings::save() const
 {
@@ -25,6 +25,7 @@ void ClickSettings::save() const
     s.setValue ("clickAlways", always);
     s.setValue ("clickBars", bars);
     s.setValue ("clickVolume", volume);
+    s.setValue ("clickOut", out);
 }
 
 TempoPanel::TempoPanel (QWidget* parent) : QFrame (parent, Qt::Popup)
@@ -67,6 +68,11 @@ TempoPanel::TempoPanel (QWidget* parent) : QFrame (parent, Qt::Popup)
     volume = new QSlider (Qt::Horizontal, this);
     volume->setRange (0, 100);
     line (tr ("Volume"), volume);
+    out = new QPushButton (this);
+    out->setAutoDefault (false);
+    out->setToolTip (tr ("Where the click is heard: with the Master, or only in headphones on other outputs"));
+    connect (out, &QPushButton::clicked, this, [this] { emit outWanted (out->mapToGlobal (QPoint (0, out->height() + 2))); });
+    line (tr ("Output"), out);
     auto* note = new QLabel (tr ("Beat 1 is at 0:00. The click is only heard:\nit is never recorded nor exported. Use headphones."), this);
     T::dress (note, [] { return QString ("color: %1; font-size: 13px;").arg (T::css (T::soft)); });
     grid->addWidget (note, row, 0, 1, 2);
@@ -86,6 +92,7 @@ void TempoPanel::show_ (double bpm, int time, const ClickSettings& c)
     bars->button (c.bars)->setChecked (true);
     when->button (c.always ? 1 : 0)->setChecked (true);
     volume->setValue ((int) std::lround (c.volume * 100));
+    if (outName) out->setText (outName (c.out) + " ▾");
 }
 void TempoPanel::tapAt (qint64 ms)
 {

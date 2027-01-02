@@ -8,6 +8,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QDir>
 #include <QDoubleSpinBox>
@@ -722,13 +723,7 @@ void EditorWindow::setMix (const QString& label, const std::function<void (edit:
     if (! hasSound() || (job.running() && ! measures())) return;
     edit::Song s = song();
     how (s);
-    bool same = std::abs (s.master - song().master) < 1e-9 && std::abs (s.tempo - song().tempo) < 1e-9 && s.time == song().time && s.masterFx == song().masterFx;
-    for (size_t i = 0; i < s.tracks.size(); ++i)
-    {
-        const edit::Track &x = s.tracks[i], &y = song().tracks[i];
-        same = same && std::abs (x.volume - y.volume) < 1e-9 && std::abs (x.pan - y.pan) < 1e-9 && x.mute == y.mute && x.solo == y.solo && x.fx == y.fx;
-    }
-    if (same) return player.setMix (s);
+    if (edit::sameMix (s, song())) return player.setMix (s);
     closePanel();
     freshen();
     audio::PluginDock::get().capture (s);
@@ -758,7 +753,11 @@ void EditorWindow::go (size_t to)
     strip->hide();
     wave->setFade ({});
     showSound();
-    if (same) player.setMix (song());
+    if (same)
+    {
+        player.setMix (song());
+        if (on && ! recording() && ! player.reaches (song())) restartHere();                              // une sortie de plus a ouvrir
+    }
     else
     {
         wave->select (s.a, s.b);
@@ -797,14 +796,14 @@ void EditorWindow::showSound()
     heightBox->setVisible (s.mixing);
     for (QAction* a : { act.shortTracks, act.tallTracks }) a->setEnabled (s.mixing);
     if (s.mixing) { heads->setSong (s, active, armed, fxOpen == trackFx, together, aimed); master->setLevel (s.master); master->setEffects ((int) s.masterFx.size(), fxOpen == masterFx); }
-    if (fxOpen == masterFx && ! s.mixing) fxOpen = noFx;
+    if ((fxOpen == masterFx || fxOpen == busFx) && ! s.mixing) fxOpen = noFx;
     placeMixer();
     const bool fxHere = fxOpen != noFx && mixerPlace != away;                         // sinon, dans la fenetre du Mixer
     fxPanel->setVisible (fxOpen != noFx);
-    if (fxOpen != noFx) fxPanel->show_ (s, fxOpen == masterFx ? -1 : active);
+    if (fxOpen != noFx) fxPanel->show_ (s, fxChain());
     foot->setVisible (! s.mixing || ! fxHere);
     setMinimumHeight (fxHere ? 700 : 560);
-    mixerWindow->setMinimumSize (620, fxOpen != noFx ? 560 : 340);
+    mixerWindow->setMinimumSize (mixer->busesSeen() ? 760 : 620, fxOpen != noFx ? 560 : 340);
     tellMixer();
     down->setVisible (s.mixing && wave->scrollMost() > 0);
 }
@@ -901,10 +900,11 @@ void EditorWindow::copyEffects()
     });
     say (tr ("Effects of “%1” copied to %2 track(s). Undo brings theirs back.").arg (QString::fromStdString (song().tracks[from].name)).arg (to.size() - 1));
 }
-void EditorWindow::showFx (Fx f)
+void EditorWindow::showFx (Fx f, int bus)
 {
-    if (! hasSound() || recording() || (f == masterFx && ! song().mixing)) return;
+    if (! hasSound() || recording() || ((f == masterFx || f == busFx) && ! song().mixing)) return;
     fxOpen = f;
+    fxBus = bus;
     showSound();
     if (f != noFx && mixerPlace == away) mixerWindow->raise();                            // c'est la qu'il s'ouvre (6a)
     refresh();
@@ -921,9 +921,10 @@ void EditorWindow::setClick (const ClickSettings& c)
     clickOf.save();
     act.click->setChecked (c.on);
     syncClick (recording());
+    if (on && ! recording() && ! player.reaches (song())) restartHere();
     refresh();
 }
-void EditorWindow::syncClick (bool taking) { player.setClick (clickOf.on && (clickOf.always || taking), (float) (clickOf.volume * clickOf.volume)); }
+void EditorWindow::syncClick (bool taking) { player.setClick (clickOf.on && (clickOf.always || taking), (float) (clickOf.volume * clickOf.volume), clickOf.out); }
 void EditorWindow::arm (int n, bool yes)
 {
     if (! hasSound() || recording() || n < 0 || n >= (int) song().tracks.size()) return;
@@ -967,7 +968,15 @@ void EditorWindow::addEffect (const QString& label, const std::function<edit::Ef
 {
     if (! hasSound() || job.running()) return;
     fxPanel->adding();
-    changeSong (tr ("Add %1").arg (label), [&] (edit::Song& s) { if (auto& list = effects (s); list.size() < edit::kEffects) list.push_back (make (edit::newEffect (s))); });
+    changeSong (tr ("Add %1").arg (label), [&] (edit::Song& s)
+    {
+        auto& list = effects (s);
+        if (list.size() >= edit::kEffects) return;
+        edit::Effect e = make (edit::newEffect (s));
+        if (const fzfx::Spec* spec = fzfx::find (e.kind); fxOpen == busFx && spec != nullptr && spec->mix >= 0 && spec->mix < (int) e.values.size())
+            e.values[(size_t) spec->mix] = 1;         // Reverb, Delay sur un bus : l'echo seul ; le son direct est deja dans la piste
+        list.push_back (std::move (e));
+    });
 }
 void EditorWindow::addPlugin (const plugins::Info& p)
 {
@@ -1003,14 +1012,13 @@ void EditorWindow::pluginTick()
         QString who;
         if (hasSound())
         {
-            for (const edit::Track& t : song().tracks) for (const edit::Effect& e : t.fx) if (e.id == n.effect) who = effectName (e);
-            for (const edit::Effect& e : song().masterFx) if (e.id == n.effect) who = effectName (e);
+            edit::eachChain (song(), [&] (const std::vector<edit::Effect>& l) { for (const edit::Effect& e : l) if (e.id == n.effect) who = effectName (e); });
         }
         if (n.what == Dock::stopped && ! who.isEmpty()) say (tr ("“%1” stopped working. The sound goes on without it. FX > Restart brings it back.").arg (who), 20000);
         if (n.what == Dock::notOpened && ! who.isEmpty()) say (tr ("“%1” did not open. The sound goes on without it.").arg (who), 15000);
     }
     if (shown_ && fxOpen != noFx) showSound();
-    if (again && on && ! recording() && ! job.running()) { const Frames at = player.position(); player.stop(); on = false; playFrom (at); }              // il entre dans le son, son retard compte
+    if (again && on && ! recording() && ! job.running()) restartHere();              // il entre dans le son, son retard compte
 }
 void EditorWindow::withPlugins (std::function<void()> then)
 {
@@ -1025,8 +1033,7 @@ void EditorWindow::withPlugins (std::function<void()> then)
     message.clear();
     QStringList out;
     const auto look = [&] (const std::vector<edit::Effect>& l) { for (const edit::Effect& e : l) if (e.isPlugin() && e.on && Dock::get().state (e.id) != Dock::ready) out << tr ("“%1”").arg (effectName (e)); };
-    for (const edit::Track& t : song().tracks) look (t.fx);
-    look (song().masterFx);
+    edit::eachChain (song(), look);
     out.removeDuplicates();
     if (! out.isEmpty() && ask (tr ("Export without a plugin?"), tr ("%1 is not working here: the file will not have its effect.").arg (out.join (", ")), { tr ("Export Anyway"), tr ("Cancel") }) != 0) return refresh();
     then();
@@ -1042,8 +1049,7 @@ void EditorWindow::removeTrack()
     for (size_t i : list_) gone.insert (s.tracks[i].id);
     std::erase_if (s.tracks, [&gone] (const edit::Track& t) { return gone.contains (t.id); });
     const auto free = [&gone] (std::vector<edit::Effect>& list) { for (edit::Effect& e : list) if (gone.contains (e.key)) e.key = 0; };         // plus personne ne commande
-    for (edit::Track& t : s.tracks) free (t.fx);
-    free (s.masterFx);
+    edit::eachChain (s, free);
     active = std::min ((int) list_.front(), (int) s.tracks.size() - 1);
     aimed = false;                                    // un second appui ne supprime pas la suivante
     const QString n = QString::fromStdString (song().tracks[(size_t) was].name);
@@ -1098,6 +1104,11 @@ void EditorWindow::trackMenu (QPoint where)
     m.addSeparator();
     m.addActions ({ act.renameTrack, act.copyTrack, act.trackUp, act.trackDown });
     m.addSeparator();
+    outMenu (*m.addMenu (several() ? tr ("Output of the %1 Tracks").arg (targets().size()) : tr ("Output")), song().tracks[(size_t) active].out, [this] (int out)
+    {
+        setMix (tr ("Output"), [&] (edit::Song& s) { for (size_t i : targets()) s.tracks[i].out = out; });
+    });
+    m.addSeparator();
     m.addAction (act.removeTrack);
     m.exec (where);
 }
@@ -1134,16 +1145,142 @@ void EditorWindow::linkStrip (MixerStrip* s, int n)
 {
     linkTrack (s, n);
     connect (s, &MixerStrip::slotClicked, this, [=, this] (int slot) { openSlot (n, slot, s->slots_[(size_t) slot]); });
+    const size_t i = (size_t) n;
+    connect (s, &MixerStrip::sending, this, [=, this] (int b, float x) { edit::Song g = song(); g.tracks[i].sends[(size_t) b] = x; player.setMix (g); });
+    connect (s, &MixerStrip::sent, this, [=, this] (int b, float x) { setMix (tr ("Send to %1").arg (QString::fromStdString (edit::busTitle (song().buses[(size_t) b].name, (size_t) b))), [=] (edit::Song& g) { g.tracks[i].sends[(size_t) b] = x; }); });
+    connect (s, &MixerStrip::outWanted, this, [=, this]
+    {
+        QMenu m (this);
+        outMenu (m, song().tracks[i].out, [=, this] (int out) { setMix (tr ("Output"), [=] (edit::Song& g) { g.tracks[i].out = out; }); });
+        m.exec (s->out->mapToGlobal (QPoint (0, s->out->height() + 2)));
+    });
+}
+void EditorWindow::linkBus (MixerStrip* s, int n)
+{
+    const size_t b = (size_t) n;
+    connect (s, &MixerStrip::chosen, this, [this] { aim (false); });
+    connect (s, &MixerStrip::rename, this, [=, this] { renameBus (n); });
+    connect (s, &MixerStrip::slotClicked, this, [=, this] (int slot) { openSlot (-10 - n, slot, s->slots_[(size_t) slot]); });
+    connect (s, &MixerStrip::muted, this, [=, this] (bool yes) { setMix (yes ? tr ("Mute") : tr ("Mute Off"), [=] (edit::Song& g) { g.buses[b].mute = yes; }); });
+    connect (s, &MixerStrip::soloed, this, [=, this] (bool yes) { setMix (yes ? tr ("Solo") : tr ("Solo Off"), [=] (edit::Song& g) { g.buses[b].solo = yes; }); });
+    connect (s, &MixerStrip::moving, this, [=, this] (double db, double pan_) { edit::Song g = song(); g.buses[b].volume = db; g.buses[b].pan = pan_; player.setMix (g); });
+    connect (s, &MixerStrip::moved, this, [=, this] (double db, double pan_)
+    {
+        const bool volume_ = std::abs (song().buses[b].volume - db) > 1e-9;
+        setMix (volume_ ? tr ("Bus Volume") : tr ("Bus Pan"), [=] (edit::Song& g) { g.buses[b].volume = db; g.buses[b].pan = pan_; });
+    });
+    const auto out = [=, this] (QMenu& m) { outMenu (m, song().buses[b].out, [=, this] (int o) { setMix (tr ("Output"), [=] (edit::Song& g) { g.buses[b].out = o; }); }); };
+    connect (s, &MixerStrip::outWanted, this, [=, this] { QMenu m (this); out (m); m.exec (s->out->mapToGlobal (QPoint (0, s->out->height() + 2))); });
+    connect (s, &MixerStrip::menu, this, [=, this] (QPoint p)
+    {
+        if (recording()) return;
+        QMenu m (this);
+        m.addAction (tr ("Rename Bus…"), this, [=, this] { renameBus (n); });
+        m.addSeparator();
+        out (*m.addMenu (tr ("Output")));
+        m.exec (p);
+    });
+}
+void EditorWindow::renameBus (int n)
+{
+    if (! hasSound() || recording() || job.running()) return;
+    const size_t b = (size_t) n;
+    const QString was = QString::fromStdString (edit::busTitle (song().buses[b].name, b)), now_ = askName (tr ("Rename Bus"), was);
+    if (now_.isEmpty() || now_ == was) return;
+    setMix (tr ("Rename Bus"), [&] (edit::Song& s) { s.buses[b].name = now_ == QString::fromStdString (edit::busTitle ({}, b)) ? std::string() : now_.toStdString(); });
+}
+
+// ------------------------------------------------------------------------------------------------ les sorties (AE7b)
+static QString pairName (int pair) { return QString ("%1-%2").arg (2 * pair + 1).arg (2 * pair + 2); }
+MixerPanel::OutName EditorWindow::outName (int out, bool all)
+{
+    const int main = player.outputFirst() / 2, pair = edit::pairOf (out);
+    if (all) return { tr ("Out  %1").arg (pairName (main)), tr ("Output of the Master: %1. The same setting as in Audio Settings.").arg (pairName (main)), false, false };
+    if (pair < 0) return { tr ("Out  Master"), tr ("Goes to the Master. Click to choose another output."), false, false };
+    const bool both = out > edit::kBoth, missing = pair >= player.outputPairs();
+    return { both ? tr ("Master + %1").arg (pairName (pair)) : tr ("%1 only").arg (pairName (pair)),
+             missing ? tr ("This sound card has no outputs %1: it plays on the Master.").arg (pairName (pair))
+             : both ? tr ("Goes to the Master, and also to outputs %1, without the volume and effects of the Master.").arg (pairName (pair))
+                    : tr ("Goes to outputs %1 only, without the volume and effects of the Master.").arg (pairName (pair)), true, missing };
+}
+void EditorWindow::outMenu (QMenu& m, int now_, const std::function<void (int)>& set)
+{
+    const int main = player.outputFirst() / 2, have = player.outputPairs();
+    const auto add = [&] (const QString& words, int out)
+    {
+        const bool missing = edit::pairOf (out) >= have;
+        QAction* a = m.addAction (missing ? tr ("%1 (not on this sound card)").arg (words) : words, this, [set, out] { set (out); });
+        a->setCheckable (true);
+        a->setChecked (out == now_);
+        a->setEnabled (! missing || out == now_);
+    };
+    add (tr ("Master (%1)").arg (pairName (main)), 0);
+    for (int p = 0; p < std::clamp (std::max ({ 2, have, edit::pairOf (now_) + 1 }), 2, edit::kPairs); ++p)
+    {
+        if (p == main && p != edit::pairOf (now_)) continue;
+        add (tr ("%1 only").arg (pairName (p)), p + 1);
+        add (tr ("Master + %1").arg (pairName (p)), edit::kBoth + p + 1);
+    }
+    m.addSeparator();
+    m.addAction (tr ("Outside the Master: without its volume and effects"))->setEnabled (false);
+}
+void EditorWindow::mainOutMenu (QMenu& m)
+{
+    const int main = player.outputFirst() / 2, have = player.outputPairs();
+    for (int p = 0; p < std::max (main + 1, std::clamp (have, 2, 8)); ++p)               // une carte virtuelle peut en annoncer cent
+    {
+        QAction* a = m.addAction (p < have ? pairName (p) : tr ("%1 (not on this sound card)").arg (pairName (p)), this, [this, p] { setMainOut (2 * p); });
+        a->setCheckable (true);
+        a->setChecked (p == main);
+        a->setEnabled (p < have);
+    }
+    m.addSeparator();
+    m.addAction (tr ("Audio Settings…"), this, [this] { audioSettings(); });
+}
+void EditorWindow::setMainOut (int first)
+{
+    if (recording() || first == player.outputFirst()) return;
+    const bool was = on;
+    const Frames at = was ? player.position() : 0;
+    player.setOutput (player.output(), first);
+    on = false;
+    QSettings().setValue ("outputFirst", first);
+    if (was) playFrom (at);
+    tellMixer();
+    refresh();
+}
+QString EditorWindow::lostOutputs()
+{
+    if (! hasSound() || ! song().mixing) return {};
+    QStringList who, where;
+    const auto look = [&] (int out, const std::string& n)
+    {
+        if (edit::pairOf (out) < 0 || edit::pairOf (out) < player.outputPairs()) return;
+        who << tr ("“%1”").arg (QString::fromStdString (n));
+        if (const QString p = pairName (edit::pairOf (out)); ! where.contains (p)) where << p;
+    };
+    for (const edit::Track& t : song().tracks) look (t.out, t.name);
+    for (size_t b = 0; b < edit::kBuses; ++b) look (song().buses[b].out, edit::busTitle (song().buses[b].name, b));
+    return who.isEmpty() ? QString() : tr ("This sound card has no outputs %1. Playing on the Master: %2").arg (where.join (", "), who.join (", "));
+}
+void EditorWindow::restartHere()
+{
+    const Frames at = player.position();
+    player.stop();
+    on = false;
+    playFrom (at);
 }
 void EditorWindow::openSlot (int track, int slot, QWidget* near)
 {
     if (! hasSound() || recording() || job.running()) return;
-    const bool same = fxOpen == (track < 0 ? masterFx : trackFx) && (track < 0 || active == track) && fxPanel->chosen() == slot;
+    const int bus = track <= -10 ? -10 - track : 0;
+    const Fx kind = track <= -10 ? busFx : track < 0 ? masterFx : trackFx;
+    const bool same = fxOpen == kind && (kind != busFx || fxBus == bus) && (track < 0 || active == track) && fxPanel->chosen() == slot;
     if (track >= 0) chooseTrack (track);
     aim (false);                                      // le clic etait pour un effet
-    const auto& list = track < 0 ? song().masterFx : song().tracks[(size_t) track].fx;
+    const auto& list = kind == busFx ? song().buses[(size_t) bus].fx : kind == masterFx ? song().masterFx : song().tracks[(size_t) track].fx;
     if (same && slot < (int) list.size()) return showFx (noFx);                          // une seconde fois : ferme
-    showFx (track < 0 ? masterFx : trackFx);
+    showFx (kind, bus);
     if (slot < (int) list.size()) { fxPanel->choose (slot); tellMixer(); }
     else if (fxPanel->pick) fxPanel->pick (near);
 }
@@ -1191,7 +1328,7 @@ void EditorWindow::placeMixer()
 void EditorWindow::tellMixer()
 {
     if (! mixerShown()) return;
-    mixer->setSong (song(), active, armed, several() ? picked : std::set<int>(), aimed, fxOpen == noFx ? -2 : fxOpen == masterFx ? -1 : active, fxPanel->chosen());
+    mixer->setSong (song(), active, armed, several() ? picked : std::set<int>(), aimed, fxChain(), fxPanel->chosen());
     mixerWindow->setWindowTitle (tr ("Mixer") + " · " + name);
 }
 void EditorWindow::saveRescue()
@@ -1412,6 +1549,7 @@ void EditorWindow::playFrom (Frames at)
     const std::string error = player.play (s, at, a, b, act.loop->isChecked());
     if (! error.empty()) return say (tr ("Nothing to hear: %1").arg (QString::fromStdString (error)));
     on = true;
+    if (const QString lost = lostOutputs(); lost != toldOutputs) { toldOutputs = lost; if (! lost.isEmpty()) say (lost, 15000); }
     master->restart();
     startedAt = at;
     playEnd = b;
@@ -1445,7 +1583,7 @@ void EditorWindow::tick()
     {
         const auto m = player.meter();
         master->showMeter (m.left, m.right, m.lufs, on || recording());
-        if (mixerPlace != nowhere) mixer->showMeters (player.trackMeters(), m.left, m.right, master->words());
+        if (mixerPlace != nowhere) mixer->showMeters (player.trackMeters(), player.busMeters(), m.left, m.right, master->words());
     }
     if (on)
     {
@@ -1498,6 +1636,7 @@ void EditorWindow::audioSettings()
     stopPlaying();
     AudioDialog d (player, this);
     d.exec();
+    if (hasSound()) tellMixer();                      // les sorties ont pu changer
     refresh();
 }
 // Une prise n'est jamais dans un dossier provisoire : dans le projet, ou dans Musique
@@ -1890,8 +2029,21 @@ void EditorWindow::exportWith (int part, std::function<void()> then)
             else if (t.mute) off << n;
             ready.push_back (! t.mute && t.sound.length() > 0);
         }
+        for (size_t b = 0; b < edit::kBuses; ++b) if (song().buses[b].solo && ! song().buses[b].mute && edit::feeds (song(), b)) only << tr ("“%1”").arg (QString::fromStdString (edit::busTitle (song().buses[b].name, b)));
         d.setTracks (ready, ! only.isEmpty() ? tr ("Solo is on: the file will hold only %1.").arg (only.join (", ")) : edit::anySolo (song()) ? tr ("Solo is on, on muted tracks: the file will be silent.")
                             : off.isEmpty() ? QString() : off.size() == 1 ? tr ("%1 is muted: it will not be in the file.").arg (off.front()) : tr ("%1 are muted: they will not be in the file.").arg (off.join (", ")));
+    }
+    if (mixing)
+    {
+        std::vector<std::pair<int, QString>> full;    // 3a : ceux qui recoivent du son
+        QStringList dry;
+        for (size_t b = 0; b < edit::kBuses; ++b)
+        {
+            const QString n = QString::fromStdString (edit::busTitle (song().buses[b].name, b));
+            const bool any = std::any_of (song().tracks.begin(), song().tracks.end(), [b] (const edit::Track& t) { return t.sends[b] > 0 && ! t.mute && t.sound.length() > 0; });
+            any ? full.push_back ({ (int) b, QString::fromStdString (song().buses[b].name) }) : void (dry << n);
+        }
+        d.setBuses (full, dry, settings.value ("exportBuses", true).toBool());
     }
     d.setSelection (wave->selectionStart(), wave->selectionEnd());
     d.artist->setText (settings.value ("tagArtist").toString());
@@ -1905,9 +2057,10 @@ void EditorWindow::exportWith (int part, std::function<void()> then)
     };
     if (! runExport (d)) return;
     settings.setValue ("exportFolder", d.folder());
+    if (d.chosen() == ExportDialog::eachPart && d.busBox != nullptr && d.busBox->isVisibleTo (&d)) settings.setValue ("exportBuses", d.busBox->isChecked());
     if (d.tagged()) { settings.setValue ("tagArtist", d.artist->text().trimmed()); settings.setValue ("tagAlbum", d.album->text().trimmed()); }
     std::vector<Out> files;
-    if (d.chosen() == ExportDialog::eachPart) for (const auto& t : d.targets()) files.push_back ({ t.file, t.a, t.b, t.title, t.track, mixing ? t.track - 1 : -1, mixing });
+    if (d.chosen() == ExportDialog::eachPart) for (const auto& t : d.targets()) files.push_back ({ t.file, t.a, t.b, t.title, t.track, mixing && t.bus < 0 ? t.track - 1 : -1, mixing, t.bus });
     else if (d.chosen() == ExportDialog::selectionOnly) files.push_back ({ d.file(), wave->selectionStart(), wave->selectionEnd(), {}, 0 });
     else files.push_back ({ d.file(), 0, song().length(), {}, 0, -1, true });
     withPlugins ([this, files, format = d.format(), everything = d.chosen() == ExportDialog::wholeSound, then] { startExport (files, format, everything, then); });
@@ -1938,7 +2091,7 @@ void EditorWindow::startExport (std::vector<Out> files, audio::Format format, bo
     job.start ([s = song(), files, format, loudest, done, total] (const Job::GoOn& goOn) -> std::string
     {
         double before = 0;
-        const auto version = [&] (const Out& f) { edit::Song one = s; one.only = f.only; if (f.only >= 0) { one.master = 0; one.masterFx.clear(); } return one; };          // une piste : ses effets, son volume, son pan (8a)
+        const auto version = [&] (const Out& f) { edit::Song one = s; one.only = f.only; one.onlyBus = f.bus; if (f.only >= 0 || f.bus >= 0) { one.master = 0; one.masterFx.clear(); } return one; };          // une piste : ses effets, son volume, son pan (8a)
         Frames tail = 0;                              // 2a : les echos finissent ; « Each track » : tous la meme longueur
         for (const Out& f : files) if (f.tail) { if (! goOn (0)) return audio::kStopped; tail = std::max (tail, audio::tailOf (version (f))); }
         for (const Out& f : files)

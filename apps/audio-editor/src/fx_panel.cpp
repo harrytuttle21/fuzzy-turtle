@@ -1,5 +1,6 @@
 // Fuzzy Quick Audio Editor — le panneau des effets (voir fx_panel.h). Licence : GPLv3.
 #include "fx_panel.h"
+#include "mixer_view.h"
 #include "plugin_dock.h"
 #include "wave_view.h"
 
@@ -176,7 +177,7 @@ void FxPanel::pickPreset (int n)
     if (n < 0 || n >= (int) s.presets.size()) return;
     edit::Effect e = *now();
     const auto& v = s.presets[(size_t) n].values;
-    for (size_t i = 0; i < std::min (v.size(), e.values.size()); ++i) if (! s.params[i].place && ! s.params[i].listening) e.values[i] = v[i];
+    for (size_t i = 0; i < std::min (v.size(), e.values.size()); ++i) if (! s.params[i].place && ! s.params[i].listening && ! (track <= -10 && (int) i == s.mix)) e.values[i] = v[i];       // sur un bus, le Mix reste
     emit changed (slot, e, tr ("Preset %1").arg (s.presets[(size_t) n].name));
 }
 void FxPanel::choose (int n)
@@ -188,11 +189,12 @@ void FxPanel::show_ (const edit::Song& s, int which)
 {
     if (track != which) slot = 0;
     track = which;
-    list = which < 0 ? s.masterFx : s.tracks[(size_t) which].fx;
+    const edit::Bus* bus = which <= -10 ? &s.buses[(size_t) (-10 - which)] : nullptr;
+    list = bus != nullptr ? bus->fx : which < 0 ? s.masterFx : s.tracks[(size_t) which].fx;
     tracks.clear();
     if (s.mixing) for (size_t i = 0; i < s.tracks.size(); ++i) if ((int) i != which) tracks.push_back ({ s.tracks[i].id, QString::fromStdString (s.tracks[i].name) });
-    shade = which < 0 ? -1 : s.tracks[(size_t) which].color;
-    title->setText (! s.mixing ? tr ("Effects") : fontMetrics().elidedText (tr ("Effects of %1").arg (which < 0 ? tr ("the Master") : QString::fromStdString (s.tracks[(size_t) which].name)), Qt::ElideRight, 210));
+    shade = which < 0 ? which : s.tracks[(size_t) which].color;
+    title->setText (! s.mixing ? tr ("Effects") : fontMetrics().elidedText (tr ("Effects of %1").arg (bus != nullptr ? QString::fromStdString (edit::busTitle (bus->name, (size_t) (-10 - which))) : which < 0 ? tr ("the Master") : QString::fromStdString (s.tracks[(size_t) which].name)), Qt::ElideRight, 210));
     choose (slot);
     update();
 }
@@ -486,7 +488,7 @@ void FxPanel::paintEvent (QPaintEvent*)
 {
     QPainter g (this);
     g.fillRect (rect(), T::panel);
-    g.fillRect (QRect (0, 0, width(), 2), shade < 0 ? T::text : trackColor (shade));
+    g.fillRect (QRect (0, 0, width(), 2), shade <= -10 ? busColor ((size_t) (-10 - shade)) : shade < 0 ? T::text : trackColor (shade));
 }
 bool FxPanel::eventFilter (QObject* o, QEvent* e)
 {

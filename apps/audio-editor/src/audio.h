@@ -95,6 +95,8 @@ public:
     int outputFirst() const;
     int outputChannels (const std::string&);          // combien la carte en a
     std::string outputInUse() const;                  // celle ouverte
+    int outputPairs();                                // AE7b : combien de paires a la carte choisie (1-2, 3-4...)
+    bool reaches (const edit::Song&) const;           // faux : des sorties qui servent maintenant ne sont pas ouvertes ; relancer la lecture
     std::string testSound();                          // un « bip » d'une demi-seconde
 
     // Joue de `at` a `b` ; en boucle : puis de `a` a `b` sans fin. Rend l'erreur, "" = ok
@@ -102,13 +104,15 @@ public:
     std::string play (const edit::Sound& s, edit::Frames at, edit::Frames a, edit::Frames b, bool loop) { return play (edit::single (s), at, a, b, loop); }
     void setMix (const edit::Song&);                  // volumes, pan, Mute, Solo, Master : tout de suite, sans couper le son
     // AE4c : le metronome s'entend, il n'est ni enregistre ni exporte, ni compte dans le niveau
-    void setClick (bool on, float volume);
+    void setClick (bool on, float volume, int out = 0);                 // out : comme Track::out
     struct Meter { float left = 0, right = 0; double lufs = -200; };    // cretes depuis le dernier appel ; LUFS depuis Play
     Meter meter();
     std::vector<std::pair<float, float>> trackMeters();                // AE7a : les cretes de chaque piste depuis le dernier appel
+    std::vector<std::pair<float, float>> busMeters();
     void stop();
     bool playing() const;                             // faux aussi si la carte a disparu
     edit::Frames position() const;
+    static int testPairs;
     static bool silentForTests;                       // sans carte son : le temps avance quand meme, l'entree donne un sinus
 
     // AE4a : l'entree. Ouverte seulement pour enregistrer ou pour voir son niveau, a la frequence qu'elle a deja

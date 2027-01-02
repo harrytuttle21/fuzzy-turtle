@@ -257,8 +257,7 @@ void PluginDock::follow (const edit::Song& song)
 {
     std::map<int, const edit::Effect*> wanted;
     const auto look = [&] (const std::vector<edit::Effect>& l) { for (const edit::Effect& e : l) if (e.isPlugin()) wanted[e.id] = &e; };
-    for (const edit::Track& t : song.tracks) look (t.fx);
-    look (song.masterFx);
+    edit::eachChain (song, look);
     if (wanted.empty() && in->all.empty()) return;
     const double rate = song.rate();
     if (! in->all.empty() && std::abs (rate - in->rate) > 0.5)
@@ -384,8 +383,7 @@ bool PluginDock::capture (edit::Song& song)
             e.state = one->given;
         }
     };
-    for (edit::Track& t : song.tracks) look (t.fx);
-    look (song.masterFx);
+    edit::eachChain (song, look);
     return any;
 }
 

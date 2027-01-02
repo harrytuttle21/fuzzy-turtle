@@ -5,10 +5,12 @@
 #include "style.h"
 
 #include <QContextMenuEvent>
+#include <QGridLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QMouseEvent>
 #include <QPainter>
+#include <QPainterPath>
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
@@ -68,11 +70,92 @@ void TallMeter::paintEvent (QPaintEvent*)
     }
 }
 
+// ------------------------------------------------------------------------------------------------ les envois (AE7b)
+QColor busColor (size_t bus)
+{
+    static const QColor light[] = { { 84, 178, 208 }, { 34, 142, 200 }, { 16, 108, 172 }, { 30, 76, 146 } };
+    static const QColor vivid[] = { { 214, 244, 252 }, { 140, 218, 250 }, { 84, 182, 242 }, { 80, 148, 228 } };
+    static const QColor dark[] = { { 196, 238, 250 }, { 122, 206, 240 }, { 64, 160, 220 }, { 52, 118, 196 } };          // ceux de DAW Pulses
+    return (T::look == T::Look::light ? light : T::look == T::Look::contrast ? vivid : dark)[bus % 4];
+}
+SendBar::SendBar (size_t b, QWidget* parent) : QWidget (parent), bus (b)
+{
+    setFixedHeight (16);
+    setMinimumWidth (20);
+    setCursor (Qt::SizeHorCursor);
+}
+void SendBar::show_ (float amount, const QString& n)
+{
+    if (held) return;
+    now = amount;
+    name = n;
+    const QString mine = QObject::tr ("Bus %1").arg (bus + 1), words = tr ("To %1: %2 %. Drag sideways. Double-click: nothing").arg (name.isEmpty() || name == mine ? mine : mine + " “" + name + "”").arg (std::lround (100 * now));
+    setToolTip (words);
+    setAccessibleName (words);
+    update();
+}
+void SendBar::paintEvent (QPaintEvent*)
+{
+    QPainter g (this);
+    g.setRenderHint (QPainter::Antialiasing);
+    QPainterPath all;
+    all.addRoundedRect (rect(), 4, 4);
+    g.setClipPath (all);
+    g.fillRect (rect(), T::back);
+    const int full = (int) std::lround (now * width());
+    g.fillRect (QRect (0, 0, full, height()), busColor (bus));
+    QFont f = font();
+    f.setPixelSize (11);
+    f.setWeight (QFont::DemiBold);
+    g.setFont (f);
+    const QString left = QString::number (bus + 1), right = now > 0 ? QString::number (std::lround (100 * now)) : QString();
+    const QRect r = rect().adjusted (6, 0, -6, 0);
+    const QColor onFill = T::look == T::Look::light && bus > 0 ? QColor (255, 255, 255) : QColor (20, 20, 24);
+    for (const bool over : { false, true })           // la couleur du texte change la ou la barre le couvre
+    {
+        g.setClipRect (over ? QRect (0, 0, full, height()) : QRect (full, 0, width() - full, height()));
+        g.setPen (over ? onFill : T::soft);
+        g.drawText (r, Qt::AlignVCenter | Qt::AlignLeft, left);
+        g.setPen (over ? onFill : T::text);
+        g.drawText (r, Qt::AlignVCenter | Qt::AlignRight, right);
+    }
+}
+void SendBar::mousePressEvent (QMouseEvent* e)
+{
+    if (e->button() != Qt::LeftButton) return QWidget::mousePressEvent (e);
+    held = true;
+    turned = false;
+    from = now;
+    pressedX = e->position().x();
+}
+void SendBar::mouseMoveEvent (QMouseEvent* e)
+{
+    if (! held) return;
+    const double by = e->position().x() - pressedX;
+    if (! turned && std::abs (by) < 3) return;
+    turned = true;
+    now = (float) std::round (std::clamp (from + by / std::max (1, width()), 0.0, 1.0) * 100) / 100;
+    QToolTip::showText (e->globalPosition().toPoint() + QPoint (14, -34), QString ("%1 %").arg (std::lround (100 * now)), this);
+    update();
+    emit moving (now);
+}
+void SendBar::mouseReleaseEvent (QMouseEvent* e)
+{
+    if (e->button() != Qt::LeftButton || ! std::exchange (held, false)) return;
+    if (std::exchange (turned, false)) emit moved (now);
+}
+void SendBar::mouseDoubleClickEvent (QMouseEvent* e)
+{
+    if (e->button() != Qt::LeftButton) return;
+    held = turned = false;
+    if (now > 0) emit moved (0);
+}
+
 // ------------------------------------------------------------------------------------------------ une voie
-MixerStrip::MixerStrip (bool master_, QWidget* parent) : QWidget (parent), whole (master_)
+MixerStrip::MixerStrip (Kind k, QWidget* parent, size_t b_) : QWidget (parent), kind (k), whole (k == theMaster), bus (b_)
 {
     setFixedWidth (whole ? kMaster : kWide);
-    setMinimumHeight (250);
+    setMinimumHeight (270);
     auto* col = new QVBoxLayout (this);
     col->setContentsMargins (8, kHead + 4, 8, 6);
     col->setSpacing (7);
@@ -100,14 +183,29 @@ MixerStrip::MixerStrip (bool master_, QWidget* parent) : QWidget (parent), whole
         b->setObjectName (id);
         return b;
     };
+    if (! whole)                                      // un bus n'envoie rien : la place reste, les faders sont a la meme hauteur
+    {
+        sendBox = new QWidget (this);
+        sendGrid = new QGridLayout (sendBox);
+        sendGrid->setContentsMargins (0, 0, 0, 0);
+        sendGrid->setSpacing (3);
+        if (kind == aTrack)
+            for (size_t n = 0; n < edit::kBuses; ++n)
+            {
+                sends.push_back (new SendBar (n, sendBox));
+                connect (sends.back(), &SendBar::moving, this, [this, n] (float x) { emit sending ((int) n, x); });
+                connect (sends.back(), &SendBar::moved, this, [this, n] (float x) { emit sent ((int) n, x); });
+            }
+        col->addWidget (sendBox);
+    }
     pan = new QSlider (Qt::Horizontal, this);
     pan->setRange (-100, 100);
     pan->setFixedHeight (18);
     pan->setMinimumWidth (30);
-    pan->setAccessibleName (tr ("Track pan"));
+    pan->setAccessibleName (kind == aBus ? tr ("Bus pan") : tr ("Track pan"));
     arm = key ("R", tr ("Record on this track, whichever one is chosen"), "arm");
-    mute = key ("M", tr ("Mute: this track is not heard"), "mute");
-    solo = key ("S", tr ("Solo: only the Solo tracks are heard"), "solo");
+    mute = key ("M", kind == aBus ? tr ("Mute: this bus is not heard") : tr ("Mute: this track is not heard, and sends nothing"), "mute");
+    solo = key ("S", kind == aBus ? tr ("Solo: only the Solo buses are heard, with what the tracks send them") : tr ("Solo: only the Solo tracks are heard"), "solo");
     if (! whole)
     {
         auto* side_ = new QHBoxLayout;
@@ -121,6 +219,7 @@ MixerStrip::MixerStrip (bool master_, QWidget* parent) : QWidget (parent), whole
         auto* keys = new QHBoxLayout;
         keys->setSpacing (4);
         for (auto* b : { mute, solo, arm }) keys->addWidget (b);
+        if (kind == aBus) { keys->removeWidget (arm); arm->hide(); }
         col->addLayout (keys);
     }
     else for (QWidget* w : { (QWidget*) pan, (QWidget*) arm, (QWidget*) mute, (QWidget*) solo }) w->hide();
@@ -128,7 +227,7 @@ MixerStrip::MixerStrip (bool master_, QWidget* parent) : QWidget (parent), whole
     volume->setRange (0, kSteps);
     volume->setMinimumSize (34, 40);
     volume->setSizePolicy (QSizePolicy::Expanding, QSizePolicy::Expanding);
-    volume->setAccessibleName (whole ? tr ("Master volume") : tr ("Track volume"));
+    volume->setAccessibleName (whole ? tr ("Master volume") : kind == aBus ? tr ("Bus volume") : tr ("Track volume"));
     meter = new TallMeter (this);
     meter->setFixedWidth (whole ? 20 : 14);
     auto* low = new QHBoxLayout;
@@ -142,6 +241,12 @@ MixerStrip::MixerStrip (bool master_, QWidget* parent) : QWidget (parent), whole
     value->setAttribute (Qt::WA_TransparentForMouseEvents);
     T::dress (value, [] { return QString ("color: %1; font-size: 12px;").arg (T::css (T::soft)); });
     col->addWidget (value);
+    out = new QPushButton (this);
+    out->setFocusPolicy (Qt::NoFocus);
+    out->setFixedHeight (22);
+    out->setSizePolicy (QSizePolicy::Ignored, QSizePolicy::Fixed);
+    connect (out, &QPushButton::clicked, this, &MixerStrip::outWanted);
+    col->addWidget (out);
     for (QSlider* s : { volume, pan })
     {
         s->setFocusPolicy (Qt::NoFocus);
@@ -153,6 +258,30 @@ MixerStrip::MixerStrip (bool master_, QWidget* parent) : QWidget (parent), whole
     connect (mute, &QPushButton::clicked, this, &MixerStrip::muted);
     connect (solo, &QPushButton::clicked, this, &MixerStrip::soloed);
     if (whole) name = tr ("Master");
+    arrange();
+}
+void MixerStrip::showBus (const edit::Bus& b, int open)
+{
+    name = QString::fromStdString (edit::busTitle (b.name, bus));
+    setToolTip (name == tr ("Bus %1").arg (bus + 1) ? QString() : tr ("Bus %1").arg (bus + 1));
+    mute->setChecked (b.mute);
+    solo->setChecked (b.solo);
+    setLevel (b.volume, b.pan);
+    showEffects (b.fx, open);
+    update();
+}
+void MixerStrip::showSends (const edit::Track& t, const std::array<edit::Bus, edit::kBuses>& all, bool seen)
+{
+    sendBox->setVisible (seen);
+    for (size_t n = 0; n < sends.size(); ++n) sends[n]->show_ (t.sends[n], QString::fromStdString (edit::busTitle (all[n].name, n)));
+}
+void MixerStrip::showOut (const QString& words, const QString& tip, bool other, bool missing)
+{
+    out->setText (words);
+    out->setToolTip (tip);
+    out->setAccessibleName (tip);
+    T::dress (out, [other, missing] { return QString ("text-align: center; padding: 0 2px; font-size: 11px; font-weight: 600; border-radius: 4px; background: %1; color: %2;")
+                                          .arg (T::css (other ? T::button : T::back), T::css (missing ? T::alert : other ? T::text : T::soft)); });
 }
 void MixerStrip::changed (QSlider* s)
 {
@@ -222,15 +351,25 @@ void MixerStrip::showMaster (const edit::Song& s, int open)
 }
 void MixerStrip::resizeEvent (QResizeEvent*)
 {
-    const int h = height() < 430 ? 19 : 24;           // le panneau des effets est ouvert : la course du fader d'abord
-    for (auto* b : slots_) b->setFixedHeight (h);
+    arrange();
+}
+void MixerStrip::arrange()
+{
+    const int how = height() < 370 ? 2 : height() < 430 ? 1 : 0;                      // le panneau des effets est ouvert : la course du fader d'abord
+    if (how == packed) return;
+    packed = how;
+    for (auto* b : slots_) b->setFixedHeight (how > 0 ? 19 : 24);
+    out->setVisible (how < 2);
+    if (sendBox == nullptr) return;
+    sendBox->setFixedHeight (how > 0 ? 35 : 73);
+    for (size_t n = 0; n < sends.size(); ++n) { sendGrid->removeWidget (sends[n]); how > 0 ? sendGrid->addWidget (sends[n], (int) n / 2, (int) n % 2) : sendGrid->addWidget (sends[n], (int) n, 0, 1, 2); }
 }
 void MixerStrip::paintEvent (QPaintEvent*)
 {
     QPainter g (this);
     g.fillRect (rect(), active && ! whole ? T::pick ({ 42, 42, 53 }, { 226, 226, 236 }, { 48, 48, 60 }) : T::panel);
     if (aimed) g.fillRect (rect(), aimColor());
-    g.fillRect (QRect (0, 0, width(), 4), whole ? T::text : trackColor (shade));
+    g.fillRect (QRect (0, 0, width(), 4), whole ? T::text : kind == aBus ? busColor (bus) : trackColor (shade));
     if (picked || aimed)
     {
         g.setPen (QPen (T::orange, 2));
@@ -302,6 +441,10 @@ MixerPanel::MixerPanel (QWidget* parent) : QWidget (parent)
     t->addWidget (add);
     t->addStretch();
     t->addWidget (loud);
+    busButton = push (tr ("Buses"), tr ("Show or hide the four buses. They work in both cases."));
+    busButton->setCheckable (true);
+    t->addSpacing (16);
+    t->addWidget (busButton);
     col->addWidget (top);
     auto* both = new QHBoxLayout;
     both->setSpacing (0);
@@ -319,13 +462,26 @@ MixerPanel::MixerPanel (QWidget* parent) : QWidget (parent)
     for (QWidget* w : { rack, room->viewport() }) w->setAutoFillBackground (false);              // le fond est celui du Mixer
     room->viewport()->installEventFilter (this);
     both->addWidget (room, 1);
-    both->addSpacing (12);
-    master = new MixerStrip (true, this);
-    both->addWidget (master);
+    both->addSpacing (10);
+    busBox = new QWidget (this);
+    auto* four = new QHBoxLayout (busBox);
+    four->setContentsMargins (0, 0, 2, 0);
+    four->setSpacing (2);
+    for (size_t b = 0; b < edit::kBuses; ++b) { buses.push_back (new MixerStrip (MixerStrip::aBus, busBox, b)); four->addWidget (buses.back()); }
+    auto* fixed = new QHBoxLayout;
+    fixed->setSpacing (0);
+    fixed->addWidget (busBox);
+    master = new MixerStrip (MixerStrip::theMaster, this);
+    fixed->addWidget (master);
+    both->addLayout (fixed);
+    // La barre de defilement prend de la hauteur aux pistes : les bus gardent leurs faders en face
+    connect (room->horizontalScrollBar(), &QScrollBar::rangeChanged, this, [this, fixed] (int, int most) { fixed->setContentsMargins (0, 0, 0, most > 0 ? room->horizontalScrollBar()->sizeHint().height() : 0); });
     col->addLayout (both, 1);
     connect (waves, &QPushButton::clicked, this, &MixerPanel::wavesWanted);
     connect (add, &QPushButton::clicked, this, &MixerPanel::addWanted);
     connect (detach, &QPushButton::clicked, this, &MixerPanel::detachWanted);
+    connect (busButton, &QPushButton::clicked, this, &MixerPanel::busesWanted);
+    setBuses (true);
     setDetached (false);
 }
 void MixerPanel::setDetached (bool on)
@@ -335,19 +491,29 @@ void MixerPanel::setDetached (bool on)
     detach->setText (on ? tr ("Put Back") : tr ("Detach"));
     detach->setToolTip (on ? tr ("Back in the main window, in place of the sounds") : tr ("In its own window: see the sounds too, or use a second screen"));
 }
+void MixerPanel::setBuses (bool yes)
+{
+    seenBuses = yes;
+    busBox->setVisible (yes);
+    busButton->setChecked (yes);
+}
 void MixerPanel::hold (QWidget* w) { col->addWidget (w); }
 void MixerPanel::setSong (const edit::Song& s, int active, int armed, const std::set<int>& picked, bool aimed, int fx, int slot)
 {
     while (strips.size() > s.tracks.size()) { strips.back()->hide(); strips.back()->deleteLater(); strips.pop_back(); }
     while (strips.size() < s.tracks.size())
     {
-        strips.push_back (new MixerStrip (false, rack));
+        strips.push_back (new MixerStrip (MixerStrip::aTrack, rack));
         row->insertWidget ((int) strips.size() - 1, strips.back());
         strips.back()->show();
         emit made (strips.back(), (int) strips.size() - 1);
     }
     for (size_t i = 0; i < strips.size(); ++i)
         strips[i]->show_ (s.tracks[i], (int) i == active, s.tracks.size() == 1, armed != 0 && s.tracks[i].id == armed, fx == (int) i ? slot : -1, picked.contains (s.tracks[i].id), aimed && ((int) i == active || picked.contains (s.tracks[i].id)));
+    const auto out = [this] (MixerStrip* m, int n, bool all) { if (outName) { const OutName o = outName (n, all); m->showOut (o.words, o.tip, o.other, o.missing); } };
+    for (size_t i = 0; i < strips.size(); ++i) { strips[i]->showSends (s.tracks[i], s.buses, seenBuses); out (strips[i], s.tracks[i].out, false); }
+    for (size_t b = 0; b < buses.size(); ++b) { buses[b]->showBus (s.buses[b], fx == -10 - (int) b ? slot : -1); out (buses[b], s.buses[b].out, false); }
+    out (master, 0, true);
     master->showMaster (s, fx == -1 ? slot : -1);
     if (seen != active && active >= 0 && active < (int) strips.size())
     {
@@ -355,8 +521,9 @@ void MixerPanel::setSong (const edit::Song& s, int active, int armed, const std:
         QTimer::singleShot (0, this, [this] { if (seen >= 0 && seen < (int) strips.size()) room->ensureWidgetVisible (strips[(size_t) seen], 8, 0); });               // quand la voie a sa place
     }
 }
-void MixerPanel::showMeters (const std::vector<std::pair<float, float>>& tracks, float left, float right, const QString& words)
+void MixerPanel::showMeters (const std::vector<std::pair<float, float>>& tracks, const std::vector<std::pair<float, float>>& buses_, float left, float right, const QString& words)
 {
+    for (size_t b = 0; b < buses.size(); ++b) { const auto [l, r] = b < buses_.size() ? buses_[b] : std::pair { 0.0f, 0.0f }; buses[b]->meter->show_ (l, r); }
     for (size_t i = 0; i < strips.size(); ++i) { const auto [l, r] = i < tracks.size() ? tracks[i] : std::pair { 0.0f, 0.0f }; strips[i]->meter->show_ (l, r); }
     master->meter->show_ (left, right);
     if (loud->text() != words) loud->setText (words);

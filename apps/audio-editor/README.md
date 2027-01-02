@@ -4,7 +4,7 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 
 *Ouvrir un son, le couper, l'exporter, en quelques gestes. Le fichier d'origine n'est jamais modifié : le montage est une liste de morceaux, et on annule sans limite.*
 
-**Status / État:** 0.13.1, AE7a1 (C++ / Qt 6 / JUCE, macOS and Linux).
+**Status / État:** 0.14.0, AE7b (C++ / Qt 6 / JUCE, macOS and Linux).
 
 - Open and export WAV, AIFF, FLAC, MP3, OGG; optional title, artist and album. / *Ouvre et exporte WAV, AIFF, FLAC, MP3, OGG ; titre, artiste et album facultatifs.*
 - Cut, Copy, Paste, Delete, Trim, Split, Duplicate, Silence, Reverse, Fade In, Fade Out, Volume and pan, Normalize (peak or LUFS), mono / stereo.
@@ -17,6 +17,8 @@ Open a sound, cut it, export it, in a few gestures. The original file is never c
 - Audio Settings: output and input devices, and their channels; the rate of a card is never changed. / *Réglages audio : sortie, entrée et leurs canaux ; la fréquence d'une carte n'est jamais changée.*
 - Tracks (up to 16): volume, pan, Mute, Solo and a Master with peak and LUFS; export the mix, or one file per track. Tools act on the chosen track, or on All Tracks. / *Pistes (16 au plus) : volume, pan, Mute, Solo, et un Master avec crête et LUFS ; export du mix, ou un fichier par piste. Les outils agissent sur la piste choisie, ou sur toutes (All Tracks).*
 - Mixer (`X`): one strip per track, with effects, pan, volume and level, next to the Master; in place of the waves, or in its own window (Detach). / *Mixer (`X`) : une voie par piste, avec effets, pan, volume et vumètre, à côté du Master ; à la place des ondes, ou dans sa fenêtre (Detach).*
+- Four buses, with their own effects; four sends per track. Export: one file per track, and one per bus. / *Quatre bus, avec leurs effets ; quatre envois par piste. Export : un fichier par piste, et un par bus.*
+- Outputs 1-2, 3-4… for the Master, each track, each bus and the click (Out, at the bottom of a strip). / *Sorties 1-2, 3-4… pour le Master, chaque piste, chaque bus et le métronome (Out, en bas d'une voie).*
 - Backspace deletes the tracks whose name was clicked last (it asks if they have sounds); after a click in the waves, the selection. File > Open Recent. / *Backspace supprime les pistes dont on vient de cliquer le nom (question s'il y a du son) ; après un clic dans les ondes, la sélection. File > Open Recent.*
 - Record while the other tracks play; the take falls in place, and Alignment (measured with a cable) corrects the rest. Drag a sound by its name to move it. / *Enregistrer pendant que les autres pistes jouent ; la prise tombe en place, et Alignment (mesuré avec un câble) corrige le reste. Glisser un son par son nom pour le déplacer.*
 - Fuzzy effects (`F`): four per track and on the Master, heard at once, written only on export; side-chain on the Compressor. / *Effets Fuzzy (`F`) : quatre par piste et sur le Master, entendus tout de suite, écrits seulement à l'export ; side-chain sur le Compressor.*

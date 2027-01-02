@@ -40,7 +40,7 @@ class FxPanel : public QWidget
     Q_OBJECT
 public:
     explicit FxPanel (QWidget* parent = nullptr);
-    // who : le nom affiche ; track : la piste reglee (-1 : le Master)
+    // who : le nom affiche ; track : la piste reglee (-1 : le Master, -10 : Bus 1, -11 : Bus 2...)
     void show_ (const edit::Song&, int track);
     int chosen() const { return slot; }
     void choose (int);
@@ -81,7 +81,7 @@ private:
     std::vector<edit::Effect> list;
     std::vector<std::pair<int, QString>> tracks;      // qui peut commander un side-chain : id, nom
     int slot = 0, track = -2, built = 0;
-    int shade = 0;                                    // le numero de sa couleur (-1 : le Master)
+    int shade = 0;                                    // le numero de sa couleur (-1 : le Master ; un bus : comme track)
     QLabel *title = nullptr, *name = nullptr, *hint = nullptr;
     QWidget* area = nullptr;
     QGridLayout* grid = nullptr;

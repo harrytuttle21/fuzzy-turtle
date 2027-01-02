@@ -4,13 +4,20 @@
 #pragma once
 #include "edit.h"
 
+#include <array>
 #include <functional>
 
 namespace edit
 {
 constexpr int kTracks = 16;
 constexpr double kQuiet = -60, kLoudest = 6;          // dB ; kQuiet : silence
-constexpr size_t kEffects = 4;                        // par piste, et sur le Master
+constexpr size_t kEffects = 4;                        // par piste, par bus, et sur le Master
+constexpr size_t kBuses = 4;                          // AE7b
+// La sortie d'une piste ou d'un bus : 0 : le Master ; 1 : 1-2 seulement, 2 : 3-4 seulement... ; kBoth + 2 : le Master et 3-4
+constexpr int kPairs = 4, kBoth = 100;
+inline int validOut (int out) { const int p = out % kBoth; return out < 0 || out > kBoth + kPairs || p < 1 || p > kPairs ? 0 : out; }
+inline std::string busTitle (const std::string& name, size_t b) { return name.empty() ? "Bus " + std::to_string (b + 1) : name; }
+inline int pairOf (int out) { return out % kBoth - 1; }                 // -1 : aucune autre que celle du Master
 struct Plug { std::string name, maker, format, xml; };  // AE6a : un plugin VST3 ou AU ; xml : de quoi le retrouver (JUCE)
 inline const char* const kPlugin = "plugin";
 struct Effect                                         // AE4c : un effet Fuzzy, et ses reglages ; ou un plugin (kind : kPlugin)
@@ -34,6 +41,17 @@ struct Track
     double volume = 0, pan = 0;                       // dB ; -1 a gauche, 1 a droite
     bool mute = false, solo = false;
     std::vector<Effect> fx;                           // dans l'ordre
+    std::array<float, kBuses> sends {};               // vers les bus, de 0 a 1, apres ses effets, son volume et son pan
+    int out = 0;
+};
+struct Bus                                            // AE7b : recoit un peu de chaque piste ; ses effets, puis volume et pan, puis le Master
+{
+    std::string name;                                 // vide : « Bus 1 »
+    double volume = 0, pan = 0;
+    bool mute = false, solo = false;
+    std::vector<Effect> fx;
+    int out = 0;
+    bool operator== (const Bus& b) const { return name == b.name && std::abs (volume - b.volume) < 1e-9 && std::abs (pan - b.pan) < 1e-9 && mute == b.mute && solo == b.solo && fx == b.fx && out == b.out; }
 };
 struct Song
 {
@@ -41,9 +59,11 @@ struct Song
     bool mixing = false;                              // « + Track » a servi
     double master = 0;                                // dB
     std::vector<Effect> masterFx;
+    std::array<Bus, kBuses> buses;
     double tempo = 120;                               // noires par minute
     int time = 0;                                     // 0 : 4/4, 1 : 3/4, 2 : 6/8
-    int only = -1;                                    // export « Each track » : elle seule, sans Master
+    int only = -1;                                    // export « Each track » : elle seule, sans Master ni bus
+    int onlyBus = -1;                                 // de meme, un bus seul
     std::vector<Marker> loose;                        // les reperes, avec plusieurs pistes ; avec une seule, ils sont dans son `sound`
     double rate() const { return tracks.empty() ? 44100 : tracks.front().sound.rate; }
     Frames length() const { Frames n = 0; for (const Track& t : tracks) n = std::max (n, t.sound.length()); return n; }
@@ -51,19 +71,58 @@ struct Song
     std::vector<Marker>& markers() { return mixing ? loose : tracks.front().sound.markers; }
     const std::vector<Marker>& markers() const { return mixing ? loose : tracks.front().sound.markers; }
 };
-inline Song single (const Sound& s) { Song g; g.tracks.push_back ({ 1, {}, 0, s, 0, 0, false, false, {} }); return g; }
+inline Song single (const Sound& s) { Song g; g.tracks.push_back ({ 1, {}, 0, s, 0, 0, false, false, {}, {}, 0 }); return g; }
 
 inline double gainOf (double db) { return db <= kQuiet ? 0 : std::abs (db) < 1e-9 ? 1 : std::pow (10.0, db / 20); }
 struct Sides { float l = 1, r = 1; };
 inline bool anySolo (const Song& s) { return std::any_of (s.tracks.begin(), s.tracks.end(), [] (const Track& t) { return t.solo; }); }
 inline bool audible (const Song& s, size_t i) { return ! s.mixing || (! s.tracks[i].mute && (s.tracks[i].solo || ! anySolo (s))); }
 inline Sides level (const Track& t) { const Mix m = panOf (t.pan); const double g = gainOf (t.volume); return { (float) (g * m.ll), (float) (g * m.rr) }; }
-inline bool commands (const Song& s, size_t i) { return s.only >= 0 ? ! s.tracks[i].mute : audible (s, i); }                    // side-chain : une piste muette ne commande rien
-inline bool hasEffects (const Song& s) { return (s.mixing && ! s.masterFx.empty()) || std::any_of (s.tracks.begin(), s.tracks.end(), [] (const Track& t) { return ! t.fx.empty(); }); }
+inline bool commands (const Song& s, size_t i) { return s.only >= 0 || s.onlyBus >= 0 ? ! s.tracks[i].mute : audible (s, i); }                    // side-chain : une piste muette ne commande rien
+// Toutes les chaines d'effets : les pistes, les bus, le Master
+template <typename Any, typename Do> void eachChain (Any& s, Do&& what) { for (auto& t : s.tracks) what (t.fx); for (auto& b : s.buses) what (b.fx); what (s.masterFx); }
+inline bool feeds (const Song& s, size_t bus) { return s.mixing && std::any_of (s.tracks.begin(), s.tracks.end(), [bus] (const Track& t) { return t.sends[bus] > 0; }); }
+inline bool usesBuses (const Song& s) { for (size_t b = 0; b < kBuses; ++b) if (feeds (s, b)) return true; return false; }
+inline bool hasEffects (const Song& s)
+{
+    if (s.mixing && ! s.masterFx.empty()) return true;
+    for (size_t b = 0; b < kBuses; ++b) if (! s.buses[b].fx.empty() && feeds (s, b)) return true;
+    return std::any_of (s.tracks.begin(), s.tracks.end(), [] (const Track& t) { return ! t.fx.empty(); });
+}
+// Le son d'une piste, et ce qu'elle envoie ; un bus en Solo ne fait taire que le son direct
+inline bool busSolo (const Song& s) { return std::any_of (s.buses.begin(), s.buses.end(), [] (const Bus& b) { return b.solo; }); }
 // Jamais deux fois le meme numero : un plugin retire peut revenir avec Undo
-inline int newEffect (const Song& s) { static int last = 0; int n = last; for (const Track& t : s.tracks) for (const Effect& e : t.fx) n = std::max (n, e.id); for (const Effect& e : s.masterFx) n = std::max (n, e.id); return last = n + 1; }
-inline bool hasPlugins (const Song& s) { const auto any = [] (const std::vector<Effect>& l) { return std::any_of (l.begin(), l.end(), [] (const Effect& e) { return e.isPlugin(); }); }; return any (s.masterFx) || std::any_of (s.tracks.begin(), s.tracks.end(), [&] (const Track& t) { return any (t.fx); }); }
-inline Sides heardLevel (const Song& s, size_t i) { return s.only >= 0 ? ((int) i == s.only ? level (s.tracks[i]) : Sides { 0, 0 }) : ! s.mixing ? Sides {} : audible (s, i) ? level (s.tracks[i]) : Sides { 0, 0 }; }
+inline int newEffect (const Song& s) { static int last = 0; int n = last; eachChain (s, [&n] (const std::vector<Effect>& l) { for (const Effect& e : l) n = std::max (n, e.id); }); return last = n + 1; }
+inline bool hasPlugins (const Song& s) { bool any = false; eachChain (s, [&any] (const std::vector<Effect>& l) { for (const Effect& e : l) any |= e.isPlugin(); }); return any; }
+inline Sides heardLevel (const Song& s, size_t i)                       // volume et pan, ou rien si elle se tait
+{
+    if (s.onlyBus >= 0) return s.tracks[i].mute ? Sides { 0, 0 } : level (s.tracks[i]);                 // un bus seul : ce que toutes lui envoient
+    return s.only >= 0 ? ((int) i == s.only ? level (s.tracks[i]) : Sides { 0, 0 }) : ! s.mixing ? Sides {} : audible (s, i) ? level (s.tracks[i]) : Sides { 0, 0 };
+}
+inline bool direct (const Song& s, size_t i) { return s.onlyBus < 0 && (s.only >= 0 || ! s.mixing || s.tracks[i].solo || ! busSolo (s)); }
+inline Sides busLevel (const Song& s, size_t n)
+{
+    const Bus& b = s.buses[n];
+    const bool yes = s.onlyBus >= 0 ? (int) n == s.onlyBus : s.only < 0 && s.mixing && ! b.mute && (b.solo || ! busSolo (s));
+    const Mix m = panOf (b.pan);
+    const double g = gainOf (b.volume);
+    return yes ? Sides { (float) (g * m.ll), (float) (g * m.rr) } : Sides { 0, 0 };
+}
+inline bool needsDesk (const Song& s) { return hasEffects (s) || usesBuses (s) || (s.mixing && busSolo (s)); }                      // sinon, une simple somme
+// Ce qu'une version d'avant ne sait pas lire
+inline bool routed (const Song& s) { return usesBuses (s) || std::any_of (s.buses.begin(), s.buses.end(), [] (const Bus& b) { return ! (b == Bus {}); }) || std::any_of (s.tracks.begin(), s.tracks.end(), [] (const Track& t) { return t.out != 0; }); }
+// Le meme mixage ? (les sons ne comptent pas)
+inline bool sameMix (const Song& a, const Song& b)
+{
+    const auto near = [] (double x, double y) { return std::abs (x - y) < 1e-9; };
+    bool same = near (a.master, b.master) && near (a.tempo, b.tempo) && a.time == b.time && a.masterFx == b.masterFx && a.buses == b.buses && a.tracks.size() == b.tracks.size();
+    for (size_t i = 0; same && i < a.tracks.size(); ++i)
+    {
+        const Track &x = a.tracks[i], &y = b.tracks[i];
+        same = near (x.volume, y.volume) && near (x.pan, y.pan) && x.mute == y.mute && x.solo == y.solo && x.fx == y.fx && x.sends == y.sends && x.out == y.out;
+    }
+    return same;
+}
 
 // ------------------------------------------------------------------------------------------------ les vides
 inline Piece hole (Frames n) { Piece p; p.length = n; p.split = true; return p; }

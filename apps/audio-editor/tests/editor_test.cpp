@@ -2565,6 +2565,347 @@ int main (int argc, char** argv)
         check (recent().front() == "(nothing yet)", "Clear Menu");
         w.close();
     }
+    section ("Les bus et les sorties : le calcul (AE7b)");
+    {
+        // Trois pistes de son constant (0.5, 0.25, 0.125), a 48 kHz
+        edit::Song s = edit::single ({ { edit::Piece {} }, 48000, 2, {} });
+        s.mixing = true;
+        s.tracks.push_back (s.tracks[0]);
+        s.tracks.push_back (s.tracks[0]);
+        for (int i = 0; i < 3; ++i) s.tracks[(size_t) i].id = i + 1;
+        const auto flat = [] (size_t i, float* x, float* y, int n) { std::fill (x, x + n, i == 0 ? 0.5f : i == 1 ? 0.25f : 0.125f); std::copy (x, x + n, y); };
+        float l[kChunk], r[kChunk];
+        const auto once = [&] (Desk& d) { d.run (l, r, kChunk, 0, flat); return (double) l[kChunk - 1]; };
+        const auto first = [&] (const edit::Song& g, bool offline = false) { Desk d (g, offline, { 2, 0 }); return once (d); };
+        check (near (first (s), 0.875, 1e-6), "sans envoi : la somme des pistes");
+        s.tracks[0].sends[0] = 0.5f;
+        s.tracks[1].sends[0] = 1;
+        s.buses[0].volume = -6;
+        const double six = edit::gainOf (-6);
+        check (near (first (s), 0.875 + 0.5 * six, 1e-5), "un bus sans effet : ses envois, a son volume, en plus du son direct");
+        s.tracks[0].volume = -6;
+        check (near (first (s), 0.5 * six + 0.375 + (0.25 * six + 0.25) * six, 1e-5), "l'envoi suit le volume de la piste");
+        s.tracks[0].mute = true;
+        check (near (first (s), 0.375 + 0.25 * six, 1e-5), "une piste muette n'envoie rien");
+        s.tracks[0].mute = false;
+        s.tracks[0].volume = 0;
+        s.tracks[1].solo = true;
+        check (near (first (s), 0.25 + 0.25 * six, 1e-5), "une piste en Solo : elle, et ce qu'elle envoie");
+        s.tracks[1].solo = false;
+        s.buses[0].solo = true;
+        check (near (first (s), 0.5 * six, 1e-5), "un bus en Solo : lui seul, avec ce que toutes lui envoient");
+        s.buses[0].solo = false;
+        s.buses[0].mute = true;
+        check (near (first (s), 0.875, 1e-5), "un bus muet");
+        s.buses[0].mute = false;
+        {
+            Desk d (s);
+            once (d);
+            check (near (d.busPeak (0).first, 0.5 * six, 1e-5) && near (d.busPeak (0).first, 0) && near (d.busPeak (1).first, 0), "le vumetre d'un bus");
+        }
+        // Les fichiers de l'export, mis ensemble, redonnent le mix
+        double all = 0;
+        for (int i = 0; i < 3; ++i) { edit::Song one = s; one.only = i; one.master = 0; all += first (one, true); }
+        edit::Song bus = s;
+        bus.onlyBus = 0;
+        bus.master = 0;
+        check (near (first (bus, true), 0.5 * six, 1e-5) && near (all + first (bus, true), first (s, true), 1e-5), "un fichier par piste, plus un par bus = le mix");
+
+        // Les sorties
+        s.buses[0] = {};
+        for (auto& t : s.tracks) t.sends = {};
+        s.master = -6;
+        s.tracks[1].out = 2;
+        s.tracks[2].out = edit::kBoth + 2;
+        {
+            Desk d (s, false, { 2, 0 });
+            const double main = once (d);
+            check (near (main, 0.625 * six, 1e-5) && near (d.pairs[1].l[9], 0.375, 1e-5) && d.pairs[1].used && ! d.pairs[0].used, "3-4 only et Master + 3-4 ; 3-4 sans le volume du Master");
+            s.tracks[1].out = 0;
+            d.set (s);
+            const double step = d.pairs[1].l[0];
+            d.run (l, r, kChunk, 0, flat);
+            check (d.pairs[1].l[0] > 0.3 && d.pairs[1].l[kChunk - 1] < 0.13f && step > 0, "changer de sortie pendant la lecture : en fondu");
+            check (near (once (d), 0.875 * six, 1e-5), "puis tout dans le Master");
+            s.tracks[1].out = 2;
+        }
+        {
+            Desk one (s, false, { 1, 0 }), same (s, false, { 2, 1 });
+            check (near (once (one), 0.875 * six, 1e-5) && ! one.pairs[1].used, "une carte sans 3-4 : tout dans le Master");
+            check (near (once (same), 0.625 * six, 1e-5) && near (same.pairs[1].l[9], 0.25, 1e-5), "le Master deja sur 3-4 : pas deux fois la meme piste");
+            check (near (first (s, true), 0.875 * six, 1e-5), "l'export du mix contient toutes les pistes");
+        }
+        check (edit::validOut (7) == 0 && edit::validOut (104) == 104 && edit::validOut (105) == 0 && edit::validOut (-3) == 0, "une sortie inconnue : le Master");
+
+        // Les retards : une impulsion sort partout au meme instant
+        for (auto& t : s.tracks) { t.out = 0; t.sends = {}; }
+        s.master = 0;
+        int id = 50;
+        const auto fx = [&] (const char* kind) { return freshEffect (kind, ++id); };
+        const int late = [&] { edit::Song g = s; g.masterFx = { fx ("fuzzy.maximizer") }; return Desk (g).latency(); }();
+        s.tracks[0].sends[1] = 1;
+        s.buses[1].fx = { fx ("fuzzy.maximizer") };
+        s.buses[1].fx[0].on = false;
+        s.tracks[1].out = 2;
+        s.masterFx = { fx ("fuzzy.maximizer") };
+        s.masterFx[0].on = false;
+        {
+            Desk d (s, false, { 2, 0 });
+            check (late > 0 && d.latency() == 2 * late, QString ("le retard d'un bus compte : %1 + %1").arg (late));
+            d.reset();
+            std::vector<float> main, side;
+            for (int k = 0; k < 8; ++k)
+            {
+                d.run (l, r, kChunk, 0, [k] (size_t i, float* x, float* y, int n) { std::fill (x, x + n, 0.0f); if (k == 0 && i < 2) x[0] = i == 0 ? 0.25f : 0.125f; std::copy (x, x + n, y); });
+                main.insert (main.end(), l, l + kChunk);
+                side.insert (side.end(), d.pairs[1].l.begin(), d.pairs[1].l.end());
+            }
+            const auto at = [] (const std::vector<float>& v) { return (int) (std::max_element (v.begin(), v.end()) - v.begin()); };
+            check (at (main) == 2 * late && near (main[(size_t) at (main)], 0.5, 1e-4) && at (side) == 2 * late && near (side[(size_t) at (side)], 0.125, 1e-5), "direct, bus et 3-4 arrivent ensemble");
+        }
+        // Une reverb sur un bus : sa queue finit quand la piste se tait
+        s = edit::single ({ { edit::Piece {} }, 48000, 2, {} });
+        s.mixing = true;
+        s.tracks[0].sends[0] = 1;
+        s.buses[0].fx = { fx ("fuzzy.reverb") };
+        {
+            Desk d (s);
+            for (int k = 0; k < 100; ++k) d.run (l, r, kChunk, 0, [k] (size_t, float* x, float* y, int n) { for (int i = 0; i < n; ++i) x[i] = y[i] = 0.4f * std::sin (0.05f * (float) (k * n + i)); });
+            s.tracks[0].mute = true;
+            d.set (s);
+            d.run (l, r, kChunk, 0, flat);
+            d.run (l, r, kChunk, 0, flat);
+            float loud = 0;
+            for (float x : l) loud = std::max (loud, std::abs (x));
+            check (loud > 0.001f, "piste muette : l'echo du bus finit");
+            for (int k = 0; k < 3000; ++k) d.run (l, r, kChunk, 0, flat);
+            loud = 0;
+            for (float x : l) loud = std::max (loud, std::abs (x));
+            check (loud < 0.0001f, "et rien de neuf n'y entre");
+        }
+        check (edit::hasEffects (s) && edit::needsDesk (s) && edit::routed (s), "un bus avec effet compte comme un effet");
+
+        // Le projet
+        s.tracks[0].mute = false;
+        s.tracks[0].out = 102;
+        s.tracks[0].sends = { 0.35f, 0, 0.12f, 1 };
+        s.tracks[0].sound.pieces = { edit::hole (1000) };
+        s.buses[2] = { "Echo", -3.5, -0.25, true, false, {}, 2 };
+        std::vector<edit::SourcePtr> sources;
+        const QJsonObject o = projectfile::songToJson (s, sources);
+        edit::Song back;
+        check (o.size() == 1 && o["desk"].isObject() && ! projectfile::empty (o) && projectfile::songFromJson (o, sources, back), "le projet : dans une cle que la 0.13 ne connait pas");
+        const float sent = back.tracks[0].sends[0];
+        check (back.buses[2] == s.buses[2] && back.tracks[0].out == 102 && near (sent, 0.35, 1e-4) && near (back.tracks[0].sends[2], 0.12, 1e-4) && back.buses[0].fx.size() == 1 && back.buses[0].fx[0].kind == "fuzzy.reverb", "bus, envois et sorties relus");
+        s.tracks[0].sends = {};
+        s.tracks[0].out = 0;
+        s.buses = {};
+        check (! projectfile::songToJson (s, sources).contains ("desk"), "sans bus ni sortie : le format d'avant");
+    }
+    section ("Les bus et les sorties : la fenetre (AE7b)");
+    {
+        QSettings().remove ("mixer/detached");
+        QSettings().remove ("mixer/buses");
+        QSettings().remove ("clickOut");
+        const auto tone = [&] (const char* n) { return writeWav (tmp.path() + "/Buses/" + n + ".wav", 96000, 1, 48000, [] (Frames i, int) { return 0.2f * std::sin (0.02f * (float) i); }); };
+        EditorWindow w;
+        w.ask = [] (const QString&, const QString&, const QStringList& l) { return (int) std::max<qsizetype> (0, l.indexOf ("Discard Edits")); };
+        w.resize (1280, 720);
+        w.show();
+        w.insertTracks ({ tone ("1 Voice"), tone ("2 Guest"), tone ("3 Music"), tone ("4 Noises") }, 0);
+        until ([&] { return ! w.job.running() && w.hasSound(); });
+        w.showMixer (true);
+        QTest::qWait (30);
+        const auto strip = [&] (size_t i) { return w.mixer->strips[i]; };
+        const auto bus = [&] (size_t i) { return w.mixer->buses[i]; };
+        check (w.mixer->buses.size() == 4 && bus (0)->isVisible() && bus (3)->name == "Bus 4" && bus (3)->mapTo (w.mixer, QPoint()).x() < w.mixer->master->x() && strip (0)->sends.size() == 4 && strip (0)->sends[3]->isVisible(), "quatre bus, visibles au depart (5a), entre les pistes et le Master");
+
+        // Tirer un envoi
+        const auto drag = [&] (SendBar* b, int from, int to) { QTest::mousePress (b, Qt::LeftButton, {}, { from, 8 }); QTest::mouseMove (b, { (from + to) / 2, 8 }); QTest::mouseMove (b, { to, 8 }); QTest::mouseRelease (b, Qt::LeftButton, {}, { to, 8 }); };
+        const int wide = strip (0)->sends[0]->width();
+        drag (strip (0)->sends[0], 0, wide / 2);
+        check (near (w.song().tracks[0].sends[0], 0.5, 0.02) && w.act.undo->toolTip().contains ("Send to Bus 1"), "tirer la barre : la moitie");
+        QTest::mouseClick (strip (0)->sends[0], Qt::LeftButton, {}, { 3, 8 });
+        check (near (w.song().tracks[0].sends[0], 0.5, 0.02), "un simple clic ne change rien");
+        drag (strip (0)->sends[0], 5, 5 - wide);
+        check (near (w.song().tracks[0].sends[0], 0), "jusqu'a zero");
+        w.act.undo->trigger();
+        check (near (w.song().tracks[0].sends[0], 0.5, 0.02) && near (strip (0)->sends[0]->amount(), 0.5, 0.02), "un Undo par geste");
+        QTest::mouseDClick (strip (0)->sends[0], Qt::LeftButton, {}, { 10, 8 });
+        check (near (w.song().tracks[0].sends[0], 0), "double-clic : rien");
+        drag (strip (0)->sends[0], 0, (int) (wide * 0.35));
+        drag (strip (0)->sends[2], 0, (int) (wide * 0.12));
+        drag (strip (1)->sends[0], 0, (int) (wide * 0.35));
+        drag (strip (3)->sends[0], 0, (int) (wide * 0.2));
+        drag (strip (3)->sends[1], 0, (int) (wide * 0.4));
+
+        // Un bus : nom, effets, volume, Mute
+        w.askName = [] (const QString&, const QString& was) { return was == "Bus 1" ? QString ("Reverb") : QString ("Echo"); };
+        QTest::mouseDClick (bus (0), Qt::LeftButton, {}, { 20, 14 });
+        QTest::mouseDClick (bus (1), Qt::LeftButton, {}, { 20, 14 });
+        check (w.song().buses[0].name == "Reverb" && bus (1)->name == "Echo" && strip (0)->sends[0]->toolTip().contains ("Reverb"), "double-clic : Rename Bus");
+        const auto add = [&] (size_t b, size_t slot, int kind) { bus (b)->slots_[slot]->click(); w.picker->showTab (PluginPicker::fuzzy); w.picker->take (kind); };
+        add (0, 0, 4);
+        check (w.song().buses[0].fx.size() == 1 && bus (0)->slots_[0]->text() == "Reverb" && w.fxShown() == EditorWindow::busFx && w.fxChain() == -10 && w.fxPanel->isVisible(), "un effet sur un bus, ses reglages en bas");
+        const auto wet = [&] { const auto& e = w.song().buses[0].fx[0]; return (double) e.values[(size_t) fzfx::find (e.kind)->mix]; };
+        check (near (wet(), 1), "une reverb sur un bus : Mix a 100 %, le son direct est deja dans la piste");
+        w.fxPanel->pickPreset (1);
+        check (near (wet(), 1), "un preset n'y touche pas");
+        add (1, 0, 3);
+        check (w.song().buses[1].fx.size() == 1 && w.fxChain() == -11, "sur un autre");
+        bus (0)->slots_[0]->click();
+        check (w.fxChain() == -10 && w.fxPanel->chosen() == 0, "un clic sur une case pleine passe a celui-la");
+        QTest::qWait (30);
+        check (strip (0)->sends[1]->y() == strip (0)->sends[0]->y() && ! strip (0)->out->isVisible() && strip (0)->volume->height() > 40, QString ("voie basse : envois sur deux colonnes, fader de %1 points").arg (strip (0)->volume->height()));
+        w.grab().save (shots + "/buses_fx.png");
+        bus (0)->slots_[0]->click();
+        check (w.fxShown() == EditorWindow::noFx, "une seconde fois : ferme");
+        bus (0)->volume->setValue ((int) std::lround (1000 * faderPlace (-2.6)));
+        check (near (w.song().buses[0].volume, -2.6, 0.11), "le fader d'un bus");
+        bus (1)->pan->setValue (-20);
+        bus (2)->mute->click();
+        check (near (w.song().buses[1].pan, -0.2) && w.song().buses[2].mute, "pan et Mute d'un bus");
+        bus (2)->mute->click();
+        QTest::mouseClick (strip (0), Qt::LeftButton, {}, { 20, 14 });
+        QTest::mouseClick (bus (0), Qt::LeftButton, {}, { 20, 14 });
+        check (! w.aimsAtTracks(), "apres un clic sur un bus, Backspace ne vise plus la piste");
+
+        // Les sorties, par le menu
+        QString menu;
+        const auto pick = [&] (QPushButton* b, const QString& wanted)
+        {
+            QTimer::singleShot (40, &w, [&]
+            {
+                auto* m = qobject_cast<QMenu*> (QApplication::activePopupWidget());
+                if (m == nullptr) return;
+                QStringList l;
+                QAction* hit = nullptr;
+                for (QAction* a : m->actions()) { if (a->isSeparator()) continue; l << a->text() + (a->isChecked() ? " *" : "") + (a->isEnabled() ? "" : " (off)"); if (a->text() == wanted) hit = a; }
+                menu = l.join (" | ");
+                m->grab().save (shots + "/out_menu.png");
+                m->close();
+                if (hit != nullptr) hit->trigger();
+            });
+            b->click();
+        };
+        check (strip (0)->out->text() == "Out  Master" && w.mixer->master->out->text() == "Out  1-2", "les cases Out");
+        w.togglePlay();
+        pick (strip (1)->out, "Master + 3-4");
+        check (menu == "Master (1-2) * | 3-4 only | Master + 3-4 | Outside the Master: without its volume and effects (off)", "le menu : " + menu);
+        check (w.song().tracks[1].out == 102 && strip (1)->out->text() == "Master + 3-4" && w.player.playing(), "Master + 3-4, la lecture continue");
+        pick (strip (3)->out, "3-4 only");
+        check (w.song().tracks[3].out == 2 && strip (3)->out->text() == "3-4 only", "3-4 only");
+        pick (bus (1)->out, "3-4 only");
+        check (w.song().buses[1].out == 2, "un bus aussi");
+        w.act.undo->trigger();
+        QTest::qWait (60);
+        check (w.song().buses[1].out == 0 && bus (0)->meter->level (0) > 0.02, "Undo ; le vumetre d'un bus bouge");
+        w.grab().save (shots + "/buses.png");
+        pick (w.mixer->master->out, "3-4");
+        check (w.player.outputFirst() == 2 && w.mixer->master->out->text() == "Out  3-4" && QSettings().value ("outputFirst").toInt() == 2 && w.player.playing(), "le Master sur 3-4, la lecture reprend");
+        pick (strip (0)->out, "");
+        check (menu.startsWith ("Master (3-4) * | 1-2 only | Master + 1-2 | "), "alors les pistes peuvent aller sur 1-2 : " + menu);
+        pick (w.mixer->master->out, "1-2");
+        w.stopPlaying();
+
+        // Une carte sans 3-4
+        audio::Player::testPairs = 1;
+        w.tellMixer();
+        check (strip (3)->out->toolTip().contains ("no outputs 3-4") && w.lostOutputs() == QString::fromUtf8 ("This sound card has no outputs 3-4. Playing on the Master: “2 Guest”, “4 Noises”"), "une carte sans 3-4 : " + w.lostOutputs());
+        w.togglePlay();
+        check (w.messageNow().contains ("no outputs 3-4"), "c'est dit a la lecture");
+        w.stopPlaying();
+        pick (strip (0)->out, "");
+        check (menu.contains ("3-4 only (not on this sound card) (off)"), "et grise dans le menu");
+        audio::Player::testPairs = 2;
+        w.tellMixer();
+
+        // Plusieurs pistes, par le clic droit
+        QTest::mouseClick (strip (0), Qt::LeftButton, {}, { 20, 14 });
+        QTest::mouseClick (strip (2), Qt::LeftButton, Qt::ControlModifier, { 20, 14 });
+        {
+            QMenu m;
+            w.outMenu (m, 0, [&] (int out) { w.setMix ("Output", [&] (edit::Song& s) { for (size_t i : w.targets()) s.tracks[i].out = out; }); });
+            m.actions()[1]->trigger();
+        }
+        check (w.song().tracks[0].out == 2 && w.song().tracks[2].out == 2, "deux pistes choisies : les deux");
+        w.act.undo->trigger();
+        check (w.song().tracks[0].out == 0 && w.song().tracks[2].out == 0, "un seul Undo");
+        w.act.none->trigger();
+
+        // Le metronome (2a)
+        ClickSettings c = ClickSettings::load();
+        c.out = 2;
+        w.setClick (c);
+        check (ClickSettings::load().out == 2, "la sortie du metronome est retenue");
+        w.tempoButton->click();
+        QTest::qWait (30);
+        check (w.tempoPanel->out->text().startsWith ("3-4 only"), "et montree : " + w.tempoPanel->out->text());
+        w.tempoPanel->grab().save (shots + "/click_out.png");
+        w.tempoPanel->hide();
+        c.out = 0;
+        w.setClick (c);
+
+        // Cacher les bus
+        w.mixer->busButton->click();
+        check (! bus (0)->isVisible() && ! strip (0)->sends[0]->isVisible() && ! QSettings().value ("mixer/buses").toBool() && w.song().buses[0].fx.size() == 1, "Buses les cache, ils marchent toujours");
+        w.mixer->busButton->click();
+        check (bus (0)->isVisible() && strip (0)->sends[0]->isVisible(), "et les remontre");
+
+        // Detache
+        w.detachMixer (true);
+        QTest::qWait (60);
+        w.mixerWindow->grab().save (shots + "/buses_window.png");
+        check (w.mixerWindow->minimumWidth() == 760 && bus (0)->isVisible(), "dans sa fenetre aussi");
+        check (bus (0)->height() == strip (0)->height(), QString ("la barre de defilement n'ote pas de hauteur aux pistes seules : %1 et %2").arg (bus (0)->height()).arg (strip (0)->height()));
+        w.detachMixer (false);
+
+        // L'export
+        QStringList names;
+        bool seen = false;
+        const QString to = tmp.path() + "/BusesOut";
+        QDir().mkpath (to);
+        w.runExport = [&] (ExportDialog& d)
+        {
+            d.setFolder (to);
+            d.qualities->button (2)->setChecked (true);
+            check (! d.busBox->isVisibleTo (&d), "Mix : pas de case pour les bus");
+            d.what->button (ExportDialog::eachPart)->setChecked (true);
+            seen = d.busBox->isVisibleTo (&d) && d.busBox->isChecked();
+            d.show();
+            QTest::qWait (20);
+            d.grab().save (shots + "/export_buses.png");
+            for (const auto& t : d.targets()) names << QFileInfo (t.file).fileName();
+            return true;
+        };
+        w.exportSound();
+        until ([&] { return ! w.job.running() && QFile::exists (to + "/" + names.value (names.size() - 1)); });
+        QTest::qWait (50);
+        check (seen && names.size() == 7 && names[4] == "Mix - Bus 1 Reverb.wav" && names[5] == "Mix - Bus 2 Echo.wav" && names[6] == "Mix - Bus 3.wav", "un fichier par bus qui recoit du son : " + names.join (", "));
+        std::vector<float> sum;
+        bool whole = true;
+        Frames size = -1;
+        const auto readAll = [&] (const QString& f)
+        {
+            std::shared_ptr<edit::Source> src;
+            whole = whole && audio::open (f.toStdString(), (tmp.path() + "/bus.work").toStdString(), src, [] (double) { return true; }).empty();
+            std::vector<float> x ((size_t) (whole ? src->frames : 0)), y (x.size());
+            if (whole) { audio::Reader rd (edit::fromSource (src)); rd.read (x.data(), y.data(), 0, (int) x.size()); whole = size < 0 || size == src->frames; size = src->frames; }
+            return x;
+        };
+        for (const QString& n : names) { const auto x = readAll (to + "/" + n); sum.resize (x.size()); for (size_t i = 0; i < x.size(); ++i) sum[i] += x[i]; }
+        size = -1;
+        w.runExport = [&] (ExportDialog& d) { d.setFolder (to); d.qualities->button (2)->setChecked (true); d.what->button (ExportDialog::wholeSound)->setChecked (true); d.name->setText ("Together"); return true; };
+        w.exportSound();
+        until ([&] { return ! w.job.running() && QFile::exists (to + "/Together.wav"); });
+        QTest::qWait (50);
+        const auto mix = readAll (to + "/Together.wav");
+        double worst = 0;
+        for (size_t i = 0; i < std::min ({ mix.size(), sum.size(), (size_t) 96000 }); ++i) worst = std::max (worst, (double) std::abs (mix[i] - sum[i]));
+        check (whole && mix.size() > 96000 && worst < 1e-4, QString ("tous ensemble, ils redonnent le mix (ecart %1, %2 et %3, %4)").arg (worst).arg (mix.size()).arg (sum.size()).arg (w.messageNow()));
+        w.wave->select (0, 0);
+        w.close();
+    }
     section ("Plusieurs pistes choisies, Open (AE5b)");
     {
         QSettings().remove ("mouseMode");

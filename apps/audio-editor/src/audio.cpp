@@ -310,7 +310,7 @@ std::string peak (const edit::Sound& sound, Frames a, Frames b, float& result, c
 static bool isOne (float x) { return ! (x < 1) && ! (x > 1); }
 SongReader::SongReader (const edit::Song& s)
 {
-    if (edit::hasEffects (s))
+    if (edit::needsDesk (s))
     {
         desk = std::make_unique<Desk> (s, true);
         for (const edit::Track& t : s.tracks) list.push_back ({ std::make_unique<Reader> (t.sound), {} });
@@ -595,6 +595,7 @@ std::vector<Column> columns (const edit::Sound& s, double from, double per, int 
 
 // ------------------------------------------------------------------------------------------------ la lecture
 bool Player::silentForTests = false;
+int Player::testPairs = 2;
 
 namespace
 {
@@ -642,7 +643,7 @@ class MixSource : public juce::PositionableAudioSource
 public:
     // tail : apres `b`, laisse finir les echos. endless : une prise peut depasser la fin du morceau
     struct Range { Frames a = 0, b = 0; bool loop = false; Frames count = 0; bool endless = false, tail = false; };
-    MixSource (const edit::Song& s, Range w, juce::TimeSliceThread& disk) : range (w), rate (s.rate()), desk (s), strips (s.tracks.size()), wait (w.count)
+    MixSource (const edit::Song& s, Range w, juce::TimeSliceThread& disk, Outs o) : range (w), rate (s.rate()), outs (o), desk (s, false, o), strips (s.tracks.size()), wait (w.count)
     {
         range.loop = w.loop && w.b > w.a;
         for (Strip& x : strips)
@@ -683,7 +684,8 @@ public:
         desk.until = juce::Time::getMillisecondCounterHiRes() + 650.0 * info.numSamples / rate;     // les plugins : au plus deux tiers du bloc, ensemble
         for (int done = 0; done < info.numSamples;)
         {
-            float l[kChunk], r[kChunk];
+            float l[kChunk], r[kChunk], tick[kChunk];
+            bool aside = false;                       // des pistes ou des bus vont ailleurs que dans le Master
             int n = std::min (info.numSamples - done, kChunk);
             Frames p = next;                          // pour le metronome : negatif pendant le decompte
             if (wait > 0)
@@ -699,15 +701,25 @@ public:
                 mix (l, r, n, next + desk.latency());
                 float loud = 0;
                 for (int i = 0; i < n; ++i) loud = std::max ({ loud, std::abs (l[i]), std::abs (r[i]) });
+                for (const Desk::Pair& x : desk.pairs) if (x.used) for (size_t i = 0; i < (size_t) n; ++i) loud = std::max ({ loud, std::abs (x.l[i]), std::abs (x.r[i]) });
+                aside = true;
                 if (range.tail && next >= range.b) { quiet = loud < 0.0005f ? quiet + n : 0; if ((double) quiet > 0.4 * rate) over = true; }
                 listen (l, r, n);
                 next += n;
             }
+            juce::AudioBuffer<float>& to = *info.buffer;
+            const int at = info.startSample + done, wide = to.getNumChannels();
+            const auto send = [&] (int pair, const float* x, const float* y) { if (wide < 2) to.addFrom (0, at, x, n); else if (2 * pair + 1 < wide) { to.addFrom (2 * pair, at, x, n); to.addFrom (2 * pair + 1, at, y, n); } };
             if (const float v = click; v > 0)
-                for (int i = 0; i < n; ++i)
-                    if (const float c = v * beats::click (range.loop ? placeOf (p + i) : p + i, bpm, time, rate); c < 0 || c > 0) { l[i] += c; r[i] += c; }
-            info.buffer->copyFrom (0, info.startSample + done, l, n);
-            if (info.buffer->getNumChannels() > 1) info.buffer->copyFrom (1, info.startSample + done, r, n);
+            {
+                for (int i = 0; i < n; ++i) tick[i] = v * beats::click (range.loop ? placeOf (p + i) : p + i, bpm, time, rate);
+                const int way = clickOut, pair = edit::pairOf (way);
+                const bool other = pair >= 0 && pair < outs.have && (pair != outs.main || way < edit::kBoth);
+                if (! other || way > edit::kBoth) send (outs.main, tick, tick);
+                if (other) send (pair, tick, tick);
+            }
+            send (outs.main, l, r);
+            if (aside) for (size_t k = 0; k < desk.pairs.size(); ++k) if (desk.pairs[k].used) send ((int) k, desk.pairs[k].l.data(), desk.pairs[k].r.data());
             done += n;
         }
     }
@@ -721,6 +733,8 @@ public:
         fifo.finishedRead (n1 + n2);
     }
     std::atomic<float> peak[2] { 0.0f, 0.0f }, click { 0.0f };
+    std::atomic<int> clickOut { 0 };
+    std::vector<std::pair<float, float>> buses() { std::vector<std::pair<float, float>> all; for (size_t b = 0; b < edit::kBuses; ++b) all.push_back (desk.busPeak (b)); return all; }
     std::vector<std::pair<float, float>> tracks() { std::vector<std::pair<float, float>> all; for (size_t i = 0; i < desk.size(); ++i) all.push_back (desk.peak (i)); return all; }
 
 private:
@@ -750,6 +764,7 @@ private:
     struct Strip { std::unique_ptr<SoundSource> sound; std::unique_ptr<juce::BufferingAudioSource> ahead; };
     Range range;
     const double rate;
+    const Outs outs;
     Desk desk;
     std::vector<Strip> strips;
     Frames wait = 0, quiet = 0;
@@ -786,7 +801,8 @@ public:
     void getNextAudioBlock (const juce::AudioSourceChannelInfo& info) override
     {
         info.clearActiveBufferRegion();
-        float* out[2] = { info.buffer->getWritePointer (0, info.startSample), info.buffer->getWritePointer (info.buffer->getNumChannels() > 1 ? 1 : 0, info.startSample) };
+        const int wide = info.buffer->getNumChannels(), to = first + 1 < wide ? first.load() : 0;
+        float* out[2] = { info.buffer->getWritePointer (to, info.startSample), info.buffer->getWritePointer (wide > 1 ? to + 1 : 0, info.startSample) };
         if (monitor)
         {
             const double step = rate > 0 ? inRate.load() / rate : 1;
@@ -818,6 +834,7 @@ public:
     }
     void ring440() { beep = rate * 0.5; }
     std::atomic<bool> monitor { false };
+    std::atomic<int> first { 0 };                     // la sortie du Master
 
 private:
     void skip (int n) { fifo.finishedRead (std::min (n, fifo.getNumReady())); }
@@ -932,14 +949,16 @@ struct Player::Inside
     std::unique_ptr<juce::AudioIODevice> mic;
     Player::Input chosen;
     std::string micOpened, takeFile;
-    int firstOut = 0;
+    int firstOut = 0, clickOut = 0;
+    int has = 0, opens = 0;                           // ce que la carte a de sorties (0 : pas encore demande), et combien sont ouvertes
+    bool elsewhere = false;                           // une autre carte que celle choisie : 1-2
     bool taking = false;
     double tookAt = 0;                                // sans carte (tests)
     edit::Frames peaksGiven = 0;
     std::unique_ptr<MixSource> source;
     std::unique_ptr<Loudness> loud;                   // depuis Play
     float testLevel = 0;
-    std::vector<std::pair<float, float>> testLevels;
+    std::vector<std::pair<float, float>> testLevels, testBuses;
     double lufs = -200, measured = 0;
     std::string wanted, opened;
     double rate = 44100;
@@ -1010,9 +1029,23 @@ struct Player::Inside
         micOpened.clear();
     }
 
-    std::string openCard()
+    // Combien de sorties il faut : celles du Master, et la plus lointaine qui sert
+    int needs (const edit::Song* s) const
     {
-        if (device != nullptr && device->isOpen() && device->isPlaying()) return {};
+        int pairs = firstOut / 2 + 1;
+        if (clicking) pairs = std::max (pairs, edit::pairOf (clickOut) + 1);
+        if (s != nullptr && s->mixing)
+        {
+            for (const edit::Track& t : s->tracks) pairs = std::max (pairs, edit::pairOf (t.out) + 1);
+            for (const edit::Bus& b : s->buses) pairs = std::max (pairs, edit::pairOf (b.out) + 1);
+        }
+        return 2 * pairs;
+    }
+    Outs outs() const { const int have = std::max (1, opens / 2); return { have, ! elsewhere && firstOut / 2 < have ? firstOut / 2 : 0 }; }
+    std::string openCard (int need = 0)
+    {
+        need = std::max (need, needs (nullptr));
+        if (device != nullptr && device->isOpen() && device->isPlaying() && opens >= std::min (need, has)) return {};
         close();
         findKinds();
         for (const bool any : { false, true })        // celle choisie est partie : celle du systeme
@@ -1027,12 +1060,23 @@ struct Player::Inside
                 std::unique_ptr<juce::AudioIODevice> d (kind->createDevice (name, {}));
                 if (d == nullptr) continue;
                 const double speed = speedOf (*d);
-                juce::BigInteger outs;
-                const int have = std::max (1, d->getOutputChannelNames().size()), wide = std::min (2, have);
-                outs.setRange (any || firstOut + wide > have ? 0 : firstOut, wide, true);             // 1-2 si la paire choisie n'existe pas
-                if (d->open ({}, outs, speed, d->getDefaultBufferSize()).isNotEmpty()) continue;
+                juce::BigInteger wanting;
+                const int have = std::max (1, d->getOutputChannelNames().size()), two = std::min (2, have);
+                int wide = std::min (need, have);
+                wanting.setRange (0, wide, true);
+                if (d->open ({}, wanting, speed, d->getDefaultBufferSize()).isNotEmpty())
+                {
+                    if (wide == two) continue;
+                    wanting.clear();                  // au moins 1-2
+                    wanting.setRange (0, wide = two, true);
+                    if (d->open ({}, wanting, speed, d->getDefaultBufferSize()).isNotEmpty()) continue;
+                }
                 device = std::move (d);
                 opened = text (name);
+                has = have;
+                opens = wide;
+                elsewhere = any && asked.isNotEmpty();
+                extra.first = outs().main * 2;
                 device->start (&timed);
                 return {};
             }
@@ -1088,6 +1132,13 @@ std::vector<std::string> Player::outputs()
 }
 std::string Player::output() const { return in->wanted; }
 int Player::outputFirst() const { return in->firstOut; }
+int Player::outputPairs()
+{
+    if (silentForTests) return testPairs;
+    if (in->has == 0) in->has = std::max (1, in->channelsOf (in->wanted, false));
+    return std::max (1, in->has / 2);
+}
+bool Player::reaches (const edit::Song& s) const { return silentForTests || in->device == nullptr || in->opens >= std::min (in->needs (&s), in->has); }
 int Player::outputChannels (const std::string& name) { return silentForTests ? 4 : in->channelsOf (name, false); }
 std::string Player::outputInUse() const { return in->opened; }
 void Player::setOutput (const std::string& name, int first)
@@ -1095,6 +1146,7 @@ void Player::setOutput (const std::string& name, int first)
     stop();
     in->wanted = name;
     in->firstOut = std::max (0, first);
+    in->has = 0;
     in->close();
 }
 std::string Player::testSound()
@@ -1180,11 +1232,12 @@ std::string Player::playAlong (const edit::Song& s, Frames at, Frames count)
     in->counting = (double) count / s.rate();
     return {};
 }
-void Player::setClick (bool on, float volume)
+void Player::setClick (bool on, float volume, int out)
 {
     in->clicking = on;
     in->clickVolume = volume;
-    if (in->source != nullptr) in->source->click = on ? volume : 0.0f;
+    in->clickOut = edit::validOut (out);
+    if (in->source != nullptr) { in->source->clickOut = in->clickOut; in->source->click = on ? volume : 0.0f; }
 }
 std::optional<double> Player::takeLead() const
 {
@@ -1251,7 +1304,9 @@ std::string Player::start (const edit::Song& song, Frames at, Frames a, Frames b
 {
     in->clear();
     in->rate = song.rate();
-    in->source = std::make_unique<MixSource> (song, MixSource::Range { a, b, loop, count, endless, ! loop && ! endless && b >= song.length() && edit::hasEffects (song) }, in->disk);
+    if (! silentForTests) if (const auto error = in->openCard (in->needs (&song)); ! error.empty()) return error;                            // d'abord : on sait alors quelles sorties existent
+    in->source = std::make_unique<MixSource> (song, MixSource::Range { a, b, loop, count, endless, ! loop && ! endless && b >= song.length() && edit::hasEffects (song) }, in->disk, silentForTests ? Outs { testPairs, in->firstOut / 2 } : in->outs());
+    in->source->clickOut = in->clickOut;
     in->source->click = in->clicking ? in->clickVolume : 0.0f;
     in->loud = std::make_unique<Loudness> (song.rate());
     in->lufs = -200;
@@ -1265,10 +1320,9 @@ std::string Player::start (const edit::Song& song, Frames at, Frames a, Frames b
         setMix (song);
         return {};
     }
-    if (const auto error = in->openCard(); ! error.empty()) { in->clear(); return error; }
     in->source->clock = &in->timed.clock;
     in->source->setNextReadPosition (at);
-    in->transport.setSource (in->source.get(), 0, nullptr, song.rate(), 2);
+    in->transport.setSource (in->source.get(), 0, nullptr, song.rate(), std::max (2, in->opens));
     in->transport.setPosition ((double) at / song.rate());
     in->source->waitReady();                          // le debut est pret avant de partir : l'attaque n'est pas mangee
     in->transport.start();
@@ -1280,6 +1334,9 @@ void Player::setMix (const edit::Song& s)
     if (in->source != nullptr) in->source->set (s);
     in->testLevel = 0;
     in->testLevels.clear();
+    in->testBuses.assign (edit::kBuses, {});
+    for (size_t b = 0; b < edit::kBuses; ++b)
+        for (size_t i = 0; i < s.tracks.size(); ++i) { const edit::Sides g = edit::heardLevel (s, i), k = edit::busLevel (s, b); auto& t = in->testBuses[b]; t = { std::max (t.first, 0.25f * g.l * s.tracks[i].sends[b] * k.l), std::max (t.second, 0.25f * g.r * s.tracks[i].sends[b] * k.r) }; }
     for (size_t i = 0; i < s.tracks.size(); ++i) { const edit::Sides g = edit::heardLevel (s, i); in->testLevels.push_back ({ 0.25f * g.l, 0.25f * g.r }); }
     for (size_t i = 0; i < s.tracks.size(); ++i) in->testLevel = std::max (in->testLevel, 0.25f * edit::heardLevel (s, i).l * (float) edit::gainOf (s.master));
 }
@@ -1295,6 +1352,11 @@ std::vector<std::pair<float, float>> Player::trackMeters()
 {
     if (! in->on || in->source == nullptr) return {};
     return silentForTests ? in->testLevels : in->source->tracks();
+}
+std::vector<std::pair<float, float>> Player::busMeters()
+{
+    if (! in->on || in->source == nullptr) return {};
+    return silentForTests ? in->testBuses : in->source->buses();
 }
 void Player::stop()
 {

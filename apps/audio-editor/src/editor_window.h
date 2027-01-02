@@ -74,8 +74,17 @@ public:
     void moveTrack (int by);
     bool everywhere() const;                          // « All Tracks »
     // AE4c : les effets, le tempo
-    enum Fx { noFx, trackFx, masterFx };
-    void showFx (Fx);
+    enum Fx { noFx, trackFx, masterFx, busFx };
+    void showFx (Fx, int bus = 0);
+    int fxChain() const { return fxOpen == noFx ? -2 : fxOpen == masterFx ? -1 : fxOpen == busFx ? -10 - fxBus : active; }                 // comme FxPanel::show_
+    // AE7b : les bus et les sorties
+    void tellMixer();                                 // ce que les voies montrent
+    void renameBus (int);
+    void outMenu (QMenu&, int now, const std::function<void (int)>& set);                // Master, 3-4 only, Master + 3-4...
+    void mainOutMenu (QMenu&);
+    void setMainOut (int first);
+    MixerPanel::OutName outName (int out, bool master);
+    QString lostOutputs();                            // des pistes vont vers des sorties que la carte n'a pas
     Fx fxShown() const { return fxOpen; }
     // AE7a : la vue Mixer, a la place des ondes ou dans sa fenetre
     MixerPanel* mixer = nullptr;
@@ -112,7 +121,7 @@ public:
 
     void exportSound (std::function<void()> then = {});
     void exportWith (int part, std::function<void()> then);             // part : elle seule cochee ; -1 : tout le son
-    struct Out { QString file; edit::Frames a = 0, b = 0; QString title; int track = 0; int only = -1; bool tail = false; };        // titre et piste : une partie
+    struct Out { QString file; edit::Frames a = 0, b = 0; QString title; int track = 0; int only = -1; bool tail = false; int bus = -1; };        // titre et piste : une partie
     void startExport (std::vector<Out>, audio::Format, bool everything, std::function<void()> then = {});
     void restore (const QString& folder);
     void togglePlay();
@@ -250,14 +259,17 @@ private:
     int nextCut = 1;
     int armed = 0;                                    // AE4b2 : la piste ou vont les prises (son id) ; 0 : celle choisie
     Fx fxOpen = noFx;
+    int fxBus = 0;
+    QString toldOutputs;
+    void restartHere();                               // la lecture reprend au meme endroit
+    void linkBus (MixerStrip*, int);
     bool mixerOn = false, mixerAway = false;
     enum Place { nowhere, inside, away } mixerPlace = nowhere;
     void placeMixer();
-    void tellMixer();                                 // ce que les voies montrent
     void linkStrip (MixerStrip*, int index);
     template <typename Head> void linkTrack (Head*, int index);        // ce qu'une tete de piste et une voie ont en commun
     void openSlot (int track, int slot, QWidget* near);                // track -1 : le Master
-    std::vector<edit::Effect>& effects (edit::Song& s) const { return fxOpen == masterFx ? s.masterFx : s.tracks[(size_t) active].fx; }
+    std::vector<edit::Effect>& effects (edit::Song& s) const { return fxOpen == masterFx ? s.masterFx : fxOpen == busFx ? s.buses[(size_t) fxBus].fx : s.tracks[(size_t) active].fx; }
     double blankTempo = 120;                          // sans rien d'ouvert : pour la premiere prise
     int blankTime = 0;
     ClickSettings clickOf;
